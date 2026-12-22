@@ -5,37 +5,11 @@ import type { LockManager } from '../../../src/state/lock-manager.js';
 import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
 
-/**
- * Issue #1348 class, reached through a new door (#2053 / #1952 review round 3).
- *
- * `runDestroyForStack`'s `finally` used to remove its SIGINT handler FIRST and
- * release the stack lock LAST. At the time, `destroy.ts` / `state.ts` registered
- * no handler of their own (issue #2117 has since given them one), so from that
- * removal until the release resolved the command had NO
- * SIGINT handler while still holding the lock — and the provider-side interrupt
- * watch, armed by any DynamoDB / CustomResource / ELBv2 / CloudMap wait earlier
- * in the run, answers a Ctrl-C with a last-listener force-quit. The process
- * exited 130 and the release never ran: the lock sat for its full 30-minute TTL.
- * On `cdkd destroy --all` the watch stays armed across stacks, so every later
- * stack inherited it.
- *
- * The ordering is the fix and the ordering is what these pin. This file's twin
- * rule is already stated in the same source at the strong-ref refusal path:
- * "Release FIRST, remove the listener LAST: while the release round-trip is in
- * flight the handler stays armed."
- */
-
-// STABLE spies, not a per-call factory: since issue #2168 a failed release is
-// reported by a WARNING rather than by a throw, so the warning is the only
-// evidence the failure happened at all -- and a fresh mock per `getLogger()`
-// call cannot be asserted on.
 const logs = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({ ...logs, child: () => logs }),
 }));
 
-// Keep the import graph light: the runner only touches these on the
-// cross-region path, which these tests never exercise.
 vi.mock('../../../src/provisioning/register-providers.js', () => ({
   loadProviderClasses: vi.fn(async () => ({})),
   registerAllProviders: vi.fn(),
@@ -48,9 +22,6 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   setAwsClients: vi.fn(),
   getAwsClients: vi.fn(),
 }));
-// ONE renderer object for the whole module, so a case can make `stop()` throw.
-// The inline-factory form returns a fresh object per call, which no test can
-// reach.
 vi.mock('../../../src/utils/live-renderer.js', () => {
   const renderer = {
     start: vi.fn(),
@@ -71,10 +42,8 @@ import { ProvisioningError } from '../../../src/utils/error-handler.js';
 const REGION = 'us-east-1';
 
 /**
- * A logical id carrying the classifier's own needle.
- *
- * Not a contrived name: `HandleNotFoundException` is an ordinary thing to call
- * a construct, and the interrupt message interpolates it verbatim.
+ * The logical id deliberately contains `NotFoundException`, an already-deleted needle of the
+ * classifier.
  */
 const NEEDLE_LOGICAL_ID = 'HandleNotFoundException';
 
@@ -105,12 +74,8 @@ function makeCtx(mockProviderDelete: ReturnType<typeof vi.fn>, current: StackSta
     ctx: {
       stateBackend: {
         saveState,
-        // go-to-k/cdkd#7710: no create-token ledger.
         loadCreateTokenLedger: vi.fn(async () => null),
         deleteState,
-        // The under-lock re-read (#5220) sees the same record this run
-        // started with by default -- nothing changed -- unless a case
-        // overrides it to exercise a divergent re-read.
         getState: vi.fn().mockResolvedValue({ state: current, etag: 'e' }),
         listStacks: vi.fn().mockResolvedValue([]),
       } as unknown as S3StateBackend,
@@ -134,7 +99,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
     vi.useRealTimers();
   });
 
-  /** SIGINT listeners present at the moment `releaseLock` was entered. */
   function ctxObservingRelease(): {
     ctx: ReturnType<typeof makeCtx>['ctx'];
     listenersDuringRelease: () => readonly unknown[];
@@ -160,9 +124,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
   }
 
   it('keeps its handler armed for the whole release round-trip', async () => {
-    // THE fence. Pre-fix `observed` was empty: the handler was already gone
-    // while the lock was still held, which is the window a Ctrl-C force-quit
-    // into and stranded the lock.
     const before = process.listeners('SIGINT');
     const { ctx, listenersDuringRelease, releaseLock } = ctxObservingRelease();
 
@@ -170,17 +131,10 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
 
     expect(releaseLock).toHaveBeenCalledOnce();
     const during = listenersDuringRelease();
-    // Exactly one listener MORE than the harness started with — the runner's
-    // own graceful handler, still registered.
     expect(during.length).toBe(before.length + 1);
   });
 
   it('a FAILING release warns instead of failing the destroy (issue #2168)', async () => {
-    // Since #2168 `releaseLock` RAISES rather than silently dropping its
-    // ownership condition -- a 409 / 503 / throttle now reaches the caller.
-    // This site sits in the main `finally`, so an uncaught throw here would
-    // replace a real destroy error and, on a successful destroy, abort a
-    // `--all` run at the first stack over a lock that lapses on its own.
     const mockProviderDelete = vi.fn().mockResolvedValue(undefined);
     const { ctx, deleteState } = makeCtx(mockProviderDelete);
     const releaseLock = vi.fn().mockRejectedValue(new Error('SlowDown'));
@@ -189,7 +143,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
     const result = await runDestroyForStack('TestStack', makeState('Table'), ctx);
 
     expect(releaseLock).toHaveBeenCalledOnce();
-    // The destroy itself still succeeded and still cleaned up its state.
     expect(result.errorCount).toBe(0);
     expect(result.interrupted).toBe(false);
     expect(mockProviderDelete).toHaveBeenCalledOnce();
@@ -197,9 +150,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
   });
 
   it('...and removes it once the release has resolved', async () => {
-    // The other half: keeping it armed must not mean leaking it. One leaked
-    // handler per stack would also keep the shared interrupt watch from ever
-    // being the last listener, silently disabling its force-quit.
     const before = process.listeners('SIGINT');
     const { ctx } = ctxObservingRelease();
 
@@ -209,11 +159,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
   });
 
   it('removes it even when a RENDERER teardown throws, and still releases', async () => {
-    // The nested `try` opens at `renderer.stop()`, not at the release.
-    // `stop()` writes to stdout and can throw EPIPE on a closed pipe, and
-    // covering only the release produced the exact double-badness the block's
-    // own comment argues against: measured `threw=EPIPE releaseLock=0
-    // leakedListeners=1` — lock stranded AND handler leaked.
     const before = process.listeners('SIGINT');
     const { ctx, releaseLock } = ctxObservingRelease();
     const renderer = getLiveRenderer() as unknown as { stop: ReturnType<typeof vi.fn> };
@@ -221,54 +166,19 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
       throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
     });
 
-    // The destroy itself SUCCEEDS: a teardown write failing after every delete
-    // has landed is not a destroy failure, and turning it into one would fail a
-    // run whose resources are all gone.
     await runDestroyForStack('TestStack', makeState('Table'), ctx);
 
-    // Neither half may be sacrificed to the other. The enclosing `finally`
-    // protects the listener; only the catch around `stop()` protects the lock.
     expect(releaseLock).toHaveBeenCalledOnce();
     expect(process.listeners('SIGINT')).toEqual(before);
   });
 
   it('reports interrupted=true when the Ctrl-C lands DURING the release of a PRESERVED stack', async () => {
-    // THE round-4 regression, in the reviewer's own probe shape.
-    //
-    // `result.interrupted` is assigned once inside the `try`, after the level
-    // loop. Keeping `sigintHandler` armed across the renderer teardown, the
-    // state flush and the lock release — which is what fixed the stranded lock
-    // — moved a whole class of signals to AFTER that read, so
-    // `lock.interrupted` flipped too late and the flag stayed false.
-    // `destroy.ts` read exactly that flag to decide whether to stop, and
-    // registered no SIGINT handler of its own, so `--all` went on to delete
-    // the NEXT STACK after the user asked it to stop. The outer `finally`'s
-    // `result.interrupted ||= lock.interrupted && statePreserved` re-sync is
-    // what covers that window, and it is what this case pins.
-    //
-    // The ordering pinned elsewhere in this file is still the fix for the
-    // STRANDED LOCK, which is what the file is about. The `--all`-kept-going
-    // half is now the command handler's (issue #2117): `destroy.ts` /
-    // `state.ts` hold one for their whole run, so the loop no longer depends on
-    // a flag the runner may have read too early.
-    //
-    // The stack here PRESERVES its state (the delete fails), and that premise is
-    // load-bearing rather than incidental. The re-sync is gated on it: a stack
-    // whose state was DELETED completed with nothing left to re-run, so a signal
-    // in this same window must NOT mark it interrupted — the caller ORs that
-    // flag straight into its terminal verdict, and the ungated form exited 2
-    // with "State preserved — re-run 'cdkd destroy' to finish" over a destroy
-    // that had fully completed, with the state file already gone. This case used
-    // to use a CLEAN destroy and therefore pinned exactly that wrong answer; the
-    // deleted-state twin now lives in `destroy-runner-sigint.test.ts`.
     const base = makeCtx(vi.fn().mockRejectedValue(new Error('delete blew up')));
     const ctx = {
       ...base.ctx,
       lockManager: {
         acquireLock: vi.fn().mockResolvedValue(true),
         releaseLock: vi.fn().mockImplementation(() => {
-          // Fire only the runner's own handler — the one it still has armed at
-          // this point — so the harness's SIGINT handling is untouched.
           for (const listener of process.listeners('SIGINT')) {
             (listener as unknown as () => void)();
           }
@@ -279,16 +189,12 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
 
     const result = await runDestroyForStack('TestStack', makeState('Table'), ctx);
 
-    // The premise: state preserved, so there really is work left to re-run.
     expect(result.errorCount).toBe(1);
     expect(base.deleteState).not.toHaveBeenCalled();
     expect(result.interrupted).toBe(true);
   });
 
   it('INVERTED CONTROL — an uninterrupted destroy still reports interrupted=false', async () => {
-    // `||=` only ever turns false into true, and this is what stops the re-sync
-    // being a constant. Without it the case above passes with
-    // `result.interrupted = true` hard-coded.
     const { ctx } = ctxObservingRelease();
 
     const result = await runDestroyForStack('TestStack', makeState('Table'), ctx);
@@ -297,14 +203,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
   });
 
   it('removes it even when the release THROWS', async () => {
-    // Without the inner `finally` a failing release leaks the handler, and the
-    // leak is worse than the failure: it is per stack on a `--all` run.
-    //
-    // This used to assert that the rejection PROPAGATED. Issue #2168 changed
-    // that deliberately -- `releaseLock` now raises on failures it used to
-    // absorb, and letting one out of here would replace a real destroy error
-    // and abort a `--all` run over a lock that lapses on its own -- so the
-    // assertion moves to what this test was written to fence: the handler.
     const before = process.listeners('SIGINT');
     const base = makeCtx(vi.fn().mockResolvedValue(undefined));
     const ctx = {
@@ -317,11 +215,7 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
 
     await expect(runDestroyForStack('TestStack', makeState('Table'), ctx)).resolves.toBeDefined();
 
-    // Assert the failure was OBSERVED. Without this the rejecting-release
-    // fixture proves nothing: the inner catch makes the throw invisible, so
-    // the test becomes byte-equivalent to its resolved-release sibling and
-    // stops discriminating anything -- which is what a review round found it
-    // had silently become.
+    // Assert the warning: the rejection is caught, so nothing else proves the release failed.
     expect(logs.warn.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
       'Failed to release lock'
     );
@@ -329,12 +223,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
   });
 
   it('removes it when the LOGGING throws, the one path left that reaches the finally', async () => {
-    // Since the release is caught, nothing else in that inner `try` can throw
-    // -- which means the inner `finally` had become indistinguishable from
-    // code inlined at the end of the try, and every test here passed with it
-    // emptied. This is the remaining live path, and it is not hypothetical:
-    // this repo has measured `threw=EPIPE releaseLock=0 leakedListeners=1`
-    // from stdout under `--verbose | head`.
     const before = process.listeners('SIGINT');
     const { ctx } = makeCtx(vi.fn().mockResolvedValue(undefined));
     logs.debug.mockImplementation((msg: unknown) => {
@@ -351,10 +239,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
     }
   });
   it('releases the lock when the nested-child secret-principal WARNING throws (EPIPE on stderr)', async () => {
-    // The warning is computed from the record the lock now protects, so it
-    // runs with the lock HELD; it used to run before the main `try`, where a
-    // throw (stderr closed under `2>&1 | head`) stranded the lock for its TTL
-    // and leaked the SIGINT listener.
     const before = process.listeners('SIGINT');
     const { ctx, releaseLock } = ctxObservingRelease();
     const child = {
@@ -370,8 +254,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
       },
       parentStack: 'Parent',
     } as unknown as StackState;
-    // Under-lock re-read (#5220): the same child record, so it must not
-    // pre-empt the WARNING throw this case is actually about.
     (ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockResolvedValue({
       state: child,
       etag: 'e',
@@ -397,9 +279,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
   });
 
   it('drains a pending incremental state write BEFORE releasing, even when the loop throws', async () => {
-    // A throw between scheduling a per-resource persist and the in-`try`
-    // flush leaves that write pending; the release step must await it, or the
-    // write lands after the lock is gone (issue #804's chain).
     const order: string[] = [];
     const base = makeCtx(vi.fn().mockResolvedValue(undefined));
     const ctx = {
@@ -423,8 +302,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
         }),
       } as unknown as LockManager,
     };
-    // B (depends on A) is deleted first and schedules a persist; A's delete,
-    // dispatched once B's settles, then throws out of the delete walk.
     const state = makeState('A');
     state.resources['B'] = { ...state.resources['A']!, dependencies: ['A'] };
     let armed = false;
@@ -436,14 +313,11 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
         return deletionPolicyA;
       },
     });
-    // Under-lock re-read (#5220): the same two-resource record, so it must
-    // not pre-empt the mid-loop EPIPE throw this case is actually about.
     (ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockResolvedValue({
       state,
       etag: 'e',
     });
-    // Armed by B's resource line (its delete settled), so only the walk's
-    // dispatch of A reads A's policy after it.
+    // Arm on B's resource line, so that only the dispatch of A reads A's policy afterwards.
     logs.info.mockImplementation((msg: unknown) => {
       const line = String(msg);
       if (/\bB\b/.test(line) && line.includes('AWS::DynamoDB::Table')) armed = true;
@@ -458,11 +332,6 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
     expect(order).toEqual(['save', 'release']);
   });
 
-  /**
-   * The strong-ref refusal path (go-to-k/cdkd#2174): a consumer that appears
-   * between the pre-flight scan and the under-lock one makes the runner release
-   * on its own path, before the main `try` opens. It owes the same ordering.
-   */
   function producerState(): StackState {
     return { ...makeState('Table'), outputs: { Out: 'v' } };
   }
@@ -481,15 +350,10 @@ describe('runDestroyForStack releases the lock BEFORE unregistering its SIGINT h
         ...base.ctx,
         stateBackend: {
           ...base.ctx.stateBackend,
-          // Pre-flight scan: no consumers. Under-lock scan: one.
           listStacks: vi
             .fn()
             .mockResolvedValueOnce([])
             .mockResolvedValue([{ stackName: 'Consumer', region: REGION }]),
-          // The producer's OWN under-lock re-read (#5220) must see its own
-          // unchanged record; `scanActiveConsumers` separately reads the
-          // CONSUMER's record by its own name. Same mock, keyed on which
-          // stack is asked for.
           getState: vi.fn(async (name: string) =>
             name === 'Consumer'
               ? { state: consumerState, etag: '"e"' }

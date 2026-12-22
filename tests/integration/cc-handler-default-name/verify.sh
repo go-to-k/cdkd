@@ -1,43 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd un-named DocumentDB, DAX, DMS and Backup resources whose
-# Cloud Control handler may pick a digit-first name (issue #8086).
-#
-# None of these types has an SDK provider, so each goes through Cloud Control.
-# Each schema leaves the name optional, and the handler names an un-named one
-# with a random string that may start with a digit, which the service refuses
-# ("Identifiers must begin with a letter"): about one create in four failed.
-# cdkd now fills a generated, stack-derived name on the create
-# (`FALLBACK_NAME_RULES` in `src/provisioning/resource-name/fallback-rules.ts`),
-# as CloudFormation generates one, and takes it back out of the update bag.
-#
-# Phases:
-#   1. Deploy a VPC (no NAT), an SNS topic, a bucket and, none of
-#      them named: three DocumentDB cluster parameter groups, a DocumentDB
-#      subscription, a DAX parameter group and subnet group, a DMS
-#      subscription and endpoint, and a Backup report plan. Assert: the deploy
-#      succeeds; state records each on the Cloud Control route; AWS names each
-#      after the stack (`cdkdcchandlerdefaultname-...`, any case, `_` for
-#      Backup), never the handler's random name, starting with a letter.
-#   2. `cdkd diff` reports no changes.
-#   3. UPDATE (CDKD_TEST_UPDATE=true: the DAX subnet group's description, the
-#      DMS endpoint's port). Assert each reached AWS in place under the same
-#      name; a diff under the same mode is clean.
-#   4. Destroy. Assert every resource above and the state file are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -58,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 export AWS_PAGER=""
@@ -68,14 +31,11 @@ STACK="CdkdCcHandlerDefaultName"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# Every name cdkd generates here starts with the stack name; compared lowercased.
 NAME_PREFIX="cdkdcchandlerdefaultname"
 WORK_DIR=""
 
 CLEANED_UP=0
 PRE_RUN=0
-# This fixture's resources by the generated-name prefix (any case). Best-effort:
-# the sweep below runs under `set +eu`.
 names_by_prefix() { # $1 = label; stdin = one name per line
   tr '\t' '\n' | grep -v '^None$' | awk -v p="${NAME_PREFIX}" 'tolower($0) ~ "^" p "[-_]" { print }'
 }
@@ -109,10 +69,8 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded them leaves resources nothing
-  # here knows, named NAME_PREFIX... The account is shared and a peer may be
-  # running this fixture, so only this run's own teardown deletes by name:
-  # before the run, a match is reported and stops it.
+  # Shared account: delete by name only in this run's own teardown; a match before the run stops
+  # it.
   LEFT_BY_NAME=""
   case "${NAME_PREFIX}" in
     cdkdcchandlerdefaultname)
@@ -174,7 +132,6 @@ echo "==> Installing fixture deps"
 echo "==> Pre-run cleanup"
 PRE_RUN=1
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it.
 WORK_DIR="$(mktemp -d)"
 PRE_RUN=0
 CLEANED_UP=0
@@ -183,23 +140,18 @@ read_state() { # $1 = python expression over `s` (the state fetched into STATE_J
   printf '%s' "${STATE_JSON}" | python3 -c "import json, sys; s = json.load(sys.stdin); print($1)"
 }
 physical_id() { read_state "s['resources']['$1']['physicalId']"; }
-# A generated name: the stack name first (any case), then `-` or `_` (Backup),
-# a letter first, no doubled or trailing separator. Never the handler's random
-# `<25>-<12>`, whose first character may be a digit (go-to-k/cdkd#8086).
 assert_generated_name() { # $1 = label, $2 = name, $3 = max length
   python3 -c "import re, sys; n, p, m = sys.argv[1], sys.argv[2], int(sys.argv[3]); sys.exit(0 if n.lower().startswith(p) and re.fullmatch(r'[A-Za-z](?:[-_]?[A-Za-z0-9])*', n) and len(n) <= m else 1)" "$2" "${NAME_PREFIX}" "$3" ||
     { echo "FAIL: $1 is named '$2', not a generated ${NAME_PREFIX}... name starting with a letter, at most $3 (go-to-k/cdkd#8086)" >&2; exit 1; }
 }
 assert_clean_diff() { # $1 = phase label; runs under the caller's CDKD_TEST_UPDATE
   node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${WORK_DIR}/diff.log" 2>&1
-  # cdkd's own line (src/cli/commands/diff.ts), naming this stack.
   if ! grep -qF "No changes detected for stack ${STACK}" "${WORK_DIR}/diff.log"; then
     echo "FAIL: diff $1 is not clean. Tail:" >&2
     tail -20 "${WORK_DIR}/diff.log" >&2
     exit 1
   fi
 }
-# Each resource's name as AWS reports it (strict: a failed read fails the run).
 docdb_params_name() { aws docdb describe-db-cluster-parameter-groups --region "${REGION}" --db-cluster-parameter-group-name "$1" --query 'DBClusterParameterGroups[0].DBClusterParameterGroupName' --output text; }
 docdb_sub_field() { aws docdb describe-event-subscriptions --region "${REGION}" --subscription-name "$1" --query "EventSubscriptionsList[0].$2" --output text; }
 dax_params_name() { aws dax describe-parameter-groups --region "${REGION}" --parameter-group-names "$1" --query 'ParameterGroups[0].ParameterGroupName' --output text; }
@@ -208,12 +160,10 @@ dms_sub_field() { aws dms describe-event-subscriptions --region "${REGION}" --su
 dms_endpoint_field() { aws dms describe-endpoints --region "${REGION}" --filters "Name=endpoint-arn,Values=$1" --query "Endpoints[0].$2" --output text; }
 report_plan_name() { aws backup list-report-plans --region "${REGION}" --query "ReportPlans[?ReportPlanArn=='$1'].ReportPlanName | [0]" --output text; }
 
-# --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy (DocumentDB, DAX, DMS and Backup resources, none named)"
 DEPLOY_RC=0
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${WORK_DIR}/deploy.log" 2>&1 || DEPLOY_RC=$?
 cat "${WORK_DIR}/deploy.log"
-# The services' refusals of a digit-first name, as the deploy log carries them.
 if grep -qE 'Invalid (cluster parameter group|subscription) name|is not a valid identifier|must begin with a letter|start with a letter' "${WORK_DIR}/deploy.log"; then
   echo "FAIL: a Cloud Control create of an un-named resource was refused for a name not starting with a letter (go-to-k/cdkd#8086)" >&2
   exit 1
@@ -255,12 +205,10 @@ case "${REPORT_PLAN}" in *-*) echo "FAIL: report plan name '${REPORT_PLAN}' hold
 [ "$(dms_endpoint_field "${DMS_ENDPOINT_ARN}" Port)" = "3306" ] || { echo "FAIL: DMS endpoint port before the update" >&2; exit 1; }
 echo "    all nine created via cc-api under generated, letter-first names"
 
-# --- Phase 2: diff is clean -------------------------------------------------
 echo "==> Phase 2: diff (expect no changes)"
 CDKD_TEST_UPDATE= assert_clean_diff "after the create"
 echo "    diff reports no changes"
 
-# --- Phase 3: UPDATE in place -----------------------------------------------
 echo "==> Phase 3: update (DAX subnet group description, DMS endpoint port)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 [ "$(dax_subnet_field "${DAX_SUBNETS}" Description)" = "cdkd integ 8086 updated" ] ||
@@ -273,7 +221,6 @@ STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION
 CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "    updated in place under their generated names; diff under the update mode is clean"
 
-# --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -281,7 +228,6 @@ for id in "${DOCDB_PARAMS[@]}"; do
   assert_gone "DocumentDB cluster parameter group ${id} still exists after destroy" \
     aws docdb describe-db-cluster-parameter-groups --region "${REGION}" --db-cluster-parameter-group-name "${id}"
 done
-# Subscription deletes are asynchronous (`deleting`): wait them out, bounded.
 for _ in $(seq 1 60); do
   if gone_probe aws docdb describe-event-subscriptions --region "${REGION}" --subscription-name "${DOCDB_SUB}" &&
     gone_probe aws dms describe-event-subscriptions --region "${REGION}" --subscription-name "${DMS_SUB}"; then

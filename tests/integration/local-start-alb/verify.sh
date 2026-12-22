@@ -1,20 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd local start-alb pure-local integ test (Issue #86 v1)
-#
-# Boots the local ALB front-door over a 1-service / 1-target-group /
-# 1-listener fixture, asserts the front-door routes an inbound HTTP
-# request to the backing ECS service's container, and SIGTERMs cdkd to
-# assert clean teardown.
-#
-# No AWS resources are deployed — the fixture's CFn template is read
-# locally by `cdkd local start-alb` to plan the front-door + boot the
-# backing container via docker. The listener port (80) is remapped to
-# host port 8080 via `--lb-port 80=8080` so the bind succeeds without
-# root on macOS / non-privileged Linux.
-#
-# Run via `/run-integ local-start-alb` (recommended) or directly:
-#
-#     bash tests/integration/local-start-alb/verify.sh
 
 set -euo pipefail
 
@@ -27,7 +11,6 @@ TARGET="CdkdLocalStartAlbFixture:Alb"
 HOST_PORT=8080
 EXPECTED_BANNER="OK from cdkd-local-start-alb-fixture"
 
-# Orphan sweep — always runs even if the service was already killed.
 cleanup() {
   echo "==> Cleanup: stopping any leftover containers + networks"
   if [[ -n "${CDKD_PID:-}" ]] && kill -0 "${CDKD_PID}" 2>/dev/null; then
@@ -65,7 +48,6 @@ fi
 echo "==> Synthesizing fixture CDK app"
 ${CDKD} synth >/dev/null
 
-# Capture the service output so we can grep for boot banners.
 OUT_FILE=$(mktemp)
 trap 'rm -f "${OUT_FILE}"; cleanup' EXIT
 trap 'rm -f "${OUT_FILE}"; (exit 130); cleanup; exit 130' INT
@@ -78,9 +60,6 @@ ${CDKD} local start-alb "${TARGET}" \
   > "${OUT_FILE}" 2>&1 &
 CDKD_PID=$!
 
-# Wait for the service boot banner. The CLI prints
-# "Service(s) running: <Name> (N replica(s))." once every target's
-# controller has been started — that's the deterministic ready marker.
 echo "==> Waiting for boot banner (up to 90s)"
 BOOTED=0
 for _ in $(seq 1 90); do
@@ -106,7 +85,6 @@ if [[ "${BOOTED}" -ne 1 ]]; then
   exit 1
 fi
 
-# Assert the front-door listening banner names the remapped host port.
 if ! grep -qE "ALB front-door: https?://[^[:space:]]+:${HOST_PORT} " "${OUT_FILE}"; then
   echo "FAIL: expected an 'ALB front-door' banner on host port ${HOST_PORT}"
   echo "----- service output -----"
@@ -116,10 +94,7 @@ if ! grep -qE "ALB front-door: https?://[^[:space:]]+:${HOST_PORT} " "${OUT_FILE
 fi
 
 echo "==> Sending HTTP request to local front-door at http://127.0.0.1:${HOST_PORT}/"
-# The local front-door routes the request to the backing busybox
-# container, which serves a fixed banner. Retry-with-backoff because
-# the front-door may flip to ready a beat before the busybox httpd
-# inside the container finishes binding port 80.
+# Retry: the front-door can be ready before busybox httpd binds port 80.
 RESPONSE=""
 HTTP_OK=0
 for attempt in $(seq 1 30); do

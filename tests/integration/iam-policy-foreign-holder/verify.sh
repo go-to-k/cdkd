@@ -1,38 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd IAM::Policy create onto a principal that already holds an
-# inline policy of the same name (go-to-k/cdkd#7432).
-#
-# Put{Role,Group,User}Policy replaces a same-named inline policy. Before the
-# fix, cdkd's IAM::Policy create sent it blindly, so another owner's policy on
-# an imported role was overwritten, recorded as the stack's, and deleted by
-# `cdkd destroy`, where CloudFormation refuses the create with "The policy
-# <name> already exists on the role <role>.".
-#
-# Phase 1: create the "other owner's" role and its inline policy `Shared` out
-#          of band; deploy the stack without the policy.
-# Phase 2: deploy the template's `iam.Policy` named `Shared` on that role. The
-#          deploy must FAIL with the refusal, and the other owner's policy
-#          must survive the failed deploy (and its rollback) untouched.
-# Phase 3: remove that policy and re-deploy: the create now succeeds (negative
-#          control: the guard does not refuse an ordinary create).
-# Phase 4: move the policy to another construct id: the new logical id is
-#          created while the old record still writes the name, which is the
-#          stack's own holder, so it succeeds, and the old id's delete keeps
-#          the name (#4156).
-# Phase 5: destroy; assert the stack's policy and state are gone.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,13 +22,11 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdIamPolicyForeignHolderExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 EXT_ROLE="cdkd-integ-iampol-foreign-${REGION}"
@@ -91,8 +58,6 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# The role's inline `Shared` document, key-sorted, or the empty string when it
-# holds none. Any other read failure fails the run.
 ext_policy() {
   local out
   if out="$(aws iam get-role-policy --role-name "${EXT_ROLE}" --policy-name Shared --query PolicyDocument --output json 2>&1)"; then
@@ -126,8 +91,6 @@ if [ "${RC}" -eq 0 ]; then
   exit 1
 fi
 MARKER="The policy Shared already exists on the role ${EXT_ROLE}."
-# Sentinel: a second phrase of the same refusal, so a reworded refusal fails
-# loudly instead of reading as "some other failure".
 SENTINEL="which this stack does not own"
 if ! grep -qF "${MARKER}" <<<"${OUT}"; then
   if grep -qF "${SENTINEL}" <<<"${OUT}"; then

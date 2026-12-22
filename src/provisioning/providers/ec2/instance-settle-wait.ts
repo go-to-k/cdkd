@@ -19,63 +19,32 @@ import {
 import type { SecretMasker } from '../../../types/resource.js';
 
 /**
- * The waits after the asynchronous `AWS::EC2::Instance` update calls
- * (go-to-k/cdkd#7132). `MonitorInstances` answers `pending` and
- * `UnmonitorInstances` `disabling`, `ModifyInstanceMetadataOptions` answers
- * `pending`, and the IAM instance profile associate / replace / disassociate
- * calls answer `associating` / `disassociating`. Measured us-east-1: the
- * first DescribeInstances read right after `MonitorInstances` still read
- * `disabled` (4/4 trials) and after `UnmonitorInstances` `enabled` (3/4),
- * the metadata options read `pending` (1/8), and the association read
- * `associating` / `disassociating`; each settled within ~0.8 s.
- * CloudFormation's update completes only once they have (an update changing
- * all three took ~4 s, and the read right after `UPDATE_COMPLETE` was
- * terminal with the new values), while returning earlier froze the drift
- * baseline on the old value (`read-instance-state.ts` reads `pending` as
- * monitoring on, and DescribeInstances can show the old profile).
- *
- * None of these has an asynchronous failure status, so the wait ends on the
- * requested settled state, or THROWS non-retryably on its poll cap or the
- * enclosing per-resource deadline (`--resource-timeout`): the change is not
- * confirmed, never reported as applied, and a retry would send it again.
- * Ctrl-C-aware. A throttled or 5xx read counts as one more pending poll, since
- * the change itself was accepted; any other read failure ends the wait,
- * unchanged. `--no-wait` (`CDKD_NO_WAIT=true`) skips every wait, as for the
- * #7157 waits (maintainer decision there). Each wait runs only on the path
- * that sent its call, so an update that does not touch the setting makes no
- * new AWS call.
+ * These calls answer a pending state and reads lag; returning early freezes the drift baseline on
+ * the old value.
  */
 
 export interface InstanceSettleWaitOptions {
   readonly maskSecrets: SecretMasker;
   readonly debug: (message: string) => void;
-  /** Overrides for tests. */
   readonly pollMs?: number;
   readonly maxPolls?: number;
 }
 
-/** The instance a wait reads, with its options. */
 export interface InstanceSettleSite extends InstanceSettleWaitOptions {
   readonly client: EC2Client;
   readonly logicalId: string;
   readonly instanceId: string;
 }
 
-/** Re-read every second, for up to 2 minutes (each settled in ~0.8 s). */
 export const INSTANCE_SETTLE_POLL_MS = 1000;
 export const INSTANCE_SETTLE_POLLS = 120;
-/**
- * Reads right after `ModifyInstanceMetadataOptions` that may still show the
- * options from before it, `applied`, before the wait takes `applied` as the
- * result.
- */
+/** Reads right after ModifyInstanceMetadataOptions can still show the old options as `applied`. */
 export const METADATA_STALE_READ_GRACE_POLLS = 5;
 
 async function pollUntilSettled<T>(
   what: string,
   opts: InstanceSettleWaitOptions,
   read: () => Promise<T>,
-  /** `'settled'`, `'pending'`, or a failure to throw. */
   judge: (value: T, poll: number) => 'settled' | 'pending' | Error,
   describeLast: (value: T | undefined) => string
 ): Promise<void> {
@@ -91,8 +60,8 @@ async function pollUntilSettled<T>(
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      // The engine's deadline does not cancel this call chain, so a wait that
-      // outlived it would keep polling with nobody waiting on it.
+      // The engine's deadline does not cancel this call chain, so check it here or polling
+      // continues.
       if (enclosingDeadlineRemainingMs() <= 0) {
         throw markNonRetryable(
           new Error(
@@ -141,12 +110,6 @@ async function describeInstance(
   return resp.Reservations?.[0]?.Instances?.[0];
 }
 
-/**
- * After `MonitorInstances` (`enabled` true) / `UnmonitorInstances` (false):
- * wait until `Monitoring.State` reads `enabled` / `disabled`. The state from
- * before the call is what the first read can still answer, so any other state
- * is pending.
- */
 export async function waitForInstanceMonitoringSettled(
   opts: InstanceSettleSite,
   enabled: boolean
@@ -162,13 +125,6 @@ export async function waitForInstanceMonitoringSettled(
   );
 }
 
-/**
- * After `ModifyInstanceMetadataOptions`: wait until `MetadataOptions.State`
- * reads `applied`. An `applied` read whose values still differ from the
- * request can be the options from before the call, so it counts only after
- * {@link METADATA_STALE_READ_GRACE_POLLS} polls (AWS may also normalize a
- * value, which must not fail the deploy).
- */
 export async function waitForInstanceMetadataOptionsSettled(
   opts: InstanceSettleSite,
   requested: InstanceMetadataOptionsRequest
@@ -192,19 +148,14 @@ export async function waitForInstanceMetadataOptionsSettled(
   );
 }
 
-/** What {@link waitForInstanceProfileAssociationSettled} waits for. */
 export type InstanceProfileAssociationTarget =
   | {
-      /** After `AssociateIamInstanceProfile` / `ReplaceIamInstanceProfileAssociation`. */
       readonly kind: 'associated';
-      /** The association id the call answered, when it answered one. */
       readonly associationId?: string | undefined;
-      /** The requested profile, matched when no association id was answered. */
       readonly arn?: string | undefined;
       readonly name?: string | undefined;
     }
   | {
-      /** After `DisassociateIamInstanceProfile`. */
       readonly kind: 'disassociated';
       readonly associationId: string;
     };
@@ -220,14 +171,6 @@ function profileMatches(
   return name !== undefined && live.endsWith(`/${name}`);
 }
 
-/**
- * After the IAM instance profile associate / replace (`kind: 'associated'`):
- * wait until the new association reads `associated`. It reading
- * `disassociated` fails (the profile is not bound and never will be by this
- * call); it being absent, or `associating`, is pending (the list can lag the
- * call). After a disassociate: wait until the association is gone or reads
- * `disassociated`.
- */
 export async function waitForInstanceProfileAssociationSettled(
   opts: InstanceSettleSite,
   target: InstanceProfileAssociationTarget

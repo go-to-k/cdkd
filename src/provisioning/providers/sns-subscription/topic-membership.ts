@@ -6,24 +6,11 @@ import {
 } from '@aws-sdk/client-sns';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
-/** The pause before the one re-read that confirms an `absent` answer. Mutable for tests. */
 export const membershipTiming = { absentRecheckMs: 2000 };
 
 /**
- * Whether the subscription `attributes` (a `GetSubscriptionAttributes` answer
- * for `subscriptionArn`) describe is still on its topic (go-to-k/cdkd#6711):
- *
- * - `gone`: the topic is `NotFound`, or it does not list the subscription on a
- *   read and on one re-read {@link membershipTiming}`.absentRecheckMs` later,
- *   so a listing that lags a fresh `Subscribe` is not reported as a deletion
- *   (a failed UPDATE's record is dropped on a `RESOURCE_NOT_FOUND`).
- * - `unconfirmable`: the topic is in another account than the subscription's
- *   `Owner` and refuses the subscriber `ListSubscriptionsByTopic` (a topic
- *   policy usually grants another account `sns:Subscribe` only), so the caller
- *   keeps the answer it had before this read existed.
- * - `listed`: otherwise, when the read succeeded.
- *
- * Any other failure is thrown ({@link readTopicMembership}).
+ * Re-read before `gone`: the listing can lag a fresh Subscribe. A cross-account topic may refuse
+ * the list call (`unconfirmable`).
  */
 export async function confirmTopicMembership(
   client: SNSClient,
@@ -62,27 +49,8 @@ export async function confirmTopicMembership(
 }
 
 /**
- * Whether a subscription `GetSubscriptionAttributes` answered for is still on
- * its topic (go-to-k/cdkd#6711).
- *
- * SNS keeps answering `GetSubscriptionAttributes` for a subscription whose
- * topic was deleted, or deleted and re-created under the same name, with the
- * attributes of a live one, while `ListSubscriptionsByTopic` no longer lists it
- * and nothing published to the topic reaches it. The topic's own list is the
- * answer that matches delivery, so a subscription it does not list is gone.
- *
- * - `listed`: the topic lists the subscription's ARN. A subscription still
- *   `PendingConfirmation` is listed under that literal instead of its ARN, so
- *   for one (`pending`) an entry of that spelling with the same `Protocol` and
- *   `Endpoint` counts (the endpoint compared with any basic-auth password
- *   masked, as the list spells it): SNS keeps one subscription per (topic,
- *   protocol, endpoint).
- * - `absent`: the topic exists and does not list it.
- * - `topic-gone`: the topic itself is `NotFound`.
- *
- * Paginated, stopping at the page that lists it. Any other failure (an access
- * denied, a throttle) is thrown, so the caller reports the read as failed
- * rather than as clean or deleted.
+ * SNS answers GetSubscriptionAttributes even after the topic is deleted; a pending subscription is
+ * listed as `PendingConfirmation`, not its ARN.
  */
 export async function readTopicMembership(
   client: SNSClient,
@@ -123,10 +91,8 @@ export async function readTopicMembership(
 }
 
 /**
- * An http(s) endpoint with its basic-auth password replaced by `****`.
- * `GetSubscriptionAttributes` returns the password in the clear, while
- * `ListSubscriptionsByTopic` returns it as `****` (measured), so the pending
- * match compares both in the masked spelling.
+ * ListSubscriptionsByTopic masks a basic-auth password as `****`; GetSubscriptionAttributes
+ * returns it in the clear.
  */
 function maskUrlPassword(endpoint: string): string {
   return endpoint.replace(/^(https?:\/\/[^:/?#@]*:)[^/?#@]*@/i, '$1****@');

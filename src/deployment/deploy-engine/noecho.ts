@@ -19,6 +19,7 @@ import {
   maskWholeValue,
   noEchoCoordinatesOf,
   noEchoLeavesOf,
+  readsNoEchoSource,
   noEchoParameterPlaintextsOf,
   valueAtCoordinate,
   type NoEchoCoordinate,
@@ -33,6 +34,7 @@ import { declaresNoEcho } from '../noecho-declared.js';
 import type { NoEchoValueMacs, PassedSecretMacsMember } from '../noecho-value-macs.js';
 import { noEchoExactEchoLeavesOf } from './noecho/echo-fidelity.js';
 import { echoesPublicProperty } from '../secret-redaction/public-provenance.js';
+import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 
 /**
  * One deploy's `NoEcho` positional-arm state (go-to-k/cdkd#4043, #2449,
@@ -230,8 +232,20 @@ export function noEchoParameterNamesOf(
  */
 export function noEchoAttributeNamesOf(record: ResourceState | undefined): string[] | undefined {
   const field = record?.noEchoAttributeNames as unknown;
-  if (!Array.isArray(field) || !field.every((name) => typeof name === 'string')) return undefined;
-  return field as string[];
+  const recorded =
+    Array.isArray(field) && field.every((name) => typeof name === 'string')
+      ? (field as string[])
+      : undefined;
+  // go-to-k/cdkd#8832: a create-only credential is declared by its TYPE, so a
+  // record an older binary wrote (plaintext, no field) reads as declared too.
+  const byType = createOnlyCredentialAttributesOf(record?.resourceType).filter(
+    (name) =>
+      record?.attributes !== undefined &&
+      Object.hasOwn(record.attributes, name) &&
+      recorded?.includes(name) !== true
+  );
+  if (byType.length === 0) return recorded;
+  return [...(recorded ?? []), ...byType];
 }
 
 /**
@@ -480,6 +494,11 @@ function noEchoAttributeNamesFor(
   const prior = noEchoAttributeNamesOf(record);
   for (const name of prior ?? []) {
     if (Object.hasOwn(attributes, name) && holdsMaskLeaf(attributes[name])) names.add(name);
+  }
+  // go-to-k/cdkd#8832: a create-only credential is masked whatever wrote the
+  // record (a carried journal copy, an older binary's plaintext).
+  for (const name of createOnlyCredentialAttributesOf(record.resourceType)) {
+    if (Object.hasOwn(attributes, name)) names.add(name);
   }
   if (declared === undefined && prior === undefined && !echoed) return undefined;
   return [...names].sort();
@@ -742,6 +761,23 @@ export function maskOutputsByPosition(
     }
   }
   const coordinates: NoEchoCoordinate[] = noEchoCoordinatesOf(templateValues, outputs, sources);
+  // go-to-k/cdkd#8832: an output DERIVED from a masked attribute resolves to
+  // `prefix-***` (or `Kioq`, the mask's base64) once the attribute is held
+  // only as the mask, and a later consumer reading it would send that as a
+  // value. It persists `***` whole, as the create deploy's containment rule
+  // wrote it, so the consumer's whole-mask recovery or refusal applies.
+  const attributesOnly: NoEchoPositionSources = { ...sources, parameters: new Set() };
+  for (const [name, value] of Object.entries(outputs)) {
+    if (
+      typeof value === 'string' &&
+      !isMaskLeaf(value) &&
+      Object.hasOwn(templateValues, name) &&
+      readsNoEchoSource(templateValues[name], attributesOnly) &&
+      !coordinates.some((c) => c.length === 1 && c[0] === name)
+    ) {
+      coordinates.push([name]);
+    }
+  }
   if (coordinates.length === 0) return outputs;
   // An export ALIAS key the source does not name holds the same value as its
   // output: masked with it.

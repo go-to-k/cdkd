@@ -2,13 +2,6 @@ import type { DeleteOrderingResource, ImplicitDeleteEdge } from './implicit-dele
 
 const BAND_FUNCTION = /\bANOMALY_DETECTION_BAND\s*\(/i;
 
-/**
- * Whether an `AWS::CloudWatch::Alarm` bag alarms on an anomaly detection
- * band: a `ThresholdMetricId` (CloudWatch accepts it only for a band
- * threshold), or a `Metrics` entry whose `Expression` calls
- * `ANOMALY_DETECTION_BAND`. The `Expression` arm backs `ThresholdMetricId`
- * up; an expression that is still an intrinsic object is not matched.
- */
 function alarmsOnBand(bag: Record<string, unknown> | undefined): boolean {
   if (!bag) return false;
   const threshold: unknown = bag['ThresholdMetricId'];
@@ -23,18 +16,8 @@ function alarmsOnBand(bag: Record<string, unknown> | undefined): boolean {
 }
 
 /**
- * An alarm on an anomaly detection band is deleted BEFORE every
- * `AWS::CloudWatch::AnomalyDetector` deleted with it (go-to-k/cdkd#8608).
- * CloudWatch creates the model a band alarm needs when the alarm is
- * evaluated while no detector exists, so a detector deleted first comes
- * back minutes later, untracked, after the destroy reported it gone. The
- * alarm names the detector by metric, never by `Ref`, so no recorded edge
- * orders the two.
- *
- * Every band alarm goes before every detector, without matching the metric:
- * a detector's delete never needs an alarm, so the over-approximation costs
- * only parallelism, and a metric-math detector or a resolved dimension
- * cannot be missed.
+ * Band alarms are deleted before any detector: CloudWatch re-creates a deleted model when a band
+ * alarm is evaluated without one.
  */
 export function anomalyBandDeleteEdges(
   resources: Record<string, DeleteOrderingResource>,

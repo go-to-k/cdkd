@@ -57,15 +57,8 @@ import {
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
- * Find the EMR instance group or fleet each planned resize addresses
- * (go-to-k/cdkd#5422), BEFORE any call that changes AWS: a target that cannot
- * be found refuses the whole update with nothing applied. A group or fleet is
- * found by its role; a TASK one by its `Name` when declared (CloudFormation
- * tells them apart by name), else by its instance type. Anything but exactly
- * one match is refused, as is a `Name` recorded as a `{{resolve:...}}`
- * reference: the resolved value ADDRESSES the call, and a rotated secret
- * could name another group (the delegates never exempt their `JobFlowId` /
- * `ClusterId` for the same reason).
+ * Resolve every target before any mutating call. Refuse secret-derived names: rotation could
+ * address another group.
  */
 export async function resolveInstancesTargets(
   this: EMRClusterProvider,
@@ -88,7 +81,6 @@ export async function resolveInstancesTargets(
     shapeOf: (candidate: T) => Record<string, string | undefined> | undefined
   ): string => {
     const name = resize.next['Name'];
-    // The member that ADDRESSES a TASK group or fleet (CORE goes by role).
     const matchKey = typeof name === 'string' ? 'Name' : 'InstanceType';
     if (resize.type === 'TASK' && isSecretDerivedValue(resize.prev[matchKey], IDENTITY_MASK)) {
       refuse(
@@ -102,9 +94,6 @@ export async function resolveInstancesTargets(
       if (typeof name === 'string') {
         matches = candidates.filter((c) => c.Name === name);
       } else {
-        // An unnamed task group: its instance type, market (CloudFormation's
-        // default ON_DEMAND) and bid price, so an ON_DEMAND + SPOT pair of
-        // one type is told apart. A fleet has no such shape.
         const want: Record<string, unknown> = {
           InstanceType: resize.next['InstanceType'],
           Market: resize.next['Market'] ?? 'ON_DEMAND',
@@ -115,7 +104,6 @@ export async function resolveInstancesTargets(
           return (
             shape === undefined ||
             Object.entries(want).every(([key, value]) =>
-              // A bid price is a decimal string: "0.1" and "0.10" are one price.
               key === 'BidPrice'
                 ? Number.parseFloat(String(shape[key])) === Number.parseFloat(String(value))
                 : shape[key] === value
@@ -170,24 +158,7 @@ export async function resolveInstancesTargets(
   };
 }
 
-/**
- * Apply the resolved group and fleet changes (go-to-k/cdkd#5422) through the
- * `AWS::EMR::InstanceGroupConfig` / `InstanceFleetConfig` providers' own
- * `update()`, which issue `ModifyInstanceGroups` / `PutAutoScalingPolicy` /
- * `RemoveAutoScalingPolicy` / `ModifyInstanceFleet` and wait for the resize to
- * settle, so the two paths share one resize and one wait. One at a time,
- * since EMR refuses a resize while another is in progress, under ONE shared
- * wait budget (`maxWaitMs` from the start of `update()`), so the sum stays
- * inside `getMinResourceTimeoutMs()`. A delegate's failure is re-stated for
- * the cluster, naming the `Instances` path. The group delegate waits for
- * `RunningInstanceCount` to equal the requested count, so a managed-scaling
- * or auto-scaling policy that holds the group elsewhere keeps it waiting
- * until the budget runs out (the delegate's own behaviour).
- *
- * Not atomic: a `Set*` call or resize that succeeded stays applied when a
- * later one fails. State keeps the old values, so the next deploy converges;
- * a rollback that reverts a group EMR still reads `RESIZING` can be refused.
- */
+/** Resize one at a time (EMR refuses concurrent resizes) under one shared wait budget. */
 export async function applyInstancesResizes(
   this: EMRClusterProvider,
   logicalId: string,
@@ -200,7 +171,6 @@ export async function applyInstancesResizes(
   const options = (resize: InstancesResize): { pollIntervalMs: number; maxWaitMs: number } => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      // Never start a resize there is no time left to wait for.
       throw new ProvisioningError(
         safeMsg`Timed out before applying Instances.${resize.path} to EMR cluster ${clusterId}: the earlier resizes used the whole wait (${String(Math.round(sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs) / 60000))} min)`,
         'AWS::EMR::Cluster',
@@ -215,9 +185,6 @@ export async function applyInstancesResizes(
     try {
       await run();
     } catch (error) {
-      // The delegates throw a ProvisioningError whose message is already
-      // masked (their catch and waits go through `context.maskSecrets`);
-      // anything else reaches update()'s own wrap unchanged.
       if (!(error instanceof ProvisioningError)) throw error;
       throw new ProvisioningError(
         safeMsg`Failed to apply Instances.${resize.path} to EMR cluster ${clusterId}: ` +
@@ -235,7 +202,6 @@ export async function applyInstancesResizes(
       InstanceCount: side['InstanceCount'],
       AutoScalingPolicy: side['AutoScalingPolicy'],
     });
-    // Outside `restated`: a spent budget is the cluster's own refusal.
     const delegateOptions = options(resize);
     await restated(resize, () =>
       new EMRInstanceGroupConfigProvider(delegateOptions).update(
@@ -255,7 +221,6 @@ export async function applyInstancesResizes(
       TargetOnDemandCapacity: side['TargetOnDemandCapacity'],
       TargetSpotCapacity: side['TargetSpotCapacity'],
     });
-    // Outside `restated`: a spent budget is the cluster's own refusal.
     const delegateOptions = options(resize);
     await restated(resize, () =>
       new EMRInstanceFleetConfigProvider(delegateOptions).update(
@@ -279,52 +244,19 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  // The ONE wait budget every resize below shares (applyInstancesResizes).
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   const resizeDeadline = Date.now() + sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs);
 
   const changed = (key: string): boolean => !jsonEqual(properties[key], previousProperties[key]);
 
-  // The deploy diff classifies an `Instances` change as a replacement unless
-  // only members CloudFormation updates in place moved (go-to-k/cdkd#5418,
-  // `emrClusterInstancesReplaced`). This method applies those members
-  // (go-to-k/cdkd#5422, `planInstancesInPlace`), and refuses a replacing
-  // member as defence in depth (the diff was bypassed).
   const nextInstances = (properties['Instances'] ?? {}) as Record<string, unknown>;
   const prevInstances = (previousProperties['Instances'] ?? {}) as Record<string, unknown>;
 
-  // Issue [#2610] sites 2 and 3. Both refusals below advise a replacement,
-  // and BOTH advices were wrong in two independent ways.
-  //
-  // 1. `AWS::EMR::Cluster` is in `STATEFUL_TYPES`, so the deploy engine's
-  //    `--replace` fallback refuses it a second time with
-  //    STATEFUL_REPLACE_BLOCKED unless `--force-stateful-recreation` is also
-  //    passed. Name the full flag set upfront, as the `AWS::Logs::LogGroup`
-  //    guard does (issue [#2558]).
-  // 2. Neither flag can clear `Instances.TerminationProtected`: the
-  //    replacement's DELETE runs from the deploy engine, which never sets
-  //    `DeleteContext.removeProtection` — `delete()` below gates its
-  //    `SetTerminationProtection` flip-off on exactly that field. See
-  //    `../replacement-protection-advice.ts`.
-  //
-  // The RECORDED bag is the one to read: both refusals fire before any
-  // `SetTerminationProtection` / `ModifyCluster*` call in this method, so at
-  // this point AWS still holds what `previousProperties` records.
-  // A THUNK, not a value: both refusals are defence-in-depth arms that fire
-  // only when the replacement layer was bypassed, so building an ~900-char
-  // sentence on every ordinary `update()` would be pure waste.
+  // Replacement also needs `--force-stateful-recreation`, and neither flag clears
+  // `TerminationProtected`.
   const replaceRemedy = (): string => {
-    // With the run's flags (go-to-k/cdkd#6245).
     const replaceFlags = deployReplaceCommand(true);
-    // `toBoolean` is the SAME predicate this provider's own wire read uses
-    // (`create()` / the `SetTerminationProtection` arm), not
-    // `isTruthyCfnBoolean`: the two disagree on `TerminationProtected: 1`,
-    // which `toBoolean` SENDS as protected while the CFn-boolean helper reads
-    // as unprotected -- so the short advice would go to a cluster AWS really
-    // is protecting. Sharing the wire's predicate is the `config-shape.ts`
-    // rule applied to a read.
+    // Use `toBoolean`, the wire's predicate: a `TerminationProtected` of `1` is sent as protected.
     return toBoolean(prevInstances['TerminationProtected']) === true
       ? protectedReplacementAdvice({
           evidence:
@@ -342,17 +274,8 @@ export async function update(
 
   let instancesPlan: InstancesInPlacePlan = EMPTY_INSTANCES_PLAN;
   if (changed('Instances')) {
-    // Whether a member's change REPLACES, judged on the deploy diff's own
-    // predicate, so the two never disagree. A position recorded as a
-    // `{{resolve:...}}` reference and handed here resolved reads as its
-    // recorded reference for this judgement only (as the top-level loop
-    // below exempts one, go-to-k/cdkd#4275): the diff compares references
-    // as written, so a reference the template EDITED in a replacing part was
-    // a replacement and never reaches this method. The in-place
-    // sub-members are planned below from the RAW sides, so an in-place edit
-    // is never dropped behind a reference that stood beside it.
-    // A `***` (NoEcho) value carries no `{{resolve:` token, so it is left
-    // as is: it compares unequal and is refused, the safe direction.
+    // Judge a resolved secret as its recorded reference, as the deploy diff does; plan in-place
+    // edits from raw sides.
     const mask = context?.maskSecrets;
     const isReplacingMember = (key: string): boolean =>
       emrClusterInstancesReplaced(
@@ -362,9 +285,6 @@ export async function update(
     const movedKeys = [
       ...new Set([...Object.keys(nextInstances), ...Object.keys(prevInstances)]),
     ].filter((key) => !jsonEqual(nextInstances[key], prevInstances[key]));
-    // An ABSENT block reads as `{}` (as `nextInstances` / `prevInstances`
-    // do), so a lone in-place member on one side is still applied; any other
-    // block that is not an object is compared whole.
     const blockIsObject = (value: unknown): boolean =>
       value == null || (typeof value === 'object' && !Array.isArray(value));
     const blocksAreObjects =
@@ -373,9 +293,6 @@ export async function update(
       ? movedKeys.some(isReplacingMember)
       : emrClusterInstancesReplaced(previousProperties['Instances'], properties['Instances']);
     if (replacing) {
-      // The members are judged key by key, so this names a member that
-      // replaces, never an in-place one moved beside it. A block that is not
-      // an object is named whole.
       const named = blocksAreObjects ? movedKeys.find(isReplacingMember) : undefined;
       const subject =
         named === undefined
@@ -392,12 +309,6 @@ export async function update(
   }
   const terminationProtectedChanged = instancesPlan.terminationProtected;
 
-  // Any changed top-level property that is neither registry-createOnly
-  // (which never reaches here) nor a known mutable one is refused. This
-  // guard fires only if the replacement layer is bypassed. A secret-derived
-  // value (a `Name`, a `KerberosAttributes` password) is recorded as its
-  // `{{resolve:...}}` reference and handed here resolved, which is no change
-  // (go-to-k/cdkd#4275).
   for (const key of Object.keys({ ...properties, ...previousProperties })) {
     if (key === 'Instances') continue;
     if (!changed(key)) continue;
@@ -420,18 +331,8 @@ export async function update(
     }
   }
 
-  // go-to-k/cdkd#8006: a REMOVED `UnhealthyNodeReplacement` resets to EMR's
-  // documented default, true, through the same SetUnhealthyNodeReplacement a
-  // declared change uses (measured 2026-12-10: the call sets it on a running
-  // cluster). A declared value is sent as declared.
-  //  - A rollback replay whose restored record lacks it puts back that
-  //    record's own reading (`restoredObservedProperties`, the #7507
-  //    pattern), else the default: the restored template omitted it, so the
-  //    cluster ran on the default.
-  //  - `drift --revert` with a baseline lacking it resets to the default the
-  //    same way.
-  // Sent even when the record already holds true: the record is not the live
-  // value (an out-of-band false is put back), and the call is idempotent.
+  // A removed `UnhealthyNodeReplacement` resets to EMR's default, true. Send it even if the record
+  // says true: the live value may differ.
   let unhealthyToSend = toBoolean(nextInstances['UnhealthyNodeReplacement']);
   if (
     instancesPlan.unhealthyNodeReplacement &&
@@ -446,19 +347,9 @@ export async function update(
     unhealthyToSend = typeof observed === 'boolean' ? observed : true;
   }
 
+  // Refuse only on a template deploy: in a replay or drift revert the block means no policy, so
+  // Remove is right.
   // cfn-verdict: emr-managed-scaling-unbuildable (dated in scripts/cfn-verdicts.ts, #8006)
-  // go-to-k/cdkd#7946: a DECLARED ManagedScalingPolicy with nothing to put
-  // (`managedScalingPolicyUnbuildable`) used to route to
-  // RemoveManagedScalingPolicy, deleting the live policy while the deploy
-  // reported success. CloudFormation fails that update and keeps the live
-  // policy (us-west-2, 2026-12-10), so a deploy refuses it before any call.
-  // (A CREATE with such a block is CloudFormation parity: no policy.)
-  //
-  // Not refused when the desired bag is a record or a readback, where the
-  // block means NO live policy, so the Remove below is the right call:
-  //  - a rollback replay: every path that recorded such a block left the
-  //    cluster with no policy (the create above, or a pre-fix update's Remove);
-  //  - `drift --revert`: `readCurrentState` spells no policy as `{}`.
   // cfn-verdict: emr-policy-block-not-object-update (dated in scripts/cfn-verdicts.ts, #8006)
   if (!context?.replayingState && !context?.desiredFromAwsReadback) {
     const nonObject = nonObjectPolicyBlock(properties);
@@ -474,8 +365,6 @@ export async function update(
         )
       );
     }
-    // Only over a policy the record says is live: from no policy, the Remove
-    // below changes nothing (CloudFormation's answer there is unmeasured).
     const previousPolicy = previousProperties['ManagedScalingPolicy'];
     if (
       changed('ManagedScalingPolicy') &&
@@ -483,9 +372,8 @@ export async function update(
       previousPolicy != null &&
       !managedScalingPolicyUnbuildable(previousProperties)
     ) {
+      // Never suggest `--replace` for this template error: the new cluster would have no policy.
       // cfn-verdict: emr-managed-scaling-no-compute-limits (dated in scripts/cfn-verdicts.ts, #8006)
-      // A template error, not an immutable property: never the `--replace`
-      // route (a new cluster would start with no policy at all).
       throw markRefusedBeforeApplying(
         markNonRetryable(
           new ProvisioningError(
@@ -500,14 +388,7 @@ export async function update(
   }
   const managedScalingChanged = changed('ManagedScalingPolicy');
 
-  // A count or capacity that is PRESENT but not a number (a `***` NoEcho
-  // value on a rollback replay, an intrinsic left unresolved) would reach
-  // the delegates as absent and be sent as 0, scaling a TASK group or fleet
-  // away. Refused before any call; a replay keeps the live size and warns.
-  // A fleet capacity REMOVED from the template has no value to send either:
-  // CloudFormation fails that update ("should have both targetOnDemandCapacity
-  // and targetSpotCapacity specified"; raw CFn A/B on go-to-k/cdkd#5422), so
-  // it is refused the same way rather than sent as 0.
+  // A non-numeric or removed capacity would be sent as 0 and scale the group or fleet away.
   // cfn-verdict: emr-fleet-capacity-removal (dated in scripts/cfn-verdicts.ts, #8006)
   const unusable = (
     resize: InstancesResize,
@@ -552,8 +433,6 @@ export async function update(
     fleets: keepNumeric(instancesPlan.fleets, FLEET_IN_PLACE_MEMBERS, true),
   };
 
-  // Every refusal above came first: now find what each resize addresses,
-  // still before any call that changes AWS.
   let instancesTargets = NO_INSTANCES_TARGETS;
   if (instancesPlan.groups.length > 0 || instancesPlan.fleets.length > 0) {
     try {
@@ -576,15 +455,7 @@ export async function update(
     }
   }
 
-  // Issue #1160: a LEFT_IN_PLACE_ON_REMOVAL property removed from the
-  // desired side has nothing to send — ModifyCluster keeps a field it is not
-  // sent, and cdkd sends no reset, as CloudFormation leaves it
-  // (LEFT_IN_PLACE_ON_REMOVAL). Counting it as a change only issued a
-  // ModifyCluster carrying no update field. Named once, and only after the
-  // update SUCCEEDED (the shared caller's warning has the same timing): a
-  // retried attempt would repeat it. Not on `drift --revert`: its previous
-  // side is an AWS readback, so a key the desired side lacks was never
-  // removed from a template.
+  // Warn only after the update succeeds, or a retried attempt repeats it.
   const removed = context?.removedProperties;
   const leftInPlaceNames = LEFT_IN_PLACE_ON_REMOVAL.filter((key) =>
     removed !== undefined
@@ -602,12 +473,6 @@ export async function update(
     );
   };
 
-  // go-to-k/cdkd#7506: a VisibleToAllUsers the desired side lacks sends
-  // nothing (CloudFormation keeps the live value; `drift --revert` keeps it
-  // too). A rollback revert whose restored record lacks it while the failed
-  // deploy's record held it puts back the restored record's own reading
-  // (`restoredObservedProperties`, the #7507 pattern), and with none usable
-  // keeps the live value and says so: `replayingState` never licenses a reset.
   let visibleToSend = toBoolean(properties['VisibleToAllUsers']);
   let visibleKept: 'deploy' | 'rollback' | undefined;
   if (visibleToSend === undefined && previousProperties['VisibleToAllUsers'] !== undefined) {
@@ -653,8 +518,7 @@ export async function update(
   // go-to-k/cdkd#8837: no write past --resource-timeout (a check before each).
   try {
     if (terminationProtectedChanged) {
-      // A removed `TerminationProtected` sends false: CloudFormation resets
-      // it too (measured, #7506: true -> false, in place).
+      // CloudFormation resets a removed `TerminationProtected` to false, in place.
       throwIfDeadlineExpired();
       await this.getClient().send(
         new SetTerminationProtectionCommand({
@@ -753,10 +617,6 @@ export async function update(
       );
     }
 
-    // Re-derive attributes so the deploy engine's state write keeps
-    // GetAtt-served attributes (MasterPublicDNS) fresh. Best-effort: the
-    // real update already succeeded, so a transient Describe failure must
-    // not fail (and roll back) the whole update.
     let cluster: Cluster | undefined;
     try {
       const resp = await this.getClient().send(
@@ -798,14 +658,6 @@ export async function update(
   }
 }
 
-/**
- * Apply a `Tags` diff via `AddTags` / `RemoveTags`. Full-tag-removal is
- * handled explicitly (a tag present before and absent now must be removed
- * via `RemoveTags` — mirrors the #981 ECR regression class where an empty
- * desired tag set silently left the old tags in place). Both sides are read
- * through `planTagDiff` (go-to-k/cdkd#3994): an unreadable record untags
- * nothing.
- */
 export async function applyTagDiff(
   this: EMRClusterProvider,
   physicalId: string,

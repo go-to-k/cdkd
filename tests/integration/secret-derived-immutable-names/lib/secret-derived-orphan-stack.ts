@@ -5,30 +5,8 @@ import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 /**
- * A failed-CREATE orphan named from a secret (go-to-k/cdkd#3869).
- *
- * `RepositoryName` comes from the fixture's secret (`repo` field). ECR
- * accepts `CreateRepository` and rejects the follow-up `PutLifecyclePolicy`
- * (`tagStatus` must be `tagged`, `untagged` or `any`), so the provider proves
- * it made the repository before failing and the deploy, run with
- * `--no-rollback`, journals it (`physicalIdRecoveredFromError: true`). No
- * state record holds it, so `cdkd destroy` deletes it from the journal; that
- * delete's lines must not name the repository.
- *
- * `SecretRollbackQueue`, its `QueueName` from the secret's `rbqueue` field,
- * is created FIRST (the repository depends on it) and succeeds: a COMPLETED
- * CREATE, which a rollback reverts by deleting it. That delete's lines must
- * not name the queue either.
- *
- * With `SDIN_ORPHAN_STREAM=true` the orphan is a Kinesis stream instead
- * (`SecretOrphanStream`, its `Name` from the secret's `stream` field):
- * `CreateStream` succeeds and the 9000-hour retention follow-up is rejected.
- * Its provider journals the stream's creation identity, so `cdkd destroy`
- * proves it is the one the failed deploy made and deletes it; an ECR
- * repository journals none, so it is kept (go-to-k/cdkd#4658). The fixture
- * uses the stream for the delete path's masked lines and the repository for
- * the keep path's.
- *
+ * The invalid `tagStatus` and 9000-hour retention are deliberate: the follow-up must fail after
+ * the create.
  * covers: AWS::ECR::Repository
  * covers: AWS::Kinesis::Stream
  * covers: AWS::SQS::Queue

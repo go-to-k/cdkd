@@ -6,9 +6,6 @@ import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { markNotGone } from '../../not-gone.js';
 import type { SSMParameterProvider } from '../ssm-parameter-provider.js';
 
-/**
- * Delete an SSM parameter
- */
 export async function deleteImpl(
   this: SSMParameterProvider,
   logicalId: string,
@@ -48,9 +45,6 @@ export async function deleteImpl(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFound` in a message as "already deleted": only the typed
-    // `ParameterNotFound` above means this parameter is gone (go-to-k/cdkd#2319).
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }

@@ -41,7 +41,7 @@ import {
   replaySteps,
   revertReferences,
 } from './plan.js';
-import { isReplacementOp } from './plan/classify.js';
+import { isReplacementOp, withRecreatedId } from './plan/classify.js';
 import { safe, shownLogicalId } from './messages.js';
 import {
   forwardRevisionValues,
@@ -63,6 +63,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
+import { discardedNoEchoProducers } from './unrestorable-credential.js';
 export { replaySingle } from './replay-single.js';
 
 /**
@@ -83,7 +84,7 @@ export { replaySingle } from './replay-single.js';
  *   (the pending op is left for a re-run).
  */
 export async function replayRollbackUnbound(
-  operations: CompletedOperation[],
+  journaled: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
   stackName: string,
   ctx: RollbackExecutorContext,
@@ -179,6 +180,11 @@ export async function replayRollbackUnbound(
     };
   } = {}
 ): Promise<RollbackReplayResult> {
+  // go-to-k/cdkd#7292: what each completed revert of a revision type moved.
+  const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
+  // go-to-k/cdkd#7746: what the replay's moves say, for the classifier.
+  const movedView: ReplayMoves = replayMovesOf(revisionMoves);
+  const operations = journaled.map((op) => withRecreatedId(op, stateResources, movedView));
   const orphanLogicalIds = options.orphanLogicalIds ?? new Set<string>();
   const inlinePolicyWriters = options.inlinePolicyWriters ?? new RollbackInlinePolicyWriters();
   const result: RollbackReplayResult = {
@@ -260,10 +266,8 @@ export async function replayRollbackUnbound(
   // steps: its re-create ahead of the first op naming its old copy, the
   // delete of its new copy after the last op naming that copy.
   const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger);
-  // go-to-k/cdkd#7292: what each completed revert of a revision type moved.
-  const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
-  // go-to-k/cdkd#7746: what the replay's moves say, for the classifier.
-  const movedView: ReplayMoves = replayMovesOf(revisionMoves);
+  // go-to-k/cdkd#8832: read before any op rewrites a record.
+  const discardedProducers = discardedNoEchoProducers(operations, stateResources);
   // go-to-k/cdkd#6591: logical id -> addresses of each secret whose revert
   // regenerated its value in this replay.
   const regenerated = new Map<string, Set<string>>();
@@ -493,7 +497,8 @@ export async function replayRollbackUnbound(
         );
         if (settled) settledLostIds.add(op.logicalId);
         return settled;
-      }
+      },
+      discardedProducers
     );
     if (postponed) {
       if (pendingRegeneration !== undefined) {

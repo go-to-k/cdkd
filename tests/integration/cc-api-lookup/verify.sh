@@ -1,45 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd `cc-api-provider` context lookup integ (go-to-k/cdkd#6542).
-#
-# The Cloud Control context provider must answer with an ARRAY (one object per
-# match, each carrying `Identifier`), as the CDK CLI does: aws-cdk-lib's
-# `ec2.PrefixList.fromLookup` and `iam.Role.fromLookup` read `value[0]`. A bare
-# object for a single match made both fail. A value an older cdkd stored in
-# `cdk.context.json` in the bare shape must be dropped and re-looked-up.
-#
-# Phases:
-#   0. Create the IAM role the stack looks up (out of band) and remove any stale
-#      `cdk.context.json`.
-#   1. Deploy. Assert `cdk.context.json` holds exactly two `cc-api-provider:`
-#      entries, each an array of length 1 whose element has `Identifier`
-#      (PrefixListId / Arn on the respective entries), and that both SSM
-#      parameters carry the live prefix list id and role ARN.
-#   2. Rewrite every entry to the OLD bare-object shape (Identifier removed),
-#      run `cdkd synth`, and assert both entries are arrays with `Identifier`
-#      again (the stale entry was dropped, re-looked-up and overwritten).
-#   3. Run the fixture-local upstream `cdk synth --no-lookups` against the SAME
-#      context file: it must succeed from the cached values alone.
-#   3b. `cdkd synth --no-lookups` succeeds on the same file, and with one
-#      entry removed refuses with the lookups-disabled error naming that key,
-#      without writing it back (go-to-k/cdkd#6883).
-#   4. Destroy, then assert both parameters and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -60,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -76,7 +37,6 @@ CONTEXT_FILE="${PWD}/cdk.context.json"
 export CDKD_CC_LOOKUP_ROLE_NAME="${ROLE_NAME}"
 export AWS_REGION="${REGION}"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 if [ -z "${STATE_BUCKET:-}" ]; then
@@ -89,13 +49,10 @@ if [ ! -f "${LOCAL_DIST}" ]; then
 fi
 command -v jq >/dev/null || { echo "FAIL: jq is required" >&2; exit 1; }
 
-# Vendored cdk CLI (issue 1485): install when node_modules is absent OR holds no
-# cdk bin, and PATH-prepend so `cdk` resolves the fixture-local CLI.
 [ -x "${PWD}/node_modules/.bin/cdk" ] || npm install
 export PATH="${PWD}/node_modules/.bin:${PATH}"
 
-# Delete one SSM parameter BY NAME; a subshell under `set +eu` so calling it
-# from the `set +eu` trap never re-arms strict mode.
+# Subshell: calling this from the `set +eu` trap must not re-arm strict mode.
 delete_param() { # usage: delete_param <name>
   (
     set +eu
@@ -122,8 +79,7 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
   fi
   rm -f "${CONTEXT_FILE}" "${CONTEXT_FILE}.tmp" "${CONTEXT_FILE}.full"
-  # The pre-run call runs in the main shell: restore strict mode, or every
-  # later failing command would be ignored.
+  # The pre-run cleanup runs in the main shell, so strict mode must be restored.
   set -eu
   return 0
 }
@@ -133,7 +89,7 @@ trap '(exit 143); cleanup; exit 143' TERM
 
 echo "==> Pre-run cleanup"
 cleanup
-# Re-arm for the real run: the pre-run call latched the flag.
+# Reset the flag that the pre-run cleanup latched.
 CLEANED_UP=0
 
 echo "==> Phase 0: create the IAM role the stack looks up"
@@ -148,8 +104,6 @@ CREATE_ERR="$(aws iam create-role --role-name "${ROLE_NAME}" \
 aws iam wait role-exists --role-name "${ROLE_NAME}"
 rm -f "${CONTEXT_FILE}"
 
-# Assert every cc-api-provider entry is an array of length 1 whose element has
-# Identifier, that there are exactly two, and that each lookup's own key is set.
 assert_context_arrays() { # usage: assert_context_arrays <label>
   local label="$1"
   local n
@@ -211,8 +165,6 @@ cdk synth --no-lookups --quiet --region "${REGION}"
 
 echo "==> Phase 3b: cdkd synth --no-lookups (go-to-k/cdkd#6883)"
 node "${LOCAL_DIST}" synth --no-lookups --region "${REGION}" >/dev/null
-# Drop one entry: the app reports it missing, and with lookups disabled cdkd
-# must refuse WITHOUT looking it up or writing the context file back.
 DROPPED_KEY="$(jq -r '[to_entries[] | select(.key | startswith("cc-api-provider:")) | .key][0]' "${CONTEXT_FILE}")"
 cp "${CONTEXT_FILE}" "${CONTEXT_FILE}.full"
 jq --arg k "${DROPPED_KEY}" 'del(.[$k])' "${CONTEXT_FILE}.full" >"${CONTEXT_FILE}"
@@ -222,8 +174,6 @@ if [ "${NO_LOOKUPS_RC}" = "0" ]; then
   echo "FAIL: cdkd synth --no-lookups succeeded with ${DROPPED_KEY} missing" >&2
   exit 1
 fi
-# Two independent markers: the refusal's opening clause, and the dropped key
-# named after `Missing context keys:` — a reword of either fails loudly.
 if ! grep -qF 'Context lookups have been disabled' <<<"${NO_LOOKUPS_ERR}" ||
   ! grep -qF "Missing context keys: '${DROPPED_KEY}'" <<<"${NO_LOOKUPS_ERR}"; then
   echo "FAIL: cdkd synth --no-lookups exited ${NO_LOOKUPS_RC} without the lookups-disabled refusal naming ${DROPPED_KEY}: ${NO_LOOKUPS_ERR}" >&2

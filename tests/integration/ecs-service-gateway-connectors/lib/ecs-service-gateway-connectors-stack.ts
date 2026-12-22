@@ -5,49 +5,17 @@ import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
 /**
- * AWS::ECS::Service `GatewayConnectors` on the SDK and Cloud Control routes.
- *
  * covers: AWS::ECS::Service
  * covers: AWS::ECS::Gateway
  * covers: AWS::ECS::GatewayClusterAssociations
- *
- * Before #5634 the property sat in the coverage map's SDK-unwired set, so a
- * Service declaring it routed WHOLE through Cloud Control (sticky
- * `provisionedBy: cc-api`). verify.sh checks the route at each step and
- * reads the value back from the service REVISION (DescribeServices has no
- * `gatewayConnectors` member):
- *
- * - phase 0 (`CDKD_INTEG_PHASE=0`): only the gateway's infrastructure role
- *   and its role-independent prerequisites, ahead of the gateway, because of
- *   go-to-k/cdkd#5661 (see the comment above the `isPhase0` return).
- * - phase 1 (`CDKD_TEST_UPDATE` unset): the gateway, the association and
- *   CreateService with a full connector.
- * - phase 2 (`true`): a CHANGED connector reaches UpdateService.
- * - phase 3 (`true,remove`): the property is DROPPED. A CloudFormation A/B
- *   (recorded on the issue) showed CloudFormation KEEPS the live connector,
- *   so cdkd must send nothing and the phase-2 connector must survive.
- * - phase 4 (`true,remove,clear`): a DECLARED empty list, the form that
- *   clears the connector under CloudFormation, must clear it here too.
- * - phases 4b–4d repeat phases 2–4, this time recreating on Cloud Control,
- *   pinning that route for removal (#8310), then returning to the SDK.
- *
- * A connector needs an `AWS::ECS::Gateway` (a host-shared ALB, so two AZs)
- * associated with the cluster, and a NAMED container port. The installed
- * aws-cdk-lib has no L1 for either gateway type nor a `gatewayConnectors`
- * member on CfnService, so all three are written as raw CFn. Neither gateway
- * type has an SDK provider, so cdkd provisions both through Cloud Control.
- *
- * Cost: desiredCount 0, so no task runs; the gateway's ALB runs for the
- * length of the test.
  */
 export class EcsServiceGatewayConnectorsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
     const updateMode = process.env.CDKD_TEST_UPDATE ?? '';
-    // verify.sh's per-run nonce. Its teardown sweep deletes a fixed-name
-    // cluster or gateway ONLY when it carries this run's tag, so a same-named
-    // resource another run (or anyone) owns is never touched.
+    // verify.sh's teardown sweep deletes a fixed-name cluster or gateway only when it carries this
+    // run's tag.
     const runId = process.env.CDKD_INTEG_RUN_ID ?? 'unset';
     const runTag = { Key: 'cdkd-integ-run-id', Value: runId };
     const isUpdate = updateMode.includes('true');
@@ -85,23 +53,17 @@ export class EcsServiceGatewayConnectorsStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'ClusterName', { value: cluster.clusterName });
 
-    // ecs-gateway-role-propagation exercises the retry for a role that has
-    // not propagated yet (#5661). Keep this test focused on connectors.
-    // Phase 0 (`CDKD_INTEG_PHASE=0`) therefore deploys only the role and
-    // everything the gateway needs that does not depend on it (VPC, cluster,
-    // task definition); verify.sh waits before phase 1 adds the gateway, the
-    // association and the service. Every later phase keeps all of them.
+    // Phase 0 deploys the role ahead of the gateway: a gateway is rejected while its new role is
+    // still propagating.
     if (isPhase0) return;
 
-    // The gateway API accepts only HTTPS on 443 today ("Only HTTPS on port
-    // 443 is currently supported"), with no certificate to supply.
+    // The gateway API accepts only HTTPS on port 443, with no certificate to supply.
     const gateway = new cdk.CfnResource(this, 'Gateway', {
       type: 'AWS::ECS::Gateway',
       properties: {
         GatewayName: 'cdkd-ecs-svc-gw-connectors',
         InfrastructureRoleArn: infraRole.roleArn,
-        // The API default is TRUE, which refuses the destroy (CloudFormation's
-        // delete fails the same way: "Gateway has deletion protection enabled").
+        // The API default is true, which refuses the destroy.
         DeletionProtection: false,
         Tags: [runTag],
         Configuration: {
@@ -116,12 +78,8 @@ export class EcsServiceGatewayConnectorsStack extends cdk.Stack {
         },
       },
     });
-    // The role's managed policy must be attached before the gateway builds
-    // its ALB with it, and an internet-facing ALB needs the internet gateway
-    // attached and routed first (and torn down only after it is gone, on
-    // destroy). The VPC-level `internetConnectivityEstablished` names only the
-    // InternetGateway, so depend on each public subnet's, which carries its
-    // default route and, through it, the gateway attachment.
+    // The gateway needs the role's policy and the public subnets' IGW routes first; destroy needs
+    // the reverse order.
     gateway.node.addDependency(infraRole);
     for (const subnet of vpc.publicSubnets) {
       gateway.node.addDependency(subnet.internetConnectivityEstablished);
@@ -145,11 +103,8 @@ export class EcsServiceGatewayConnectorsStack extends cdk.Stack {
     service.node.addDependency(association);
 
     const cfnService = service.node.defaultChild as ecs.CfnService;
-    // All three nested blocks (PortName, HealthCheck, Filters), so a dropped
-    // block shows; the wire spelling of every member is unit-pinned.
-    // Phase 2 changes ONLY the filters: ECS refuses a HealthCheck change
-    // under the ROLLING deployment strategy ("Target group properties cannot
-    // be changed with ROLLING deployment strategy"), CloudFormation included.
+    // ECS refuses a HealthCheck change under ROLLING deployment, so phase 2 changes only the
+    // filters.
     if (!isRemove) {
       cfnService.addPropertyOverride('GatewayConnectors', [
         {
@@ -159,7 +114,6 @@ export class EcsServiceGatewayConnectorsStack extends cdk.Stack {
         },
       ]);
     }
-    // Phase 3 declares no GatewayConnectors at all: the removal arm.
     if (isClear) {
       cfnService.addPropertyOverride('GatewayConnectors', []);
     }

@@ -28,19 +28,8 @@ import {
 import { sdkWaitPolls } from '../../resource-timeout-registry.js';
 
 /**
- * Apply a changed `DeliveryStreamEncryptionConfigurationInput` (issue
- * #5357): `StartDeliveryStreamEncryption` for a new or changed block,
- * `StopDeliveryStreamEncryption` for a removed one, as CloudFormation does
- * (both measured on a CFn stack, a removal alone and beside a Tags change).
- *
- * Both calls only START an asynchronous transition (ENABLING / DISABLING,
- * measured at 80-95 s), so the update waits for its end state. An earlier
- * transition is waited out first, and the call is skipped when the stream
- * already holds the requested state, since AWS answers
- * `InvalidArgumentException` to a Start with the customer-managed key already
- * in use and to a Stop on a stream that is not encrypted. That includes
- * `ENABLING_FAILED` after a rejected Start: measured, it reports no KeyType
- * and a Stop there is refused as "already disabled".
+ * Skip Start/Stop when the state already matches: AWS rejects a redundant call, including Stop
+ * after ENABLING_FAILED.
  */
 export async function applyEncryptionUpdate(
   this: FirehoseProvider,
@@ -58,8 +47,8 @@ export async function applyEncryptionUpdate(
   if (desired.kind === 'absent') {
     if (settled?.Status !== 'ENABLED' && settled?.Status !== 'DISABLING_FAILED') return;
     this.refuseToStartTransition(logicalId, physicalId, resourceType, 'disable');
-    // go-to-k/cdkd#5380: after the refusal, before the call: from here a
-    // failure leaves the stream in a state the record may not describe.
+    // Must stay after the refusal and before the call: a failure from here on leaves the stream
+    // unsettled.
     markUnsettled?.(ENCRYPTION_KEY);
     await this.getClient().send(
       new StopDeliveryStreamEncryptionCommand({ DeliveryStreamName: physicalId })
@@ -98,17 +87,6 @@ export async function applyEncryptionUpdate(
   );
 }
 
-/**
- * Run the wait that follows an accepted Start / Stop, and when it fails
- * (a `*_FAILED` report, a timeout, the resource deadline, Ctrl-C) warn before
- * rethrowing. A throwing `update()` leaves the PREVIOUS block in state, while
- * the stream can still finish the transition, or after a `*_FAILED` hold
- * neither setting. On a deploy the call was preceded by `markUnsettled`
- * (go-to-k/cdkd#5380), so the record names the key unsettled and the next
- * deploy reads the stream and converges it, whichever template it applies.
- * Elsewhere (a rollback revert, `drift --revert`) nothing marks it, so the
- * warning points at `cdkd drift`.
- */
 export async function warnIfUnfinished<T>(
   this: FirehoseProvider,
   logicalId: string,
@@ -134,15 +112,6 @@ export async function warnIfUnfinished<T>(
   }
 }
 
-/**
- * Refuse to START an encryption transition once the engine's per-resource
- * deadline has run out, or after Ctrl-C. The deadline does not cancel this
- * update: the engine has already failed the resource and moved on, so a
- * Start / Stop sent now would change the stream with nobody waiting on it.
- * A signal that landed during the settle wait's last read is caught here:
- * that wait returns on a settled report before it re-checks, and the latch
- * is sticky, so a fresh watch reads it.
- */
 export function refuseToStartTransition(
   this: FirehoseProvider,
   logicalId: string,
@@ -156,8 +125,7 @@ export function refuseToStartTransition(
   } finally {
     watch.dispose();
   }
-  // `remainingMs` reads the clock, so it can reach 0 before the timer that
-  // sets `expired` has run.
+  // `remainingMs` can reach 0 before the timer that sets `expired` has run.
   if (!enclosingDeadlineExpired() && enclosingDeadlineRemainingMs() > 0) return;
   throw markNonRetryable(
     new ProvisioningError(
@@ -171,15 +139,8 @@ export function refuseToStartTransition(
 }
 
 /**
- * Poll `DescribeDeliveryStream` until `done` accepts the reported
- * encryption, and return it. A `failed` report is terminal and names AWS's
- * failure description, masked, and non-retryable: a retry would only issue
- * the same call against the same key. When the stream already reported
- * `failed` before the call (`staleFailure`), that report counts only after
- * the `inProgress` status has been seen, so an earlier failure is never
- * blamed on this call. Ctrl-C stops the wait with an `InterruptedWaitError`.
- * Either way the update is not recorded, so a redeploy of the same template
- * re-reads the stream and issues only what is still missing.
+ * With `staleFailure`, a `failed` report counts only after `inProgress` is seen, so an old failure
+ * isn't blamed on this call.
  */
 export async function waitForEncryption(
   this: FirehoseProvider,
@@ -200,7 +161,6 @@ export async function waitForEncryption(
   try {
     let last: string | undefined;
     let sawInProgress = false;
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     const maxAttempts = sdkWaitPolls(
       'AWS::KinesisFirehose::DeliveryStream',
       ENCRYPTION_POLL_MAX_ATTEMPTS,
@@ -208,9 +168,8 @@ export async function waitForEncryption(
     );
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      // The engine's deadline does not cancel this update, so a wait that
-      // outlived it would keep polling with nobody waiting on it. Checked
-      // before the read, so the wait ends as the deadline does.
+      // The engine deadline does not cancel this update, so check it here or polling continues
+      // unobserved.
       if (enclosingDeadlineRemainingMs() <= 0) {
         throw markNonRetryable(
           new ProvisioningError(
@@ -230,8 +189,6 @@ export async function waitForEncryption(
       last = enc?.Status;
       if (last !== undefined && last === inProgress) sawInProgress = true;
       if (failed !== undefined && last === failed && (sawInProgress || !opts.staleFailure)) {
-        // go-to-k/cdkd#7864: AWS's Details to debug, its Type code into the
-        // message (#2319).
         const failure = enc?.FailureDescription;
         const reason = describeAwsStatusReason(
           { code: failure?.Type, message: failure?.Details },

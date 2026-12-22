@@ -8,20 +8,13 @@ import { driftLookupsBarred } from '../../drift-lookup-scope.js';
 
 const KEY = 'AutomaticBackupReplicationKmsKeyId';
 
-/** The region a KMS key or alias ARN names; `undefined` for a bare id or alias name. */
 export function kmsKeyArnRegion(key: string): string | undefined {
   return /^arn:[^:]+:kms:([^:]+):/.exec(key)?.[1];
 }
 
 /**
- * go-to-k/cdkd#8510: an instance's replicated-backup KMS key, on the AWS side
- * only. RDS reports the key ARN in the destination region; a template may name
- * the same key by its bare id, or an alias, which a read-only KMS
- * `DescribeKey` in that region resolves (only when the spellings differ, so an
- * ordinary drift run makes no call). An equal key takes the baseline's
- * spelling; a failed lookup completes nothing and warns, so the difference
- * stays visible. A key in another region than the live replication is never
- * the same key.
+ * RDS reports the key ARN; a template may use a bare id or alias. A key in another region than the
+ * live replication is never the same key.
  */
 export async function withDeclaredReplicationKey(
   this: RDSProvider,

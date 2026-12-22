@@ -5,19 +5,6 @@ import { dirname, join } from 'node:path';
 import { readWaitTable } from '../../wait-table.js';
 import { companionFiles } from '../../../scripts/provider-companion-files.ts';
 
-/**
- * Enforce that every SDK provider whose stabilization wait is gated on
- * `CDKD_FULL_WAIT` is documented in the per-type wait table of
- * `docs/cli-deploy.md`. This is the `--full-wait`-side mirror of
- * `no-wait-doc-coverage.test.ts`: when a provider's default becomes
- * fire-and-forget with `--full-wait` opting into the wait, the resource type
- * MUST appear in that table — otherwise the user-facing "which resources
- * does --full-wait affect" list silently rots.
- *
- * `.claude/rules/providers.md` deferred this backstop while `AWS::ECS::Service`
- * was the only such type; `AWS::CloudFront::Distribution` joining in issue
- * #1282 is the trigger that added it.
- */
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const providersDir = join(repoRoot, 'src', 'provisioning', 'providers');
 const deployDocPath = join(repoRoot, 'docs', 'cli-deploy.md');
@@ -30,7 +17,6 @@ function handledTypes(source: string): string[] {
 describe('--full-wait doc coverage', () => {
   const files = readdirSync(providersDir).filter((f) => f.endsWith('-provider.ts'));
   const fullWaitProviders = files
-    // With the provider's companion files (scripts/provider-companion-files.ts).
     .map((f) => ({
       file: f,
       source: [join(providersDir, f), ...companionFiles(join(providersDir, f))]
@@ -40,11 +26,6 @@ describe('--full-wait doc coverage', () => {
     .filter((p) => p.source.includes("process.env['CDKD_FULL_WAIT']"));
 
   it('finds every CDKD_FULL_WAIT-honoring provider (coverage floor)', () => {
-    // A parse regression that stops seeing providers must fail loudly, not
-    // pass vacuously. As of this test there is 1 such provider (CloudFront
-    // Distribution Deployed — issue #1282); ECS Service left the set with
-    // go-to-k/cdkd#5571, its steady-state wait now being the default and
-    // gated on CDKD_NO_WAIT (see no-wait-doc-coverage.test.ts).
     expect(fullWaitProviders.map((p) => p.file)).toContain('cloudfront-distribution-provider.ts');
   });
 
@@ -56,9 +37,8 @@ describe('--full-wait doc coverage', () => {
     );
     const undocumented = fullWaitProviders.filter((p) => {
       const types = handledTypes(p.source);
-      // At least one of the provider's handled types must have a row whose
-      // --full-wait column is not "same as default" (a provider handling many
-      // types may gate only one wait on --full-wait, so one suffices).
+      // One affected handled type suffices: a provider may gate only one type's wait on
+      // --full-wait.
       return !types.some((t) => affected.has(t));
     });
     expect(

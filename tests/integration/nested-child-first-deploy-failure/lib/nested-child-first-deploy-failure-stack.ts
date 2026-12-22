@@ -4,18 +4,12 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 export interface FailingChildParentStackProps extends cdk.StackProps {
-  /** Whether the parent holds an SSM parameter of its own. */
   parentResource: boolean;
 }
 
 /**
- * go-to-k/cdkd#6396: a nested child whose FIRST deploy fails rolls back to an
- * empty record, while the parent's row records no physical id, so the
- * parent's destroy used to leave the child's state.json and rollback journal
- * behind. The child creates an SSM parameter, then fails on an SQS queue whose
- * `MessageRetentionPeriod` is out of range (SQS refuses 59 seconds), which
- * fails the same way on every run. The resource-holding parent adds the child
- * only under `CDKD_TEST_CHILD=true`, so its first deploy succeeds first.
+ * MessageRetentionPeriod 59 is deliberately invalid: SQS refuses it, so the child deploy fails on
+ * every run.
  */
 export class FailingChildParentStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: FailingChildParentStackProps) {
@@ -26,9 +20,8 @@ export class FailingChildParentStack extends cdk.Stack {
         stringValue: 'parent',
       });
     }
-    // The resource-holding parent deploys once without the child, so its
-    // parameter survives the failed child deploy and the destroy takes the
-    // main path (a first deploy that fails rolls the parent back to empty).
+    // Deploy once without the child: a failed first deploy would roll the parent back to empty and
+    // miss the destroy's main path.
     if (props.parentResource && process.env.CDKD_TEST_CHILD !== 'true') return;
     const child = new cdk.NestedStack(this, 'Child');
     const param = new ssm.StringParameter(child, 'ChildParam', {

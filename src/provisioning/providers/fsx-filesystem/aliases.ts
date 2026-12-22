@@ -21,32 +21,7 @@ import {
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { deadlineRetrySleep, deadlineSleep } from '../../../deployment/resource-deadline.js';
 
-/**
- * go-to-k/cdkd#5469: apply a Windows `Aliases` change. Disassociate first
- * (it frees room under the 50-alias limit) and wait until the removed names
- * are gone, then associate and wait until the added ones are AVAILABLE —
- * each call starts an async administrative action, so the two are not run
- * concurrently, and the deploy returns only once the aliases read back as
- * the template declares.
- *
- * The delta is reconciled against ONE read of the live aliases first, so a
- * retry after a partial failure converges instead of failing for ever:
- * `DisassociateFileSystemAliases` answers 400 for a name that is not
- * associated, so only a listed name that is not already DELETING is sent;
- * `AssociateFileSystemAliases` is a no-op for a name already there, which
- * would leave a CREATE_FAILED one failed (and a DELETING / DELETE_FAILED
- * one never AVAILABLE), so that one is cleared first — disassociated unless
- * already DELETING, then waited out — and associated afresh; an AVAILABLE /
- * CREATING one is not re-sent.
- *
- * Before any of it, wait until no OTHER administrative action is PENDING /
- * IN_PROGRESS. A storage or IOPS optimization (which can run for hours
- * after a capacity or throughput increase) is not waited for: FSx documents
- * nothing refusing an alias action beside one. If FSx does refuse a call
- * with a BadRequest naming an administrative action in progress, the call
- * is re-sent until `deadline`, the one deadline `update()` gives every
- * wait.
- */
+/** Disassociate and wait before associating (50-alias limit); never run the two concurrently. */
 export async function applyAliasDelta(
   this: FSxFileSystemProvider,
   physicalId: string,
@@ -59,9 +34,8 @@ export async function applyAliasDelta(
   const live = new Map(
     (await this.describeAliases(physicalId)).map((a) => [a.Name?.toLowerCase(), a.Lifecycle])
   );
-  // An added name stuck mid-removal (DELETING / DELETE_FAILED, e.g. after an
-  // interrupted earlier attempt) or CREATE_FAILED is still associated, so an
-  // Associate would be a no-op that never reaches AVAILABLE: clear it first.
+  // Associate is a no-op for an already listed name, even a failed or DELETING one, so clear those
+  // first.
   const retryAdd = delta.add.filter((n) => {
     const lifecycle = live.get(n);
     return (
@@ -110,7 +84,6 @@ export async function applyAliasDelta(
   }
 }
 
-/** Every alias of the file system, all pages. */
 export async function describeAliases(
   this: FSxFileSystemProvider,
   physicalId: string
@@ -127,13 +100,7 @@ export async function describeAliases(
   return aliases;
 }
 
-/**
- * Wait until no `AdministrativeActions` entry other than a storage / IOPS
- * optimization is PENDING or IN_PROGRESS (go-to-k/cdkd#5469), so an alias
- * action never overlaps another update. An optimization (and the
- * UPDATED_OPTIMIZING status of the update it follows) is not waited for: it
- * can run for hours. Bounded by the caller's `deadline`.
- */
+/** Do not wait for storage/IOPS optimization: it can run for hours. */
 export async function waitForNoAdministrativeAction(
   this: FSxFileSystemProvider,
   physicalId: string,
@@ -162,12 +129,6 @@ export async function waitForNoAdministrativeAction(
   );
 }
 
-/**
- * Send an Associate / Disassociate call, re-sending it while FSx refuses it
- * with a BadRequest naming an administrative action in progress
- * (go-to-k/cdkd#5469), until `deadline`; any other error propagates. On the
- * deadline the error names the actions still running.
- */
 export async function sendAliasCall(
   this: FSxFileSystemProvider,
   physicalId: string,
@@ -192,7 +153,8 @@ export async function sendAliasCall(
             .filter((a) => a.Status === 'PENDING' || a.Status === 'IN_PROGRESS')
             .map((a) => a.AdministrativeActionType ?? 'unknown');
         } catch {
-          // The refusal is the error to report; the names are best-effort.
+          // The refusal is the error to report, so a failure to read the running action names is
+          // ignored.
         }
         throw new ProvisioningError(
           safeMsg`Timed out changing FSx FileSystem ${physicalId} DNS aliases: FSx kept refusing the call while an administrative action (${running.join(', ') || 'unknown'}) is in progress (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min). Re-deploy once it completes.`,
@@ -211,14 +173,8 @@ export async function sendAliasCall(
 }
 
 /**
- * Poll `DescribeFileSystemAliases` until each of `names` is AVAILABLE
- * (`target: 'AVAILABLE'`) or absent (`target: 'gone'`), up to `deadline`.
- * A name read as CREATE_FAILED / DELETE_FAILED fails the update, FSx will
- * not get there on its own, but only once that name was read in transition
- * (CREATING / DELETING) during this wait or read failed
- * {@link STALE_FAILED_READS} times in a row: a fresh Disassociate of a
- * DELETE_FAILED name (the retry arm of `applyAliasDelta`) can read the old
- * DELETE_FAILED before FSx flips it to DELETING.
+ * A re-sent Disassociate can briefly read the old DELETE_FAILED, so do not fail on the first
+ * FAILED read.
  */
 export async function waitForAliases(
   this: FSxFileSystemProvider,
@@ -240,8 +196,6 @@ export async function waitForAliases(
       aliases = await this.describeAliases(physicalId);
       transient = 0;
     } catch (error) {
-      // Tolerated like the file-system polls' (describeForPoll): one
-      // throttle must not fail an update whose alias action already ran.
       if (!isTransientFsxError(error) || transient >= 5) throw error;
       transient += 1;
       await deadlineRetrySleep(this.pollIntervalMs, error);
@@ -283,12 +237,6 @@ export async function waitForAliases(
   );
 }
 
-/**
- * Apply a `Tags` diff via `TagResource` / `UntagResource` (the FSx
- * `UpdateFileSystem` API does not accept tags). Needs the ARN — resolve
- * it from `DescribeFileSystems`. Both sides are read through `planTagDiff`
- * (go-to-k/cdkd#3994): an unreadable record untags nothing.
- */
 export async function applyTagDiff(
   this: FSxFileSystemProvider,
   physicalId: string,

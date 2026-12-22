@@ -55,28 +55,9 @@ import {
 
 const WHAT = 'CloudWatch Logs delivery destination';
 
-/**
- * CloudWatch Logs Delivery Destination Provider
- *
- * Implements `AWS::Logs::DeliveryDestination` with `PutDeliveryDestination` /
- * `GetDeliveryDestination` / `DeleteDeliveryDestination`, plus
- * `Put/Get/DeleteDeliveryDestinationPolicy` for `DeliveryDestinationPolicy`.
- * Synchronous calls, so no Cloud Control polling; also the route that works
- * against the AWS Emulator, whose Cloud Control reports a destination created
- * without making one.
- *
- * **Physical id is the destination `Name`** (the schema's primaryIdentifier,
- * what `Ref` returns). `Name`, `DestinationResourceArn`,
- * `DeliveryDestinationType` and `OutputFormat` are create-only, so update
- * changes only `Tags` and `DeliveryDestinationPolicy`.
- *
- * **Create refuses an existing name**: `PutDeliveryDestination` is an upsert
- * and would otherwise take over another stack's destination.
- */
 export class LogsDeliveryDestinationProvider implements ResourceProvider {
   private client: CloudWatchLogsClient;
   private logger = getLogger().child('LogsDeliveryDestinationProvider');
-  /** Re-read schedule of the post-write baseline capture; tests set it to zeros. */
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
 
   constructor() {
@@ -101,7 +82,6 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     ['AWS::Logs::DeliveryDestination', new Map([['Arn', 'AWS-managed read-only attribute']])],
   ]);
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -111,11 +91,6 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * `create()`'s pre-flight: every check it makes on the bag before any AWS
-   * call. It makes no call, so a destroy-then-create replacement runs it
-   * before deleting the old delivery destination (`refuseCreate`, go-to-k/cdkd#7627).
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -171,8 +146,6 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
       );
       created = true;
       reportCreatedResource(logicalId, resourceType, name);
-      // The engine's retry of this create must not refuse the destination this
-      // dispatch just made (refuseExisting reads the flag).
       getPriorAttempts(logicalId)?.notePossiblyLanded();
       if (policy !== undefined) {
         await this.client.send(
@@ -187,12 +160,8 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
         attributes: destinationAttributes(resp.deliveryDestination),
       };
     } catch (error) {
-      // A failure after the Put is the policy call's, not the destination's:
-      // its "already exists" must not read as a name collision on this resource.
       if (created) markAuxiliaryFailure(error, logicalId);
       const thrown = this.wrapError('create', logicalId, resourceType, name, error);
-      // The destination exists once PutDeliveryDestination returned; name it
-      // for --revert-failed when the policy call after it failed.
       if (created) markCreatedBeforeFailure(thrown, logicalId, resourceType, name);
       throw thrown;
     }
@@ -257,7 +226,6 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
         properties['DeliveryDestinationPolicy'] === undefined &&
         previousProperties['DeliveryDestinationPolicy'] !== undefined
       ) {
-        // Removed -> delete. CloudFormation resets it too (measured, #7506).
         try {
           await this.client.send(
             new DeleteDeliveryDestinationPolicyCommand({
@@ -300,8 +268,6 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
         this.logger.debug(safeMsg`${WHAT} ${logicalId} does not exist, skipping deletion`);
         return;
       }
-      // A destination a delivery still uses is refused with ConflictException;
-      // the DAG deletes the delivery first.
       throw this.wrapError('delete', logicalId, resourceType, physicalId, error);
     }
   }
@@ -315,11 +281,6 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     return destinationAttributes(resp.deliveryDestination)[attributeName];
   }
 
-  /**
-   * Adopt an existing destination by the `--resource` override or the
-   * template's `Name`, verified with `GetDeliveryDestination`. `Name` is
-   * required, so there is no tag-based lookup.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const name = resolveExplicitPhysicalId(input, 'Name');
     if (!name) return null;
@@ -336,7 +297,6 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     }
   }
 
-  /** go-to-k/cdkd#7977: whether no delivery destination is named `physicalId` (`GetDeliveryDestination`). */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -360,21 +320,11 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     );
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return DELIVERY_DESTINATION_READBACK_KEYS;
   }
 
-  /**
-   * Read the live destination for `cdkd drift`, in the CFn shape.
-   *
-   * The capture right after cdkd's own write (`afterOwnWrite`,
-   * go-to-k/cdkd#6609): `PutDeliveryDestinationPolicy` may not be visible
-   * yet, so a declared policy the read does not show is re-read alone until
-   * it does. Still none after the schedule, the declared policy is recorded;
-   * another policy is recorded as read. Every other read takes the first
-   * answer.
-   */
+  /** A just-put policy may not be visible yet, so the post-write capture re-reads it. */
   async readCurrentState(
     physicalId: string,
     logicalId: string,
@@ -424,7 +374,6 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     }
     if (typeof policy === 'object') {
       result['DeliveryDestinationPolicy'] = {
-        // Echo the name member only where the record declares it.
         ...(isPlainRecord(declared) &&
           declared['DeliveryDestinationName'] !== undefined && {
             DeliveryDestinationName: physicalId,
@@ -435,16 +384,12 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     try {
       if (destination.arn) result['Tags'] = await readTags(this.client, destination.arn);
     } catch (error) {
-      // The destination vanished between the reads.
       if (isLogsNotFound(error)) return RESOURCE_NOT_FOUND;
       throw error;
     }
     return result;
   }
 
-  // -- helpers -------------------------------------------------------------
-
-  /** One `GetDeliveryDestinationPolicy`, the document parsed; `'absent'` when none is set. */
   private async readDestinationPolicy(physicalId: string): Promise<MemberRead<unknown>> {
     let policy: string | undefined;
     try {
@@ -456,16 +401,12 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
         )
       ).policy?.deliveryDestinationPolicy;
     } catch (error) {
-      // No policy, not a missing destination: GetDeliveryDestination above
-      // already proved the destination exists.
       if (!isLogsNotFound(error)) throw error;
     }
-    // A destination with no policy answers `{ policy: {} }` (measured,
-    // us-east-1, 2026-11-19).
+    // A destination with no policy answers `{ policy: {} }`.
     return policy !== undefined && policy !== '' ? { value: parsePolicy(policy) } : 'absent';
   }
 
-  /** A failed operation as the `ProvisioningError` it throws ({@link wrapLogsError}). */
   private wrapError(
     operation: string,
     logicalId: string,
@@ -495,14 +436,6 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * `DeliveryDestinationPolicy` as the policy JSON `PutDeliveryDestinationPolicy`
-   * takes, or `undefined` when absent. The block's `DeliveryDestinationName`,
-   * when declared, must name this destination: the policy is attached to the
-   * destination being deployed, and a policy on another one would outlive it.
-   * A malformed block is refused on a template path and omitted with a
-   * warning on a state-borne bag.
-   */
   private readPolicy(
     properties: Record<string, unknown>,
     name: string,
@@ -536,9 +469,8 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
   }
 
   /**
-   * Refuse a create whose name is already a destination (an upsert would take
-   * it over), unless this dispatch's own earlier attempt made it: a retry after
-   * the policy call failed meets the destination it created.
+   * PutDeliveryDestination is an upsert, so refuse a taken name unless this dispatch's earlier
+   * attempt may have created it.
    */
   private async refuseExisting(name: string, resourceType: string, logicalId: string) {
     if (getPriorAttempts(logicalId)?.possiblyLanded() === true) return;
@@ -560,16 +492,14 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
   }
 }
 
-/** The policy JSON a `DeliveryDestinationPolicy` block carries, or `undefined` when unusable. */
 function policyDocument(block: unknown): string | undefined {
   if (!isPlainRecord(block)) return undefined;
   const document = block['DeliveryDestinationPolicy'];
-  // An object only, as the schema types it: CloudFormation refuses a string.
+  // Object only: CloudFormation refuses a string policy document.
   if (isPlainRecord(document)) return JSON.stringify(document);
   return undefined;
 }
 
-/** The live policy as an object (the CFn shape), or the raw text when it is not JSON. */
 function parsePolicy(policy: string): unknown {
   try {
     return JSON.parse(policy) as unknown;
@@ -588,10 +518,8 @@ function destinationAttributes(
 }
 
 /**
- * go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set.
- * `DeliveryDestinationPolicy` is schema write-only, but
- * `GetDeliveryDestinationPolicy` returns it exactly while one is set
- * (go-to-k/cdkd#8448, measured).
+ * DeliveryDestinationPolicy is schema write-only, but GetDeliveryDestinationPolicy returns it
+ * while one is set.
  */
 const DELIVERY_DESTINATION_READBACK_KEYS = [
   'DeliveryDestinationPolicy',

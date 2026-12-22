@@ -1,23 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — issue #8106: Cloud Control creates that fail, with text naming
-# nothing, against a role created seconds earlier in the SAME deploy
-# (MediaPackage PackagingConfiguration, SageMaker Image). Before the fix the
-# first deploy failed and rolled back; cdkd now retries such a failure when the
-# create references a principal this deploy wrote. Asserts the deploy succeeds
-# on a FRESH stack, both resources exist in AWS, and the destroy leaves nothing.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -38,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdOpaqueFreshRole"
@@ -71,8 +54,8 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# The race needs roles this deploy CREATES: a leftover role would already be
-# propagated, carry no provenance, and the run would pass without the fix.
+# The stack must be fresh: a leftover role is already propagated, so the run would pass without
+# the fix.
 echo "==> Deploy (fresh stack: each role and its consumer in one deploy)"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -94,7 +77,7 @@ assert_gone "packaging configuration ${CONFIG_ID} remains" \
   aws mediapackage-vod describe-packaging-configuration --id "${CONFIG_ID}" --region "${REGION}"
 assert_gone "packaging group ${GROUP_ID} remains" \
   aws mediapackage-vod describe-packaging-group --id "${GROUP_ID}" --region "${REGION}"
-# SageMaker deletes an image asynchronously (DELETING, then not found).
+# SageMaker deletes an image asynchronously.
 GONE=""
 for _ in $(seq 1 24); do
   if gone_probe aws sagemaker describe-image --image-name "${IMAGE_NAME}" --region "${REGION}"; then GONE=1; break; fi

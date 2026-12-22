@@ -68,16 +68,11 @@ import {
 import { stringifyParameterValues } from './job.js';
 import { createTablePreflight } from './table-write.js';
 
-// ─── AWS::Glue::Database ──────────────────────────────────────────
-
-/** The masked sink `createDatabase()` and its pre-flight log through (issue #2177). */
 function createDatabaseSinks(
   provider: GlueProvider,
   properties: Record<string, unknown>,
   context?: CreateContext
 ): MaskedLogSinks {
-  // Issue #2177: ONE masked sink per operation, and every bag-derived value
-  // masked RAW as well. Absent context means identity.
   return glueOperationSinks(
     provider.logger,
     context?.maskSecrets,
@@ -89,7 +84,6 @@ function createDatabaseSinks(
   );
 }
 
-/** What a failure of `createDatabase()` surfaces as, before or after its call. */
 function wrapCreateDatabaseError(
   provider: GlueProvider,
   mask: MaskerFn,
@@ -112,10 +106,6 @@ function wrapCreateDatabaseError(
   );
 }
 
-/**
- * `createDatabase()`'s checks before any AWS call, and the `DatabaseInput` it
- * sends, shared with `refuseCreate` (go-to-k/cdkd#7627).
- */
 export function createDatabasePreflight(
   this: GlueProvider,
   logicalId: string,
@@ -132,10 +122,6 @@ export function createDatabasePreflight(
     );
   }
 
-  // CFn schema accepts both top-level `DatabaseName` (the canonical
-  // resource identifier) and nested `DatabaseInput.Name`. Prefer the
-  // nested value when set so existing templates keep working; fall back
-  // to top-level when only the resource-level identifier is provided.
   const databaseName =
     (databaseInput['Name'] as string | undefined) ??
     (properties['DatabaseName'] as string | undefined);
@@ -152,15 +138,10 @@ export function createDatabasePreflight(
   const log = createDatabaseSinks(this, properties, context);
   let input: DatabaseInput;
   try {
-    // No `onUnusable` on an ordinary template-path create, so a
-    // malformed nested block is REFUSED before the AWS call; a
-    // reverse-replacement replay downgrades it to a warning, because the
-    // desired bag is then a STATE record (issue #1463).
     input = this.buildDatabaseInput(databaseInput, databaseName, {
       ...replayWarn(log, context),
     });
   } catch (error) {
-    // Wrapped as the create's catch wraps it: it threw from inside that try.
     throw wrapCreateDatabaseError(this, log.mask, error, resourceType, logicalId);
   }
   return { databaseName, catalogId, input };
@@ -213,10 +194,6 @@ export async function updateDatabase(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // Issue #2177 -- see `createDatabase()`. The recorded name is ALSO a needle
-  // when the PREVIOUS value it came from is secret-derived: after a rotated or
-  // re-pointed secret, that value is the `{{resolve:` reference state holds
-  // and the OLD plaintext is in no masker bag of this deploy.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -270,23 +247,8 @@ export async function updateDatabase(
 
   const previousDatabaseInput = asRecord(previousProperties?.['DatabaseInput']);
 
-  // Split on the ORIGIN of the desired bag (issue #3740, the #3728 shape).
-  // On a TEMPLATE-path update a malformed `TargetDatabase` /
-  // `FederatedDatabase` / `CreateTableDefaultPermissions` block is
-  // template-borne, and `DatabaseInput` is mutable in place (only
-  // `DatabaseName` is createOnly), so the template is where it gets fixed:
-  // REFUSE, as `create()` does, before the first AWS call below (the
-  // `GetDatabase` read) and so before `UpdateDatabase`. NOT gated on the
-  // block having changed: `UpdateDatabase` replaces `DatabaseInput`
-  // wholesale, so every declared block is sent on every update — an
-  // unchanged malformed one would be retained from a previous side that is
-  // just as unusable, and DROPPED, which erases the live block. The two
-  // state-borne callers keep the warning and the retain-previous ladder —
-  // the rollback executor's revert arms (`replayingState`) and
-  // `cdkd drift --revert` (`desiredFromAwsReadback`) — because refusing a bag
-  // the user cannot edit from the template would leave the database
-  // un-rollbackable. The build is pure, so it moves ahead of the read; the
-  // messages it raises name the block and the value's TYPE, never the value.
+  // UpdateDatabase replaces DatabaseInput whole: refuse a malformed template block; state-borne
+  // input only warns.
   const stateBorneDesired =
     context?.replayingState === true || context?.desiredFromAwsReadback === true;
   let builtDatabaseInput: DatabaseInput;
@@ -298,9 +260,6 @@ export async function updateDatabase(
       previousDatabaseInput,
     });
   } catch (error) {
-    // Outside the `try` below, so the refusal is not re-labelled as an AWS
-    // update failure. Only the template path reaches here: given the warn
-    // callback, every arm of the builder warns instead of throwing.
     throw new ProvisioningError(
       `${v(describeAwsFailure(error).detail)}. Nothing was applied to ` +
         `Glue Database ${logicalId}; fix the template value`,
@@ -311,10 +270,7 @@ export async function updateDatabase(
     );
   }
 
-  // Read-merge-write for AWS-authored `DatabaseInput.Parameters` — see
-  // {@link preserveAwsManagedParameters}. The read sits outside the `try`,
-  // because it raises a typed `ProvisioningError` the catch wrapper below
-  // would re-label.
+  // Read outside the `try`, so its typed ProvisioningError is not re-labelled.
   const liveParameters = await this.readLiveDatabaseParameters(
     logicalId,
     resourceType,
@@ -370,12 +326,10 @@ export async function deleteDatabase(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
-  // go-to-k/cdkd#2007: the name can be secret-derived.
   const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
   log.debug(`Deleting Glue Database ${logicalId}: ${log.value(physicalId)}`);
 
-  // go-to-k/cdkd#3952: a redacted CatalogId names no catalog, and the
-  // NotFound arm below reads a miss as "already deleted".
+  // A redacted CatalogId names no catalog, and NotFound below would read as "already deleted".
   const redactedSkip = redactedDeleteAddressSkip(
     this.logger,
     logicalId,
@@ -419,25 +373,12 @@ export async function deleteDatabase(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Only the typed not-found means gone; other errors naming NotFound must not read as "already
+    // deleted".
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
 
-/**
- * `Database.Parameters` as AWS currently holds them, for
- * {@link preserveAwsManagedParameters}. Same not-found / fail-closed
- * contract as {@link readLiveTableState}.
- *
- * There is NO `VersionId` analogue here: `UpdateDatabaseRequest` has no such
- * member (verified against `@aws-sdk/client-glue`), so the database merge
- * carries the TOCTOU exposure the table merge closes. It is far narrower in
- * practice — nothing commits to a Glue DATABASE out of band the way an
- * Iceberg engine commits to a table — but it is real, and is written up in
- * docs/supported-resources.md rather than left implicit.
- */
 export async function readLiveDatabaseParameters(
   this: GlueProvider,
   logicalId: string,
@@ -472,37 +413,8 @@ export async function readLiveDatabaseParameters(
 }
 
 /**
- * Build DatabaseInput for Glue API from CFn template properties.
- *
- * Used by both `createDatabase` and `updateDatabase` so the same
- * field-by-field shape is sent on both paths. Optional fields use
- * `!== undefined` gates (per `feedback_update_optional_field_undefined_check.md`)
- * so empty-string Description, empty Parameters map, etc. reach AWS
- * intact — `cdkd drift --revert` relies on this to clear console-side
- * additions.
- *
- * `options` carries the shape-guard policy for the three nested blocks added
- * by issue #1807, and the two call sites answer differently because their
- * desired bag has a different provenance (`.claude/rules/providers.md`):
- *
- *   - CREATE passes NO `onUnusable`, so a malformed block is REFUSED before
- *     the AWS call — the value is template-borne, and the alternative is
- *     sending an empty `{}` block AWS would reject with a far less
- *     actionable message. Under `CreateContext.replayingState` the refusal
- *     downgrades through the shared `replayWarn`, since a reverse-replacement
- *     re-create reads a STATE record the user cannot edit from the template.
- *   - UPDATE splits on the desired bag's ORIGIN (issue #3740). A
- *     template-path update passes NO `onUnusable` and so REFUSES like
- *     CREATE, before any AWS call. The state-borne callers — the rollback
- *     revert arms (`UpdateContext.replayingState`) and `drift --revert`
- *     (`desiredFromAwsReadback`) — pass a warn callback, and the builder
- *     then RETAINS the PREVIOUS side's block, which is why
- *     `previousDatabaseInput` is threaded in. Omitting instead would ERASE a
- *     live resource link, because `UpdateDatabase` replaces `DatabaseInput`
- *     wholesale — the #1612 "UPDATE retains the previous value" row, reached
- *     here through a whole-blob API rather than a per-item one. When the
- *     previous side is unusable too the key is DROPPED: there is no value
- *     cdkd can vouch for either way (#1653 review).
+ * Optional fields use `!== undefined` so empty values reach AWS and `drift --revert` can clear
+ * them.
  */
 export function buildDatabaseInput(
   this: GlueProvider,
@@ -513,26 +425,12 @@ export function buildDatabaseInput(
     previousDatabaseInput?: Record<string, unknown> | undefined;
   }
 ): DatabaseInput {
-  // A guard with no callback THROWS; `replayWarn` / a state-borne update
-  // supply one. Spread rather than passed as `{ onUnusable: undefined }`, because
-  // the guards branch on the KEY being present.
+  // Omit the `onUnusable` key entirely to throw: the guards branch on its presence.
   const guardOptions = options?.onUnusable ? { onUnusable: options.onUnusable } : undefined;
   const previous = options?.previousDatabaseInput;
   /**
-   * The record a nested block is BUILT FROM: the desired side when it names
-   * at least one sendable member, else the previous side when IT does, else
-   * nothing.
-   *
-   * The emptiness test is what makes the ladder complete, and getting it
-   * wrong is how the first cut of this guard still erased a live resource
-   * link: a bare `{}` and an unresolved `{Ref: ...}` are plain OBJECTS, so
-   * the shape guard accepts them and a `?? previous` fallback never fires —
-   * the block then built empty and `UpdateDatabase`, which replaces
-   * `DatabaseInput` wholesale, dropped a link the template still declared.
-   *
-   * A member counts as sendable only when it is a STRING or a NUMBER: the
-   * leaf casts below are unchecked, so an intrinsic-valued `DatabaseName`
-   * would otherwise put an OBJECT on the wire — the same defect one level in.
+   * `{}` or an unresolved `{Ref}` passes the shape guard, so test for sendable members, not just
+   * shape.
    */
   const pickBlockSource = (
     desiredRaw: unknown,
@@ -541,15 +439,8 @@ export function buildDatabaseInput(
     block: string,
     members: readonly string[]
   ): Record<string, unknown> | undefined => {
-    // Usable means EVERY declared member that is present is sendable, AND at
-    // least one is. `some` alone was the silent-narrowing shape this guard
-    // exists to refuse (both re-reviewers found it): one literal member would
-    // license the block while an intrinsic-valued sibling was dropped with no
-    // message, so `{DatabaseName: 'src', CatalogId: {Ref: 'Acct'}}` shipped
-    // WITHOUT `CatalogId` — a cross-account resource link silently retargeted
-    // at the caller's own catalog. It also made the guard's strictness depend
-    // on siblings: `{CatalogId: {Ref}}` alone was refused, the same value next
-    // to a literal `DatabaseName` was not.
+    // Every present member must be sendable: dropping one (e.g. CatalogId) silently retargets a
+    // resource link.
     const namesSendable = (bag: Record<string, unknown> | undefined): boolean => {
       if (bag === undefined) return false;
       const present = members.filter((m) => bag[m] !== undefined);
@@ -560,7 +451,6 @@ export function buildDatabaseInput(
       : requireConfigObject(desiredRaw, path);
     if (namesSendable(desired)) return desired;
     if (desired !== undefined) {
-      // Right SHAPE, nothing cdkd can send. Same ladder as a wrong shape.
       const message = emptyBlockMessage(block);
       if (options?.onUnusable) options.onUnusable(message);
       else throw new Error(message);
@@ -579,24 +469,9 @@ export function buildDatabaseInput(
     result.LocationUri = databaseInput['LocationUri'] as string;
   }
   if (databaseInput['Parameters'] !== undefined) {
-    // Stringified like `buildTableInput` does: CFn may deliver booleans /
-    // numbers, and the SDK member is `Record<string, string>`. The two
-    // builders diverging here was a latent inconsistency, not a decision.
     result.Parameters = stringifyParameterValues(databaseInput['Parameters']);
   }
 
-  // `TargetDatabase` (resource links), `FederatedDatabase` (an entity outside
-  // the Glue Data Catalog) and `CreateTableDefaultPermissions` (Lake Formation
-  // defaults) complete the CFn `DatabaseInput` member set. Until issue #1807
-  // this builder named only Description / LocationUri / Parameters, so a
-  // template setting any of the three deployed "successfully" as a plain empty
-  // database — no error, no warning, and nothing for `cdkd drift` to report
-  // because `readDatabase` did not surface them either.
-  //
-  // Every member is named INDIVIDUALLY rather than cast through verbatim
-  // (both spellings agree, so a cast would typecheck). The shape was chosen
-  // for the nested-key critic's write pass, which could only see per-member
-  // writes; that pass was retired by issue #3723.
   if (databaseInput['TargetDatabase'] !== undefined) {
     const target = pickBlockSource(
       databaseInput['TargetDatabase'],
@@ -636,8 +511,6 @@ export function buildDatabaseInput(
       if (isSendableLeaf(federated['Identifier'])) {
         federatedDatabase.Identifier = String(federated['Identifier']);
       }
-      // The SDK also declares `ConnectionType`, which the CFn schema does not,
-      // so no template can set it and it is deliberately not mapped.
       result.FederatedDatabase = federatedDatabase;
     }
   }
@@ -646,9 +519,6 @@ export function buildDatabaseInput(
     const permissions =
       this.usableDefaultPermissions(databaseInput['CreateTableDefaultPermissions'], guardOptions) ??
       this.usableDefaultPermissions(previous?.['CreateTableDefaultPermissions'], {
-        // The PREVIOUS side is validated with the SAME predicate (#1653
-        // review) but SILENTLY: the desired side has already warned, and a
-        // second message about a historical record helps nobody.
         onUnusable: () => undefined,
       });
     if (permissions !== undefined) {
@@ -661,8 +531,6 @@ export function buildDatabaseInput(
         if (declaredPrincipal !== undefined) {
           const principal: DataLakePrincipal = {};
           if (isSendableLeaf(declaredPrincipal['DataLakePrincipalIdentifier'])) {
-            // Coerced like every other leaf: the entry guard accepts a NUMBER
-            // (CFn is stringly typed), and the SDK member is a string.
             principal.DataLakePrincipalIdentifier = String(
               declaredPrincipal['DataLakePrincipalIdentifier']
             );
@@ -677,23 +545,7 @@ export function buildDatabaseInput(
   return result;
 }
 
-/**
- * `DatabaseInput.CreateTableDefaultPermissions` as a USABLE list, or
- * `undefined` when the declared value is a shape cdkd refuses to narrow.
- *
- * The block is validated ALL-OR-NOTHING rather than per entry, which is the
- * opposite of the S3 per-`Id` appliers and deliberate: this is a Lake
- * Formation grant list delivered by ONE wholesale `CreateDatabase` /
- * `UpdateDatabase` call, so dropping the entries cdkd cannot read would
- * silently NARROW the permissions the template declared — the failure this
- * guard exists to prevent, one level in from the block itself. A malformed
- * ENTRY therefore invalidates the block, and the caller then refuses (create)
- * or retains the previous list (update).
- *
- * `Permissions` is checked for ARRAY-ness for the same reason: the SDK member
- * is `Permission[]`, so a bare string would be forwarded verbatim and the
- * serializer would drop it, granting nothing while the deploy reports success.
- */
+/** All-or-nothing: dropping one bad entry would silently narrow the Lake Formation grants. */
 export function usableDefaultPermissions(
   this: GlueProvider,
   value: unknown,
@@ -707,17 +559,12 @@ export function usableDefaultPermissions(
   if (entries === undefined) return undefined;
 
   for (const entry of entries) {
-    // `entries` is typed as records but is only ARRAY-checked, so an entry
-    // can be `null` or a scalar: read `Principal` off the guarded record,
-    // or a `[null]` list throws a raw TypeError past the warn ladder.
     const record = asRecord(entry);
     const principal = asRecord(record?.['Principal']);
     const usable =
       record !== undefined &&
       (entry['Permissions'] !== undefined || entry['Principal'] !== undefined) &&
       (entry['Permissions'] === undefined || Array.isArray(entry['Permissions'])) &&
-      // A `Principal` naming no sendable identifier is the empty-block defect
-      // one level in: it would ride an unchecked cast onto the wire as `{}`.
       (entry['Principal'] === undefined ||
         (principal !== undefined && isSendableLeaf(principal['DataLakePrincipalIdentifier'])));
     if (usable) continue;
@@ -761,30 +608,8 @@ export async function readDatabase(
   dbInput['Description'] = db.Description ?? '';
   if (db.LocationUri !== undefined) dbInput['LocationUri'] = db.LocationUri;
   dbInput['Parameters'] = db.Parameters ?? {};
-  // The three members the write side gained with issue #1807, reverse-mapped
-  // so `cdkd drift` can see them at all. EMIT-WHEN-PRESENT rather than the
-  // always-emit placeholder Description / Parameters use: AWS reports a
-  // Lake Formation DEFAULT for `CreateTableDefaultPermissions` on databases
-  // whose template never declared one (`IAM_ALLOWED_PRINCIPALS` / `ALL` on a
-  // catalog that has not been onboarded to Lake Formation), and a placeholder
-  // would have to invent one of the two shapes and be wrong on the other
-  // population.
-  //
-  // That AWS default is ALSO why emitting it is not enough on its own: on the
-  // `observedProperties` baseline the comparator walks the key UNION
-  // (`unionWalkObjects`), so a record written before this member was read
-  // would report the default as drift. `getDriftUnknownPaths` scopes the path
-  // out PER RESOURCE for a database whose template declares no block — see
-  // its JSDoc; only the `properties`-fallback baseline is covered by the
-  // comparator's own baseline-keys-only rule.
-  //
-  // The always-emitted `Description: ''` placeholder is safe next to a
-  // resource link, which is not obvious: AWS REFUSES a database carrying both
-  // a description and a `TargetDatabase`. Measured us-east-1 2026-08-13 — the
-  // refusal is on a NON-EMPTY description; `Description: ''` is accepted on
-  // both `CreateDatabase` and `UpdateDatabase` alongside a link (and reads
-  // back as null), so the `cdkd drift --revert` round-trip through this
-  // readback does not trip it.
+  // Emit these only when present: AWS reports a default CreateTableDefaultPermissions on some
+  // databases that declare none, so a placeholder would be wrong.
   if (db.TargetDatabase !== undefined) {
     dbInput['TargetDatabase'] = { ...db.TargetDatabase };
   }
@@ -796,9 +621,6 @@ export async function readDatabase(
       ...entry,
     }));
   }
-  // CFn schema accepts BOTH nested `DatabaseInput.Name` AND top-level
-  // `DatabaseName` (see #613 B-bucket fix in createDatabase). Surface
-  // both so drift comparison works for either template shape.
   const result: Record<string, unknown> = { DatabaseInput: dbInput };
   if (db.Name !== undefined) result['DatabaseName'] = db.Name;
   return result;
@@ -827,15 +649,10 @@ export async function importDatabase(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // `DescribeStackResources` or the template's physical-name property; a
-  // database reaching here needs an explicit `--resource` override.
+  // No `aws:cdk:path` tag walk: AWS rejects `aws:` tag writes, so that tag never exists.
   return null;
 }
 
-/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
 export function glueRefuseCreate(
   this: GlueProvider,
   logicalId: string,

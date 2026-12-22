@@ -1,6 +1,5 @@
 import type { EC2Provider } from '../ec2-provider.js';
 
-/** Top-level keys each EC2 type's `readCurrentState` reports whenever AWS has them set. */
 const READBACK_KEYS: Record<string, readonly string[]> = {
   'AWS::EC2::EIP': ['Domain', 'NetworkBorderGroup', 'PublicIpv4Pool', 'Tags'],
   'AWS::EC2::Instance': [
@@ -33,8 +32,8 @@ const READBACK_KEYS: Record<string, readonly string[]> = {
     'Tenancy',
   ],
   'AWS::EC2::InternetGateway': ['Tags'],
-  // AllocationId / PrivateIpAddress are template-gated for a regional gateway; the
-  // Secondary* keys and AvailabilityZoneAddresses are shaped from the template.
+  // Template-gated keys (a regional gateway's AllocationId / PrivateIpAddress, Secondary*, zone
+  // addresses) are left out.
   'AWS::EC2::NatGateway': ['AvailabilityMode', 'ConnectivityType', 'SubnetId', 'Tags', 'VpcId'],
   'AWS::EC2::NetworkAcl': ['Tags', 'VpcId'],
   'AWS::EC2::NetworkAclEntry': [
@@ -112,7 +111,6 @@ const READBACK_KEYS: Record<string, readonly string[]> = {
   'AWS::EC2::VPCGatewayAttachment': ['InternetGatewayId', 'VpcId', 'VpnGatewayId'],
 };
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 export function getDriftReadbackKeys(this: EC2Provider, resourceType: string): readonly string[] {
   return READBACK_KEYS[resourceType] ?? [];
 }

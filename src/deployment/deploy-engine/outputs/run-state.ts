@@ -131,6 +131,12 @@ export class OutputsRunState {
    */
   outputProvenanceSinks = new Map<string, RecordedSecretValues>();
   /**
+   * go-to-k/cdkd#8832: outputs-bag keys whose resolution read a value state
+   * holds only as the mask: their resolved value derives from `***`, never a
+   * plaintext, so the recoverable-output store skips them.
+   */
+  maskReadOutputs = new Set<string>();
+  /**
    * State schema v12: the outputs bags THIS deploy resolved, and their
    * redacted copies, so the persist writer can tell this pass's bag from a
    * carried or merged one.

@@ -6,12 +6,6 @@ import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 
 type Bag = Record<string, unknown>;
 
-/**
- * Whether a Secrets Manager write failed because the secret is gone or
- * scheduled for deletion (Secrets Manager refuses every write to the latter).
- * Either way the secret holds no policy or rotation a delete must remove
- * (go-to-k/cdkd#8351).
- */
 export function secretGoneOrDeleting(error: unknown): boolean {
   if (errorNamed(error, 'ResourceNotFoundException')) return true;
   if (!errorNamed(error, 'InvalidRequestException')) return false;
@@ -19,20 +13,7 @@ export function secretGoneOrDeleting(error: unknown): boolean {
   return /marked for deletion/i.test(message);
 }
 
-/**
- * What a delete of one slot on a secret (its resource policy, its rotation)
- * does about another record of `type` on the same secret that outlives the
- * operation (a renamed construct: `specs/tla/secret-slot`, go-to-k/cdkd#8351):
- *
- * - `clear`: no such record; the delete clears the slot.
- * - `leave`: the record was written by this very deploy, after the deleted
- *   one, and that write set the slot (`writesSlot`: a hosted-only rotation
- *   schedule's create sets nothing), so the slot already holds it; or its
- *   recorded bag holds a redacted
- *   or unresolved value (`***`, `{{resolve:`), which must never reach AWS,
- *   so the slot is left as it is with a warning naming the two logical ids.
- * - `restore`: the delete writes the record's bag back to the slot.
- */
+/** Never write a recorded bag holding `***` or `{{resolve:` back to AWS. */
 export function secretSlotSurvivor(
   type: string,
   logicalId: string,

@@ -14,19 +14,7 @@ import { readNatZoneAddresses, readbackNatZoneAddresses } from './nat-support.js
 import { ownWriteTagCapture, type OwnWriteTagNote } from '../../own-write-tags.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
-/**
- * The `Tags` an EC2 readback reports, from the tags the `Describe*` response
- * carries (go-to-k/cdkd#6754; the SecurityGroup reader's #1649 rule, the EIP
- * reader's #4447 one). `undefined` when AWS reports no tag but the reserved
- * `aws:` ones, which a template cannot declare: an untagged resource has no
- * `Tags` key, so a template declaring none is not compared against `[]`.
- *
- * Right after cdkd's own write (`ownWrite`, go-to-k/cdkd#4112) the read can
- * precede the write's `CreateTags` / `DeleteTags` (a create whose
- * `TagSpecifications` were refused tags the resource later), so the capture
- * keeps the declared tags and leaves out the keys the write removed, and
- * records every other tag as read (`own-write-tags.ts`, go-to-k/cdkd#8283).
- */
+/** Omit Tags when AWS has only `aws:` ones, so an untagged resource is not compared against `[]`. */
 export function readbackEc2Tags(
   awsTags: readonly Tag[] | undefined,
   properties: Record<string, unknown> | undefined,
@@ -47,8 +35,6 @@ export async function readInternetGatewayCurrentState(
   const igw = resp.InternetGateways?.[0];
   if (!igw) return RESOURCE_NOT_FOUND;
 
-  // `Tags` is the only property: an untagged gateway reads `{}`, which the
-  // comparator marks `clean` (existence verified) rather than `unsupported`.
   const result: Record<string, unknown> = {};
   const tags = readbackEc2Tags(igw.Tags, properties, ownWrite);
   if (tags !== undefined) result['Tags'] = tags;
@@ -71,14 +57,8 @@ export async function readNatGatewayCurrentState(
   if (gw.SubnetId !== undefined) result['SubnetId'] = gw.SubnetId;
   if (gw.ConnectivityType !== undefined) result['ConnectivityType'] = gw.ConnectivityType;
 
-  // AllocationId / PrivateIpAddress live inside NatGatewayAddresses[0]
-  // for single-AZ public NATs.
-  // A regional gateway's addresses move between zones (see
-  // AvailabilityZoneAddresses below): reading an UNDECLARED one as
-  // AllocationId / PrivateIpAddress would record a drift baseline that flips
-  // after a swap, which `drift --revert` then sends to an update refusing
-  // both create-only keys. So a regional gateway reports each only when the
-  // record declares it (CDK's automatic mode with a given Elastic IP).
+  // Regional addresses move between zones: report these only if declared, or --revert sends
+  // create-only keys.
   const regional = gw.AvailabilityMode === 'regional';
   const primary =
     gw.NatGatewayAddresses?.find((a) => a.IsPrimary === true) ?? gw.NatGatewayAddresses?.[0];
@@ -92,10 +72,6 @@ export async function readNatGatewayCurrentState(
     Object.assign(result, natSecondaryAddresses(gw.NatGatewayAddresses ?? [], primary, properties));
   }
 
-  // go-to-k/cdkd#2762: a regional gateway's mode and VPC, and — once it no
-  // longer expands to new zones on its own (`AutoProvisionZones: disabled`,
-  // what a declared AvailabilityZoneAddresses selects) — its per-zone
-  // addresses, spelled the way the recorded entries spell each zone.
   if (gw.AvailabilityMode !== undefined) result['AvailabilityMode'] = gw.AvailabilityMode;
   if (gw.VpcId !== undefined) result['VpcId'] = gw.VpcId;
   if (gw.AvailabilityMode === 'regional' && gw.AutoProvisionZones === 'disabled') {
@@ -111,7 +87,6 @@ export async function readNatGatewayCurrentState(
   return result;
 }
 
-/** A secondary address on its way out of the gateway, or one AWS failed to add. */
 const LEAVING_ADDRESS_STATUSES: ReadonlySet<string> = new Set([
   'unassigning',
   'disassociating',
@@ -119,16 +94,8 @@ const LEAVING_ADDRESS_STATUSES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A zonal gateway's secondary addresses (go-to-k/cdkd#6754): every address but
- * the primary, as the three CloudFormation properties spell them. Each key is
- * read only for a record that declares it, in the declared order
- * ({@link inDeclaredOrder}), and is then emitted even when none is live (`[]`,
- * `0`), so an address removed out of band differs from the declared value.
- * An undeclared key is not emitted: CloudFormation's
- * `SecondaryPrivateIpAddresses` and `SecondaryPrivateIpAddressCount` exclude
- * each other, and a public gateway's secondary Elastic IPs carry private
- * addresses AWS picks, so reading the undeclared one would record what the
- * template never set.
+ * Read only declared keys (they exclude each other; AWS picks some addresses), emitting `[]` / `0`
+ * so removal is drift.
  */
 function natSecondaryAddresses(
   addresses: readonly NatGatewayAddress[],
@@ -203,7 +170,6 @@ export async function readNetworkAclCurrentState(
   return result;
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const readNetworkStateMethods = {
   readInternetGatewayCurrentState,
   readNatGatewayCurrentState,

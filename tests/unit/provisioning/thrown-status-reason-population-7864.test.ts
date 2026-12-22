@@ -2,41 +2,16 @@ import { describe, it, expect } from 'vite-plus/test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-/**
- * go-to-k/cdkd#7864: AWS's status-reason text never goes into a thrown
- * provider message (#2319). It goes to `debug`, and the message carries
- * `describeAwsStatusReason(...).summary`: the machine code plus the
- * `--verbose` pointer. The same holds for `describeAwsFailure(...).detail`.
- *
- * The scan reads each `new ProvisioningError(` / `new Error(` call under
- * `src/provisioning/**` through its closing parenthesis, and refuses
- * one that interpolates a reason field read off a response, or a `.detail`.
- * A second pass follows a local bound directly to such a field
- * (`const why = r.StatusReason`) into a thrown call.
- *
- * Not seen: a field joined with `+` outside `${}`, a message built into a
- * variable before the throw, an alias through more than one assignment, and
- * text assembled in a callback or a loop (ECS built its attachment details in
- * a `.map`; Lambda's waiter description joins its status lines in a loop).
- * Review those shapes by hand.
- */
 const ROOT = join(__dirname, '..', '..', '..');
 const PROVIDERS = join(ROOT, 'src', 'provisioning');
 
 const REASON_FIELD =
   /\$\{[^}]*\b[\w?.]*\.(?:StatusReason|StateReason|StateChangeReason|failureReason|FailureReason|FailureMessage|FailureDetails|LastUpdateStatusReason|StateTransitionReason|stateReason|updateStatusReason|statusReason|rolloutStateReason|Reason|reason|Details|StatusMessage|ErrorMessage|errorMessage)\b|\$\{[^}]*\b(?:LastError|StatusReason|StateChangeReason|Error|Operation|FailureDetails|errorInformation)\??\.(?:Message|message)\b/;
-// Any `.detail` read: `describeAwsFailure(...).detail` inline, or a bound
-// `failure.detail` / `reason.detail` where `.summary` belongs.
 const FAILURE_DETAIL = /\$\{[^}]*\.detail\b/;
 
-/**
- * Sites allowed to put AWS text in the message, each with its reason.
- * Keyed by path relative to `src/provisioning/`.
- */
 const CDKD_OWN_REFUSAL =
   "the try wraps cdkd's own template-value refusal (requireConfigString / readDeclared*), no AWS call, so .detail is cdkd's text";
 const CDKD_OWN_REASON = "a cdkd-built verdict's `reason`, not AWS text";
-/** The file (relative to `src/provisioning/`), the interpolated expression, and why. */
 const EXEMPT: ReadonlyArray<{ file: string; expr: string; why: string }> = [
   { file: 'providers/cognito/update.ts', expr: 'describeAwsFailure(error).detail', why: CDKD_OWN_REFUSAL },
   {
@@ -81,12 +56,6 @@ const EXEMPT: ReadonlyArray<{ file: string; expr: string; why: string }> = [
 const REASON_MEMBER =
   /\.(?:StatusReason|StateReason|StateChangeReason|failureReason|FailureReason|FailureMessage|FailureDetails|LastUpdateStatusReason|StateTransitionReason|stateReason|updateStatusReason|statusReason|rolloutStateReason|Reason|reason|Details|StatusMessage|ErrorMessage|errorMessage)\b/;
 
-/**
- * Identifiers a file binds DIRECTLY to a reason field read
- * (`const why = r.StatusReason`), the second pass: a thrown call that
- * interpolates one leaks the same text. A binding through
- * `describeAwsStatusReason(` / `describeAwsFailure(` is the convention itself.
- */
 function reasonAliases(src: string): string[] {
   const out: string[] = [];
   const re = /\b(?:const|let)\s+(\w+)\s*=\s*([^;\n]*)/g;
@@ -98,7 +67,6 @@ function reasonAliases(src: string): string[] {
   return out;
 }
 
-/** The interpolations in `call` the scan refuses, minus the exempt ones in `rel`. */
 function offendingInterpolations(rel: string, call: string, aliases: string[] = []): string[] {
   const exprs = EXEMPT.filter((e) => e.file === rel).map((e) => e.expr);
   const aliased = (part: string): boolean =>
@@ -106,8 +74,6 @@ function offendingInterpolations(rel: string, call: string, aliases: string[] = 
   return (call.match(/\$\{[^}]*\}?/g) ?? []).filter(
     (part) =>
       (REASON_FIELD.test(part) || FAILURE_DETAIL.test(part) || aliased(part)) &&
-      // #2319's other sanctioned form: AWS's text kept with the caller's
-      // identity masked (`cloud-control/caller-identity.ts`).
       !part.includes('maskCallerIdentity(') &&
       !exprs.some((expr) => part.includes(expr))
   );
@@ -123,7 +89,6 @@ function walk(dir: string): string[] {
   return out;
 }
 
-/** The text of a call starting at `start` (its `(`), through the matching `)`. */
 function callText(src: string, open: number): string {
   let depth = 0;
   for (let i = open; i < src.length; i++) {
@@ -137,7 +102,6 @@ function callText(src: string, open: number): string {
   return src.slice(open);
 }
 
-/** The text of a `throw` statement starting at `start`, through its `;`. */
 function throwText(src: string, start: number): string {
   let depth = 0;
   for (let i = start; i < src.length; i++) {
@@ -149,13 +113,8 @@ function throwText(src: string, start: number): string {
   return src.slice(start);
 }
 
-/**
- * Every `new ProvisioningError(` / `new Error(` call, and every `throw`
- * statement (which also reaches a message handed to a wrapping helper such
- * as `throw wrapRefreshError(...)`).
- */
 function thrownCalls(raw: string): string[] {
-  // Comments say "throw" in prose; a scan from there would read on into code.
+  // Strip comments first: "throw" in prose would start a scan that reads on into code.
   const src = raw
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '')
@@ -204,8 +163,6 @@ describe('thrown provider messages carry no AWS status-reason text (go-to-k/cdkd
     for (const { file, expr } of EXEMPT) {
       const src = readFileSync(join(PROVIDERS, file), 'utf8');
       const aliases = reasonAliases(src);
-      // Without its exemptions, the file must still have a refused part
-      // carrying this expression.
       const refused = thrownCalls(src).flatMap((c) =>
         offendingInterpolations('(unexempted)', c, aliases)
       );

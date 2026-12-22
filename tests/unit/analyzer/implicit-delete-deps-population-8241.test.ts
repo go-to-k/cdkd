@@ -1,38 +1,6 @@
 /**
- * go-to-k/cdkd#8241: the type-based delete-ordering table
- * (`IMPLICIT_DELETE_DEPENDENCIES`) held to a population read from
- * `@aws-cdk/aws-service-spec`, not to the pairs someone happened to hit.
- *
- * A delete order between X and Y matters only if one holds the other, in
- * either direction: Y's delete refuses while X holds it, or X's delete needs
- * Y to still exist (Lambda removes a VPC mapping's interfaces only while
- * their role exists, #7936). So a CANDIDATE pair (X, Y), "X deleted before
- * Y", is one where a top-level property of X names Y: a `relationshipRefs`
- * entry for Y at any depth of its value, or, within Y's service, a property or nested member spelled
- * `<Y>` / `<Y>s` / `<Y>Id` / `<Y>Name` / `<Y>Arn` (and plurals), or Y's one
- * primary identifier (X never Y: a type pair cannot order a type against
- * itself). Written as `Ref` / `Fn::GetAtt`, the reference is a
- * recorded dependency and already orders X first; written as a literal name or
- * ARN (an L1 construct's input prop read back as a string), only this table
- * or a per-resource edge kind (`IMPLICIT_DELETE_EDGE_KINDS`) orders it. A
- * fix for a pair X names is a per-resource edge kind, never a type pair
- * (#7888: a pair over a type any resource can depend on contradicts the
- * recorded graph).
- *
- * Every candidate carries a verdict: a table edge, a reviewed reason
- * ({@link reviewedVerdict}), or a line of {@link BASELINE_FILE}, which only
- * shrinks. The inputs are the spec and code only, never a daily-refreshed
- * capture (a type's provisionability), so only a spec bump or a code change
- * moves the population. Classifying one takes a probe (delete Y while X still
- * holds it by a literal: does the refusal outlast the dependent-release retry
- * budget while X's own delete completes, and does X's delete still complete
- * with Y gone?) or an API reference answering both. A spec bump that adds a
- * candidate fails here until someone classifies it.
- *
- * A table edge outside the population (an association the service keeps that
- * neither template names, like a NAT gateway's address against the internet
- * gateway) is listed in {@link HIDDEN_ASSOCIATIONS} with its reason, so no
- * edge enters the table unreviewed.
+ * The baseline only shrinks. Fix a naming pair with a per-resource edge kind, never a type pair,
+ * which can contradict the recorded graph.
  */
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -77,13 +45,11 @@ const RESOURCES: readonly SpecResource[] = SPEC.all('resource').filter(
 );
 const BY_TYPE = new Map(RESOURCES.map((r) => [r.cloudFormationType, r]));
 
-/** Member names too common to say one type names another. */
 const GENERIC = new Set(['Tags', 'Name', 'Description', 'Id', 'Arn', 'Type', 'Status', 'Region']);
 const REFERENCE_SUFFIX = /^(Ids?|Names?|Arns?|ARNs?|Identifiers?)?$/;
 const service = (type: string): string => type.split('::').slice(0, 2).join('::');
 const shortName = (type: string): string => type.split('::')[2] ?? '';
 
-/** The types a property names through `relationshipRefs` at any depth of its value. */
 function referencedTypes(prop: SpecProperty): Set<string> {
   const out = new Set<string>();
   const visit = (p: SpecProperty, seen: ReadonlySet<string>): void => {
@@ -106,7 +72,6 @@ function referencedTypes(prop: SpecProperty): Set<string> {
   return out;
 }
 
-/** A top-level property's name and every member name at any depth of its value. */
 function memberNames(key: string, prop: SpecProperty): Set<string> {
   const out = new Set<string>([key]);
   const leaf = (t: SpecType, seen: ReadonlySet<string>): void => {
@@ -126,7 +91,6 @@ function memberNames(key: string, prop: SpecProperty): Set<string> {
   return out;
 }
 
-/** Whether a top-level property of `dependent`, or a member nested in one, names `held`. */
 function names(dependent: SpecResource, held: SpecResource): boolean {
   const y = held.cloudFormationType;
   const s = shortName(y);
@@ -138,12 +102,10 @@ function names(dependent: SpecResource, held: SpecResource): boolean {
   return Object.entries(dependent.properties).some(([key, prop]) => {
     if (referencedTypes(prop).has(y)) return true;
     if (service(y) !== service(dependent.cloudFormationType)) return false;
-    // A nested member counts too: AppFlow's `SourceFlowConfig.ConnectorProfileName`.
     return [...memberNames(key, prop)].some(spells);
   });
 }
 
-/** Every `X Y` pair where X names Y, X not Y. */
 function deriveCandidates(): Set<string> {
   const byService = new Map<string, string[]>();
   for (const r of RESOURCES) {
@@ -167,10 +129,7 @@ function deriveCandidates(): Set<string> {
   return out;
 }
 
-/**
- * Table edges no template names, each with the association that holds Y while
- * X exists. Keyed `X Y` (X deleted before Y).
- */
+/** Keyed `X Y`: X is deleted before Y. */
 const HIDDEN_ASSOCIATIONS: Readonly<Record<string, string>> = {
   'AWS::EC2::NatGateway AWS::EC2::InternetGateway':
     "a public NAT gateway's Elastic IP is a mapped public address of the VPC; EC2 refuses the " +
@@ -185,14 +144,7 @@ const HIDDEN_ASSOCIATIONS: Readonly<Record<string, string>> = {
     '(#7936); the mapping names the function, the function names the role',
 };
 
-/**
- * Candidates a per-resource edge kind already orders, by the kind's name in
- * `IMPLICIT_DELETE_EDGE_KINDS`: only a kind that orders EVERY way X can name Y.
- * `composite-alarm-rule` reads `AlarmRule` only (a composite's
- * `ActionsSuppressor` names an alarm too) and `stage-canary` a stage holding a
- * canary only (a stage's own `DeploymentId` is not read), so neither pair is
- * here.
- */
+/** List a pair only if its edge kind orders EVERY way X can name Y. */
 const EDGE_KIND_COVERED: Readonly<Record<string, string>> = {
   'AWS::ConnectCampaignsV2::Campaign AWS::ConnectCampaignsV2::InstanceOnboarding': 'connect-campaigns',
   'AWS::ConnectCampaignsV2::InstanceIntegration AWS::ConnectCampaignsV2::InstanceOnboarding': 'connect-campaigns',
@@ -202,21 +154,30 @@ const EDGE_KIND_COVERED: Readonly<Record<string, string>> = {
 };
 
 /**
- * Candidates decided by a measurement or an API reference, and NOT table
- * edges. A reason answers both directions (the header): that Y's delete does
- * not refuse while X holds it is not enough when X's own delete needs Y.
- * A blanket rule per held type is not a verdict
- * (a held id can be pasted from an earlier deploy, and a holder's cleanup can
- * need the held resource, as #7936's role did).
+ * A reason must cover both delete directions; no blanket rule per held type (ids can be pasted,
+ * holder cleanup may need the held resource).
  */
 const REVIEWED: Readonly<Record<string, string>> = {
   'AWS::CloudExtensions::ProfileEntry AWS::CloudExtensions::Profile':
     'measured (#8313): DeleteProfile succeeds with an entry present. Deleting the entry afterwards returns ResourceNotFoundException, an idempotent delete.',
+  'AWS::BackupExternal::ApplianceNode AWS::BackupExternal::Appliance':
+    'not measured (needs appliance software on EC2 or VMware). DeleteAppliance is how a whole appliance goes, refused only while a software update or a node delete is in progress, and the guide removes the node instances after it; for a node of a gone appliance DeleteNode documents ResourceNotFoundException (AWS Backup guide and API reference). The node is deleted first, as it names the appliance, and its Cloud Control delete returns only once the node is gone (the handler contract), so no node delete is in progress when DeleteAppliance runs (#8865).',
+  'AWS::BackupExternal::ResourceProvider AWS::BackupExternal::Appliance':
+    'not measured (needs appliance software). DeleteAppliance does not refuse over registered providers: they turn SYNC_FAILED and can then be deleted (AWS Backup guide, deleting an appliance) (#8865).',
+  'AWS::CloudFormation::HookTypeConfig AWS::CloudFormation::TypePolicy':
+    "TypeArn is a shared spelling only: the CFn schemas pin a hook config's to `type/hook/` and a type policy's to `type/resource/`, so neither names the other (#8865).",
+  'AWS::DSQL::Stream AWS::DSQL::Cluster':
+    'measured (#8865): DeleteCluster succeeds with an ACTIVE stream and deletes it. DeleteStream afterwards returns ResourceNotFoundException.',
+  'AWS::Lambda::Function AWS::Lambda::Layer':
+    'measured (#8865): DeleteLayer succeeds while a function uses its version, and the function still invokes. DeleteFunction needs no layer.',
+  'AWS::Lambda::LayerVersion AWS::Lambda::Layer':
+    'measured (#8865): DeleteLayer succeeds with a version present and deletes it. DeleteLayerVersion afterwards succeeds, an idempotent delete.',
+  'AWS::ObservabilityAdmin::Connector AWS::ObservabilityAdmin::TelemetryEnrichment':
+    "Scope is a shared spelling only: a connector's nested Scope selects Azure resources, the enrichment's is the account (`ACCOUNT`), and neither delete handler calls the other's API (CFn schemas) (#8865).",
   'AWS::RedshiftServerless::Workgroup AWS::RedshiftServerless::ExpressConfiguration':
     'WorkgroupName is a shared spelling only. Deleting ExpressConfiguration resets express-default, independent of ordinary workgroup deletion (Redshift Serverless Express guide).',
 };
 
-/** The reviewed reason for `pair`, from {@link REVIEWED} or {@link EDGE_KIND_COVERED}. */
 function reviewedVerdict(pair: string): string | undefined {
   if (Object.hasOwn(REVIEWED, pair)) return REVIEWED[pair];
   if (Object.hasOwn(EDGE_KIND_COVERED, pair)) return `edge kind ${EDGE_KIND_COVERED[pair]}`;

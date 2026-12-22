@@ -58,34 +58,9 @@ import {
 } from './refs.js';
 import { setupStateBackend, stackRegionOption, warnOnLiveForeignLock } from './setup.js';
 
-/**
- * `cdkd state orphan <stacks...>` command implementation
- *
- * Removes the cdkd state record (state.json + any lingering lock.json) for
- * one or more stacks. **Does not** touch the underlying AWS resources —
- * `cdkd destroy` is the command that deletes those.
- *
- * The name mirrors the new `cdk orphan` command in aws-cdk-cli: cdkd "orphans"
- * the stack from its own state without touching the AWS resources it was
- * tracking.
- *
- * Behavior:
- * - Default: removes all region keys recorded for the stack, with a single
- *   confirmation that lists every region being affected. Use
- *   `--region <region>` to scope removal to one region when a stack name has
- *   state in multiple regions.
- * - Refuses to remove a locked region's state unless `--force` is set, since
- *   tearing the lock out from under an in-flight deploy can corrupt state.
- * - Confirmation prompt defaults to `(y/N)`, requiring an explicit `y` —
- *   this is more cautious than `cdkd destroy` because the operation orphans
- *   AWS resources from cdkd's view rather than reconciling them.
- * - `--yes` / `--force` skip the prompt.
- * - Skips cleanly when a stack has no state (idempotent).
- */
 interface StateOrphanOptions {
   force: boolean;
   yes: boolean;
-  /** `--resource <logicalId>`, repeatable (go-to-k/cdkd#4602). */
   resource?: string[];
   stateBucket?: string;
   statePrefix: string;
@@ -96,11 +71,6 @@ interface StateOrphanOptions {
   verbose: boolean;
 }
 
-/**
- * go-to-k/cdkd#4705: drop the stack's kept-resource record under this prefix
- * (`retained.json`): after `state orphan`, a later create no longer takes a
- * kept resource back by name. Best-effort.
- */
 async function clearRetainedQuietly(
   backend: Pick<S3StateBackend, 'saveRetainedResources'>,
   stackName: string,
@@ -121,12 +91,8 @@ async function clearRetainedQuietly(
 }
 
 /**
- * go-to-k/cdkd#4705: for a stack with NO record under this prefix, write the
- * empty `retained.json` (the tombstone) in `stackRegion`, or in every region
- * that still holds anything of the stack here (a kept-resource record, or the
- * event history an older cdkd's destroy left, which would otherwise license
- * taking a kept resource back), and release the registry marker there when it
- * names this prefix. The regions cleared. Best-effort: a failure is warned.
+ * Empty retained.json is a tombstone; leftover event history alone would license taking a kept
+ * resource back by name.
  */
 async function clearRetainedWithoutRecord(
   backend: S3StateBackend,
@@ -141,10 +107,7 @@ async function clearRetainedWithoutRecord(
     const keys = (await backend.listRawKeys(base))
       .map((key) => key.slice(base.length).split('/'))
       .filter((parts) => parts.length >= 2 && parts[0] !== '');
-    // A region that still has a region-scoped record keeps its kept list and
-    // its marker: only a region with no record here is this sweep's (review
-    // O-m1 -- a legacy orphan sweeps every region the stack has). A filter
-    // over the keys already listed; no further request.
+    // Sweep only regions with no record here; others keep their kept list and marker.
     const recorded = new Set(
       keys
         .filter((parts) => parts.length === 2 && parts[1] === 'state.json')
@@ -201,16 +164,12 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
     for (const stackName of stackArgs) {
       const stackRefs = refs.filter((r) => r.stackName === stackName);
       if (stackRefs.length === 0) {
-        // go-to-k/cdkd#4705: a destroyed stack keeps its `retained.json`
-        // (what that destroy kept, which a redeploy here takes back by name).
-        // With no record left, orphan clears that, and the registry marker.
         const { cleared, attempted } = await clearRetainedWithoutRecord(
           setup.stateBackend,
           stackName,
           options.stackRegion,
           logger
         );
-        // A region whose write failed was warned about, and is not claimed.
         if (attempted > 0 && cleared.length === 0) continue;
         if (cleared.length > 0) {
           logger.info(
@@ -220,10 +179,6 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
           );
           continue;
         }
-        // Every line `state orphan` prints can sit beside a labelled
-        // `Destroy with:` row -- this one above the NEXT stack's banner -- so
-        // it names the stack only when it is a plain identifier
-        // (go-to-k/cdkd#3760).
         logger.info(
           safeMsg`No state found for stack: ${plainOrDescribed(stackName, 'stack name')}, skipping` +
             (isPasteableIdent(stackName) ? '' : safeMsg`. ${stateListPointer()}`)
@@ -231,106 +186,33 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
         continue;
       }
 
-      // Pick which region(s) to remove. With --stack-region, restrict to
-      // one. The legacy entry (region: undefined) is matched only when the
-      // flag is absent — there's no legacy-only flag because the legacy key
-      // is self-identifying via its missing region.
-      //
-      // Presence, not truthiness: `--stack-region ''` is falsy, so a truthy
-      // test skipped the filter and silently widened the removal to EVERY
-      // region — the opposite of what the caller asked for, on a destructive
-      // command.
-      //
-      // Unreachable defence in depth since issue #2556: `parseStackRegion`
-      // refuses an empty value before any command runs, so nothing can drive
-      // this branch with one. Kept because it is the correct test either
-      // way.
+      // Test presence, not truthiness: an empty `--stack-region` must not widen removal to every
+      // region.
       const targets =
         options.stackRegion !== undefined
           ? stackRefs.filter((r) => r.region === options.stackRegion)
           : stackRefs;
 
       if (targets.length === 0) {
-        // Every value here is an S3 key segment or a legacy state body, so a
-        // planted newline forged a line in this very sentence (issue #2170);
-        // the shared builder's `described` mode shows each value only when it
-        // is a plain identifier, since in a multi-stack run this refusal can
-        // print below an earlier stack's `Destroy with:` row (go-to-k/cdkd#3760).
-        // The presence check above routes more traffic onto this branch.
         throw noStateInRegionError(stackName, options.stackRegion ?? '', stackRefs, {
           described: true,
         });
       }
 
-      // Lock check applies per region; --force bypasses it.
       if (!options.force) {
         for (const target of targets) {
           const locked = await setup.lockManager.isLocked(stackName, target.region);
           if (locked) {
-            // The REGION needs the same treatment as the stack name beside
-            // it (issue #2170 round 4): it is an S3 key segment or a legacy
-            // state body, so a planted `\n` forged a line in this very
-            // sentence — the provenance this file already cites two lines down
-            // as the reason to route the hint through the shared builder.
-            // Bare word, not '(legacy)': the template below already wraps
-            // `where` in parentheses, so the parenthesised form rendered
-            // `Stack 'X' ((legacy)) is locked.` Described unless plain: a
-            // region keeping its spaces could carry this sentence's own
-            // `) is locked.` (go-to-k/cdkd#3179), or wrap into a counterfeit
-            // `Run:` row -- the only one on screen when the builder withholds
-            // the real command (go-to-k/cdkd#3760).
             const where = target.region ? plainOrDescribed(target.region, 'region') : 'legacy';
             const recoveryCommand = buildForceUnlockCommand(stackName, target.region, {
               profile: options.profile,
               stateBucket: setup.bucket,
               statePrefix: options.statePrefix,
             });
-            // Never inside cdkd's own `'...'`: `asciiOnly` kept `'`, `$` and
-            // `(`, so a name `x'$(touch OWNED) #` closed a hand-written quote and
-            // the rest ran when the sentence was pasted (go-to-k/cdkd#3436). And
-            // not in `displayIdent`'s quotes either, as `buildLockContentionMessage`
-            // renders it: this refusal belongs to `state orphan`'s run, where a
-            // padded name kept inside quotes could wrap into a counterfeit `Run:`
-            // row -- the only one on screen when the builder withholds the real
-            // command -- so a name that is not a plain identifier is DESCRIBED,
-            // as the region beside it is (go-to-k/cdkd#3760). A plain name holds
-            // no shell metacharacter, so the pasted sentence is inert.
+            // No hand or displayIdent quoting here: risks shell injection or a wrapped fake `Run:`
+            // row. Describe non-plain names.
             throw new Error(
               `${capitalize(describedStackSubject(stackName))} (${where}) is locked. ` +
-                // Through the shared builder rather than hand-interpolated
-                // (issue #2170): `target.region` comes from an S3 key segment
-                // or a legacy state body, so a raw `\n` here forged a second
-                // instruction line INSIDE the quotes. It also picks up the
-                // bucket / prefix / profile qualification this hint lacked.
-                // ONE call. A legacy lock key has no region, which the
-                // builder expresses as `undefined` — passing `''` made its
-                // emptiness guard suppress the whole command, so that branch
-                // ALWAYS fell through to a hand-built UNQUOTED fallback that
-                // also dropped --profile / --state-bucket, i.e. exactly the
-                // wrong-lock-object harm this hint exists to prevent.
-                // `UNREPRODUCIBLE_LOCK_CLAUSE`, not a local copy, and as its
-                // OWN SENTENCE rather than spliced into `Run: ... first`.
-                //
-                // This site used to carry its own noun phrase naming "the
-                // recorded name or region", which is what let it splice. Issue
-                // go-to-k/cdkd#3377 gave the builder three more values it can
-                // suppress on — the profile, the state bucket and the state
-                // prefix, all three of which THIS call site passes just above —
-                // so the copy blamed the stack name for a bad profile, at the
-                // one call site that change made newly reachable. A third
-                // spelling of a sentence enumerating a growing list is how the
-                // list goes stale, so the shared constant wins; but it is a
-                // full sentence, and go-to-k/cdkd#3390 round 3 measured the
-                // first attempt reading `Run: Inspect the lock object
-                // directly: ... . first, or pass --force`. Branching is what
-                // the shared wording costs, and it is cheaper than a fourth
-                // copy. `lock-manager.ts` reached the same conclusion.
-                //
-                // Still NOT a `<unrenderable>` placeholder: the builder
-                // suppresses both for a value with nothing renderable AND for
-                // one sanitization merely ALTERED, and a placeholder would
-                // contradict the sentence above, which renders `my stack`
-                // perfectly well.
                 (recoveryCommand
                   ? `Run: ${recoveryCommand} first, or pass --force to remove anyway.`
                   : `${UNREPRODUCIBLE_LOCK_CLAUSE} Or pass --force to remove anyway.`)
@@ -339,23 +221,10 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
         }
       }
 
-      // Single confirmation listing all regions being affected.
       if (!options.yes && !options.force) {
-        // Both the warning banner and the question below render this one
-        // string, beside the labelled `Destroy with:` line, so each half is
-        // shown only when it is a plain identifier and DESCRIBED otherwise
-        // (`describedStackRef`, go-to-k/cdkd#3760): a planted REGION padded to
-        // the terminal width wrapped into a counterfeit `Destroy with:` row
-        // two lines above the real one. A forged line in this sentence is
-        // worse than one in an error — it is the one the operator answers `y`
-        // to (issue #2170 round 4) — and a described half carries no `,`, so
-        // the `[...]` list cannot gain an entry either (go-to-k/cdkd#3179).
+        // Show values only if plain: a planted region can wrap into a fake `Destroy with:` row
+        // above the `y` prompt.
         const targetList = targets.map((t) => describedStackRef(t)).join(', ');
-        // `plainIdent` for the same reason as the legacy refusals in this file
-        // (go-to-k/cdkd#3696): a labelled `Destroy with:` line names a target
-        // only when it is a plain identifier, and a hole says why.
-        // The run's account flags (go-to-k/cdkd#4648), so the pasted destroy
-        // acts on the bucket this command read.
         const bannerAccount = {
           profile: options.profile,
           stateBucket: setup.bucket,
@@ -372,8 +241,6 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
         process.stdout.write(
           `\nWARNING: This removes cdkd's state record for [${targetList}] only. ` +
             `AWS resources will NOT be deleted.` +
-            // A described half is not an identity: two records of one stack
-            // with non-plain regions read the same at the `y` prompt.
             (targets.some(refIsDescribed) ? ` ${stateListPointer()}` : '') +
             `\n` +
             `Delete the actual resources instead with the command below.` +
@@ -386,59 +253,29 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
         );
         if (!ok) {
           logger.info(
-            // No pointer: this line only follows the banner, which printed it
-            // for any described target (`refIsDescribed` covers the name).
             safeMsg`Cancelled removal of state for stack: ${plainOrDescribed(stackName, 'stack name')}`
           );
           continue;
         }
       }
 
-      // Iterate over every selected region. forceReleaseLock is idempotent
-      // (no-op when no lock present). The two arms below delete DIFFERENT
-      // keys: see the comments on each.
       for (const target of targets) {
         if (target.region) {
-          // Issue #2171: this force-release takes no lock of its own and
-          // deletes whatever is there, including a LIVE one belonging to an
-          // in-flight deploy. That is deliberate — a stuck lock must not make
-          // a state record unremovable — but it was silent, so say what is
-          // being destroyed. Best-effort: a failed read must not block the rm.
+          // Deliberately releases even a live lock, so a stuck lock cannot make a record
+          // unremovable; warn first.
           await warnOnLiveForeignLock(setup.lockManager, stackName, target.region, logger);
-          // go-to-k/cdkd#6705: orphan deletes no AWS resource, the stack's
-          // CloudFormation signal receiver included; name it so it is not lost.
           await noteOrphanedSignalReceiver(setup.stateBackend, stackName, target.region, logger);
           await setup.stateBackend.deleteState(stackName, target.region);
           await setup.lockManager.forceReleaseLock(stackName, target.region);
-          // go-to-k/cdkd#4705: what a destroy kept stops licensing a later
-          // create to take it back by name (the tombstone), then -- the record
-          // being gone -- the stack registry marker naming this prefix goes
-          // too: record, tombstone, marker, as the no-record path does.
+          // Order: delete record, write tombstone, then release the registry marker.
           await clearRetainedQuietly(setup.stateBackend, stackName, target.region, logger);
           await releaseRegistryMarkerQuietly(setup.stateBackend, stackName, target.region, logger);
         } else {
-          // Pure legacy record without a region body field. Both keys are the
-          // region-less ones, and they are separate objects: issue #2537, the
-          // state file was never deleted here because `forceReleaseLock`
-          // targets `{prefix}/{stack}/lock.json` — the LOCK — while the record
-          // itself sits at `{prefix}/{stack}/state.json`. The success line
-          // below printed regardless, so a removal was reported that had not
-          // happened. `deleteState` cannot be used: it requires a region.
           await warnOnLiveForeignLock(setup.lockManager, stackName, undefined, logger);
           await setup.stateBackend.deleteLegacyState(stackName);
           await setup.lockManager.forceReleaseLock(stackName, undefined);
-          // go-to-k/cdkd#4705: no region-scoped record is left, so the
-          // tombstone, and the release of any marker naming this prefix, in
-          // every region the stack still has anything under this prefix --
-          // as the no-record path does. Non-fatal (it warns).
           await clearRetainedWithoutRecord(setup.stateBackend, stackName, undefined, logger);
         }
-        // After the operator's `y`, just below the banner's `Destroy with:`
-        // row: `describedStackRef`, as the banner, since a padded region in
-        // `formatStackRefSafe`'s quotes still wraps (go-to-k/cdkd#3760).
-        // Under `--yes` / `--force` no banner printed the pointer, so this line
-        // carries it when it described anything. Interactively the banner
-        // already did, once for the whole run.
         logger.info(
           safeMsg`✓ Removed state for stack: ${describedStackRef(target)}` +
             ((options.yes || options.force) && refIsDescribed(target)
@@ -452,7 +289,6 @@ async function stateOrphanCommand(stackArgs: string[], options: StateOrphanOptio
   }
 }
 
-/** Accumulate `--resource <logicalId>` (repeatable), refusing an empty value. */
 function collectResourceOption(value: string, previous: string[] | undefined): string[] {
   if (value.trim() === '') {
     throw new InvalidArgumentError('expected a logical id, got an empty value.');
@@ -461,36 +297,15 @@ function collectResourceOption(value: string, previous: string[] | undefined): s
 }
 
 /**
- * `cdkd state orphan <stack> --resource <logicalId>...` (go-to-k/cdkd#4602).
- *
- * The state-driven sibling of `cdkd orphan <constructPath>`: removes the named
- * records from ONE stack's state without a CDK app, and leaves every AWS
- * resource in place. It is the way to drop the record of a resource whose
- * construct has already left the template (a delete the deploy skipped),
- * which `cdkd orphan` cannot address and whole-stack `cdkd state orphan`
- * over-reaches on: that drops every record of a still-deployed stack.
- *
- * Shares `cdkd orphan`'s write path: the same malformed-record refusals at the
- * load, `rewriteResourceReferences` for the `Ref` / `Fn::GetAtt` / `Fn::Sub` /
- * `dependencies` / `outputs` other records hold to a removed one (unresolvable
- * refuses unless `--force`), the create-token rotation, and an If-Match save
- * under the stack's lock. Unlike the whole-stack form, `--force` does NOT
- * bypass a held lock: this is a read-modify-write of a record another run may
- * be writing.
- *
- * Refuses: more than one stack, a region-ambiguous stack without
- * `--stack-region` (`resolveSingleRegion`), a legacy region-less record, an id
- * not in the record, and an `AWS::CloudFormation::Stack` record whose child
- * state record still exists (the child's records would be left with nothing
- * that removes them).
+ * Unlike whole-stack orphan, `--force` must not bypass a held lock here: this is a
+ * read-modify-write.
  */
 async function stateOrphanResources(
   stackName: string,
   requested: string[],
   options: StateOrphanOptions
 ): Promise<void> {
-  // Awaited first, so provider construction below stays synchronous once the
-  // stack client scope is set (see `loadProviderClasses`).
+  // Load before the stack client scope is set, so provider construction stays synchronous.
   const providerClasses = await loadProviderClasses();
   const logger = getLogger();
   const logicalIds = [...new Set(requested)];
@@ -533,10 +348,6 @@ async function stateOrphanResources(
       }
       const { state, etag, migrationPending } = stateData;
 
-      // The refusals `cdkd orphan` makes at the load, for the same reason:
-      // this run SAVES the rewritten record, so a container it cannot read is
-      // refused rather than laundered into a well-formed one. Scoped to the
-      // survivors where `cdkd orphan` scopes them.
       refuseMalformedState(state, stackName, region, recovery);
       refuseMalformedOutputs(state, stackName, region, recovery);
       refuseMalformedResourceEntriesForOrphan(state, logicalIds, stackName, region, recovery);
@@ -544,7 +355,6 @@ async function stateOrphanResources(
       refuseMalformedResourceAttributesForOrphan(state, logicalIds, stackName, region, recovery);
       refuseMalformedOrphansForOrphan(state, stackName, region, recovery);
 
-      // OWN keys: `in` would answer true for an id spelled `constructor`.
       const missing = logicalIds.filter((id) => !Object.hasOwn(state.resources, id));
       if (missing.length > 0) {
         throw new Error(
@@ -556,27 +366,15 @@ async function stateOrphanResources(
         );
       }
 
-      // A nested stack's resources live in the CHILD's own state record
-      // (`<parent>~<logicalId>`). Dropping only the parent's row would leave
-      // the child's records with nothing that ever removes them: no parent
-      // deploy or destroy reaches a child its record no longer names. Checked
-      // for EVERY target, whatever its recorded type (a torn row's type proves
-      // nothing), in any region, and listed again here under the lock so a
-      // child a concurrent deploy created after the first listing is seen.
+      // Check every target whatever its type, in any region, again under the lock: an orphaned
+      // child is never removed.
       const refsUnderLock = await setup.stateBackend.listStacks();
       for (const id of logicalIds) {
         const child = `${stackName}~${id}`;
         const childRefs = refsUnderLock.filter((r) => r.stackName === child);
-        // The parent's own region first, where a nested child normally lives.
         const childRef = childRefs.find((r) => r.region === region) ?? childRefs[0];
         if (childRef === undefined) continue;
         const otherRegions = childRefs.length - 1;
-        // The CHILD's own region selects its record, which need not be the
-        // parent's.
-        // go-to-k/cdkd#8756: the pasteable line INSPECTS the child, never drops
-        // it whole: a destroy may have kept blocked resources in the child's
-        // record (nothing in state says so), and the whole drop would leave
-        // them in AWS untracked.
         const childCommand = pasteableCommand('cdkd state show', [
           { value: child, hole: 'stack', opts: { plainIdent: true } },
           ...(childRef.region !== undefined
@@ -589,8 +387,8 @@ async function stateOrphanResources(
                 },
               ]
             : []),
-          // The run's account flags (go-to-k/cdkd#4648): the record read is
-          // the one in the bucket this run read.
+          // Pass this run's account flags: the child record to inspect is the one in the bucket
+          // this run read.
           ...accountArgs(recovery),
         ]);
         const accountClause = withheldAccountClause(recovery, 'the command below prints').trimEnd();
@@ -615,9 +413,8 @@ async function stateOrphanResources(
         );
       }
 
-      // Per-STACK-region clients and providers for the live `Fn::GetAtt`
-      // reads the rewrite may make: a provider takes its clients at
-      // construction, and the record lives in `region`, not the command's.
+      // Providers take clients at construction, so scope them to the record's region, not the
+      // command's.
       clients = new AwsClients({
         region,
         ...(options.profile && { profile: options.profile }),
@@ -628,7 +425,6 @@ async function stateOrphanResources(
         registerAllProviders(scoped, providerClasses);
         return scoped;
       });
-      // go-to-k/cdkd#3869: see `orphanPrintingBag`.
       const rewriteResult = await withPrintingSecrets(orphanPrintingBag(state), async () => {
         const result = await runWithStackAwsClients(scopedClients, () =>
           rewriteResourceReferences(state, logicalIds, registry, { force: options.force })
@@ -676,9 +472,8 @@ async function stateOrphanResources(
         }
       }
 
-      // go-to-k/cdkd#4438, as `cdkd orphan`: the removed resources still hold
-      // this stack's create tokens, so the next create of them must send new
-      // ones. Before the save, fail-closed.
+      // Rotate create tokens before the save (fail-closed): removed resources still hold the old
+      // ones.
       await setup.stateBackend.rotateCreateTokenNonce(stackName, region, logicalIds);
       await setup.stateBackend.saveState(stackName, region, rewriteResult.state, {
         expectedEtag: etag,
@@ -702,9 +497,6 @@ async function stateOrphanResources(
   }
 }
 
-/**
- * Create the `state orphan` subcommand.
- */
 export function createStateOrphanCommand(): Command {
   const cmd = new Command('orphan')
     .description(
@@ -737,26 +529,13 @@ export function createStateOrphanCommand(): Command {
   return cmd;
 }
 
-/**
- * `cdkd state orphan`'s confirmation prompt. Its only call site is inside the
- * `if (!options.yes && !options.force)` block in `stateOrphanCommand`, which
- * is what keeps `confirmOrRefuse`'s non-interactive refusal (issue #2275)
- * from firing on a flagged run.
- *
- * The `(y/N): ` suffix is preserved verbatim from before issue #2275 folded
- * the guard in: it is user-visible output, and only this prompt and
- * `cdkd rollback` ever spelled it that way.
- *
- * Exported for unit testing — internal to the state-orphan flow otherwise.
- */
 export async function confirmStateOrphanRemoval(
   prompt: string,
   opts?: { readonly resource?: boolean }
 ): Promise<boolean> {
   return confirmOrRefuse(prompt, {
     suffix: ' (y/N): ',
-    // With `--resource`, `--force` also turns on the rewriter's cached-attribute
-    // fallback, so the refusal points at `-y` alone (go-to-k/cdkd#4602).
+    // With `--resource`, `--force` also changes the rewrite, so the refusal suggests only `-y`.
     refusal: opts?.resource
       ? 'The cdkd state orphan confirmation prompt cannot run in a non-interactive ' +
         'environment. Pass -y / --yes to confirm the removal, or run the command from ' +

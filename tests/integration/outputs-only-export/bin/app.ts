@@ -7,10 +7,6 @@ const app = new cdk.App();
 
 const region = process.env.CDK_DEFAULT_REGION ?? process.env.AWS_REGION ?? 'us-east-1';
 
-// Phase toggle: when CDKD_TEST_WITH_CONSUMER=true the consumer stack exists
-// AND the producer adds its export. When unset the producer deploys the SAME
-// bucket but with no output/export. Flipping the flag between two producer
-// deploys is the Outputs-only change Issue #875 is about.
 const withConsumer = process.env.CDKD_TEST_WITH_CONSUMER === 'true';
 
 const producer = new ProducerStack(app, 'CdkdOutputsOnlyProducer', {
@@ -25,8 +21,6 @@ if (withConsumer) {
     env: { region },
   });
 
-  // `cdk.Fn.importValue` is a synth-time string token and does NOT auto-create
-  // a stack dependency, so force producer-before-consumer ordering for
-  // `deploy --all` (same rationale as the import-value-strong-ref fixture).
+  // `Fn.importValue` creates no stack dependency; add it so `deploy --all` orders producer first.
   consumer.addDependency(producer);
 }

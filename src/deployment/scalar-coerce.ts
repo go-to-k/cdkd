@@ -11,28 +11,8 @@ import {
 } from '../provisioning/schema-scalar-coerce.js';
 
 /**
- * The ONE entry every caller converting a property bag it SENDS or COMPARES
- * goes through (go-to-k/cdkd#7896): the deploy's resolved bag
- * (`deploy-engine/coerce-resolved.ts`), both diff sides, the update path's
- * record comparison, the #2790 refusal and its `cdkd diff` preview, `cdkd
- * import`, every rollback replay's create and update, and `cdkd drift
- * --revert`. `schema-scalar-coerce-callers.test.ts` fails on any other caller
- * of `coerceSchemaScalars` (the template-literal pre-flight aside).
- *
- * What it adds to the conversion, so no caller can forget it:
- *
- * - **The secret skip.** A top-level key a secret may have served
- *   (`possiblyMaskedKeys` over the caller's corpora: the resolution's recorded
- *   pairs, `NoEcho` needles, a nested child's inherited secrets) is left as
- *   resolved. The state redaction and every log masker find a secret by its
- *   TEXT; a conversion to a number would hide it. Its BOOLEAN leaves that
- *   hold no secret are still converted (`'True'` -> `true`, go-to-k/cdkd#8016):
- *   no secret's text is retyped, and a provider never receives a boolean
- *   string CloudFormation would have converted. Walked only when a corpus
- *   holds a maskable value: the walk recurses, and a bag too deep for it must
- *   reach the callers' own depth refusals.
- * - **A `Number` parameter's text** on a string member (see
- *   `CoerceOptions.numberParameters`).
+ * Skip secret-served keys: maskers find secrets by text, so numeric conversion would hide them.
+ * Send all bags through here.
  */
 export async function convertScalars(
   resourceType: string,
@@ -40,7 +20,8 @@ export async function convertScalars(
   scope: ScalarConversionScope = {}
 ): Promise<ScalarCoercionResult> {
   const corpora = scope.secretCorpora ?? [];
-  // A corpus holding only derived secret text (go-to-k/cdkd#8016) counts too.
+  // Walk only if a corpus is maskable: the walk recurses, and too-deep bags must reach the
+  // callers' own depth refusals.
   const maskable = corpora.some(
     (corpus) =>
       corpus !== undefined && (hasMaskableValues(corpus) || derivedSecretTextOf(corpus).size > 0)
@@ -49,9 +30,6 @@ export async function convertScalars(
   const result = await coerceSchemaScalars(resourceType, bag, {
     ...(skipKeys && {
       skipKeys,
-      // go-to-k/cdkd#8016: a boolean leaf of a skipped key is converted unless
-      // it may itself be secret text, by the SAME predicate that chose the
-      // key (`possiblyMaskedKeys`, over the leaf alone).
       secretLeaf: (value: unknown) => possiblyMaskedKeys({ leaf: value }, corpora).length > 0,
     }),
     ...(scope.numberParameters !== undefined && { numberParameters: scope.numberParameters }),
@@ -63,23 +41,13 @@ export async function convertScalars(
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
-/**
- * A nested stack row's `Parameters` is a string-valued map on the wire, which
- * the schema does not type, so the walk leaves it. Each scalar there is read
- * as the text the child receives: a number or boolean as `String()` (what
- * `extractParameters` hands the child; on the record side too, so a record an
- * older cdkd wrote with the number `7` compares equal to `"7"`), and a value
- * that is a `Ref` to a `Number` parameter as the parent parameter's TEXT
- * (`007`), as CloudFormation passes it.
- */
 function withNestedStackParameterText(
   result: ScalarCoercionResult,
   numberParameters: ScalarConversionScope['numberParameters']
 ): ScalarCoercionResult {
   const resolved = result.properties['Parameters'];
-  // Not skipped when a secret served an entry: the text is the very spelling
-  // a masker holds for it (a log-only needle is `String(value)`), so reading
-  // the number as its text only makes it findable, and both diff sides agree.
+  // Convert even if secret-served: maskers hold the String(value) spelling, so this only makes it
+  // findable.
   if (!isRecord(resolved)) return result;
   const declared = numberParameters?.template['Parameters'];
   let parameters: Record<string, unknown> | undefined;
@@ -103,7 +71,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** What a caller knows about the bag beyond its type: the secrets and parameters it was resolved with. */
 export interface ScalarConversionScope {
   readonly secretCorpora?: ReadonlyArray<RecordedSecretValues | undefined>;
   readonly numberParameters?: {
@@ -114,10 +81,8 @@ export interface ScalarConversionScope {
 }
 
 /**
- * A REPLAYED bag (a rollback's re-create or revert, `drift --revert`):
- * converted where CloudFormation would, a value it would refuse sent as
- * recorded. A replay re-applies what AWS held; refusing it would strand the
- * recovery over a value the forward deploy was allowed to send.
+ * On replay, a value CloudFormation would refuse is sent as recorded, not rejected: refusing it
+ * would strand the recovery.
  */
 export async function convertReplayedScalars(
   resourceType: string,
@@ -128,16 +93,8 @@ export async function convertReplayedScalars(
 }
 
 /**
- * The bag every `provider.delete(...)` outside the providers receives
- * (go-to-k/cdkd#8038): the record converted as a replayed bag, so a record an
- * older cdkd wrote as the template spelled it (`'False'`) reaches the delete
- * readers as the boolean CloudFormation would have sent. The conversion is a
- * copy wherever a leaf changes (the record itself when none does), so the
- * record stays as written, and the caller records and logs nothing from it.
- * `secretCorpora` are the bags the delete's masker reads, so no text a
- * masker finds a secret by is retyped. A bag-less delete stays bag-less.
- * Check protection before conversion on every route (#8310), including when
- * a journal's delete bag differs from the record of the same resource.
+ * Check protection before conversion on every route, even when a journal's delete bag differs from
+ * the state record.
  */
 export async function convertDeleteBag(
   resourceType: string,
@@ -156,13 +113,6 @@ export async function convertDeleteBag(
     : convertReplayedScalars(resourceType, properties, secretCorpora);
 }
 
-/**
- * Each `Number` parameter's TEXT, as CloudFormation's `Ref` returns it: the
- * supplied value, else the template `Default` (a JSON number `Default` is
- * rendered by `String`, its text being gone after `JSON.parse`). A
- * `List<Number>` or an SSM-typed parameter is left out: its `Ref` is a list or
- * a looked-up value.
- */
 export function numberParameterText(
   template: CloudFormationTemplate | undefined,
   supplied: Readonly<Record<string, unknown>> | undefined
@@ -183,17 +133,12 @@ export function numberParameterText(
   return text;
 }
 
-/** What `DiffCalculator.calculateDiff` converts both sides with (go-to-k/cdkd#7896). */
 export interface DiffScalarConversion {
   readonly secretCorpora?: ReadonlyArray<RecordedSecretValues | undefined>;
   readonly parameterText?: ReadonlyMap<string, string>;
   readonly conditions?: Readonly<Record<string, boolean>>;
 }
 
-/**
- * `cdkd diff`'s scope: its secrets, the parameter text, and the conditions it
- * could evaluate (an unknown one pairs no `Fn::If`).
- */
 export function diffScalarConversion(
   secretCorpora: ReadonlyArray<RecordedSecretValues | undefined>,
   template: CloudFormationTemplate | undefined,

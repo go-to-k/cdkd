@@ -21,18 +21,10 @@ import { startInterruptWatch } from '../../interrupt-watch.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 /**
- * go-to-k/cdkd#6562: `PutClusterCapacityProviders` leaves the cluster's
- * attachments `UPDATE_IN_PROGRESS` for a few seconds, and ECS refuses the
- * next cluster write meanwhile — `UpdateCluster` with a `ServerException`
- * ("Service Unavailable"), another `PutClusterCapacityProviders` with
- * `UpdateInProgressException` ("Cluster attachments must be in
- * UPDATE_COMPLETE or UPDATE_FAILED state before they can be updated").
- * Both were observed on a real cluster. CloudFormation waits; so does cdkd,
- * but only where a write follows a write: no Describe is sent on an update
- * that sends no `PutClusterCapacityProviders`.
+ * PutClusterCapacityProviders leaves attachments UPDATE_IN_PROGRESS, and ECS refuses the next
+ * cluster write meanwhile.
  */
 
-/** Test seam: tests replace `sleep` to skip the poll interval and `now` to drive the deadline. */
 export const clusterAttachmentsWait = {
   sleep: (ms: number) => deadlineSleep(ms),
   now: () => Date.now(),
@@ -41,16 +33,11 @@ export const clusterAttachmentsWait = {
 const CLUSTER_TYPE = 'AWS::ECS::Cluster';
 const IN_PROGRESS = 'UPDATE_IN_PROGRESS';
 
-/** The ECS error names a cluster write answers with while its attachments are updating. */
 const BUSY_ERROR_NAMES = new Set(['UpdateInProgressException', 'ServerException']);
 
 /**
- * Whether the template's capacity-provider members differ from the previous
- * side. `isDeepStrictEqual` ignores key order, so a readback-borne previous
- * side (`drift --revert`) spelling the same strategy entries in another order
- * compares equal; any other difference — an absent previous key included —
- * sends the Put, so the rollback replay and `drift --revert` (whose two sides
- * differ exactly where AWS must be put back) still restore the providers.
+ * Any difference, including an absent previous key, must send the Put so rollback replay and
+ * `drift --revert` restore providers.
  */
 export function capacityProvidersChanged(
   properties: Record<string, unknown>,
@@ -68,12 +55,6 @@ export function capacityProvidersChanged(
   );
 }
 
-/**
- * Whether a previous side held a NON-EMPTY capacity-provider member: a
- * template declaring neither then clears both, as CloudFormation does. An
- * empty or absent previous member has nothing to clear, so a readback-borne
- * `[]` never costs a Put.
- */
 export function heldCapacityProviders(previousProperties: Record<string, unknown>): boolean {
   const held = (value: unknown): boolean => Array.isArray(value) && value.length > 0;
   return (
@@ -96,14 +77,6 @@ async function attachmentsStatus(client: ECSClient, cluster: string): Promise<st
   return (await describeAttachments(client, cluster))?.attachmentsStatus;
 }
 
-/**
- * Wait until the cluster's attachments leave `UPDATE_IN_PROGRESS`. The cap is
- * 600s (the ECS waits' floor), lifted — never lowered — by an explicit
- * `--resource-timeout AWS::ECS::Cluster=...`; Ctrl-C ends it through the
- * shared interrupt watch. Returns the cluster as it settled (`UPDATE_FAILED`
- * included: ECS accepts the next write then, so only the caller that sent the
- * Put decides whether it failed).
- */
 export async function waitForClusterAttachments(
   client: ECSClient,
   logicalId: string,
@@ -141,13 +114,6 @@ export async function waitForClusterAttachments(
   }
 }
 
-/**
- * Send one cluster write; when ECS refuses it as busy AND the cluster's
- * attachments confirm `UPDATE_IN_PROGRESS`, wait them out and send it again.
- * Any other failure — or a busy-looking one over settled attachments — is
- * rethrown unchanged, so a genuine `ServerException` still reaches the deploy
- * engine's own retry. The happy path sends nothing extra.
- */
 export async function sendWhenAttachmentsSettle<T>(
   client: ECSClient,
   logicalId: string,
@@ -165,7 +131,6 @@ export async function sendWhenAttachmentsSettle<T>(
       const name = error instanceof Error ? error.name : undefined;
       if (attempt >= 3 || name === undefined || !BUSY_ERROR_NAMES.has(name)) throw error;
       lastRefusal = error;
-      // A failed read keeps the write's own error, not the read's.
       const status = await attachmentsStatus(client, cluster).catch(() => undefined);
       if (status !== IN_PROGRESS) throw error;
       log.debug(
@@ -182,24 +147,13 @@ export async function sendWhenAttachmentsSettle<T>(
   }
 }
 
-/** How many 1s re-reads a Put that never showed `UPDATE_IN_PROGRESS` gets before a FAILED counts as stale. */
 const OWN_PUT_GRACE_READS = 3;
 
-/** Attachment statuses that can mean the Put itself failed (a Put creates, updates and deletes attachments). */
 const FAILED_ATTACHMENT = /^(CREATE|UPDATE|DELETE)_FAILED$|^FAILED$/;
 
 /**
- * The wait after a `PutClusterCapacityProviders` THIS update sent, seeded
- * with the Put response's own cluster (measured: it reports
- * `UPDATE_IN_PROGRESS`, and so does a Describe sent right after it).
- *
- * `UPDATE_FAILED` fails the update only when it belongs to this Put: after
- * `UPDATE_IN_PROGRESS` was seen in the response or by a read here. A cluster a
- * PREVIOUS Put left `UPDATE_FAILED` that never shows in-progress within
- * {@link OWN_PUT_GRACE_READS} re-reads is stale: warned, not thrown, so a
- * corrected template is not refused over the broken one's attachments. A
- * rollback replay meeting a failure of its own Put fails that resource,
- * naming AWS's reason.
+ * UPDATE_FAILED counts only if this Put was seen UPDATE_IN_PROGRESS; otherwise it is stale from an
+ * earlier Put (warn, don't throw).
  */
 export async function waitForOwnCapacityProviderPut(
   client: ECSClient,
@@ -235,9 +189,8 @@ export async function waitForOwnCapacityProviderPut(
   }
   const settled = await waitForClusterAttachments(client, logicalId, cluster, log);
   if (settled?.attachmentsStatus !== 'UPDATE_FAILED') return;
-  // The attachments this Put touched (its response lists them). A Put can
-  // also CREATE one its response does not list, so when none of the touched
-  // ones failed, any whose status says a create / update / delete failed.
+  // A Put can create an attachment its response does not list, so fall back to all failed ones
+  // when no touched one failed.
   const touched = new Set(
     (putCluster?.attachments ?? []).map((a) => a.id).filter((id): id is string => Boolean(id))
   );
@@ -246,8 +199,6 @@ export async function waitForOwnCapacityProviderPut(
   );
   const failedTouched = failedAll.filter((a) => a.id !== undefined && touched.has(a.id));
   const shown = failedTouched.length > 0 ? failedTouched : failedAll;
-  // go-to-k/cdkd#7864: each attachment's type, id and status name it in the
-  // message; AWS's `details` go to debug (#2319).
   const named = shown.map((a) =>
     `${a.type ?? 'attachment'} ${a.id ?? ''} ${a.status ?? ''}`.trim()
   );
@@ -270,25 +221,14 @@ export async function waitForOwnCapacityProviderPut(
   );
 }
 
-/** `DescribeClusters` every second, for up to 10 minutes (the ECS waits' floor). */
 export const CLUSTER_SETTLE_POLL_MS = 1000;
 export const CLUSTER_SETTLE_POLLS = 600;
-/**
- * Reads after an `UpdateCluster` that answered settled attachments which may
- * still show the cluster from before the call, before a settled read counts.
- */
 export const CLUSTER_STALE_READ_GRACE_POLLS = 3;
 
-/** Reads a cluster missing from `DescribeClusters` is read again (not yet visible). */
 const CLUSTER_NOT_VISIBLE_GRACE_POLLS = 5;
 
 export interface ClusterSettleOptions {
-  /**
-   * Polls a settled read before any in-progress one is taken as the cluster
-   * from before the call; 0 after a create, which has no earlier state.
-   */
   readonly staleReadGracePolls?: number;
-  /** Overrides for tests. */
   readonly pollMs?: number;
   readonly maxPolls?: number;
 }
@@ -297,11 +237,6 @@ function settling(cluster: Cluster | undefined): boolean {
   return cluster?.status === 'PROVISIONING' || cluster?.attachmentsStatus === IN_PROGRESS;
 }
 
-/**
- * Whether the cluster a `CreateCluster` / `UpdateCluster` answered still has
- * to settle: the call carried `ServiceConnectDefaults` (its Cloud Map
- * namespace attachment), or the response itself reports it settling.
- */
 export function clusterWriteNeedsSettle(
   sentServiceConnect: boolean,
   answered: Cluster | undefined
@@ -310,29 +245,8 @@ export function clusterWriteNeedsSettle(
 }
 
 /**
- * After a `CreateCluster` or `UpdateCluster` that set up the Service Connect
- * namespace (go-to-k/cdkd#7132): wait until the cluster reads `ACTIVE` with
- * its attachments `UPDATE_COMPLETE` (or none). Measured us-east-1: a create
- * carrying `ServiceConnectDefaults` read `PROVISIONING` / attachments
- * `UPDATE_IN_PROGRESS` for ~20 s, an update changing it ~14 s, and
- * CloudFormation's create (~41 s) and update completed only after both read
- * settled; a `DeleteCluster` in that window fails `UpdateInProgressException`.
- * A plain or Container Insights cluster reads `ACTIVE` at once, so the
- * caller waits only where {@link clusterWriteNeedsSettle} says so.
- *
- * `FAILED` or `UPDATE_FAILED` attachments fail, naming the failed
- * attachments at debug (their details can name the account); `INACTIVE`,
- * `DEPROVISIONING` or any status ECS adds later fails too. After an update
- * that never showed in-progress, an `UPDATE_FAILED` read past the grace is a
- * previous write's (as {@link waitForOwnCapacityProviderPut} treats it):
- * warned, not thrown.
- *
- * Performance gave way to CloudFormation parity here, as for the batch-1
- * waits (maintainer decision on PR #7157); `--no-wait` (`CDKD_NO_WAIT=true`)
- * skips it. Bounded by its poll cap and the enclosing per-resource deadline,
- * and Ctrl-C-aware; running out of either throws a non-retryable error that
- * says the change is not confirmed. A throttled or 5xx read is one more
- * pending poll; any other read failure ends the wait, unchanged.
+ * A DeleteCluster while the Service Connect namespace is still settling fails with
+ * UpdateInProgressException; CloudFormation waits for it to settle.
  */
 export async function waitForClusterSettled(
   client: ECSClient,
@@ -374,16 +288,13 @@ export async function waitForClusterSettled(
     c === undefined
       ? 'none read'
       : `${c.status ?? 'unknown'} / attachments ${c.attachmentsStatus ?? 'none'}`;
-  // A settled read counts at once only when the call itself answered a
-  // settling cluster: otherwise it can be the cluster from before the call.
   let seenSettling = gracePolls === 0 || settling(answered);
   const watch = startInterruptWatch(log.mask(what));
   let last: Cluster | undefined;
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      // The engine's deadline does not cancel this call chain, so a wait that
-      // outlived it would keep polling with nobody waiting on it.
+      // The engine's deadline does not cancel this call chain, so the loop must check it itself.
       if (enclosingDeadlineRemainingMs() <= 0) {
         throw markNonRetryable(
           new Error(
@@ -413,7 +324,6 @@ export async function waitForClusterSettled(
             );
           }
         } else if (last.status === 'FAILED') {
-          // Before the attachments: a FAILED cluster can still list them in progress.
           throw clusterSettleFailure(
             `ECS cluster ${logicalIdShown(logicalId)} (${log.value(cluster)}) settled as ` +
               `${describeLast(last)}, expected ACTIVE / attachments UPDATE_COMPLETE`,

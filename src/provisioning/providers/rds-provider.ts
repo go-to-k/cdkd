@@ -85,14 +85,6 @@ import {
 import { rdsReadbackKeys } from './rds/readback-keys.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
-/**
- * AWS RDS Provider
- *
- * Implements AWS::RDS::DBSubnetGroup, AWS::RDS::DBCluster and AWS::RDS::DBInstance.
- *
- * WHY: RDS SDK calls are direct and avoid CC API polling overhead; DBCluster and
- * DBInstance creation can take time, so we poll with DescribeDB* until available.
- */
 export class RDSProvider extends RDSProviderBase implements ResourceProvider {
   private rdsClient?: RDSClient;
 
@@ -104,16 +96,11 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
 
   logger: ConsoleLogger = getLogger().child('RDSProvider');
 
-  /**
-   * What a `--remove-protection` flip did, per resource, across the outer
-   * retry loop's re-entries (issue #2204; the mechanism is
-   * `./deletion-protection-compensation.ts`).
-   */
   readonly protectionFlips = new ProtectionFlipRegistry();
 
   /**
-   * Issue #1160: empty. CloudFormation KEEPS most removed values (A/B on #5004,
-   * #1160), so cdkd sends nothing; its few resets live in `update*`.
+   * Intentionally empty: CloudFormation keeps most removed values, so nothing is sent; the few
+   * resets live in `update*`.
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>();
 
@@ -140,92 +127,50 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
         'DeletionProtection',
         'ServerlessV2ScalingConfiguration',
         'Tags',
-        // #609: create and modify carry these (`PubliclyAccessible` create only). CFn
-        // `MasterUserSecret` goes as `MasterUserSecretKmsKeyId`, `MonitoringInterval` as Number().
         'ManageMasterUserPassword',
         'MasterUserSecret',
         'MonitoringRoleArn',
         'MonitoringInterval',
         'EnableIAMDatabaseAuthentication',
         'PubliclyAccessible',
-        // go-to-k/cdkd#2762: the parameter group, backup and maintenance
-        // windows, snapshot tag copying and storage type. Each rides
-        // CreateDBCluster and, when changed, ModifyDBCluster under the same
-        // name (`clusterModifyBackfillMembers`).
         'DBClusterParameterGroupName',
         'PreferredBackupWindow',
         'PreferredMaintenanceWindow',
         'CopyTagsToSnapshot',
         'StorageType',
-        // go-to-k/cdkd#5639: the list on CreateDBCluster, the
-        // `CloudwatchLogsExportConfiguration` delta on ModifyDBCluster
-        // (`logExportsDelta`).
         'EnableCloudwatchLogsExports',
-        // go-to-k/cdkd#5639: ride CreateDBCluster and, when changed,
-        // ModifyDBCluster (`clusterModifyScalarMembers`; the Performance
-        // Insights trio is renamed on the wire). `EnableHttpEndpoint` rides
-        // CreateDBCluster, and an update turns the Data API on or off with
-        // EnableHttpEndpoint / DisableHttpEndpoint (`clusterHttpEndpointAction`).
         'AutoMinorVersionUpgrade',
         'NetworkType',
         'PerformanceInsightsEnabled',
         'PerformanceInsightsKmsKeyId',
         'PerformanceInsightsRetentionPeriod',
         'EnableHttpEndpoint',
-        // go-to-k/cdkd#5639: ride CreateDBCluster and, when changed,
-        // ModifyDBCluster under the same names (`clusterModifyScalarMembers`).
         'DatabaseInsightsMode',
         'EngineLifecycleSupport',
         'MasterUserAuthenticationType',
-        // go-to-k/cdkd#5639: `BacktrackWindow` and `EnableLocalWriteForwarding`
-        // ride CreateDBCluster and, when changed, ModifyDBCluster
-        // (`clusterModifyScalarMembers`; a removed `EnableLocalWriteForwarding:
-        // true` turns forwarding off). `ClusterScalabilityType` is create-only
-        // and rides CreateDBCluster alone.
         'BacktrackWindow',
         'EnableLocalWriteForwarding',
         'ClusterScalabilityType',
-        // go-to-k/cdkd#5639: AddRoleToDBCluster / RemoveRoleFromDBCluster once
-        // the cluster is `available`, planned against the live list
-        // (`applyAssociatedRoles`).
         'AssociatedRoles',
-        // go-to-k/cdkd#5639: CreateDBCluster alone. `EngineMode` is create-only (a change
-        // replaces). `AvailabilityZones` is schema-mutable, but ModifyDBCluster has no member
-        // and CloudFormation's update sends none (`Translator.modifyDbClusterRequest`), so a
-        // change or removal keeps the live zones. Neither is read back: no API changes them
-        // after the create, and RDS reports an `EngineMode` on every cluster, which a record
-        // that never declared one would read as a create-only removal.
+        // AvailabilityZones and EngineMode are not read back: RDS reports EngineMode on every
+        // cluster, which would read as a create-only removal.
         'EngineMode',
         'AvailabilityZones',
-        // go-to-k/cdkd#5639: CreateDBCluster joins the named global cluster (as
-        // its primary when it has no member yet). ModifyDBCluster has no member
-        // for it; CloudFormation's update handler (`ImmutabilityHelper.
-        // isGlobalClusterMutable`) detaches a removed one in place and fails an
-        // add or change as immutable (`planGlobalClusterUpdate`).
         'GlobalClusterIdentifier',
-        // go-to-k/cdkd#5639: Multi-AZ DB cluster members (`clusterModifyMultiAzMembers`),
-        // and the instance group an upgrade applies (`clusterInstanceParameterGroupToSend`).
         'DBClusterInstanceClass',
         'AllocatedStorage',
         'Iops',
         'DBInstanceParameterGroupName',
-        // go-to-k/cdkd#5984: create-only, CreateDBCluster alone; never read back. RDS
-        // creates a writer with it, which the delete removes first (`./rds/express-writer.ts`).
         'WithExpressConfiguration',
-        // go-to-k/cdkd#5639: create-only, a RestoreDBClusterToPointInTime or, for
-        // `SnapshotIdentifier`, a RestoreDBClusterFromSnapshot (`./rds/cluster-restore.ts`).
         'SourceDBClusterIdentifier',
         'SourceDbClusterResourceId',
         'SnapshotIdentifier',
         'RestoreToTime',
         'RestoreType',
         'UseLatestRestorableTime',
-        // go-to-k/cdkd#5639: `./rds/cluster-{create,update}.ts`; SourceRegion is never sent.
         'EnableGlobalWriteForwarding',
         'ReplicationSourceIdentifier',
         'SourceRegion',
-        // go-to-k/cdkd#8475: CreateDBCluster, both restore calls and, when
-        // either changed, ModifyDBCluster (`./rds/cluster-networking.ts`).
         'EnableVPCNetworking',
         'EnableInternetAccessGateway',
       ]),
@@ -240,9 +185,6 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
         'DBSubnetGroupName',
         'PubliclyAccessible',
         'Tags',
-        // #609 backfill. StorageEncrypted and MasterUsername are create-only (not
-        // ModifyDBInstance members); the rest ride both calls. Renames: CFn `Port`
-        // -> `DBPortNumber` on modify, `VPCSecurityGroups` -> `VpcSecurityGroupIds`.
         'AllocatedStorage',
         'DeletionProtection',
         'EngineVersion',
@@ -251,18 +193,12 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
         'Port',
         'StorageEncrypted',
         'VPCSecurityGroups',
-        // #609: `KmsKeyId` is create-only (not sent on update); the other 5 ride both calls
-        // (`MasterUserSecret` as `MasterUserSecretKmsKeyId`, the monitoring values as numbers).
         'KmsKeyId',
         'MasterUserSecret',
         'ManageMasterUserPassword',
         'MonitoringRoleArn',
         'MonitoringInterval',
         'EnableIAMDatabaseAuthentication',
-        // go-to-k/cdkd#2762: storage, backup, maintenance, option group,
-        // certificate and Performance Insights settings. Each rides
-        // CreateDBInstance and, when changed, ModifyDBInstance under the same
-        // name (`instanceModifyBackfillMembers`).
         'BackupRetentionPeriod',
         'PreferredBackupWindow',
         'PreferredMaintenanceWindow',
@@ -278,9 +214,6 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
         'StorageThroughput',
         'OptionGroupName',
         'CACertificateIdentifier',
-        // go-to-k/cdkd#2762: CreateDBInstance and, when changed, ModifyDBInstance under the
-        // same names; the last two are ModifyDBInstance-only flags RDS never reads back
-        // (`instanceModifyBackfillMembers`).
         'NetworkType',
         'LicenseModel',
         'PromotionTier',
@@ -288,23 +221,14 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
         'DedicatedLogVolume',
         'AllowMajorVersionUpgrade',
         'CertificateRotationRestart',
-        // go-to-k/cdkd#2762: CreateDBInstance / ModifyDBInstance; an update leaving it
-        // `pending-reboot` reboots, as CloudFormation does (`rebootForPendingParameterGroup`).
         'DBParameterGroupName',
-        // go-to-k/cdkd#5640: CreateDBInstance's list, ModifyDBInstance's delta (`logExportsDelta`).
         'EnableCloudwatchLogsExports',
         // cfn-verdict: rds-instance-az-change-provider (dated in scripts/cfn-verdicts.ts, #8006)
-        // go-to-k/cdkd#5640: CreateDBInstance only. `DBName` is create-only; a changed
-        // zone is refused as CloudFormation refuses it (`instanceAvailabilityZoneKept`).
         'DBName',
         'AvailabilityZone',
-        // go-to-k/cdkd#5640: ride CreateDBInstance and, when changed,
-        // ModifyDBInstance under the same names (`instanceModifyBackfillMembers`).
         'EngineLifecycleSupport',
         'MasterUserAuthenticationType',
-        // go-to-k/cdkd#5640: attached / detached once `available` (`applyAssociatedRoles`).
         'AssociatedRoles',
-        // go-to-k/cdkd#5640: `./rds/{read-replica,instance-restore,instance-pitr}.ts`.
         'SourceDBInstanceIdentifier',
         'SourceDBClusterIdentifier',
         'SourceRegion',
@@ -314,15 +238,12 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
         'UseLatestRestorableTime',
         'SourceDBInstanceAutomatedBackupsArn',
         'SourceDbiResourceId',
-        // go-to-k/cdkd#5640: `instanceProcessorFeatureMembers`, `./rds/additional-storage-volumes.ts`.
         'ProcessorFeatures',
         'AdditionalStorageVolumes',
         'UseDefaultProcessorFeatures',
-        // go-to-k/cdkd#5640: `backupReplicationPlan`, `applyBackupReplication` (`./rds/calls.ts`).
         'AutomaticBackupReplicationRegion',
         'AutomaticBackupReplicationKmsKeyId',
         'AutomaticBackupReplicationRetentionPeriod',
-        // go-to-k/cdkd#5640: CreateDBInstance only; create-only, so a change replaces.
         'CharacterSetName',
         'NcharCharacterSetName',
         'Timezone',
@@ -423,11 +344,6 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * `region` pins the client instead of the ambient region: the Cloud Control
-   * delete delegation (issue #3993) passes its OWN client's region, which is
-   * the one its recorded-region pre-flight vetted.
-   */
   constructor(options?: { region?: string }) {
     super();
     this.providerRegion = options?.region ?? ambientRegion();
@@ -435,8 +351,7 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
 
   getClient(): RDSClient {
     if (!this.rdsClient) {
-      // Built together with the create client, so both capture the identity
-      // active at this ONE call (issue #4639).
+      // Build both clients together so they capture the same active identity.
       this.rdsClient = new RDSClient({
         ...ambientClientDefaults(),
         ...(this.providerRegion ? { region: this.providerRegion } : {}),
@@ -451,7 +366,6 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
     return this.rdsClient;
   }
 
-  /** Only a removed DBCluster `VpcSecurityGroupIds` reaches EC2 (issue #1160). */
   getEc2Client(): EC2Client {
     if (!this.ec2Client) {
       this.ec2Client = new EC2Client({
@@ -463,12 +377,8 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
   }
 
   /**
-   * The client the creates (`CreateDBSubnetGroup` / `CreateDBCluster` /
-   * `RestoreDBClusterToPointInTime` / `CreateDBInstance`) go through: SDK
-   * retries on, except a 5xx (`withoutServerErrorRetries`, issue #4639). None
-   * carries an idempotency token, so the SDK's replay of a 5xx that succeeded
-   * would collide with what the first send made; the 5xx reaches the engine's
-   * retry instead (`withRetry`, #3978), and nothing is adopted on a collision.
+   * Creates carry no idempotency token, so the SDK must not replay a 5xx; it goes to the engine's
+   * retry.
    */
   getCreateClient(): RDSClient {
     this.getClient();
@@ -483,7 +393,6 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
   }
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -886,7 +795,6 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
       attemptedItems
     );
   }
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     return rdsReadbackKeys(resourceType);
   }
@@ -910,7 +818,6 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
     resourceType: string,
     context: { expectedRegion: string }
   ): Promise<string | ResourceNotFound | undefined> {
-    // go-to-k/cdkd#5640: an automated backups ARN answers with the instance it backs up.
     if (typeof physicalId === 'string' && isAutomatedBackupsArn(physicalId)) {
       return automatedBackupResourceId.call(this, physicalId, context.expectedRegion);
     }

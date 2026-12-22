@@ -6,12 +6,6 @@ import {
 import { safeMsg } from '../../../utils/display-safe.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
-/**
- * Empty a vector bucket by listing and deleting all indexes, paginating
- * through `nextToken`. Called only under `DeleteContext.forceDataDelete`
- * (go-to-k/cdkd#6749), by the SDK delete and, for a Cloud Control-recorded
- * bucket, before its Cloud Control delete (go-to-k/cdkd#8667).
- */
 export async function emptyVectorBucket(
   client: S3VectorsClient,
   logger: { debug(message: string): void },

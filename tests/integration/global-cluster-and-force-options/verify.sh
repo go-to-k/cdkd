@@ -1,27 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd write-only delete options integ (issue #7547). Cloud
-# Control DeleteResource sends only the identifier, so a Bedrock automated
-# reasoning policy with versions failed every destroy (ForceDelete dropped), a
-# WorkSpaces volume association was disassociated without its declared FORCE,
-# and an Aurora global-cluster member whose record held an unresolved
-# GlobalClusterIdentifier lost its automated backups (DeleteAutomatedBackups
-# false dropped) and left a handler snapshot.
-# Phases: deploy -> publish a policy version + guardrail, seed the cluster
-# record -> destroy -> policy gone, backups retained, no snapshot, the
-# disassociate call carried FORCE.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -42,12 +22,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 export AWS_PAGER=""
 
-# Shared S3 VERSION-sweep helpers (issue #2096): the cluster reads a generated
-# master password through a secretsmanager dynamic reference.
 . ../s3-versions.sh
 
 STACK="CdkdGlobalClusterAndForceOptionsExample"
@@ -82,8 +59,7 @@ cleanup() {
     --region "${REGION}" --query 'DBClusterSnapshots[].DBClusterSnapshotIdentifier' --output text 2>/dev/null); do
     aws rds delete-db-cluster-snapshot --db-cluster-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1
   done
-  # A failed destroy can leave the member: delete it (no snapshot) and wait,
-  # or the global cluster cannot go.
+  # The global cluster cannot be deleted while a member remains.
   for inst in $(aws rds describe-db-instances --filters "Name=db-cluster-id,Values=${CLUSTER}" --region "${REGION}" \
     --query 'DBInstances[].DBInstanceIdentifier' --output text 2>/dev/null); do
     aws rds delete-db-instance --db-instance-identifier "${inst}" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
@@ -101,7 +77,6 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
-    # NONCURRENT only, per ../s3-versions.sh; the success path sweeps all.
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
   fi
   set -eu
@@ -171,7 +146,7 @@ SNAPS=$(aws rds describe-db-cluster-snapshots --db-cluster-identifier "${CLUSTER
 [ -z "${SNAPS}" ] || { echo "FAIL: a snapshot was taken under DeletionPolicy Delete: ${SNAPS}" >&2; exit 1; }
 echo "    OK: policy gone; cluster gone with its automated backups retained and no snapshot"
 
-# CloudTrail delivers within ~15 minutes: poll for this run's disassociate call.
+# CloudTrail can take ~15 minutes to deliver an event.
 MODE=""
 for _ in $(seq 1 40); do
   MODE=$(aws cloudtrail lookup-events --region "${REGION}" --start-time "${START}" \

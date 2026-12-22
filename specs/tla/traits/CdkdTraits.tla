@@ -42,40 +42,40 @@
    may fail hard and trigger the automatic rollback).
 
    Paths (one per run):
-     fwd      create P, C, F (create.ts:356 engine.withRetry)        CrBudget
+     fwd      create P, C, F (create.ts#provisionCreate engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
-              (plan.ts:232 sortRollbackCreates), best-effort continue
-              (replay-single.ts:260); each delete retried by
-              deleteWithRollbackRetry (replay-orphan-delete.ts:395,
-              replay-retry.ts:513, budget replay-retry.ts:476)     RbDelBudget
+              (plan.ts#sortRollbackCreates), best-effort continue
+              (replay-single.ts#replaySingle); each delete retried by
+              deleteWithRollbackRetry (replay-orphan-delete.ts#replayDelete,
+              replay-retry.ts#deleteWithRollbackRetry, budget replay-retry.ts#ROLLBACK_DELETE_RETRY_SCHEDULE)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
-     destroy  delete F, C, P (delete-resource.ts:431 maxAttempts 3); a failed
-              delete still lets its producers run (delete-dag.ts:39-41)
+     destroy  delete F, C, P (delete-resource.ts#maxAttempts 3); a failed
+              delete still lets its producers run (delete-dag.ts#runDeletesInDependencyOrder)
                                                                 DestroyDelBudget
      replace  a destroy-then-create replacement of P.  Every arm runs the
               same order: the replacement create's pre-flight
-              (refuseCreateBeforeDelete, refuse-create.ts:17, in the create's
+              (refuse-create.ts#refuseCreateBeforeDelete, in the create's
               resolved-secret scope), its read-side pre-flight
-              (refuseCreateAfterReadsBeforeDelete, refuse-create.ts:60,
+              (refuse-create.ts#refuseCreateAfterReadsBeforeDelete,
               awaited in the same scope, inside the create's inner retry),
               followed by the delete of the copy the record holds and the
               create. CloudControlProvider uses the same pre-flight to
               check sibling holders before delete-first (#8310). Arm (per run):
-              deploy  delete-first.ts (pre :137, preR :142, delete :184,
-                      create :327), the update-not-supported fallback
-                      (update-in-place/replace-fallback.ts pre :395,
-                      preR :399, delete :453, create :609) and
-                      `--recreate-via-*` (update-replace/recreate.ts
-                      pre :100, preR :105, delete :168, create :343): old
+              deploy  delete-first.ts#replaceDeleteFirstAndRecreate, the
+                      update-not-supported fallback
+                      (update-in-place/replace-fallback.ts#replaceFallbackFor)
+                      and `--recreate-via-*`
+                      (update-replace/recreate.ts#recreateDestroyThenCreate), each
+                      pre, preR, delete, create: old
                       delete one call                       DelFirstOldBudget
                       re-create retried                     DelFirstNewBudget
                       the record keeps P until the create records the new
-                      copy; then C updated (update-in-place.ts:429) UpdBudget
+                      copy; then C updated (update-in-place.ts#updateInPlace) UpdBudget
               rbRev   the rollback's reversal of a delete-first replacement
-                      (replay-reverse-replacement/recreate.ts pre :323,
-                      preR :328, delete-new-first :347 via
-                      deleteWithRollbackRetry :148, record dropped :169,
-                      re-create :192)
+                      (replay-reverse-replacement/recreate.ts#recreateOldResource
+                      pre and preR, delete-new-first via deleteWithRollbackRetry
+                      and the record dropped in #deleteNewResourceFirst,
+                      re-create #recreateAfterNewDeleted)
                                                                   RbDelBudget
                       re-create retried                     DelFirstNewBudget
                       Physical ids: every create of P mints a new one (`gen`, an
@@ -84,11 +84,11 @@
                       arm opens with the failed forward's own delete-first
                       replacement (`fwdRep`: a new copy, C updated onto it or
                       not reached); after the re-create the replay re-points
-                      C (`rp`, replay-completed.ts:594 `sweepReaders`, the
+                      C (`rp`, replay-completed.ts#sweepReaders, the
                       substitution revision-readers.ts `noteReversalMove` /
                       `readersToRepoint`), and a reversal that fails while
                       the forward's copy is still live re-points C onto that
-                      copy (replay-completed.ts:529).          RepointReaders
+                      copy (replay-completed.ts#runOp).          RepointReaders
                       (TRUE on main; FALSE = main before #7723, the
                       `R-7723-prefix` witness).
               rbFail  the rollback of a failed delete-first replacement:
@@ -97,9 +97,9 @@
                       still names the deleted id, C never reached).  The
                       failed-op replay re-creates P from the journaled
                       record under a new id
-                      (replay-failed-replaced-deleted.ts:265), notes the move
-                      (:349 `noteRecreatedOldMove`), and the reader sweep
-                      re-points C (`rp`, replay-completed.ts:594, seeded by
+                      (replay-failed-replaced-deleted.ts#recreateFailedReplacedDeleted), notes the move
+                      (#noteRecreatedOldMove), and the reader sweep
+                      re-points C (`rp`, replay-completed.ts#sweepReaders, seeded by
                       `reversalUpstreams`).                 RepointRecreated
                       (TRUE on main; FALSE = main before #7725, the
                       `R-7725-prefix` witness).  No refusal fires: that
@@ -135,7 +135,7 @@
                       RerunConverges
               The rollback's create-first route deletes the new copy
                       only after its create collided
-                      (replay-reverse-replacement/recreate.ts:367 -> :688),
+                      (replay-reverse-replacement/recreate.ts#recreateOldResource),
                       so that create already passed both refusals: not a
                       destroy-then-create arm here.  The arm ends at the
                       re-create, ended = "replace": P3rb does not apply.
@@ -315,10 +315,10 @@ Apply(o) ==
                    /\ tm' = [tm EXCEPT ![r] = IF async THEN Bound ELSE 0]
               ELSE UNCHANGED <<aws, tm>>
          /\ pc' = pc
-         \* rollback / destroy drop the record (replay-orphan-delete.ts:416);
+         \* rollback / destroy drop the record (replay-orphan-delete.ts#replayDelete);
          \* the deploy arms keep P's record until the re-create records the new
          \* one; the rollback's reversal drops it once the delete returns
-         \* (replay-reverse-replacement/recreate.ts:169).
+         \* (replay-reverse-replacement/recreate.ts#deleteNewResourceFirst).
          /\ st' = IF o.k = "del" \/ (o.k = "delOld" /\ arm \in {"rbRev", "rbLate"})
                    THEN [st EXCEPT ![r] = FALSE] ELSE st
          /\ UNCHANGED <<created, gen, cref>>

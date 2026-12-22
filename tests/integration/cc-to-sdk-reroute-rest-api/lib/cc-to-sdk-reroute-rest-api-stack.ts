@@ -2,11 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as apigw from 'aws-cdk-lib/aws-apigateway';
 
-/**
- * One distinct description per routing phase: the flip happens while
- * PROVISIONING a resource, so a deploy the differ calls NO_CHANGE would never
- * flip it.
- */
+/** Each routing phase needs a distinct value: a NO_CHANGE deploy never provisions, so never flips. */
 const DESCRIPTION_BY_PHASE: Record<string, string> = {
   base: 'before-reroute',
   seed: 'seeded-on-cc',
@@ -14,19 +10,7 @@ const DESCRIPTION_BY_PHASE: Record<string, string> = {
   flip: 'after-reroute',
 };
 
-/**
- * physicalId-parity arm for issue 6141: a REST API recorded
- * `provisionedBy: 'cc-api'` returns to its SDK provider without churn.
- *
- * covers: AWS::ApiGateway::RestApi
- *
- * The REST API id is AWS-minted, so a flip that kept it is its own identity
- * witness: verify.sh proves the mint by watching the recreate change it. A
- * child Resource and Method are attached through `RootResourceId` so the
- * fixture can observe that attribute surviving the flip and the API still
- * holding its method. No Deployment or Stage: the method is read back with
- * `get-method`.
- */
+/** covers: AWS::ApiGateway::RestApi */
 export class CcToSdkRerouteRestApiStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -53,13 +37,8 @@ export class CcToSdkRerouteRestApiStack extends cdk.Stack {
       methodResponses: [{ statusCode: '200' }],
     });
 
-    // The risky path: an API whose shape comes from an inline OpenAPI definition
-    // (no Name; the title names it), plus a child that is NOT in the definition.
-    // A flip that re-applied the definition with an overwrite would wipe `/extra`
-    // or rename the API.
-    // Unchanged in the pinned phase, so it reaches the flip still on Cloud
-    // Control: Cloud Control re-puts the Body on every update, which deletes
-    // the out-of-definition /extra below before the flip could be observed.
+    // Unchanged in the pinned phase: Cloud Control re-puts Body on every update, deleting the
+    // out-of-definition /extra.
     const specApi = new apigw.CfnRestApi(this, 'RerouteSpecApi', {
       description: DESCRIPTION_BY_PHASE[phase === 'pinned' ? 'seed' : phase] ?? 'before-reroute',
       body: {

@@ -1,67 +1,44 @@
-/**
- * `cdkd refactor` pairing (go-to-k/cdkd#5201): which DELETE row of a stack's
- * diff (a record the template no longer declares) is the same resource as
- * which CREATE row (a template resource state does not hold yet).
- *
- * This module only PROPOSES pairs. The command confirms every proposal by
- * diffing the stack with the pairs applied, and keeps a pair only when the new
- * logical id then shows no change -- the same comparator `cdkd deploy` uses,
- * so a refactor never keeps a pair the next deploy would update. The
- * proposal is therefore allowed to be loose, never to guess: two candidates
- * that look the same are reported AMBIGUOUS and left to the user.
- */
 import { subTarget } from '../utils/sub-target.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 import { dynamicReferenceTokens, SECRET_MASK } from '../deployment/secret-redaction.js';
 
-/** Types `cdkd refactor` never pairs. */
 const UNPAIRABLE_TYPES: ReadonlySet<string> = new Set([
-  // Not a resource cdkd provisions.
   'AWS::CDK::Metadata',
-  // A nested-stack child's state key embeds its parent row's logical id
-  // (`{parent}~{logicalId}`), so renaming the row would orphan the child.
+  // A nested child's state key embeds the parent row's logical id, so renaming the row orphans the
+  // child.
   'AWS::CloudFormation::Stack',
 ]);
 
-/** Whether `cdkd refactor` can pair a resource of this type. */
 export function isPairableType(resourceType: string): boolean {
   return !UNPAIRABLE_TYPES.has(resourceType);
 }
 
-/** A template resource state does not hold (a CREATE row). */
 export interface RefactorCreateSide {
   logicalId: string;
   resourceType: string;
-  /** The row's desired properties, resolved as far as the diff could. */
   properties: Record<string, unknown>;
 }
 
-/** A state record the template no longer declares (a DELETE row). */
 export interface RefactorDeleteSide {
   logicalId: string;
   resourceType: string;
-  /** The record's `properties`: the resolved template values cdkd sent. */
   properties: Record<string, unknown>;
 }
 
-/** A proposed rename of one record. */
 export interface ProposedRename {
   from: string;
   to: string;
   resourceType: string;
-  /** `override`: named by the user's mapping file; `detected`: found here. */
   source: 'detected' | 'override';
 }
 
-/** A group of look-alike records and template resources no rule can split. */
 export interface AmbiguousGroup {
   resourceType: string;
   from: string[];
   to: string[];
 }
 
-/** A user-named pair this module refuses, with the reason. */
 export interface RefusedOverride {
   from: string;
   to: string;
@@ -74,18 +51,6 @@ export interface PairingProposal {
   refusedOverrides: RefusedOverride[];
 }
 
-/**
- * Propose renames for one stack.
- *
- * 1. Each user-named pair (`overrides`) is taken as named once it is shown to
- *    be a DELETE row and a CREATE row of one pairable type; otherwise it is
- *    refused with the reason.
- * 2. Of the rest, a type with exactly one DELETE row and one CREATE row pairs
- *    them.
- * 3. Otherwise a CREATE row pairs with a DELETE row of its type whose
- *    properties are {@link looselyEqual} when each is the other's ONLY such
- *    candidate. Rows with more than one candidate form an ambiguous group.
- */
 export function proposeRenames(
   creates: readonly RefactorCreateSide[],
   deletes: readonly RefactorDeleteSide[],
@@ -171,10 +136,6 @@ export function proposeRenames(
   return { renames, ambiguous, refusedOverrides };
 }
 
-/**
- * The logical ids one template resource references: `Ref`, `Fn::GetAtt` (both
- * forms), `Fn::Sub` placeholders and `DependsOn`. Exported for its unit tests.
- */
 export function referencedLogicalIds(
   template: CloudFormationTemplate,
   logicalId: string
@@ -200,7 +161,6 @@ export function referencedLogicalIds(
         else if (typeof arg === 'string') out.add(arg.split('.')[0]!);
       } else if (key === 'Fn::Sub') {
         const text = typeof arg === 'string' ? arg : Array.isArray(arg) ? arg[0] : undefined;
-        // A name the variable map binds is a local, not a resource.
         const vars: unknown = Array.isArray(arg) ? arg[1] : undefined;
         const bound =
           vars !== null && typeof vars === 'object' ? new Set(Object.keys(vars)) : undefined;
@@ -219,16 +179,8 @@ export function referencedLogicalIds(
 }
 
 /**
- * The first resource `logicalId` depends on, directly or through other
- * resources, that `isChanged` names, or `undefined` (go-to-k/cdkd#6097).
- *
- * The AWS CDK CLI pairs a removed and an added resource only when their
- * digests match, and a digest covers the digests of everything the resource
- * references. A `fn.currentVersion` after a code change, or an API Gateway
- * deployment after a method change, is a NEW resource whose logical id CDK
- * derived from that change, while its own properties (`FunctionName: {Ref}`)
- * still match the old one's. Renaming the old record into its place would
- * mean the new one is never created: the alias or stage stays on the old code.
+ * A changed dependency makes a new resource (Lambda version, API deployment); renaming onto it
+ * skips the create.
  */
 export function changedDependencyOf(
   template: CloudFormationTemplate,
@@ -249,11 +201,6 @@ export function changedDependencyOf(
   return undefined;
 }
 
-/**
- * The first resource a pair's new side references whose row in this diff of
- * the template is not `NO_CHANGE` ({@link changedDependencyOf}), or
- * `undefined`. A resource with no row counts as unchanged.
- */
 export function changedReferenceInDiff(
   template: CloudFormationTemplate,
   logicalId: string,
@@ -267,12 +214,10 @@ export function changedReferenceInDiff(
 
 const REFERENCE_PATH_PREFIX = 'the resource it references, ';
 
-/** The change a pair {@link changedReferenceInDiff} names shows, as a `differing` path. */
 export function changedReferencePath(reference: string): string {
   return `${REFERENCE_PATH_PREFIX}${reference}`;
 }
 
-/** What a `differing` row tells the user to do, after the paths it changes. */
 export function differingRemedy(paths: readonly string[]): string {
   return paths.some((p) => p.startsWith(REFERENCE_PATH_PREFIX))
     ? 'As cdk refactor does, cdkd treats it as a new resource (a Lambda version or an API ' +
@@ -282,7 +227,6 @@ export function differingRemedy(paths: readonly string[]): string {
         `${cdkdRemedy('cdkd refactor')}, then deploy the change.`;
 }
 
-/** Why a mapping-file pair {@link changedReferenceInDiff} names is refused. */
 export function changedReferenceReason(reference: string): string {
   return (
     `it references ${reference}, which the next deploy changes, so cdkd treats it as a new ` +
@@ -292,7 +236,6 @@ export function changedReferenceReason(reference: string): string {
   );
 }
 
-/** Why a mapping-file pair whose new side still changes `paths` is refused. */
 export function propertiesChangedReason(paths: readonly string[]): string {
   return (
     `its properties also changed (${paths.join(', ')}); cdkd refactor keeps only an ` +
@@ -300,23 +243,17 @@ export function propertiesChangedReason(paths: readonly string[]): string {
   );
 }
 
-/** An object with exactly one key naming an intrinsic function. */
 function isIntrinsic(value: unknown): boolean {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const keys = Object.keys(value);
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
 }
 
-/** Stands for any text: the value of an intrinsic the pairing cannot resolve. */
 const ANY_TEXT = Symbol('any text');
 
-/** Literal text, and wildcards standing for any text. */
 type TextPattern = Array<string | typeof ANY_TEXT>;
 
-/**
- * A template literal as a pattern: a dynamic reference inside it
- * (`{{resolve:...}}`) is recorded resolved, so it stands for any text.
- */
+/** A `{{resolve:...}}` reference is recorded resolved, so it matches any text. */
 function literalPattern(text: string): TextPattern {
   const pattern: TextPattern = [];
   let rest = text;
@@ -329,7 +266,6 @@ function literalPattern(text: string): TextPattern {
   return pattern;
 }
 
-/** Is `part` an element `Fn::Join` may drop (`Ref: AWS::NoValue`, maybe behind `Fn::If`)? */
 function mayDropFromList(part: unknown): boolean {
   return (
     isIntrinsic(part) &&
@@ -337,11 +273,6 @@ function mayDropFromList(part: unknown): boolean {
   );
 }
 
-/**
- * The pattern of the strings `value` can resolve to: its literal text kept, and
- * each intrinsic or `Fn::Sub` placeholder inside it standing for any text.
- * `undefined` when `value` is not a string-valued shape it can read.
- */
 function stringPattern(value: unknown): TextPattern | undefined {
   if (typeof value === 'string') return literalPattern(value);
   if (typeof value === 'number' || typeof value === 'boolean') return [String(value)];
@@ -351,7 +282,7 @@ function stringPattern(value: unknown): TextPattern | undefined {
     if (!Array.isArray(args) || args.length !== 2) return [ANY_TEXT];
     const [delimiter, parts] = args as [unknown, unknown];
     if (typeof delimiter !== 'string' || !Array.isArray(parts)) return [ANY_TEXT];
-    // A dropped element takes its delimiter with it: not a fixed shape.
+    // A dropped `Fn::Join` element takes its delimiter with it, so the shape is not fixed.
     if (parts.some(mayDropFromList)) return [ANY_TEXT];
     return parts.flatMap((part, i) => [
       ...(i > 0 ? literalPattern(delimiter) : []),
@@ -361,7 +292,6 @@ function stringPattern(value: unknown): TextPattern | undefined {
   if (fn === 'Fn::Sub') {
     const body = Array.isArray(args) ? args[0] : args;
     if (typeof body !== 'string') return [ANY_TEXT];
-    // `${!Name}` is the literal `${Name}`; any other `${...}` is a value.
     return body
       .split(/(\$\{[^}]*\})/)
       .flatMap((piece) =>
@@ -375,14 +305,8 @@ function stringPattern(value: unknown): TextPattern | undefined {
   return [ANY_TEXT];
 }
 
-/**
- * Does `text` match `pattern`? Linear: the first literal run is a prefix, the
- * last a suffix, and each one between is found leftmost, which is exact when
- * the only wildcard stands for any text. A regular expression of several
- * wildcards backtracks exponentially on a long record.
- */
+/** Not a RegExp: several wildcards backtrack exponentially on a long record. */
 function matchesPattern(pattern: TextPattern, text: string): boolean {
-  // Literal runs between wildcards: `runs.length - 1` wildcards in all.
   const runs: string[] = [''];
   for (const token of pattern) {
     if (token === ANY_TEXT) runs.push('');
@@ -403,17 +327,6 @@ function matchesPattern(pattern: TextPattern, text: string): boolean {
   return true;
 }
 
-/**
- * Do a CREATE row's desired properties and a record's properties agree,
- * treating every intrinsic the diff left unresolved on the template side as
- * matching anything? Loose by design -- an unresolved `Ref` to a renamed
- * resource cannot be compared before the rename -- because the command's
- * confirming diff is the authority. A `Fn::Join` or `Fn::Sub` is compared to a
- * recorded string by its literal text, though: one differing there resolves to
- * another value whatever its intrinsics resolve to (go-to-k/cdkd#7389). A
- * record masked for a secret it embeds (`***`) stays loose. Exported for its
- * unit tests.
- */
 export function looselyEqual(desired: unknown, recorded: unknown): boolean {
   if (isIntrinsic(desired)) {
     if (typeof recorded !== 'string' || recorded.includes(SECRET_MASK)) return true;
@@ -438,25 +351,18 @@ export function looselyEqual(desired: unknown, recorded: unknown): boolean {
     );
   }
   if (desired === recorded) return true;
-  // A scalar the template spells as a string and the record as a number (or
-  // the reverse) -- CloudFormation coerces them alike.
   const scalar = (v: unknown): boolean =>
     typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
   return scalar(desired) && scalar(recorded) && String(desired) === String(recorded);
 }
 
-/** One entry of the AWS CDK CLI's refactor mapping file. */
 export interface MappingEnvironment {
   account: string;
   region: string;
   resources: Record<string, string>;
 }
 
-/**
- * Parse `cdk refactor --override-file`'s shape:
- * `{"environments":[{"account","region","resources":{"Stack.OldId":"Stack.NewId"}}]}`.
- * Throws naming the first defect; never echoes a value it could not read.
- */
+/** Errors never echo a value that could not be read. */
 export function parseMappingFile(text: string): MappingEnvironment[] {
   let parsed: unknown;
   try {
@@ -502,7 +408,6 @@ export function parseMappingFile(text: string): MappingEnvironment[] {
   });
 }
 
-/** A mapping entry split into its stack and logical-id halves. */
 export interface MappingPair {
   fromStack: string;
   from: string;
@@ -510,12 +415,6 @@ export interface MappingPair {
   to: string;
 }
 
-/**
- * The pairs of one environment's mapping, `--revert` swapping each side.
- * A location is `Stack.LogicalId`; a logical id never contains a dot, so the
- * LAST dot splits it (a stack name may not contain one either, but splitting
- * at the last keeps a malformed one visible as a stack that matches nothing).
- */
 export function mappingPairs(resources: Record<string, string>, revert: boolean): MappingPair[] {
   const pairs: MappingPair[] = [];
   for (const [rawFrom, rawTo] of Object.entries(resources)) {

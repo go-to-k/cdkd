@@ -2,11 +2,6 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
-/**
- * Lambda `reservedConcurrentExecutions` (applied via the separate
- * PutFunctionConcurrency API — easy to silent-drop) plus a Function URL.
- * Confirmed CLEAN by a /hunt-bugs sweep; this fixture is the regression guard.
- */
 const RESERVED = 5;
 
 export class LambdaReservedConcurrencyStack extends cdk.Stack {

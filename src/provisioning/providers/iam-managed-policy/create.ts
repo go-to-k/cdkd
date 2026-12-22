@@ -32,11 +32,7 @@ import {
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call. It makes no call, so a destroy-then-create replacement runs it before
- * deleting the old policy (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: replacement runs it before deleting the old policy. */
 export function createPreflight(
   this: IAMManagedPolicyProvider,
   logicalId: string,
@@ -48,7 +44,6 @@ export function createPreflight(
   policyDocument: unknown;
   principals: { lists: ReturnType<typeof principalsOf>['lists'] };
 } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   const policyDocument = properties['PolicyDocument'];
 
@@ -60,10 +55,6 @@ export function createPreflight(
     );
   }
 
-  // Read before any call (go-to-k/cdkd#3906): a cast iterated a string by
-  // character, attaching the policy to one-letter principals. A replacement
-  // inside `update()` and a rollback's reverse-replacement create both pass
-  // a recorded bag here, so this is not only a template-side check.
   const principals = principalsOf(properties);
   if ('malformed' in principals) {
     throw new ProvisioningError(
@@ -76,26 +67,19 @@ export function createPreflight(
   return { tags, policyDocument, principals };
 }
 
-/** The policy name `create()` sends, and its masked sinks. */
 function createSinks(
   this: IAMManagedPolicyProvider,
   logicalId: string,
   properties: Record<string, unknown>,
   context: CreateContext | undefined
 ): { policyName: string; log: MaskedLogSinks } {
-  // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
-  // shape), and every bag-derived value masked RAW as well. The ARN is
-  // AWS-minted but EMBEDS the template-chosen name and path, so it is masked
-  // like one. Absent context means identity.
   const policyName = generateResourceNameWithFallback(
     properties['ManagedPolicyName'] as string | undefined,
     logicalId,
     { maxLength: 128 }
   );
-  // The physical name is REWRITTEN from the template value (stack prefix,
-  // charset folding, truncation), so the masker cannot recognise it by
-  // itself: add it as a needle when the value it came from is a secret.
-  // The needle also matches the name INSIDE the policy ARN.
+  // The derived name no longer matches its secret source, so mask it too; this also covers the
+  // name inside the ARN.
   const log = withDerivedNameMasks(
     this.logger,
     createMaskedLogSinks(this.logger, context?.maskSecrets),
@@ -104,12 +88,6 @@ function createSinks(
   return { policyName, log };
 }
 
-/**
- * go-to-k/cdkd#7632: `create()`'s read-then-refuse check (its in-stack
- * principals compared, go-to-k/cdkd#6722), awaited by a destroy-then-create
- * replacement before its delete. Reads only; the old policy is no holder the
- * compare asks about.
- */
 export async function refuseCreateAfterReads(
   this: IAMManagedPolicyProvider,
   logicalId: string,
@@ -122,7 +100,6 @@ export async function refuseCreateAfterReads(
   try {
     await this.assertAttachTargets(logicalId, policyName, principals.lists);
   } catch (error) {
-    // As `create()`'s catch words a failure before CreatePolicy.
     if (error instanceof CdkdError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
@@ -161,17 +138,10 @@ export async function create(
   const policyDoc =
     typeof policyDocument === 'string' ? policyDocument : JSON.stringify(policyDocument);
 
-  // go-to-k/cdkd#4583: the ARN CreatePolicy returned (the id `delete()` takes),
-  // or that a replay adopted (#5660), cleared when the partial-create cleanup
-  // deleted the policy.
   let leftBehindArn: string | undefined;
-  // go-to-k/cdkd#4606: the PolicyId CreatePolicy answered with, carried on
-  // the mark so the journal needs no read of a policy whose failure may fail
-  // that read too.
   let createdPolicyIdentity: string | undefined;
   try {
-    // go-to-k/cdkd#6722: the principals are compared before CreatePolicy, so a
-    // stranger under a recorded name refuses with nothing created or attached.
+    // Compare principals before CreatePolicy so a refusal leaves nothing created.
     await this.assertAttachTargets(logicalId, policyName, principals.lists);
     const createParams: {
       PolicyName: string;
@@ -200,13 +170,7 @@ export async function create(
     try {
       policy = (await createClient.send(new CreatePolicyCommand(createParams))).Policy;
     } catch (createError) {
-      // go-to-k/cdkd#5660: a replay colliding with the policy its own earlier
-      // attempt left behind finishes that policy; anything else fails as
-      // before. The ARN a same-name re-create reuses proves nothing, so the
-      // proof is the PolicyId. The wiring is `attachToPrincipals` alone, whose
-      // three calls each succeeded on an attached policy when measured on real
-      // IAM (2026-11-03); `CreatePolicyVersion` belongs to `update()`, and the
-      // document came with `CreatePolicy`.
+      // A re-created policy reuses the ARN, so only the PolicyId proves this create made it.
       const expectedArnTail = `:policy${createParams.Path ?? '/'}${policyName}`;
       policy = await iamEntityLeftByThisCreate({
         logicalId,
@@ -235,15 +199,10 @@ export async function create(
     leftBehindArn = policyArn;
     createdPolicyIdentity = policyIdentityToken(policy?.PolicyId);
     if (!adopted) {
-      reportCreatedResource(logicalId, resourceType, policyArn, createdPolicyIdentity); // go-to-k/cdkd#5511
+      reportCreatedResource(logicalId, resourceType, policyArn, createdPolicyIdentity);
       log.debug(`Created IAM managed policy: ${v(policyArn)}`);
     }
 
-    // CreatePolicy has succeeded — AWS has committed the policy. Wire up
-    // attachments next; if any fail, AWS-side cleanup mirrors `delete()`
-    // (detach principals + delete non-default versions + DeletePolicy) so
-    // the next redeploy doesn't trip over `EntityAlreadyExists`; an adopted
-    // policy skips this cleanup (see the catch).
     try {
       await this.attachToPrincipals(
         policyArn,
@@ -253,8 +212,6 @@ export async function create(
         log
       );
     } catch (innerError) {
-      // go-to-k/cdkd#5660: an adopted policy is not stripped or deleted, see
-      // `iamEntityLeftByThisCreate`.
       if (!adopted) {
         try {
           // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
@@ -269,15 +226,7 @@ export async function create(
             );
           });
         } catch (cleanupError) {
-          // The ARN is AWS-minted but embeds the TEMPLATE-chosen name and path,
-          // so every command below renders through `pasteableAwsCommand`
-          // (issue #3136): withheld when it cannot be printed exactly.
-          // The masker is handed over too (issue #2177), so a secret-bearing
-          // name withholds the command rather than printing it.
           const aws = pasteableAwsCommand(log.mask);
-          // An AWS-authored failure is named by its class at warn, and AWS's
-          // text (a denied `DeletePolicy` names the caller) goes to `debug`
-          // under the same head (go-to-k/cdkd#2319).
           const cleanupFailure = describeAwsFailure(cleanupError);
           const cleanupHead = `Failed to clean up partially-created managed policy ${logicalId} (${v(policyArn)}): `;
           if (cleanupFailure.redacted) log.debug(`${cleanupHead}${v(cleanupFailure.detail)}`);
@@ -286,14 +235,9 @@ export async function create(
           );
         }
       }
-      // The resource itself was created: an "already exists" from its wiring
-      // is an auxiliary object's, not this resource's name collision (#3826).
       throw markAuxiliaryFailure(innerError, logicalId);
     }
 
-    // go-to-k/cdkd#6242: `AttachmentCount` is recorded as of the END of this
-    // create, so a policy this create attached is re-read; one attached to
-    // nothing keeps the read-back already in hand (no extra call).
     const attachedAny = [
       principals.lists.Groups,
       principals.lists.Roles,
@@ -309,17 +253,12 @@ export async function create(
           log.debug
         )
       : policy;
-    // A custom resource downstream waits for IAM to propagate this write.
     deferIamPropagationSettle(logicalId, resourceType, policyArn);
     return {
       physicalId: policyArn,
       attributes: managedPolicyAttributes(policyArn, readBack),
     };
   } catch (error) {
-    // Pass through cdkd-typed errors untouched (#1272): re-labelling an inner
-    // ProvisioningError replaces its precise message with this outer one.
-    // The mark carries the PolicyId (go-to-k/cdkd#4606), which a later
-    // settle compares before deleting the policy by ARN.
     const markLeftBehind = <E>(e: E): E =>
       leftBehindArn !== undefined
         ? markCreatedBeforeFailure(e, logicalId, resourceType, leftBehindArn, createdPolicyIdentity)

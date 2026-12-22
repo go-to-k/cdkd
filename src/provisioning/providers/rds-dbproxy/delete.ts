@@ -33,11 +33,6 @@ export async function deleteImpl(
     throw this.wrapDeleteError(error, 'DELETE', resourceType, logicalId, physicalId, mask);
   }
 
-  // Wait for the proxy to fully disappear. AWS keeps the resource in
-  // `deleting` state for ~30-60s before DescribeDBProxies starts
-  // returning DBProxyNotFoundFault — without this wait, a subsequent
-  // `cdkd deploy` of a same-named proxy can race AWS's eventual delete.
-  // Outside the try: the wait's only throw is its own marked error.
   await waitForDBProxyDeleteGone({
     what: `DBProxy ${physicalId}`,
     resourceType,
@@ -46,7 +41,6 @@ export async function deleteImpl(
     readStatus: async () => {
       try {
         const out = await client.send(new DescribeDBProxiesCommand({ DBProxyName: physicalId }));
-        // An answer with no status keeps the wait going (`unknown`).
         return out.DBProxies?.[0]?.Status ?? 'unknown';
       } catch (error) {
         if (error instanceof DBProxyNotFoundFault) return undefined;

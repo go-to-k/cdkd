@@ -19,7 +19,6 @@ import {
 } from '../iam-policy-targets.js';
 import { compareMembershipWrites, type PolicyOwner } from './iam-policy/principal-identity.js';
 
-/** go-to-k/cdkd#6722: the owner of the role memberships an instance profile writes. */
 const PROFILE_OWNER: PolicyOwner = {
   label: 'IAM instance profile',
   resourceType: 'AWS::IAM::InstanceProfile',
@@ -27,21 +26,8 @@ const PROFILE_OWNER: PolicyOwner = {
 };
 
 /**
- * go-to-k/cdkd#6722: `AddRoleToInstanceProfile` / `RemoveRoleFromInstanceProfile`
- * name each role, so every in-stack role a create or update of the profile
- * adds or removes is compared first ({@link compareMembershipWrites}): an
- * added role held by another id refuses with nothing written; a removed one
- * is warned about, and the answer says to send it no removal. That skip is
- * the update rule every membership follows (go-to-k/cdkd#6655): the template
- * names cdkd's role, so a removal is sent only to the role it names.
- *
- * A DELETE compares none: the roles it removes are the ones the live profile
- * holds (read from IAM, not names from state), right before deleting that
- * profile, which IAM refuses while it holds a role. Whichever role holds the
- * name, deleting the profile ends that link, so a compare could change no
- * write; refusing would only leave the profile undeletable and add a read per
- * role to every destroy. With an `InstanceProfileId` recorded, the profile
- * itself is proven cdkd's first.
+ * Delete compares no roles on purpose: IAM needs them removed, and refusing would leave the
+ * profile undeletable.
  */
 export async function compareProfileRoleWrites(params: {
   client: IAMClient;
@@ -65,24 +51,8 @@ export async function compareProfileRoleWrites(params: {
 }
 
 /**
- * The roles an update adds and removes, both sides read before any write
- * (go-to-k/cdkd#3906). A recorded string was walked by character: the real
- * role was removed (`.includes` on a string is a substring test) and a
- * one-letter role ADDED, swapping the credentials every instance using the
- * profile receives. A rollback revert or `drift --revert` replays this with a
- * recorded bag as the desired side.
- *
- * go-to-k/cdkd#7580: an ABSENT desired `Roles` is not "no roles". Diffed as
- * `[]` it DETACHED every recorded role, and each instance using the profile
- * lost its credentials. CloudFormation refuses a template without `Roles`
- * (schema-required; the deploy and import pre-flights refuse it too,
- * `top-level-required.ts`), so a TEMPLATE-path update throws here, before any
- * call. A STATE-BORNE bag (a rollback revert to a record `cdkd import` or an
- * earlier binary wrote without `Roles`) cannot be fixed from the template, so
- * it warns and changes no role, as #7571 keeps a function URL's auth type.
- * Recorded without `Roles`, the next deploy's diff re-adds the template's
- * roles, idempotent for one already held (go-to-k/cdkd#4461).
- *
+ * An absent Roles is not an empty list: diffing it as `[]` detaches every role and strips
+ * instances of credentials.
  * cfn-verdict: iam-instance-profile-roles (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export async function planProfileRoleChanges(params: {
@@ -96,8 +66,6 @@ export async function planProfileRoleChanges(params: {
   warn: (message: string) => void;
 }): Promise<{ added: string[]; removed: string[] }> {
   const { properties, previousProperties, context, logicalId, resourceType, physicalId } = params;
-  // `null` too: `readRecordedPrincipals` reads it as absent, and CloudFormation refuses a
-  // `null` template value outright.
   if (properties['Roles'] === undefined || properties['Roles'] === null) {
     if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
       // cfn-verdict: iam-instance-profile-roles (dated in scripts/cfn-verdicts.ts, #8006)
@@ -119,9 +87,6 @@ export async function planProfileRoleChanges(params: {
   }
   const newPrincipals = readPrincipalLists({ Roles: properties['Roles'] });
   let oldPrincipals = readPrincipalLists({ Roles: previousProperties['Roles'] });
-  // A recorded list cdkd redacted (a dynamic reference or its mask) cannot be
-  // repaired in state, so with a well-formed desired side the old side is
-  // read from IAM, where `delete()` reads it too (go-to-k/cdkd#3906).
   if (!('malformed' in newPrincipals) && onlySecretDerived(oldPrincipals)) {
     try {
       const response = await params.client.send(
@@ -163,7 +128,6 @@ export async function planProfileRoleChanges(params: {
       physicalId
     );
   }
-  // go-to-k/cdkd#6774: a role respelled only in case is neither removed nor added.
   return diffPrincipalNames(newPrincipals.lists.Roles, oldPrincipals.lists.Roles);
 }
 

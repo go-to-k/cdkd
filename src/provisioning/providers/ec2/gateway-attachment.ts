@@ -36,14 +36,6 @@ import {
 } from './network-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
-// ─── AWS::EC2::VPCGatewayAttachment ───────────────────────────────
-
-/**
- * Which gateway an attachment's template bag names. CloudFormation's
- * documentation takes exactly one of `InternetGatewayId` / `VpnGatewayId`
- * ("You must specify either InternetGatewayId or VpnGatewayId, but not
- * both"), so a bag naming both or neither is refused before any AWS call.
- */
 export function resolveVpcGatewayAttachmentTarget(
   this: EC2Provider,
   logicalId: string,
@@ -69,12 +61,7 @@ export function resolveVpcGatewayAttachmentTarget(
     : { vpcId, kind: 'vgw', gatewayId: vgw as string };
 }
 
-/**
- * `createVpcGatewayAttachment`'s pre-flight: every check it makes on the bag
- * before any AWS call, and the reads the create then uses. It makes no call,
- * so a destroy-then-create replacement runs it before deleting the old
- * attachment (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: a replacement runs it before deleting the old attachment. */
 export function createVpcGatewayAttachmentPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -88,10 +75,7 @@ export function createVpcGatewayAttachmentPreflight(
     properties
   );
 
-  // Both segments are AWS-generated (`igw-...` / `vgw-...` / `vpc-...`), so
-  // neither is pipe-capable and this is uniform defense-in-depth (issue
-  // #1672). Computed before the AWS call so a refusal cannot leave an
-  // attachment AWS has already made without a state record.
+  // Pack before the AWS call, so a refusal cannot leave an attachment without a state record.
   const physicalId = packCompositeId(
     resourceType,
     logicalId,
@@ -100,10 +84,7 @@ export function createVpcGatewayAttachmentPreflight(
       { name: 'vpcId', value: vpcId },
     ],
     {
-      // Issue #2176: the refusal QUOTES the offending segment value, on the
-      // thrown arm (durable) and the warn arm (terminal) alike, so the masker
-      // goes through unconditionally -- it is absent on the paths that have no
-      // context, where it degrades to identity.
+      // The refusal quotes the segment value, so always pass the masker.
       maskSecrets: context?.maskSecrets,
       ...(context?.replayingState === true && {
         onRefusal: (message: string) => this.logger.warn(message),
@@ -136,14 +117,11 @@ export async function createVpcGatewayAttachment(
         new AttachInternetGatewayCommand({ VpcId: vpcId, InternetGatewayId: gatewayId })
       );
     } else {
-      // `AttachVpnGateway` answers `attaching`; a `Route` through the
-      // gateway is only accepted once the attachment is `attached`, so the
-      // create waits for that state.
+      // A `Route` through the gateway is accepted only once the attachment is `attached`.
       await this.ec2Client.send(
         new AttachVpnGatewayCommand({ VpcId: vpcId, VpnGatewayId: gatewayId })
       );
       attachSent = true;
-      // go-to-k/cdkd#5511: report before the attachment wait.
       reportCreatedResource(logicalId, resourceType, physicalId);
       await this.waitForVpnGatewayAttachment(gatewayId, vpcId, 'attached', logicalId);
     }
@@ -168,19 +146,11 @@ export async function createVpcGatewayAttachment(
           cause
         )
     );
-    // The attach call succeeded and only the wait failed: the attachment
-    // exists in AWS, so the record must say so for a later destroy to detach it.
     if (attachSent) markCreatedBeforeFailure(thrown, logicalId, resourceType, physicalId);
     throw thrown;
   }
 }
 
-/**
- * Poll `DescribeVpnGateways` until the gateway's attachment to `vpcId`
- * reaches `target`. `detached` also counts an attachment AWS no longer
- * lists, or a gateway it no longer knows, as reached. Throws when the state
- * is not reached within {@link VPN_GATEWAY_ATTACHMENT_WAIT_MS}.
- */
 export async function waitForVpnGatewayAttachment(
   this: EC2Provider,
   vpnGatewayId: string,
@@ -190,7 +160,6 @@ export async function waitForVpnGatewayAttachment(
   redetach?: () => Promise<unknown>
 ): Promise<void> {
   const started = Date.now();
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   const waitMs = sdkWaitCapMs('AWS::EC2::VPCGatewayAttachment', VPN_GATEWAY_ATTACHMENT_WAIT_MS);
   let redetachSent = false;
   let delay = 2000;
@@ -201,8 +170,7 @@ export async function waitForVpnGatewayAttachment(
   try {
     for (;;) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      // Every entry for this VPC, not the first: a `detached` entry left by an
-      // earlier attachment can sit beside the current one.
+      // Check every entry for this VPC: an old `detached` one can sit beside the current one.
       let states: string[];
       try {
         const resp = await this.ec2Client.send(
@@ -212,22 +180,19 @@ export async function waitForVpnGatewayAttachment(
           .filter((a) => a.VpcId === vpcId)
           .map((a) => String(a.State));
       } catch (error) {
-        // Only EC2's own `*.NotFound` code proves the gateway is gone (#4283).
         if (target === 'detached' && isEc2NotFoundCode(error)) return;
         throw error;
       }
       if (target === 'attached' && states.includes('attached')) return;
       if (target === 'detached' && states.every((st) => st === 'detached')) return;
-      // A detach refused as `IncorrectState` while the attachment was still
-      // `attaching` (an interrupted create) never took: once it reads
-      // `attached`, send the detach again, once.
+      // A detach refused as `IncorrectState` while `attaching` never took, so resend it once the
+      // state is `attached`.
       if (target === 'detached' && redetach && !redetachSent && states.includes('attached')) {
         redetachSent = true;
         throwIfDeadlineExpired(); // go-to-k/cdkd#8837: the read may have crossed it
         try {
           await redetach();
         } catch (error) {
-          // Already `detaching` (a lagging read) or already gone: keep polling.
           if (!isNamedError(error, VPN_DETACH_IN_PROGRESS_ERRORS) && !isEc2NotFoundCode(error)) {
             throw error;
           }
@@ -249,15 +214,8 @@ export async function waitForVpnGatewayAttachment(
 }
 
 /**
- * Split an attachment physicalId into its gateway kind, gateway, and VPC.
- *
- * cdkd's own packer writes `<igw-…|vgw-…>|<vpcId>`. A Cloud-Control-written
- * record carries the attachment TYPE token instead (`IGW` / `VGW`, or the
- * never-written `InternetGateway` / `VPN` aliases `export.ts` also accepts);
- * a pre-v7 record of that shape has no `provisionedBy` and reaches this
- * provider (go-to-k/cdkd#2762 review). A token is never sent to AWS as a
- * gateway id: `gatewayId` is `undefined` and the caller resolves it from the
- * VPC. Anything else is refused with the format message.
+ * Cloud Control records hold a type token (`IGW`/`VGW`/`InternetGateway`/`VPN`) in place of the
+ * gateway id; never send it to AWS.
  */
 export function parseVpcGatewayAttachmentId(
   this: EC2Provider,
@@ -283,12 +241,6 @@ export function parseVpcGatewayAttachmentId(
   );
 }
 
-/**
- * The gateway of `kind` AWS reports attached to `vpcId` (an
- * `attachment.vpc-id` filter), for a record that names only the attachment
- * type. `includeDetaching` also counts a VPN attachment still `detaching`,
- * which a delete must wait out. `undefined` when none is.
- */
 export async function findAttachedGatewayId(
   this: EC2Provider,
   kind: 'igw' | 'vgw',
@@ -315,7 +267,6 @@ export async function findAttachedGatewayId(
   )?.VpnGatewayId;
 }
 
-/** The gateway id of `kind` a record's own properties name, when well-formed. */
 export function recordedGatewayIdOf(
   this: EC2Provider,
   kind: 'igw' | 'vgw',
@@ -326,16 +277,8 @@ export function recordedGatewayIdOf(
 }
 
 /**
- * The gateway a type-token record (`VGW|vpc-…`) denotes, for a detach.
- *
- * Pinned to the id the record's own properties name: a shared VPC can hold
- * another stack's gateway by the time this runs (the record's own detached
- * out of band), and the `attachment.vpc-id` filter would return THAT one.
- * The pinned id is detached by id, so an attachment AWS no longer has
- * answers not-found instead of hitting a foreign gateway. With no recorded
- * id, an empty filter answer is `undefined` (the caller confirms the region
- * before reading it as gone), and a gateway the filter does find is
- * refused: nothing proves it is this stack's.
+ * Pin to the recorded id: a shared VPC can hold another stack's gateway. One found only by VPC
+ * filter is refused.
  */
 export async function resolveTokenRecordGateway(
   this: EC2Provider,
@@ -361,7 +304,6 @@ export async function resolveTokenRecordGateway(
   );
 }
 
-/** Whether `gatewayId` is attached (or, for a VPN gateway, attaching) to `vpcId`. */
 export async function isGatewayAttached(
   this: EC2Provider,
   kind: 'igw' | 'vgw',
@@ -388,11 +330,6 @@ export async function isGatewayAttached(
   );
 }
 
-/**
- * Attach `gatewayId` to `vpcId` (a VPN gateway also waits for `attached`).
- * Skips the attach call when AWS already reports it attached, so a deploy
- * re-running an interrupted swap converges instead of being refused.
- */
 export async function attachVpcGateway(
   this: EC2Provider,
   kind: 'igw' | 'vgw',
@@ -421,11 +358,6 @@ export async function attachVpcGateway(
   }
 }
 
-/**
- * Detach `gatewayId` from `vpcId`; a VPN gateway also waits for `detached`.
- * A not-found answer is confirmed against the recorded region before it is
- * read as "already detached". Raw AWS errors propagate: the caller wraps.
- */
 export async function detachVpcGateway(
   this: EC2Provider,
   kind: 'igw' | 'vgw',
@@ -456,10 +388,8 @@ export async function detachVpcGateway(
     );
     onDetachSent?.();
   } catch (error) {
-    // A VPN detach skips to the wait only on EC2's own `*.NotFound` code: a
-    // looser match would wait out the full cap on an attachment AWS still
-    // holds and then hide the real refusal. `IncorrectState` (an attachment
-    // an interrupted earlier destroy left `detaching`) goes to the wait too.
+    // Match only these errors: a looser match waits out the full cap on a still-attached gateway
+    // and hides the real refusal.
     if (isVpnGateway && isNamedError(error, VPN_DETACH_IN_PROGRESS_ERRORS)) {
       // Nothing this call sent was taken: the detach counts as sent only once
       // the re-sent one below is (go-to-k/cdkd#8837).
@@ -473,18 +403,14 @@ export async function detachVpcGateway(
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`VPCGatewayAttachment ${physicalId} does not exist, skipping detach`);
-      // A not-found VPN detach can also be an attachment left `detaching`,
-      // so the wait below still runs for it.
+      // A not-found VPN detach can also be an attachment left `detaching`, so still wait.
       if (!isVpnGateway) return;
     }
   }
 
   if (isVpnGateway) {
-    // `DetachVpnGateway` answers `detaching`. Until `detached`, AWS refuses
-    // both `DeleteVpnGateway` and `DeleteVpc`, which run next in reverse
-    // dependency order. The re-sent detach only after a refused first one:
-    // after a detach AWS accepted, a lagging `attached` read would draw
-    // `IncorrectState`.
+    // Re-detach only after a refused first call: after an accepted one, a lagging `attached` read
+    // draws `IncorrectState`.
     await this.waitForVpnGatewayAttachment(
       gatewayId,
       vpcId,
@@ -506,17 +432,9 @@ export async function detachVpcGateway(
 }
 
 /**
- * Best-effort recovery after a failed in-place gateway swap, so AWS matches
- * the record, which still names the OLD gateway: detach the new gateway if
- * this swap attached it (its attach can be accepted while the wait fails),
- * then re-attach the old one (skipped when still attached). The warn names
- * what a re-read finds attached. Never throws: the swap's own error is the
- * one the caller reports.
- *
- * Worst case, a same-kind VPN swap chains three
- * {@link VPN_GATEWAY_ATTACHMENT_WAIT_MS} waits (the failed attach, this
- * detach, this re-attach). The caller runs it past the per-resource
- * `--resource-timeout` (go-to-k/cdkd#8837): it undoes this swap's changes.
+ * Never throws: the swap's own error is the one the caller reports. The caller
+ * runs it past the per-resource `--resource-timeout` (go-to-k/cdkd#8837): it
+ * undoes this swap's changes.
  */
 export async function recoverFailedGatewaySwap(
   this: EC2Provider,
@@ -584,26 +502,8 @@ export async function recoverFailedGatewaySwap(
 }
 
 /**
- * Swap the attached gateway in place (go-to-k/cdkd#5216). CloudFormation
- * documents `InternetGatewayId` and `VpnGatewayId` as "Update requires: No
- * interruption" and only `VpcId` as create-only, and a create-first
- * replacement cannot work here: AWS allows one internet gateway and one VPN
- * gateway per VPC, so the new attach would be refused.
- *
- * The physicalId names the gateway, so the result carries the NEW
- * `<gatewayId>|<vpcId>` with `wasReplaced: false`; the engine records it.
- *
- * - Same kind (VPN to VPN, IGW to IGW): detach the old gateway first, which
- *   AWS requires, then attach the new one.
- * - Different kinds: a VPC holds one of each, so the new gateway is attached
- *   first and the old one detached after it.
- *
- * On a failure the record still names the old gateway, so
- * {@link recoverFailedGatewaySwap} puts AWS back to match it: the new gateway
- * is detached again if this swap attached it, and the old one re-attached.
- *
- * Every attach skips a gateway AWS already reports attached, so re-running
- * an interrupted swap converges.
+ * AWS allows one IGW and one VGW per VPC, so a same-kind swap detaches first and a create-first
+ * replacement cannot work.
  */
 export async function updateVpcGatewayAttachment(
   this: EC2Provider,
@@ -617,7 +517,6 @@ export async function updateVpcGatewayAttachment(
   const desired = this.resolveVpcGatewayAttachmentTarget(logicalId, resourceType, properties);
   const recorded = this.parseVpcGatewayAttachmentId(logicalId, physicalId, resourceType);
   if (desired.vpcId !== recorded.vpcId) {
-    // `VpcId` is create-only, so the engine replaces before calling here.
     throw new ResourceUpdateNotSupportedError(
       resourceType,
       logicalId,
@@ -650,9 +549,8 @@ export async function updateVpcGatewayAttachment(
         physicalId
       ));
     if (recorded.kind === desired.kind && oldGatewayId === desired.gatewayId) {
-      // Not trusted from the record alone: a rollback reverting a failed
-      // swap lands here, and AWS may hold no gateway. The attach skips one
-      // AWS already reports attached.
+      // Attach even if the record matches: a rollback of a failed swap lands here and AWS may hold
+      // no gateway.
       await this.attachVpcGateway(desired.kind, desired.gatewayId, vpcId, logicalId);
       return {
         physicalId: newPhysicalId,
@@ -662,9 +560,8 @@ export async function updateVpcGatewayAttachment(
     }
     const detachOld = async (accepted?: () => void): Promise<void> => {
       if (oldGatewayId === undefined) return;
-      // An old gateway no longer attached (a swap whose restore failed, then
-      // a redeploy) is not detached again: AWS refuses that as not attached.
-      // A VPN gateway still `detaching` is waited out instead.
+      // AWS refuses to detach a gateway that is not attached; a VPN gateway still `detaching` is
+      // waited out.
       if (!(await this.isGatewayAttached(recorded.kind, oldGatewayId, vpcId))) {
         if (recorded.kind === 'vgw') {
           await this.waitForVpnGatewayAttachment(oldGatewayId, vpcId, 'detached', logicalId);
@@ -719,7 +616,6 @@ export async function updateVpcGatewayAttachment(
     this.logger.debug(
       safeMsg`Swapped VPCGatewayAttachment ${logicalId} in place: ${physicalId} -> ${newPhysicalId}`
     );
-    // An IGW <-> VGW swap moves `AttachmentType`.
     return {
       physicalId: newPhysicalId,
       wasReplaced: false,
@@ -759,11 +655,8 @@ export async function deleteVpcGatewayAttachment(
     vpcId,
   } = this.parseVpcGatewayAttachmentId(logicalId, physicalId, resourceType);
 
-  // go-to-k/cdkd#7372: `AttachVpnGateway` succeeds on a gateway already
-  // attached to the same VPC (measured), so a construct renamed (its new
-  // logical id created before this one is deleted) leaves two records of one
-  // attachment. Detaching would remove what the surviving record describes.
-  // Only an id naming its gateway is compared: a token record's id does not.
+  // `AttachVpnGateway` succeeds if already attached, so two records can share one attachment;
+  // detaching would break the other.
   const holder =
     recordedGatewayId === undefined
       ? undefined
@@ -787,8 +680,6 @@ export async function deleteVpcGatewayAttachment(
         physicalId
       ));
     if (gatewayId === undefined) {
-      // A type-token record (`VGW|vpc-…`) whose VPC has no such gateway: the
-      // empty filter answer is only "gone" in the region the record names.
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(
@@ -824,7 +715,6 @@ export async function deleteVpcGatewayAttachment(
   this.logger.debug(`Successfully deleted VPCGatewayAttachment ${logicalId}`);
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const gatewayAttachmentMethods = {
   createVpcGatewayAttachmentPreflight,
   resolveVpcGatewayAttachmentTarget,

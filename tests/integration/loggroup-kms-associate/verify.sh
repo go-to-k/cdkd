@@ -1,41 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd LogGroup KmsKeyId in-place update integ (issue #958 item 1).
-#
-# Regression coverage for the bug where changing a log group's KmsKeyId on
-# redeploy was silently dropped: ReplacementRulesRegistry classifies the
-# property as updateable, but logs-loggroup-provider.update() had no KmsKeyId
-# branch, so the association reported deploy success while AWS kept the log
-# group unencrypted (state recorded the key, so the next diff saw no change
-# and it could never self-heal). CloudFormation applies it in place via
-# AssociateKmsKey / DisassociateKmsKey.
-#
-# Phases:
-#   1. Deploy a log group WITHOUT a key (the stack's KMS key exists but is
-#      not associated). Assert AWS reports no kmsKeyId.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (associate the key). Assert AWS
-#      now reports the key ARN (the association reached AWS, not just state).
-#   3. Re-deploy phase 1 again (remove the reference). Assert AWS reports no
-#      kmsKeyId (the DISASSOCIATE direction also reaches AWS).
-#   4. Destroy + assert the log group is gone and cdkd state removed. The KMS
-#      key enters its AWS-mandated 7-day pending-deletion window (not an
-#      orphan).
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -56,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -64,17 +29,13 @@ STACK="CdkdLoggroupKmsAssociateExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # Gate the raw state/lock object removal on a SUCCESSFUL state destroy —
-  # deleting the state file after a failed destroy would strand live AWS
-  # resources with no state pointer left to destroy them from.
+  # Remove the state file only after a successful destroy; otherwise live resources are stranded
+  # with no state to destroy them.
   local destroy_rc=1
   if [ -n "${STATE_BUCKET:-}" ] && [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" \
@@ -118,9 +79,8 @@ state_output() {
 }
 
 lg_kms() {
-  # kmsKeyId is omitted when no key is associated — normalize to NONE.
-  # `|| return 1`: errexit is cleared inside $( ), so a probe error must be
-  # propagated explicitly instead of reading as an empty key id.
+  # kmsKeyId is omitted when no key is associated. `|| return 1`: errexit is off inside $( ), so a
+  # probe error would read as an empty id.
   local kid
   kid="$(aws logs describe-log-groups --log-group-name-prefix "$1" --region "${REGION}" \
     --query "logGroups[?logGroupName=='$1'] | [0].kmsKeyId" --output text)" || return 1
@@ -131,7 +91,6 @@ lg_kms() {
   fi
 }
 
-# --- Phase 1: deploy without a key --------------------------------------
 echo "==> Phase 1: deploy log group WITHOUT a KMS key"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -148,7 +107,6 @@ if [ "${KMS_P1}" != "NONE" ]; then
   exit 1
 fi
 
-# --- Phase 2: associate the key (must reach AWS) --------------------------
 echo "==> Phase 2: re-deploy associating the key (AssociateKmsKey)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -161,7 +119,6 @@ if [ "${KMS_P2}" != "${KEY_ARN}" ]; then
 fi
 echo "    key associated (reached AWS, not just cdkd state)"
 
-# --- Phase 3: remove the key (disassociate must reach AWS) ----------------
 echo "==> Phase 3: re-deploy removing the key reference (DisassociateKmsKey)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -174,7 +131,6 @@ if [ "${KMS_P3}" != "NONE" ]; then
 fi
 echo "    key disassociated (reached AWS)"
 
-# --- Phase 4: destroy ------------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -186,8 +142,6 @@ if [ "${FOUND}" != "0" ]; then
 fi
 echo "    log group deleted"
 
-# NotFoundException -> GONE; any OTHER failure (throttle, creds) must surface
-# as a hard failure rather than masquerading as a deleted key.
 KEY_STATE="$(aws kms describe-key --key-id "${KEY_ARN}" --region "${REGION}" \
   --query 'KeyMetadata.KeyState' --output text 2>&1)" || {
   if grep -q "NotFoundException" <<<"${KEY_STATE}"; then

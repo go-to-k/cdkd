@@ -1,8 +1,3 @@
-/**
- * The `AWS::EMR::Cluster` drift pair's own canonical form (go-to-k/cdkd#8448),
- * applied by the provider's `canonicalizeDriftPair` before the baseline is
- * completed from the read (`./readback.ts` `completeEmrDriftBaseline`).
- */
 import { toSdkInstanceGroupAutoScalingPolicy } from '../../emr-configuration.js';
 import { defineOwnKey, hasOwnKey } from '../../../utils/own-keys.js';
 import { inRecordedOrder, KERBEROS_UNREAD_PATHS } from './readback.js';
@@ -12,7 +7,6 @@ type Bag = Record<string, unknown>;
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** `bag` with `key` set to `value`, a copy only when it changes. */
 function withKey(bag: Bag, key: string, value: unknown): Bag {
   if (bag[key] === value) return bag;
   const out = { ...bag };
@@ -21,11 +15,8 @@ function withKey(bag: Bag, key: string, value: unknown): Bag {
 }
 
 /**
- * The baseline's `KerberosAttributes` without the members no read returns
- * (the credentials and the write-only join user). The comparison skips them by
- * path, but a `KerberosAttributes` the read does not return at all is reported
- * WHOLE, credentials included; and a member only one side can hold is no
- * drift.
+ * An unread `KerberosAttributes` is reported whole, credentials included, so strip the unread
+ * members.
  */
 export function withoutUnreadKerberos(baseline: Bag): Bag {
   const kerberos = baseline['KerberosAttributes'];
@@ -38,12 +29,6 @@ export function withoutUnreadKerberos(baseline: Bag): Bag {
 
 const GROUP_ROLE_KEYS = ['MasterInstanceGroup', 'CoreInstanceGroup'] as const;
 
-/**
- * `baseline` with each instance group's `AutoScalingPolicy` as cdkd sends it
- * (`toSdkInstanceGroupAutoScalingPolicy`: each rule's `Action.Market` dropped,
- * go-to-k/cdkd#7912), so a template baseline does not report the member EMR
- * keeps none of. By identity when nothing changes.
- */
 export function withScalingPoliciesAsSent(baseline: Bag): Bag {
   const instances = baseline['Instances'];
   if (!isBag(instances)) return baseline;
@@ -62,12 +47,6 @@ export function withScalingPoliciesAsSent(baseline: Bag): Bag {
   return withKey(baseline, 'Instances', next);
 }
 
-/**
- * `baseline`'s task groups (by `Name` and `InstanceType`), task fleets (by
- * `Name`) and applications (by `Name`) in the template's order, the order the
- * read lists them in (`readCurrentState`): a baseline captured before the read
- * sorted them holds AWS's order, and a list compares by position.
- */
 export function inTemplateOrder(baseline: Bag, properties: Bag | undefined): Bag {
   if (properties === undefined) return baseline;
   const sort = (list: unknown, recorded: unknown, keys: readonly string[]): unknown =>
@@ -107,7 +86,6 @@ export function inTemplateOrder(baseline: Bag, properties: Bag | undefined): Bag
   return out;
 }
 
-/** `sorted`, or `original` itself when the order did not change. */
 function sameOrder(original: unknown, sorted: unknown): unknown {
   return Array.isArray(original) &&
     Array.isArray(sorted) &&
@@ -116,13 +94,7 @@ function sameOrder(original: unknown, sorted: unknown): unknown {
     : sorted;
 }
 
-/**
- * `aws` without the applications the baseline does not name. Applications are
- * create-only, so one the read lists beyond the baseline's is one EMR
- * installed by itself (a cluster that names none reads back `Hadoop`,
- * measured on emr-7.9.0), never one added out of band. One the baseline names
- * that the read lacks stays reported.
- */
+/** EMR installs applications by itself (e.g. `Hadoop`), so unnamed ones are not drift. */
 export function withoutUnnamedApplications(aws: Bag, baseline: Bag): Bag {
   const read = aws['Applications'];
   const named = baseline['Applications'];
@@ -133,11 +105,8 @@ export function withoutUnnamedApplications(aws: Bag, baseline: Bag): Bag {
 }
 
 /**
- * `bag` with each `EbsBlockDeviceConfigs` list's neighbouring entries of one
- * `VolumeSpecification` folded into one, their `VolumesPerInstance` summed
- * (1 when absent). EMR reports one device per volume and the read folds
- * neighbouring equal ones, so two declared entries of one spec read back as
- * one; both sides take the same fold.
+ * EMR reports one device per volume and the read folds equal neighbours, so both sides need the
+ * same fold.
  */
 export function withEbsFolded(bag: Bag): Bag {
   return foldAt(bag) as Bag;
@@ -196,15 +165,8 @@ const FLEET_CAPACITIES = ['TargetOnDemandCapacity', 'TargetSpotCapacity'] as con
 const holdsPolicy = (value: unknown): boolean => isBag(value) && Object.keys(value).length > 0;
 
 /**
- * `baseline` with the LIVE size of each core or task group or fleet a scaler
- * of the cluster owns (go-to-k/cdkd#7510's rule, for scalers declared inside
- * the cluster): a group's `InstanceCount` while it holds an
- * `AutoScalingPolicy` on either side, and every core and task group's
- * `InstanceCount` and fleet's target capacities while the cluster holds a
- * `ManagedScalingPolicy` (declared or read). EMR moves them at runtime, so a
- * moved value is no drift, and `drift --revert` sends the live one instead of
- * fighting the scaler. Groups and fleets pair by position (both sides are in
- * the template's order).
+ * EMR moves scaler-owned sizes at runtime, so take the live ones; groups and fleets pair by
+ * position.
  */
 export function withScalerOwnedSizes(baseline: Bag, aws: Bag, properties: Bag | undefined): Bag {
   const instances = baseline['Instances'];
@@ -239,7 +201,6 @@ export function withScalerOwnedSizes(baseline: Bag, aws: Bag, properties: Bag | 
   return withKey(baseline, 'Instances', next);
 }
 
-/** `apply` over one value, or over two lists by position. */
 function each(base: unknown, read: unknown, apply: (b: unknown, r: unknown) => unknown): unknown {
   if (Array.isArray(base) && Array.isArray(read)) {
     const out = base.map((b, i) => (i < read.length ? apply(b, read[i]) : b));

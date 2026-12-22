@@ -4,22 +4,17 @@ import { MarkerStack } from '../lib/local-invoke-stage-stack.ts';
 
 const app = new cdk.App();
 
-// A top-level stack beside the Stage, so the app is multi-stack and a target
-// cannot fall back to single-stack auto-detection.
+// This second top-level stack keeps the app multi-stack, so no target can use single-stack
+// auto-detection.
 new MarkerStack(app, 'CdkdLocalInvokeStageTop', { marker: 'top' });
 
-// The subject (issue go-to-k/cdkd#3953): stacks inside a NESTED Stage display
-// as `CdkdLocalInvokeStage/Inner/Api`, so a target's first `/`-segment is the
-// outer Stage id, never a stack. `ApiV2` is a sibling whose display path the
-// `Api` one is a string prefix of, so the `/` boundary is exercised too.
+// `Api` is deliberately a string prefix of `ApiV2`, to exercise the `/` boundary.
 const outer = new cdk.Stage(app, 'CdkdLocalInvokeStage');
 const inner = new cdk.Stage(outer, 'Inner');
 new MarkerStack(inner, 'Api', { marker: 'api' });
 new MarkerStack(inner, 'ApiV2', { marker: 'api-v2' });
 
-// Issue go-to-k/cdkd#5175: one Stage deployed twice (Beta / Prod), its stack
-// carrying ONE explicit physical stackName in both. A target naming that
-// shared name must be refused as ambiguous, never resolved to the first Stage.
+// Both Stages deliberately share one physical stackName, to test the ambiguous-target refusal.
 for (const [stage, marker] of [
   ['CdkdLocalInvokeStageBeta', 'beta'],
   ['CdkdLocalInvokeStageProd', 'prod'],
@@ -30,9 +25,6 @@ for (const [stage, marker] of [
   });
 }
 
-// Issue go-to-k/cdkd#5181: two top-level stacks with UNIQUE physical names that
-// reuse the construct ids `Handler` and `Api`, so their logical ids are equal.
-// `start-api --stack 'CdkdLocalInvokeStageSvc*'` must serve each stack's route
-// from its own handler, Stage and CORS -- #5177 refused the union instead.
+// The Svc stacks deliberately reuse the ids `Handler` and `Api`, so their logical ids collide.
 new MarkerStack(app, 'CdkdLocalInvokeStageSvcA', { marker: 'svc-a', httpApi: true });
 new MarkerStack(app, 'CdkdLocalInvokeStageSvcB', { marker: 'svc-b', httpApi: true });

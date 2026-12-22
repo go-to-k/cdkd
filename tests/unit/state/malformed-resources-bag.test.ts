@@ -155,6 +155,8 @@ const DIFF_RECURSIVE_ORDER = [
   'replace-resource-preview.ts',
   'allow-change.ts',
   'compute-stack-diff.ts',
+  // go-to-k/cdkd#8832: the refusal preview's producer reads, served from the diff's own.
+  'producer-states-from.ts',
   'trust.ts',
   'child-parameters.ts',
   // go-to-k/cdkd#7068: what a node prints of a passed mixed secret.
@@ -4576,7 +4578,7 @@ describe('write-capable commands refuse; read-only ones repair', () => {
     'src/cli/commands/scrub.ts': 'Object.entries(state.resources',
     'src/cli/commands/import.ts': 'hasOwnProperty.call(existingState.resources',
     'src/cli/commands/orphan.ts': 'Object.hasOwn(state.resources, id)',
-    'src/cli/commands/rollback.ts': '{ ...baseState.resources }',
+    'src/cli/commands/rollback.ts': 'recordsToReplay(baseState)',
     // go-to-k/cdkd#3161. Each anchor is the LOADED record's bag, which is what
     // the guard is about.
     //

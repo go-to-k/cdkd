@@ -109,7 +109,6 @@ import {
   type RestoreFollowUp,
 } from './neptune/shared.js';
 
-/** go-to-k/cdkd#8234: the AWS::Neptune::DBCluster keys readCurrentState reports whenever set. */
 const DB_CLUSTER_KEYS: readonly string[] = [
   'AssociatedRoles',
   'BackupRetentionPeriod',
@@ -132,7 +131,6 @@ const DB_CLUSTER_KEYS: readonly string[] = [
   'VpcSecurityGroupIds',
 ];
 
-/** go-to-k/cdkd#8234: the AWS::Neptune::DBInstance keys readCurrentState reports whenever set. */
 const DB_INSTANCE_KEYS: readonly string[] = [
   'AutoMinorVersionUpgrade',
   'AvailabilityZone',
@@ -146,7 +144,6 @@ const DB_INSTANCE_KEYS: readonly string[] = [
   'Tags',
 ];
 
-/** go-to-k/cdkd#8234: the AWS::Neptune::DBSubnetGroup keys readCurrentState reports whenever set. */
 const DB_SUBNET_GROUP_KEYS: readonly string[] = [
   'DBSubnetGroupDescription',
   'DBSubnetGroupName',
@@ -154,53 +151,13 @@ const DB_SUBNET_GROUP_KEYS: readonly string[] = [
   'Tags',
 ];
 
-/**
- * AWS Neptune Provider
- *
- * Implements resource provisioning for Neptune resources:
- * - AWS::Neptune::DBSubnetGroup
- * - AWS::Neptune::DBCluster
- * - AWS::Neptune::DBInstance
- *
- * WHY a dedicated SDK provider (instead of CC API fallback):
- *   1. Owns the `--remove-protection` flip-off for both
- *      `AWS::Neptune::DBCluster` and `AWS::Neptune::DBInstance` —
- *      Neptune's API exposes `DeletionProtection: boolean` on both
- *      shapes (unlike DocDB, where only the cluster has it). The
- *      bypass logic lives in per-type SDK providers, not in
- *      `cloud-control-provider.ts`.
- *   2. Direct SDK calls avoid CC API polling overhead. Cluster /
- *      instance creation still takes time, so we poll
- *      `DescribeDBClusters` / `DescribeDBInstances` until status flips
- *      to `available`.
- *
- * Neptune's API shapes mirror the RDS API exactly (the AWS team copied
- * them across); see `rds-provider.ts` and its `rds/` directory for the
- * structural template.
- */
 export class NeptuneProvider implements ResourceProvider {
   neptuneClient?: NeptuneClient;
   createClient?: NeptuneClient;
   ec2Client?: EC2Client;
   readonly providerRegion: string | undefined;
   logger: ConsoleLogger = getLogger().child('NeptuneProvider');
-  /**
-   * What a `--remove-protection` flip did, per resource, across the outer
-   * retry loop's re-entries (issue #2204; the mechanism is
-   * `./deletion-protection-compensation.ts`).
-   */
   readonly protectionFlips = new ProtectionFlipRegistry();
-
-  /**
-   * `removalDefaults` is deliberately empty (issue #5004). A real
-   * CloudFormation A/B showed that removing `DeletionProtection`,
-   * `IamAuthEnabled` or `BackupRetentionPeriod` (DBCluster) or
-   * `AutoMinorVersionUpgrade` (DBInstance) from the template KEEPS the live
-   * value, so cdkd leaves them untouched too (Modify*: an absent field means
-   * "no change"). Not measurable: `DBInstance.DeletionProtection` is not a
-   * CloudFormation property (its pass-through below is kept as is), and
-   * `DBSubnetGroupDescription` is required there, so it cannot be removed.
-   */
 
   handledProperties = new Map<string, ReadonlySet<string>>([
     [
@@ -258,9 +215,6 @@ export class NeptuneProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Properties still routed to Cloud Control, each with its reason.
-   */
   unhandledByDesign = new Map<string, ReadonlyMap<string, string>>([
     [
       'AWS::Neptune::DBCluster',
@@ -282,22 +236,6 @@ export class NeptuneProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): the handled
-   * DBCluster / DBInstance properties whose removal `update()` handles, so
-   * the shared caller warns about none of them. Create-only ones replace;
-   * `VpcSecurityGroupIds` is reset (`dbClusterSecurityGroupsToSend`); `Tags`,
-   * `AssociatedRoles` and `EnableCloudwatchLogsExports` are diffed;
-   * `DBInstanceClass` is required; `DBInstanceParameterGroupName` and
-   * `AllowMajorVersionUpgrade` are per-call flags with no live value. Every
-   * property of the KEPT lists is LEFT in place, as CloudFormation leaves it
-   * (measured, see {@link CLUSTER_KEPT_ON_REMOVAL}), and named in `update()`'s
-   * own warning. The instance's `DeletionProtection` is not a CloudFormation
-   * property, so no CloudFormation template removes it. The UNMEASURED list is
-   * left in place and warned about too, without the parity claim.
-   * `PubliclyAccessible` is left too (#2762 A/B: KEPT), under a warning of its
-   * own ({@link warnPublicAccessKept}).
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::Neptune::DBCluster',
@@ -338,11 +276,6 @@ export class NeptuneProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * `region` pins the client instead of the ambient region: the Cloud Control
-   * delete delegation (issue #4029) passes its OWN client's region, which is
-   * the one its recorded-region pre-flight vetted.
-   */
   constructor(options?: { region?: string }) {
     this.providerRegion = options?.region ?? ambientRegion();
   }
@@ -368,7 +301,6 @@ export class NeptuneProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -894,7 +826,6 @@ export class NeptuneProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     switch (resourceType) {
       case 'AWS::Neptune::DBCluster':

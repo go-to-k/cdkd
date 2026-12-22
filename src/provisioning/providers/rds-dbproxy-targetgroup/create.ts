@@ -23,13 +23,6 @@ import { isInterruptedWaitError } from '../../interrupt-watch.js';
 import { waitForProxyTargetsAvailable } from './settle-wait.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old
- * registration (`refuseCreate`, go-to-k/cdkd#7627). A state replay
- * (`context.replayingState`) warns where the create warns instead of refusing.
- */
 export function createPreflight(
   this: RDSDBProxyTargetGroupProvider,
   logicalId: string,
@@ -51,8 +44,6 @@ export function createPreflight(
     'AWS::RDS::DBProxyTargetGroup TargetGroupName',
     replayWarn(this.logger, context)
   );
-  // go-to-k/cdkd#3945: refused before any call, the pool config included — a
-  // rollback's reverse-replacement create replays a state record here too.
   const targets = readTargetLists({
     DBClusterIdentifiers: properties['DBClusterIdentifiers'],
     DBInstanceIdentifiers: properties['DBInstanceIdentifiers'],
@@ -70,10 +61,6 @@ export function createPreflight(
   const connectionPoolConfig = properties['ConnectionPoolConfigurationInfo'] as
     | Record<string, unknown>
     | undefined;
-  // Refused before the first call: a malformed list would otherwise surface
-  // only after the targets are registered. A state replay cannot fix its
-  // record from the template, so there it warns and skips tagging, and the
-  // key is dropped from what gets recorded.
   const desiredRead = readTagList(properties['Tags'], 'desired', DBPROXY_TAG_OPTIONS);
   const skipTags = context?.replayingState === true && desiredRead.kind === 'malformed';
   if (skipTags) {
@@ -137,9 +124,8 @@ export async function create(
         })
       );
     } catch (error) {
-      // An adjustment of the proxy's own target group, not the registration
-      // this resource creates: never this resource's collision (#3826).
-      // Marked BEFORE the wrap, so the wrap does not restate the collision.
+      // Mark auxiliary before the wrap, so a pool-config collision is not restated as this
+      // resource's collision.
       throw this.wrapError(
         markAuxiliaryFailure(error, logicalId),
         'CREATE (pool config)',
@@ -191,8 +177,6 @@ export async function create(
     );
     targetGroupArn = describeResponse.TargetGroups?.[0]?.TargetGroupArn;
   } catch (error) {
-    // Every throw from here on leaves the registration above live with
-    // nothing recorded, so each retires it first.
     throw await continueAfterDeadline(() =>
       this.retireRegistrationAfterFailedCreate(
         this.wrapError(error, 'CREATE (describe)', resourceType, logicalId, undefined, mask),
@@ -222,13 +206,8 @@ export async function create(
     );
   }
 
-  // go-to-k/cdkd#5511: the id the mark uses is known only here, after the
-  // describe; reported before the tagging call, when targets were registered.
   if (dbClusterIdentifiers.length > 0 || dbInstanceIdentifiers.length > 0) {
     reportCreatedResource(logicalId, resourceType, targetGroupArn);
-    // go-to-k/cdkd#7132: the targets read REGISTERING; CloudFormation
-    // completes only once they read AVAILABLE. Reported before the wait, so
-    // a failed or timed-out wait still journals the registration.
     try {
       await waitForProxyTargetsAvailable(
         client,
@@ -248,8 +227,7 @@ export async function create(
           )
       );
     } catch (error) {
-      // Ctrl-C stops here: the journal holds the registration, and a
-      // deregister would be one more call after the user asked to stop.
+      // On Ctrl-C, don't deregister: the journal already holds the registration.
       if (isInterruptedWaitError(error)) throw error;
       const original =
         error instanceof ProvisioningError
@@ -292,8 +270,6 @@ export async function create(
           dbClusterIdentifiers,
           dbInstanceIdentifiers,
           context?.maskSecrets,
-          // go-to-k/cdkd#4583: the ARN is known here (the id delete() takes),
-          // so a registration the deregister could not retire is journaled.
           { logicalId, resourceType, physicalId: targetGroupArn }
         )
       );

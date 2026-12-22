@@ -64,32 +64,14 @@ import {
   ORPHAN_LIST_PAGE_SIZE,
 } from './shared.js';
 
-// ─── AWS::ApiGateway::RestApi ───────────────────────────────────────
-//
-// go-to-k/cdkd#6139. The semantics below were measured against
-// CloudFormation's own handler (a CFn A/B in us-east-1):
-//
-// - No property is create-only: a `Name` change renames the API in place.
-// - A REMOVED `Description`, `MinimumCompressionSize`, `ApiKeySourceType`,
-//   `DisableExecuteApiEndpoint` or `Policy` is LEFT at its live value; a
-//   removed `BinaryMediaTypes` is CLEARED; a removed `EndpointConfiguration`
-//   resets the endpoint type to `EDGE`; removed `Tags` are untagged.
-// - `Body` / `BodyS3Location` without `Name` creates the API from the
-//   definition (ImportRestApi: the definition's title names it).
-// - A changed body is applied with `PutRestApi` in `Mode` (`overwrite` when
-//   omitted: a path the new body drops is deleted), after which the declared
-//   top-level properties are re-applied (an overwrite clears
-//   `binaryMediaTypes` and renames the API to the definition's title;
-//   with `Mode` omitted the types held before the put come back, #7869).
-// - A body REMOVED from the template changes nothing.
+// CFn quirks: PutRestApi overwrite clears binaryMediaTypes and renames the API to the definition's
+// title, so top-level props are re-applied.
 
-/** How the body was put: `default` is `Mode` omitted (an `overwrite` put that keeps the held binary media types). */
+/** `default` is `Mode` omitted: an `overwrite` put that keeps the held binary media types. */
 type BodyPutMode = PutMode | 'default';
 
-/** The CFn properties that drive a body put. */
 const BODY_KEYS = ['Body', 'BodyS3Location', 'Mode', 'FailOnWarnings', 'Parameters'] as const;
 
-/** A top-level scalar and the UpdateRestApi patch path that sets it. */
 const SCALAR_FIELDS: ReadonlyArray<{ key: string; path: string }> = [
   { key: 'Name', path: '/name' },
   { key: 'Description', path: '/description' },
@@ -101,7 +83,6 @@ const SCALAR_FIELDS: ReadonlyArray<{ key: string; path: string }> = [
   { key: 'EndpointAccessMode', path: '/endpointAccessMode' },
 ];
 
-/** RFC 6901 escape for one JSON Pointer segment (`image/png` -> `image~1png`). */
 function pointerSegment(value: string): string {
   return value.replace(/~/g, '~0').replace(/\//g, '~1');
 }
@@ -117,18 +98,14 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** The CFn `Policy` (a JSON object or a JSON string) as the string API Gateway takes. */
 export function restApiPolicyString(policy: unknown): string | undefined {
   if (policy === undefined || policy === null) return undefined;
   return typeof policy === 'string' ? policy : JSON.stringify(policy);
 }
 
 /**
- * The policy `GetRestApi` returns, as a JSON object. API Gateway answers it
- * with every `"` and `/` backslash-escaped inside the string, and expands a
- * `execute-api:/...` resource to the API's full ARN. The expansion is folded
- * back when the recorded policy used the short form, so an unchanged policy
- * does not read as drift. Unparseable text is returned as-is.
+ * GetRestApi returns the policy with `"` and `/` backslash-escaped and `execute-api:/` resources
+ * expanded to full ARNs.
  */
 export function parseRestApiPolicy(
   raw: string | undefined,
@@ -156,7 +133,6 @@ export function parseRestApiPolicy(
   return parsed;
 }
 
-/** The SDK `RestApi` shape (a create / put / get answer) in CFn property shape. */
 export function restApiAsCfn(
   api: {
     id?: string | undefined;
@@ -206,19 +182,13 @@ export function restApiAsCfn(
   return out;
 }
 
-/** The first endpoint type a CFn `EndpointConfiguration` declares. */
 function endpointType(config: unknown): string | undefined {
   return stringList(asRecord(config)?.['Types'])?.[0];
 }
 
 /**
- * The UpdateRestApi patch operations that take the API's top-level
- * configuration from `current` (CFn shape: the previous template, or the live
- * API after a body put) to `desired`. `previous` is the last-deployed
- * template, which decides what a REMOVED property does (see the module
- * header). Endpoint operations go LAST: an endpoint-type change is applied
- * asynchronously, and API Gateway refuses another endpoint change while it is
- * in progress.
+ * Endpoint ops go last: the type change is async and API Gateway refuses another endpoint change
+ * while it is in progress.
  */
 export function restApiPatchOperations(
   desired: Record<string, unknown>,
@@ -231,7 +201,7 @@ export function restApiPatchOperations(
   const ops: PatchOperation[] = [];
   for (const { key, path } of SCALAR_FIELDS) {
     const next = desired[key];
-    // A removed scalar is left at its live value, as CloudFormation leaves it.
+    // CloudFormation leaves a removed scalar at its live value.
     if (next === undefined || next === null) continue;
     const value = stringifyValue(next);
     if (value !== (current[key] == null ? '' : stringifyValue(current[key]))) {
@@ -244,16 +214,8 @@ export function restApiPatchOperations(
     ops.push({ op: 'replace', path: '/policy', value: nextPolicy });
   }
 
-  // BinaryMediaTypes MERGE with the definition's
-  // `x-amazon-apigateway-binary-media-types`, as CloudFormation merges them
-  // (CFn A/B): right after an `overwrite` put (or an import) the live list is
-  // the definition's, and the template's types are added to it, never removed
-  // from it. Otherwise (no put, or a `merge` put, which keeps the old list) a
-  // type the previous template declared and this one dropped is removed (a
-  // removed list drops every one) unless the definition declares it too.
-  // #7869: `held` (Mode omitted) comes back unless dropped; `restored` (a
-  // revert's observed types) always does (#7507). An explicit `overwrite`
-  // re-applies the declared types (CloudFormation measured leaving none).
+  // After an `overwrite` put or import only add types, as CloudFormation merges them; held types
+  // return unless dropped, `restored` types always do.
   const targetTypes =
     stringList(desired['BinaryMediaTypes']) ??
     (previous['BinaryMediaTypes'] !== undefined ? [] : undefined);
@@ -268,7 +230,6 @@ export function restApiPatchOperations(
           (t) => !target.has(t) && !fromDefinition.has(t) && !restoredSet.has(t)
         )
   );
-  // After a `default` put the live list is the definition's own: none to remove.
   for (const t of bodyPutMode === 'default' ? [] : dropped) {
     if (live.has(t)) ops.push({ op: 'remove', path: `/binaryMediaTypes/${pointerSegment(t)}` });
   }
@@ -277,8 +238,6 @@ export function restApiPatchOperations(
       ops.push({ op: 'add', path: `/binaryMediaTypes/${pointerSegment(t)}` });
   }
 
-  // EndpointConfiguration: a removed block resets the type to EDGE, as
-  // CloudFormation resets it. An API created without one is EDGE.
   const desiredEc = asRecord(desired['EndpointConfiguration']);
   const currentEc = asRecord(current['EndpointConfiguration']);
   const targetType =
@@ -316,18 +275,13 @@ export function restApiPatchOperations(
   return ops;
 }
 
-/** Whether the template asks for an OpenAPI body put. */
 function declaresBody(properties: Record<string, unknown>): boolean {
   return properties['Body'] != null || properties['BodyS3Location'] != null;
 }
 
 /**
- * Whether the body put the template asks for differs from the recorded one.
- * The recorded side keeps a `{{resolve:...}}` reference where the desired
- * side holds its resolved value, so a difference made only of such
- * references is no change: the diff found the template unchanged there, and
- * an `overwrite` put would delete every resource the stack added to the API
- * outside the definition.
+ * A difference only in `{{resolve:}}` references is no change; an `overwrite` put would delete
+ * resources added outside the definition.
  */
 export function restApiBodyChanged(
   desired: Record<string, unknown>,
@@ -342,11 +296,6 @@ export function restApiBodyChanged(
   );
 }
 
-/**
- * The definition's `info.title`, the name ImportRestApi gives the API, read
- * from the bytes about to be imported when they are JSON (an inline object,
- * JSON text, or a JSON S3 object). Undefined for YAML.
- */
 function definitionTitle(body: Uint8Array): string | undefined {
   try {
     const info = asRecord(asRecord(JSON.parse(new TextDecoder().decode(body)))?.['info']);
@@ -356,19 +305,12 @@ function definitionTitle(body: Uint8Array): string | undefined {
   }
 }
 
-/** The CFn `Parameters` map as the string map ImportRestApi / PutRestApi take. */
 export function bodyParameters(value: unknown): Record<string, string> | undefined {
-  // `[object, string]` in the schema: the string spelling is the map as JSON
-  // text, read as the map rather than dropped (go-to-k/cdkd#7878).
   const record = asRecord(documentFromJsonString(value));
   if (record === undefined) return undefined;
   return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, String(v)]));
 }
 
-/**
- * The OpenAPI definition bytes: `Body` (a JSON object, or JSON / YAML text)
- * or the `BodyS3Location` object, read the way CloudFormation reads it.
- */
 export async function resolveRestApiBody(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -422,18 +364,12 @@ export async function resolveRestApiBody(
   return bytes;
 }
 
-/** `arn:{partition}:apigateway:{region}::/restapis/{id}`, the ARN tagging takes. */
 async function restApiArn(this: ApiGatewayProvider, restApiId: string): Promise<string> {
   const region = await this.apiGatewayClient.config.region();
   const { partition } = derivePartitionAndUrlSuffix(region);
   return `arn:${partition}:apigateway:${region}::/restapis/${restApiId}`;
 }
 
-/**
- * `createRestApi()`'s pre-flight: every check it makes on the bag before any
- * AWS call. It makes no call, so a destroy-then-create replacement runs it
- * BEFORE deleting the old REST API (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function createRestApiPreflight(
   logicalId: string,
   resourceType: string,
@@ -455,23 +391,6 @@ export function createRestApiPreflight(
   return { name, cloneFrom, tags };
 }
 
-/**
- * Create an API Gateway REST API.
- *
- * Without a body (or with `CloneFrom`) one `CreateRestApi` carries every
- * property. With `Body` / `BodyS3Location` the API is made by
- * `ImportRestApi` (the endpoint type rides its `endpointConfigurationTypes`
- * parameter, so an import is never created EDGE and switched), then the
- * declared top-level properties the definition does not set are patched and
- * the tags applied. `CloneFrom` with a body creates the clone, then puts the
- * body.
- *
- * The create call mints the id and takes no idempotency token, so it goes
- * through the create client with no 5xx replay and reports possible orphans
- * on the next attempt (go-to-k/cdkd#2080, the #4303 shape). A failure AFTER
- * the API exists deletes it and re-throws the original error, so nothing
- * unrecorded is left behind (go-to-k/cdkd#2169).
- */
 export async function createRestApi(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -491,9 +410,6 @@ export async function createRestApi(
       properties,
       log.value
     );
-    // ImportRestApi names the API after the definition's title, so a lost
-    // import is found by that name; for a YAML definition only the window
-    // narrows the candidates, and the report says so.
     const createdName = body && !cloneFrom ? definitionTitle(body) : name;
     const desiredEc = asRecord(properties['EndpointConfiguration']);
 
@@ -650,7 +566,6 @@ export async function createRestApi(
       },
     };
   } catch (error) {
-    // A cdkd refusal raised before the API existed (an unreadable body) passes through.
     if (error instanceof CdkdError && restApiId === undefined) throw error;
     const cause = error instanceof Error ? error : undefined;
     const survivor =
@@ -670,13 +585,7 @@ export async function createRestApi(
   }
 }
 
-/**
- * Delete the REST API a failing create already made (go-to-k/cdkd#2169):
- * it is recorded nowhere, so nothing else would ever retire it. Returns ''
- * when it is gone, or a sentence naming the survivor and the command that
- * retires it. Deleting a REST API just created by this call is safe: nothing
- * else can reference an id no state records.
- */
+/** Deleting here is safe only because this call just created the API and no state records its id. */
 async function retireFailedRestApi(
   this: ApiGatewayProvider,
   restApiId: string,
@@ -698,14 +607,6 @@ async function retireFailedRestApi(
   }
 }
 
-/**
- * Update an API Gateway REST API in place: a changed body first
- * (`PutRestApi` in `Mode`, `overwrite` when omitted), then the top-level
- * properties by `UpdateRestApi` patch operations, then the tags. After a
- * body put the patch is computed against the API the put answered with,
- * since an overwrite renames the API to the definition's title and clears
- * its binary media types. No property forces a replacement.
- */
 export async function updateRestApi(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -725,27 +626,14 @@ export async function updateRestApi(
     let bodyPutMode: BodyPutMode | undefined;
     let held: string[] = [];
     let rootResourceId: string | undefined;
-    // The engine's verdict, template to template, when it gave one: it counts a
-    // re-pointed `{{resolve:}}` reference or a newer secret version as a
-    // change, which no comparison against the redacted record can tell from
-    // an unchanged reference (go-to-k/cdkd#5112). Rollback, `drift --revert`
-    // and a direct call carry none and compare the two bags.
+    // Prefer the engine's `changedProperties`: comparing redacted records cannot see a re-pointed
+    // `{{resolve:}}` or a new secret version.
     let bodyChanged =
       changedProperties !== undefined
         ? declaresBody(properties) && BODY_KEYS.some((key) => changedProperties.has(key))
         : restApiBodyChanged(properties, previousProperties, log.mask);
-    // A body key the engine names changed ONLY because it carries a `NoEcho`
-    // parameter value (its as-written form, `***` at those positions and any
-    // dynamic reference as its token, equals the record) may be unchanged:
-    // the record keeps only the mask and AWS never returns the body, so cdkd
-    // cannot tell. An `overwrite` put would delete every resource the stack
-    // declares on the API outside the definition, on every deploy, so it is
-    // skipped and the deploy says so (maintainer decision on
-    // go-to-k/cdkd#6140). Since go-to-k/cdkd#6146 the engine compares the
-    // value through a KMS MAC of what it last sent when it has one: a match
-    // leaves the key out of `changedProperties`, a difference leaves it out of
-    // `noEchoOnlyChanged`, so this skip is the NO-MAC case only. The skipped
-    // keys are reported back, so the engine keeps their previous MAC.
+    // A NoEcho-only body change is unverifiable; skip it, since an `overwrite` put deletes
+    // resources declared outside the definition.
     if (bodyChanged && changedProperties !== undefined && noEchoOnlyChanged !== undefined) {
       const named = BODY_KEYS.filter((key) => changedProperties.has(key));
       if (named.length > 0 && named.every((key) => noEchoOnlyChanged.has(key))) {
@@ -781,7 +669,6 @@ export async function updateRestApi(
           mode: (properties['Mode'] as PutMode | undefined) ?? 'overwrite',
           failOnWarnings: properties['FailOnWarnings'] === true,
           parameters: bodyParameters(properties['Parameters']),
-          // `restApiBodyChanged` holds only when Body or BodyS3Location is declared.
           body: body!,
         })
       );
@@ -862,7 +749,6 @@ export async function updateRestApi(
   }
 }
 
-/** Delete an API Gateway REST API (its resources, methods and stages go with it). */
 export async function deleteRestApi(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -896,12 +782,12 @@ export async function deleteRestApi(
           cause
         )
     );
-    // Only the typed not-found above means this one is gone (go-to-k/cdkd#2319).
+    // Only the typed not-found means already gone; a wrapped error naming NotFound must be marked
+    // not-gone.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
 
-/** `Fn::GetAtt` on a REST API: `RestApiId` is the physical id, `RootResourceId` is read live. */
 export async function getRestApiAttribute(
   this: ApiGatewayProvider,
   physicalId: string,
@@ -915,12 +801,6 @@ export async function getRestApiAttribute(
   return undefined;
 }
 
-/**
- * The live REST API in CFn property shape, for drift. `Body`,
- * `BodyS3Location`, `CloneFrom`, `Mode`, `FailOnWarnings` and `Parameters`
- * are write-only (the response never carries them; see
- * `getDriftUnknownPaths`). `Tags` drops the `aws:` keys AWS manages.
- */
 export async function readCurrentStateRestApi(
   this: ApiGatewayProvider,
   physicalId: string,
@@ -929,11 +809,8 @@ export async function readCurrentStateRestApi(
   try {
     const resp = await this.apiGatewayClient.send(new GetRestApiCommand({ restApiId: physicalId }));
     const result = restApiAsCfn(resp, properties?.['Policy']);
-    // The definition's binary media types are merged into the live list; the
-    // template's own list is what the record holds, so the definition's are
-    // left out of the comparison unless the template declares them too. A
-    // definition cdkd cannot read here (BodyS3Location, YAML text) leaves only
-    // the declared types to compare.
+    // Binary media types merged in from the definition are not drift unless the template declares
+    // them too.
     const fromDefinition = definitionBinaryMediaTypes(properties?.['Body']);
     const declared = new Set(stringList(properties?.['BinaryMediaTypes']) ?? []);
     const unreadable =
@@ -952,7 +829,6 @@ export async function readCurrentStateRestApi(
   }
 }
 
-/** The write-only RestApi inputs `GetRestApi` never returns. */
 export const REST_API_WRITE_ONLY_PATHS: readonly string[] = [
   'Body',
   'BodyS3Location',
@@ -963,9 +839,8 @@ export const REST_API_WRITE_ONLY_PATHS: readonly string[] = [
 ];
 
 /**
- * Adopt an existing REST API: explicit `--resource <logicalId>=<restApiId>`
- * only. A REST API name is not unique, and AWS refuses `aws:`-prefixed tag
- * writes, so there is no `aws:cdk:path` tag to look one up by.
+ * Import is explicit-only: REST API names are not unique and AWS refuses `aws:`-prefixed tag
+ * writes.
  */
 export async function importRestApi(
   this: ApiGatewayProvider,

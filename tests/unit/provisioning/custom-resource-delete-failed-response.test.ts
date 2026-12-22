@@ -1,22 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// Issue #2054: a custom resource whose delete handler RAN and answered
-// `Status: 'FAILED'` used to be recorded exactly like a successful delete —
-// `deleteSkipReason` reads a `void` return as DELETED, so the state record was
-// dropped, the row printed as deleted, and the destroy exited 0 over a resource
-// the handler had explicitly refused to remove.
-//
-// Its sibling `custom-resource-provider-thrown-retry.test.ts` covers the arm
-// reached through a THROW (issue #2033). Kept in its own file so neither can
-// leak a `*Once` primer into the other; no `*Once` primers are used here at all.
 const mockLambdaSend = vi.fn();
 const mockSnsSend = vi.fn();
 const mockS3Send = vi.fn();
-/**
- * Stand-in for the STS client `getAccountInfo()` resolves the deploy account
- * through (issue #1866) — the synthetic `StackId` is built from it, so without
- * a stand-in every case here would reach for a real one.
- */
 const mockStsSend = vi.fn(() => Promise.resolve({ Account: '123456789012' }));
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -62,18 +48,12 @@ import { resetAccountInfoCache } from '../../../src/deployment/intrinsic-functio
 
 const SERVICE_TOKEN = 'arn:aws:lambda:us-east-1:123456789012:function:Stack-CrHandler';
 
-/**
- * Wire the Lambda / S3 mocks so the handler's DIRECT payload is `response`.
- * The direct-payload path short-circuits the S3 poll, so one object decides
- * the whole outcome.
- */
 function wireHandlerResponse(response: Record<string, unknown>): void {
   mockS3Send.mockImplementation(() => Promise.resolve({}));
   mockLambdaSend.mockImplementation((cmd: { constructor: { name: string } }) => {
     if (cmd.constructor.name === 'InvokeCommand') {
       return Promise.resolve({ Payload: Buffer.from(JSON.stringify(response)) });
     }
-    // GetFunction for the delete-path backing-Lambda pre-check.
     return Promise.resolve({ Configuration: { State: 'Active', LastUpdateStatus: 'Successful' } });
   });
 }
@@ -93,9 +73,6 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
     mockS3Send.mockReset();
     warnSpy.mockReset();
     resetAccountInfoCache();
-    // The re-invoke budget re-runs the handler on a TRANSIENT-authz FAILED;
-    // every reason used here is a plain refusal, but pinning the budget keeps
-    // the invoke counts below meaningful.
     process.env['CDKD_CR_AUTHZ_MAX_RETRIES'] = '0';
   });
 
@@ -104,10 +81,6 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
   });
 
   it('reports the row as SKIPPED, so the state record is KEPT', async () => {
-    // THE discriminator. `undefined` is what `deleteSkipReason` reads as
-    // DELETED — the destroy runner then drops the record, prints a deleted row
-    // and exits 0. Asserting through that same helper is what makes this a
-    // statement about the RECORD rather than about a return shape.
     wireHandlerResponse({ Status: 'FAILED', Reason: 'the upstream API refused the teardown' });
     const provider = makeProvider();
 
@@ -118,15 +91,12 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
     expect(result).toEqual({
       outcome: 'skipped',
       reason: CR_DELETE_HANDLER_FAILED_SKIP_REASON,
-      // go-to-k/cdkd#8756: a re-run sends the Delete to this handler again.
       retryNeedsDependencies: true,
     });
     expect(deleteSkipReason(result)).toBe(CR_DELETE_HANDLER_FAILED_SKIP_REASON);
   });
 
   it('still reports DELETED when the handler answers SUCCESS', async () => {
-    // The polarity. Without it the case above is satisfied by a provider that
-    // skips every delete, which would fail every destroy of a custom resource.
     wireHandlerResponse({ Status: 'SUCCESS', PhysicalResourceId: 'phys-123' });
     const provider = makeProvider();
 
@@ -139,10 +109,6 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
   });
 
   it('is UNCONDITIONAL — an already-gone reason is skipped too, with no classifier', async () => {
-    // The maintainer's decision (option 1): no already-gone special case. The
-    // reason is free text a user's handler writes, so a classifier is a guess
-    // and a wrong guess re-introduces the orphan. This case is what a future
-    // "just skip the already-gone ones" change would have to break.
     wireHandlerResponse({
       Status: 'FAILED',
       Reason: 'the resource does not exist, nothing to delete',
@@ -157,10 +123,6 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
   });
 
   it("keeps the handler's own Reason OUT of the skip reason and ON the warning", async () => {
-    // A `reason` is rendered into the `Error` the deploy-side replacement sites
-    // throw, and their catch classifies "already deleted" by SUBSTRING — so a
-    // handler Reason carrying `does not exist` would drop the record one layer
-    // further out. It has to be diagnosable somewhere, hence the warn.
     wireHandlerResponse({
       Status: 'FAILED',
       Reason: 'the resource does not exist, nothing to delete',
@@ -198,16 +160,10 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
   );
 
   it('names the remedy that exists on the DESTROY path, not the deploy-only flag', () => {
-    // `--allow-unaddressed` is deploy-only (`src/cli/options.ts`); `cdkd
-    // destroy` raises `PartialFailureError` unconditionally. This arm is
-    // mostly reached from destroy, so advising the flag alone would send the
-    // user after an option that command does not have.
     expect(CR_DELETE_HANDLER_FAILED_SKIP_REASON).not.toContain('--allow-unaddressed');
   });
 
   it('does not report a skip merely because a warning was logged', async () => {
-    // Guards the confluence point: the pre-fix code ALSO warned on this arm,
-    // so a test asserting only the warning passes against the defect.
     wireHandlerResponse({ Status: 'FAILED', Reason: 'nope' });
     const provider = makeProvider();
 
@@ -220,12 +176,6 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
   });
 
   it('a stack destroy that finds the backing Lambda gone skips and KEEPS the record (issue #2115)', async () => {
-    // A destroy keeps the backing Lambda of a handler that refused
-    // (go-to-k/cdkd#8756), so this arm is reached when the function went
-    // another way (a shared provider stack destroyed first, a delete out of
-    // band). It used to answer DELETED here — dropping the record and exiting
-    // 0 over a resource whose teardown was never proven. The maintainer's
-    // decision on #2115 (option 1): a skip, unconditionally.
     mockS3Send.mockImplementation(() => Promise.resolve({}));
     mockLambdaSend.mockImplementation((cmd: { constructor: { name: string } }) => {
       if (cmd.constructor.name === 'GetFunctionCommand') {
@@ -242,22 +192,17 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
       'phys-123',
       'Custom::CrResource',
       { ServiceToken: SERVICE_TOKEN },
-      // What `destroy-runner.ts` passes: the skip is scoped to a stack destroy.
       { stackDestroy: true }
     );
 
-    // THE discriminator, read through the helper the destroy runner uses: a
-    // `void` here is what dropped the record.
     expect(result).toEqual({ outcome: 'skipped', reason: CR_BACKING_LAMBDA_GONE_SKIP_REASON });
     expect(deleteSkipReason(result)).toBe(CR_BACKING_LAMBDA_GONE_SKIP_REASON);
 
-    // Still fail-fast (issue #804): the one GetFunction, no waiter, no invoke.
     expect(mockLambdaSend).toHaveBeenCalledTimes(1);
     expect(
       (mockLambdaSend.mock.calls[0]![0] as { constructor: { name: string } }).constructor.name
     ).toBe('GetFunctionCommand');
 
-    // The warning tells the truth about the record and names the escape.
     expect(warnings()).not.toContain('DROPPING');
     expect(warnings()).toContain('KEEPING the state record');
     expect(warnings()).toContain('LIVE');
@@ -265,7 +210,6 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
     expect(warnings()).toContain("cdkd state orphan '<stack>' --stack-region '<region>'");
     expect(warnings()).toContain('drops every record the stack still has in that region');
     expect(warnings()).toContain("add '--resource CrResource' to drop only this one");
-    // Reached only from a destroy, so it carries no deploy-side caveat.
     expect(warnings()).not.toContain('ALSO reached from cdkd deploy');
   });
 
@@ -276,9 +220,6 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
   ])(
     'outside a stack destroy (%s) the gone-Lambda pre-check keeps the LOUD warn-and-drop',
     async (_label, context) => {
-      // A deploy-engine delete (template removal, replacement, rollback): a
-      // kept record there would fail every later deploy, and CloudFormation
-      // ignores delete failures in an update's cleanup phase (issue #2115).
       mockS3Send.mockImplementation(() => Promise.resolve({}));
       mockLambdaSend.mockImplementation((cmd: { constructor: { name: string } }) => {
         if (cmd.constructor.name === 'GetFunctionCommand') {
@@ -315,9 +256,6 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
   });
 
   it('names the retry the destroy keeps the handler for, and the single-record give-up (#8756)', async () => {
-    // The warn says what a re-run does: since go-to-k/cdkd#8756 the destroy
-    // keeps the handler, so the re-run reaches it; destroy has no
-    // `--allow-unaddressed` to soften the exit.
     wireHandlerResponse({ Status: 'FAILED', Reason: 'the upstream API refused the teardown' });
     const provider = makeProvider();
 
@@ -326,13 +264,10 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
       'phys-123',
       'Custom::CrResource',
       { ServiceToken: SERVICE_TOKEN },
-      // The destroy-side remedy is scoped to a stack destroy (go-to-k/cdkd#4596).
       { stackDestroy: true }
     );
 
     expect(warnings()).not.toContain('a re-run can retry it');
-    // go-to-k/cdkd#8756: the destroy now KEEPS the handler, so the record IS a
-    // retry, and giving up drops only this record.
     expect(warnings()).not.toContain('POINTER, not a retry');
     expect(warnings()).not.toContain('DROPS this record');
     expect(warnings()).toContain('This record is a retry');
@@ -340,13 +275,10 @@ describe('CustomResourceProvider delete: a handler that answers FAILED (issue #2
     expect(warnings()).toContain(
       "drop only this record with cdkd state orphan '<stack>' --stack-region '<region>' --resource CrResource"
     );
-    // The whole-stack form would drop the kept handler's records too.
     expect(warnings()).not.toContain('drops every record the stack still has in that region');
   });
 
   it('leaves the create / update FAILED arms throwing, unchanged', async () => {
-    // A create has no resource to leave behind, so the honest answer there is
-    // still a hard failure — the skip is a DELETE-path statement.
     wireHandlerResponse({ Status: 'FAILED', Reason: 'handler blew up' });
     const provider = makeProvider();
 

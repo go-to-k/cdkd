@@ -2,17 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#3869 item 3 (Phase 0): a stack of its own. `NoEchoChangedRole`
- * is named from the `NoEcho` parameter `ChangedRoleTok` plus padding, so the
- * IAM provider TRUNCATES the name past 64
- * characters (with a hash): the role's name holds the value but not the whole
- * stored `RoleName`, so a needle of the stored leaf alone does not match it.
- *
- * `verify.sh` rewrites the record as a binary before schema v11 stored it (the
- * name in plaintext, no `noEchoLeaves`), then deploys and destroys with
- * ANOTHER value: no value the run binds spells the old name.
- */
+/** Padding must push the role name past 64 chars so the IAM provider truncates it (with a hash). */
 export class NoechoChangedValueArmStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

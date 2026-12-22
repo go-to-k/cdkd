@@ -66,6 +66,7 @@ import {
   refuseKeptPlaintextSecrets,
 } from './replay-cc-removal-keep.js';
 import type { ReplayOpScope } from './replay-scope.js';
+import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from './replaced-survivor.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { recordedUnsettledValues, unsettledContextOf } from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
@@ -273,7 +274,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     const orphaned = new Set(readers?.settledOrphaned ?? []);
     const leftByOrphan = holders.filter((id) => orphaned.has(id));
     // go-to-k/cdkd#8470: as `replayDelete`'s keep, for a reader AWS refused as invalid.
-    const { refused, nestedRows, onlyRefused } = refusedHolders(
+    const { refused, nestedRows, onlyRefused, unrestorable } = refusedHolders(
       stackName,
       ctx.region,
       holders,
@@ -296,23 +297,39 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
               ? `State and the rollback journal keep the new resource.`
               : `State and the rollback journal keep the new resource; re-running ` +
                 `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
-          refusedReadersWayOut(ctx, refused, onlyRefused, nestedRows),
+          refusedReadersWayOut(ctx, refused, onlyRefused, nestedRows, unrestorable),
         'ROLLBACK_NEW_COPY_IN_USE'
       )
     );
   }
   if (keepAsSuperseded) {
-    readers.recordSuperseded!({
-      logicalId: op.logicalId,
-      supersededAt: Date.now(),
-      state: current,
-    });
+    const { verifiable, recorded } = await keptCopyIdentity(
+      ctx,
+      current.resourceType ?? op.resourceType,
+      current.physicalId
+    );
+    if (verifiable) {
+      readers.recordSuperseded!({
+        logicalId: op.logicalId,
+        supersededAt: Date.now(),
+        state: current,
+        ...recorded,
+      });
+    }
     logger.warn(
       safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
         safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
         safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
-        safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
+        (verifiable
+          ? safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
+          : safeMsg`${UNVERIFIED_COPY_REMEDY}.`)
     );
+    // Nothing else outlives the terminal to name it.
+    if (!verifiable) {
+      survivorReason =
+        `The new resource (${displayPhysicalId(current.resourceType, current.physicalId)}) was kept: ` +
+        `${UNVERIFIED_COPY_REMEDY}.`;
+    }
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
@@ -639,6 +656,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ctx,
     secrets,
     routedVia: [op.provisionedBy, revertVia],
+    stateResources,
     stackName,
   });
   const desiredProps = noEcho.desired;

@@ -4,26 +4,12 @@ import * as mediapackage from 'aws-cdk-lib/aws-mediapackage';
 import * as sagemaker from 'aws-cdk-lib/aws-sagemaker';
 import type { Construct } from 'constructs';
 
-/**
- * Issue #8106: two Cloud Control creates that fail, with text naming nothing,
- * when the role they reference was created seconds earlier in the SAME deploy:
- *
- *   - `AWS::MediaPackage::PackagingConfiguration` (`SpekeKeyProvider.RoleArn`):
- *     `Error occurred during operation 'AWS::MediaPackage::PackagingConfiguration'.`
- *   - `AWS::SageMaker::Image` (`ImageRoleArn`): `Error occurred during
- *     operation 'AWS::SageMaker::Image [<arn>] failed to create.'`
- *
- * Measured 3/3 fresh failures each before the fix; a role about a minute
- * old succeeded. cdkd now retries an opaque handler failure only when the
- * create references a principal this deploy wrote within two minutes.
- * CloudFormation deploys this stack.
- */
 export class OpaqueFreshRoleStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // A SPEKE key provider role: MediaPackage reads it on create. The URL is
-    // never called by a create (no asset is packaged), as measured.
+    // MediaPackage reads this SPEKE role on create; the SPEKE URL is never called by a create,
+    // because no asset is packaged.
     const spekeRole = new iam.CfnRole(this, 'SpekeRole', {
       assumeRolePolicyDocument: {
         Version: '2012-10-17',

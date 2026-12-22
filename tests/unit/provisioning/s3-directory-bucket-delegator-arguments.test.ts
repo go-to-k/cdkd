@@ -1,24 +1,9 @@
-/**
- * The `S3DirectoryBucketProvider` class keeps one delegator per method whose
- * body moved into `src/provisioning/providers/s3-directory-bucket/`
- * (go-to-k/cdkd#5835): each is `return f.call(this, <its own parameters>)`. A
- * delegator that swaps two same-typed arguments, drops one, calls a sibling's
- * body, or drops the result still type-checks.
- *
- * Every companion module that holds a moved method is replaced by spies here,
- * so each case observes the hand-off itself: the moved function is called
- * once, on the instance, with every argument in order, and the delegator
- * returns what it returned. The arity in the table is the moved function's own
- * parameter count (minus `this`), not the delegator's, so a delegator that
- * drops its last parameter fails here instead of shrinking the call.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({ s3: { send: vi.fn() }, sts: { send: vi.fn() } }),
 }));
 
-/** Every exported function of a companion module, replaced by a spy. */
 async function spyAll(load: () => Promise<Record<string, unknown>>) {
   const actual = await load();
   return Object.fromEntries(
@@ -47,7 +32,10 @@ import * as readState from '../../../src/provisioning/providers/s3-directory-buc
 
 type Module = Record<string, unknown>;
 
-/** [class method, companion module, moved function, the moved function's arity]. */
+/**
+ * [class method, companion module, moved function, arity]. The arity is the moved function's, not
+ * the delegator's.
+ */
 const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['create', create, 'create', 4],
   ['refuseCreate', create, 'createPreflight', 4],
@@ -77,8 +65,6 @@ describe('S3DirectoryBucketProvider delegators hand every argument to the moved 
   });
 
   it('covers every delegator the class has', () => {
-    // A method whose body is a `.call(this, ...)` hand-off is a delegator; a
-    // new one must be added to the table above.
     const own = Object.getOwnPropertyNames(S3DirectoryBucketProvider.prototype).filter(
       (name) =>
         name !== 'constructor' &&
@@ -86,14 +72,8 @@ describe('S3DirectoryBucketProvider delegators hand every argument to the moved 
           String((S3DirectoryBucketProvider.prototype as unknown as Module)[name])
         )
     );
-    // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(S3DirectoryBucketProvider.prototype).length).toBe(
-      // constructor, wrapCaughtError, readUnsettled, getDriftUnorderedPaths,
-      // canonicalizeDriftProperties, getCreateClient, getEc2Client,
-      // getS3ControlClient, getAzId, getRegion, getAccountId, buildAttributes,
-      // buildBucketArn, readCurrentState, readResourceAbsence
-      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
-      // + unsettledValueSettled, unsettledHeldItems (go-to-k/cdkd#8453)
+      // 18 = the constructor plus the class's own non-delegator methods.
       own.length + 18
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
@@ -115,14 +95,11 @@ describe('S3DirectoryBucketProvider delegators hand every argument to the moved 
       expect(target).toHaveBeenCalledTimes(1);
       expect(target.mock.calls[0]).toEqual(args);
       expect(target.mock.contexts[0]).toBe(provider);
-      // No other moved body ran: the delegator reached its own function only.
       for (const spy of allSpies()) if (spy !== target) expect(spy).not.toHaveBeenCalled();
     });
   }
 
   it('readCurrentState reads through readState with the physical id', async () => {
-    // Not a delegator (it stayed in the class), but its one hand-off goes
-    // through the readState delegator, so it lands on the moved body.
     const provider = new S3DirectoryBucketProvider();
     const live = { BucketName: 'b--use1-az1--x-s3' };
     (readState.readState as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(live);

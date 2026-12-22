@@ -1,26 +1,3 @@
-/**
- * The diff side of issue #2740's snapshot ORDERING, pinned by INJECTING a
- * mutation.
- *
- * `computeStackDiff` deep-copies the template before its parameter binding and
- * condition evaluation, so that no resolution can be visible to the
- * skipped-output digests. Its sibling suite
- * (`diff-recursive-skipped-outputs.test.ts`) drives the REAL resolver and pins
- * the no-mutation contract from the other direction, which is the right test
- * for what the code does today — but it cannot pin the ORDERING, because since
- * go-to-k/cdkd#2764 nothing in that flow rewrites the template, so deleting the
- * copy survives it.
- *
- * This suite supplies the missing half: the resolver is mocked to rewrite
- * `context.template.Conditions` in place while evaluating conditions — the
- * shape `resolveSub` used to produce — and the record is computed over a
- * freshly-parsed template. If the snapshot were taken after that step (or were
- * the live object rather than a copy), the digests would disagree and the
- * record would stop binding. That is the same mechanism the engine suite uses
- * for its own half, so the invariant is pinned on BOTH sides regardless of what
- * any real resolver happens to do.
- */
-
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -35,7 +12,6 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => fns };
 });
 
-/** Toggled per case: whether the mocked `evaluateConditions` rewrites its input. */
 const conditionsEvaluationMutates = vi.hoisted(() => ({ value: true }));
 
 vi.mock('../../../src/deployment/intrinsic-function-resolver.js', async (importOriginal) => {
@@ -44,9 +20,6 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', async (importO
   return {
     ...actual,
     IntrinsicFunctionResolver: vi.fn(() => ({
-      // Pass-through: every fixture value below is a literal or a token this
-      // resolver is expected to leave alone, which is what the diff's
-      // `skipDynamicReferences` context does for a secret reference.
       resolve: vi.fn().mockImplementation((value: unknown) => Promise.resolve(value)),
       resolveBestEffort: vi.fn().mockImplementation((value: unknown) => Promise.resolve(value)),
       resolveParameters: vi.fn().mockReturnValue({}),
@@ -78,9 +51,6 @@ const SECRET_REF = '{{resolve:secretsmanager:cdkd/db:SecretString:missing}}';
 function template(): CloudFormationTemplate {
   return {
     Parameters: { Env: { Type: 'String', Default: 'dev' } },
-    // The section the mocked evaluation rewrites. It is digested (everything
-    // but `Resources` and `Outputs` is), so a post-evaluation snapshot would
-    // produce a digest a freshly-parsed template can never reproduce.
     Conditions: {
       IsDev: { 'Fn::Equals': [{ 'Fn::Sub': ['${E}', { E: { Ref: 'Env' } }] }, 'dev'] },
     },
@@ -129,17 +99,11 @@ describe('computeStackDiff digests the template BEFORE it is resolved (issue #27
     const handedIn = template();
     const { outputChanges } = await diff(state(record), handedIn);
 
-    // PREMISE: the rewrite really happened on the object the caller passed in,
-    // so a snapshot taken after it — or no snapshot at all — would digest
-    // `<rewritten in place by evaluateConditions>` and stop binding.
     expect(handedIn.Conditions).toEqual({ IsDev: '<rewritten in place by evaluateConditions>' });
-    // The record still binds: no phantom row for the key it names.
     expect(outputChanges).toEqual([]);
   });
 
   it('CONTROL: with the rewrite disabled the same record binds too, so the case above is about ORDER', async () => {
-    // Without this, a failure of the case above could equally mean "the record
-    // never binds under this mock" rather than "the snapshot moved".
     conditionsEvaluationMutates.value = false;
     const record = { NeverResolved: skippedOutputDigest(template(), 'NeverResolved') };
     const handedIn = template();
@@ -149,8 +113,6 @@ describe('computeStackDiff digests the template BEFORE it is resolved (issue #27
   });
 
   it('CONTROL: a record digested over the REWRITTEN template does not bind', async () => {
-    // The other direction, and what a post-resolution snapshot would compute:
-    // digest the mutated shape and the key previews as an ordinary ADD again.
     const rewritten = template();
     rewritten.Conditions = { IsDev: '<rewritten in place by evaluateConditions>' };
     const record = { NeverResolved: skippedOutputDigest(rewritten, 'NeverResolved') };

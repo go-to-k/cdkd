@@ -79,11 +79,11 @@ An open PR — a peer session's or a fork's, never the standing
 hunks, their neighbours and code coupled to them, cross-cutting files included; read
 `gh pr diff <N>` before waiting. A contributor's PR idle for weeks whose
 direction you would adopt is PROPOSED for takeover via `AskUserQuestion`, never
-left holding (#3727 → #5252). Edit outside them, put new tests in new files,
+left holding (#5252). Edit outside them, put new tests in new files,
 and stand down (claim.md) only when the fix needs those lines (#4516). A fix
 that only READS a file the PR adds never waits: branch from the PR's head,
 implement and review there, rebase onto `origin/main` once it merges, and open
-the PR then (#8134 idled ~5 h on #8101).
+the PR then (#8134).
 The contested cross-cutting files:
 `src/deployment/{deploy-engine,intrinsic-function-resolver,retry,retryable-errors,rollback-executor}.ts` (and `src/deployment/{deploy-engine,intrinsic-resolver,retryable-errors,rollback-executor}/*.ts`),
 `src/analyzer/{dag-builder,template-parser}.ts`,
@@ -123,7 +123,7 @@ unreached ones stood down with a four-field comment.
 **A candidate whose root cause a CLOSED issue already fixed is a RECURRENCE**
 (`gh issue list --state all --search '<root-cause concept>'`). Return that
 issue number in the table, and brief the lane with `implement.md` §5-b's class
-closure; never brief it as a second instance (#7037 of #6303).
+closure; never brief it as a second instance (#7037).
 
 **Resolve every premise against the tree at CLAIM time**, the issue's OWN
 record included (its comments; a body's "conditional on #N": read N's `state`;
@@ -135,8 +135,7 @@ consumes cdkd's output too, from `node_modules` (#5871). An integ-FAIL
 issue's premise starts at its fixture's ledger rows (`git log -p --
 docs/_generated/integ-last-run.tsv`): a `flow`, bucket or `note` unlike every
 PASS's, or a last PASS older than an intended `src/**` change to what it
-asserts, puts the fix in the FIXTURE (#7208: #7305, #7308,
-#7309, #7304, #7307). Grep the
+asserts, puts the fix in the FIXTURE (#7307). Grep the
 asserted SYMBOL, not the body's paths or line numbers; a `src/local/` hit
 headed `Shim:` puts the fix in go-to-k/cdk-local, which the claim names, and a
 cdkd bump PR closes the issue (#6717); a body PROPOSING a mechanism has no symbol, so resolve its EFFECT — what on

@@ -5,15 +5,6 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
- * A Lambda Web Function whose revision is REPLACED when its code changes
- * (go-to-k/cdkd#4900): the endpoint still uses the old revision when the
- * replacement first tries to delete it, so AWS refuses that delete until
- * the endpoint has moved to the new revision.
- *
- * The code object is uploaded by verify.sh to a versioned bucket it owns and
- * handed in through CODE_BUCKET / CODE_KEY / CODE_VERSION, so a new version
- * id changes `BuildConfig` (create-only) and forces the replacement.
- *
  * covers: AWS::Lambda::WebFunction
  * covers: AWS::Lambda::WebFunctionRevision
  * covers: AWS::Lambda::WebFunctionEndpoint
@@ -58,23 +49,15 @@ export class LambdaWebFunctionRevisionReplaceStack extends cdk.Stack {
 
     const endpoint = new lambda.CfnWebFunctionEndpoint(this, 'Endpoint', {
       functionName: fn.ref,
-      // go-to-k/cdkd#4926: a later phase renames it, replacing the endpoint on the
-      // SDK route (create the new one, delete the old one).
       endpointName: process.env['ENDPOINT_NAME'] ?? 'prod',
       endpointType: 'HomeRegion',
       authType: 'ApplicationManaged',
       revisionWeights: [{ revisionId: revision.attrRevisionId, weight: 100 }],
     });
 
-    // go-to-k/cdkd#4978: a PerRegion endpoint whose second region's domain is
-    // read through a dotted `Fn::GetAtt` into its `RegionalEndpoints` map. The
-    // parameter is the consumer: verify.sh compares its value with the domain
-    // AWS reports, so an unresolved GetAtt (served as the endpoint ARN) fails.
     const secondaryRegion = process.env['SECONDARY_REGION'] ?? 'us-west-2';
     const regionalEndpoint = new lambda.CfnWebFunctionEndpoint(this, 'RegionalEndpoint', {
       functionName: fn.ref,
-      // A later phase renames it with the release before #4978, so that
-      // release CREATES the record this build then heals.
       endpointName: process.env['REGIONAL_ENDPOINT_NAME'] ?? 'regional',
       endpointType: 'PerRegion',
       regions: [this.region, secondaryRegion],
@@ -87,8 +70,7 @@ export class LambdaWebFunctionRevisionReplaceStack extends cdk.Stack {
       type: 'String',
       value: cdk.Fn.getAtt(regionalEndpoint.logicalId, `RegionalEndpoints.${secondaryRegion}.DomainName`).toString(),
     });
-    // go-to-k/cdkd#4992: a path through an object-valued member. Fn::Sub turns
-    // the number into the string SSM requires (a bare GetAtt sends a number).
+    // Fn::Sub turns the number into the string SSM requires; a bare GetAtt sends a number.
     new ssm.CfnParameter(this, 'RegionalMaxEnvironmentsParameter', {
       name: '/cdkd-integ/webfn-replace/regional-max-environments',
       type: 'String',

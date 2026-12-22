@@ -15,10 +15,10 @@
    readback, no conflicting recorded order, and successful app deletes.
    The scheduler may finish
    any ready delete first, including an unrelated policy. Waits models
-   the shared per-resource edge (implicit-delete-deps.ts:278), used in
+   the shared per-resource edge (implicit-delete-deps.ts#IMPLICIT_DELETE_EDGE_KINDS), used in
    reverse creation order on destroy and directly by deploy removals
-   (dependencies.ts:153). Project models the ordering imposed by the slots
-   for paths crossing old copies (superseded-schedule.ts:36). The current
+   (dependencies.ts#addImplicitDeleteDependencies). Project models the ordering imposed by the slots
+   for paths crossing old copies (superseded-schedule.ts#levelsWithOldCopies). The current
    User depends on App1, and Policy1 depends on the current Base. This
    includes User -> old App1 -> old Policy1 -> Base. An unrelated replacement
    of an old app imposes no order and is omitted.

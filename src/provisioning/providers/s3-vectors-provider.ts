@@ -77,11 +77,8 @@ const READBACK_KEYS: readonly string[] = [
 ];
 
 /**
- * The `Fn::GetAtt` attributes a vector bucket records, on create and import:
- * `VectorBucketArn` and, go-to-k/cdkd#6242, `CreationTime` — AWS's timestamp
- * as CloudFormation passes it (`2026-11-14T07:49:04Z`, whole seconds, measured
- * on real CloudFormation 2026-11-14; the API answers epoch seconds). A value
- * AWS did not return stays ABSENT.
+ * CreationTime uses CloudFormation's format (whole seconds, `Z`); the API answers epoch seconds. A
+ * value AWS did not return stays absent.
  */
 export function vectorBucketAttributes(
   vectorBucketArn: string | undefined,
@@ -93,15 +90,6 @@ export function vectorBucketAttributes(
   });
 }
 
-/**
- * SDK Provider for AWS S3 Vectors resources
- *
- * Supports:
- * - AWS::S3Vectors::VectorBucket
- *
- * S3 Vectors CreateVectorBucket is synchronous - the CC API adds unnecessary
- * polling overhead for operations that complete immediately.
- */
 export class S3VectorsProvider implements ResourceProvider {
   private client: S3VectorsClient | undefined;
   private createClient: S3VectorsClient | undefined;
@@ -109,23 +97,8 @@ export class S3VectorsProvider implements ResourceProvider {
   private logger = getLogger().child('S3VectorsProvider');
 
   /**
-   * The failure wrap this provider's create, update and delete catches throw.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
-   * assumed-role ARN. AWS's own text goes to `debug` through the operation's
-   * masker, and the wrap is stamped `markRedactedCause`, so the retry
-   * classifiers read the withheld text on the `cause` chain. An "already
-   * exists" is restated ({@link relayedNameCollision}), so a create-first
-   * replacement still recognises the collision. A cdkd-authored or transport
-   * error keeps its text, masked, stamped only when the mask changed it
-   * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like
-   * an AWS one, unstamped (it has no chain). A delete catch tests not-found
-   * before it wraps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * AWS error text is persisted and can name role ARNs: keep it out of messages. `build` runs
+   * twice (no side effects) and must pass `error` as cause.
    */
   private wrapCaughtError(
     mask: MaskerFn,
@@ -163,26 +136,13 @@ export class S3VectorsProvider implements ResourceProvider {
   }
 
   /**
-   * The client `CreateVectorBucket` goes through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
-   * keeps the full SDK retry; built in {@link getClient}'s step, so both
-   * capture the region and identity active at that ONE call.
-   *
-   * `CreateVectorBucket` carries no idempotency token, and a vector bucket
-   * name is unique per account and region, so the SDK's own replay of a 5xx whose request had
-   * succeeded collides with what the first send made, and that "already
-   * exists" surfaced from the engine's FIRST attempt as a name somebody else
-   * holds. Refused here, the 5xx reaches the deploy engine's retry, which
-   * marks the create as possibly replayed (`withRetry`, #3978). Nothing is
-   * adopted on that collision: a name is not attribution
-   * (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+   * CreateVectorBucket has no idempotency token: SDK 5xx replay would hit "already exists", so it
+   * uses a client without server-error retries.
    */
   private getCreateClient(): S3VectorsClient {
     this.getClient();
     return this.createClient as S3VectorsClient;
   }
-
-  // ─── Dispatch ─────────────────────────────────────────────────────
 
   async create(
     logicalId: string,
@@ -202,7 +162,6 @@ export class S3VectorsProvider implements ResourceProvider {
     }
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -242,17 +201,6 @@ export class S3VectorsProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * The in-place-updatable properties of `AWS::S3Vectors::VectorBucket` are
-   * `Tags` and `LoggingConfiguration` (PR #8389) — `VectorBucketName` and
-   * `EncryptionConfiguration` are create-only (per the CFn registry schema),
-   * so a change to either drives a replacement (handled by the deploy engine,
-   * not here).
-   *
-   * Tags are diffed and applied via TagResource / UntagResource; any failure
-   * THROWS (state is not written, so the next deploy retries). A create-only
-   * diff reaching here is surfaced as `ResourceUpdateNotSupportedError`.
-   */
   private async updateVectorBucket(
     logicalId: string,
     physicalId: string,
@@ -261,13 +209,8 @@ export class S3VectorsProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context: UpdateContext | undefined
   ): Promise<ResourceUpdateResult> {
-    // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call
-    // (read as empty, it would untag every recorded key).
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
-    // PR #8389: an unusable LoggingConfiguration is refused before any call on
-    // a template path; on a state-borne one (rollback replay, drift --revert)
-    // it warns, leaves logging as AWS holds it, and records the previous value.
     const desiredLogging = checkDesiredVectorBucketLogging(
       properties['LoggingConfiguration'],
       context?.replayingState === true || context?.desiredFromAwsReadback === true,
@@ -278,22 +221,14 @@ export class S3VectorsProvider implements ResourceProvider {
       "leaving the bucket's logging as AWS holds it"
     );
 
-    // The physical id IS the bucket name, which can be secret-derived. Paired
-    // with the RECORDED name (go-to-k/cdkd#4339): after a secret rotation the
-    // physical id is the PRE-rotation value, which this deploy's masker never
-    // resolved, and a previous side still spelling `{{resolve:` makes it a
-    // needle. Every message of this update below reads this one masker.
+    // After a secret rotation the physical id is the old value the masker never resolved, so mask
+    // it paired with the recorded name.
     const { mask } = withDerivedNameMasks(
       this.logger,
       createMaskedLogSinks(this.logger, context?.maskSecrets),
       [[previousProperties['VectorBucketName'], physicalId]]
     );
 
-    // Guard: a create-only property reaching update() means the engine did not
-    // replace — fail loudly rather than silently leaving AWS unchanged. A
-    // secret-derived value is recorded as its `{{resolve:...}}` reference and
-    // handed here resolved, which is no change; the physical id IS the bucket
-    // name (go-to-k/cdkd#4275).
     for (const createOnly of ['VectorBucketName', 'EncryptionConfiguration']) {
       if (
         JSON.stringify(properties[createOnly]) !== JSON.stringify(previousProperties[createOnly]) &&
@@ -314,8 +249,6 @@ export class S3VectorsProvider implements ResourceProvider {
       }
     }
 
-    // Both sides are read through `planTagDiff` (go-to-k/cdkd#3994): an
-    // unreadable record untags nothing.
     const plan = planTagDiff(previousProperties['Tags'], properties['Tags']);
     const tagWarning = tagPlanWarning(plan, resourceType, logicalId);
     if (tagWarning !== undefined) {
@@ -324,8 +257,6 @@ export class S3VectorsProvider implements ResourceProvider {
     const toSet: Record<string, string> = Object.fromEntries(plan.set);
     const toRemove = plan.remove;
 
-    // PR #8389: LoggingConfiguration is written only when it changed; a
-    // removal turns logging off, as CloudFormation does (s3-vectors/logging.ts).
     const effectiveProperties = await applyVectorBucketLoggingUpdate(
       this.getClient(),
       this.providerRegion ?? '',
@@ -351,12 +282,9 @@ export class S3VectorsProvider implements ResourceProvider {
     if (effectiveProperties !== undefined) result.effectiveProperties = effectiveProperties;
 
     if (Object.keys(toSet).length === 0 && toRemove.length === 0) {
-      // No tag delta — nothing more to do on AWS.
       return result;
     }
 
-    // TagResource / UntagResource need the bucket ARN; the update() contract
-    // only hands us the physicalId (the bucket name), so resolve the ARN.
     let resourceArn: string | undefined;
     try {
       const got = await this.getClient().send(
@@ -387,8 +315,6 @@ export class S3VectorsProvider implements ResourceProvider {
       );
     }
 
-    // Apply tag changes; a failure THROWS (state not written → next deploy
-    // retries) instead of being swallowed — see the method doc above.
     try {
       if (Object.keys(toSet).length > 0) {
         await this.getClient().send(new TagResourceCommand({ resourceArn, tags: toSet }));
@@ -412,7 +338,6 @@ export class S3VectorsProvider implements ResourceProvider {
       );
     }
 
-    // The physical id is the bucket name, which can be secret-derived.
     this.logger.debug(
       `Updated tags for S3 VectorBucket ${logicalId} (${mask(physicalId)}): set ${Object.keys(toSet).length}, removed ${toRemove.length}`
     );
@@ -439,13 +364,6 @@ export class S3VectorsProvider implements ResourceProvider {
     }
   }
 
-  // ─── AWS::S3Vectors::VectorBucket ─────────────────────────────────
-
-  /**
-   * `createVectorBucket()`'s checks before any AWS call, shared with
-   * `refuseCreate` (go-to-k/cdkd#7627); returns the desired tags, and the
-   * desired `LoggingConfiguration` (`undefined`: none to send).
-   */
   private vectorBucketCreatePreflight(
     logicalId: string,
     resourceType: string,
@@ -456,10 +374,7 @@ export class S3VectorsProvider implements ResourceProvider {
     logging: Record<string, unknown> | undefined;
     loggingSkipped: boolean;
   } {
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-    // PR #8389: an unusable LoggingConfiguration is refused before any call;
-    // a state replay (reverse replacement) warns and creates without it.
     const logging = checkDesiredVectorBucketLogging(
       properties['LoggingConfiguration'],
       context?.replayingState === true,
@@ -489,33 +404,19 @@ export class S3VectorsProvider implements ResourceProvider {
       loggingSkipped,
     } = this.vectorBucketCreatePreflight(logicalId, resourceType, properties, context);
 
-    // go-to-k/cdkd#5309: the name is optional, as in CloudFormation, which
-    // generates one; so does cdkd, through the shared rule.
     const vectorBucketName =
       (properties['VectorBucketName'] as string | undefined) ||
       generatedNameFor('AWS::S3Vectors::VectorBucket', logicalId);
 
-    // CFn spells the two sub-keys `SseType` / `KmsKeyArn` (verified against the
-    // live `AWS::S3Vectors::VectorBucket` registry schema and CDK's
-    // `CfnVectorBucket` renderer) — NOT `SSEType` / `KMSKeyArn`. Reading the
-    // all-caps spellings made both lookups permanently `undefined`, so
-    // `CreateVectorBucket` silently shipped the account-default encryption
-    // instead of the requested KMS key (issue #1385).
     const encryptionConfiguration = properties['EncryptionConfiguration'] as
       | Record<string, unknown>
       | undefined;
 
-    // CFn shape: `Tags: [{ Key, Value }]`. SDK shape:
-    // `tags?: Record<string, string>`. Convert the list read above
-    // + omit-when-absent (an empty array would force a no-op CloudTrail event
-    // per Tag).
     const tagRecord: Record<string, string> = Object.fromEntries(
       desiredTags.map((t) => [t.Key, t.Value])
     );
     const tags = Object.keys(tagRecord).length > 0 ? tagRecord : undefined;
 
-    // Set once CreateVectorBucket returned: the bucket exists, whatever the
-    // logging write after it does.
     let createdName: string | undefined;
     try {
       const result = await this.getCreateClient().send(
@@ -534,9 +435,6 @@ export class S3VectorsProvider implements ResourceProvider {
       createdName = vectorBucketName;
       reportCreatedResource(logicalId, resourceType, vectorBucketName);
 
-      // PR #8389: CreateVectorBucket has no logging member, and logging is off
-      // on a new bucket, so only a declared configuration is sent. Either way
-      // this create decided the logging, noted for the capture after it.
       clearVectorBucketLoggingWrite(this.providerRegion ?? '', vectorBucketName);
       if (logging !== undefined) {
         await this.getClient().send(
@@ -550,11 +448,6 @@ export class S3VectorsProvider implements ResourceProvider {
 
       this.logger.debug(`Successfully created S3 VectorBucket ${logicalId}: ${vectorBucketName}`);
 
-      // go-to-k/cdkd#6242: `CreateVectorBucket` answers only the ARN, so the
-      // bucket is read back once for its `CreationTime`. The bucket exists by
-      // now: a failed read omits the attribute rather than failing the create
-      // (the resolver's heal re-reads it on a later deploy). `update()`
-      // returns no attributes, so the record keeps this value.
       let creationTime: Date | undefined;
       try {
         creationTime = (
@@ -574,8 +467,6 @@ export class S3VectorsProvider implements ResourceProvider {
         ...(effectiveProperties !== undefined && { effectiveProperties }),
       };
     } catch (error) {
-      // A failed write after CreateVectorBucket is auxiliary: a retry's
-      // collision with this bucket is not another owner's name (#3826).
       if (createdName !== undefined) markAuxiliaryFailure(error, logicalId);
       const cause = error instanceof Error ? error : undefined;
       const thrown = this.wrapCaughtError(
@@ -590,8 +481,8 @@ export class S3VectorsProvider implements ResourceProvider {
             cause
           )
       );
-      // A failed logging write leaves the bucket alive: journal it so
-      // `cdkd rollback --revert-failed` can delete it (go-to-k/cdkd#1710).
+      // Journal the live bucket after a failed logging write so `cdkd rollback --revert-failed`
+      // can delete it.
       if (createdName !== undefined) {
         markCreatedBeforeFailure(thrown, logicalId, resourceType, createdName);
       }
@@ -607,14 +498,7 @@ export class S3VectorsProvider implements ResourceProvider {
   ): Promise<void> {
     this.logger.debug(`Deleting S3 VectorBucket ${logicalId}: ${physicalId}`);
 
-    // go-to-k/cdkd#6749, CloudFormation parity: CFn's delete handler holds only
-    // `s3vectors:GetVectorBucket` / `s3vectors:DeleteVectorBucket`, so it never
-    // deletes an index and a bucket that still holds one fails its delete. The
-    // stack's own `AWS::S3Vectors::Index` resources are deleted before their
-    // bucket by the DAG, so what is left here was created outside the stack. It
-    // is deleted only under the deploy engine's `--force-stateful-recreation`
-    // consent on a replacement delete; the type has no template-borne opt-in
-    // (its registry schema declares none).
+    // Like CloudFormation, never delete indexes on bucket delete unless forceDataDelete is set.
     const allowEmpty = context?.forceDataDelete === true;
 
     if (allowEmpty) {
@@ -624,8 +508,6 @@ export class S3VectorsProvider implements ResourceProvider {
         return this.failVectorBucketDelete(logicalId, physicalId, resourceType, error, context);
       }
     }
-    // Two attempts at most: the second only after the settle below saw the
-    // bucket empty, i.e. what refused the first was the stack's own indexes.
     for (let attempt = 1; ; attempt++) {
       throwIfDeadlineExpired();
       try {
@@ -640,11 +522,6 @@ export class S3VectorsProvider implements ResourceProvider {
         if (this.isNotFoundError(error) || allowEmpty || attempt > 1) {
           return this.failVectorBucketDelete(logicalId, physicalId, resourceType, error, context);
         }
-        // A failed delete of a bucket that still holds an index is refused with
-        // the indexes it holds, and not retried: only the user can delete them.
-        // Read only after a failure, so a delete that succeeds costs no extra
-        // call; a listing that fails leaves the original error to its
-        // classifiers.
         const held = await this.settledHeldIndexes(physicalId).catch((listError) => {
           this.logger.debug(
             safeMsg`Could not list S3 VectorBucket ${logicalId}'s indexes after its delete failed: ${listError instanceof Error ? listError.name : typeof listError}`
@@ -655,7 +532,6 @@ export class S3VectorsProvider implements ResourceProvider {
         if (held !== undefined) {
           throw markNonRetryable(
             new ProvisioningError(
-              // go-to-k/cdkd#6772: an index the stack retained can be named from a secret.
               holderRefusalMask(
                 context,
                 maskerOrIdentity(context?.maskSecrets)
@@ -680,7 +556,6 @@ export class S3VectorsProvider implements ResourceProvider {
     }
   }
 
-  /** A vector bucket delete's failure, as every attempt surfaces it. */
   private async failVectorBucketDelete(
     logicalId: string,
     physicalId: string,
@@ -688,7 +563,6 @@ export class S3VectorsProvider implements ResourceProvider {
     error: unknown,
     context?: DeleteContext
   ): Promise<void> {
-    // Idempotency: treat not-found as success
     if (this.isNotFoundError(error)) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
@@ -708,16 +582,11 @@ export class S3VectorsProvider implements ResourceProvider {
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // The wrap names the AWS class and classifiers read `NotFound` as already deleted; only the
+    // typed not-found above means gone.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 
-  /**
-   * Up to five index names of a vector bucket, for a not-empty refusal: one
-   * page, so a large bucket is never walked in full.
-   */
   private async listHeldIndexes(
     vectorBucketName: string
   ): Promise<{ names: string[]; truncated: boolean }> {
@@ -733,17 +602,13 @@ export class S3VectorsProvider implements ResourceProvider {
   }
 
   /**
-   * The not-empty refusal's settle (go-to-k/cdkd#6749), as the table bucket's:
-   * a listing every 2 s until the indexes have stayed the same for 5 listings
-   * in a row (10 s), at most 30 (60 s). The stack's own `DeleteIndex` returns
-   * before the index is gone from a listing; a set that changes is still
-   * draining, and one that empties lets the delete be tried again.
+   * DeleteIndex returns before the index leaves the listing, so poll until the set is stable or
+   * empty.
    */
   private static readonly HELD_POLL_MS = 2000;
   private static readonly HELD_STABLE_POLLS = 5;
   private static readonly HELD_MAX_POLLS = 30;
 
-  /** The settled indexes, or `'empty'` when a listing shows none. */
   private async settledHeldIndexes(
     vectorBucketName: string
   ): Promise<{ names: string[]; truncated: boolean } | 'empty'> {
@@ -766,29 +631,14 @@ export class S3VectorsProvider implements ResourceProvider {
     return held;
   }
 
-  /** Empty the bucket of its indexes (`s3-vectors/empty.ts`), under `forceDataDelete` only. */
   private async emptyVectorBucket(logicalId: string, vectorBucketName: string): Promise<void> {
     await emptyVectorBucket(this.getClient(), this.logger, logicalId, vectorBucketName);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return READBACK_KEYS;
   }
 
-  /**
-   * Read the AWS-current S3 Vector Bucket configuration in CFn-property
-   * shape.
-   *
-   * Issues `GetVectorBucket` for the bucket name (the physical id) and
-   * surfaces `VectorBucketName` and `EncryptionConfiguration`, then `Tags`
-   * and `LoggingConfiguration` (PR #8389) from their own reads (re-shaping
-   * the camelCase SDK response back to the CFn property names —
-   * `sseType` → `SseType`, `kmsKeyArn` → `KmsKeyArn`).
-   *
-   * Returns `RESOURCE_NOT_FOUND` when the bucket is gone (`NotFoundException` /
-   * `NoSuchVectorBucket`).
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -819,31 +669,12 @@ export class S3VectorsProvider implements ResourceProvider {
       if (sseType !== undefined) {
         enc['SseType'] = sseType;
       }
-      // Class 1 guard (docs/provider-rules.md#readcurrentstate-for-drift-detection): KmsKeyArn is
-      // KMS-only — only valid when SseType === 'aws:kms'. AWS will not
-      // return kmsKeyArn for AES256-encrypted buckets, but defend
-      // against a future SDK that surfaces an account-default KMS key
-      // ARN on AES256 responses (which would round-trip back via
-      // `cdkd drift --revert` and AWS would reject as
-      // "KmsKeyArn is only valid when SseType is aws:kms").
+      // KmsKeyArn is valid only with SseType aws:kms; AWS rejects it otherwise on a revert.
       if (sseType === 'aws:kms' && bucket.encryptionConfiguration.kmsKeyArn !== undefined) {
         enc['KmsKeyArn'] = bucket.encryptionConfiguration.kmsKeyArn;
       }
       if (Object.keys(enc).length > 0) result['EncryptionConfiguration'] = enc;
     }
-    // `Tags`: read back via `ListTagsForResource(resourceArn=vectorBucketArn)`
-    // and convert SDK `Record<string, string>` → CFn `[{ Key, Value }]`.
-    // The conversion goes through `normalizeAwsTagsToCfn` which strips
-    // CDK's auto-injected `aws:cdk:path` (and any other `aws:`-prefixed
-    // tag AWS reserves) — without that filter every CDK-deployed bucket
-    // would fire false-positive drift on its first clean `cdkd drift` run
-    // (state has only user tags; AWS-current carries the `aws:cdk:path`
-    // overlay CDK adds for stack-resource resolution). When the bucket's
-    // ARN is unexpectedly absent in the GetVectorBucket response (SDK
-    // shape regression) the `Tags` field is intentionally omitted from
-    // the readback result — the drift comparator's state-keys-only walk
-    // then surfaces no false positive, while a `logger.debug` notes the
-    // shape mismatch for operator investigation.
     if (bucket?.vectorBucketArn) {
       try {
         const tagsResp = await this.getClient().send(
@@ -851,9 +682,6 @@ export class S3VectorsProvider implements ResourceProvider {
         );
         result['Tags'] = normalizeAwsTagsToCfn(tagsResp.tags);
       } catch (err) {
-        // go-to-k/cdkd#6759: only a bucket gone between the calls keeps the
-        // `[]`; any other failure throws, so `cdkd drift` reports the bucket
-        // not compared rather than "has no tags".
         if (!this.isNotFoundError(err)) throw err;
         this.logger.debug(
           `S3Vectors ListTagsForResource(${bucket.vectorBucketArn}) failed: ${describeAwsFailure(err).detail}`
@@ -865,7 +693,6 @@ export class S3VectorsProvider implements ResourceProvider {
         `S3Vectors GetVectorBucket(${physicalId}) returned no vectorBucketArn; skipping Tags readback`
       );
     }
-    // PR #8389: no extra call on the capture right after a logging write.
     await readVectorBucketLoggingInto(
       result,
       this.getClient(),
@@ -878,16 +705,6 @@ export class S3VectorsProvider implements ResourceProvider {
     return result;
   }
 
-  /**
-   * Adopt an existing S3 Vector Bucket into cdkd state.
-   *
-   * Lookup order:
-   *  1. `--resource <id>=<name>` override or `Properties.VectorBucketName`
-   *     → verify via `GetVectorBucket`. The physical id is the bucket name.
-   *     An `s3vectors` bucket ARN — CloudFormation's physical id, which
-   *     `--migrate-from-cloudformation` passes verbatim — is looked up BY ARN,
-   *     and the name AWS reports is recorded (issue #3627).
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const explicit =
       input.knownPhysicalId ??
@@ -897,10 +714,8 @@ export class S3VectorsProvider implements ResourceProvider {
         : undefined);
 
     if (explicit) {
-      // CloudFormation's physical id is the bucket ARN; cdkd's is the name. An
-      // ARN is looked up BY ARN, so its region / account are honoured, and only
-      // an `s3vectors` bucket ARN qualifies (an `s3tables` `…:bucket/<name>`
-      // ARN must not adopt a same-named vector bucket).
+      // Only an `s3vectors` bucket ARN qualifies: an `s3tables` `:bucket/<name>` ARN must not
+      // adopt a same-named vector bucket.
       const isArn = explicit.startsWith('arn:');
       if (isArn && !/^arn:[^:]+:s3vectors:[^:]*:[^:]*:bucket\/[^/]+$/.test(explicit)) return null;
       try {
@@ -911,8 +726,6 @@ export class S3VectorsProvider implements ResourceProvider {
         );
         const name = isArn ? resp.vectorBucket?.vectorBucketName : explicit;
         if (!name) return null;
-        // The map `create()` records; the physical id is the NAME, so without
-        // it the resolver's shape guard refused `VectorBucketArn`.
         return {
           physicalId: name,
           attributes: vectorBucketAttributes(
@@ -926,18 +739,9 @@ export class S3VectorsProvider implements ResourceProvider {
       }
     }
 
-    // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-    // that tag never exists on a real resource and the walk could not match
-    // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-    // DescribeStackResources or the template's physical-name property; a vector
-    // bucket reaching here needs an explicit `--resource` override.
     return null;
   }
 
-  /**
-   * go-to-k/cdkd#7977: `GetVectorBucket` on the bucket name in the stack's
-   * region, gone on `NotFoundException`.
-   */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,

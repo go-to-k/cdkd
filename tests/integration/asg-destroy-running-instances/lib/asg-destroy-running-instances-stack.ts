@@ -4,24 +4,10 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import type { Construct } from 'constructs';
 
 export interface AsgDestroyRunningInstancesStackProps extends cdk.StackProps {
-  /** Launch the group's instances protected from scale in. */
   readonly protectedFromScaleIn: boolean;
 }
 
 /**
- * Issue #6466: `cdkd destroy` of an Auto Scaling group that still runs
- * instances. AWS refuses a delete without ForceDelete of a non-empty group;
- * CloudFormation scales the group to 0, waits for its instances to terminate,
- * then deletes it, and so must cdkd without `--remove-protection`.
- *
- * Two stacks from this class: one whose single instance a scale-in terminates
- * (the plain destroy must succeed), and one whose instance is protected from
- * scale in (the plain destroy must refuse without scaling anything, and
- * `--remove-protection` must force-delete it).
- *
- * One `t4g.nano` per stack, in an isolated subnet with no NAT gateway and no
- * public address, so the fixture costs a few minutes of the smallest instance.
- *
  * covers: AWS::AutoScaling::AutoScalingGroup
  * covers: AWS::EC2::LaunchTemplate
  */

@@ -1,47 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd AWS::VpcLattice::Rule priority-only update and drift revert
-# when the rule's Match declares no headerMatches (issue #8033).
-#
-# The Lattice types have no SDK provider, so they go through Cloud Control,
-# whose read model spells the unset `Match.HttpMatch.HeaderMatches` as `[]`.
-# Cloud Control applies the update patch on top of that model and `UpdateRule`
-# refuses the empty list in the update's FAILED event (`Value '[]' at
-# 'match.httpMatch.headerMatches' failed to satisfy constraint`), on
-# `cdkd deploy` and on `cdkd drift --revert` alike. cdkd removes that member
-# from the patch up front (go-to-k/cdkd#8128), and otherwise re-sends the patch
-# once with it removed on the refusal (go-to-k/cdkd#8034); both live in
-# `src/provisioning/cc-model-validation-empty-key-retry.ts`.
-#
-# Phases:
-#   1. Deploy a service, an HTTP listener and a rule (priority 20) whose match
-#      has a path prefix and a method only. Assert: state records the rule on
-#      the Cloud Control route, AWS reports priority 20, and the premise holds:
-#      the Cloud Control read model carries `Match.HttpMatch.HeaderMatches: []`.
-#   2. UPDATE (CDKD_TEST_UPDATE=true: priority 25, nothing else). Assert the
-#      update exited 0 with the `[]` kept out (either mechanism; the retry's
-#      --verbose line names which), the priority reached AWS and the rule was
-#      not replaced (same ARN, same creation time). Then the premise: a direct
-#      Cloud Control priority patch, without cdkd, is still refused over the
-#      `[]`.
-#   3. Change the priority out of band (30). Assert `cdkd drift` reports the
-#      rule, then `cdkd drift --revert` restores 25, replaces nothing, and a
-#      second drift no longer reports it.
-#   4. Destroy. Assert the service and the state file are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -62,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 export AWS_PAGER=""
@@ -79,14 +38,11 @@ WORK_DIR=""
 
 CLEANED_UP=0
 PRE_RUN=0
-# The service id of a service named SERVICE_NAME, or empty. Best-effort: the
-# sweep below runs under `set +eu`.
 service_id_by_name() {
   aws vpc-lattice list-services --region "${REGION}" \
     --query "items[?name=='${SERVICE_NAME}'].id | [0]" --output text 2>/dev/null | grep -v '^None$'
 }
-# Delete a service with its listeners and their non-default rules (DeleteService
-# refuses a service that still has listeners). Best-effort.
+# DeleteService refuses a service that still has listeners.
 sweep_service() { # $1 = service id
   ( set +eu
     local sid="$1" lid rid
@@ -115,9 +71,6 @@ cleanup() {
     rm -f "${WORK_DIR}"/*.log
     rmdir "${WORK_DIR}" 2>/dev/null
   fi
-  # `state destroy` throws when there is no state, as before any run and after a
-  # PASS, so its failure means something only for a state that exists. Anything
-  # but a clean not-found counts as existing: keeping a record costs nothing.
   STATE_LEFT=0
   if [ -n "${STATE_BUCKET:-}" ]; then
     if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
@@ -130,10 +83,8 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded the service leaves one nothing
-  # here knows, named SERVICE_NAME. The account is shared and a peer may be
-  # running this fixture, so only this run's own teardown deletes by name:
-  # before the run, a match is reported and stops it.
+  # The account is shared and a peer may run this fixture: delete by name only in this run's own
+  # teardown; before the run, a match is reported and stops it.
   LEFT_BY_NAME=""
   case "${SERVICE_NAME}" in
     cdkd-lattice-rule-update)
@@ -150,7 +101,7 @@ cleanup() {
       echo "WARN: teardown sweep refused: SERVICE_NAME='${SERVICE_NAME}' is not this fixture's" >&2
       ;;
   esac
-  # The state is the only record of what a failed `state destroy` left behind.
+  # Keep the state file when `state destroy` fails: it is the only record of what was left behind.
   if [ "${STATE_LEFT}" = "1" ]; then
     echo "WARN: state destroy failed: s3://${STATE_BUCKET:-}/${STATE_KEY} is kept, and resources of ${STACK} may remain" >&2
   fi
@@ -175,7 +126,7 @@ echo "==> Installing fixture deps"
 echo "==> Pre-run cleanup"
 PRE_RUN=1
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it.
+# Create after the pre-run cleanup, which removes it.
 WORK_DIR="$(mktemp -d)"
 PRE_RUN=0
 CLEANED_UP=0
@@ -183,8 +134,6 @@ CLEANED_UP=0
 read_state() { # $1 = python expression over `s` (the state fetched into STATE_JSON)
   printf '%s' "${STATE_JSON}" | python3 -c "import json, sys; s = json.load(sys.stdin); print($1)"
 }
-# The rule ARN is arn:...:service/<svc>/listener/<listener>/rule/<rule>; GetRule
-# takes the three ids.
 rule_field() { # usage: rule_field <query>; strict, no fallback
   local svc lst rid
   svc="$(printf '%s' "${RULE_ARN}" | sed -E 's#.*service/([^/]+)/listener/.*#\1#')"
@@ -193,7 +142,6 @@ rule_field() { # usage: rule_field <query>; strict, no fallback
   aws vpc-lattice get-rule --region "${REGION}" --service-identifier "${svc}" \
     --listener-identifier "${lst}" --rule-identifier "${rid}" --query "$1" --output text
 }
-# The premise: without it the updates below would pass on a tree without the fix.
 assert_empty_header_matches_premise() { # $1 = phase label
   local model premise
   model="$(aws cloudcontrol get-resource --type-name AWS::VpcLattice::Rule --identifier "${RULE_ARN}" \
@@ -204,16 +152,8 @@ assert_empty_header_matches_premise() { # $1 = phase label
   echo "    premise $1: the Cloud Control read model carries Match.HttpMatch.HeaderMatches: []"
 }
 
-# Which of cdkd's two mechanisms kept the read-back `[]` out of the request:
-# the refusal retry (go-to-k/cdkd#8034, a --verbose line naming the SERVICE's
-# camelCase path), or the up-front removal of undeclared empty members before
-# every Cloud Control update (go-to-k/cdkd#8128), which logs no line of its
-# own. Either is #8033's fix; the caller already asserted exit 0, and the
-# phase asserts the value reached AWS. The up-front removal is told apart from
-# "AWS stopped refusing `[]`" by assert_aws_still_refuses_empty_header_matches.
-# Sentinels: the patch line proves the log covers the rule's Cloud Control
-# update, and a retry line citing #8033 without the parsed text is wording
-# drift, not "the retry did not fire".
+# Either mechanism may keep the `[]` out, and the up-front removal logs nothing, so the retry line
+# must not be required.
 assert_empty_member_kept_out() { # $1 = phase label, $2 = the --verbose log
   grep -qE "Generated [0-9]+ patch operations for ${RULE_LOGICAL}:" "$2" ||
     { echo "FAIL: the --verbose log $1 has no patch line for ${RULE_LOGICAL}: cdkd's wording drifted, or no Cloud Control update was sent" >&2; exit 1; }
@@ -229,10 +169,6 @@ assert_empty_member_kept_out() { # $1 = phase label, $2 = the --verbose log
   echo "    the read-back [] was kept out $1 up front (go-to-k/cdkd#8128; no retry needed)"
 }
 
-# The premise of #8033 itself: Cloud Control applies a patch on top of its read
-# model, and AWS still refuses the `[]` it carries. Sends a priority-only patch
-# (26) straight to Cloud Control, without cdkd: a SUCCESS means AWS accepts the
-# `[]` now, so a cdkd update passing proves nothing about either mechanism.
 assert_aws_still_refuses_empty_header_matches() {
   local token status msg
   token="$(aws cloudcontrol update-resource --region "${REGION}" --type-name AWS::VpcLattice::Rule \
@@ -254,7 +190,6 @@ assert_aws_still_refuses_empty_header_matches() {
   exit 1
 }
 
-# --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy (a service, an HTTP listener and a rule at priority 20 without headerMatches)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -274,7 +209,6 @@ RULE_CREATED="$(rule_field createdAt)"
 echo "    rule ${RULE_ARN##*/} created at priority 20 via cc-api"
 assert_empty_header_matches_premise "after the create"
 
-# --- Phase 2: priority-only UPDATE through Cloud Control --------------------
 echo "==> Phase 2: update (priority 25, Match untouched)"
 UPDATE_RC=0
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${WORK_DIR}/update.log" 2>&1 || UPDATE_RC=$?
@@ -297,7 +231,6 @@ assert_aws_still_refuses_empty_header_matches ||
 [ "$(rule_field priority)" = "25" ] ||
   { echo "FAIL: the refused premise probe changed the rule's priority to '$(rule_field priority)'" >&2; exit 1; }
 
-# --- Phase 3: out-of-band change, drift, revert -----------------------------
 echo "==> Phase 3: change the priority out of band (30), then drift --revert"
 aws vpc-lattice update-rule --region "${REGION}" \
   --service-identifier "$(printf '%s' "${RULE_ARN}" | sed -E 's#.*service/([^/]+)/listener/.*#\1#')" \
@@ -321,7 +254,6 @@ echo "    drift reports the rule drifted"
 REVERT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes --verbose >"${WORK_DIR}/revert.log" 2>&1 || REVERT_RC=$?
 grep -vF 'DEBUG' "${WORK_DIR}/revert.log" || true
-# Identity first: a revert that replaced the rule would carry priority 25 too.
 [ "$(rule_field arn)" = "${RULE_ARN}" ] && [ "$(rule_field createdAt)" = "${RULE_CREATED}" ] ||
   { echo "FAIL: drift --revert replaced the rule (ARN or creation time changed)" >&2; exit 1; }
 [ "${REVERT_RC}" -eq 0 ] || { grep -F 'headerMatches' "${WORK_DIR}/revert.log" || true; echo "FAIL: cdkd drift --revert failed with exit ${REVERT_RC} (go-to-k/cdkd#8033)" >&2; exit 1; }
@@ -337,17 +269,14 @@ if grep -qF "~ ${RULE_LOGICAL} (AWS::VpcLattice::Rule)" "${WORK_DIR}/drift.log";
   echo "FAIL: the rule still reports drift after drift --revert" >&2
   exit 1
 fi
-# Sentinel: the report must have run and named the stack, or the absence above
-# proves nothing.
 grep -qF "${STACK}" "${WORK_DIR}/drift.log" ||
   { cat "${WORK_DIR}/drift.log"; echo "FAIL: the drift after the revert printed no report for ${STACK}" >&2; exit 1; }
 echo "    drift --revert restored priority 25; drift no longer reports the rule"
 
-# --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# DeleteService is asynchronous: wait out DELETE_IN_PROGRESS (bounded) before the strict probe.
+# DeleteService is asynchronous.
 for _ in $(seq 1 60); do
   if gone_probe aws vpc-lattice get-service --region "${REGION}" --service-identifier "${SERVICE_PID}"; then
     break

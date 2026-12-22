@@ -9,12 +9,12 @@
      src/provisioning/cloud-control/nat-clear.ts
 
    Code map:
-     Init       update.ts:793 enters verification after one clear. Tick 0
+     Init       update.ts#applyUpdateInIdLogScope enters verification after one clear. Tick 0
                 is the model at SUCCESS.
-     ReadAgain  nat-clear.ts:28-32 waits 5 seconds, then makes one GetResource
+     ReadAgain  nat-clear.ts#confirmNatClear waits 5 seconds, then makes one GetResource
                 call. An interruption or an unreadable response ends polling.
-     Finish     nat-clear.ts:16-31 stops on a clear read, an unknown read, an
-                interruption, or exhaustion. update.ts:793-817 requires a clear read
+     Finish     nat-clear.ts#confirmNatClear stops on a clear read, an unknown read, an
+                interruption, or exhaustion. update.ts#applyUpdateInIdLogScope requires a clear read
                 to confirm the update. Failure is non-retryable, even if
                 the logical ID matches a retry pattern.
 

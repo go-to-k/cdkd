@@ -3,32 +3,13 @@ import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as rds from 'aws-cdk-lib/aws-rds';
 
-/** The instance's fixed name, which verify.sh reads and sweeps by. */
+/** Fixed name that verify.sh reads and sweeps by; keep them in sync. */
 export const INSTANCE_ID = 'cdkd-rds-bkrepl-integ';
 
 /**
- * go-to-k/cdkd#5640: `AutomaticBackupReplicationRegion` and
- * `AutomaticBackupReplicationRetentionPeriod` on the SDK route for a
- * standalone DB instance.
- *
+ * The KMS key is passed in: it must live in the destination region. L1 on purpose: an SDK-unwired
+ * L2 default routes to Cloud Control.
  * covers: AWS::RDS::DBInstance
- *
- * The destination region is `CDKD_TEST_BR_DEST` (verify.sh picks one other
- * than the stack's). The instance is storage-encrypted, so every start needs
- * a KMS key in the destination region, which a single-region stack cannot
- * own: verify.sh passes the ARN of that region's AWS managed `aws/rds` key
- * as `CDKD_TEST_BR_KMS`.
- *
- * Phases (`CDKD_TEST_BR`):
- *   (unset)    replication to the destination at create, retention 2.
- *   retention  retention 3: CloudFormation stops and starts it again.
- *   keyless    go-to-k/cdkd#7538: retention 3 with the KMS key dropped:
- *              CloudFormation fails the update and the replication stays,
- *              so cdkd refuses it before stopping anything.
- *   removed    all dropped: the replication is stopped.
- *
- * L1 (`CfnDBInstance`), so the template carries exactly these properties: an
- * L2 default still unwired would route the instance to Cloud Control.
  */
 export class RdsDbInstanceBackupReplicationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -36,8 +17,7 @@ export class RdsDbInstanceBackupReplicationStack extends cdk.Stack {
 
     const phase = process.env.CDKD_TEST_BR ?? '';
     const destination = process.env.CDKD_TEST_BR_DEST ?? 'us-west-2';
-    // Unset only in a synth outside verify.sh (a teardown's), which
-    // deploys nothing.
+    // Unset only in a teardown synth outside verify.sh, which deploys nothing.
     const replicaKey = process.env.CDKD_TEST_BR_KMS;
 
     const vpc = new ec2.Vpc(this, 'BackupReplicationVpc', {
@@ -65,14 +45,12 @@ export class RdsDbInstanceBackupReplicationStack extends cdk.Stack {
       engine: 'postgres',
       allocatedStorage: '20',
       masterUsername: 'cdkdadmin',
-      // No password literal: RDS manages the secret and deletes it with the
-      // instance.
       manageMasterUserPassword: true,
       dbSubnetGroupName: subnetGroup.subnetGroupName,
       vpcSecurityGroups: [securityGroup.securityGroupId],
       publiclyAccessible: false,
       storageEncrypted: true,
-      // A replication needs automated backups on the source.
+      // Backup replication needs automated backups on the source.
       backupRetentionPeriod: 1,
       ...(phase !== 'removed' && {
         automaticBackupReplicationRegion: destination,
@@ -81,8 +59,8 @@ export class RdsDbInstanceBackupReplicationStack extends cdk.Stack {
       ...(phase !== 'removed' &&
         phase !== 'keyless' && { automaticBackupReplicationKmsKeyId: replicaKey }),
     });
-    // The L1's absent DeletionPolicy is Snapshot, which would leave a final
-    // snapshot behind every run.
+    // An L1 with no DeletionPolicy defaults to Snapshot, which would leave a final snapshot every
+    // run.
     instance.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
   }
 }

@@ -613,7 +613,6 @@ export const UNREVIEWED_STATEFUL_TYPES: ReadonlySet<string> = new Set([
   'AWS::GuardDuty::ThreatIntelSet',
   'AWS::GuardDuty::TrustedEntitySet',
   'AWS::HealthLake::DataTransformationProfile',
-  'AWS::IAM::AccessKey',
   'AWS::IAM::SAMLProvider',
   'AWS::IAM::ServerCertificate',
   'AWS::IAM::ServiceLinkedRole',

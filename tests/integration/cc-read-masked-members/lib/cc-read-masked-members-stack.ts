@@ -4,20 +4,8 @@ import * as kms from 'aws-cdk-lib/aws-kms';
 import type { Construct } from 'constructs';
 
 /**
- * A Verified Access trust provider (`user` / `oidc`) declaring `OidcOptions`
- * (go-to-k/cdkd#8504). Its Cloud Control read model returns
- * `OidcOptions.ClientSecret` as the literal `REDACTED`, so an update whose
- * patch left `OidcOptions` out sent `REDACTED` to EC2, which refused it.
- *
- * `CDKD_TEST_UPDATE=true` changes ONLY the `Phase` tag. The client secret is
- * a dummy literal: no identity provider is ever contacted, as nothing
- * attaches the provider to a Verified Access instance.
- *
- * `CDKD_TEST_SSE_STEP` adds a second provider encrypted with a customer
- * managed key (go-to-k/cdkd#8729): `declared` declares `SseSpecification`,
- * `sse-dropped` removes it (AWS keeps the key), `oidc-dropped` then removes
- * `OidcOptions` too, which CloudFormation completes (AWS keeps both).
- *
+ * The client secret is a dummy: nothing attaches the provider to an instance, so no identity
+ * provider is contacted.
  * covers: AWS::EC2::VerifiedAccessTrustProvider, AWS::KMS::Key
  */
 export class CcReadMaskedMembersStack extends cdk.Stack {

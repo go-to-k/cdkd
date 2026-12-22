@@ -5,50 +5,24 @@ import { connectCampaignDeleteEdges } from './connect-campaign-delete-edges.js';
 import { lambdaVpcNames, namesVpcTarget } from './lambda-vpc-deps.js';
 
 /**
- * Deploy and destroy share AWS deletion constraints beyond the reversed
- * Ref / Fn::GetAtt / DependsOn graph. Each key lists types that must go
- * BEFORE it, e.g. delete every Route before any RouteTable.
- *
- * A type pair orders every resource of one type against every resource of
- * another, whether or not either names the other, so it is ADVISORY
- * (go-to-k/cdkd#7888): {@link advisoryTypePairEdges} drops a pair edge that
- * would close a cycle with the edges a delete already holds (recorded
- * dependencies and the per-resource edges of
- * {@link computeImplicitDeleteEdges}), and every graph built from this table
- * goes through it. An order a resource's own reference justifies (a VPC
- * Lambda before the subnets and security groups its `VpcConfig` names) is a
- * per-resource edge, never a pair here: a pair over a type that ANY resource
- * can depend on (a Lambda an IAM policy names, which a construct's
- * `node.addDependency` puts under a security group) contradicts the recorded
- * graph.
+ * Type pairs are advisory: one closing a cycle is dropped. Never add a pair over a type any
+ * resource can depend on; use a per-resource edge.
  */
 export const IMPLICIT_DELETE_DEPENDENCIES: Record<string, readonly string[]> = {
-  // IGW must be deleted AFTER VPCGatewayAttachment, and AFTER the NAT
-  // Gateway. A NAT Gateway holds an Elastic IP mapped to the VPC's public
-  // address space; until the NAT is gone (which releases/decouples the EIP),
-  // EC2 rejects the IGW detach with `Network vpc-xxx has some mapped public
-  // address(es)` and the IGW delete then hangs. CloudFormation enforces this
-  // same NAT-before-IGW ordering.
+  // NAT before IGW and its attachment: until the NAT releases its EIP, EC2 rejects the detach
+  // (`mapped public address(es)`).
   'AWS::EC2::InternetGateway': ['AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::NatGateway'],
 
-  // VPCGatewayAttachment (the IGW<->VPC attachment) must be detached AFTER the
-  // NAT Gateway is gone — same `mapped public address(es)` rejection as the IGW
-  // delete above (the detach is the operation that actually trips the error).
   'AWS::EC2::VPCGatewayAttachment': ['AWS::EC2::NatGateway'],
 
-  // EventBus must be deleted AFTER Rules on that bus
   'AWS::Events::EventBus': ['AWS::Events::Rule'],
 
-  // Athena workgroup must be deleted AFTER its named queries
   'AWS::Athena::WorkGroup': ['AWS::Athena::NamedQuery'],
 
-  // CloudFront managed-policy-style resources must be deleted AFTER
-  // any Distribution that references them
   'AWS::CloudFront::ResponseHeadersPolicy': ['AWS::CloudFront::Distribution'],
   'AWS::CloudFront::CachePolicy': ['AWS::CloudFront::Distribution'],
   'AWS::CloudFront::OriginAccessControl': ['AWS::CloudFront::Distribution'],
 
-  // VPC must be deleted AFTER all VPC-dependent resources
   'AWS::EC2::VPC': [
     'AWS::EC2::Subnet',
     'AWS::EC2::SecurityGroup',
@@ -58,76 +32,43 @@ export const IMPLICIT_DELETE_DEPENDENCIES: Record<string, readonly string[]> = {
     'AWS::EC2::RouteTable',
   ],
 
-  // Subnet must be deleted AFTER its route table associations. A VPC
-  // Lambda's ENI order is per resource (`computeLambdaVpcEdges`).
   'AWS::EC2::Subnet': ['AWS::EC2::SubnetRouteTableAssociation'],
 
-  // RouteTable must be deleted AFTER Route and Association
   'AWS::EC2::RouteTable': ['AWS::EC2::Route', 'AWS::EC2::SubnetRouteTableAssociation'],
 
-  // SecurityGroup must be deleted AFTER its standalone rules. A VPC
-  // Lambda's ENI order is per resource (`computeLambdaVpcEdges`).
   'AWS::EC2::SecurityGroup': ['AWS::EC2::SecurityGroupIngress', 'AWS::EC2::SecurityGroupEgress'],
 
-  // go-to-k/cdkd#7936: a role must be deleted AFTER an event source mapping
-  // deleted in the same pass. Lambda removes a VPC mapping's interfaces only
-  // while the role they were made under exists, and the role's delete waits
-  // for them only once a mapping's delete has registered
-  // (`esm-role-interface-wait.ts`). A destroy already orders mapping ->
-  // function -> role; this covers the pairs with no recorded edge: an old
-  // role a replacement superseded beside a mapping the template removed.
-  // A type pair cannot see the mapping's source kind, so it also orders a
-  // role after an SQS / Kinesis / DynamoDB mapping (behind #7934's gone wait,
-  // seconds); accepted over a per-resource edge for this rare pairing.
+  // Lambda removes a VPC event source mapping's ENIs only while its role exists, so the mapping is
+  // deleted before the role.
   'AWS::IAM::Role': ['AWS::Lambda::EventSourceMapping'],
 };
 
-/**
- * The types {@link IMPLICIT_DELETE_DEPENDENCIES} says must be deleted before
- * `type`, read by own key: `type` can come from a state file, and an
- * inherited name (`constructor`) answers none (go-to-k/cdkd#7073).
- */
+/** Own keys only: `type` can come from a state file (`constructor`). */
 export function typesDeletedBefore(type: string): readonly string[] {
   return Object.prototype.hasOwnProperty.call(IMPLICIT_DELETE_DEPENDENCIES, type)
     ? IMPLICIT_DELETE_DEPENDENCIES[type]!
     : [];
 }
 
-/**
- * A single implicit delete-ordering edge: the resource at `before` (logical id)
- * must finish deleting BEFORE the resource at `after` (logical id).
- *
- * Unlike {@link IMPLICIT_DELETE_DEPENDENCIES} (which expresses ordering between
- * TYPES, so every instance of type X orders against every instance of type Y),
- * these edges are computed per-RESOURCE — they are derived from the actual
- * references one resource carries, so they can express "this specific composite
- * alarm before this specific metric alarm" without forcing an all-pairs rule.
- */
 export interface ImplicitDeleteEdge {
-  /** Logical id of the resource that must be deleted first. */
   before: string;
-  /** Logical id of the resource that must be deleted after `before`. */
   after: string;
 }
 
-/** Only the cleanup pass supplies this projection. JSON records cannot set it. */
 export const cleanupRetainedRefs = Symbol('cleanupRetainedRefs');
 const cleanupTargetArn = Symbol('cleanupTargetArn');
 const cleanupApiTarget = Symbol('cleanupApiTarget');
 
-/** Carry the target identity through cleanup without the readback bag. */
 export interface CleanupTarget {
   readonly [cleanupTargetArn]?: string;
   readonly [cleanupApiTarget]?: string;
 }
 
-/** Common input for the deploy DELETE phase and standalone destroy. */
 export interface DeleteOrderingResource extends CleanupTarget {
   resourceType: string;
   physicalId?: string;
   attributes?: Record<string, unknown>;
   properties?: Record<string, unknown>;
-  /** What cdkd last read from AWS, when the record holds it. */
   observedProperties?: Record<string, unknown>;
   [cleanupRetainedRefs]?: ReadonlySet<string>;
   dependencies?: readonly string[];
@@ -148,41 +89,17 @@ function recordedDependencies(resource: DeleteOrderingResource | undefined): rea
   return Array.isArray(deps) ? deps.filter((d): d is string => typeof d === 'string') : [];
 }
 
-/**
- * Matches one alarm-state function token in a CompositeAlarm `AlarmRule`:
- *   ALARM("name") | OK('name') | INSUFFICIENT_DATA(name)
- * The argument is captured raw (with any surrounding quotes) and trimmed /
- * unquoted by {@link extractReferencedAlarmNames}. CloudWatch also accepts the
- * boolean literals TRUE / FALSE which carry no argument, so they never match.
- */
 const ALARM_RULE_FUNCTION_REGEX = /\b(?:ALARM|OK|INSUFFICIENT_DATA)\s*\(\s*([^)]*?)\s*\)/gi;
 
-/**
- * Extract every alarm NAME (or ARN) referenced by a CompositeAlarm `AlarmRule`
- * string. The rule references its child alarms by NAME (or ARN) as a plain
- * string — there is no `Ref` / `Fn::GetAtt`, so cdkd's DAG sees no dependency
- * edge from these references. We parse them out so a delete-ordering edge can be
- * synthesized (CloudWatch refuses to delete a metric alarm while a composite
- * alarm still references it).
- *
- * Handles the three alarm-state functions (`ALARM` / `OK` / `INSUFFICIENT_DATA`)
- * and both the bare-name and quoted-name forms. An ARN argument
- * (`arn:aws:cloudwatch:...:alarm:<name>`) is reduced to its trailing `<name>`
- * so it can be matched against a referenced alarm's `AlarmName` / physical id
- * the same way a bare name is.
- */
 export function extractReferencedAlarmNames(alarmRule: string): string[] {
   const names = new Set<string>();
   for (const match of alarmRule.matchAll(ALARM_RULE_FUNCTION_REGEX)) {
     let arg = (match[1] ?? '').trim();
     if (arg.length === 0) continue;
-    // Strip a single pair of surrounding quotes (single or double).
     if ((arg.startsWith('"') && arg.endsWith('"')) || (arg.startsWith("'") && arg.endsWith("'"))) {
       arg = arg.slice(1, -1);
     }
     if (arg.length === 0) continue;
-    // ARN form: arn:aws:cloudwatch:<region>:<acct>:alarm:<name> — reduce to the
-    // trailing name so it matches an AlarmName / physical id.
     const arnAlarmMatch = /:alarm:(.+)$/.exec(arg);
     if (arnAlarmMatch?.[1]) {
       names.add(arnAlarmMatch[1]);
@@ -193,47 +110,6 @@ export function extractReferencedAlarmNames(alarmRule: string): string[] {
   return [...names];
 }
 
-/**
- * Compute per-resource delete-ordering edges that cannot be inferred from
- * Ref / Fn::GetAtt edges. Each kind is one entry of
- * {@link IMPLICIT_DELETE_EDGE_KINDS}.
- *
- * `AWS::CloudWatch::CompositeAlarm`: a composite alarm references its child
- * alarms (metric `AWS::CloudWatch::Alarm` or other composite alarms) by NAME
- * inside its `AlarmRule` string. Because the reference is a plain string (no
- * `Ref` / `Fn::GetAtt`), cdkd's DAG sees no dependency edge, so without this
- * the metric alarm can be scheduled for deletion while the composite still
- * exists — and CloudWatch rejects that with
- * `Cannot delete <alarm> as there are composite alarm(s) depending on it.`
- * We therefore emit an edge making the composite alarm delete BEFORE every
- * alarm its `AlarmRule` references (handling composite-of-composite too).
- *
- * It also deletes a custom resource BEFORE what its handler runs on
- * (go-to-k/cdkd#7208): each IAM policy on a handler's role (the delete-side
- * mirror of `DagBuilder`'s custom-resource policy edge) and, for a handler in a
- * VPC, the stack's network path. The recorded `dependencies` carry the chain
- * (custom resource -> Lambda -> role <- policy), since a record's properties
- * hold resolved values and no `Ref`.
- *
- * And a VPC Lambda BEFORE each subnet and security group its `VpcConfig`
- * names (go-to-k/cdkd#7888), for the ENI it leaves behind.
- *
- * And an alarm on an anomaly detection band BEFORE each anomaly detector
- * (go-to-k/cdkd#8608), which CloudWatch re-creates for a live band alarm.
- *
- * An edge that would close a cycle with the recorded dependencies (or an
- * earlier edge) is skipped, as `DagBuilder` skips one, so the delete graph
- * stays acyclic. The type pairs of {@link IMPLICIT_DELETE_DEPENDENCIES} are not
- * read here: they are advisory and go last ({@link advisoryTypePairEdges}).
- *
- * @param resources logical id -> resource (the subset of resources participating
- *   in the delete). Only entries whose logical id is a key in this record are
- *   considered as edge endpoints.
- * @param context every record of the stack, for the custom resource's chain
- *   through records outside `resources` (a Lambda the delete keeps). Defaults to
- *   `resources`.
- * @param existing Order already imposed by the caller, for cycle checks only.
- */
 export function computeImplicitDeleteEdges(
   resources: Record<string, DeleteOrderingResource>,
   context: Record<string, DeleteOrderingResource> = resources,
@@ -246,10 +122,8 @@ export function computeImplicitDeleteEdges(
   return existing.length === 0 ? edges : edges.slice(existing.length);
 }
 
-/** One kind of per-resource delete edge {@link computeImplicitDeleteEdges} adds. */
 export interface ImplicitDeleteEdgeKind {
   readonly name: string;
-  /** The kind's edges, given the edges the kinds before it added (`existing`). */
   readonly compute: (
     resources: Record<string, DeleteOrderingResource>,
     context: Record<string, DeleteOrderingResource>,
@@ -257,11 +131,6 @@ export interface ImplicitDeleteEdgeKind {
   ) => ImplicitDeleteEdge[];
 }
 
-/**
- * Every per-resource delete edge kind, in the order they are added. A new kind
- * goes here, so the population test (`implicit-delete-edges-acyclic-7888`)
- * drives it through every delete graph.
- */
 export const IMPLICIT_DELETE_EDGE_KINDS: readonly ImplicitDeleteEdgeKind[] = [
   { name: 'composite-alarm-rule', compute: (r, c, e) => computeAlarmRuleEdges(r, c, e) },
   {
@@ -282,7 +151,6 @@ export const IMPLICIT_DELETE_EDGE_KINDS: readonly ImplicitDeleteEdgeKind[] = [
   },
 ];
 
-/** first -> the ids deleted after it. */
 export type DeleteBefore = Map<string, Set<string>>;
 
 function addDeleteBefore(before: DeleteBefore, first: string, then: string): void {
@@ -291,7 +159,6 @@ function addDeleteBefore(before: DeleteBefore, first: string, then: string): voi
   set.add(then);
 }
 
-/** Whether `to` is deleted after `from` through `before`'s edges. */
 function deletedAfter(before: DeleteBefore, from: string, to: string): boolean {
   const seen = new Set<string>([from]);
   const queue = [from];
@@ -308,7 +175,6 @@ function deletedAfter(before: DeleteBefore, from: string, to: string): boolean {
   return false;
 }
 
-/** Every id deleted after `from` through `before`'s edges. */
 function reachable(before: DeleteBefore, from: string): Set<string> {
   const seen = new Set<string>();
   const queue = [from];
@@ -323,12 +189,6 @@ function reachable(before: DeleteBefore, from: string): Set<string> {
   return seen;
 }
 
-/**
- * Adds delete-before edges over `context` (recorded dependencies and
- * `existing`), skipping one that would close a cycle, as `DagBuilder` skips
- * one. The adjacency is built on the first candidate. Type pairs are not in
- * it: a pair edge yields to these (go-to-k/cdkd#7888).
- */
 function cycleSafeEdgeAdder(
   context: Record<string, DeleteOrderingResource>,
   existing: readonly ImplicitDeleteEdge[]
@@ -339,7 +199,6 @@ function cycleSafeEdgeAdder(
     const built: DeleteBefore = new Map();
     for (const [id, r] of Object.entries(context)) {
       if (typeof r !== 'object' || r === null) continue;
-      // A dependent is deleted before what it depends on.
       for (const dep of recordedDependencies(r)) addDeleteBefore(built, id, dep);
     }
     for (const edge of existing) addDeleteBefore(built, edge.before, edge.after);
@@ -349,7 +208,6 @@ function cycleSafeEdgeAdder(
     if (then === first) return;
     before ??= buildBefore();
     if (before.get(first)?.has(then)) return;
-    // `then` already goes before `first`: an edge back would close a cycle.
     if (deletedAfter(before, then, first)) return;
     addDeleteBefore(before, first, then);
     edges.push({ before: first, after: then });
@@ -357,17 +215,6 @@ function cycleSafeEdgeAdder(
   return { add, edges };
 }
 
-/**
- * The type-pair edges of {@link IMPLICIT_DELETE_DEPENDENCIES} among
- * `resources`, ADVISORY (go-to-k/cdkd#7888): a pair orders every resource of
- * one type against every one of another, so where `before` (every edge the
- * delete already holds: recorded dependencies and per-resource edges) already
- * deletes the later one first, the pair edge would close a cycle and is
- * dropped — the recorded order wins, as CloudFormation deletes in reverse
- * template order. Accepted edges are added to `before`, so the pairs never
- * close a cycle among themselves either. Pairs are tried per later resource
- * (table order, then `resources` order), walking its successors once.
- */
 export function advisoryTypePairEdges(
   resources: Record<string, Pick<DeleteOrderingResource, 'resourceType'>>,
   before: DeleteBefore
@@ -385,9 +232,6 @@ export function advisoryTypePairEdges(
     const later = byType.get(laterType);
     if (!later) continue;
     for (const then of later) {
-      // What `then` already goes before, walked once: an accepted edge
-      // first -> then leaves it unchanged (it changes only when `then`
-      // reaches `first`, the dropped case).
       let after: Set<string> | undefined;
       for (const earlierType of earlierTypes) {
         for (const first of byType.get(earlierType) ?? []) {
@@ -406,20 +250,6 @@ export function advisoryTypePairEdges(
   return { edges, dropped };
 }
 
-/**
- * A VPC Lambda leaves an ENI in each subnet, bound to each security group,
- * its `VpcConfig` names; AWS detaches it asynchronously after the function is
- * deleted, so that subnet or security group deleted first races the detach
- * ("DependencyViolation"). Each one is deleted after the function
- * (go-to-k/cdkd#7888) — only those: a function without a `VpcConfig` holds no
- * ENI, and a type pair over every function and every subnet / security group
- * contradicted recorded edges (a policy naming the function, under a security
- * group by `node.addDependency`) and made the destroy impossible.
- *
- * A reference the record's `dependencies` carry is already a recorded edge;
- * this adds the ones only a physical id in the record's properties names (a
- * record written without the dependency).
- */
 function computeLambdaVpcEdges(
   resources: Record<string, DeleteOrderingResource>,
   context: Record<string, DeleteOrderingResource>,
@@ -436,7 +266,6 @@ function computeLambdaVpcEdges(
       if (named.size > 0) functions.push([id, named]);
     }
   }
-  // No pair, no work: an ordinary delete pays nothing for this.
   if (functions.length === 0 || targets.length === 0) return [];
   const adder = cycleSafeEdgeAdder(context, existing);
   for (const [fnId, named] of functions) {
@@ -448,14 +277,8 @@ function computeLambdaVpcEdges(
 }
 
 /**
- * A NAT gateway can still hold an Elastic IP its record no longer names
- * (go-to-k/cdkd#7208): an update that drops an address from a regional NAT
- * gateway's declaration leaves no recorded edge to it, and `ReleaseAddress`
- * refuses an address in use (`InvalidIPAddress.InUse`). So an address no
- * instance claims (`InstanceId` unset) is released after every public NAT
- * gateway being deleted with it. A level-by-level delete gave this order by
- * accident, releasing every dependency-free address last. An edge that would
- * close a cycle (an address already ordered before the gateway) is skipped.
+ * A regional NAT gateway can hold an EIP its record no longer names, and ReleaseAddress refuses an
+ * address in use.
  */
 function computeNatHeldAddressEdges(
   resources: Record<string, DeleteOrderingResource>,
@@ -467,14 +290,12 @@ function computeNatHeldAddressEdges(
   for (const [id, r] of Object.entries(resources)) {
     if (typeof r !== 'object' || r === null) continue;
     if (r.resourceType === 'AWS::EC2::NatGateway') {
-      // A private NAT gateway holds no Elastic IP.
       if (r.properties?.['ConnectivityType'] !== 'private') natGateways.push(id);
     } else if (r.resourceType === 'AWS::EC2::EIP') {
       const instanceId: unknown = r.properties?.['InstanceId'];
       if (typeof instanceId !== 'string' || instanceId === '') addresses.push(id);
     }
   }
-  // No pair, no work: an ordinary delete pays nothing for this.
   if (natGateways.length === 0 || addresses.length === 0) return [];
   const adder = cycleSafeEdgeAdder(context, existing);
   for (const natId of natGateways) {
@@ -483,31 +304,21 @@ function computeNatHeldAddressEdges(
   return adder.edges;
 }
 
-/** Whether `bag` holds a `CanarySetting` block. */
 function hasCanary(bag: Record<string, unknown> | undefined): boolean {
   const canary: unknown = bag?.['CanarySetting'];
   return typeof canary === 'object' && canary !== null && !Array.isArray(canary);
 }
 
 /**
- * An API Gateway stage can hold a canary on a deployment its record does not
- * name (go-to-k/cdkd#7784): a template that drops `CanarySetting.DeploymentId`
- * while the block stays keeps the live canary (as CloudFormation does,
- * #7776), and a deploy whose cleanup then fails never re-captures the
- * stage's observed side, so NO recorded value names the deployment. API
- * Gateway refuses to delete a deployment a stage's canary points at ("Active
- * stages with canary settings pointing to this deployment must be moved or
- * deleted"), so a stage holding any canary (declared or observed) is deleted
- * before every deployment of the same REST API in the delete: a stage never
- * has to outlive a deployment, so the over-approximation costs only
- * parallelism. An edge that would close a cycle is skipped.
+ * A canary can point at a deployment no record names, which blocks its delete: any canary stage
+ * precedes all deployments of its API.
  */
 function computeStageCanaryEdges(
   resources: Record<string, DeleteOrderingResource>,
   context: Record<string, DeleteOrderingResource>,
   existing: readonly ImplicitDeleteEdge[]
 ): ImplicitDeleteEdge[] {
-  const deployments = new Map<string, string[]>(); // restApiId -> logical ids
+  const deployments = new Map<string, string[]>();
   const stages: Array<{ id: string; restApiId: string }> = [];
   for (const [id, r] of Object.entries(resources)) {
     if (typeof r !== 'object' || r === null) continue;
@@ -522,7 +333,6 @@ function computeStageCanaryEdges(
       stages.push({ id, restApiId });
     }
   }
-  // No pair, no work: an ordinary delete pays nothing for this.
   if (stages.length === 0 || deployments.size === 0) return [];
   const adder = cycleSafeEdgeAdder(context, existing);
   for (const stage of stages) {
@@ -533,12 +343,10 @@ function computeStageCanaryEdges(
   return adder.edges;
 }
 
-// A bare id is not globally unique. Qualify it by the target type, including
-// when comparing with an old physical copy during replacement or destroy.
 const typedId = (type: string, id: string): string => `${type}|${id}`;
 
-// CloudWatch Logs returns both logGroupArn and Arn (which adds ":*").
-// Canonicalize that suffix only on a complete log group ARN, never a stream.
+// Logs `Arn` adds ":*" to logGroupArn; strip it only from a complete log group ARN, never a
+// stream.
 function canonicalArn(arn: string): string {
   return /^arn:[^:]+:logs:[^:]+:[^:]+:log-group:[^:*]+:\*$/.test(arn) ? arn.slice(0, -2) : arn;
 }
@@ -548,8 +356,6 @@ function recordedTargetArn(target: DeleteOrderingResource): string | undefined {
   const { physicalId, resourceType, attributes } = target;
   if (!attributes || typeof physicalId !== 'string' || physicalId.startsWith('arn:'))
     return undefined;
-  // The resource's own Arn or <Type>Arn, never another resource's ARN
-  // (e.g. its RoleArn). The same convention as isOwnArnAttribute.
   const type = resourceType.split('::').pop();
   let arn =
     attributes['Arn'] ?? attributes['ARN'] ?? attributes[`${type}Arn`] ?? attributes[`${type}ARN`];
@@ -603,7 +409,6 @@ export function namesRetainedTarget(
   return references.size > 0 && targetReferenceKeys(target).some((key) => references.has(key));
 }
 
-// Id lists kept on removal (#8543, #8040 batches 11 and 13). The holder is deleted first.
 const SG: readonly [string, RegExp] = ['AWS::EC2::SecurityGroup', /^sg-[a-f0-9]+$/];
 const SUBNET: readonly [string, RegExp] = ['AWS::EC2::Subnet', /^subnet-[a-f0-9]+$/];
 const CERT: readonly [string, RegExp] = ['AWS::Transfer::Certificate', /^cert-[a-f0-9]+$/];
@@ -617,8 +422,7 @@ const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, 
   ['AWS::Transfer::Profile', new Map([['CertificateIds', CERT]])],
 ]);
 
-/** Only measured id properties identifying a stack resource. Keep ARNs
- * intact: extracting an id could select another account's or region's key. */
+/** Keep ARNs intact: extracting an id could select another account's or region's key. */
 function addRetainedId(
   result: Set<string>,
   resource: DeleteOrderingResource,
@@ -653,9 +457,6 @@ function addRetainedId(
       }
       break;
     }
-    // #8040 batch 10: kept on removal by both engines. A route table naming its
-    // gateway by Ref already orders the other way, so the cycle-safe adder
-    // drops this edge; it applies when the gateway is named by a literal id.
     case 'AWS::EC2::TransitGateway.AssociationDefaultRouteTableId':
     case 'AWS::EC2::TransitGateway.PropagationDefaultRouteTableId':
       if (/^tgw-rtb-[a-f0-9]+$/.test(value)) {
@@ -697,10 +498,6 @@ function addRetainedId(
   }
 }
 
-/**
- * Recover only measured references AWS still reports after removal (#8260).
- * A declared field may have moved since the observation.
- */
 export function retainedReferences(resource: DeleteOrderingResource): ReadonlySet<string> {
   const result = new Set<string>();
   const observed = resource.observedProperties;
@@ -739,7 +536,6 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
   return result;
 }
 
-/** Match a specific copy being deleted, including an old copy after replacement. */
 export function computeRetainedReferenceEdges(
   resources: Record<string, DeleteOrderingResource>,
   context: Record<string, DeleteOrderingResource> = resources,
@@ -771,16 +567,9 @@ function computeAlarmRuleEdges(
   context: Record<string, DeleteOrderingResource>,
   existing: readonly ImplicitDeleteEdge[]
 ): ImplicitDeleteEdge[] {
-  // Cycle-safe like the other kinds (go-to-k/cdkd#7888): an alarm a recorded
-  // dependency puts under the composite naming it keeps the recorded order.
   const adder = cycleSafeEdgeAdder(context, existing);
 
-  // Index alarm resources (metric + composite) by the name a CompositeAlarm's
-  // AlarmRule would reference them by: their AlarmName property if set, else
-  // their physical id (CloudWatch alarm physical id IS the alarm name).
   const alarmTypes = new Set(['AWS::CloudWatch::Alarm', 'AWS::CloudWatch::CompositeAlarm']);
-  // A name can be held by more than one record (an old copy beside its
-  // replacement), so each name maps to every record holding it.
   const nameToLogicalIds = new Map<string, string[]>();
   for (const [logicalId, resource] of Object.entries(resources)) {
     if (!alarmTypes.has(resource.resourceType)) continue;
@@ -798,12 +587,8 @@ function computeAlarmRuleEdges(
     if (typeof alarmRule !== 'string') continue;
 
     for (const referencedName of extractReferencedAlarmNames(alarmRule)) {
-      // Skip names we can't resolve to a same-stack resource and skip a
-      // self-reference (a composite alarm cannot reference itself, but guard
-      // against it so we never emit a self-cycle).
       for (const referencedLogicalId of nameToLogicalIds.get(referencedName) ?? []) {
         if (referencedLogicalId === logicalId) continue;
-        // The composite (logicalId) must be deleted BEFORE the referenced alarm.
         adder.add(logicalId, referencedLogicalId);
       }
     }
@@ -812,7 +597,6 @@ function computeAlarmRuleEdges(
   return adder.edges;
 }
 
-/** What a custom resource's handler can run as, followed from the resource. */
 const HANDLER_TYPES: ReadonlySet<string> = new Set([
   'AWS::Lambda::Function',
   'AWS::Lambda::Alias',
@@ -820,13 +604,6 @@ const HANDLER_TYPES: ReadonlySet<string> = new Set([
   'AWS::StepFunctions::StateMachine',
 ]);
 
-/**
- * The network path a VPC handler reaches AWS through (go-to-k/cdkd#7208): the
- * handler's `Delete` answers through S3 and calls the service it manages, so
- * an endpoint, a NAT gateway, a route or an egress rule deleted from under it
- * times the call out. Nothing in the template references these from the
- * handler, so no recorded dependency orders them.
- */
 const HANDLER_NETWORK_PATH_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::VPCEndpoint',
   'AWS::EC2::NatGateway',
@@ -866,21 +643,8 @@ function isVpcHandler(
 }
 
 /**
- * A custom resource's handler runs during its `Delete`, so what it runs on
- * goes after it (go-to-k/cdkd#7208): every IAM policy on the role of a
- * handler the resource reaches (its ServiceToken Lambda, and through a
- * provider framework the Lambdas and state machines it invokes), and, when a
- * handler runs in a VPC, every network-path resource
- * ({@link HANDLER_NETWORK_PATH_TYPES}) of that VPC. A level-by-level delete
- * gave this order by accident; an event-driven one deletes such a resource at
- * once.
- *
- * A resource's VPC is the stack's `AWS::EC2::VPC` records its recorded
- * dependencies reach (an internet gateway's, through the attachments naming
- * it). One reaching none (a route into an imported VPC) may be on any
- * handler's path, so it waits for every VPC handler's custom resource. The
- * scope keeps another VPC's NAT gateway from waiting on the custom resource,
- * and a failed custom resource's delete (go-to-k/cdkd#5670) from keeping it.
+ * A custom resource's handler runs during its Delete, so its role's policies and VPC network path
+ * must be deleted after it.
  */
 function computeCustomResourceRuntimeEdges(
   resources: Record<string, DeleteOrderingResource>,
@@ -896,10 +660,8 @@ function computeCustomResourceRuntimeEdges(
   const customResources = Object.entries(resources).filter(
     ([, r]) => typeof r === 'object' && r !== null && isCustomResourceType(r.resourceType)
   );
-  // No custom resource, no work: an ordinary delete pays nothing for this.
   if (customResources.length === 0) return [];
 
-  // roleId -> the participating policies attached to it.
   const policiesOfRole = new Map<string, string[]>();
   const networkPath: string[] = [];
   for (const [id, r] of Object.entries(resources)) {
@@ -917,7 +679,6 @@ function computeCustomResourceRuntimeEdges(
 
   const { add: addEdge, edges } = cycleSafeEdgeAdder(context, existing);
 
-  // The stack VPCs each resource's dependencies reach, memoized.
   const vpcsOfMemo = new Map<string, ReadonlySet<string>>();
   const vpcsOf = (start: string): ReadonlySet<string> => {
     const cached = vpcsOfMemo.get(start);
@@ -945,7 +706,6 @@ function computeCustomResourceRuntimeEdges(
   const targetVpcs = (id: string): ReadonlySet<string> => {
     const vpcs = vpcsOf(id);
     if (vpcs.size > 0 || inContext(id)?.resourceType !== 'AWS::EC2::InternetGateway') return vpcs;
-    // An internet gateway names no VPC; the attachments naming it do.
     const viaAttachments = new Set<string>();
     for (const [otherId, other] of Object.entries(context)) {
       if (typeof other !== 'object' || other === null) continue;
@@ -957,7 +717,6 @@ function computeCustomResourceRuntimeEdges(
   };
 
   for (const [crId, cr] of customResources) {
-    // The handlers the resource reaches, through handler types only.
     const handlers = new Set<string>();
     const queue = recordedDependencies(cr).filter((d) =>
       HANDLER_TYPES.has(inContext(d)?.resourceType ?? '')
@@ -976,8 +735,8 @@ function computeCustomResourceRuntimeEdges(
       const handler = inContext(handlerId)!;
       if (isVpcHandler(handler, inContext)) {
         inVpc = true;
-        // From its VpcConfig's subnets and security groups only: another
-        // dependency (an environment Ref) can name a resource in another VPC.
+        // Only VpcConfig subnets and security groups: other dependencies can name a resource in
+        // another VPC.
         for (const dep of recordedDependencies(handler)) {
           const type = inContext(dep)?.resourceType;
           if (type !== 'AWS::EC2::Subnet' && type !== 'AWS::EC2::SecurityGroup') continue;

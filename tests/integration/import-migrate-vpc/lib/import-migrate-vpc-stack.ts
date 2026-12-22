@@ -2,23 +2,6 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 
-/**
- * Integ probe for issue #3661: `cdkd import --migrate-from-cloudformation`
- * could not adopt the VPC plumbing a CDK `ec2.Vpc` synthesizes (route tables,
- * routes, the internet gateway and its attachment, subnet associations), nor a
- * NACL + entry + association or an instance. The CloudFormation stack was
- * retired with them orphaned, and the next `cdkd deploy` re-created them: a
- * duplicate route table and a conflicting association.
- *
- * `restrictDefaultSecurityGroup: false` keeps a Custom Resource out of the
- * stack. Besides the EC2 types, the instance brings its IAM role and instance
- * profile, which already imported before the fix.
- *
- * `Ipv6Cidr` is issue #3672: an `AWS::EC2::VPCCidrBlock` has no SDK provider,
- * so it imports through Cloud Control, whose identifier is `<Id>|<VpcId>`.
- * CloudFormation reports only the bare `vpc-cidr-assoc-…` id, which Cloud
- * Control's `GetResource` rejected, so the import failed for it.
- */
 export class ImportMigrateVpcStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

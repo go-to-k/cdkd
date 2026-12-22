@@ -16,7 +16,8 @@
    or explicit per-type override. A stalled request outlives the poll.
    Its timeout carries the request token, but a caller timeout loses it.
    The caller keeps the original 15-minute margin for setup and reporting
-   (slow-cc-operation-timeouts.ts:122-129,165-177). A replacement has an
+   (slow-cc-operation-timeouts.ts#SLOW_CC_OPERATION_TIMEOUTS,
+   #slowCcOperationTimeoutMs). A replacement has an
    UPDATE caller and a CREATE poll. CallerFloor covers both caller kinds.
    R-prefix leaves the UPDATE caller at its global timeout.
 

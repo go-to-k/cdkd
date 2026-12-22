@@ -30,10 +30,6 @@ import {
 import type { Refuse, DesiredConfigurations } from './configurations.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
-/**
- * `create()`'s checks before any AWS call, and the reads it then sends,
- * shared with `refuseCreate` (go-to-k/cdkd#7627).
- */
 export function createPreflight(
   this: S3DirectoryBucketProvider,
   logicalId: string,
@@ -41,23 +37,14 @@ export function createPreflight(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): { desiredTags: Tag[]; configs: DesiredConfigurations; dataRedundancy: string } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-  // go-to-k/cdkd#2762: the configuration writes after CreateBucket, built
-  // (and a malformed one refused) before any call.
-  // A create REPLAYING a state record (the rollback executor reviving the old
-  // bucket of a reverse replacement) warns and leaves a malformed one out,
-  // as `DataRedundancy` does below (issue #1544): the template cannot fix it.
   const configs = desiredConfigurations(
     properties,
     configurationRefuser(resourceType, logicalId),
     replayWarn(this.logger, context).onUnusable
   );
 
-  // `replayWarn`: the rollback executor's reverse-replacement arm revives
-  // the OLD bucket from `previousState.properties`, which the user cannot
-  // edit from the template — a hard refusal there would leave the resource
-  // unrestorable (issue #1544). Template-path creates keep the refusal.
+  // A state-record replay cannot be fixed from the template, so it warns instead of refusing.
   const dataRedundancy = requireConfigString(
     properties['DataRedundancy'],
     'SingleAvailabilityZone',
@@ -67,9 +54,6 @@ export function createPreflight(
   return { desiredTags, configs, dataRedundancy };
 }
 
-/**
- * Create an S3 Express Directory Bucket
- */
 export async function create(
   this: S3DirectoryBucketProvider,
   logicalId: string,
@@ -85,37 +69,25 @@ export async function create(
     properties,
     context
   );
-  // CFn LocationName: "us-east-1a--x-s3" → extract AZ name: "us-east-1a"
   const cfnLocationName = properties['LocationName'] as string | undefined;
   const azName = cfnLocationName?.replace(/--x-s3$/, '') || 'us-east-1a';
 
-  // S3 CreateBucket API requires AZ ID (use1-az1), not AZ name (us-east-1a)
   const azId = await this.getAzId(azName);
 
-  // Generate bucket name if not specified
-  // Directory bucket names must follow: {name}--{az-id}--x-s3
   let bucketName = properties['BucketName'] as string | undefined;
   if (!bucketName) {
-    // The WHOLE name is at most 63 characters (go-to-k/cdkd#5064: a cut to
-    // 64 before the suffix made every long name invalid). The rule Cloud
-    // Control fills too (go-to-k/cdkd#5095).
     bucketName = generatedNameFor('AWS::S3Express::DirectoryBucket', logicalId, {
       zoneId: azId,
     });
   }
 
-  // Tags ride the create call itself (`CreateBucketConfiguration.Tags`,
-  // needing `s3express:TagResource`) — the ONLY tag write the plain
-  // s3express data/control split supports at create time. A malformed
-  // value was refused above; an absent or empty list omits the member.
   const tags: Tag[] = desiredTags;
   const includeTags = tags.length > 0;
 
   let bucketCreated = false;
   try {
-    // Resolved BEFORE CreateBucket (go-to-k/cdkd#4583): the STS account
-    // lookup is the only call that could otherwise fail after the bucket
-    // exists, leaving a bucket no state record names.
+    // Resolve attributes (STS lookup) before CreateBucket, so it cannot fail after the bucket
+    // exists and leave it unrecorded.
     const attributes = await this.buildAttributes(bucketName);
 
     await (
@@ -130,9 +102,6 @@ export async function create(
           },
           Location: {
             Name: azId,
-            // A Local Zone bucket names its zone with `Type: 'LocalZone'`
-            // (go-to-k/cdkd#5317); the zone id flows through `getAzId`
-            // unchanged (its lookup fails soft to the given name).
             Type: dataRedundancy === 'SingleLocalZone' ? 'LocalZone' : 'AvailabilityZone',
           },
           ...(includeTags ? { Tags: tags } : {}),
@@ -162,30 +131,11 @@ export async function create(
           cause
         )
     );
-    // A configuration write failed after CreateBucket returned: the bucket
-    // exists because THIS create made it, so the deploy engine can journal
-    // it for `cdkd rollback --revert-failed`.
     if (bucketCreated) markCreatedBeforeFailure(thrown, logicalId, resourceType, bucketName);
     throw thrown;
   }
 }
 
-/**
- * Converge the four configuration properties (go-to-k/cdkd#2762) from
- * `previous` to `desired`: what `desired` holds and `previous` does not hold
- * in the same form is Put, and what `previous` holds and `desired` no longer
- * does is Deleted. On create (`creating`) everything desired is Put and
- * nothing is Deleted. A Delete is a REMOVAL from the template, and it
- * matches CloudFormation's update (measured with a CFn A/B, go-to-k/cdkd#7538
- * batch 7: BucketEncryption back to AES256, the lifecycle, metrics and
- * inventory configurations gone):
- *  - `DeleteBucketEncryption` returns the bucket to its default, SSE-S3;
- *  - `DeleteBucketLifecycle` removes every rule;
- *  - `DeleteBucketMetricsConfiguration` / `DeleteBucketInventoryConfiguration`
- *    remove the one item a removed `Id` names, leaving the others.
- * `previous` is read leniently (it is the record, which the template cannot
- * fix); only `desired` was refused when malformed.
- */
 export async function applyConfigurations(
   this: S3DirectoryBucketProvider,
   bucketName: string,
@@ -193,15 +143,11 @@ export async function applyConfigurations(
   desiredRaw: Record<string, unknown>,
   previousRaw: Record<string, unknown>,
   creating: boolean,
-  // go-to-k/cdkd#5380: named before each write, so an update failing after
-  // an earlier write landed leaves that key unsettled for the next deploy.
+  // Call before each write, so a later failure leaves the written keys unsettled.
   markUnsettled: (key: string) => void = () => {}
 ): Promise<void> {
   const changed = (desiredValue: unknown, previousValue: unknown): boolean =>
     creating || !sameJson(desiredValue, previousValue);
-  // What the RECORD holds, read leniently: an empty rule list (the readback's
-  // "none") holds nothing to delete, and a malformed record is assumed to
-  // hold something, so the Delete converges it.
   const holds = (value: unknown, toSdk: (v: unknown, refuse: Refuse) => unknown): boolean => {
     try {
       return (
@@ -307,10 +253,8 @@ export async function applyConfigurations(
 }
 
 /**
- * A per-`Id` Delete whose item is already gone is done: the deploy engine
- * re-runs a failed `update()` whole with the same `previousProperties`, so
- * an item an earlier attempt deleted answers `NoSuchConfiguration` on the
- * retry, and failing there would strand the update on every later deploy.
+ * An already-gone item counts as deleted: a retried update() re-sends Deletes with the same
+ * `previousProperties`.
  */
 export async function deleteItemIdempotently(
   this: S3DirectoryBucketProvider,

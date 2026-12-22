@@ -1,7 +1,3 @@
-/**
- * One value the read model spells under several top-level keys (#8040):
- * EC2 ENI allocations as a count and a list, Glue Job capacity (#8643).
- */
 import { isIP } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import type { UpdateContext } from '../types/resource.js';
@@ -20,10 +16,8 @@ import {
 type Bag = Readonly<Record<string, unknown>>;
 
 /**
- * A failed update need not have applied. The restored template may omit
- * both keys while the interface already held addresses (e.g. after removing
- * Ipv6AddressCount). Never trade them for a fresh allocation by count.
- * Only replay the exact address fields of a validated, known baseline.
+ * A failed update need not have applied: replay only exact address fields of a known baseline,
+ * never re-allocate by count.
  */
 function restoredList(model: Bag | undefined, list: string, count: string): Bag[] | undefined {
   if (!model || Object.keys(model).length === 0) return undefined;
@@ -50,14 +44,8 @@ function restoredList(model: Bag | undefined, list: string, count: string): Bag[
 }
 
 /**
- * A single remove can succeed while another live spelling of the same value
- * keeps it: the read model's paired key (`removeReadBack`, #8040) or a
- * whole group of them (Glue Job capacity, NAT gateway secondaries, #8643).
- * When the removed key and the whole group are undeclared, remove every
- * member the read holds. Never touch a switch to a paired key or a nested
- * change. The shared read is mandatory here: sending a partial patch can
- * silently lose the record of the allocation. A missing member in a
- * successful read is fine. The rollback restore below is the ENI's alone.
+ * Another spelling (paired key or group) can keep a removed value. A live read is mandatory: a
+ * partial patch can silently lose the allocation record.
  */
 export async function withCcRemovalReadBackResets(
   resourceType: string,
@@ -68,8 +56,6 @@ export async function withCcRemovalReadBackResets(
   keep?: (list: string, entries: Bag[], dropCount?: string) => void,
   attempted: Bag = {}
 ): Promise<JsonPatchOp[]> {
-  // #8801: a rollback's companions of a written key, then a written key's
-  // deprecated spelling the read model still holds.
   patch = withReplayCompanionsRestored(resourceType, patch, desired, context);
   patch = await withPairedSpellingsCleared(resourceType, patch, desired, readLive);
   const rows = CC_TOP_LEVEL_REMOVALS.get(resourceType);
@@ -79,8 +65,6 @@ export async function withCcRemovalReadBackResets(
   let live: Bag | undefined;
   for (const op of patch) {
     const key = op.path.slice(1);
-    // The opposite direction of a dropped count: allocating that many
-    // *new* prefixes cannot restore the identities the old ENI held.
     const restoreCount =
       eniReplay && (op.op === 'add' || op.op === 'replace') && key.endsWith('PrefixCount');
     if (op.op !== 'remove' && !restoreCount) continue;
@@ -102,8 +86,7 @@ export async function withCcRemovalReadBackResets(
     )
       continue;
     const other = group[0]!;
-    // A list-to-count rollback emits both ops. Consume the matching list
-    // removal in either order before restoring the saved identities.
+    // A list-to-count rollback emits both ops, in either order.
     if (restoreCount) result = result.filter((p) => p.op !== 'remove' || p.path !== `/${other}`);
     const touched = (member: string): boolean =>
       result.some((p) => p.path === `/${member}` || p.path.startsWith(`/${member}/`));
@@ -121,14 +104,12 @@ export async function withCcRemovalReadBackResets(
     }
     if (eniReplay) {
       const [count, list] = key.endsWith('Count') ? [key, other] : [other, key];
-      // Private lists with a usable snapshot were normalized before the diff.
       const original = privateReplay
         ? undefined
         : restoredList(context.restoredObservedProperties, list, count);
       if (!original || (restoreCount && String(original.length) !== String(op.value))) {
-        // A live address is not evidence that this deploy assigned it.
-        // Private secondaries are released individually. The other lists
-        // are cleared as a whole, so never claim a mixed allocation.
+        // A live address may not be from this deploy. Private secondaries are released one by one;
+        // other lists clear whole, so never claim a mixed allocation.
         const held = privateReplay
           ? livePrivateAddresses(live, attempted)
           : restoredList(live, list, count);
@@ -137,8 +118,6 @@ export async function withCcRemovalReadBackResets(
             `Cannot safely roll back ${key}: the previous network interface allocation is unknown. Check that GetResource returns a valid ${list} list.`
           );
         }
-        // A restored count already satisfied by AWS needs no override.
-        // Keep that declaration without inferring ownership of any list.
         if (restoreCount && String(held.length) === String(op.value)) {
           keep(list, []);
         } else {

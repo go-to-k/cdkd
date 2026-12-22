@@ -1,41 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#7510.
-#
-# A property an AWS::ApplicationAutoScaling::ScalableTarget of the same stack
-# writes on another resource (a table's write capacity, a GSI's, a service's
-# desired count) is that target's at runtime. `cdkd drift` reported it as the
-# resource's drift, and `cdkd drift --revert -y` lowered it to the template's
-# initial value (the table below the target's own MinCapacity).
-#
-# Phases:
-#   1. Deploy. Registering the table's write target raises it to 2 WCU (its
-#      MinCapacity) over the template's 1. `cdkd drift` exits 0.
-#   2. Scale OUT OF BAND, with the calls a scaling activity makes: table WCU 4,
-#      GSI `gsi` WCU 3, service desiredCount 3. `cdkd drift` exits 0 and prints
-#      the info line naming each path and its target; `cdkd drift --revert -y`
-#      writes nothing and every scaled value stays.
-#   3. A GENUINE drift on the same table (deletion protection enabled out of
-#      band): `cdkd drift` exits 1 naming DeletionProtectionEnabled and no
-#      capacity; `cdkd drift --revert -y` disables it again, in place, and
-#      leaves every scaled value as it was.
-#   4. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -56,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../revert-identity.sh
@@ -71,7 +36,6 @@ CLUSTER=""
 SERVICE=""
 REVERT_WORK=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -82,8 +46,8 @@ cleanup() {
     rm -f "${REVERT_WORK}"/revert-ids-*
     rmdir "${REVERT_WORK}" 2>/dev/null
   fi
-  # Phase 3 enables deletion protection out of band; a run stopped before its
-  # revert would otherwise leave the table undeletable.
+  # A run stopped before Phase 3's revert leaves deletion protection on, making the table
+  # undeletable.
   if [ -n "${TABLE:-}" ]; then
     aws dynamodb update-table --region "${REGION}" --table-name "${TABLE}" \
       --no-deletion-protection-enabled >/dev/null 2>&1
@@ -126,7 +90,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Wait (up to 5 min) until the table and every index are ACTIVE.
 wait_table_active() {
   local i status
   for i in $(seq 1 60); do
@@ -144,7 +107,6 @@ wait_table_active() {
   echo "FAIL: table ${TABLE} not ACTIVE after 5 min (${status})" >&2
   exit 1
 }
-# "<table WCU> <gsi WCU> <deletion protection>"
 table_shape() {
   aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE}" \
     --query "[Table.ProvisionedThroughput.WriteCapacityUnits, Table.GlobalSecondaryIndexes[?IndexName=='gsi'].ProvisionedThroughput.WriteCapacityUnits | [0], Table.DeletionProtectionEnabled]" \
@@ -191,8 +153,6 @@ expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
     exit 1
   fi
 }
-# The info line naming one scaled path: `<logicalId> (<type>): ... <path> (set by <target>, ...`.
-# The sentinel is the resource's own `(<type>):` heading on the same line.
 expect_info() { # usage: expect_info <phase label> <type> <path>
   local line
   line="$(grep -F "($2): " "${DRIFT_LOG}" | grep -F "set by" || true)"
@@ -218,8 +178,7 @@ if [ -z "${TABLE}" ] || [ -z "${CLUSTER}" ] || [ -z "${SERVICE}" ]; then
   exit 1
 fi
 wait_table_active
-# Premise: the write target's registration raises the table to its minimum,
-# asynchronously; wait (up to 3 min) for it before asserting.
+# Registering the write target raises the table to its minimum asynchronously.
 for _ in $(seq 1 36); do
   if ! P1_SHAPE="$(table_shape)"; then
     echo "FAIL: Phase 1: describe-table ${TABLE} failed" >&2
@@ -265,8 +224,8 @@ wait_table_active
 expect_table "Phase 3 (out-of-band)" "4 3 True"
 run_drift
 expect_drift_rc 1 "Phase 3"
-# Sentinel: the drifted block must be the table's, so a reworded report cannot
-# pass the key greps below vacuously.
+# Sentinel: without the table's drift block, a reworded report would pass the key greps below
+# vacuously.
 if ! grep -q "(AWS::DynamoDB::Table)" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 3: no AWS::DynamoDB::Table drift block — the report wording drifted" >&2
   exit 1
@@ -275,7 +234,6 @@ if ! grep -q "DeletionProtectionEnabled" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 3: the drift report does not name DeletionProtectionEnabled" >&2
   exit 1
 fi
-# Every capacity mention must be the info line, never a drift row.
 if grep -E "WriteCapacityUnits|DesiredCount" "${DRIFT_LOG}" | grep -vqF "set by"; then
   echo "FAIL: Phase 3: the drift report names a scaled value as drift" >&2
   exit 1
@@ -306,7 +264,7 @@ if [ -n "${ECS_TARGETS}" ] && [ "${ECS_TARGETS}" != "None" ]; then
   echo "FAIL: ECS scalable target leaked: ${ECS_TARGETS}" >&2
   exit 1
 fi
-# A deleted cluster lists as INACTIVE for a while, so "gone" is its status.
+# A deleted ECS cluster still lists as INACTIVE for a while.
 STATUS="$(aws ecs describe-clusters --region "${REGION}" --clusters "${CLUSTER}" --query 'clusters[0].status' --output text)"
 case "${STATUS}" in
   INACTIVE | None) echo "    ok: cluster ${CLUSTER} is ${STATUS}" ;;

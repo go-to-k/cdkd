@@ -1,44 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#6610
-# (ECS cluster <- AWS::ECS::ClusterCapacityProviderAssociations).
-#
-# The capacity providers an association attaches are that resource's, not the
-# cluster's. Once a cluster UPDATE re-captured its baseline with them, a later
-# change to the association read as
-#   ~ Cluster (AWS::ECS::Cluster)  CapacityProviders: [FARGATE] -> [FARGATE, FARGATE_SPOT]
-# and `cdkd drift --revert -y` sent the stale list through
-# PutClusterCapacityProviders, detaching FARGATE_SPOT.
-#
-# Phases:
-#   1. Deploy the cluster + an association attaching FARGATE. `cdkd drift` exits 0.
-#   2. CDKD_TEST_UPDATE=tag UPDATES the cluster (a tag) while the association
-#      exists, so its re-captured baseline records FARGATE. `cdkd drift` exits 0.
-#   3. CDKD_TEST_UPDATE=tag,spot makes the association attach FARGATE_SPOT too;
-#      the cluster is unchanged. `cdkd drift` exits 0.
-#   4. Enable containerInsights OUT OF BAND: `cdkd drift` exits 1 and names
-#      ClusterSettings, never CapacityProviders; `cdkd drift --revert -y`
-#      disables it again and leaves both capacity providers attached.
-#   5. CDKD_TEST_UPDATE=tag,spot,noassoc removes the association, whose delete
-#      detaches both; the cluster is unchanged. The deploy empties the cluster's
-#      recorded lists, and `cdkd drift` exits 0.
-#   6. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../revert-identity.sh
@@ -67,13 +29,11 @@ cd "$(dirname "$0")"
 STACK="CdkdDriftEcsCapacityAssociationExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# The phases set the mode; an inherited value would deploy one early.
 unset CDKD_TEST_UPDATE
 DRIFT_LOG=""
 CLUSTER=""
 REVERT_WORK=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -121,7 +81,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# The cluster's live capacity providers, sorted and space-joined.
 expect_providers() { # usage: expect_providers <label> <want>
   local out got
   if ! out="$(aws ecs describe-clusters --clusters "${CLUSTER}" \
@@ -129,8 +88,7 @@ expect_providers() { # usage: expect_providers <label> <want>
     echo "FAIL: describe-clusters ${CLUSTER} failed" >&2
     exit 1
   fi
-  # `|| true`: grep exits 1 on an EMPTY list, which under pipefail would end
-  # the run at this assignment, before the comparison that expects it empty.
+  # `|| true`: grep exits 1 on an empty list, which pipefail would turn into an abort.
   got="$(printf '%s\n' "${out}" | tr -s ' \t' '\n' | { grep -v -e '^$' -e '^None$' || true; } | sort | tr '\n' ' ' | sed 's/ $//')"
   if [ "${got}" != "$2" ]; then
     echo "FAIL: $1 capacity providers: want [$2], got [${got}]" >&2
@@ -151,15 +109,13 @@ expect_insights() { # usage: expect_insights <label> <want>
   fi
   echo "    ok: $1 containerInsights ${got}"
 }
-# The cluster record's recorded CapacityProviders, sorted and space-joined.
 expect_baseline() { # usage: expect_baseline <label> <want>
   local state got
   if ! state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"; then
     echo "FAIL: could not read ${STATE_KEY}" >&2
     exit 1
   fi
-  # MISSING when the record or its recorded list is absent, so an empty
-  # want ("") is the recorded list being EMPTY, never the key being gone.
+  # MISSING marks an absent record or list, so an empty want means a recorded but empty list.
   got="$(jq -r '[.resources[] | select(.resourceType == "AWS::ECS::Cluster")] as $c
     | if ($c | length) != 1 or (($c[0].observedProperties.CapacityProviders | type) != "array")
       then "MISSING" else ($c[0].observedProperties.CapacityProviders | sort | join(" ")) end' <<<"${state}")"
@@ -219,8 +175,6 @@ aws ecs update-cluster-settings --cluster "${CLUSTER}" \
 expect_insights "Phase 4 (out-of-band)" "enabled"
 run_drift
 expect_drift_rc 1 "Phase 4"
-# Sentinel: the drifted block must be the cluster's, so a reworded report
-# cannot pass the key greps below vacuously.
 if ! grep -q "(AWS::ECS::Cluster)" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 4: no AWS::ECS::Cluster drift block — the report wording drifted" >&2
   exit 1
@@ -251,7 +205,7 @@ expect_drift_rc 0 "Phase 5"
 
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-# A deleted cluster lists as INACTIVE for a while, so "gone" is its status.
+# A deleted ECS cluster stays listed as INACTIVE for a while.
 STATUS="$(aws ecs describe-clusters --clusters "${CLUSTER}" --query 'clusters[0].status' --output text)"
 case "${STATUS}" in
   INACTIVE | None) echo "    ok: cluster ${CLUSTER} is ${STATUS}" ;;

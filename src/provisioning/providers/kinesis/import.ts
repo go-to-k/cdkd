@@ -4,13 +4,6 @@ import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import { streamAttributes } from './attributes.js';
 import type { ResourceImportInput, ResourceImportResult } from '../../../types/resource.js';
 
-/**
- * Adopt an existing Kinesis stream into cdkd state.
- *
- * Lookup order:
- *  1. `--resource <id>=<name>` override or `Properties.Name` → verify
- *     with `DescribeStreamSummary`.
- */
 export async function importImpl(
   this: KinesisStreamProvider,
   input: ResourceImportInput
@@ -21,7 +14,6 @@ export async function importImpl(
       const response = await this.getClient().send(
         new DescribeStreamSummaryCommand({ StreamName: explicit })
       );
-      // The same attribute set create / update record (go-to-k/cdkd#6242).
       return {
         physicalId: explicit,
         attributes: streamAttributes(response.StreamDescriptionSummary),
@@ -32,10 +24,7 @@ export async function importImpl(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so that
-  // tag never exists on a real resource and the walk could not match (issue
-  // #1134). Auto-mode import resolves ids from CloudFormation's
-  // DescribeStackResources or the template's physical-name property; a stream
-  // reaching here needs an explicit `--resource` override.
+  // No `aws:cdk:path` tag lookup: AWS rejects `aws:` tag writes, so the tag never exists on a real
+  // resource.
   return null;
 }

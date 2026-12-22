@@ -27,25 +27,6 @@ import {
 } from './shared.js';
 import { sdkWaitPolls } from '../../resource-timeout-registry.js';
 
-/**
- * The failure wrap this provider's create, update and delete catches throw.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
- * assumed-role ARN. AWS's own text goes to `debug` through the operation's
- * masker, and the wrap is stamped `markRedactedCause`, so the retry
- * classifiers read the withheld text on the `cause` chain. An "already
- * exists" is restated ({@link relayedNameCollision}), so a create-first
- * replacement still recognises the collision. A cdkd-authored or transport
- * error keeps its text, masked, stamped only when the mask changed it
- * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like
- * an AWS one, unstamped (it has no chain). A delete catch tests not-found
- * before it wraps.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
- */
 export function wrapCaughtError(
   this: FirehoseProvider,
   mask: MaskerFn,
@@ -76,31 +57,14 @@ export function getClient(this: FirehoseProvider): FirehoseClient {
 }
 
 /**
- * The client `CreateDeliveryStream` goes through: SDK retries on, except a 5xx
- * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
- * keeps the full SDK retry; built in {@link getClient}'s step, so both
- * capture the region and identity active at that ONE call.
- *
- * `CreateDeliveryStream` carries no idempotency token, and a delivery stream
- * name is unique per account and region, so the SDK's own replay of a 5xx whose request had
- * succeeded collides with what the first send made, and that "already
- * exists" surfaced from the engine's FIRST attempt as a name somebody else
- * holds. Refused here, the 5xx reaches the deploy engine's retry, which
- * marks the create as possibly replayed (`withRetry`, #3978). Nothing is
- * adopted on that collision: a name is not attribution
- * (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+ * No SDK retry on 5xx (CreateDeliveryStream has no token). Build in getClient's step so both share
+ * region and identity.
  */
 export function getCreateClient(this: FirehoseProvider): FirehoseClient {
   this.getClient();
   return this.createClient as FirehoseClient;
 }
 
-/**
- * Return the key of the destination property present on a properties
- * record, or `undefined` if none is present. AWS allows exactly one
- * destination configuration per delivery stream, so the first match is
- * authoritative; the ordering walks the most-common types first.
- */
 export function findDestinationKey(
   this: FirehoseProvider,
   properties: Record<string, unknown>
@@ -114,8 +78,6 @@ export function findDestinationKey(
     'AmazonopensearchserviceDestinationConfiguration',
     'SplunkDestinationConfiguration',
     'AmazonOpenSearchServerlessDestinationConfiguration',
-    // Every destination key supports in-place update via UpdateDestination
-    // (#477, #549 follow-ups, #5439 for the legacy S3 shape).
     'IcebergDestinationConfiguration',
     'SnowflakeDestinationConfiguration',
   ];
@@ -126,28 +88,8 @@ export function findDestinationKey(
 }
 
 /**
- * Wait for a delivery stream to become ACTIVE (go-to-k/cdkd#5509).
- * CreateDeliveryStream returns while the stream is still CREATING, and a
- * stream left CREATING cannot be deleted or used by dependents
- * (`ResourceInUseException`), so a create that returned early would be
- * recorded as done while the next step fails. CloudFormation waits for
- * ACTIVE and fails the resource on CREATING_FAILED; so does this: a
- * `*_FAILED` report throws with AWS's failure description, masked, and the
- * wait ends with an error when the engine's per-resource deadline runs out,
- * on Ctrl-C, or at the poll cap. Each throw is non-retryable: the stream
- * exists, so a retried create would only collide with it. `create()` records
- * the stream through `markCreatedBeforeFailure`, so it is not orphaned.
- *
- * The wait aims to throw its deadline error while time is still left:
- * `withResourceDeadline` rejects with its own timeout error the moment it
- * fires and drops a later provider error, and the created-id mark rides
- * only on the provider's error, so a wait that ran into the deadline
- * would leave the stream recorded nowhere. It stops sleeping
- * {@link ACTIVE_DEADLINE_MARGIN_MS} before the deadline, and each read is
- * aborted at that same point, so a read held up by SDK retries or a slow
- * connection ends in the same error. The margin is what the throw has to
- * reach the wrapper; an event loop stalled for longer still loses the race
- * (the engine-level gap is go-to-k/cdkd#5511).
+ * Every throw is non-retryable; throw before the engine deadline fires, or the created-id mark is
+ * lost.
  */
 export async function waitForActive(
   this: FirehoseProvider,
@@ -159,10 +101,7 @@ export async function waitForActive(
   const watch = startInterruptWatch(`Firehose ${logicalId} create`);
   try {
     let last: string | undefined;
-    // The engine's deadline does not cancel this create, so the wait ends
-    // itself before the deadline fires (see above).
     let deadlineNear = false;
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     const maxAttempts = sdkWaitPolls(
       'AWS::KinesisFirehose::DeliveryStream',
       ACTIVE_POLL_MAX_ATTEMPTS,
@@ -186,8 +125,6 @@ export async function waitForActive(
         return;
       }
       if (last !== undefined && last.endsWith('_FAILED')) {
-        // go-to-k/cdkd#7864: AWS's Details to debug, its Type code into the
-        // message (#2319).
         const failure = description?.FailureDescription;
         const reason = describeAwsStatusReason(
           { code: failure?.Type, message: failure?.Details },
@@ -232,11 +169,6 @@ export async function waitForActive(
   }
 }
 
-/**
- * One `DescribeDeliveryStream` read for {@link waitForActive}, aborted
- * {@link ACTIVE_DEADLINE_MARGIN_MS} before the enclosing resource deadline
- * (`'deadline'` then). Outside any deadline the read is unbounded.
- */
 export async function describeBeforeDeadline(
   this: FirehoseProvider,
   streamName: string

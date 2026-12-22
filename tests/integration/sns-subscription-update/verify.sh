@@ -1,117 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — standalone `AWS::SNS::Subscription` UPDATE integ (issues #1967,
-# #4853).
-#
-# `SNSSubscriptionProvider.update` applies a mutable attribute edit IN PLACE
-# with `SetSubscriptionAttributes` (#4853), as CloudFormation does.
-#
-#   Phase 1 (create): RawMessageDelivery=false, FilterPolicy {kind:[a]}.
-#   Phase 2 (CDKD_TEST_UPDATE=raw-delivery,filter-b): the REGRESSION arm for
-#     #4853 — RawMessageDelivery true and FilterPolicy {kind:[b]} reach AWS on
-#     the SAME subscription: its ARN, cdkd's record and the Output are
-#     unchanged, and the topic holds exactly one subscription. A binary
-#     without #4853 is RED here (the ARN changes: it unsubscribed and
-#     subscribed again).
-#   Phase 2a (+body-scope): FilterPolicyScope MessageBody alone, in place.
-#   Phase 2d (+dlq,delivery): a RedrivePolicy to the always-present DLQ and a
-#     DeliveryPolicy, in place.
-#   Phase 2b (+drop-filter, dlq and delivery gone): FilterPolicy, its scope,
-#     the RedrivePolicy and the DeliveryPolicy removed from the template (the
-#     synthesized template is checked to lack the DeliveryPolicy key): the
-#     policy is cleared on the
-#     live subscription and its scope reset (SNS keeps a scope it no longer
-#     lists, #7677), and so
-#     is the RedrivePolicy, which SNS clears only with the value omitted
-#     (#6835), and the DeliveryPolicy, cleared the same way instead of
-#     re-creating the subscription (#7538), same ARN.
-#   Phase 2c (filter-c, drop-filter gone): a FilterPolicy on the message
-#     body added to the subscription 2b left with no policy and the default
-#     scope. `cdkd diff` must report the
-#     replacement the provider makes (#6509); `--fail-on=destructive` must
-#     fail; the deploy re-creates the subscription (new ARN) with kind=c and
-#     the MessageBody scope.
-#   Phase 2s (filter-c + fail-after, after 2): the policy-and-scope re-create
-#     in a deploy a later resource fails (go-to-k/cdkd#8001). The provider
-#     unsubscribed first, so the rollback deletes the new subscription first and
-#     re-creates phase 2's (policy b on the attributes); re-creating first
-#     collided and the rollback failed.
-#   Phase 2r (filter-c + fail-after, before 2c): the same from 2b's state. The
-#     rollback restores 2b's subscription (no policy), state records none, and
-#     drift is clean. Before #8001 the rollback adopted the new subscription
-#     with policy c (#6731).
-#   Phase 2e (go-to-k/cdkd#7677): 2c's MessageBody filter dropped again, then
-#     a policy with NO scope (filter-d) added: both in place, and the policy
-#     must filter the message ATTRIBUTES (before the fix SNS applied it under
-#     the hidden MessageBody scope the drop left behind).
-#   Phase 3 (unreadable record): the state physicalId is rewritten to a
-#     malformed subscription ARN; the in-place path's readback is refused, so
-#     cdkd fails the deploy WITHOUT unsubscribing or subscribing anything.
-#     (The #1967 thrown-delete abort sits on the replacement path, which an
-#     attribute edit no longer takes; unit tests pin it.)
-#   Phase 4 (repair + destroy): restore the real ARN, `cdkd destroy`, leak check.
-#
-# ## Why the mutated property is `RawMessageDelivery` and not `Endpoint`
-#
-# MEASURED. `Endpoint` / `Protocol` / `TopicArn` are `createOnlyProperties` in
-# the live CloudFormation registry (`aws cloudformation describe-type
-# --type-name AWS::SNS::Subscription` returns exactly those three), and
-# `diff-calculator.ts` applies that schema wherever `ReplacementRulesRegistry`
-# has no opinion — it has none for this type. A createOnly change therefore sets
-# `requiresReplacement`, which routes to `deploy-engine.ts`'s own replacement
-# branch (`if (needsReplacement)`, line ~3501); the engine's ONLY
-# `provider.update()` call site (line ~4047) sits in the `else` of that same
-# `if`. An endpoint-change fixture would execute not one line of the method
-# under test while looking exactly like a test of it.
-#
-# ## Why phase 3 asserts the failure REASON and not the AWS end state
-#
-# Also measured, against real SNS:
-#
-#   - `Subscribe` is idempotent for an identical (topic, protocol, endpoint)
-#     with identical attributes: it returns the SAME SubscriptionArn and the
-#     topic still holds ONE subscription.
-#   - `Subscribe` for an identical (topic, protocol, endpoint) with DIFFERENT
-#     attributes is REFUSED: `InvalidParameter ... Subscription already exists
-#     with different attributes`.
-#
-# Since topic / protocol / endpoint are exactly the three createOnly properties,
-# any change that reaches `update()` leaves all three identical — so the
-# "two live subscriptions" outcome #1967 describes CANNOT occur on this path;
-# SNS itself enforces uniqueness. Pre-fix, this phase failed too, but with SNS's
-# confusing `already exists with different attributes` from the create. The
-# discriminator is therefore that cdkd's own refusal is reported AND that SNS's
-# message is ABSENT — i.e. the `Subscribe` was never issued. Asserting only the
-# AWS end state would pass against the defect.
-#
-# LEAK SAFETY. Phase 3 deliberately leaves a malformed physicalId in state, and
-# `cdkd state destroy` cannot clear it (a malformed subscription ARN answers
-# `InvalidParameter`, not `NotFound`, so the delete throws every time). `cleanup`
-# therefore deletes the topic and queue DIRECTLY by their real, deterministic
-# names and drops the record with `state orphan --force`, and is armed on
-# EXIT / INT / TERM in the exiting form with the rc seeded before arming. The
-# happy path repairs state and runs a real `cdkd destroy` instead, so the
-# `integ-destroy` gate still sees a clean cdkd teardown.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-#
-# BSD-portable (macOS): no `grep -P`, no `date -d`, no GNU-only flags.
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -132,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -141,42 +32,22 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 SUB_TYPE="AWS::SNS::Subscription"
 
-# Must match lib/sns-subscription-update-stack.ts. Explicit physical names, so
-# every assertion below reads AWS by real name rather than by logical id.
 TOPIC_NAME="cdkd-sub-update-topic"
 QUEUE_NAME="cdkd-sub-update-queue"
 DLQ_NAME="cdkd-sub-update-dlq"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Per-run scratch for the state documents this fixture rewrites and pushes back
-# to S3. A fixed /tmp path cross-wires two overlapping runs, which for THESE
-# documents is the worst possible thing to share. Removed by `cleanup`.
-#
-# **Created AFTER the pre-run `cleanup` call, deliberately — see the rule on
-# `cleanup` below.** Left at the top of the file (where a reader looks for the
-# constants) it was created, then destroyed by the pre-run sweep seconds later,
-# and phase 3's first write died on a directory that no longer existed.
 WORKDIR=""
 
-# Populated after the account lookup; cleanup tolerates them being empty.
 TOPIC_ARN=""
 QUEUE_ARN=""
 
-# **A `cleanup` that ALSO runs pre-run must not destroy anything the run then
-# needs.** This one is called three ways — once explicitly before phase 1 to
-# sweep a previous run's leftovers, once by the EXIT trap, and once by the
-# INT / TERM traps — so every line in it runs at least twice, and the pre-run
-# call happens BEFORE the phases have built anything. AWS resources are safe
-# because creating them IS a phase; a local scratch directory computed at
-# variable-definition time is NOT, which is exactly how `WORKDIR` broke. The
-# rule generalises: anything `cleanup` removes must either be re-created by a
-# phase, or be created after the pre-run call.
+# cleanup also runs before phase 1: anything it removes must be created by a phase or after that
+# call.
 cleanup() {
   echo "==> Cleanup: deleting topic + queue directly, then dropping the record"
   set +eu
-  # AWS FIRST, by deterministic name. Deleting the topic removes its
-  # subscriptions, including one this fixture can no longer address.
   if [ -n "${TOPIC_ARN}" ]; then
     aws sns delete-topic --region "${REGION}" --topic-arn "${TOPIC_ARN}" >/dev/null 2>&1
   fi
@@ -191,9 +62,8 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
-    # `state destroy` cannot clear a record whose subscription physicalId is
-    # malformed (phase 3 writes one on purpose); `state orphan` is the drop that
-    # always works, and is the remedy cdkd's own abort message names.
+    # `state destroy` cannot clear a malformed subscription physicalId (phase 3 writes one);
+    # `state orphan` can.
     node "${LOCAL_DIST}" state orphan "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --force
   fi
@@ -201,7 +71,6 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
   fi
-  # Guarded on the mktemp prefix so a mis-set variable cannot widen this.
   case "${WORKDIR:-}" in
     */cdkd-sub-update.*) rm -rf "${WORKDIR}" ;;
   esac
@@ -241,12 +110,9 @@ QUEUE_ARN="arn:aws:sqs:${REGION}:${ACCOUNT_ID}:${QUEUE_NAME}"
 echo "==> Pre-run cleanup"
 cleanup
 
-# Only now — the sweep above would have deleted it (see the rule on `cleanup`).
+# Must come after the pre-run `cleanup`, which would delete it.
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-sub-update.XXXXXX")"
 
-# --- shared readers ---------------------------------------------------------
-# Read AWS by the topic's REAL ARN, never through cdkd state, so a cdkd bug
-# cannot make its own assertion pass.
 sub_count() {
   aws sns list-subscriptions-by-topic --region "${REGION}" --topic-arn "${TOPIC_ARN}" \
     --query 'length(Subscriptions)' --output text
@@ -299,11 +165,8 @@ state_sub_physical_id() {
       '[.resources | to_entries[] | select(.value.resourceType == $t) | .value.physicalId] | first // ""'
 }
 state_sub_arn_attribute() {
-  # The `Arn` ATTRIBUTE the provider records (issue 3329) — NOT the physicalId.
-  # They hold the same value on a healthy record, which is exactly why this reads
-  # the attribute explicitly: asserting the physicalId would pass whether or not
-  # the attribute was ever written, and that is the state this fixture missed
-  # before go-to-k/cdkd#3355's review.
+  # Read the `Arn` attribute, not the physicalId: they match, so the physicalId would pass with no
+  # attribute recorded.
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
     | jq -r --arg t "${SUB_TYPE}" \
       '[.resources | to_entries[] | select(.value.resourceType == $t) | .value.attributes.Arn] | first // ""'
@@ -312,11 +175,7 @@ state_output() { # usage: state_output <OutputKey>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
     | jq -r --arg k "$1" '.outputs[$k] // ""'
 }
-# `ListSubscriptionsByTopic` LAGS an `Unsubscribe`, so a bare read straight after
-# a replacement can still show the old subscription beside the new one. Read once
-# and you report a DUPLICATE — i.e. you accuse the fix of the exact defect it
-# removed — for what is only eventual consistency. Poll instead, and say which of
-# the two the run actually saw.
+# ListSubscriptionsByTopic lags an Unsubscribe, so poll before calling it a duplicate.
 SETTLE_ATTEMPTS=12
 SETTLE_SLEEP=5
 assert_exactly_one_subscription() { # usage: assert_exactly_one_subscription "<phase>"
@@ -343,15 +202,9 @@ assert_exactly_one_subscription() { # usage: assert_exactly_one_subscription "<p
   exit 1
 }
 
-# --- Phase 1: create --------------------------------------------------------
 echo "==> Phase 1: deploy (standalone subscription, RawMessageDelivery=false)"
-# `--strict-getatt` is what makes the Output assertion below DISCRIMINATING
-# rather than confirmatory (issue 3329). Without it the Output resolves through
-# `guardedPhysicalIdFallback` too — this type's physical id IS the subscription
-# ARN — so it would pass with the attribute never recorded. The flag fails the
-# deploy on ANY fallback regardless of shape, so a pre-change binary hard-fails
-# here. Safe for this stack: the only other `Fn::GetAtt` is `Queue.Arn`, which
-# `docs/_generated/sdk-attr-coverage.md` records as cached.
+# `--strict-getatt` is required: without it the Output falls back to the physicalId and passes
+# with no attribute.
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -375,10 +228,6 @@ if [ "${RAW_1}" != "false" ]; then
   echo "    => the explicit false was dropped rather than forwarded." >&2
   exit 1
 fi
-# The Arn ATTRIBUTE + the Fn::GetAtt Output that reads it (issue 3329). Before
-# that change the provider recorded `attributes: {}` and the Output resolved
-# through `guardedPhysicalIdFallback`; both are asserted because the Output alone
-# would pass under the fallback too.
 STATE_ARN_1=$(state_sub_arn_attribute)
 if [ "${STATE_ARN_1}" != "${SUB_ARN_1}" ]; then
   echo "FAIL: phase 1: state attributes.Arn is '${STATE_ARN_1}', expected '${SUB_ARN_1}'" >&2
@@ -394,9 +243,6 @@ fi
 echo "    OK: one subscription ${SUB_ARN_1} -> ${QUEUE_ARN}, RawMessageDelivery=false"
 echo "    OK: state attributes.Arn and Output SubscriptionArn both ${SUB_ARN_1}"
 
-# --- Phase 2: the REGRESSION arm (#4853) -----------------------------------
-# `RawMessageDelivery` and `FilterPolicy` are mutable, so the engine hands this
-# to `SNSSubscriptionProvider.update()`, which must apply both IN PLACE.
 echo "==> Phase 2: RawMessageDelivery false -> true, FilterPolicy a -> b (in place)"
 CDKD_TEST_UPDATE=raw-delivery,filter-b node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -435,13 +281,6 @@ if [ "$(state_sub_physical_id)" != "${SUB_ARN_1}" ] \
 fi
 echo "    OK: ${SUB_ARN_1} kept; RawMessageDelivery=true, FilterPolicy kind=b; state in sync"
 
-# --- Phase 2s: a policy-and-scope replacement rolled back (go-to-k/cdkd#8001) --
-# From phase 2 (policy b on the message attributes), policy c on the message
-# body needs both attributes at once, which the provider does by unsubscribing
-# and subscribing again (DELETE first). The deploy then fails on Breaker. The
-# rollback must delete the NEW subscription first and re-create the old one:
-# re-creating it first is refused ("Subscription already exists with different
-# attributes"), which left the new filter live and the rollback failed.
 echo "==> Phase 2s: policy b -> c with the scope moved to the body, in a deploy that fails (rollback restores b)"
 FAIL_LOG_2S="$(mktemp)"
 FAIL_RC_2S=0
@@ -456,7 +295,6 @@ if [ "${FAIL_RC_2S}" -eq 0 ] || ! grep -qF 'Failed to create SSM parameter Break
   printf '%s\n' "${FAIL_TEXT_2S}" >&2
   exit 1
 fi
-# Sentinel: the subscription was replaced at all, whatever the rollback did.
 if ! grep -qF 'Resource StandaloneSubscription was replaced' <<<"${FAIL_TEXT_2S}"; then
   echo "FAIL: phase 2s premise: no replacement line for StandaloneSubscription (wording drift?)" >&2
   printf '%s\n' "${FAIL_TEXT_2S}" >&2
@@ -478,8 +316,6 @@ if [ "$(filter_policy_of "${SUB_ARN_2S}")" != '{"kind":["b"]}' ] \
   echo "FAIL: phase 2s: the rollback left policy '$(filter_policy_of "${SUB_ARN_2S}")' / scope '${SCOPE_2S}', expected phase 2's kind=b on the message attributes" >&2
   exit 1
 fi
-# Phase 2 declared no dead-letter queue and no delivery policy; the re-create
-# must not carry the failed deploy's view of either.
 if [ "$(redrive_target_of "${SUB_ARN_2S}")" != "None" ] || [ "$(delivery_retries_of "${SUB_ARN_2S}")" != "None" ]; then
   echo "FAIL: phase 2s: the restored subscription carries a RedrivePolicy or DeliveryPolicy phase 2 never declared" >&2
   exit 1
@@ -495,10 +331,8 @@ if [ "${DRIFT_RC_2S}" -ne 0 ]; then
   exit 1
 fi
 echo "    OK: the rollback deleted the new subscription first and re-created ${SUB_ARN_2S} with policy b; drift clean"
-# The re-create minted a new ARN; the later phases read this one.
 SUB_ARN_1="${SUB_ARN_2S}"
 
-# --- Phase 2a: a scope-only edit ---------------------------------------------
 echo "==> Phase 2a: FilterPolicyScope MessageAttributes -> MessageBody (in place)"
 CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -518,9 +352,6 @@ if [ "${SCOPE_2A}" != "MessageBody" ] || [ "$(filter_policy_of "${SUB_ARN_1}")" 
 fi
 echo "    OK: FilterPolicyScope MessageBody on ${SUB_ARN_1}, policy kept"
 
-# --- Phase 2d: a dead-letter queue added (#6835) -----------------------------
-# 2b then drops it with the filter; SNS clears a RedrivePolicy only with the
-# value omitted, and refused the empty string cdkd used to send there.
 echo "==> Phase 2d: RedrivePolicy -> ${DLQ_NAME} and a DeliveryPolicy (in place)"
 CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,dlq,delivery node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -538,7 +369,6 @@ if [ "${REDRIVE_2D}" != "${DLQ_ARN}" ]; then
   echo "FAIL: phase 2d: RedrivePolicy targets '${REDRIVE_2D}', expected ${DLQ_ARN}" >&2
   exit 1
 fi
-# The baseline the 2b removal arm reads (#7538): the policy is live.
 DELIVERY_2D=$(delivery_retries_of "${SUB_ARN_1}")
 if [ "${DELIVERY_2D}" != "3" ]; then
   echo "FAIL: phase 2d: DeliveryPolicy healthyRetryPolicy.numRetries is '${DELIVERY_2D}', expected 3" >&2
@@ -546,10 +376,7 @@ if [ "${DELIVERY_2D}" != "3" ]; then
 fi
 echo "    OK: RedrivePolicy -> ${DLQ_ARN} and DeliveryPolicy (numRetries 3) on ${SUB_ARN_1}"
 
-# --- Phase 2b: attributes dropped from the template --------------------------
 echo "==> Phase 2b: remove FilterPolicy, its scope, RedrivePolicy and DeliveryPolicy from the template (reset in place)"
-# The removal arm's premise (#7538): the 2b template genuinely LACKS the key.
-# Under WORKDIR, so `cleanup` removes it on any exit.
 SYNTH_2B="${WORKDIR}/synth-2b"
 CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,drop-filter node "${LOCAL_DIST}" synth \
   --region "${REGION}" --output "${SYNTH_2B}" >/dev/null
@@ -594,11 +421,6 @@ fi
 echo "    OK: FilterPolicy, RedrivePolicy and DeliveryPolicy cleared on ${SUB_ARN_1}; RawMessageDelivery still true"
 SUB_ARN_2="${SUB_ARN_1}"
 
-# --- Phase 2r: the same re-create in a deploy that then fails (#6731, #8001) --
-# The provider re-creates the subscription (delete, then Subscribe with policy
-# c on the message body), then Breaker fails the deploy. The rollback deletes
-# the new subscription first and re-creates 2b's, so AWS and state both hold no
-# policy afterwards.
 echo "==> Phase 2r: the 2c change in a deploy that fails after the re-create (rollback restores the 2b subscription)"
 FAIL_LOG_2R="$(mktemp)"
 FAIL_RC_2R=0
@@ -613,13 +435,8 @@ if [ "${FAIL_RC_2R}" -eq 0 ] || ! grep -qF 'Failed to create SSM parameter Break
   printf '%s\n' "${FAIL_TEXT_2R}" >&2
   exit 1
 fi
-# Sentinel: the subscription's replacement line, present whatever the rollback did.
 grep -qF 'Resource StandaloneSubscription was replaced' <<<"${FAIL_TEXT_2R}" \
   || { echo "FAIL: phase 2r premise: no replacement line for StandaloneSubscription (wording drift?)" >&2; printf '%s\n' "${FAIL_TEXT_2R}" >&2; exit 1; }
-# go-to-k/cdkd#8001: the provider unsubscribed first, so the rollback deletes the
-# new subscription first and re-creates 2b's (no policy). Before #8001 it
-# re-created first, and SNS answered with the LIVE new subscription, which the
-# rollback adopted with the failed deploy's policy c (#6731).
 if grep -qF 'Rollback failed for StandaloneSubscription' <<<"${FAIL_TEXT_2R}" \
   || ! grep -qE 'Reversing replacement of StandaloneSubscription .*deleting the new resource and re-creating the old one' <<<"${FAIL_TEXT_2R}"; then
   echo "FAIL: phase 2r: the rollback did not reverse the replacement delete-new-first (#8001)" >&2
@@ -657,14 +474,8 @@ if [ "${DRIFT_RC_2R}" -ne 0 ]; then
   exit 1
 fi
 echo "    OK: the rollback deleted the new subscription first and restored ${SUB_ARN_2R} with no policy; drift clean"
-# 2c reads the subscription the arm left.
 SUB_ARN_1=$(sub_arn)
 
-# --- Phase 2c: a policy and scope change in one deploy (#6509) ---------------
-# After 2b the subscription has no policy and the default scope (#7677 resets
-# it). A policy on the message body then needs both attributes
-# set, which the provider does by re-creating the subscription (Subscribe sets
-# the pair together). The diff must say "replacement", not "update".
 echo "==> Phase 2c: FilterPolicy c on the message body added after 2b (diff reports the replacement)"
 SCOPE_PRE_2C=$(aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "${SUB_ARN_1}" \
   --query 'Attributes.FilterPolicyScope' --output text)
@@ -678,7 +489,6 @@ CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,filter-c node "${LOCAL_DIST}" 
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --fail-on=destructive </dev/null >"${DIFF_LOG_2C}" 2>&1 || DIFF_RC_2C=$?
-# Sentinel: the resource row itself, independent of the note under it.
 if ! grep -qF '[~] StandaloneSubscription (AWS::SNS::Subscription)' "${DIFF_LOG_2C}"; then
   echo "FAIL: phase 2c: cdkd diff printed no update row for StandaloneSubscription" >&2
   cat "${DIFF_LOG_2C}" >&2
@@ -721,19 +531,9 @@ if [ "$(state_sub_physical_id)" != "${SUB_ARN_2C}" ] || [ "$(state_output Subscr
   exit 1
 fi
 echo "    OK: re-created as ${SUB_ARN_2C} with FilterPolicy kind=c, scope MessageBody; state in sync"
-# Later phases follow the subscription the replacement created.
 SUB_ARN_1="${SUB_ARN_2C}"
 SUB_ARN_2="${SUB_ARN_2C}"
 
-# --- Phase 2e: a scope-less policy after a dropped MessageBody filter (#7677) -
-# SNS keeps a subscription's scope while it holds no policy but stops listing
-# it, and applies the next policy under it. Dropping 2c's MessageBody filter
-# must reset the scope, so a later policy with no declared scope filters the
-# message attributes, as the template (and CloudFormation's default) says.
-# The fix has two halves (reset on removal, default scope sent before a policy
-# added to a subscription holding none); either alone turns this phase green,
-# and the API cannot show a hidden scope, so each half is pinned by unit tests
-# (sns-subscription-hidden-scope-7677, sns-subscription-in-place-update-4853).
 echo "==> Phase 2e: drop 2c's MessageBody filter, then add FilterPolicy d with no scope"
 CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,drop-filter node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -770,15 +570,7 @@ if [ "${SCOPE_2E}" != "MessageAttributes" ]; then
 fi
 echo "    OK: in place on ${SUB_ARN_2C}; FilterPolicy kind=d filters the message attributes"
 
-# --- Phase 3: an unreadable record ---------------------------------------
-# A malformed subscription ARN makes SNS answer `InvalidParameter` (measured
-# for `Unsubscribe`; `GetSubscriptionAttributes` validates the same ARN) —
-# not `NotFoundException`, so the in-place path's readback refuses, and cdkd
-# must fail the deploy without unsubscribing or subscribing anything.
 echo "==> Phase 3: corrupt the recorded physicalId so the readback is refused"
-# Checked at a USE (phase 2b's synth is the first) rather than only at creation: that is where a
-# re-ordering of the pre-run cleanup bites, and without it the failure is a bare
-# `No such file or directory` from a redirect 200 lines from the cause.
 if [ ! -d "${WORKDIR:-/nonexistent}" ]; then
   echo "FAIL: WORKDIR '${WORKDIR:-<unset>}' does not exist at first use." >&2
   echo "    It is created after the pre-run 'cleanup' call because cleanup removes it;" >&2
@@ -810,9 +602,6 @@ DEPLOY_OUT=$(env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
 DEPLOY_RC=$?
 set -e
 printf '%s\n' "${DEPLOY_OUT}"
-# Assert against a COLOR-STRIPPED copy: cdkd always emits ANSI (colors.ts has no
-# TTY check), and a warn line is wrapped whole, but the summary numbers are
-# wrapped individually — a literal grep across one would silently never match.
 DEPLOY_TXT=$(printf '%s' "${DEPLOY_OUT}" | sed $'s/\033\[[0-9;]*m//g')
 
 if [ "${DEPLOY_RC}" -eq 0 ]; then
@@ -821,9 +610,8 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
 fi
 echo "    OK: deploy exited ${DEPLOY_RC}"
 
-# Two INDEPENDENT markers from different producers, so "the condition did not
-# occur" stays distinguishable from "the wording moved and the grep went blind":
-# cdkd's own refusal, and SNS's `Invalid parameter` it wraps.
+# Two independent markers, cdkd's refusal and SNS's `Invalid parameter`, so changed wording is not
+# mistaken for the condition not occurring.
 READ_REFUSED=0
 if grep -q 'could not read its attributes' <<<"${DEPLOY_TXT}"; then
   READ_REFUSED=1
@@ -844,20 +632,11 @@ if [ "${READ_REFUSED}" -eq 0 ]; then
 fi
 echo "    OK: the readback of the malformed ARN was refused"
 
-# No replacement was attempted: `Failed to delete old subscription` is logged
-# only by the replacement path's Unsubscribe.
 if grep -q 'Failed to delete old subscription' <<<"${DEPLOY_TXT}"; then
   echo "FAIL: phase 3: cdkd attempted the replacement's Unsubscribe after the refused readback" >&2
   exit 1
 fi
 
-# THE discriminator. Pre-fix, cdkd went on to `Subscribe` while the old
-# subscription was still live; SNS answers that with `InvalidParameter ...
-# Subscription already exists with different attributes` (measured), so the
-# deploy failed either way and the AWS end state is identical. Only the ABSENCE
-# of SNS's message proves the create was never issued. SNS's text reaches only
-# the debug log since go-to-k/cdkd#2319 (this deploy is not --verbose), so the
-# create wrap's own prefix is the marker that is printed.
 if grep -qE 'already exists with different attributes|Failed to create SNS subscription' <<<"${DEPLOY_TXT}"; then
   echo "FAIL: phase 3: cdkd issued a Subscribe after the refused readback." >&2
   echo "    SNS refused it ('already exists with different attributes'): the create" >&2
@@ -866,7 +645,6 @@ if grep -qE 'already exists with different attributes|Failed to create SNS subsc
 fi
 echo "    OK: no Subscribe was issued"
 
-# ...and the live subscription is untouched.
 assert_exactly_one_subscription "phase 3"
 SUB_ARN_3=$(sub_arn)
 if [ "${SUB_ARN_3}" != "${SUB_ARN_2}" ]; then
@@ -880,10 +658,6 @@ if [ "${RAW_3}" != "true" ]; then
 fi
 echo "    OK: the old subscription ${SUB_ARN_3} is untouched"
 
-# --- Phase 4: repair + destroy ---------------------------------------------
-# The record still carries the malformed ARN, which `cdkd destroy` cannot
-# address. Repair it from AWS so the destroy under test is a REAL cdkd destroy
-# (the `integ-destroy` gate needs one) rather than the trap's direct deletes.
 echo "==> Phase 4: repair the recorded physicalId, then destroy"
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | python3 -c "
 import json, sys

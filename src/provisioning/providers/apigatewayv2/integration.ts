@@ -42,12 +42,6 @@ import {
   ORPHAN_LIST_PAGE_SIZE,
 } from './shared.js';
 
-// ─── AWS::ApiGatewayV2::Integration ───────────────────────────────
-/**
- * `createIntegration()`'s pre-flight: every check it makes on the bag before
- * any AWS call. It makes no call, so a destroy-then-create replacement runs it
- * BEFORE deleting the old integration (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function integrationCreatePreflight(
   logicalId: string,
   resourceType: string,
@@ -86,9 +80,6 @@ export async function createIntegration(
 
   try {
     const integrationUri = properties['IntegrationUri'] as string | undefined;
-    // Issue #2080: after an earlier ambiguous attempt, name the integration
-    // it may have made before a second CreateIntegration is sent. Detection
-    // only -- see `orphan-report.ts`.
     const reportOrphans = async (lookupWindow: AmbiguousCreateWindow): Promise<void> => {
       const aws = pasteableAwsCommand(log.mask);
       const regionArg = await this.orphanCommandRegionArg(aws);
@@ -161,8 +152,6 @@ export async function createIntegration(
 
     const integrationId = response.IntegrationId!;
     integrationsCreatedByThisProcess.add(injectiveKey(apiId, integrationId));
-    // Issue #4687: the SDK replayed this CreateIntegration inside its `send`, so
-    // an earlier attempt may have made one too. Detection only.
     const replayWindow = replayedSendWindow(response, attemptStartMs);
     if (replayWindow !== undefined) {
       await reportOrphans(replayWindow);
@@ -240,9 +229,6 @@ export async function deleteIntegration(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, which the delete classifiers
-    // read as "already deleted" on a `NotFound` needle: only the typed
-    // not-found above means this one is gone (go-to-k/cdkd#2319).
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
@@ -271,10 +257,7 @@ export async function readIntegration(
     const result: Record<string, unknown> = { ApiId: apiId };
     if (resp.IntegrationType !== undefined) result['IntegrationType'] = resp.IntegrationType;
 
-    // Class 1 — IntegrationUri is meaningless on MOCK integrations.
-    // AWS rejects an empty-string placeholder on MOCK with "Integration
-    // URI is not supported for MOCK integrations". Only emit when the
-    // discriminator (IntegrationType) requires a URI.
+    // AWS rejects even an empty `IntegrationUri` on MOCK integrations.
     const uriRequired =
       resp.IntegrationType === 'AWS' ||
       resp.IntegrationType === 'AWS_PROXY' ||
@@ -287,23 +270,12 @@ export async function readIntegration(
     result['IntegrationMethod'] = resp.IntegrationMethod ?? '';
     result['PayloadFormatVersion'] = resp.PayloadFormatVersion ?? '';
 
-    // TimeoutInMillis / RequestParameters / Description are
-    // user-controllable on CreateIntegration/UpdateIntegration — emit
-    // when present (no default-when-absent, matching the provider's
-    // convention). The drift comparator is state-keys-only, so
-    // emit-when-present cannot cause phantom drift.
     if (resp.TimeoutInMillis !== undefined) result['TimeoutInMillis'] = resp.TimeoutInMillis;
     if (resp.RequestParameters !== undefined) {
       result['RequestParameters'] = resp.RequestParameters;
     }
     if (resp.Description !== undefined) result['Description'] = resp.Description;
 
-    // Issue #609 backfill, same emit-when-present convention as above. These
-    // reads are not optional extras: the write side now delivers each of
-    // these properties, so a read side that stayed silent would leave every
-    // one of them permanently un-comparable — and `ResponseParameters` would
-    // additionally report phantom drift forever, because AWS returns the
-    // FLAT SDK map while the cdkd baseline holds the CFn list-of-pairs.
     if (resp.ConnectionId !== undefined) result['ConnectionId'] = resp.ConnectionId;
     if (resp.ConnectionType !== undefined) result['ConnectionType'] = resp.ConnectionType;
     if (resp.ContentHandlingStrategy !== undefined) {
@@ -334,16 +306,6 @@ export async function readIntegration(
   }
 }
 
-/**
- * `UpdateIntegration` keys on `(ApiId, IntegrationId)`. Mutable
- * fields cdkd manages: `IntegrationType` / `IntegrationUri` /
- * `IntegrationMethod` / `PayloadFormatVersion` / `TimeoutInMillis` /
- * `RequestParameters` / `Description`, plus the issue #609 backfill
- * (`ConnectionId` / `ConnectionType` / `ContentHandlingStrategy` /
- * `CredentialsArn` / `IntegrationSubtype` / `PassthroughBehavior` /
- * `RequestTemplates` / `ResponseParameters` / `TemplateSelectionExpression`
- * / `TlsConfig`).
- */
 export async function updateIntegration(
   this: ApiGatewayV2Provider,
   logicalId: string,
@@ -415,16 +377,8 @@ export async function updateIntegration(
     input.TimeoutInMillis = properties['TimeoutInMillis'] as number;
     changed = true;
   }
-  // IntegrationUri / IntegrationMethod / PayloadFormatVersion /
-  // TimeoutInMillis above: CloudFormation KEEPS the live value when each is
-  // removed, alone or beside another change (real CloudFormation A/B on
-  // HTTP_PROXY, Lambda AWS_PROXY and WebSocket MOCK integrations, #1160), so
-  // removal sends nothing. They pass through on change only.
-  // RequestParameters merges per key on the AWS side. On a deploy CloudFormation
-  // KEEPS a key that is dropped from the template (real CloudFormation A/B,
-  // #5004), so a removed key (or the whole block) sends nothing and stays live.
-  // `cdkd drift --revert` (`restoreFromAws`) clears a dropped key with an
-  // empty-string value instead (live-probed #1160 — `{}` does NOT clear).
+  // CFn keeps dropped `RequestParameters` keys; only a revert clears them, with an empty string
+  // (`{}` does not clear).
   if (restoreFromAws) {
     const merged = this.mapWithRemovals(
       properties['RequestParameters'],
@@ -443,9 +397,6 @@ export async function updateIntegration(
     input.RequestParameters = properties['RequestParameters'] as Record<string, string>;
     changed = true;
   }
-  // Description: CloudFormation KEEPS the live value when it is removed (real
-  // CloudFormation A/B, #5004), so removal sends nothing — an omitted member
-  // means "unchanged" in this API. Pass through on change only.
   if (
     properties['Description'] !== undefined &&
     properties['Description'] !== previousProperties['Description']
@@ -454,16 +405,8 @@ export async function updateIntegration(
     changed = true;
   }
 
-  // Issue #609 backfill — the ten properties below were previously DECLARED
-  // nowhere and delivered nowhere, so a template using any of them lost it
-  // silently. They pass through ON CHANGE ONLY.
-  //
-  // Removal: CloudFormation KEEPS the live value of ConnectionId /
-  // ConnectionType (on a VPC_LINK integration), ContentHandlingStrategy,
-  // CredentialsArn, PassthroughBehavior, RequestTemplates, ResponseParameters,
-  // TemplateSelectionExpression and TlsConfig, alone or beside another change
-  // (real CloudFormation A/B, #1160), so a removed one sends nothing.
-  // IntegrationSubtype is the exception, handled below.
+  // CloudFormation keeps a removed property's live value (except IntegrationSubtype), so removal
+  // sends nothing.
   if (
     properties['ConnectionId'] != null &&
     properties['ConnectionId'] !== previousProperties['ConnectionId']
@@ -501,45 +444,14 @@ export async function updateIntegration(
     input.IntegrationSubtype = properties['IntegrationSubtype'] as string;
     changed = true;
   }
-  // ...and IntegrationSubtype is ALSO re-sent when it did NOT change, which
-  // is the one place this provider's send-only-what-differs rule does not
-  // hold. `IntegrationSubtype` is the DISCRIMINATOR that makes an AWS_PROXY
-  // integration a service integration rather than a URI-based one, and
-  // UpdateIntegration re-validates the whole shape against the patch: with
-  // the subtype absent AWS reads the integration as URI-based and rejects
-  // the call with `Invalid integration URI specified`.
-  //
-  // Live A/B, 2026-08-11 us-east-1, on an EventBridge-PutEvents integration
-  // (found by the apigatewayv2-update-removal integ, not by the unit tests —
-  // a mocked client agrees with either shape):
-  //   RequestParameters alone                  -> BadRequestException
-  //   RequestParameters + IntegrationSubtype   -> OK
-  //
-  // The PREVIOUS side is the fallback because the constraint is about the
-  // LIVE integration, which stays a service integration while nothing turns it
-  // into a URI-based one.
-  //
-  // A REMOVED IntegrationSubtype follows CloudFormation (real CloudFormation
-  // A/B, #1160): removed alone or beside another change, its update FAILS with
-  // `Invalid integration URI specified`, and so does every UpdateIntegration
-  // without the subtype on a service integration, even an empty one (direct
-  // probe, same A/B). Removed in an update that also declares an
-  // IntegrationUri, it succeeds and the integration becomes URI-based. So a
-  // deploy refuses the first shape before any call, and for the second sends
-  // the update WITHOUT the live subtype (and with the declared URI, even when
-  // it equals the previous one). A rollback replay (`replayingState`) whose
-  // record declares an IntegrationUri restores that URI-based shape the same
-  // way; one whose record has no URI cannot be edited by the user, so it keeps
-  // the live subtype and warns. `cdkd drift --revert` names no removed
-  // property, so it keeps the fallback.
+  // On a service integration, re-send `IntegrationSubtype` even if unchanged, or AWS rejects the
+  // call. Omit it only when replaced by a declared `IntegrationUri`.
   const subtypeRemoved =
     context?.removedProperties !== undefined
       ? context.removedProperties.has('IntegrationSubtype')
       : previousProperties['IntegrationSubtype'] != null &&
         properties['IntegrationSubtype'] == null;
-  // Set when a rollback replay keeps a subtype its state record omits: what
-  // stays live is recorded, or the next deploy's previous side loses it and
-  // a later update would send no subtype (AWS refuses that).
+  // Record a subtype kept live by a rollback replay, or the next update omits it and AWS refuses.
   let effectiveProperties: Record<string, unknown> | undefined;
   if (
     subtypeRemoved &&
@@ -558,11 +470,8 @@ export async function updateIntegration(
     input.IntegrationUri = properties['IntegrationUri'] as string;
     changed = true;
   } else if (subtypeRemoved) {
-    // A rollback replay whose record has neither the subtype nor a URI. The
-    // PREVIOUS bag is not proof the subtype is live: on the revert-failed arm
-    // it is the FAILED attempt's bag, which never applied, and the context
-    // does not tell the two arms apart. So AWS is asked: only a subtype the
-    // integration really has is re-sent, recorded and warned about.
+    // The previous bag may be a failed attempt's that never applied, so ask AWS whether a subtype
+    // is live.
     let liveSubtype: string | undefined;
     try {
       liveSubtype = (
@@ -611,9 +520,6 @@ export async function updateIntegration(
     input.RequestTemplates = properties['RequestTemplates'] as Record<string, string>;
     changed = true;
   }
-  // ResponseParameters is COMPARED on the CFn side (the shape both the
-  // template and cdkd state carry) and converted only on the way out, so a
-  // no-op deploy does not re-send it.
   if (
     properties['ResponseParameters'] != null &&
     !this.deepEqual(properties['ResponseParameters'], previousProperties['ResponseParameters'])

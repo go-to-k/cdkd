@@ -1,10 +1,4 @@
-/**
- * #8040 batch 8, us-east-1 and us-west-2 (Device Farm). Each comparison
- * removed one property through Cloud Control and a CloudFormation change
- * set. Existing types keep their new measurements in their original batch.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts) */
 import { KEPT_13, RESET_13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_11, RESET_11, refused11, refusedViaCc11 } from './cc-top-level-removals-batch-11.js';
@@ -43,8 +37,6 @@ export function requiredInBatch8(property: string): CcRemovalMeasurement {
   };
 }
 
-// All six single-sibling controls succeeded and kept the removed value.
-// The SDK provider already skips an empty UpdateArchive request (#7538).
 const archiveSettings = ['Description', 'EventPattern', 'RetentionDays'] as const;
 function archiveSetting(property: (typeof archiveSettings)[number]): CcRemovalMeasurement {
   return {
@@ -226,10 +218,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       IssuerConfiguration: KEPT_10,
       KeyConfiguration: RESET_10,
       LambdaConfig: RESET_10,
-      // Removed together with a declared EnabledMfas, CloudFormation turns MFA
-      // OFF (#8672 shapes it, `withCognitoMfaOff`). With no EnabledMfas declared
-      // before either (an SMS pool's default factor), both engines keep MFA ON /
-      // OPTIONAL (us-east-1 2026-12-20, #8681), so cdkd sends the plain removal.
+      // With EnabledMfas never declared, both engines keep MFA ON / OPTIONAL, so the plain removal
+      // is sent.
       MfaConfiguration: refusedViaCc10(
         'Cognito cannot turn MFA off while EnabledMfas configures a factor',
         'remove EnabledMfas as well, or keep MfaConfiguration',
@@ -325,8 +315,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::EC2::TransitGateway',
     {
-      // Tags or an unchanged CIDR list alone still left the modify request
-      // empty. Do not extrapolate to explicit, stack-specific route table IDs.
+      // Do not extrapolate this measurement to explicit, stack-specific route table IDs.
       DefaultRouteTableAssociation: {
         ...BATCH_8,
         verdict: 'refuse-cfn-fails',
@@ -450,10 +439,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       MemorySize: RESET_10,
       RecursiveLoop: RESET_10,
       ReservedConcurrentExecutions: RESET_10,
-      // CloudFormation validates inline code against the runtime; Cloud
-      // Control reported success and AWS kept the runtime (#8673). With S3
-      // code both engines keep the runtime (measured 2026-12-19), so only
-      // the ZipFile shape is refused.
+      // With S3 code both engines keep the runtime, so only the ZipFile shape is refused.
       // cfn-verdict: cc-top-level-removal-refusals-batch-8
       Runtime: {
         ...refusedViaCc10(

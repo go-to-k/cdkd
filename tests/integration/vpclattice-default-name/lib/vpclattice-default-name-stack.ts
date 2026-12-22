@@ -4,22 +4,6 @@ import * as lattice from 'aws-cdk-lib/aws-vpclattice';
 import type { Construct } from 'constructs';
 
 /**
- * A VPC Lattice target group and service declared without a `name`
- * (issue #8063).
- *
- * The types have no SDK provider, so they go through Cloud Control. Their
- * schemas leave `Name` optional, and the create handler names an un-named one
- * `random-<uuid>` on EACH invocation: its re-invocation re-sends the create
- * under the same client token with another name, and VPC Lattice refuses it
- * ("The request uses the same client token as a previous, but non-identical
- * request"). The create failed on every stack and left the first target group
- * behind, still `CREATE_IN_PROGRESS`, so the remnant delete was refused and
- * the rollback could not delete the VPC. cdkd now fills a generated name on
- * the create (`FALLBACK_NAME_RULES`), as CloudFormation generates one.
- *
- * `CDKD_TEST_UPDATE=true` changes only mutable properties (the health check
- * path, the service's auth type), so both stay in place.
- *
  * covers: AWS::VpcLattice::TargetGroup
  * covers: AWS::VpcLattice::Service
  */

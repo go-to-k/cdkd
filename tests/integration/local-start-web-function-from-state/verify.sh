@@ -1,45 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd local start-web-function --from-state real-AWS integ test
-# (go-to-k/cdkd#5295)
-#
-# Deploys a Lambda Web Function with cdkd so its S3 state records the
-# execution role, then serves the deployed stack's endpoint locally with
-# `--from-state --assume-role` (bare). The revision's
-# `ServiceConfig.ExecutionRoleArn` is a `Fn::GetAtt` of a role in the stack,
-# so only cdkd's state can resolve it: the container must then run AS that
-# role, which the server itself proves by calling STS GetCallerIdentity.
-# Shell credentials answer with another ARN and FAIL the arm.
-#
-# Flow:
-#   1. A versioned code bucket this script owns, named with the run token.
-#   2. Synth (to read the asset's `<hash>.zip` key), upload web/ zipped under
-#      that key, deploy with the object's version id.
-#   3. Wait until the role is assumable by the caller.
-#   4. Boot `cdkd local start-web-function <Stack>/Endpoint --from-state
-#      --assume-role`; assert cdkd auto-resolved the role from state and
-#      printed no fallback warning; GET /whoami must answer
-#      `assumed-role/<role>/...` and ROLE_NAME (a Ref) resolved to the role.
-#   5. SIGTERM; no `cdkd-local-webfn-*` container left.
-#   6. cdkd destroy; the function, endpoint, role, log groups, state file and
-#      code bucket are gone.
-#
-#     AWS_REGION=us-east-1 STATE_BUCKET=cdkd-state-<accountId> \
-#       bash tests/integration/local-start-web-function-from-state/verify.sh
-#
-# Requires Docker. Uses host port 18480.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -60,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -76,20 +37,15 @@ FN_NAME="${PREFIX}-fn"
 ROLE_NAME="${PREFIX}-${REGION}"
 BASE_IMAGE="public.ecr.aws/lambda/nodejs:24"
 PORT=18480
-# cdk-local names a container `cdkd-local-webfn-<pid of the cdkd process>-<rand>`.
-# Every container check and removal is scoped to the pid of the serve THIS
-# script started, so a peer run in a parallel wave is neither reported nor killed.
+# Scope container checks and removal to this script's serve pid so parallel runs are never killed.
 CONTAINER_PREFIX="cdkd-local-webfn-"
 OUT_FILE="$(mktemp)"
 WORK=""
 CDKD_PID=""
-# The pid of the serve, kept after stop_server clears CDKD_PID.
 SERVE_PID=""
 DEPLOYED=0
 CLEANED_UP=0
 
-# The cloud runtime is arm64-only and the command defaults to linux/arm64. On
-# an amd64 host, run the container natively instead of under emulation.
 case "$(uname -m)" in
   arm64 | aarch64) PLATFORM="linux/arm64"; PLATFORM_ARGS=() ;;
   *) PLATFORM="linux/amd64"; PLATFORM_ARGS=(--platform linux/amd64) ;;
@@ -106,7 +62,6 @@ fi
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 CODE_BUCKET="${NAME_PREFIX}-${RUN_TOKEN}-code-${ACCOUNT}-${REGION}"
 export CDKD_WEBFN_RUN="${RUN_TOKEN}" CODE_BUCKET
-# A placeholder until the upload returns the real version id (synth only).
 export CODE_VERSION="pending"
 
 stop_server() {
@@ -121,13 +76,11 @@ stop_server() {
   CDKD_PID=""
 }
 
-# Identifiers of every resource of a type under the web function.
 cc_ids() { # usage: cc_ids <type>
   aws cloudcontrol list-resources --type-name "$1" --resource-model "{\"FunctionName\":\"${FN_NAME}\"}" \
     --region "${REGION}" --query 'ResourceDescriptions[].Identifier' --output text
 }
 
-# Best-effort Cloud Control delete that waits for the request to settle.
 cc_delete() { ( # usage: cc_delete <type> <identifier>
   set +eu
   token="$(aws cloudcontrol delete-resource --type-name "$1" --identifier "$2" --region "${REGION}" \
@@ -141,8 +94,8 @@ cc_delete() { ( # usage: cc_delete <type> <identifier>
   done
 ) }
 
-# Delete everything this run's token named. The guard keeps an empty or
-# foreign token from widening the log-group listing to the account.
+# The guard keeps an empty or foreign run token from widening the log-group deletion to the
+# account.
 reap_run() { (
   set +eu
   case "${RUN_TOKEN:-}" in
@@ -173,7 +126,6 @@ reap_run() { (
   aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
 ) }
 
-# Every version and delete marker of every object, then the bucket.
 reap_code_bucket() { (
   set +eu
   aws s3api list-object-versions --bucket "${CODE_BUCKET}" \
@@ -281,7 +233,7 @@ echo "==> Waiting for ${ROLE_ARN} to be assumable by the caller"
 role_ready=0
 assume_err=""
 for _ in $(seq 1 30); do
-  # Only the error text is kept; the issued credentials go to /dev/null.
+  # Keep the redirect order: only error text is captured; the issued credentials go to /dev/null.
   if assume_err="$(aws sts assume-role --role-arn "${ROLE_ARN}" --role-session-name cdkd-5295-probe \
        --query 'Credentials.Expiration' --output text 2>&1 >/dev/null)"; then
     role_ready=1
@@ -291,7 +243,6 @@ for _ in $(seq 1 30); do
 done
 [ "${role_ready}" = 1 ] || { echo "FAIL: ${ROLE_ARN} never became assumable; last error: ${assume_err}" >&2; exit 1; }
 
-# Control: the caller is not already the role, or the arm below proves nothing.
 CALLER_ARN="$(aws sts get-caller-identity --query Arn --output text)"
 case "${CALLER_ARN}" in
   *":assumed-role/${ROLE_NAME}/"*) echo "FAIL: the caller already runs as ${ROLE_NAME}: ${CALLER_ARN}" >&2; exit 1 ;;
@@ -339,14 +290,11 @@ DEPLOYED=0
 echo "==> Orphan verification"
 assert_gone "endpoint prod of ${FN_NAME} still exists after destroy" \
   aws lambda-web get-web-function-endpoint --function-name "${FN_NAME}" --endpoint-name prod --region "${REGION}"
-# A revision cannot outlive its function, so the function probe covers it.
 assert_gone "web function ${FN_NAME} still exists after destroy" \
   aws lambda-web get-web-function --function-name "${FN_NAME}" --region "${REGION}"
 assert_gone "role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-# The log groups Lambda creates for the function are not stack resources:
-# removed here, so a passing run leaves none behind, then asserted gone.
 for lg in $(aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/web/${PREFIX}-" \
   --region "${REGION}" --query 'logGroups[].logGroupName' --output text); do
   [ "${lg}" = "None" ] && continue

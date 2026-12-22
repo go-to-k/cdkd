@@ -1,38 +1,3 @@
-/**
- * Discrimination tests for the real-AWS network fence installed by
- * `tests/setup.ts` (issue #2081).
- *
- * The fence exists because a provider that constructs its own SDK client
- * escapes a `getAwsClients` mock and transacts with real AWS from a unit test.
- * These tests must prove BOTH directions:
- *
- *   - it fires on a real SDK client's outbound call, on a provider that
- *     self-constructs its client, on a raw AWS-bound socket, and on every
- *     link-local credential endpoint; and
- *   - it does NOT fire on ordinary local traffic, so a fence that refused every
- *     outbound connection could not pass this file.
- *
- * It must also pin WHICH LAYER refuses. Layer 2 (`net.Socket.prototype.connect`)
- * is reached synchronously from inside the `http.ClientRequest` constructor, so
- * every layer-1 case throws the same marker and the same host with layer 1
- * deleted. The `(via node:https.request())` / `(via node:http.request())`
- * assertions below are the only thing that reddens when layer 1 goes missing.
- *
- * Every test that expects a refusal calls `expectAwsFenceViolation()` first.
- * That is the setup file's per-test opt-out from its own `afterEach` reporter,
- * which otherwise fails any test that reached AWS — the reporter is what makes
- * an escape visible to the 142 `tests/unit/**` assertions written as a bare
- * `rejects.toThrow()`, all of which the refusal itself would satisfy.
- *
- * The one deliberate exception is the "REPORTER itself" block near the bottom.
- * Its two arms are the ones the reporter cannot show in-band — "armed but never
- * tripped" and "an unarmed violation" — since each would fail the very test
- * asserting on it. They drive the setup file's exported audit seams instead
- * (`drainAwsFenceViolations` / `drainAwsFenceExpectation` /
- * `auditAwsFenceViolations`), so the ledger is emptied before the `afterEach`
- * that would otherwise redden them.
- */
-
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -50,19 +15,11 @@ import {
 
 const FENCE_MARKER = '[cdkd unit-test AWS fence]';
 
-/** Explicit dummy credentials: proves the fence is at the NETWORK layer, not the credential layer. */
 const DUMMY_CREDENTIALS = {
   accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
   secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
 };
 
-/**
- * The hole issue #2081 reported, reproduced against a REAL provider:
- * `BudgetsBudgetProvider` resolves the account id through
- * `getAwsClients().sts` — which this mock does isolate — and then sends
- * `DescribeBudget` through a `BudgetsClient` it constructs ITSELF, which the
- * mock cannot reach.
- */
 const mockStsSend = vi.hoisted(() => vi.fn());
 vi.mock('../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({ sts: { send: mockStsSend } }),
@@ -70,7 +27,6 @@ vi.mock('../../src/utils/aws-clients.js', () => ({
 
 import { BudgetsBudgetProvider } from '../../src/provisioning/providers/budgets-budget-provider.js';
 
-/** Collect `message` down an error's `cause` chain (undici and the SDK both wrap). */
 const messageChain = (error: unknown): string => {
   const messages: string[] = [];
   for (let e: unknown = error; e instanceof Error; e = (e as { cause?: unknown }).cause) {
@@ -80,12 +36,8 @@ const messageChain = (error: unknown): string => {
 };
 
 /**
- * Run a request the fence must LET THROUGH, and dispose of the live
- * `ClientRequest` it returns.
- *
- * Every non-refused row points at 127.0.0.1 / localhost on port 1, where
- * nothing listens: the connection fails asynchronously, so without an 'error'
- * listener the rejection surfaces against whichever test happens to be running.
+ * A request the fence lets through still fails to connect, asynchronously: without an 'error'
+ * listener it surfaces in whichever test is running.
  */
 const expectNoFence = (call: () => http.ClientRequest, why?: string): void => {
   let request: http.ClientRequest | undefined;
@@ -139,9 +91,6 @@ describe('AWS network fence — fires on real AWS traffic', () => {
       secretAccessKey: process.env['AWS_SECRET_ACCESS_KEY'],
       sessionToken: process.env['AWS_SESSION_TOKEN'],
     };
-    // Pin credential + region resolution to dummies so the case measures the
-    // FENCE and not the runner's ambient AWS config. It still reaches the wire:
-    // an env credential resolves without any network of its own.
     process.env['AWS_REGION'] = 'us-east-1';
     process.env['AWS_ACCESS_KEY_ID'] = DUMMY_CREDENTIALS.accessKeyId;
     process.env['AWS_SECRET_ACCESS_KEY'] = DUMMY_CREDENTIALS.secretAccessKey;
@@ -153,8 +102,6 @@ describe('AWS network fence — fires on real AWS traffic', () => {
         .getAttribute('cdkd-fence-probe-budget', 'AWS::Budgets::Budget', 'Arn', 'Budget')
         .catch((e: unknown) => e);
 
-      // The `getAwsClients` half WAS isolated — that is exactly why the hole is
-      // invisible without this fence.
       expect(mockStsSend).toHaveBeenCalledTimes(1);
 
       const chain = messageChain(error);
@@ -184,16 +131,14 @@ describe('AWS network fence — fires on real AWS traffic', () => {
     expect(() => https.request({ hostname: 'cloudcontrolapi.us-east-1.amazonaws.com' })).toThrow(
       FENCE_MARKER
     );
-    // China partition + the newer *.api.aws suffix.
     expect(() => https.request({ host: 's3.cn-north-1.amazonaws.com.cn' })).toThrow(FENCE_MARKER);
     expect(() => https.request({ host: 'bedrock.us-east-1.api.aws' })).toThrow(FENCE_MARKER);
   });
 
   it('names LAYER 1 as the refusing layer, so deleting layer 1 cannot stay green', () => {
     expectAwsFenceViolation();
-    // Layer 2 is reached synchronously from the `http.ClientRequest`
-    // constructor and produces the same marker and the same host, so the LABEL
-    // is the only discriminator between the two layers.
+    // Layer 2 throws the same marker and host, so only the `(via node:...)` label proves layer 1
+    // ran.
     expect(() => https.request({ hostname: 'sqs.us-east-1.amazonaws.com' })).toThrow(
       '(via node:https.request())'
     );
@@ -210,21 +155,12 @@ describe('AWS network fence — fires on real AWS traffic', () => {
 
   it('reads the host the way Node does when request(url, options) disagree', () => {
     expectAwsFenceViolation();
-    // Node merges the two arguments into one options object and resolves
-    // `options.hostname || options.host`. The URL contributes `hostname`, so an
-    // options `hostname` overrides it and this connects to AWS despite the URL.
-    // Taking the first argument that yields a host would read `127.0.0.1` and
-    // wave it through at layer 1.
     expect(() =>
       http.request('http://127.0.0.1/', { hostname: 'sqs.us-east-1.amazonaws.com' })
     ).toThrow('(via node:http.request())');
 
-    // The INVERSE, and the reason a last-writer-wins walk was wrong: an options
-    // `host` does NOT beat a URL. Measured on Node 24.15.0 by recording the host
-    // handed to `net.Socket.prototype.connect` — this call connects to
-    // 127.0.0.1, so refusing it would be a FALSE POSITIVE. This assertion used
-    // to read `.toThrow(FENCE_MARKER)` with a comment claiming Node honours
-    // `host` here; it does not.
+    // Node ignores `options.host` when a URL is given: this connects to 127.0.0.1, so refusing it
+    // is a false positive.
     expectNoFence(() =>
       http.request('http://127.0.0.1:1/', { host: 'sqs.us-east-1.amazonaws.com' })
     );
@@ -232,9 +168,6 @@ describe('AWS network fence — fires on real AWS traffic', () => {
 
   it('matches Node over the whole {url, hostname, host} merge table', () => {
     expectAwsFenceViolation();
-    // Every `connects` value below was MEASURED on Node 24.15.0 by replacing
-    // `net.Socket.prototype.connect` with a recorder, not reasoned about — a
-    // previous round of this file got the third row backwards by reasoning.
     const AWS = 'sqs.us-east-1.amazonaws.com';
     const cases: ReadonlyArray<{
       readonly why: string;
@@ -289,8 +222,6 @@ describe('AWS network fence — fires on real AWS traffic', () => {
 
   it('leaves the URL host standing when the options object names no host', () => {
     expectAwsFenceViolation();
-    // The overwhelmingly common two-argument shape: the options carry a method,
-    // not a host. The URL must still be what is checked.
     expect(() =>
       http.request('http://sqs.us-east-1.amazonaws.com/', { method: 'POST' })
     ).toThrow(FENCE_MARKER);
@@ -312,7 +243,6 @@ describe('AWS network fence — fires on real AWS traffic', () => {
       expect(() => https.request({ host }), why).toThrow(FENCE_MARKER);
     }
 
-    // A `URL` instance, not a string, is a first-class argument form.
     expect(() => https.request(new URL('https://sqs.us-east-1.amazonaws.com/'))).toThrow(
       '(via node:https.request())'
     );
@@ -360,10 +290,8 @@ describe('AWS network fence — fires on real AWS traffic', () => {
 
   it('refuses connect(port, host) called directly on the prototype', () => {
     expectAwsFenceViolation();
-    // `net.connect(port, host)` normalizes into the OPTIONS form before it
-    // reaches `Socket.prototype.connect` (measured: the wrapper receives
-    // `[[{ port, host }, null]]`), so the numeric-first branch is reachable
-    // only this way — and it IS reachable, which is why it is not dead code.
+    // Only a direct `socket.connect(port, host)` reaches the numeric-first branch; `net.connect`
+    // passes the options form.
     const socket = new net.Socket();
     expect(() => socket.connect(443, 'lambda.us-east-1.amazonaws.com')).toThrow(
       /net\.Socket\.prototype\.connect/
@@ -376,20 +304,11 @@ describe('AWS network fence — fires on real AWS traffic', () => {
     const error = await fetch('https://sts.us-east-1.amazonaws.com/').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
 
-    // undici wraps connector failures, so walk the cause chain.
     expect(messageChain(error)).toContain(FENCE_MARKER);
   });
 });
 
 describe('AWS network fence — the remedy names the package for the REFUSED endpoint', () => {
-  /**
-   * The message the fence throws for one endpoint.
-   *
-   * The refusal is a REAL one — layer 1 raising on `https.request` — so these
-   * tests exercise the same path a leaked client takes, not a synthetic
-   * re-statement of the remedy builder. Layer 1 throws before a socket exists,
-   * so nothing here leaves a live handle behind.
-   */
   const refusalMessageFor = (host: string): string => {
     try {
       https.request({ host });
@@ -404,16 +323,9 @@ describe('AWS network fence — the remedy names the package for the REFUSED end
     const message = refusalMessageFor('application-autoscaling.us-east-1.amazonaws.com');
 
     expect(message).toContain('application-autoscaling.us-east-1.amazonaws.com');
-    // The whole point: the host runs "autoscaling" together, the package splits
-    // it. A naive host -> package transform emits the second string below,
-    // which is not a package that exists — and `.claude/rules/testing.md`
-    // records that a mis-spelled vi.mock target is silently INERT, so shipping
-    // it would be worse than shipping no name.
     expect(message).toContain("vi.mock('@aws-sdk/client-application-auto-scaling'");
     expect(message).toContain('ApplicationAutoScalingClient: vi.fn(');
     expect(message).not.toContain('@aws-sdk/client-application-autoscaling');
-    // And it must not fall back on the hardcoded package the message used to
-    // name for every host, which is the defect this arm exists to pin.
     expect(message).not.toContain('@aws-sdk/client-route-53');
   });
 
@@ -433,15 +345,11 @@ describe('AWS network fence — the remedy names the package for the REFUSED end
 
     expect(message).toContain('sqs.us-east-1.amazonaws.com');
     expect(message).toContain('no package mapping for');
-    // The strong form of "does not guess": for an unmapped endpoint the message
-    // contains no `@aws-sdk/client-*` string at all, so there is nothing a
-    // reader can copy that would resolve to the wrong package — or to none.
     expect(message).not.toContain('@aws-sdk/client-');
   });
 
   it('names no package when SEVERAL endpoints were refused at once', () => {
-    // No arming here: the ledger is drained by hand below, exactly as the
-    // REPORTER block does, so the file's `afterEach` sees a clean test.
+    // Do not arm the opt-out: the ledger is drained by hand so `afterEach` sees a clean test.
     refusalMessageFor('route53.amazonaws.com');
     refusalMessageFor('application-autoscaling.us-east-1.amazonaws.com');
 
@@ -451,30 +359,14 @@ describe('AWS network fence — the remedy names the package for the REFUSED end
     const verdict = auditAwsFenceViolations(violations, false);
     expect(verdict).toContain('route53.amazonaws.com');
     expect(verdict).toContain('application-autoscaling.us-east-1.amazonaws.com');
-    // One package printed beside two hosts would re-create the mis-direction
-    // this whole derivation exists to remove.
     expect(verdict).not.toContain('@aws-sdk/client-');
-    // ...but the REASON must stay true: both of these hosts ARE mapped, so the
-    // unmapped-endpoint sentence would be a fresh false claim in its place.
     expect(verdict).toContain('Several endpoints were refused');
     expect(verdict).not.toContain('no package mapping for');
   });
 });
 
 describe('AWS network fence — the REPORTER itself', () => {
-  /**
-   * The two arms below are the ones the reporter cannot demonstrate in-band:
-   * each of them, left alone, would FAIL the very test asserting on it. So they
-   * drive `auditAwsFenceViolations()` — the pure decision that `tests/setup.ts`
-   * `afterEach` and `afterAll` both call — with input drained out of the real
-   * ledger and the real opt-out flag. Nothing here is a synthetic re-statement
-   * of the rule: the ledger entry comes from a genuine refusal, and the flag
-   * comes from a genuine `expectAwsFenceViolation()`.
-   */
-
   it('fails a test that ARMS the opt-out and never trips the fence', () => {
-    // Arm it for real, then drain the flag so this test itself stays green —
-    // draining is exactly what the setup file's `afterEach` does.
     expectAwsFenceViolation();
     const armed = drainAwsFenceExpectation();
     expect(armed, 'expectAwsFenceViolation() must set the flag the audit reads').toBe(true);
@@ -486,29 +378,18 @@ describe('AWS network fence — the REPORTER itself', () => {
   });
 
   it('fails a test that trips the fence WITHOUT arming the opt-out', () => {
-    // Deliberately NO expectAwsFenceViolation() here — this is the unarmed
-    // shape, the one a real escape has.
     expect(() => https.request({ host: 'sqs.us-east-1.amazonaws.com' })).toThrow(FENCE_MARKER);
 
     const violations = drainAwsFenceViolations();
     expect(violations, 'the refusal must be RECORDED, not merely thrown').toHaveLength(1);
     expect(violations[0]).toContain('sqs.us-east-1.amazonaws.com');
-    // Finding 4: the ledger entry names where it came from, so the report is
-    // self-locating even if a future pool shares a worker across test files.
     expect(violations[0]).toContain('aws-network-fence.test.ts');
     expect(violations[0]).toContain('WITHOUT arming');
 
     const verdict = auditAwsFenceViolations(violations, false);
     expect(verdict).toContain(FENCE_MARKER);
-    // Finding 3: the file, not the test — a module-top-level or `beforeAll`
-    // escape is reported against a test that never made the call.
     expect(verdict).toContain('this test file reached real AWS');
     expect(verdict).toContain('sqs.us-east-1.amazonaws.com');
-    // The remedy half must ride along on the report, not only on the throw.
-    // `sqs` is not a row of the fence's package map, so the report must say so
-    // rather than name a package — the message used to hardcode
-    // `@aws-sdk/client-route-53` here, which told the reader to add a mock that
-    // isolates nothing.
     expect(verdict).toContain('Remedy: mock the SDK PACKAGE');
     expect(verdict).toContain('no package mapping for');
     expect(verdict).not.toContain('@aws-sdk/client-');
@@ -567,13 +448,8 @@ describe('AWS network fence — NEGATIVE CONTROL: local traffic is untouched', (
   });
 
   it('allows a non-AWS hostname that merely contains "amazonaws"', () => {
-    // Suffix matching must be anchored: none of these is an AWS endpoint.
-    //
-    // `notamazonaws.com` is REGISTRABLE, so it is the one hostname here that a
-    // real resolver would answer. The stub `lookup` keeps this a unit test —
-    // without it the case does live DNS (and, on a hit, a TCP handshake), which
-    // is both a flake offline and an outbound call from a suite whose entire
-    // point is that it makes none. The other two use RFC 2606 reserved TLDs.
+    // `notamazonaws.com` is registrable: the stub `lookup` prevents live DNS and an outbound
+    // connection.
     const lookup: LookupFunction = ((
       _hostname: string,
       options: { all?: boolean },

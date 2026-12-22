@@ -4,10 +4,8 @@ import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 
 /**
- * The toolkit stack does not exist or has no `BucketName` output — the one
- * lookup failure a caller may fall back from. Every other failure (access
- * denied, throttling) is a plain `AssetError` and must not be read as "no
- * toolkit stack".
+ * Only this error permits fallback; access-denied or throttling must not be read as "no toolkit
+ * stack".
  */
 export class CdkToolkitBucketMissingError extends AssetError {
   constructor(message: string) {
@@ -17,15 +15,8 @@ export class CdkToolkitBucketMissingError extends AssetError {
   }
 }
 
-/** CDK CLI `DEFAULT_TOOLKIT_STACK_NAME`. */
 export const CDK_TOOLKIT_STACK_NAME = 'CDKToolkit';
 
-/**
- * The CDK bootstrap bucket the CDK CLI publishes legacy file assets to: the
- * toolkit stack's `BucketName` output. Read from CloudFormation because a
- * legacy stack names no bucket (unlike a modern manifest), and the output is
- * right for a custom qualifier and a custom `--toolkit-bucket-name` alike.
- */
 export async function lookupCdkToolkitBucket(region: string, accountId: string): Promise<string> {
   const { CloudFormationClient, DescribeStacksCommand } =
     await import('@aws-sdk/client-cloudformation');

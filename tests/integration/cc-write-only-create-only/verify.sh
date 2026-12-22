@@ -1,35 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Cloud Control UPDATE of a write-only key holding a
-# create-only path (go-to-k/cdkd#4416).
-# Deploys a Cognito ManagedLoginBranding (write-only + create-only ClientId),
-# a Kinesis-source Pipe (write-only SourceParameters holding the create-only
-# StartingPosition) and a CodePipeline CustomActionType (create-only Settings /
-# ConfigurationProperties holding write-only leaves), then updates a MUTABLE
-# property of each. Cloud Control refused all three updates while cdkd re-added
-# the unchanged key ("createOnlyProperties [...] cannot be updated"). Asserts
-# all three land in place (same ids, new values readable from AWS), then
-# destroys clean.
-#
-# go-to-k/cdkd#4423: the pipe's UPDATE also changes the mutable
-# `KinesisStreamParameters.BatchSize` beside the create-only StartingPosition,
-# which Cloud Control cannot express at all, so the type gained an SDK
-# provider. Before the UPDATE the pipe's record is rewritten to
-# provisionedBy=cc-api -- what every pipe an earlier cdkd deployed carries --
-# after asserting Cloud Control addresses the pipe by the SAME id cdkd stored.
-# The UPDATE must then return the pipe to the SDK provider in place.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcWriteOnlyCreateOnly"
@@ -61,13 +32,12 @@ PIPE="${STACK}-pipe"
 STREAM="${STACK}-src"
 QUEUE="${STACK}-tgt"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# A deleted custom action version is never reusable: one per run, both deploys.
+# A deleted custom action version is never reusable: one per run, shared by both deploys.
 CDKD_ACTION_VERSION="r$(date +%s | tail -c 9)"
 export CDKD_ACTION_VERSION
 ACCOUNT=""
 
-# The pool id by its exact name, or empty. `|| return 1` keeps a failed
-# listing from reading as "no pool".
+# `|| return 1` keeps a failed listing from reading as "no pool".
 pool_id() {
   local out
   out=$(aws cognito-idp list-user-pools --max-results 60 --region "${REGION}" \
@@ -111,7 +81,6 @@ echo "==> Pre-run cleanup"; cleanup
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 ACTION_ARN="arn:aws:codepipeline:${REGION}:${ACCOUNT}:actiontype:Custom/Test/CdkdWoCo/${CDKD_ACTION_VERSION}"
 
-# Prints "<branding id> <colorSchemeMode>" for the pool's one client.
 branding() {
   local p c out
   p=$(pool_id) || return 1
@@ -123,18 +92,15 @@ branding() {
     --output text) || return 1
   printf '%s' "${out}"
 }
-# Prints the custom action's `phase` tag value.
 action_tag() {
   aws codepipeline list-tags-for-resource --resource-arn "${ACTION_ARN}" --region "${REGION}" \
     --query "tags[?key=='phase'].value | [0]" --output text
 }
-# Prints "<CreationTime> <Description> <StartingPosition> <BatchSize>".
 pipe_desc() {
   aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" \
     --query '[CreationTime, Description, SourceParameters.KinesisStreamParameters.StartingPosition, SourceParameters.KinesisStreamParameters.BatchSize]' --output text
 }
 PIPE_TYPE="AWS::Pipes::Pipe"
-# Prints a jq path under the pipe's state record, or "" when absent.
 pipe_record() {
   local state
   state=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -) || return 1
@@ -163,12 +129,11 @@ PIPE_LOGICAL=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg t "
 [ "${PIPE_ID}" = "${PIPE}" ] || { echo "FAIL: #4423 premise: pipe physicalId is '${PIPE_ID}', expected '${PIPE}'" >&2; exit 1; }
 PRE_LAYER=$(pipe_record .provisionedBy) || exit 1
 [ "${PRE_LAYER}" = "sdk" ] || { echo "FAIL: #4423 premise: a fresh pipe is provisionedBy '${PRE_LAYER}', expected sdk" >&2; exit 1; }
-# Parity, observed: Cloud Control reads the pipe by the id cdkd stored.
 CC_ID=$(aws cloudcontrol get-resource --type-name "${PIPE_TYPE}" --identifier "${PIPE_ID}" \
   --region "${REGION}" --query 'ResourceDescription.Identifier' --output text)
 [ "${CC_ID}" = "${PIPE_ID}" ] || { echo "FAIL: #4423: Cloud Control's identifier '${CC_ID}' differs from cdkd's physicalId '${PIPE_ID}'" >&2; exit 1; }
-# Assignments, not argument substitutions, so a failed read or jq aborts here
-# under `set -e` instead of uploading an empty state file.
+# Use assignments, not argument substitutions: a failed read or jq must abort, not upload empty
+# state.
 SEED_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
 SEEDED=$(echo "${SEED_STATE}" | jq --arg t "${PIPE_TYPE}" '.resources |= with_entries(if .value.resourceType == $t then .value.provisionedBy = "cc-api" else . end)')
 printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
@@ -204,7 +169,6 @@ POST_ID=$(pipe_record .physicalId) || exit 1
 [ "${POST_LAYER}" = "sdk" ] || { echo "FAIL: #4423: the cc-api pipe record did not flip to sdk (got '${POST_LAYER}')" >&2; exit 1; }
 [ "${POST_ID}" = "${PIPE_ID}" ] || { echo "FAIL: #4423: the flip changed the physicalId (${PIPE_ID} -> ${POST_ID})" >&2; exit 1; }
 UPDATE_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${UPDATE_LOG}")"
-# Sentinel: a flip with no line means the wording drifted.
 if ! grep -qF "${PIPE_LOGICAL} (${PIPE_TYPE}): moving to the SDK provider" <<<"${UPDATE_PLAIN}"; then
   echo "FAIL: #4423: the record flipped, but no 'moving to the SDK provider' line names ${PIPE_LOGICAL} -- the wording drifted" >&2
   exit 1
@@ -216,8 +180,8 @@ echo "    OK: all updated in place (branding ${BID2} DARK; pipe v2 BatchSize 5 o
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# Pipe delete is async (DELETING -> gone), and the SDK provider's delete waits
-# for it (#4423): the pipe is already gone the moment destroy returns.
+# No retry on purpose: the SDK provider's delete waits out DELETING, so the pipe is gone when
+# destroy returns.
 assert_gone "pipe ${PIPE} still exists right after destroy (the delete did not wait for DELETING to end)" \
   aws pipes describe-pipe --name "${PIPE}" --region "${REGION}"
 LEFT=$(pool_id) || exit 1

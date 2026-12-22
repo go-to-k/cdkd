@@ -9,16 +9,8 @@ type Bag = Record<string, unknown>;
 const isBag = (v: unknown): v is Bag => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
- * go-to-k/cdkd#8477: Cloud Control's `GetResource` of an `AWS::EC2::Instance`
- * reports each `BlockDeviceMappings[].Ebs.DeleteOnTermination` minutes behind
- * EC2 (measured us-east-1, 2026-12-17: ~5 minutes after an out-of-band
- * `ModifyInstanceAttribute`, and after the handler's own write), so a read
- * right after a revert showed the reverted flag as not applied, and a drift
- * read right after an out-of-band flip showed none. Each mapping's flag is
- * replaced in `model` (in place) by what `DescribeInstances` reports for its
- * device, where EC2 names that device exactly once with a boolean flag. Any
- * failure leaves the model as Cloud Control returned it (the read before
- * this existed), logged at debug.
+ * Cloud Control's GetResource lags EC2 by minutes on DeleteOnTermination; overlay the flags from
+ * DescribeInstances.
  */
 export async function overlayLiveDeleteOnTermination(
   this: CloudControlProvider,

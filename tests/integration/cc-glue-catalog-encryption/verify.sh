@@ -1,52 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#7241.
-#
-# `AWS::Glue::DataCatalogEncryptionSettings` is ACCOUNT-level (one per
-# account and region) and Cloud Control-routed. Its read model keeps
-# `EncryptionAtRest.SseAwsKmsKeyId` beside SSE-KMS and
-# `ConnectionPasswordEncryption.KmsKeyId` beside password encryption, and
-# `cdkd drift --revert` replaces the whole `DataCatalogEncryptionSettings`
-# with that read-back. Reverting an out-of-band SSE-KMS to the template's
-# DISABLED therefore sent the key and failed ("EncryptionMode is NONE but
-# KmsKeyId is specified"); so did reverting password encryption to false
-# (InvalidInputException).
-#
-# The fixture changes an account-level setting: the settings found before the
-# run are saved first and put back on EVERY exit (the EXIT / INT / TERM
-# traps), and the last phase asserts they were.
-#
-# Phases:
-#   1. Save the account's settings. Deploy v1 (at rest DISABLED, password
-#      encryption on). Premise: Cloud Control provisioned.
-#   2. `cdkd drift` exits 0.
-#   3. Out of band: at rest SSE-KMS (AWS managed key).
-#   4. `cdkd drift` exits 1 naming the mode.
-#   5. `cdkd drift --revert -y` exits 0: at rest DISABLED again, no key.
-#   6. `cdkd drift` exits 0.
-#   7. Deploy v2 (at rest SSE-KMS, password encryption off).
-#   8. `cdkd drift` exits 0.
-#   9. Out of band: password encryption on (AWS managed key).
-#  10. `cdkd drift` exits 1 naming the flag.
-#  11. `cdkd drift --revert -y` exits 0: password encryption off, no key.
-#  12. `cdkd drift` exits 0.
-#  13. Destroy; the state is gone and the saved settings are back.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -67,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -79,15 +33,12 @@ SAVED=""
 KEY="alias/aws/glue"
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The account's settings, sorted, as one line.
 settings() {
   aws glue get-data-catalog-encryption-settings --region "${REGION}" </dev/null |
     jq -cS '.DataCatalogEncryptionSettings'
 }
-# Put the saved settings back (no-op before they were saved).
 restore_settings() {
   [ -n "${SAVED}" ] || return 0
   echo "==> Restoring the account's Glue Data Catalog encryption settings: ${SAVED}"
@@ -136,7 +87,7 @@ if [ ! -d node_modules ]; then
 fi
 
 echo "==> Phase 1: save the account's settings"
-# Before the pre-run cleanup: its destroy of a leftover stack would change them.
+# Save before the pre-run cleanup: destroying a leftover stack would change the settings.
 SAVED="$(settings)"
 if [ -z "${SAVED}" ] || [ "${SAVED}" = "null" ]; then
   SAVED=""
@@ -183,7 +134,6 @@ put_settings() { # usage: put_settings '<JSON>'
   aws glue put-data-catalog-encryption-settings --region "${REGION}" \
     --data-catalog-encryption-settings "$1" </dev/null
 }
-# The settings each phase expects, spelled as `jq -cS` prints them.
 sorted() { jq -cS . <<<"$1"; }
 CPE_ON="{\"AwsKmsKeyId\":\"${KEY}\",\"ReturnConnectionPasswordEncrypted\":true}"
 CPE_OFF='{"ReturnConnectionPasswordEncrypted":false}'

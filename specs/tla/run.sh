@@ -81,6 +81,9 @@ BUG_CONFIGS="$BUG_CONFIGS cc-update-settle/U-prefix:NoFailedAppliedUpdate"
 BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
 BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
+# lost-child-readers/CdkdLostChildReaders.tla.
+CI_CONFIGS="$CI_CONFIGS lost-child-readers/L"
+BUG_CONFIGS="$BUG_CONFIGS lost-child-readers/L-prefix:ReaderOnLiveChild"
 CI_CONFIGS="$CI_CONFIGS band-recreate/B"
 BUG_CONFIGS="$BUG_CONFIGS band-recreate/B-prefix:NoRegrownDetector"
 # failed-update-revert/CdkdFailedUpdateRevert.tla (#8642).
@@ -118,9 +121,9 @@ BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
 # rule-revert/CdkdRuleRevert.tla (#8391).
 CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
 BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"
-# orphan-reader/CdkdOrphanReader.tla (#8469).
+# orphan-reader/CdkdOrphanReader.tla (#8469, #8832).
 CI_CONFIGS="$CI_CONFIGS orphan-reader/O"
-BUG_CONFIGS="$BUG_CONFIGS orphan-reader/O-prefix:NoReaderOnDeletedCopy orphan-reader/O-ran-prefix:NoReaderOnDeletedCopy orphan-reader/O-seg-prefix:NoReaderOnDeletedCopy orphan-reader/O-keep-prefix:NoReaderOnDeletedCopy"
+BUG_CONFIGS="$BUG_CONFIGS orphan-reader/O-prefix:NoReaderOnDeletedCopy orphan-reader/O-ran-prefix:NoReaderOnDeletedCopy orphan-reader/O-seg-prefix:NoReaderOnDeletedCopy orphan-reader/O-keep-prefix:NoReaderOnDeletedCopy orphan-reader/O-cred-prefix:NoReaderOnDeletedKeepable"
 # run-task-creds-teardown/CdkdRunTaskCredsTeardown.tla (#8421).
 CI_CONFIGS="$CI_CONFIGS run-task-creds-teardown/R"
 BUG_CONFIGS="$BUG_CONFIGS run-task-creds-teardown/R-prefix:NoStrandedFile run-task-creds-teardown/R-await-prefix:NoStrandedFile"
@@ -149,6 +152,9 @@ BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unshared-final:NoGuardLeftStripped"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-loops-prefix:NoPollAfterTimeout"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-cleanup-stopped:NoCleanupAbandoned"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-restore-stopped:NoChangeStranded"
+# superseded-entries/CdkdSupersededEntries.tla (#8842).
+CI_CONFIGS="$CI_CONFIGS superseded-entries/E superseded-entries/E-minted"
+BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-prefix:NoForeignDelete superseded-entries/E-unrecorded:EveryCopyTracked"
 
 module_for() {
   case "$1" in
@@ -178,6 +184,7 @@ module_for() {
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;
     failed-create-recovery) echo CdkdFailedCreateRecovery.tla ;;
     topic-recreate) echo CdkdTopicRecreate.tla ;;
+    lost-child-readers) echo CdkdLostChildReaders.tla ;;
     band-recreate) echo CdkdBandRecreate.tla ;;
     failed-update-revert) echo CdkdFailedUpdateRevert.tla ;;
     secret-attachment) echo CdkdSecretAttachment.tla ;;
@@ -190,6 +197,7 @@ module_for() {
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
+    superseded-entries) echo CdkdSupersededEntries.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac

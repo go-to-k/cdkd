@@ -1,12 +1,5 @@
 import type { TemplateResource } from '../../types/resource.js';
 
-/**
- * The image needs of a MULTI-KEY image object (`isMultiKeyImage`), exactly
- * as before go-to-k/cdkd#8440 (origin/main `needs.ts` `inspectImageForSubstitutions`
- * / `inspectIntrinsicNeeds`, copied unchanged). Such an object is invalid
- * CloudFormation CDK never synthesizes; it goes to cdk-local unchanged, and
- * any pseudo parameter it names asks STS, as it did.
- */
 export function legacyImageNeeds(
   image: unknown,
   resources: Record<string, TemplateResource>
@@ -14,7 +7,6 @@ export function legacyImageNeeds(
   if (!image || typeof image !== 'object') return { pseudo: false, state: false };
   const obj = image as Record<string, unknown>;
 
-  // Fn::GetAtt direct shape against an ECR::Repository — Tier 2 only.
   const getAtt = obj['Fn::GetAtt'];
   if (getAtt !== undefined) {
     let lid: string | undefined;
@@ -25,11 +17,6 @@ export function legacyImageNeeds(
     }
   }
 
-  // Fn::Join body: recursively walk every element for references that
-  // would trigger Tier 1 (pseudo) / Tier 2 (state) needs. CDK 2.x
-  // synthesizes `ContainerImage.fromEcrRepository(repo)` as a Fn::Join
-  // containing nested Fn::Select / Fn::Split over the repo's Arn GetAtt
-  // plus a Ref to the repo and `Ref: AWS::URLSuffix`.
   const join = obj['Fn::Join'];
   if (Array.isArray(join) && join.length === 2 && Array.isArray(join[1])) {
     const scan: { pseudo: boolean; state: boolean } = { pseudo: false, state: false };
@@ -37,7 +24,6 @@ export function legacyImageNeeds(
     if (scan.pseudo || scan.state) return scan;
   }
 
-  // Fn::Sub body: scan every `${...}` placeholder.
   let sub: string | undefined;
   const subRaw = obj['Fn::Sub'];
   if (typeof subRaw === 'string') sub = subRaw;
@@ -61,13 +47,6 @@ export function legacyImageNeeds(
   return { pseudo, state };
 }
 
-/**
- * Recursive needs probe used by `inspectImageForSubstitutions` for the
- * `Fn::Join` shape: walk every nested intrinsic and flag whether a
- * `Ref: AWS::*` pseudo parameter is reachable (Tier 1 needed) or a
- * `Ref` / `Fn::GetAtt` against an `AWS::ECR::Repository` is reachable
- * (Tier 2 needed).
- */
 function inspectIntrinsicNeeds(
   node: unknown,
   resources: Record<string, TemplateResource>,
@@ -98,9 +77,6 @@ function inspectIntrinsicNeeds(
     return;
   }
 
-  // For every other intrinsic shape, descend into its arguments so a
-  // `Fn::Select` / `Fn::Split` / `Fn::Join` / `Fn::Sub` wrapper does
-  // not hide a reference deeper in the tree.
   for (const value of Object.values(obj)) {
     inspectIntrinsicNeeds(value, resources, scan);
   }

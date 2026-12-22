@@ -30,26 +30,8 @@ import {
 } from './change-history.js';
 
 /**
- * The failure wrap the create / update / delete catches build.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
- * assumed-role ARN. AWS's own text goes to `debug` through the operation's
- * `maskSecrets` (`mask`), since a record value AWS echoes back can be a
- * resolved secret, and the wrap is stamped `markRedactedCause`, so the retry
- * classifiers read the withheld text on the `cause` chain (`is marked
- * disabled for mutation`, `not authorized to perform`). An "already exists"
- * (a duplicate record) is restated ({@link relayedNameCollision}), which
- * `isRecreateRetryableError` reads on the top-level message, unless a
- * post-create call raised it ({@link isAuxiliaryFailure}). A cdkd-authored
- * or transport error keeps its text, masked, stamped only when the mask
- * changed it (`wrapMaskedAwsError`); a non-`Error` throw is withheld like an
- * AWS one, unstamped (it has no chain). Both deletes recognise "already
- * gone" on the RAW error before they wrap.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
+ * AWS error text (may hold ARNs or secrets) stays out of the thrown message. `build` must pass
+ * `error` as cause and be side-effect free: it runs twice.
  */
 export function wrapCaughtError(
   this: Route53Provider,
@@ -66,13 +48,6 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-/**
- * What the class-only summary hides when Route 53 refuses a change because of a
- * resource record set protection (go-to-k/cdkd#6549): without it a run that is
- * not `--verbose` reads a bare `InvalidChangeBatch` / `HostedZoneInUse`. The
- * protection is set outside the template (no CloudFormation property declares
- * it), so `--remove-protection` does not lift it. Texts measured 2026-11-18.
- */
 function recordSetProtectionNote(error: unknown): string {
   if (!(error instanceof Error)) return '';
   if (
@@ -91,11 +66,8 @@ function recordSetProtectionNote(error: unknown): string {
 }
 
 /**
- * {@link wrapCaughtError} for a delete catch. The wrap names an AWS failure
- * by its CLASS, and the delete classifiers read `NotFound` in a message as
- * "already deleted": a class naming ANOTHER object's not-found (this
- * resource's own not-found returned before the wrap) is marked
- * `markNotGone`, so the record is kept (go-to-k/cdkd#2319).
+ * Delete classifiers read `NotFound` in a message as already deleted; another object's not-found
+ * must be marked markNotGone.
  */
 export function wrapDeleteError(
   this: Route53Provider,
@@ -107,13 +79,6 @@ export function wrapDeleteError(
   return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
 }
 
-/**
- * The failure text a cleanup or adopt `warn` quotes after `head`, with its
- * closing period (go-to-k/cdkd#2319). An AWS-authored failure is named by
- * its CLASS at warn, since a denied call names the caller's assumed-role
- * ARN; AWS's own text goes to `debug` under the same `head`, masked. A
- * cdkd-authored or transport error keeps its text, masked.
- */
 export function warnFailureText(
   this: Route53Provider,
   head: string,
@@ -137,12 +102,6 @@ export function getClient(this: Route53Provider): Route53Client {
   return this.route53Client;
 }
 
-// ─── Dispatch ─────────────────────────────────────────────────────
-/**
- * `create()`'s pre-flight per type, run before a destroy-then-create
- * replacement's delete (go-to-k/cdkd#7627): the same call-free checks each
- * type's create makes first. An unknown type is refused by `create()` itself.
- */
 export function refuseCreate(
   this: Route53Provider,
   logicalId: string,

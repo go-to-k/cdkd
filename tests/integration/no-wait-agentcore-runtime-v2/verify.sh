@@ -1,38 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd's wait modes on a PlatformVersion V2 Bedrock AgentCore
-# runtime.
-#
-# A V2 runtime stays CREATING / UPDATING for minutes, so the wait mode decides
-# how long a deploy takes:
-#   Phase 1 creates it with --no-wait: the deploy returns while the runtime is
-#           still CREATING, and the runtime runs on V2. The script then polls
-#           it to READY itself.
-#   Phase 2 updates it (a new version) in the default mode: the deploy returns
-#           only once the runtime is READY on the new version, minutes later.
-#   Phase 3 updates it again with --no-wait (the deploy returns while it is
-#           UPDATING), then destroys at once: the destroy prints its wait for
-#           the UPDATING runtime before the delete, and the runtime and the
-#           state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-# Runtime: ~15 min.
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -63,7 +33,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DESTROY_LOG=""
 
-# The name lives in the stack file; read it rather than re-typing it.
 RUNTIME_NAME="$(grep -oE "RUNTIME_NAME = '[A-Za-z0-9_]+'" lib/no-wait-agentcore-runtime-v2-stack.ts | grep -oE "'[^']+'" | tr -d "'" || true)"
 
 cleanup() {
@@ -81,10 +50,8 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
   fi
-  # A runtime no state of this run holds, found by its exact name. AWS refuses
-  # the delete while it is CREATING / UPDATING, so wait for it to settle first.
-  # The name is a literal of the stack file; an empty one would match nothing
-  # here, since the query compares equality.
+  # AWS refuses to delete a runtime while it is CREATING / UPDATING, so wait for it to settle
+  # first.
   case "${RUNTIME_NAME}" in
     cdkdNoWaitV2?*)
       for rt in $(aws bedrock-agentcore-control list-agent-runtimes --region "${REGION}" \
@@ -135,7 +102,6 @@ runtime_field() { # usage: runtime_field <query>
     --region "${REGION}" --query "$1" --output text
 }
 
-# --- Phase 1: create with --no-wait -----------------------------------------
 echo "==> Phase 1: deploy --no-wait (create)"
 START=$(date +%s)
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -163,15 +129,12 @@ done
 echo "    OK: runtime ${RUNTIME_ID} is READY $(($(date +%s) - START))s after the deploy started"
 VERSION_1="$(runtime_field agentRuntimeVersion)"
 
-# --- Phase 2: update in the default mode ------------------------------------
 echo "==> Phase 2: deploy (update, default wait)"
 START=$(date +%s)
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 UPDATE_SECONDS=$(($(date +%s) - START))
 echo "    update with the default wait took ${UPDATE_SECONDS}s"
-# A V2 update stays UPDATING for minutes (Phase 3 asserts it is still in
-# flight when a --no-wait deploy returns), so a deploy that returned within a
-# minute did not wait for it, whatever status the read below catches.
+# A V2 update stays UPDATING for minutes, so returning within 60s means the deploy did not wait.
 if [ "${UPDATE_SECONDS}" -lt 60 ]; then
   echo "FAIL: the default-mode update returned after ${UPDATE_SECONDS}s, too soon to have waited for a V2 runtime" >&2
   exit 1
@@ -190,7 +153,6 @@ PLATFORM="$(runtime_field platformVersion)"
 [ "${PLATFORM}" = "V2" ] || { echo "FAIL: runtime ${RUNTIME_ID} runs on platform '${PLATFORM}' after the update, expected V2" >&2; exit 1; }
 echo "    OK: the default-mode deploy returned with runtime ${RUNTIME_ID} READY on version ${VERSION_2}, still V2"
 
-# --- Phase 3: update with --no-wait, then destroy while UPDATING ------------
 echo "==> Phase 3: deploy --no-wait (update), then destroy at once"
 CDKD_TEST_UPDATE=phase3 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --yes --no-wait
@@ -212,9 +174,6 @@ fi
 echo "    destroy took $(($(date +%s) - START))s"
 DESTROY_OUT="$(cat "${DESTROY_LOG}")"
 rm -f "${DESTROY_LOG}"
-# The destroy met the runtime still UPDATING and waited before its delete
-# (AWS refuses the delete of an in-flight runtime). Sentinel: a line that
-# speaks of waiting before the delete but no longer matches the full wording.
 if ! grep -qE "Runtime ${RUNTIME_ID} is UPDATING; waiting before the delete" <<<"${DESTROY_OUT}"; then
   if grep -q "before the delete" <<<"${DESTROY_OUT}"; then
     echo "FAIL: the pre-delete wait line changed wording; update this fixture's pattern" >&2

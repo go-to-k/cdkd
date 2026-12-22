@@ -1,37 +1,4 @@
-/**
- * Does each provider wait for the asynchronous AWS changes it starts? (issue
- * [#7132](https://github.com/go-to-k/cdkd/issues/7132))
- *
- * One row per `<client>:<Operation>` (the `@aws-sdk/client-<client>` package
- * suffix and the operation name) that `scripts/gen-async-operation-waits.ts`
- * finds a provider sending and the SDK model marks asynchronous. The generator
- * and `tests/unit/scripts/async-operation-waits.test.ts` fail CI on an
- * operation with no row, on a row no provider sends any more, on a `waits`
- * row whose helper a sending provider unit no longer calls, and on a send SITE
- * of a `waits` operation whose function reaches none of the row's helpers and
- * is not a reasoned `SEND_SITE_EXEMPTIONS` entry (one site per entry). The rendered
- * table is `docs/_generated/async-operation-waits.md`.
- *
- * - `waits`: the provider waits after the operation on its create / update /
- *   delete path, through one of `helpers` (every sending provider unit calls at
- *   least one, and every helper is called by a sending unit; a helper named
- *   `<X>Command` is an inline poll constructed in the same function as the
- *   send), and fails on
- *   `failureStatuses` (empty when the wait only times out or warns). Where the
- *   wait is scoped (`--no-wait` defers it, it covers only the settings that
- *   changed) or a cleanup send skips it, `note` says so.
- * - `no-wait-by-design`: the operation is settled once AWS answers,
- *   CloudFormation does not wait either, or cdkd decided and documented not to
- *   wait where CloudFormation does (CloudFront `Deployed`, #1282; a Lambda
- *   function's `Active`, #5002; NAT address associations, #2762); `reason`
- *   names the evidence.
- * - `unmeasured`: no wait on at least one create / update / delete path, and
- *   whether CloudFormation waits there needs an A/B run. #7132 measured every
- *   such row, so none remains; the test's frozen set is empty and refuses a
- *   NEW one: an operation arrives as `waits` or `no-wait-by-design`.
- *
- * A LEAF with no imports: the generator, run by Node's type stripping, reads it.
- */
+/** Keep import-free: the generator reads this file under Node's type stripping. */
 
 export type AsyncOperationVerdict =
   | {
@@ -55,7 +22,6 @@ const byDesign = (reason: string): AsyncOperationVerdict => ({
   verdict: 'no-wait-by-design',
   reason,
 });
-/** `isTerminalDbWaitStatus` (deletion-protection-compensation/final-snapshot-wait.ts). */
 const DB_TERMINAL = [
   'deleting',
   'failed',
@@ -706,9 +672,6 @@ export const ASYNC_OPERATION_CLASSIFICATION: Readonly<Record<string, AsyncOperat
   'ssm:CreateAssociation': byDesign(
     'CloudFormation does not wait for the first execution either: the association read Pending right after UPDATE_COMPLETE and Success 67-81 s later (3 of 3) (#7132)'
   ),
-  // go-to-k/cdkd#8052: CloudFormation's handler polls DescribeDocument until
-  // the version is Active; so does the provider (not deferred by --no-wait:
-  // a version reads Active within a second, measured us-east-1).
   'ssm:CreateDocument': waits(['waitForActive'], ['Failed']),
   'ssm:UpdateDocument': waits(['waitForActive'], ['Failed']),
 };

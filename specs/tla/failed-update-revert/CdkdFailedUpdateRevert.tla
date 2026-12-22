@@ -44,13 +44,13 @@
                     part of the patch (`partial`), deletes the resource
                     (`delete`), applies nothing (`nothing`), or finds no
                     resource (`notfound`, only when it is gone).  MarkSent
-                    (main): update.ts:677 -> markTouchedKeysOnFailure
-                    (failed-update-marks.ts:98) marks every key the accepted
+                    (main): update.ts#submit -> markTouchedKeysOnFailure
+                    (failed-update-marks.ts#markTouchedKeysOnFailure) marks every key the accepted
                     patch touched unsettled, except on the handler's own
-                    NotFound (failed-update-marks.ts:108).  The record keeps
+                    NotFound (failed-update-marks.ts#markTouchedKeysOnFailure).  The record keeps
                     its values either way.  `notupdatable`: the handler
                     refuses the patch before any call; RefusalMarksNothing
-                    (main, #8750) marks nothing for it (failed-update-marks.ts:55,
+                    (main, #8750) marks nothing for it (failed-update-marks.ts#handlerRefusedUpdate,
                     handlerRefusedUpdate); before, it marked the patch's keys.
 
      NextDeploy     the next deploy re-sends every unsettled name.  A name
@@ -62,17 +62,17 @@
                     unsettledWithoutNeverApplied, the #8749 table, which now
                     lists the group's NumNodeGroups / NodeGroupConfiguration).
      Rollback       the automatic rollback.  A failed update with this run's
-                    marks is reverted (unsettled-revert.ts:130, :251): AWS
+                    marks is reverted (unsettled-revert.ts#revertUnsettledFailedUpdates): AWS
                     goes back to the record when the revert works
                     (`revertOk`).  A revert that finds the resource gone:
                     RecreateOwn (main) re-creates it on this run's marks
-                    (replay-deleted-outside.ts:133; a later process reads
-                    removedByOwnUpdate deleted-outside-cdkd.ts:93), else it
+                    (replay-deleted-outside.ts#goneUnderRecord; a later process reads
+                    deleted-outside-cdkd.ts#removedByOwnUpdate), else it
                     is named deleted outside cdkd and dropped.  An op left
-                    over is split by the settle (settle.ts:384,
-                    deleted-outside-cdkd.ts:110): gone -> named deleted
+                    over is split by the settle (settle.ts#settleJournalAfterCleanRollback,
+                    deleted-outside-cdkd.ts#partitionDeletedOutsideCdkd): gone -> named deleted
                     outside cdkd, else kept for `--revert-failed` with the
-                    settle line (settle.ts:426): TruthfulClaim (main) says the
+                    settle line (settle.ts#settleJournalAfterCleanRollback): TruthfulClaim (main) says the
                     failed resource was NOT reverted; before #8642 it said
                     "restored the pre-deploy state".
 
@@ -80,10 +80,10 @@
                     later process with no run marks.  JournalOwnMarks (main,
                     #8662): the op carries `ownUpdateMarked`, set from this
                     run's marks (`uns`, a re-marked earlier name included)
-                    on every journal write (own-update-marks.ts:34; after
-                    the rollback it follows the marks left, :53, also in
-                    the kept segment, :76; Restored's uns' = FALSE), and
-                    removedByOwnUpdate (deleted-outside-cdkd.ts:93) reads it
+                    on every journal write (own-update-marks.ts#stampOwnUpdateMarks; after
+                    the rollback it follows the marks left, #syncOwnUpdateMarks, also in
+                    the kept segment, #journalOwnUpdateMarks; Restored's uns' = FALSE), and
+                    removedByOwnUpdate (deleted-outside-cdkd.ts#removedByOwnUpdate) reads it
                     first.  Before #8662 it re-created a gone resource only
                     when the record named a key the pre-deploy record did
                     not (OwnMarksOnly), which misses a re-marked earlier name
@@ -92,11 +92,11 @@
 
      Stop           part of Fail: the handler stopped a running instance
                     before failing (`stopped`).  RestartFailedStop (main,
-                    #8707): ec2-instance-restart.ts:92 withFailedStopRestarted
+                    #8707): ec2-instance-restart.ts#withFailedStopRestarted
                     reads the state before the update (a `running` one only,
-                    :107) and, on its failure, starts it again before it
-                    rethrows (Restart: restartIfStopped, :118; StartInstances
-                    :136); before #8707 nothing did, and the revert does not
+                    #withFailedStopRestarted) and, on its failure, starts it again before it
+                    rethrows (Restart: restartIfStopped; StartInstances
+                    #restartIfStopped); before #8707 nothing did, and the revert does not
                     start it.  Not modelled: an instance not running before
                     the update, an interrupt, an abandoned wait or an expired
                     deadline (left alone), and a refused start (warned with
@@ -171,8 +171,8 @@ Restored ==
   /\ exists' = TRUE /\ val' = "old" /\ uns' = FALSE /\ verdict' = "reverted"
 
 \* `revertOk`: the revert's (or re-create's) own AWS call succeeds.  The
-\* automatic revert acts on this run's marks only (unsettled-revert.ts:130);
-\* the settle keeps a gone op unread on them (deleted-outside-cdkd.ts:110).
+\* automatic revert acts on this run's marks only (unsettled-revert.ts#revertUnsettledFailedUpdates);
+\* the settle keeps a gone op unread on them (deleted-outside-cdkd.ts#partitionDeletedOutsideCdkd).
 \* Restart (main, #8707): the wrapper starts the instance its failed update
 \* stopped before it rethrows, so before the rollback.
 Restart ==

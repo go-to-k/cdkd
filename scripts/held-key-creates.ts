@@ -1,37 +1,6 @@
 /**
- * The hand classification behind `scripts/gen-held-key-creates.ts`
- * (go-to-k/cdkd#7372): for every type with an SDK provider, what its create
- * does when ANOTHER record of the same stack already holds the key it writes.
- * The everyday case is a construct renamed or moved: its new logical id is
- * created, with the same properties, before the old one is deleted.
- *
- *   - `refuses`          — the create fails (AWS answers already-exists /
- *                          conflict / duplicate, or cdkd checks and refuses).
- *   - `adopts-same-id`   — the create succeeds and records the SAME physical
- *                          id as the holder (an idempotent create, an upsert
- *                          keyed on the id): two records name one object.
- *   - `upserts-other-id` — the create overwrites or adds to an object the
- *                          holder also wrote, under a DIFFERENT physical id
- *                          (a policy slot, a group membership).
- *   - `unique`           — every create makes a new AWS object (an AWS-minted
- *                          id, or a key the logical id is part of).
- *
- * An `adopts-same-id` or `upserts-other-id` row needs a `guard`, else the
- * delete of either record (the deploy's cleanup of the old id, a rollback's
- * delete of the new CREATE) removes what the surviving record describes:
- *
- *   - `holder-check` — the provider's delete asks the stack's surviving
- *                      records first (`src/provisioning/surviving-holders.ts`).
- *   - `name-refusal` — the type is in `NAME_ADOPTING_SDK_CREATE_TYPES`
- *                      (`src/deployment/replacement-name-holder/deploy-name.ts`):
- *                      a create with an explicit name any resource holds is
- *                      refused before it is sent (#4180), and a generated
- *                      name carries the logical id.
- *   - `recorded`     — another mechanism, named by `ref` and pinned by a
- *                      `marker` line its `file` must contain.
- *
- * Sources: the provider's create and delete, the SDK model's declared
- * errors, and the probes of #7372 (marked "measured").
+ * `adopts-same-id` / `upserts-other-id` rows need a guard, else deleting either record removes
+ * what the survivor describes.
  */
 
 export type HeldKeyVerdict = 'refuses' | 'adopts-same-id' | 'upserts-other-id' | 'unique';
@@ -49,7 +18,6 @@ export type HeldKeyGuard =
 
 export interface HeldKeyRow {
   readonly verdict: HeldKeyVerdict;
-  /** What the create does on a held key, and why. */
   readonly create: string;
   readonly guard?: HeldKeyGuard;
 }
@@ -179,7 +147,7 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
     'an identical rule is shared: the create meets InvalidPermission.Duplicate and adopts the rule a stack record holds',
     '#4492',
     'ec2/sg-ingress-update.ts',
-    'go-to-k/cdkd#4492: another record of this stack that outlives this',
+    'const holder = this.survivingIngressHolder(',
     'its delete leaves a rule a surviving record of the stack holds'
   ),
   'AWS::EC2::Subnet': refuses('CreateSubnet refuses an overlapping CIDR (InvalidSubnet.Conflict)'),
@@ -362,13 +330,6 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
   'AWS::WAFv2::WebACL': refuses(`CreateWebACL: ${NAME_TAKEN} (WAFDuplicateItemException)`),
 };
 
-/**
- * Types routed through Cloud Control that #7372 named or measured. They are
- * outside the table's population (no SDK provider), and listed for the
- * record: `CloudControlProvider.delete` leaves a record whose identifier
- * another surviving Cloud Control record of the type carries, which covers
- * every `adopts-same-id` create there.
- */
 export const CLOUD_CONTROL_MEASURED: ReadonlyArray<readonly [string, HeldKeyVerdict, string]> = [
   ['AWS::EC2::VPCDHCPOptionsAssociation', 'adopts-same-id', 'the create answers SUCCESS with the held identifier, and a delete puts the VPC back on the default options (measured); a replacement under a new identifier is CLOUD_CONTROL_SLOTS (#8076)'],
   ['AWS::EC2::EIPAssociation', 'refuses', 'the create answers AlreadyExists for an address already associated (measured)'],
@@ -376,10 +337,6 @@ export const CLOUD_CONTROL_MEASURED: ReadonlyArray<readonly [string, HeldKeyVerd
   ['AWS::Logs::ResourcePolicy', 'refuses', 'the create answers AlreadyExists for a taken PolicyName (measured)'],
 ];
 
-/**
- * go-to-k/cdkd#8076 / #8105: the Cloud Control parent-slot classification lives in
- * `scripts/parent-slot-classification.ts`, re-exported here for the generator.
- */
 export {
   CLOUD_CONTROL_SLOTS,
   CREATE_ACTION_ROLES,
@@ -391,30 +348,14 @@ export {
 } from './parent-slot-classification.ts';
 
 /**
- * go-to-k/cdkd#7433: what CloudFormation does when the key an `adopts-same-id`
- * / `upserts-other-id` row's create writes is held by an object OUTSIDE the
- * stack (another stack, another state backend, one made by hand). The guards
- * above protect a holder that is another record of the stack; this decides
- * whether cdkd must also refuse a holder outside it, before the create:
- *
- *   - `cfn-adopts`        — CloudFormation lands on it too, and its delete
- *                           removes it: parity, no guard.
- *   - `cfn-refuses`       — CloudFormation refuses ("... already exists"), so
- *                           must cdkd: the row's `name-refusal` guard, or a
- *                           create-side `guard` (`file` + `marker`).
- *   - `aws-refuses`       — the service's own create refuses it (measured).
- *   - `no-outside-holder` — nothing outside the stack can hold the key.
- *
- * Every verdict names its evidence: a live A/B posted on #7433 or #7432
- * ("measured"), or why the key cannot be held outside. A `guard` marker is a
- * CALL in the guard's code, never a comment, so deleting the refusal fails.
+ * A `guard` marker must be a call in the guard's code, never a comment, so that deleting the
+ * refusal fails.
  */
 export type ForeignHolderVerdict = 'cfn-adopts' | 'cfn-refuses' | 'aws-refuses' | 'no-outside-holder';
 
 export interface ForeignHolderRow {
   readonly verdict: ForeignHolderVerdict;
   readonly evidence: string;
-  /** The create-side refusal of a `cfn-refuses` row without a `name-refusal` guard. */
   readonly guard?: { readonly file: string; readonly marker: string };
 }
 

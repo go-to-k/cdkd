@@ -6,32 +6,11 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 export interface MigrationStackProps extends cdk.StackProps {
-  /** Add an unnamed IAM Role (a type whose create refuses an existing name). */
   withRole: boolean;
-  /**
-   * Keep the log group on destroy (`RemovalPolicy.RETAIN`): the retain arm
-   * (go-to-k/cdkd#4705 review CB-14b).
-   */
   retainLogGroup?: boolean;
 }
 
 /**
- * go-to-k/cdkd#4705 migration probe: deployments made by the PREVIOUS cdkd
- * release, then driven by this build.
- *
- * No resource carries an explicit physical name. The Queue and the LogGroup
- * are types whose create hands back a resource already holding the name, so
- * the previous release lets a second deployment of the same stack name under
- * another state prefix record them too (the pre-fix pair).
- *
- * `CDKD_4705_FAIL_LATER=1` adds `FailLater`, an SSM parameter whose value does
- * not match its own `AllowedPattern`, created after the Queue: a
- * `--no-rollback` deploy then fails with the Queue's CREATE journaled as
- * completed, the rollback journal the repro's damage path replays.
- *
- * `CDKD_4705_DROP_LOGGROUP=1` removes the LogGroup, so a redeploy's plan
- * DELETES it: the destructive-plan check's case.
- *
  * covers: AWS::IAM::Role
  * covers: AWS::SQS::Queue
  * covers: AWS::Logs::LogGroup

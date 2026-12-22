@@ -1,56 +1,10 @@
 #!/usr/bin/env bash
-# verify.sh — a custom resource whose Update answers a NEW PhysicalResourceId
-# gets a Delete for the OLD id, with the OLD properties, once the deploy
-# succeeds, as CloudFormation's cleanup phase sends it (go-to-k/cdkd#6117).
-#
-# Before #6117 cdkd logged "Resource Res was replaced: name-1 -> name-2" and
-# never sent the old id a Delete, so whatever the handler made under it was
-# orphaned; `cdkd destroy` later deleted only the new id.
-#
-# The handler (`lib/cr-physid-replace-stack.ts`) writes
-# `/cdkd-integ/<stack>/res/<physical id>` on Create / Update, deletes it on
-# Delete, and records each Delete as `/cdkd-integ/<stack>/deleted/<physical id>`
-# holding the `Name` its ResourceProperties carried.
-#
-# PHASES.
-#   1. Deploy (Name = <stack>-name-1). PREMISE: res/name-1 exists, no Delete yet.
-#   2. Redeploy with Name = <stack>-name-2. cdkd reports the replacement; the
-#      old id got a Delete carrying the OLD Name; res/name-1 is gone and
-#      res/name-2 exists; state records name-2 and no pending old id.
-#   2b. Redeploy with Name = <stack>-name-4 and Gate failing, WITH the
-#      automatic rollback (go-to-k/cdkd#6120): the rollback sends name-4 an
-#      Update with the old Name (never a Create of name-2, which the handler
-#      refuses since it still holds it), state records name-2 again, and
-#      name-4 gets a Delete carrying the Name it was made with once the
-#      rollback completes; res/name-4 is gone and no superseded id is left.
-#      Pre-fix the rollback re-Created name-2, which the handler refused.
-#   3. Redeploy with Name = <stack>-name-3 and Gate (updated after Res)
-#      failing its Update, under --no-rollback: the deploy fails, Res records
-#      name-3, and name-2 stays in state as a superseded old id, never sent.
-#   4. Clean destroy: name-2's Delete goes through the handler BEFORE the
-#      stack's own resources take it down, carrying the Name it was made
-#      with; name-3 gets its Delete; every res/ parameter is gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-#
 # BSD-portable (macOS): no `grep -P`, no `date -d`, no GNU-only flags.
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -71,14 +25,13 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdCrPhysidReplace"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# Must match `lib/cr-physid-replace-stack.ts`.
+# Must match lib/cr-physid-replace-stack.ts.
 CR_ID="Res"
 FN_ON_EVENT="${STACK}-on-event"
 ROOT="/cdkd-integ/${STACK}"
@@ -89,17 +42,12 @@ NAME_4="${STACK}-name-4"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Lambda creates `/aws/lambda/<function>` on first invoke and nothing in the
-# stack owns it (#3885); the handler and the provider framework's function are
-# both named `<stack>-...`.
+# Lambda creates `/aws/lambda/<function>` on first invoke and no stack resource owns it.
 . ../cr-log-groups.sh
 
-# The parameters the handler writes are not stack resources. Best-effort:
-# never fails its caller.
 sweep_params() {
   (
     set +eu
-    # Scope guard (testing.md): a widened ROOT would list every parameter.
     case "${ROOT}" in
       /cdkd-integ/CdkdCrPhysidReplace) ;;
       *)
@@ -119,10 +67,6 @@ sweep_params() {
   )
 }
 
-# The handlers' auto-named service roles (`<stack>-<logicalId>...`) and their
-# policies, left behind when a failed run's `state destroy` did not finish.
-# Best-effort and scope-guarded (testing.md, "A destructive prefix sweep must
-# refuse a widened scope"): never fails its caller.
 sweep_stack_roles() {
   (
     set +eu
@@ -153,8 +97,6 @@ sweep_stack_roles() {
   )
 }
 
-# The provider framework's auto-named function (`<stack>-<logicalId>-<hash>`),
-# left behind when a failed run's `state destroy` did not finish. Same guard.
 sweep_stack_functions() {
   (
     set +eu
@@ -177,7 +119,7 @@ sweep_stack_functions() {
   )
 }
 
-# Safe to run pre-run: every line targets something a phase re-creates.
+# Also runs pre-run: every line must target something a phase re-creates.
 cleanup() {
   echo "==> Cleanup: dropping any leftover stack resources, parameters and state"
   set +eu
@@ -219,8 +161,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# param_present <path under ROOT>: 0 when it exists, 1 when it does not;
-# hard-FAILs on an undetermined read.
 param_present() {
   if gone_probe aws ssm get-parameter --name "${ROOT}/$1" --region "${REGION}"; then
     return 1
@@ -241,7 +181,6 @@ strip_ansi() {
   sed $'s/\033\[[0-9;]*m//g'
 }
 
-# --- Phase 1: baseline -------------------------------------------------------
 echo "==> Phase 1: deploy (Name = ${NAME_1})"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -263,7 +202,6 @@ if [ "${RECORDED_1}" != "${NAME_1}" ]; then
 fi
 echo "    OK: PREMISE — res/${NAME_1} written, ${CR_ID} records ${NAME_1}"
 
-# --- Phase 2: the Update answers a new id ------------------------------------
 echo "==> Phase 2: redeploy (Name = ${NAME_2}) — the Update answers a new physical id"
 set +e
 UPDATE_OUT=$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -284,7 +222,6 @@ if ! grep -qF "Resource ${CR_ID} was replaced: ${NAME_1} -> ${NAME_2}" <<<"${UPD
 fi
 echo "    OK: PREMISE — the Update answered ${NAME_2}"
 
-# The #6117 assertion: the OLD id got its Delete (pre-fix: never sent).
 if ! param_present "deleted/${NAME_1}"; then
   echo "FAIL (#6117): the old physical id ${NAME_1} never got a Delete" >&2
   exit 1
@@ -319,7 +256,6 @@ if [ "${PENDING_2}" != "0" ]; then
 fi
 echo "    OK: state records ${NAME_2} and no pending old id"
 
-# --- Phase 2b: the automatic rollback of an id move (go-to-k/cdkd#6120) -----
 echo "==> Phase 2b: redeploy (Name = ${NAME_4}) with Gate failing — the automatic rollback reverts the id move"
 set +e
 ROLLBACK_OUT=$(CDKD_TEST_UPDATE=rollback node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -340,8 +276,6 @@ if ! grep -qF "Resource ${CR_ID} was replaced: ${NAME_2} -> ${NAME_4}" <<<"${ROL
 fi
 echo "    OK: PREMISE — the forward Update answered ${NAME_4}, then Gate failed"
 
-# The #6120 assertion: the rollback sent the NEW id an Update with the old
-# Name (pre-fix: a Create of ${NAME_2}, which the handler refused).
 if ! param_present "updated/${NAME_2}"; then
   echo "FAIL: PREMISE not met — updated/${NAME_2} (written by Phase 2's Update) is missing" >&2
   exit 1
@@ -383,7 +317,6 @@ if [ "${PENDING_2B}" != "0" ]; then
 fi
 echo "    OK: the rollback Updated ${NAME_4} back to ${NAME_2}, then deleted ${NAME_4}; state records ${NAME_2}, nothing pending"
 
-# --- Phase 3: a failed deploy leaves the old id in state -------------------
 echo "==> Phase 3: redeploy (Name = ${NAME_3}) with Gate failing, under --no-rollback"
 set +e
 FAIL_OUT=$(CDKD_TEST_UPDATE=fail node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -420,7 +353,6 @@ if ! param_present "res/${NAME_2}"; then
 fi
 echo "    OK: the failed deploy kept ${NAME_2} in state, unsent; ${CR_ID} records ${NAME_3}"
 
-# --- Phase 4: the CLEAN destroy ----------------------------------------------
 echo "==> Phase 4: clean destroy (this is the run the integ-destroy gate reads)"
 set +e
 DESTROY_OUT=$(node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -435,8 +367,8 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
   echo "FAIL: the clean destroy exited ${DESTROY_RC}, expected 0" >&2
   exit 1
 fi
-# Sentinel: the capture below holds the destroy's own lines (the superseded
-# old id's delete line), so the absence grep that follows reads real output.
+# This positive grep also proves the capture holds destroy output, so the absence grep that
+# follows is meaningful.
 if ! grep -qF "Deleting ${CR_ID}'s superseded Custom::CdkdPhysidReplace (${NAME_2})" <<<"${DESTROY_TXT}"; then
   echo "FAIL (#6117): the destroy did not delete ${CR_ID}'s superseded old id ${NAME_2}" >&2
   exit 1
@@ -445,7 +377,6 @@ if grep -q 'Destroy skipped ' <<<"${DESTROY_TXT}"; then
   echo "FAIL: the clean destroy still skipped something" >&2
   exit 1
 fi
-# The handler was still there: its Delete of the old id ran, with the old Name.
 if ! param_present "deleted/${NAME_2}"; then
   echo "FAIL (#6117): the destroy never delivered ${NAME_2}'s Delete to the handler" >&2
   exit 1
@@ -494,7 +425,6 @@ for name in "${NAME_2}" "${NAME_3}" "${NAME_4}"; do
 done
 assert_gone "log group /aws/lambda/${FN_ON_EVENT} survived the sweep" \
   aws logs describe-log-streams --log-group-name "/aws/lambda/${FN_ON_EVENT}" --region "${REGION}"
-# The provider framework's function is auto-named `<stack>-...` too.
 LEFT_GROUPS=$(aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/${STACK}-" \
   --region "${REGION}" --query 'logGroups[].logGroupName' --output text)
 if [ -n "${LEFT_GROUPS}" ]; then

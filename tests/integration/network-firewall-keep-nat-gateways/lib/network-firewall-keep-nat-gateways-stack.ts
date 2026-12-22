@@ -4,9 +4,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as networkfirewall from 'aws-cdk-lib/aws-networkfirewall';
 
 /**
- * Integ probe for a proxy-mode Network Firewall's write-only
- * `DeleteAssociatedNatGateways` on the delete (go-to-k/cdkd#7617).
- *
+ * Each firewall is a raw `CfnResource` because the L1's typed props predate proxy mode.
  * covers: AWS::NetworkFirewall::Firewall
  * covers: AWS::NetworkFirewall::FirewallPolicy
  * covers: AWS::EC2::VPC
@@ -17,18 +15,6 @@ import * as networkfirewall from 'aws-cdk-lib/aws-networkfirewall';
  * covers: AWS::EC2::Subnet
  * covers: AWS::EC2::SubnetRouteTableAssociation
  * covers: AWS::EC2::EIP
- *
- * Each firewall has Network Firewall create its NAT gateway
- * (`NatGatewayCreateMappings`). `Keep` declares `DeleteAssociatedNatGateways:
- * false`, which Cloud Control's delete never hands the handler, so the handler
- * deleted the NAT gateway where CloudFormation keeps it. `Plain` declares
- * nothing: its NAT gateway goes with it on either route. verify.sh removes
- * both firewalls (CDKD_TEST_REMOVAL=true), checks Keep's NAT gateway stayed and
- * Plain's went, deletes the kept one by hand (it would otherwise block the
- * subnet and EIP deletes, as it does under CloudFormation), then destroys.
- *
- * Each firewall is a raw `CfnResource`: the L1's typed props predate proxy
- * mode.
  */
 export class NetworkFirewallKeepNatGatewaysStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

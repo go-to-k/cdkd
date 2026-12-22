@@ -1,4 +1,9 @@
 import { retryCarriedSupersededResources } from '../superseded-retry.js';
+import {
+  containsCreateOnlyCredential,
+  holdsPlaintextCreateOnlyCredential,
+  maskCreateOnlyCredentialCopies,
+} from '../../secret-redaction/create-only-credential-copies.js';
 import { owedOldCopies, queueNestedCleanup } from '../nested-cleanup.js';
 import {
   carriedNotHeldByConsumers,
@@ -473,7 +478,10 @@ export async function deployWithoutChanges(
       carriedNoEchoPending ||
       healedAttributesPending ||
       readsAdded ||
-      journalStampPending
+      journalStampPending ||
+      // go-to-k/cdkd#8832: a record an older cdkd wrote with a create-only
+      // credential in the clear is saved once, through the masking save.
+      holdsPlaintextCreateOnlyCredential(currentState)
     ) {
       // A first deploy with nothing to create still writes its record here.
       await resolveStackInstanceId();
@@ -533,7 +541,13 @@ export async function deployWithoutChanges(
           engine.withParentInfo(refreshedState),
           saveOptions
         );
-        if (outputsChanged || exportSetChanged) {
+        // go-to-k/cdkd#8832: a legacy record whose outputs still spell a
+        // create-only credential republishes them, so the index entry holding
+        // the old plaintext is masked too (the index write masks its body).
+        const outputsHoldCredential = containsCreateOnlyCredential(
+          JSON.stringify(persistedOutputs ?? {})
+        );
+        if (outputsChanged || exportSetChanged || outputsHoldCredential) {
           persistedOutputs = refreshedState.outputs;
           if (outputsChanged) {
             engine.logger.info('Persisted Outputs-only change (no resource diff).');
@@ -566,10 +580,13 @@ export async function deployWithoutChanges(
               // `absorbOutputsPassSecrets`.) A needle arriving between
               // the save and this call leaves the index more redacted
               // than state, never less.
-              importableOutputs({
-                ...refreshedState,
-                outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs),
-              }),
+              // go-to-k/cdkd#8832: no create-only credential copy, as the save.
+              importableOutputs(
+                maskCreateOnlyCredentialCopies(refreshedState.resources, {
+                  ...refreshedState,
+                  outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs),
+                })
+              ),
               // go-to-k/cdkd#7831: marks an export holding one of its credentials,
               // or one its outputs read from another stack (a re-export).
               refreshedState,

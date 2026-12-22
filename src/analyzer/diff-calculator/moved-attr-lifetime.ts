@@ -6,28 +6,6 @@ import {
 } from './shared.js';
 import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
 
-/**
- * go-to-k/cdkd#7673 (the class of #7292): what happens to the OLD value of an
- * attribute an in-place update (or its revert) moves.
- *
- *   - `taken-away`   — AWS takes the old value away: a deregistered job
- *                      definition revision, a released public address, a
- *                      disabled DynamoDB stream, a renamed principal's ARN.
- *                      A reader still holding it names nothing usable.
- *   - `stays-usable` — the old value still names something that works: a
- *                      launch template version, a state machine revision,
- *                      another resource the update re-pointed away from.
- *   - `status`       — a status, timestamp, writer or setting: a reader holds
- *                      a copy, never a handle to something AWS can remove.
- *
- * Every row of the in-place derived-attribute tables carries one, so a type
- * cannot be silently missing from {@link TAKEN_AWAY_MOVED_ATTRS}, which the
- * rollback replay and `cdkd drift --revert` read to find (and name) the
- * readers a move leaves behind. `tests/unit/deployment/moved-attr-lifetime-7673.test.ts`
- * fails on a row with no verdict; `moved-attr-prefix-lifetime-8241.test.ts`
- * holds the prefix family (`IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES`), which no
- * row enumerates, to a reviewed verdict.
- */
 export type MovedAttrLifetime = 'taken-away' | 'stays-usable' | 'status';
 
 interface LifetimeVerdict {
@@ -53,15 +31,9 @@ const GREENGRASS_VERSION = staysUsable(
 );
 const REVISION_TOKEN = status('an optimistic-concurrency revision token, not a handle');
 
-/**
- * The hand verdicts: every row of `HAND_IN_PLACE_UPDATE_DERIVED_ATTRS`,
- * `HAND_IN_PLACE_UPDATE_REVISION_ATTRS` and `IN_PLACE_UPDATE_ATTRS_MOVED_BY`,
- * and any Cloud Control or status row whose shape rule would be wrong.
- */
 export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
   Record<string, Readonly<Record<string, LifetimeVerdict>>>
 > = Object.freeze({
-  // HAND_IN_PLACE_UPDATE_DERIVED_ATTRS
   'AWS::EC2::LaunchTemplate': {
     LatestVersionNumber: staysUsable('earlier launch template versions stay usable'),
     DefaultVersionNumber: staysUsable('earlier launch template versions stay usable'),
@@ -75,11 +47,9 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     AgentRuntimeVersion: staysUsable('earlier runtime versions stay usable (#6962)'),
     LastUpdatedAt: UPDATE_TIME,
   },
-  // HAND_IN_PLACE_UPDATE_REVISION_ATTRS
   'AWS::Batch::JobDefinition': {
     JobDefinitionArn: takenAway('an update deregisters the revision it replaced (#7285)'),
   },
-  // IN_PLACE_UPDATE_ATTRS_MOVED_BY
   'AWS::RDS::DBCluster': {
     'MasterUserSecret.SecretArn': MANAGED_SECRET,
     StorageThroughput: status('a storage setting'),
@@ -141,6 +111,15 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
   'AWS::DataSync::LocationAzureBlob': {
     LocationUri: staysUsable('the location keeps its ARN; the old path stays on the storage'),
   },
+  'AWS::RolesAnywhere::CRL': {
+    AliasArn: takenAway('a new AliasName releases the old alias; its ARN names nothing'),
+  },
+  'AWS::RolesAnywhere::Profile': {
+    AliasArn: takenAway('a new AliasName releases the old alias; its ARN names nothing'),
+  },
+  'AWS::RolesAnywhere::TrustAnchor': {
+    AliasArn: takenAway('a new AliasName releases the old alias; its ARN names nothing'),
+  },
   'AWS::Deadline::Monitor': {
     Url: takenAway(
       'UpdateMonitor moves the monitor to the new subdomain; the old URL stops serving it'
@@ -150,7 +129,6 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     AssociationId: takenAway('ReplaceRouteTableAssociation ends the old association'),
   },
   'AWS::EC2::VPCEndpoint': {
-    // A list: no token to match, so its readers are neither moved nor named.
     NetworkInterfaceIds: takenAway('a removed subnet deletes its interface'),
     DnsEntries: takenAway('a removed subnet or DNS option drops its DNS names'),
   },
@@ -186,7 +164,6 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     PortAsString: PORT,
   },
   'AWS::EC2::Subnet': {
-    // A list: no token to match, so its readers are neither moved nor named.
     Ipv6CidrBlocks: takenAway('a replaced IPv6 block is disassociated from the subnet'),
   },
   'AWS::EC2::VPCGatewayAttachment': {
@@ -275,9 +252,6 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
     ),
   },
   'AWS::WAFv2::WebACL': { Capacity: status('a computed capacity') },
-  // Generated Cloud Control rows whose name is identity-shaped (`...Arn`,
-  // `...Id`): a reader may hold one as a handle, so the shape rule leaves
-  // them to a hand verdict.
   'AWS::Greengrass::ConnectorDefinition': { LatestVersionArn: GREENGRASS_VERSION },
   'AWS::Greengrass::CoreDefinition': { LatestVersionArn: GREENGRASS_VERSION },
   'AWS::Greengrass::DeviceDefinition': { LatestVersionArn: GREENGRASS_VERSION },
@@ -329,28 +303,11 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
   'AWS::Wisdom::Content': { RevisionId: REVISION_TOKEN },
 });
 
-/** A version or revision: an update appends one, and the earlier ones stay. */
 const VERSIONED_SEGMENT = /Version|Revision/;
-/**
- * A status, timestamp or writer, as the in-place attribute audit names them
- * (`scripts/gen-in-place-attr-coverage.ts`'s moving rules).
- */
 const STATUS_SEGMENT =
   /(Status|State|Statuses|States)(Message|Reason|Reasons|Detail|Details|Info|Code|Description|Summary|Summaries|SummaryByRegion)?$|^(Last)?(Modification)?(Error|Errors|Failure)(Message|Reason|Reasons|Details|Info|Code)?$|^(Health|Progress)$|^(Last)?(Update|Updated|Modified|Modification)(At|Time|Date|DateTime|Timestamp|TimeStamp|On|TimeSeconds|By|User|Region)?$|^ETag$/;
-/** An identity-shaped name: a reader may hold it as a handle. */
 const IDENTITY_SEGMENT = /(Arn|Arns|ARN|Id|ID|Ids)$/;
 
-/**
- * The verdict of a generated Cloud Control row by its name: every one comes
- * from a MOVING rule of the in-place attribute audit (an update timestamp, a
- * version or revision, the last writer, an operational status). A version
- * NUMBER or a status names nothing an update takes away. `undefined` for an
- * identity-shaped name (`...Arn`, `...Id`: a reader may hold it as a handle,
- * so whether AWS keeps the old one is a hand verdict) and for a name of no
- * known shape; the invariant test refuses both without a hand verdict. A
- * Cloud Control type whose revision lives in its ARN
- * (`REVISIONED_ARN_TYPES`) takes a hand verdict too.
- */
 export function generatedRowLifetime(attribute: string): MovedAttrLifetime | undefined {
   const segments = attribute.split('.');
   if (segments.some((s) => IDENTITY_SEGMENT.test(s))) return undefined;
@@ -359,10 +316,8 @@ export function generatedRowLifetime(attribute: string): MovedAttrLifetime | und
   return undefined;
 }
 
-/** Where a derived-attribute row comes from. */
 export type DerivedAttrRowSource = 'hand' | 'status' | 'revision' | 'moved-by' | 'generated';
 
-/** Every in-place derived-attribute row, with the table it comes from. */
 export function derivedAttrRows(): Array<{
   type: string;
   attribute: string;
@@ -397,10 +352,6 @@ export function derivedAttrRows(): Array<{
   return out;
 }
 
-/**
- * The lifetime of a row's old value: the hand verdict, else a status-table
- * row's `status`, else a generated row's shape. `undefined` is unclassified.
- */
 export function movedAttrLifetime(
   type: string,
   attribute: string,
@@ -415,10 +366,6 @@ export function movedAttrLifetime(
   return undefined;
 }
 
-/**
- * Per type, the attributes whose old value AWS takes away when an in-place
- * update or revert moves them: derived from every derived-attribute row.
- */
 export const TAKEN_AWAY_MOVED_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze(
   (() => {
     const out: Record<string, Set<string>> = {};

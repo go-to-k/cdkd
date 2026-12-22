@@ -42,87 +42,19 @@ import {
 export { isAbsoluteCrossPlatform } from './nested-stack/template.js';
 export { PENDING_CHILD_DELETES_KEY } from './nested-stack/shared.js';
 
-/**
- * Provider for `AWS::CloudFormation::Stack` — cdkd's recursive nested-stack
- * adapter. Issue [#459](https://github.com/go-to-k/cdkd/issues/459); see
- * [docs/design/459-nested-stacks.md](../../../docs/design/459-nested-stacks.md)
- * for the full design.
- *
- * A ROLLBACK revert of this row (`update` with `UpdateContext.replayingState`)
- * is the exception: it replays the child's own rollback journal for the run
- * being rolled back and deploys no template (issue #3754,
- * `src/deployment/nested-child-journal.ts`).
- *
- * On `create` / `update`, the provider builds a child {@link DeployEngine}
- * against the same shared state backend / lock manager / provider registry,
- * deploys the child template recursively, and surfaces the child's outputs
- * as `attributes['Outputs.<Key>']` so the parent's
- * `Fn::GetAtt: [<NestedStack>, 'Outputs.<Key>']` references resolve via
- * the existing flat-key fast path in {@link IntrinsicFunctionResolver}.
- *
- * On `delete`, the provider loads the child's state and routes it through
- * {@link runDestroyForStack} for a regular reverse-DAG destroy — the same
- * code `cdkd destroy` uses on a top-level stack.
- *
- * The child's state file lives at
- * `cdkd/<parentStackName>~<NestedStackLogicalId>/<region>/state.json`
- * (the `~` separator is rare in CDK logical ids; verified safe against
- * CDK Stage paths which use `/`). The synthesized `physicalId` is a fake
- * ARN with `cdkd-local` partition so any downstream consumer that
- * accidentally uses it as a real AWS ARN fails loudly.
- */
 export class NestedStackProvider implements ResourceProvider {
   logger: ConsoleLogger = getLogger().child('NestedStackProvider');
 
-  /**
-   * Opt out of the deploy engine's outer transient-error retry loop. A
-   * nested-stack `create` recursively spawns a child {@link DeployEngine}
-   * that has its own retry / rollback machinery; an outer retry would
-   * re-enter the entire child deploy on a transient error and produce
-   * duplicate AWS resources before the second attempt's per-resource
-   * state save settles. The child engine handles transient errors
-   * internally — mirroring the same opt-out the Custom Resource provider
-   * uses for the same reason.
-   */
+  /** No outer retry: re-entering create would redeploy the whole child and duplicate resources. */
   readonly disableOuterRetry = true;
 
-  /**
-   * The CC API fallback path for `AWS::CloudFormation::Stack` would call
-   * CloudFormation's own `CreateStack` — defeating cdkd's whole "no CFn"
-   * approach for the nested children. Refuse the fallback so any future
-   * regression that drops a real property from `handledProperties`
-   * surfaces as an explicit "unhandled property" deploy error instead of
-   * silently round-tripping through CloudFormation.
-   */
+  /** The CC API fallback would call CloudFormation's CreateStack for the nested stack. */
   readonly disableCcApiFallback = true;
 
-  /**
-   * Properties this provider actually wires through to the child deploy.
-   * `TemplateURL` is the asset-published S3 URL of the child template
-   * (cdkd reads the local template file via `Metadata['aws:asset:path']`,
-   * so the URL itself is informational here); `Parameters` is the typed
-   * parameter map forwarded as `DeployEngineOptions.parameters` to the
-   * child engine; `Tags` become the child's stack tags with the parent's
-   * (go-to-k/cdkd#6871). `Tags` is recorded in the row's state like any
-   * handled property, so a tag change is an ordinary property UPDATE and
-   * secret-derived values go through the row's normal redaction.
-   */
   handledProperties: ReadonlyMap<string, ReadonlySet<string>> = new Map([
     ['AWS::CloudFormation::Stack', new Set<string>(['TemplateURL', 'Parameters', 'Tags'])],
   ]);
 
-  /**
-   * Every other property on `AWS::CloudFormation::Stack` is intentionally
-   * not threaded through — cdkd does not go through CloudFormation, so
-   * CFn-only inputs (rollback / capability / role / notification /
-   * termination-protection / stack-update policy / per-stack timeout)
-   * have no equivalent. The synthesized `Ref` ARN is a placeholder,
-   * not a real AWS resource — so `Description` similarly has nothing to
-   * attach to. (`Tags` IS handled: since go-to-k/cdkd#6871 they become the
-   * child's stack tags, as CloudFormation tags a nested stack's resources.) `StackName` is replaced by cdkd's derived
-   * `<parent>~<logicalId>` key per design §3, and `TemplateBody` is
-   * superseded by the local `Metadata['aws:asset:path']` lookup.
-   */
   unhandledByDesign: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
     [
       'AWS::CloudFormation::Stack',
@@ -176,7 +108,6 @@ export class NestedStackProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,

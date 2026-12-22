@@ -1,47 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd docker-image-asset integ.
-#
-# Exercises cdkd's deploy-time Docker ASSET pipeline against real AWS — the
-# `DockerAssetPublisher` build + ECR push path. Unlike the LOCAL-emulation
-# container fixtures (local-invoke-container etc.) which never touch AWS,
-# this fixture proves the actual deploy-time `docker build` -> ECR auth ->
-# `docker push` -> Lambda(PackageType=Image) flow end-to-end:
-#
-#   1. deploy CdkdDockerImageAssetExample  -> cdkd builds the local Dockerfile
-#      and pushes the image to the CDK-managed asset ECR repo, then creates a
-#      Lambda function with PackageType=Image pointing at that ECR image.
-#   2. assert: the ECR repo exists + OUR pushed image (identified by its
-#      content-addressed asset-hash TAG, parsed from the Lambda Code.ImageUri)
-#      is present. We do NOT count images in the shared bootstrap repo (it
-#      already holds thousands from other deploys — not a meaningful signal).
-#   3. invoke the Lambda and assert the expected payload (proves the pushed
-#      image actually runs; arch is pinned ARM_64 to match the build platform).
-#   4. destroy -> assert clean (0 errors): Lambda gone, OUR pushed image (by
-#      tag) is gone from ECR, state file gone. The SHARED bootstrap repo itself
-#      is expected to persist (cdkd does not own it) and is NOT a failure.
-#
-# BSD/macOS-portable. Captures real rc + prints an explicit `[verify] PASS`.
-#
-# REQUIRES Docker running. If `docker info` fails, the test SKIPs gracefully
-# (prints SKIP + exits 0) so it is robust on a Docker-less box but runs in a
-# Docker env.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -62,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -70,26 +29,14 @@ STACK="CdkdDockerImageAssetExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Resolved after deploy (used by cleanup's direct ECR sweep on the failure
-# path). The CDK-managed container-assets repo for the default bootstrap
-# qualifier hnb659fds; the image tag is the asset hash. We capture both the
-# repo name and the pushed image TAG after deploy. We assert OUR image by tag
-# (the content-addressed asset hash) rather than digest: the Lambda's
-# `Code.ImageUri` is the TAG form (`...:{assetHash}`), not the `@sha256:...`
-# digest form, so the tag is what reliably identifies the image WE pushed.
 ECR_REPO=""
 IMAGE_TAG=""
-# Scratch files of the issue #1894 phases, removed by `cleanup` on every exit.
 DRIFT_JSON=""
 DRIFT_ERR=""
 RMC_OUT=""
-# The function's log group: Lambda creates it on the Phase 1b invoke, outside
-# the stack, so destroy cannot reach it and it outlived every run.
+# Lambda creates this log group on invoke, outside the stack, so destroy cannot remove it.
 FN_LOG_GROUP=""
 
 cleanup() {
@@ -108,13 +55,9 @@ cleanup() {
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
-    # ALWAYS remove the deployment-events sidecar (cdkd writes it on every
-    # run; it deliberately survives destroy) so the integ leaves nothing.
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
   fi
-  # Direct ECR sweep in case destroy itself is what broke: delete only the
-  # image WE pushed (by tag) from the shared CDK asset repo, so we never
-  # touch other deployments' images. ECR repos with images linger + cost.
+  # The asset repo is shared: delete only the image this run pushed, by tag.
   if [ -n "${ECR_REPO}" ] && [ -n "${IMAGE_TAG}" ]; then
     aws ecr batch-delete-image --repository-name "${ECR_REPO}" \
       --image-ids "imageTag=${IMAGE_TAG}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -139,9 +82,6 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-# --- Docker-availability guard (graceful SKIP) ------------------------------
-# Like the local-* container fixtures, this integ needs a running Docker
-# daemon to build + push the image. On a Docker-less box, SKIP cleanly.
 echo "==> Checking Docker is available"
 if ! docker info >/dev/null 2>&1; then
   echo "[verify] SKIP: Docker daemon not available (docker info failed); the docker-image-asset integ requires a running Docker daemon to build + push the image."
@@ -156,12 +96,9 @@ if [ ! -d node_modules ]; then
 fi
 
 echo "==> Pre-run cleanup"
-# Pre-run cleanup must not exit the script (it runs before deploy). Inline a
-# minimal state drop here; the EXIT trap handles the full teardown.
 node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
   --region "${REGION}" --yes >/dev/null 2>&1 || true
 
-# --- Phase 1: deploy (forces docker build + ECR push) -----------------------
 echo "==> Phase 1: deploy with the local binary (builds + pushes the Docker image asset)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -174,7 +111,6 @@ if [ -z "${STATE}" ]; then
   exit 1
 fi
 
-# --- Resolve the Lambda function name from state (CDK auto-names it) ---------
 FN_NAME=$(echo "${STATE}" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::Lambda::Function") | .value.physicalId] | first')
 if [ -z "${FN_NAME}" ] || [ "${FN_NAME}" = "null" ]; then
   echo "FAIL: could not resolve Lambda function name from state" >&2
@@ -184,7 +120,6 @@ fi
 echo "    resolved Lambda function name: ${FN_NAME}"
 FN_LOG_GROUP="/aws/lambda/${FN_NAME}"
 
-# --- Assertion: Lambda is PackageType=Image pointing at an ECR image --------
 FN_CFG=$(aws lambda get-function-configuration --function-name "${FN_NAME}" --region "${REGION}")
 PKG_TYPE=$(echo "${FN_CFG}" | jq -r '.PackageType // empty')
 if [ "${PKG_TYPE}" != "Image" ]; then
@@ -194,7 +129,6 @@ if [ "${PKG_TYPE}" != "Image" ]; then
 fi
 echo "    OK: Lambda PackageType == 'Image'"
 
-# The image URI lives on get-function (Code.ImageUri), not the configuration.
 IMAGE_URI=$(aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}" \
   --query 'Code.ImageUri' --output text 2>/dev/null)
 if [ -z "${IMAGE_URI}" ] || [ "${IMAGE_URI}" = "None" ]; then
@@ -203,16 +137,7 @@ if [ -z "${IMAGE_URI}" ] || [ "${IMAGE_URI}" = "None" ]; then
 fi
 echo "    OK: Lambda Code.ImageUri == ${IMAGE_URI}"
 
-# ImageUri form: {account}.dkr.ecr.{region}.amazonaws.com/{repo}:{tag}
-# CDK + cdkd push by TAG (the content-addressed asset hash). Lambda stores the
-# URI in the SAME tag form it was given, so the tag (the part after the final
-# `:`) is what identifies OUR pushed image. (It can in principle be a digest
-# `@sha256:...` form too; handle both, but the tag form is what we observe.)
-#   - repo: everything between the first `/` and the `:` / `@` separator.
-#   - tag:  the `:tag` segment when present (and not a digest).
 ECR_REPO=$(echo "${IMAGE_URI}" | sed -E 's#^[^/]+/##; s#[@:].*$##')
-# Extract the `:tag` only (skip the `@sha256:...` digest form): take the part
-# after the LAST `:` but only if the URI has no `@` digest separator.
 if grep -q '@' <<<"${IMAGE_URI}"; then
   IMAGE_TAG=""
 else
@@ -228,21 +153,12 @@ if [ -z "${IMAGE_TAG}" ]; then
 fi
 echo "    parsed ECR repo: ${ECR_REPO}  tag: ${IMAGE_TAG}"
 
-# --- Assertion: the ECR repo exists ----------------------------------------
 if ! aws ecr describe-repositories --repository-names "${ECR_REPO}" --region "${REGION}" >/dev/null 2>&1; then
   echo "FAIL: ECR repository '${ECR_REPO}' does not exist after deploy" >&2
   exit 1
 fi
 echo "    OK: ECR repository '${ECR_REPO}' exists"
 
-# --- Assertion: OUR pushed image (by tag) is present in the repo ------------
-# NOTE: we deliberately do NOT assert a ">=1 image" count against the SHARED
-# bootstrap repo `cdk-hnb659fds-container-assets-*`. That repo already holds
-# thousands of images from every other CDK deploy on this account, so a count
-# check is meaningless as a signal (and the large/odd-shaped count tripped an
-# `integer expected` bash error). The meaningful proof is that OUR exact image
-# — identified by the content-addressed asset-hash tag parsed above — was
-# pushed by cdkd's deploy-time build.
 if ! aws ecr describe-images --repository-name "${ECR_REPO}" \
     --image-ids "imageTag=${IMAGE_TAG}" --region "${REGION}" >/dev/null 2>&1; then
   echo "FAIL: the pushed image (tag ${IMAGE_TAG}) is not present in ECR repo '${ECR_REPO}' (cdkd should have built + pushed it)" >&2
@@ -250,13 +166,8 @@ if ! aws ecr describe-images --repository-name "${ECR_REPO}" \
 fi
 echo "    OK: the pushed image (tag ${IMAGE_TAG}) is present in ECR (cdkd built + pushed the Docker image asset)"
 
-# --- Assertion: invoking the Lambda runs the pushed image -------------------
-# cdkd deliberately does NOT wait for State=Active after CreateFunction (the
-# wait was removed in PR 121; see lambda-function-provider.ts), and a
-# container-image function takes 10-60 s to leave Pending — so an immediate
-# invoke races activation and fails with ResourceConflictException (issue
-# 2403; two consecutive live failures on 2026-09-01). Wait here: the fixture
-# is asserting the pushed image RUNS, not cdkd's no-wait deploy semantics.
+# cdkd does not wait for State=Active; invoking a Pending image function fails with
+# ResourceConflictException.
 echo "==> Phase 1a2: wait for the image function to become Active (issue 2403)"
 aws lambda wait function-active-v2 --function-name "${FN_NAME}" --region "${REGION}"
 echo "==> Phase 1b: invoke the Lambda (proves the pushed image actually runs)"
@@ -282,14 +193,6 @@ echo "${RESPONSE}" | jq -e '.echoed.ping == "pong"' >/dev/null || {
 }
 echo "    OK: Lambda invoke returned the expected payload (the pushed image runs)"
 
-# --- Phase 1c: drift on the image function (issue #1894) --------------------
-# `readCurrentState` skips GetRuntimeManagementConfig / GetFunctionCodeSigningConfig
-# for an image function: AWS rejects both reads for a container image, and each
-# rejection used to print a warning on every drift snapshot. The report is read
-# from `--json` (the function must be in the `clean` bucket BY TYPE, which also
-# proves the readback ran), and stderr must carry neither API's warning. The
-# stderr needle is deliberately wide -- either API name, or the shared
-# `omitted from the drift snapshot` tail -- so a reworded warning still trips it.
 echo "==> Phase 1c: cdkd drift on the image function (clean, no ZIP-only read warnings)"
 DRIFT_JSON=$(mktemp)
 DRIFT_ERR=$(mktemp)
@@ -317,18 +220,7 @@ if grep -qE 'GetRuntimeManagementConfig|GetFunctionCodeSigningConfig|omitted fro
 fi
 echo "    OK: image function reported CLEAN, no GetRuntimeManagementConfig / GetFunctionCodeSigningConfig warning"
 
-# --- Phase 1d: RuntimeManagementConfig on an image function is refused -------
-# AWS rejects runtime-management controls on a container image, so cdkd must
-# refuse the redeploy that adds one BEFORE any Lambda call (issue #1894). The
-# refusal names the function as `... is a container-image function (PackageType:
-# Image)`. SENTINEL: a failure that mentions RuntimeManagementConfig WITHOUT that
-# marker is AWS's own rejection reaching the user (the pre-fix behaviour) or a
-# reworded refusal -- either way this arm must fail rather than pass blind.
 echo "==> Phase 1d: redeploy adding RuntimeManagementConfig must be refused by cdkd"
-# PREMISE first: the refusal is unconditional because AWS rejects runtime
-# management on a container image for EVERY mode. Ask AWS directly, for the
-# default `Auto` and for the `FunctionUpdate` the redeploy below declares; if
-# either is ever accepted, the refusal is too broad and must be narrowed.
 for mode in Auto FunctionUpdate; do
   PUT_ERR=$(aws lambda put-runtime-management-config --function-name "${FN_NAME}" \
     --update-runtime-on "${mode}" --region "${REGION}" 2>&1 >/dev/null || true)
@@ -352,8 +244,7 @@ if [ "${RMC_RC}" = "0" ]; then
   exit 1
 fi
 if ! grep -q 'is a container-image function (PackageType: Image)' "${RMC_OUT}"; then
-  # AWS words its rejection "runtime management configuration", so match both
-  # spellings (measured on the pre-fix binary, issue #1894).
+  # AWS words its rejection "runtime management configuration", so match both spellings.
   if grep -qiE 'RuntimeManagementConfig|runtime management configuration' "${RMC_OUT}"; then
     echo "FAIL (issue #1894): the redeploy failed on RuntimeManagementConfig WITHOUT cdkd's refusal -- AWS's rejection reached the user, or the refusal was reworded:" >&2
   else
@@ -375,7 +266,6 @@ if [ "${RECORDED_RMC}" != "absent" ]; then
 fi
 echo "    OK: cdkd refused the redeploy before any Lambda call; state unchanged"
 
-# --- Phase 2: destroy (clean) -----------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -385,12 +275,6 @@ node "${LOCAL_DIST}" destroy "${STACK}" \
 assert_gone "Lambda function ${FN_NAME} still exists after destroy" aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}"
 echo "    OK: Lambda function is gone"
 
-# The Docker image asset is pushed into the SHARED CDK-managed container-assets
-# repo. cdkd does not own/delete that bootstrap-managed repo (other stacks may
-# share it) — so we deliberately do NOT fail on the shared repo persisting.
-# The assertion is that OUR pushed image (by tag) is gone. CDK's asset images
-# are not auto-pruned on stack delete; if cdkd left it behind we sweep just our
-# tag, then assert 0 orphans for our image.
 if [ -n "${IMAGE_TAG}" ]; then
   if aws ecr describe-images --repository-name "${ECR_REPO}" \
       --image-ids "imageTag=${IMAGE_TAG}" --region "${REGION}" >/dev/null 2>&1; then
@@ -398,18 +282,14 @@ if [ -n "${IMAGE_TAG}" ]; then
     aws ecr batch-delete-image --repository-name "${ECR_REPO}" \
       --image-ids "imageTag=${IMAGE_TAG}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  # Re-check: after the sweep, OUR image must be gone (0 orphans for our tag).
   assert_gone "pushed ECR image (tag ${IMAGE_TAG}) still present after destroy + sweep" aws ecr describe-images --repository-name "${ECR_REPO}" --image-ids "imageTag=${IMAGE_TAG}" --region "${REGION}"
   echo "    OK: pushed ECR image (tag ${IMAGE_TAG}) is gone (0 ECR orphans)"
-  # Clear so the EXIT-trap sweep does not run again.
   IMAGE_TAG=""
 fi
 
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state file is gone"
 
-# The invoke's log group is not a stack resource; delete it here, then prove it
-# is gone (the `cleanup` trap repeats the delete on a failure exit).
 if ! gone_probe aws logs describe-log-streams --log-group-name "${FN_LOG_GROUP}" --region "${REGION}" --max-items 1; then
   aws logs delete-log-group --log-group-name "${FN_LOG_GROUP}" --region "${REGION}"
 fi

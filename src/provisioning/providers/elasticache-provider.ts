@@ -66,8 +66,8 @@ import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 export { nodesToRemove } from './elasticache/shared.js';
 
-/** go-to-k/cdkd#8234: the AWS::ElastiCache::CacheCluster keys readCurrentState reports whenever set. */
-// `Port` is left out: assigned with the endpoint, after a `--no-wait` capture (#8234).
+// `Port` is left out: it is assigned with the endpoint, which can come after a `--no-wait`
+// capture.
 const CACHE_CLUSTER_KEYS: readonly string[] = [
   'AutoMinorVersionUpgrade',
   'CacheNodeType',
@@ -89,7 +89,6 @@ const CACHE_CLUSTER_KEYS: readonly string[] = [
   'VpcSecurityGroupIds',
 ];
 
-/** go-to-k/cdkd#8234: the AWS::ElastiCache::SubnetGroup keys readCurrentState reports whenever set. */
 const SUBNET_GROUP_KEYS: readonly string[] = [
   'CacheSubnetGroupName',
   'Description',
@@ -97,27 +96,12 @@ const SUBNET_GROUP_KEYS: readonly string[] = [
   'Tags',
 ];
 
-/**
- * AWS ElastiCache Provider
- *
- * Implements resource provisioning for ElastiCache resources:
- * - AWS::ElastiCache::SubnetGroup
- * - AWS::ElastiCache::CacheCluster
- *
- * WHY: ElastiCache SDK calls are direct and avoid CC API polling overhead.
- * CacheCluster creation requires polling until available.
- */
 export class ElastiCacheProvider implements ResourceProvider {
   private client?: ElastiCacheClient;
   private createClient?: ElastiCacheClient;
   private readonly providerRegion: string | undefined;
   logger: ConsoleLogger = getLogger().child('ElastiCacheProvider');
 
-  /**
-   * `region` pins the client instead of the ambient region: the Cloud Control
-   * final-snapshot delete hand-off (go-to-k/cdkd#7915) passes its OWN
-   * client's region, which is the one its recorded-region pre-flight vetted.
-   */
   constructor(options?: { region?: string }) {
     this.providerRegion = options?.region ?? ambientRegion();
   }
@@ -192,16 +176,10 @@ export class ElastiCacheProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): every
-   * CacheCluster property, each removal handled by `update()` — so the
-   * shared caller warns about none of them.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::ElastiCache::CacheCluster',
       new Set<string>([
-        // Create-only (a removal replaces the cluster).
         'CacheSubnetGroupName',
         'ClusterName',
         'Engine',
@@ -209,21 +187,12 @@ export class ElastiCacheProvider implements ResourceProvider {
         'Port',
         'SnapshotName',
         'SnapshotArns',
-        // EC2-Classic only (unhandledByDesign): never sent, so nothing to reset.
         'CacheSecurityGroupNames',
-        // Required by CloudFormation: a template cannot remove them.
         'CacheNodeType',
         'NumCacheNodes',
-        // Diffed by AddTagsToResource / RemoveTagsFromResource.
         'Tags',
-        // Reset: a removed log type is sent disabled (#5004).
         'LogDeliveryConfigurations',
-        // Left in place, as CloudFormation leaves them, and named in
-        // update()'s own warning.
         ...KEPT_ON_REMOVAL,
-        // Placement: sent as nothing, the CloudFormation replacement planned
-        // by the replacement rules (go-to-k/cdkd#5558), named in update()'s
-        // own warning.
         ...PLACEMENT_ON_REMOVAL,
       ]),
     ],
@@ -231,8 +200,8 @@ export class ElastiCacheProvider implements ResourceProvider {
 
   getClient(): ElastiCacheClient {
     if (!this.client) {
-      // Built together with the create client, so both capture the identity
-      // active at this ONE call (issue #4639).
+      // Built together with the create client, so both capture the identity active at this one
+      // call.
       this.client = new ElastiCacheClient({
         ...ambientClientDefaults(),
         ...(this.providerRegion ? { region: this.providerRegion } : {}),
@@ -248,25 +217,13 @@ export class ElastiCacheProvider implements ResourceProvider {
   }
 
   /**
-   * The client `CreateCacheSubnetGroup` / `CreateCacheCluster` go through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
-   * keeps the full SDK retry.
-   *
-   * Neither carries an idempotency token, and each name is unique per account
-   * and region, so the SDK's own replay of a 5xx whose request had
-   * succeeded collides with what the first send made, and that "already
-   * exists" surfaced from the engine's FIRST attempt as a name somebody else
-   * holds. Refused here, the 5xx reaches the deploy engine's retry, which
-   * marks the create as possibly replayed (`withRetry`, #3978). Nothing is
-   * adopted on that collision: a name is not attribution
-   * (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+   * Creates skip SDK 5xx retries: with no idempotency token, replaying a succeeded send fails
+   * "already exists" as if the name were someone else's.
    */
   getCreateClient(): ElastiCacheClient {
     this.getClient();
     return this.createClient as ElastiCacheClient;
   }
-
-  // ─── Dispatch ─────────────────────────────────────────────────────
 
   create(
     logicalId: string,
@@ -277,7 +234,6 @@ export class ElastiCacheProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -316,8 +272,6 @@ export class ElastiCacheProvider implements ResourceProvider {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, _properties, context);
   }
 
-  // ─── SubnetGroup ──────────────────────────────────────────────────
-
   createSubnetGroup(
     logicalId: string,
     resourceType: string,
@@ -354,8 +308,6 @@ export class ElastiCacheProvider implements ResourceProvider {
   ): Promise<void> {
     return deleteSubnetGroup.call(this, logicalId, physicalId, resourceType, context);
   }
-
-  // ─── CacheCluster ────────────────────────────────────────────────
 
   createCacheCluster(
     logicalId: string,
@@ -395,8 +347,6 @@ export class ElastiCacheProvider implements ResourceProvider {
   ): Promise<void> {
     return deleteCacheCluster.call(this, logicalId, physicalId, resourceType, context);
   }
-
-  // ─── Helpers ──────────────────────────────────────────────────────
 
   warnTransitEncryptionNotApplied(
     logicalId: string,
@@ -525,16 +475,8 @@ export class ElastiCacheProvider implements ResourceProvider {
   }
 
   /**
-   * Create-only seeds DescribeCacheClusters has no member for (go-to-k/cdkd#5635):
-   * `readCurrentState` never emits them, so a drift run whose baseline is the
-   * template `properties` (a record with no observed capture) would report
-   * them as removed from AWS on every run.
-   *
-   * `AZMode` (go-to-k/cdkd#6757) has no member either. It is a placement rule
-   * for the nodes a create or a node addition places, and the zones they hold
-   * (`PreferredAvailabilityZones`, read back) are its only trace: a one-node
-   * `cross-az` cluster occupies one zone, as a `single-az` one does, so the
-   * mode cannot be told from them.
+   * DescribeCacheClusters has no SnapshotArns, SnapshotName or AZMode, and node zones cannot
+   * reveal AZMode.
    */
   getDriftUnknownPaths(resourceType: string): string[] {
     return resourceType === 'AWS::ElastiCache::CacheCluster'
@@ -551,7 +493,6 @@ export class ElastiCacheProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     switch (resourceType) {
       case 'AWS::ElastiCache::CacheCluster':
@@ -563,10 +504,7 @@ export class ElastiCacheProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * go-to-k/cdkd#7977: the exact-id describe's own `*NotFoundFault` (or an empty
-   * list). ElastiCache stores both ids lower-cased; a `deleting` cluster exists.
-   */
+  /** ElastiCache stores both ids lower-cased; a `deleting` cluster still exists. */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,

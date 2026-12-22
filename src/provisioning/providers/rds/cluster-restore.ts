@@ -33,31 +33,14 @@ import { clusterNetworkingCreateMembers } from './cluster-networking.js';
 import { awsErrorName } from './shared.js';
 import { parseZonedTimestamp } from './zoned-timestamp.js';
 
-/**
- * go-to-k/cdkd#5639: a DBCluster created from another cluster's backups. Read
- * from CloudFormation's handler (the archived
- * `aws-cloudformation-resource-providers-rds` `aws-rds-dbcluster`, not
- * measured): a non-empty `SourceDBClusterIdentifier` or
- * `SourceDbClusterResourceId` makes the create a
- * `RestoreDBClusterToPointInTime` (`ResourceModelHelper.isRestoreToPointInTime`)
- * instead of a `CreateDBCluster`, whatever the other keys say.
- */
 export interface ClusterPointInTimeRestore {
   kind: 'point-in-time';
-  /** The one source it names: the handler refuses both. */
   source: { by: 'identifier' | 'resource-id'; value: string };
-  /** Sent only when `UseLatestRestorableTime` is not true, as the handler sends it. */
   restoreToTime: Date | undefined;
-  /** The declared flag, `undefined` when absent (the handler sends it as declared). */
   useLatestRestorableTime: boolean | undefined;
   restoreType: string | undefined;
 }
 
-/**
- * Otherwise a non-empty `SnapshotIdentifier` makes it a
- * `RestoreDBClusterFromSnapshot` (`isRestoreFromSnapshot`): the handler tests
- * the point-in-time sources first.
- */
 export interface ClusterSnapshotRestore {
   kind: 'snapshot';
   snapshotIdentifier: string;
@@ -65,7 +48,6 @@ export interface ClusterSnapshotRestore {
 
 export type ClusterRestore = ClusterPointInTimeRestore | ClusterSnapshotRestore;
 
-/** The call a restore of this kind makes, for messages. */
 export function restoreCallName(restore: ClusterRestore | undefined): string {
   if (restore === undefined) return 'CreateDBCluster';
   return restore.kind === 'snapshot'
@@ -73,23 +55,12 @@ export function restoreCallName(restore: ClusterRestore | undefined): string {
     : 'RestoreDBClusterToPointInTime';
 }
 
-// go-to-k/cdkd#5640: a leaf, so the restore-source guard reads it before a
-// replacement's delete without loading this module.
 export { parseZonedTimestamp } from './zoned-timestamp.js';
 
 // cfn-verdict: rds-cluster-restore-shape (dated in scripts/cfn-verdicts.ts, #8006)
 /**
- * The restore a template declares, `undefined` for a plain create. Each
- * refusal is one CloudFormation fails the create with too (`RestoreToTime`
- * that `ZonedDateTime` cannot parse, on ANY create, as its `validateRequest`
- * reads it before choosing the call; both point-in-time sources at once), or
- * a schema type it refuses. They hold on a state replay too: CloudFormation
- * refuses each, so no record of one was written by a deploy it would accept,
- * and falling through would make an EMPTY cluster where a restore was meant.
- *
- * `UseLatestRestorableTime: true` beside a `RestoreToTime` restores to the
- * latest time and leaves the timestamp out, as the handler does; a source
- * with neither is sent as it is, AWS deciding (the handler sends it so too).
+ * Refusals apply on state replay too: falling through would create an EMPTY cluster where a
+ * restore was meant.
  */
 export function readClusterRestore(
   properties: Record<string, unknown>,
@@ -122,7 +93,6 @@ export function readClusterRestore(
   if (declaredLatest != null && useLatestRestorableTime === undefined) {
     return refuse('UseLatestRestorableTime must be true or false');
   }
-  // A string key as the handler's `StringUtils.hasValue` reads it: empty is unset.
   const stringKey = (key: string): string | undefined => {
     const value = properties[key];
     if (value == null) return undefined;
@@ -151,19 +121,12 @@ export function readClusterRestore(
   };
 }
 
-/** The keys whose non-empty value makes a create a restore ({@link readClusterRestore}). */
 const RESTORE_SOURCE_KEYS = [
   'SourceDBClusterIdentifier',
   'SourceDbClusterResourceId',
   'SnapshotIdentifier',
 ] as const;
 
-/**
- * go-to-k/cdkd#6104: the addressed record's `acceptedCreateOnlyDrops`, as
- * its delete / update caller threads it (`recordedCreateOnlyDrops`). Absent
- * or malformed is no evidence: an empty set, which keeps every reader's
- * pre-#6104 answer.
- */
 export function recordedCreateOnlyDropsOf(
   context: { recordedCreateOnlyDrops?: unknown } | undefined
 ): ReadonlySet<string> {
@@ -171,15 +134,8 @@ export function recordedCreateOnlyDropsOf(
 }
 
 /**
- * Whether a recorded bag is a restore's: its create applied no
- * `GlobalClusterIdentifier` or `WithExpressConfiguration`, which the record
- * still carries (create-only; dropping them would re-diff as an addition).
- *
- * go-to-k/cdkd#6104: a source key the record lists as an accepted
- * create-only drop ({@link recordedCreateOnlyDropsOf}) was never sent: a
- * `--prefer-sdk-route` create before the SDK route wired restores ran a plain
- * `CreateDBCluster` over it, so it does not make the record a restore's. No
- * drop list (an older caller, a malformed field) reads every key as before.
+ * A restored record still carries unapplied create-only keys. A source key in acceptedDrops was
+ * never sent, so it marks no restore.
  */
 export function isRestoredRecord(
   properties: Record<string, unknown> | undefined,
@@ -192,16 +148,6 @@ export function isRestoredRecord(
   });
 }
 
-/**
- * The declared keys a create of this kind does not apply, as CloudFormation's
- * does not: on a plain create the point-in-time keys; on a restore the keys
- * neither its restore call nor the handler's follow-up `ModifyDBCluster`
- * carries (the source decides them, or nothing does), and on a point-in-time
- * restore a `RestoreToTime` that `UseLatestRestorableTime: true` overrides and
- * the `SnapshotIdentifier` it does not read. The engine, version, master
- * user, database name and engine mode are named instead by
- * {@link restoredDifferences}, against the restored cluster.
- */
 export function unusedRestoreKeys(
   properties: Record<string, unknown>,
   restore: ClusterRestore | undefined
@@ -212,7 +158,6 @@ export function unusedRestoreKeys(
     'WithExpressConfiguration',
     'ClusterScalabilityType',
     'MasterUserAuthenticationType',
-    // go-to-k/cdkd#5639: neither restore request carries it, nor the follow-up.
     'ReplicationSourceIdentifier',
   ];
   const keys =
@@ -221,7 +166,6 @@ export function unusedRestoreKeys(
       : restore.kind === 'snapshot'
         ? [...restoreUnused, ...pointInTimeKeys]
         : [
-            // RestoreDBClusterFromSnapshot takes the zones; this call does not.
             'AvailabilityZones',
             ...restoreUnused,
             'SnapshotIdentifier',
@@ -234,12 +178,6 @@ export function unusedRestoreKeys(
   });
 }
 
-/**
- * The declared keys the restored cluster does not hold, read off the restore
- * call's own answer (no extra call): a restore takes them from its source.
- * A snapshot restore sends the engine, version, mode and database name, so
- * only the master user is compared for it.
- */
 export function restoredDifferences(
   properties: Record<string, unknown>,
   cluster: DBCluster,
@@ -258,7 +196,6 @@ export function restoredDifferences(
   return pairs
     .filter(([key, live]) => {
       const declared = properties[key];
-      // A scalar the schema types as a string; anything else names nothing to compare.
       const text =
         typeof declared === 'string' || typeof declared === 'number' ? String(declared) : '';
       return text !== '' && live !== undefined && text !== live;
@@ -266,20 +203,14 @@ export function restoredDifferences(
     .map(([key]) => key);
 }
 
-/** What `DescribeDBClusters` may answer for an identifier it does not take. */
 const ARN_IDENTIFIER_REFUSALS: ReadonlySet<string> = new Set([
   'InvalidParameterValue',
   'InvalidParameterCombination',
 ]);
 
 /**
- * The source cluster, as CloudFormation's create reads it before restoring
- * (`fetchSourceDBCluster`; its scalability type picks the request shape, its
- * encryption is validated against the template). A cross-account ARN is not
- * found by name, so an ARN the by-name read does not find (or refuses as an
- * invalid identifier: the API does not take another account's) is looked up
- * among the clusters shared with the account, as the handler does. Any failure stops the create before
- * anything is made, as the handler's unguarded read does.
+ * A cross-account ARN is not found by name; it must be looked up among clusters shared with the
+ * account.
  */
 export async function readRestoreSource(
   this: RDSProvider,
@@ -342,32 +273,15 @@ export async function readRestoreSource(
   );
 }
 
-/** What the handler reads off an automated backup's engine version (`-limitless` suffix). */
 export function isLimitlessEngineVersion(engineVersion: string | undefined): boolean {
   return (engineVersion ?? '').split('-')[1] === 'limitless';
 }
 
-/** The automated backup a `SourceDbClusterResourceId` restore reads from. */
 export interface RestoreBackupSource {
   StorageEncrypted?: boolean | undefined;
   limitless: boolean;
 }
 
-/**
- * The automated backups of the source cluster, as CloudFormation's create
- * reads them before a `SourceDbClusterResourceId` restore
- * (`fetchSourceDBClusterAutomatedBackup`; `DescribeDBClusterAutomatedBackups`
- * lists a live cluster's as well as a deleted one's): the engine version's
- * `-limitless` suffix picks the request shape, a `retained` limitless backup
- * is refused with the handler's message, and the encryption is validated
- * against the template. Any failure stops the create before anything is
- * made, as the handler's unguarded read does.
- *
- * The handler filters that read by the model's read-only `DBClusterResourceId`,
- * which is unset on a create, so it reads whichever backup the account lists
- * first; cdkd filters by the `SourceDbClusterResourceId` the restore names,
- * which is the backup the restore call reads.
- */
 export async function readRestoreBackup(
   this: RDSProvider,
   resourceId: string,
@@ -422,7 +336,6 @@ export async function readRestoreBackup(
   return { StorageEncrypted: backup.StorageEncrypted, limitless };
 }
 
-/** What the handler's snapshot read treats as a missing permission (`ACCESS_DENIED_RULE_SET`). */
 const ACCESS_DENIED_CODES: ReadonlySet<string> = new Set([
   'AccessDenied',
   'AccessDeniedException',
@@ -430,7 +343,6 @@ const ACCESS_DENIED_CODES: ReadonlySet<string> = new Set([
   'UnauthorizedOperation',
 ]);
 
-/** What a snapshot restore reads off its snapshot (`undefined` encryption: not read). */
 export interface RestoreSnapshotSource {
   limitless: boolean;
   storageEncrypted: boolean | undefined;
@@ -438,12 +350,6 @@ export interface RestoreSnapshotSource {
 
 const UNREAD_SNAPSHOT: RestoreSnapshotSource = { limitless: false, storageEncrypted: undefined };
 
-/**
- * Whether a snapshot restore of `source` leaves a cluster the template wants
- * encrypted unencrypted: an unencrypted snapshot, `StorageEncrypted: true` and
- * no `KmsKeyId`. RDS restores it unencrypted and CloudFormation checks
- * nothing for a snapshot, so cdkd only names it.
- */
 export function snapshotRestoreStaysUnencrypted(
   properties: Record<string, unknown>,
   source: RestoreSnapshotSource
@@ -457,27 +363,14 @@ export function snapshotRestoreStaysUnencrypted(
   );
 }
 
-/**
- * The snapshot as CloudFormation's create reads it before a snapshot restore
- * (`getClusterScalabilityTypeFromSnapshot`): whether it is an Aurora Limitless
- * Database cluster's (the engine version's `-limitless` suffix picks the
- * request shape), and its encryption, which the handler does not check and
- * cdkd only warns about ({@link snapshotRestoreStaysUnencrypted}). A DB
- * instance snapshot's ARN is not read (a standard restore). A denied read
- * restores as standard, as the handler's `fetchResourceForValidation` lets it;
- * any other failure, a snapshot it does not find among the account's, shared
- * and public ones included, stops the create before anything is made.
- */
 export async function readRestoreSnapshot(
   this: RDSProvider,
   snapshotIdentifier: string,
   resourceType: string,
   logicalId: string,
   mask: ((text: string) => string) | undefined,
-  /** Whether the restore is FROM this snapshot (else a point-in-time source decides the shape). */
   restoresFromIt = true
 ): Promise<RestoreSnapshotSource> {
-  // `ArnHelper.getResourceType`: the resource type is matched exactly, before `:` or `/`.
   if (/^arn:[^:]*:rds:[^:]*:[^:]*:snapshot[:/]/.test(snapshotIdentifier)) return UNREAD_SNAPSHOT;
   let found = false;
   let engineVersion: string | undefined;
@@ -519,9 +412,7 @@ export async function readRestoreSnapshot(
     }
   }
   if (!found) {
-    // go-to-k/cdkd#6104: a point-in-time restore restores from its source
-    // cluster, not this snapshot; the create is refused because CloudFormation
-    // reads a declared snapshot first, not because nothing is left to restore.
+    // Refused even for a point-in-time restore: CloudFormation reads a declared snapshot first.
     throw markNonRetryable(
       new ProvisioningError(
         restoresFromIt
@@ -535,13 +426,6 @@ export async function readRestoreSnapshot(
   return { limitless: isLimitlessEngineVersion(engineVersion), storageEncrypted };
 }
 
-/**
- * CloudFormation's encryption checks before a restore
- * (`CreateHandler.validateStorageEncryption`), each refused with its message:
- * encrypting an unencrypted source needs a `KmsKeyId`, an encrypted source
- * cannot restore unencrypted, and a `KmsKeyId` needs `StorageEncrypted` not
- * false. Neither restore call has a `StorageEncrypted` member.
- */
 export function refuseRestoreEncryption(
   properties: Record<string, unknown>,
   source: { StorageEncrypted?: boolean | undefined },
@@ -577,17 +461,10 @@ export function refuseRestoreEncryption(
   }
 }
 
-/** Whether the source is an Aurora Limitless Database cluster, which the handler restores apart. */
 export function isLimitlessSource(source: DBCluster): boolean {
   return source.ClusterScalabilityType === 'limitless';
 }
 
-/**
- * The members both restore calls take from the template, each declared value
- * of the keys cdkd's SDK route handles (a key it does not routes the resource
- * to Cloud Control), as CloudFormation's `Translator` sends them in
- * `restoreDbClusterToPointInTimeRequest` and `restoreDbClusterFromSnapshotRequest`.
- */
 function sharedRestoreMembers(
   properties: Record<string, unknown>,
   tags: Tag[],
@@ -628,17 +505,11 @@ function sharedRestoreMembers(
       VpcSecurityGroupIds: properties['VpcSecurityGroupIds'] as string[],
     }),
     ...(engineLifecycleSupport !== undefined && { EngineLifecycleSupport: engineLifecycleSupport }),
-    // go-to-k/cdkd#8475: both restore calls take the network mode flags.
     ...clusterNetworkingCreateMembers(properties),
     ...(tags.length > 0 && { Tags: tags }),
   };
 }
 
-/**
- * What a limitless source adds to either restore call: the monitoring and
- * Performance Insights members (`restoreLimitlessDbClusterToPointInTimeRequest`,
- * `restoreLimitlessDbClusterFromSnapshotRequest`).
- */
 function limitlessRestoreMembers(
   properties: Record<string, unknown>
 ): Pick<
@@ -669,19 +540,12 @@ function limitlessRestoreMembers(
   };
 }
 
-/** Drops the members a spread left `undefined`, so a request carries only what is sent. */
 function definedMembers<T extends object>(members: T): T {
   return Object.fromEntries(
     Object.entries(members).filter(([, value]) => value !== undefined)
   ) as T;
 }
 
-/**
- * The `RestoreDBClusterToPointInTime` input, member for member what
- * CloudFormation's `Translator.restoreDbClusterToPointInTimeRequest` sends
- * ({@link sharedRestoreMembers}, the source and the point-in-time keys), and
- * for a limitless source {@link limitlessRestoreMembers}.
- */
 export function pointInTimeRestoreInput(
   properties: Record<string, unknown>,
   restore: ClusterPointInTimeRestore,
@@ -703,15 +567,6 @@ export function pointInTimeRestoreInput(
   });
 }
 
-/**
- * The `RestoreDBClusterFromSnapshot` input, member for member what
- * CloudFormation's `Translator.restoreDbClusterFromSnapshotRequest` sends
- * ({@link sharedRestoreMembers}, the snapshot, the zones, the engine, version
- * and mode, the database name, the parameter group, deletion protection, IAM
- * authentication and the backtrack window), and for a limitless snapshot
- * {@link limitlessRestoreMembers}. `availabilityZones` is the create's
- * validated list.
- */
 export function snapshotRestoreInput(
   properties: Record<string, unknown>,
   restore: ClusterSnapshotRestore,
@@ -744,17 +599,14 @@ export function snapshotRestoreInput(
   });
 }
 
-/** What a restore call is built from beside the template. */
 export interface ClusterRestoreCall {
   dbClusterIdentifier: string;
   tags: Tag[];
   logExports: string[] | undefined;
-  /** The create's validated `AvailabilityZones`. */
   availabilityZones: string[] | undefined;
   limitless: boolean;
 }
 
-/** Sends the restore call `restore` makes, on the create client. */
 export async function sendClusterRestore(
   this: RDSProvider,
   properties: Record<string, unknown>,
@@ -790,25 +642,10 @@ export async function sendClusterRestore(
       );
 }
 
-/** The `ModifyDBCluster` members sent once a restored cluster is `available`. */
 export type ClusterRestoreFollowUp = Omit<ModifyDBClusterCommandInput, 'DBClusterIdentifier'>;
 
-/** What `ModelAdapter.setDefaults` fills for an absent `BackupRetentionPeriod`. */
 const DEFAULT_BACKUP_RETENTION_PERIOD = 1;
 
-/**
- * The `ModifyDBCluster` CloudFormation sends after a restore
- * (`Translator.modifyDbClusterAfterCreateRequest`, from
- * `ResourceModelHelper.shouldUpdateAfterCreate`), each declared value of the
- * keys cdkd handles: the restore call takes none of the settings below, so
- * the handler applies them here. `BackupRetentionPeriod` is always sent, 1
- * when absent, as `ModelAdapter.setDefaults` fills it. An Aurora Serverless v1
- * (`EngineMode: serverless`) cluster takes the Data API flag here instead of
- * the storage size, backtrack window, IAM authentication and backup window. A
- * limitless source drops the members its `ModifyDBCluster` refuses
- * (`modifyLimitlessDbClusterAfterCreateRequest`). The engine version, master
- * user name and database name stay the source's: no call sets them.
- */
 export function restoreFollowUp(
   properties: Record<string, unknown>,
   logExports: string[] | undefined,
@@ -816,7 +653,6 @@ export function restoreFollowUp(
 ): ClusterRestoreFollowUp {
   const multiAz = clusterCreateMultiAzMembers(properties);
   const backfill = clusterCreateBackfillMembers(properties);
-  // Neither of the last two is a member of the handler's follow-up.
   const {
     EngineLifecycleSupport: _lifecycle,
     MasterUserAuthenticationType: _authentication,
@@ -874,7 +710,6 @@ export function restoreFollowUp(
       }),
     }),
   };
-  // The handler sends the backup window outside Serverless v1 only.
   if (serverlessV1) delete members.PreferredBackupWindow;
   if (limitless) {
     delete members.StorageType;
@@ -885,20 +720,11 @@ export function restoreFollowUp(
   return members;
 }
 
-/**
- * How long a restore waits for `available`: as a create, or to the resource
- * deadline when `--resource-timeout` allows more, since it copies the source.
- */
 export function restoreWaitMs(): number {
   const remaining = enclosingDeadlineRemainingMs() - 30_000;
   return Number.isFinite(remaining) ? Math.max(1_800_000, remaining) : 1_800_000;
 }
 
-/**
- * Sends the follow-up `ModifyDBCluster` with `ApplyImmediately`, as the
- * handler does, resending one refused as not `available` (#5194's rule). A
- * refusal fails the create, as it fails CloudFormation's.
- */
 export async function sendRestoreFollowUp(
   this: RDSProvider,
   logicalId: string,

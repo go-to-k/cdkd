@@ -22,14 +22,6 @@ import {
   siblingsOf,
 } from './shared.js';
 
-/**
- * The read-provenance arm (go-to-k/cdkd#4852, `read-provenance-promotion.ts`):
- * each promoted reader's read-derived keys gain an `inPlacePropagated`
- * synthetic change (a `NO_CHANGE` row becomes an `UPDATE`; an `UPDATE` row
- * is augmented, so a create-only leaf's ceiling is not hidden by an
- * unrelated edit). The ceilings are set by the caller once the create-only
- * paths are loaded. A token-free stack returns at once.
- */
 export async function promoteReadProvenanceDependents(
   this: DiffCalculator,
   changes: Map<string, ResourceChange>,
@@ -78,20 +70,6 @@ export async function promoteReadProvenanceDependents(
   return out;
 }
 
-/**
- * The CFn-schema createOnly paths for every resource type a promotion pass
- * could query (go-to-k/cdkd#3803), loaded once here because both passes are
- * synchronous. Only a resource REACHABLE from something that can seed a
- * promotion is considered: an UPDATE (a replacement or an in-place update), a
- * recreate target (go-to-k/cdkd#4383) or a fresh parameter, followed
- * transitively along reverse reference edges. An unchanged stack with no
- * recreate target therefore loads nothing and calls no `DescribeType`. Among
- * those, only a type with a registry-unclassified property holding an
- * intrinsic is loaded, since only such a property can be promoted and reach
- * the schema fallback. The lookups are the ordinary diff's own
- * (`getCreateOnlyPropertyPaths`): never throwing, cached per type, and
- * schema-less types short-circuited.
- */
 export async function loadSyntheticCreateOnlyPaths(
   this: DiffCalculator,
   changes: Map<string, ResourceChange>,
@@ -99,7 +77,6 @@ export async function loadSyntheticCreateOnlyPaths(
   rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
   freshParameters: ReadonlySet<string> | undefined,
   forcedReplacements: ReadonlySet<string>,
-  // go-to-k/cdkd#8032: the owners whose attributes the given movers move.
   siblingOwnersOf: (moverIds: ReadonlySet<string>) => readonly string[] = () => []
 ): Promise<Map<string, SyntheticCreateOnly>> {
   const loaded = new Map<string, SyntheticCreateOnly>();
@@ -111,11 +88,9 @@ export async function loadSyntheticCreateOnlyPaths(
     }
     if (change.changeType !== 'NO_CHANGE') changedIds.add(logicalId);
   }
-  // A changed mover moves its owners' attributes (go-to-k/cdkd#8032).
   queue.push(...siblingOwnersOf(changedIds));
   if (queue.length === 0) return loaded;
 
-  // Reverse reference edges: referenced id -> ids of the resources reading it.
   const readersOf = new Map<string, Set<string>>();
   const addEdge = (referencedId: string, readerId: string): void => {
     if (referencedId === readerId) return;
@@ -147,9 +122,6 @@ export async function loadSyntheticCreateOnlyPaths(
         queue.push(readerId);
       }
     }
-    // go-to-k/cdkd#8032: a reached mover may be promoted by a pass, moving
-    // its owners' attributes, so their readers are reached too. A mover no
-    // change reaches is never promoted and costs no schema read.
     for (const ownerId of siblingOwnersOf(reached)) {
       if (reached.has(ownerId)) continue;
       reached.add(ownerId);
@@ -157,7 +129,6 @@ export async function loadSyntheticCreateOnlyPaths(
     }
   }
 
-  // Per type, the registry-unclassified properties holding an intrinsic.
   const candidateKeys = new Map<string, Set<string>>();
   for (const logicalId of reached) {
     const change = changes.get(logicalId);
@@ -174,9 +145,6 @@ export async function loadSyntheticCreateOnlyPaths(
       keys.add(key);
     }
   }
-  // Only a type with a candidate key holding a create-only path asks for its
-  // write-only list (`syntheticCreateOnlyOf`), i.e. when a ceiling could be
-  // raised; any other loads its paths alone.
   await Promise.all(
     [...candidateKeys].map(async ([type, keys]) => {
       const paths = await getCreateOnlyPropertyPaths(type);
@@ -200,11 +168,6 @@ export async function loadSyntheticCreateOnlyPaths(
   return loaded;
 }
 
-/**
- * The replacement ceiling of a SYNTHETIC change (a promoted reader's
- * referencing property): {@link createOnlyCeilingOf}, over the shapes
- * {@link loadSyntheticCreateOnlyPaths} loaded.
- */
 export function syntheticCeiling(
   this: DiffCalculator,
   resourceType: string,
@@ -224,40 +187,6 @@ export function syntheticCeiling(
   );
 }
 
-/**
- * Promote transitive dependents of to-be-replaced resources from
- * NO_CHANGE to UPDATE (issue #807).
- *
- * Diff-time intrinsic resolution runs against the CURRENT state, so a
- * dependent referencing a resource that will be REPLACED (new physical
- * ID — e.g. an `AWS::ECS::TaskDefinition` revision) compares equal and
- * stays NO_CHANGE; the deploy engine then never re-points it at the new
- * physical resource (for ECS: `UpdateService` is never issued and the
- * service keeps running the old, now-deregistered revision).
- * CloudFormation propagates the new physical ID to dependents — mirror
- * that here by walking reverse reference edges (`Ref` / `Fn::GetAtt` /
- * `Fn::Sub` and intrinsics nesting them — the same extraction the DAG
- * builder uses) from every replacement-triggering UPDATE and promoting
- * NO_CHANGE dependents to UPDATE.
- *
- * Promotion is safe even when speculative: the deploy engine re-resolves
- * the promoted resource's properties against the in-flight state map
- * (which the DAG guarantees already carries the dependency's new
- * physical ID) and skips the provider call if nothing actually changed.
- *
- * Promotion is transitive: each referencing property of a promoted
- * dependent is re-evaluated against the replacement rules, and if the
- * dependent is itself replacement-triggering (the referencing property
- * is immutable for its type), its own dependents are promoted in turn.
- * The same re-evaluation also applies to dependents that already had
- * their own (non-replacement) property changes — their referencing
- * property gains a synthetic PropertyChange so a replacement cascade is
- * not masked by an unrelated in-place change.
- *
- * `forcedReplacements` (go-to-k/cdkd#4383) seeds the walk with this
- * stack's `--recreate-via-*` targets, whose diff carries no replacing
- * property change, whatever their row says.
- */
 export function promoteReplacementDependents(
   this: DiffCalculator,
   changes: Map<string, ResourceChange>,
@@ -265,16 +194,12 @@ export function promoteReplacementDependents(
   syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
   forcedReplacements: ReadonlySet<string>
 ): void {
-  // Seed queue: resources whose computed diff already requires replacement,
-  // and the recreate targets.
   const queue: string[] = [];
   for (const [logicalId, change] of changes) {
     if (
       forcedReplacements.has(logicalId) ||
       (change.changeType === 'UPDATE' &&
-        // A `noEchoPromoted` ceiling (go-to-k/cdkd#4043) is a comparison
-        // the engine settles, never a replacement on its own word
-        // (maintainer decision 1), so it seeds no replacement propagation.
+        // A `noEchoPromoted` ceiling is never a replacement by itself, so it seeds no propagation.
         change.propertyChanges?.some((pc) => pc.requiresReplacement && pc.noEchoPromoted !== true))
     ) {
       queue.push(logicalId);
@@ -284,14 +209,12 @@ export function promoteReplacementDependents(
     return;
   }
 
-  // Reverse reference edges from the desired template:
-  // referencedId -> (dependentId -> top-level property keys referencing it).
   const dependentsOf = new Map<string, Map<string, Set<string>>>();
   for (const [logicalId, resource] of Object.entries(desiredTemplate.Resources)) {
     if (resource.Type === 'AWS::CDK::Metadata') continue;
     for (const [propKey, propValue] of Object.entries(resource.Properties ?? {})) {
       for (const referencedId of this.parser.extractReferences(propValue)) {
-        if (referencedId === logicalId) continue; // self-reference defense
+        if (referencedId === logicalId) continue;
         let dependents = dependentsOf.get(referencedId);
         if (!dependents) {
           dependents = new Map();
@@ -316,17 +239,12 @@ export function promoteReplacementDependents(
     for (const [dependentId, refPropKeys] of dependents) {
       const change = changes.get(dependentId);
       if (!change) continue;
-      // CREATE resolves fresh at provisioning time anyway; DELETE is
-      // going away — neither needs propagation.
       if (change.changeType !== 'NO_CHANGE' && change.changeType !== 'UPDATE') continue;
 
       const existingPaths = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
       const syntheticChanges: PropertyChange[] = [];
       for (const propKey of refPropKeys) {
         if (existingPaths.has(propKey)) {
-          // Already diffed on its own, so its replacement verdict stands; but
-          // its `newValue` was resolved against the resource being replaced
-          // (go-to-k/cdkd#6078), so the preview must not print it as final.
           markNewValueKnownAfterDeploy(change, propKey);
           continue;
         }
@@ -337,32 +255,8 @@ export function promoteReplacementDependents(
           oldValue,
           newValue,
           replacementPropagated: true,
-          // Re-evaluate the replacement rules for the dependent itself:
-          // if the property carrying the reference is immutable for the
-          // dependent's type, the dependent must be replaced too (and
-          // its own dependents promoted transitively below).
-          //
-          // The referencing property's value is NOT actually changing in
-          // the template — only the resolved physical ID / ARN it points
-          // at will change after the upstream replacement. `oldValue` is
-          // the resolved current value (e.g. an old ARN string) while
-          // `newValue` is the still-unresolved intrinsic ({Ref: ...}), so
-          // feeding both to a conditionalReplacement's `condition(old,
-          // new)` would compare a string against an object and reliably
-          // (and spuriously) report "changed". We therefore pass
-          // undefined/undefined: UNCONDITIONAL replacementProperties match
-          // on the property NAME alone and still fire correctly (the
-          // immutable-property case this propagation cares about), while
-          // conditional rules see no phantom delta and don't over-promote.
-          // A type the registry does not classify falls back to the CFn
-          // schema's createOnly paths (go-to-k/cdkd#3803), nested ones and
-          // write-only ones as `syntheticCeiling` says (go-to-k/cdkd#4701,
-          // #8609).
-          //
-          // A resource AWS stores inside the replaced one (a permission on
-          // a function, go-to-k/cdkd#4411) goes with it, so it is replaced
-          // too whatever the schema answers, and its own readers (a
-          // permission on an alias of the function) are promoted in turn.
+          // Pass no old/new values: a resolved string against an unresolved intrinsic makes
+          // conditional rules see a phantom change.
           ...(namesRecreatedParent(
             change.resourceType,
             propKey,

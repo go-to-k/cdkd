@@ -61,13 +61,9 @@ import {
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
-// ─── AWS::ElasticLoadBalancingV2::TargetGroup ──────────────────────
-
 /**
- * `createTargetGroup()`'s pre-flight: every check it makes on the bag before
- * any AWS call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it before deleting the old target
- * group (`refuseCreate`, go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs it before deleting the old target
+ * group.
  */
 export function targetGroupCreatePreflight(
   logicalId: string,
@@ -75,11 +71,8 @@ export function targetGroupCreatePreflight(
   properties: Record<string, unknown>,
   _context?: CreateContext
 ): { tags: Tag[]; desiredTargets: Extract<TargetsRead, { kind: 'list' }> } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags: Tag[] = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
-  // go-to-k/cdkd#3989: refused before CreateTargetGroup, so a malformed list
-  // neither strands a half-wired group nor registers a subset of it.
   const desiredTargets = readTargets(properties['Targets'], 'desired');
   if (desiredTargets.kind === 'malformed') {
     throw markNonRetryable(
@@ -91,9 +84,6 @@ export function targetGroupCreatePreflight(
       )
     );
   }
-  // QuicCidEncryptionEnabled is create-only and enables an AWS-managed
-  // secret: a value that is not a boolean is refused rather than read as a
-  // default in either direction.
   const quicCidEncryptionEnabled = properties['QuicCidEncryptionEnabled'];
   if (
     quicCidEncryptionEnabled != null &&
@@ -120,17 +110,12 @@ export async function createTargetGroup(
   this.logger.debug(`Creating TargetGroup ${logicalId}`);
   const { tags, desiredTargets } = targetGroupCreatePreflight(logicalId, resourceType, properties);
 
-  // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
-  // delete the target group this call created (never one that held the name).
   let leftBehindArn: string | undefined;
   try {
     const matcher = properties['Matcher'] as { HttpCode?: string; GrpcCode?: string } | undefined;
 
     const tgName = sentElbv2Name(properties, logicalId);
 
-    // Whether the cleanup below may delete what CreateTargetGroup returns:
-    // on identical settings it hands back a target group that already held
-    // the name (go-to-k/cdkd#4403). Asked only when a wiring step can fail.
     const tgAttributes = this.normalizeAttributes(properties['TargetGroupAttributes']);
     const targets = toTargetDescriptions(desiredTargets.items);
     const heldBefore: NameHeldBefore =
@@ -194,15 +179,8 @@ export async function createTargetGroup(
     const tgArn = tg.TargetGroupArn;
 
     this.logger.debug(`Successfully created TargetGroup ${logicalId}: ${tgArn}`);
-    // go-to-k/cdkd#5511: only a target group the name was free for.
     if (heldBefore === 'free') reportCreatedResource(logicalId, resourceType, tgArn);
 
-    // TargetGroupAttributes and Targets ride on separate post-create calls
-    // (ModifyTargetGroupAttributes / RegisterTargets). CreateTargetGroup has
-    // already committed the TG, so a failure here would strand it outside
-    // cdkd state and the next deploy's CREATE would collide on the unique TG
-    // name — wrap in the same best-effort-delete-then-rethrow pattern as the
-    // LoadBalancer create path above.
     try {
       if (tgAttributes.length > 0) {
         await this.getClient().send(
@@ -241,9 +219,6 @@ export async function createTargetGroup(
         );
       } else {
         if (isInterruptedWaitError(innerError)) {
-          // Printed BEFORE the delete, at default verbosity, so a process that
-          // dies mid-cleanup still leaves the user a handle (same as the
-          // Listener path below).
           this.logger.warn(
             maskerOrIdentity(maskSecrets)(
               `Interrupted after creating TargetGroup ${logicalId} (${tgArn}) but before its ` +
@@ -266,19 +241,12 @@ export async function createTargetGroup(
           leftBehindArn = tgArn;
           const tgCleanupHead = `Failed to clean up partially-created TargetGroup ${logicalId} (${tgArn}): `;
           this.logger.warn(
-            // Masked for uniformity with the sibling lines in this same `try`
-            // (issue #2050). The cleanup call carries only a physical ARN, so a
-            // resolved property value reaching here would be surprising — but
-            // "surprising" is not "impossible", and an unmasked line sitting
-            // beside masked ones is what a later author copies.
             `${tgCleanupHead}${this.cleanupFailureText(tgCleanupHead, cleanupError, maskSecrets)} Manual deletion may be ` +
               `required before the next deploy: ` +
               `${pasteableAwsCommand(maskSecrets)`aws elbv2 delete-target-group --target-group-arn ${tgArn}`.render()}`
           );
         }
       }
-      // The resource itself was created: an "already exists" from its wiring
-      // is an auxiliary object's, not this resource's name collision (#3826).
       throw markAuxiliaryFailure(innerError, logicalId);
     }
 
@@ -317,28 +285,16 @@ export async function updateTargetGroup(
   callerMaskSecrets?: SecretMasker,
   fromReadback = false
 ): Promise<ResourceUpdateResult> {
-  // Every line below that can name the target group, its ARN included,
-  // masks a pre-rotation secret-derived name too (go-to-k/cdkd#4339).
   const maskSecrets = recordedNameMask(
     callerMaskSecrets,
     previousProperties['Name'],
     targetGroupNameFromArn(physicalId)
   );
   this.logger.debug(`Updating TargetGroup ${logicalId}: ${maskSecrets(physicalId)}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
-  // IpAddressType is createOnly in the CFn schema (the registry fallback
-  // already classifies its change as replacement); TargetControlPort has
-  // NO modify API at all AND is missing from the schema's
-  // createOnlyProperties, so without this guard a change would be silently
-  // dropped. Reject both with ResourceUpdateNotSupportedError — the deploy
-  // engine matches it by class and falls back to replacement.
-  // TargetControlPort is compared numerically ("8080" vs 8080 is a template
-  // quoting difference, not a change); IpAddressType compares as a string.
-  // QuicCidEncryptionEnabled (create-only, no modify API) compares as a CFn
-  // boolean whose absence is AWS's default `false`. It is write-only, so a
-  // `drift --revert` readback never carries it: absent there is not a change.
+  // TargetControlPort has no modify API and the schema omits it as createOnly, so replace. An
+  // absent QuicCid flag means false, except on a readback.
   const immutableChanged = (key: string, coerce: boolean | 'boolean'): boolean => {
     const next = properties[key];
     const prev = previousProperties[key];
@@ -368,8 +324,6 @@ export async function updateTargetGroup(
     }
   }
 
-  // Before ModifyTargetGroup: a malformed desired `Targets` is refused with
-  // nothing sent (go-to-k/cdkd#3989).
   const { newTargets, oldTargets } = await this.readUpdateTargets(
     logicalId,
     physicalId,
@@ -380,13 +334,8 @@ export async function updateTargetGroup(
   );
 
   try {
-    // Class 2 sanitize at the wire layer: `readCurrentState` always-emits
-    // `Matcher: {}` for non-HTTP/HTTPS target groups (TCP / UDP / GENEVE
-    // never carry HttpCode / GrpcCode). Without this guard, `cdkd drift
-    // --revert` round-trips the `{}` placeholder back through
-    // `ModifyTargetGroup`, which AWS rejects: "Matcher must contain
-    // either HttpCode or GrpcCode". Treat the empty object the same as
-    // an absent Matcher — drop the key from the API input.
+    // The drift readback emits `Matcher: {}` for non-HTTP groups, and ModifyTargetGroup rejects an
+    // empty Matcher.
     const rawMatcher = properties['Matcher'] as
       | { HttpCode?: string; GrpcCode?: string }
       | undefined;
@@ -395,18 +344,8 @@ export async function updateTargetGroup(
         ? rawMatcher
         : undefined;
 
-    // Removal semantics (issue #1160, CFn A/B us-east-1 2026-08-10, re-run
-    // 2026-10-17 on HTTP, TCP, GENEVE, gRPC and lambda target groups):
-    // CloudFormation RETAINS every health-check field EXCEPT
-    // `HealthCheckPort` when it is removed from the template —
-    // HealthCheckProtocol / HealthCheckPath / HealthCheckEnabled /
-    // HealthCheckIntervalSeconds / HealthCheckTimeoutSeconds /
-    // HealthyThresholdCount / UnhealthyThresholdCount and `Matcher`
-    // (HttpCode and GrpcCode) all kept their customized values, so the
-    // pass-through (absent -> undefined -> ModifyTargetGroup merge) is
-    // CFn parity for those. `HealthCheckPort` is the one field CFn resets,
-    // to `traffic-port` — on a GENEVE target group too, although that
-    // protocol's create default is port 80.
+    // CloudFormation retains removed health-check fields except `HealthCheckPort`, which resets to
+    // `traffic-port`.
     const healthCheckPort = clearOnUpdateRemoval(
       properties['HealthCheckPort'] as string | undefined,
       previousProperties['HealthCheckPort'] as string | undefined,
@@ -443,11 +382,6 @@ export async function updateTargetGroup(
       })
     );
 
-    // ─── TargetGroupAttributes ───────────────────────────────────────
-    // ModifyTargetGroupAttributes replaces ONLY the listed attrs — same
-    // key-diff semantics as LoadBalancerAttributes: a removed key keeps
-    // its live value, as CloudFormation leaves it (RETAIN_REMOVED_ATTRIBUTE).
-    // Skip the call when nothing changed.
     const tgAttrDiff = this.diffAttributeBag(
       'TargetGroupAttributes',
       logicalId,
@@ -469,34 +403,16 @@ export async function updateTargetGroup(
       );
     }
 
-    // ─── Targets ─────────────────────────────────────────────────────
-    // RegisterTargets / DeregisterTargets diff keyed on the full
-    // (Id, Port, AvailabilityZone, QuicServerId) tuple — a changed Port registers the new
-    // tuple and deregisters the old one. Register first so a target whose
-    // spelling changed never has a window with zero registrations; the one
-    // exception is a QuicServerId-only change (see `deregisterFirst`), which
-    // AWS only accepts as deregister then register.
-    // BOTH sides are normalized against the SAME group port so the keys are
-    // comparable — see toTargetDescriptions' note on why the omitted-Port
-    // case is a destructive diff rather than a cosmetic one. Both were read
-    // by `readUpdateTargets` above.
+    // Register before deregistering so a re-spelled target never has zero registrations; only a
+    // QuicServerId change to another id deregisters first.
     const targetKey = (t: TargetDescription) =>
       JSON.stringify([t.Id, t.Port ?? null, t.AvailabilityZone ?? null, t.QuicServerId ?? null]);
     const oldTargetKeys = new Set(oldTargets.map(targetKey));
     const newTargetKeys = new Set(newTargets.map(targetKey));
     const targetsToRegister = newTargets.filter((t) => !oldTargetKeys.has(targetKey(t)));
     const targetsToDeregister = oldTargets.filter((t) => !newTargetKeys.has(targetKey(t)));
-    // A target whose only change is its QuicServerId sits in BOTH sets under
-    // the same (Id, Port, AvailabilityZone). AWS cannot modify a registered
-    // target's server id: it must be deregistered, then registered again. So
-    // those deregister FIRST: measured on a QUIC target group, RegisterTargets
-    // for a different server id while one is registered is REFUSED ("deregister
-    // the target first"). A change TO an absent server id is the exception: a
-    // QUIC target group refuses a target without one, so deregistering first
-    // would take the live target down for a register that cannot succeed;
-    // that case stays register-first and AWS's refusal leaves it intact.
-    // (A secret-derived recorded server id never reaches this path: its tuple
-    // is filtered out of the recorded side, so there is nothing to pair.)
+    // A QuicServerId change must deregister first (AWS refuses otherwise), except a change to no
+    // server id.
     const baseKey = (t: TargetDescription) =>
       JSON.stringify([t.Id, t.Port ?? null, t.AvailabilityZone ?? null]);
     const quicRegisterBaseKeys = new Set(
@@ -516,8 +432,7 @@ export async function updateTargetGroup(
       );
       this.logger.debug(`Deregistered ${targets.length} target(s) for ${logicalId}`);
     };
-    // Wait BEFORE the early deregister, so the unregistered window is one
-    // RegisterTargets call.
+    // Wait before the early deregister to keep the unregistered window short.
     if (targetsToRegister.length > 0) {
       await this.waitForLambdaTargetsActive(logicalId, properties['TargetType'], targetsToRegister);
     }
@@ -569,13 +484,11 @@ export async function updateTargetGroup(
     }
     await sendDeregister(deregisterAfter);
 
-    // Describe to get current attributes
     const describeResponse = await this.getClient().send(
       new DescribeTargetGroupsCommand({ TargetGroupArns: [physicalId] })
     );
     const tg = describeResponse.TargetGroups?.[0];
 
-    // Apply tag diff. ELBv2 uses AddTags / RemoveTags with [arn].
     await this.applyTagDiff(
       physicalId,
       resourceType,
@@ -618,9 +531,7 @@ export async function deleteTargetGroup(
 ): Promise<void> {
   this.logger.debug(`Deleting TargetGroup ${logicalId}: ${physicalId}`);
 
-  // go-to-k/cdkd#7538: ELB deletes a target group an ECS service still holds,
-  // leaving the service pointing at nothing; a service of this stack that kept
-  // it as a removed reference is detached first (service-removal-keep.ts).
+  // ELB deletes a target group an ECS service still holds: detach this stack's kept holders first.
   await detachKeptServiceHolders(
     { kind: 'target-group', arn: physicalId },
     this.getClient(),
@@ -656,9 +567,7 @@ export async function deleteTargetGroup(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // The wrap names the error class; a `*NotFound*` name here must not read as "already deleted".
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }

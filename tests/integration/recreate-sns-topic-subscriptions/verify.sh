@@ -1,34 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — a same-name SNS topic recreate leaves no old subscription live
-# (go-to-k/cdkd#8229).
-#
-# The topic has a FIXED name, so `--recreate-via-cc-api` deletes it first and
-# creates it again under the same ARN, and the engine re-creates the stack's
-# `AWS::SNS::Subscription` without unsubscribing the old one. SNS keeps a
-# deleted topic's subscriptions in the account-wide `ListSubscriptions`, live
-# and delivering, for minutes; `ListSubscriptionsByTopic` does not show them.
-# Phases: deploy on the SDK route -> the account-wide listing holds exactly the
-# recorded subscription -> recreate the topic on Cloud Control (the old topic
-# deleted through the SDK provider) -> THE ARM: the account-wide listing holds
-# exactly the NEW recorded subscription -> recreate it back on the SDK provider
-# (the old topic deleted through Cloud Control) -> THE ARM again -> destroy:
-# no subscription of the topic is listed at all.
-#
-# Before the fix the old subscription stayed listed beside the new one after
-# each recreate, and after the destroy.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -49,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdRecreateSnsTopicSubscriptionsExample"
@@ -59,8 +31,6 @@ TOPIC_NAME="${STACK}-topic"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 TOPIC_ARN=""
 
-# The state record of one resource, by its exact synthesized logical id.
-# Hard-fails on no match: a guessed key would make every assertion read `null`.
 record() { # usage: record <logical-id> <jq-expression-over-the-resource-object>
   local json
   json=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
@@ -70,9 +40,8 @@ record() { # usage: record <logical-id> <jq-expression-over-the-resource-object>
   printf '%s' "${json}" | jq -r --arg k "$1" ".resources[\$k] | $2"
 }
 
-# Every subscription ARN the ACCOUNT-WIDE listing holds for the topic, one per
-# line, sorted: the listing a deleted topic's subscriptions stay in.
-# `--output json` over a projection aggregates every page before the filter.
+# Account-wide listing: a deleted topic's subscriptions stay there. `--output json` makes --query
+# filter across all pages.
 account_wide_subscriptions() {
   local out
   out=$(aws sns list-subscriptions --region "${REGION}" --output json \
@@ -80,8 +49,6 @@ account_wide_subscriptions() {
   printf '%s' "${out:-[]}" | jq -r '.[]' | sort
 }
 
-# THE ARM: the account-wide listing for the topic is exactly the recorded
-# subscription.
 assert_only_recorded() { # usage: assert_only_recorded <phase>
   local recorded listed
   recorded=$(record "QueueSubscription" '.physicalId')
@@ -107,8 +74,7 @@ cleanup() {
     done
     aws sns delete-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  # The queue's name is generated from the stack name. An empty STACK would
-  # widen the prefix to every queue, so the guard refuses it.
+  # An empty STACK would widen the queue-name prefix to every queue, so the guard refuses it.
   case "${STACK}" in
     CdkdRecreateSnsTopicSubscriptions?*)
       for q in $(aws sqs list-queues --queue-name-prefix "${STACK}" --region "${REGION}" \
@@ -153,14 +119,12 @@ node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region
 SUB0=$(record "QueueSubscription" '.physicalId')
 assert_only_recorded "phase 1"
 
-# Marks the topic in place, so a re-created topic shows (DisplayName is not
-# carried over by a same-name CreateTopic: measured, go-to-k/cdkd#8229).
+# A same-name CreateTopic does not carry over DisplayName, so losing this marker proves the topic
+# was re-created.
 mark_topic() {
   aws sns set-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}" \
     --attribute-name DisplayName --attribute-value "${MARKER}"
 }
-# The topic's DisplayName; a failed read returns 1, never an empty value
-# that would read as "re-created".
 topic_display_name() {
   aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}" \
     --query Attributes.DisplayName --output text || return 1
@@ -173,7 +137,6 @@ recreate() { # usage: recreate <phase> <flag> <expected provisionedBy> <previous
   shown=$(topic_display_name) || { echo "FAIL: $1: get-topic-attributes failed" >&2; exit 1; }
   [ "${shown}" = "${MARKER}" ] || { echo "FAIL: $1 premise: the marker did not land on the topic" >&2; exit 1; }
   local out
-  # A rejected recreate must leave both the topic and its subscription intact.
   if out=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     "$2" "${TOPIC_LOGICAL_ID}" --yes 2>&1); then
     echo "FAIL: $1: recreated an unreviewed topic without consent" >&2
@@ -195,7 +158,6 @@ recreate() { # usage: recreate <phase> <flag> <expected provisionedBy> <previous
   printf '%s\n' "${out}"
   [ "$(record "${TOPIC_LOGICAL_ID}" '.provisionedBy')" = "$3" ] || { echo "FAIL: $1: the topic record is not provisionedBy=$3" >&2; exit 1; }
   [ "$(record "${TOPIC_LOGICAL_ID}" '.physicalId')" = "${TOPIC_ARN}" ] || { echo "FAIL: $1 premise: the recreate changed the topic's ARN; a fixed name must keep it" >&2; exit 1; }
-  # PREMISE: the topic really was deleted and created again.
   shown=$(topic_display_name) || { echo "FAIL: $1: get-topic-attributes failed after the recreate" >&2; exit 1; }
   [ "${shown}" != "${MARKER}" ] || { echo "FAIL: $1 premise: the topic still carries the marker; it was not re-created" >&2; exit 1; }
   local now

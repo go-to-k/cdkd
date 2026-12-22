@@ -11,30 +11,6 @@ import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import type { ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 
-/**
- * Read the AWS-current ElastiCache resource configuration in CFn-property shape.
- *
- * Dispatch per resource type:
- *  - `CacheCluster` → `DescribeCacheClusters` filtered by `CacheClusterId`,
- *    surfacing `Engine`, `CacheNodeType`, `NumCacheNodes`,
- *    `CacheSubnetGroupName`, `Port`, `EngineVersion`,
- *    `CacheParameterGroupName`, `PreferredMaintenanceWindow`,
- *    `PreferredAvailabilityZone`, `SnapshotRetentionLimit`,
- *    `SnapshotWindow`, `AutoMinorVersionUpgrade`, `NotificationTopicArn`,
- *    `IpDiscovery`, `NetworkType`, `TransitEncryptionEnabled`, plus
- *    `VpcSecurityGroupIds` derived from the cluster's `SecurityGroups[]`,
- *    `LogDeliveryConfigurations`, and a declared `PreferredAvailabilityZones`
- *    from `CacheNodes[].CustomerAvailabilityZone` (go-to-k/cdkd#6757).
- *  - `SubnetGroup` → `DescribeCacheSubnetGroups` filtered by name,
- *    surfacing `CacheSubnetGroupName`, `CacheSubnetGroupDescription`,
- *    and `SubnetIds` derived from `Subnets[].SubnetIdentifier`.
- *
- * Tags are surfaced via a follow-up `ListTagsForResource(ResourceName=arn)`
- * for both types (ARN derived from `cluster.ARN` / `group.ARN`). CDK's
- * `aws:*` auto-tags are filtered out and the result key is omitted when
- * AWS reports no user tags. Returns `RESOURCE_NOT_FOUND` when the resource
- * is gone (`*NotFoundFault` or an empty describe list).
- */
 export async function readCurrentState(
   this: ElastiCacheProvider,
   physicalId: string,
@@ -67,8 +43,7 @@ export async function readCacheCluster(
     );
     cluster = resp.CacheClusters?.[0];
   } catch (err) {
-    // go-to-k/cdkd#4283: only the fault NAME proves the resource is gone;
-    // the looser message match keeps its old "cannot tell" answer.
+    // Only the fault NAME proves the resource is gone; a mere message match means "cannot tell".
     if ((err as { name?: unknown } | null)?.name === 'CacheClusterNotFoundFault')
       return RESOURCE_NOT_FOUND;
     if (this.isNotFoundError(err, 'CacheClusterNotFoundFault')) return undefined;
@@ -101,9 +76,6 @@ export async function readCacheCluster(
   if (cluster.AutoMinorVersionUpgrade !== undefined) {
     result['AutoMinorVersionUpgrade'] = cluster.AutoMinorVersionUpgrade;
   }
-  // An `inactive` topic (set outside cdkd; cdkd no longer sends the
-  // inactive status on removal, #5004) means "no notification topic
-  // configured", so gate the emit on the status.
   if (
     cluster.NotificationConfiguration?.TopicArn !== undefined &&
     cluster.NotificationConfiguration.TopicStatus !== 'inactive'
@@ -112,13 +84,8 @@ export async function readCacheCluster(
   }
   if (cluster.IpDiscovery !== undefined) result['IpDiscovery'] = cluster.IpDiscovery;
   if (cluster.NetworkType !== undefined) result['NetworkType'] = cluster.NetworkType;
-  // Class 1 gate: `TransitEncryptionEnabled` is redis-only on
-  // CreateCacheClusterCommand. AWS DescribeCacheClusters returns the
-  // field for both engines (false for memcached), but emitting it on
-  // a memcached cluster would, if any future `update()` change ships
-  // it to ModifyCacheClusterCommand, get rejected with "TransitEncryption
-  // is only valid for Redis". Gate the read-side emit on the engine
-  // discriminator so the placeholder cannot leak through round-trip.
+  // TransitEncryptionEnabled is redis-only on input, though Describe also returns it for
+  // memcached.
   if (cluster.Engine === 'redis' && cluster.TransitEncryptionEnabled !== undefined) {
     result['TransitEncryptionEnabled'] = cluster.TransitEncryptionEnabled;
   }
@@ -133,10 +100,6 @@ export async function readCacheCluster(
     cluster.LogDeliveryConfigurations ?? [],
     properties?.['LogDeliveryConfigurations']
   );
-  // go-to-k/cdkd#6757: the zones the live nodes occupy, for a record that
-  // declares the list, in the declared order (`inDeclaredOrder`), so a node
-  // added, removed or placed in another zone out of band differs from it. A
-  // node being deleted is no longer one of the cluster's.
   const declaredZones = properties?.['PreferredAvailabilityZones'];
   if (Array.isArray(declaredZones)) {
     result['PreferredAvailabilityZones'] = inDeclaredOrder(
@@ -154,16 +117,8 @@ export async function readCacheCluster(
   return result;
 }
 
-/** A delivery AWS is turning off: what `update()` sends for a removed log type. */
 const LEAVING_LOG_DELIVERY_STATUSES: ReadonlySet<string> = new Set(['disabling']);
 
-/**
- * The cluster's `LogDeliveryConfigurations` in the CloudFormation shape
- * (go-to-k/cdkd#6757), in the declared `LogType` order. Always emitted, `[]`
- * when none is on: `update()` turns a removed log type off
- * (`buildLogDeliveryConfigurationsForUpdate`), so no delivery is what an unset
- * property leaves. A delivery being turned off is left out.
- */
 function readbackLogDelivery(
   live: readonly LogDeliveryConfiguration[],
   declared: unknown
@@ -208,8 +163,6 @@ export async function readSubnetGroup(
     );
     group = resp.CacheSubnetGroups?.[0];
   } catch (err) {
-    // go-to-k/cdkd#4283: only the fault NAME proves the resource is gone;
-    // the looser message match keeps its old "cannot tell" answer.
     if ((err as { name?: unknown } | null)?.name === 'CacheSubnetGroupNotFoundFault')
       return RESOURCE_NOT_FOUND;
     if (this.isNotFoundError(err, 'CacheSubnetGroupNotFoundFault')) return undefined;
@@ -222,9 +175,8 @@ export async function readSubnetGroup(
     result['CacheSubnetGroupName'] = group.CacheSubnetGroupName;
   }
   if (group.CacheSubnetGroupDescription !== undefined) {
-    // CFn schema spells the description `Description`; AWS API uses
-    // `CacheSubnetGroupDescription`. Emit BOTH so drift comparison
-    // works for state files written by either name (#613 B-bucket fix).
+    // Emit both `Description` (CFn) and `CacheSubnetGroupDescription` (AWS): state files may use
+    // either.
     result['CacheSubnetGroupDescription'] = group.CacheSubnetGroupDescription;
     result['Description'] = group.CacheSubnetGroupDescription;
   }
@@ -236,18 +188,11 @@ export async function readSubnetGroup(
   return result;
 }
 
-/** The not-found faults of the resources {@link attachTags} reads tags for. */
 const TAGGED_RESOURCE_NOT_FOUND_FAULTS: ReadonlySet<string> = new Set([
   'CacheClusterNotFoundFault',
   'CacheSubnetGroupNotFoundFault',
 ]);
 
-/**
- * Tag fetch. Only a resource gone between the calls (its not-found fault, by
- * NAME) omits the key; any other failure throws, so `cdkd drift` reports the
- * resource not compared instead of never comparing its Tags
- * (go-to-k/cdkd#6759).
- */
 export async function attachTags(
   this: ElastiCacheProvider,
   result: Record<string, unknown>,

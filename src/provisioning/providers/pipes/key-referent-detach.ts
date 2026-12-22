@@ -15,31 +15,6 @@ import { shouldRetainResource } from '../../../types/state.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
-/**
- * go-to-k/cdkd#7603 (a follow-up of #7538): a pipe keeps a customer managed key
- * its template removed, as CloudFormation keeps it (`removal-restore.ts`).
- * When a LATER deploy deletes that `AWS::KMS::Key` itself, nothing in the
- * pipe's template changed, so no pipe update detaches it, and KMS never
- * refuses `ScheduleKeyDeletion`: the pipe then silently stops delivering
- * (real CloudFormation A/B, us-east-1). Once the key is disabled or pending
- * deletion, `UpdatePipe` refuses even `KmsKeyIdentifier: ''` (measured), so
- * the detach must run BEFORE the key's deletion.
- *
- * So the key's delete first switches to the AWS owned key every pipe of THIS
- * stack that outlives the operation, whose template declares no
- * `KmsKeyIdentifier`, and whose live key is this one — by key id, key ARN, or
- * an alias a record of this stack points at the key (a pipe stores the alias
- * name as given, and keeps the resolved key after the alias goes: measured).
- * A pipe of this stack whose template still names the key, one this
- * operation leaves under `DeletionPolicy: Retain`, and any pipe outside the
- * stack, is never touched: it is named in a warning. Pipes outside the stack
- * are looked up only when the stack has a pipe record (zero calls for a stack
- * without pipes). A key already disabled or pending deletion refuses the
- * switch, which then cannot help the pipe: the key is still deleted, with a
- * warning (CloudFormation deletes it too).
- */
-
-/** Every alias name this stack's records hold, all of them, and those naming `keyId`. */
 function stackAliasesOf(keyId: string): { all: Set<string>; ofKey: Set<string> } {
   const view = getStackRecords();
   const all = new Set<string>();
@@ -59,7 +34,6 @@ function stackAliasesOf(keyId: string): { all: Set<string>; ofKey: Set<string> }
   return { all, ofKey: names };
 }
 
-/** Whether a pipe's `KmsKeyIdentifier` names `keyId` (id, key ARN, alias name or alias ARN). */
 export function namesKey(
   identifier: unknown,
   keyId: string,
@@ -73,20 +47,14 @@ export function namesKey(
   return aliases.has(alias);
 }
 
-/** An `alias/...` identifier (or alias ARN) none of this stack's alias records names. */
 function isUnresolvedAlias(identifier: unknown, aliases: ReadonlySet<string>): boolean {
   if (typeof identifier !== 'string') return false;
   const alias = /^arn:[^:]+:kms:[^:]*:\d{12}:(alias\/.+)$/.exec(identifier)?.[1] ?? identifier;
   return alias.startsWith('alias/') && !aliases.has(alias);
 }
 
-/**
- * Detach every pipe of this stack that holds `keyId` as a kept removal, and
- * warn about any other pipe still using it. Throws (the key is then not
- * deleted) when a detach fails for any reason but the pipe being gone.
- *
- * @param region the KMS client's region; the pipes are read there.
- */
+// KMS deletion silently stops pipes using the key, and UpdatePipe refuses once it is disabled:
+// detach BEFORE deleting the key.
 export async function detachPipesFromLeavingKey(
   keyId: string,
   keyLogicalId: string,
@@ -100,10 +68,6 @@ export async function detachPipesFromLeavingKey(
   for (const [, record] of [...view.live(), ...view.survivors(), ...(view.removing?.() ?? [])]) {
     if (record.resourceType === 'AWS::Pipes::Pipe') stackPipeNames.add(record.physicalId);
   }
-  // Compared canonically (`--region US-EAST-1` is the same region). A pipes
-  // client elsewhere reads nothing, and says so when the stack has pipes
-  // (go-to-k/cdkd#8649): skipping silently would let a kept pipe stop
-  // delivering unannounced.
   if (region !== undefined) {
     const pipesRegion = canonicalizeRegion((await provider.getClient().config.region())?.trim());
     if (pipesRegion !== canonicalizeRegion(region.trim())) {
@@ -143,9 +107,6 @@ export async function detachPipesFromLeavingKey(
       continue;
     }
     if (!namesKey(live.KmsKeyIdentifier, keyId, aliases)) continue;
-    // A deploy says which records leave under Retain. A destroy view (no
-    // removal set, no record writer) drops every record, so a retained one
-    // leaves; a rollback replay's retained records stay, and are detached.
     const destroyView = view.removing === undefined && view.recordObservedDropped === undefined;
     const retainedLeaving =
       view.retainedLeaving?.(logicalId) ??
@@ -200,12 +161,10 @@ export async function detachPipesFromLeavingKey(
     );
   }
 
-  // Zero calls for a stack without pipes: only a pipe user pays for the scan.
   if (stackPipeNames.size > 0)
     await warnOutsidePipes(keyId, aliases, stackPipeNames, provider, log);
 }
 
-/** Name every pipe outside this stack still using the key; a failed read only says so. */
 async function warnOutsidePipes(
   keyId: string,
   aliases: ReadonlySet<string>,

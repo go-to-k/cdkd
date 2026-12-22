@@ -3,44 +3,14 @@ import { join } from 'node:path';
 import { assembleChangelog } from '../../../scripts/assemble-changelog.js';
 import { describe, expect, it } from 'vite-plus/test';
 
-/**
- * A changelog entry that cites an integ run by its ledger row is making a claim
- * the repo can check, and it is a claim that goes stale in a specific,
- * predictable way: the lane re-runs the integ (a review round staled the
- * marker), the ledger row is REPLACED — one row per test is the ledger's
- * invariant — and the prose keeps naming the run it was written against.
- *
- * That is not hypothetical. On 2026-08-27 the entry shipped by PR
- * go-to-k/cdkd#2309 cited `s3-lifecycle, 2026-08-26T19:01:39Z, PASS, 226s`
- * while the row on `main` already read `2026-08-27T05:08:35Z PASS 208`,
- * because a fourth review round staled `integ-destroy` and the lane ran the
- * fixture again. The sentence around it — "the arm has RUN against real AWS"
- * — stayed true; the evidence it pointed at did not exist any more.
- *
- * The same commit also carried the reverse shape, a caveat reading "that run
- * predates two later edits" about a row that by then POSTdated them. A reader
- * cannot tell either from the prose, which is why this is a test rather than a
- * sentence in a skill: the equivalent sentence was already written, and was
- * violated anyway.
- */
 const REPO_ROOT = join(import.meta.dirname, '..', '..', '..');
 /**
- * ASSEMBLED in memory rather than read off disk: the shipped document is a
- * build artifact since issue go-to-k/cdkd#2779, so a test reading the PATH
- * would pass or fail on whether someone had run the generator. Assembling
- * makes the fragments the subject, which is what a lane actually edits.
+ * Assembled in memory: the document is a build artifact, so reading it from disk depends on the
+ * generator having run.
  */
 const assembled = () => assembleChangelog(REPO_ROOT);
 const LEDGER = join(REPO_ROOT, 'docs', '_generated', 'integ-last-run.tsv');
 
-/**
- * Matches the shape `/run-integ`'s ledger rows are quoted in: a backticked test
- * name, then an ISO-8601 UTC instant, inside one parenthesised group. The
- * result and duration are optional because an entry may cite only when a run
- * happened. Deliberately anchored on the TIMESTAMP rather than on the words
- * around it — an entry is free to phrase the citation however it likes, and a
- * matcher keyed on prose would be evaded by the next rewording.
- */
 const CITATION = /\(`([a-z0-9][a-z0-9-]*)`,\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)(?:,\s*(PASS|FAIL))?(?:,\s*(\d+)\s*s)?\)/g;
 
 interface LedgerRow {
@@ -60,7 +30,7 @@ function readLedger(): Map<string, LedgerRow> {
   return rows;
 }
 
-/** Strip fenced code blocks — a fence may quote a ledger row as an EXAMPLE. */
+/** Fenced code may quote a ledger row as an example. */
 function prose(markdown: string): string {
   return markdown.replace(/^```[\s\S]*?^```/gm, '');
 }
@@ -71,7 +41,6 @@ describe('changelog citations of the integ ledger', () => {
   const citations = [...text.matchAll(CITATION)];
 
   it('parses the ledger it checks against', () => {
-    // Floor, so a broken split cannot make every assertion below vacuous.
     expect(ledger.size).toBeGreaterThanOrEqual(200);
     expect(ledger.get('s3-lifecycle')).toBeDefined();
   });

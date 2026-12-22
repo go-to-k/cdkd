@@ -1,35 +1,11 @@
-/**
- * Opt-in per-phase timing report for `cdkd deploy` (go-to-k/cdkd#5200).
- *
- * `CDKD_PHASE_TIMINGS=1` makes a deploy print, at its end, where its wall
- * clock went: synthesis, asset publishing, and per stack the lock, the state
- * load, the diff, the resource DAG, the state saves and the teardown. It makes
- * no AWS or S3 call of its own.
- *
- * Off (the default), every entry point returns at once: `lap` and `record`
- * compare one flag, and `time` calls its function directly.
- *
- * Two shapes of measurement:
- *
- * - A {@link PhaseClock} splits one sequence into consecutive laps, so the
- *   laps of a scope add up to its total and no time falls between two phases.
- * - {@link recordPhase} aggregates a repeated operation (each resource's
- *   provider call, each per-resource state save) into a count, a sum and the
- *   slowest occurrence. Repeated operations can overlap, so their sum is busy
- *   time, not wall clock.
- */
-// Monotonic, and measured from the process's time origin. Read off the global
-// per call, so a test's fake clock reaches it.
 const now = (): number => globalThis.performance.now();
 
 export const PHASE_TIMINGS_ENV = 'CDKD_PHASE_TIMINGS';
 
-/** Read per call, so a test can flip it without re-importing. */
 export function phaseTimingsEnabled(): boolean {
   return process.env[PHASE_TIMINGS_ENV] === '1';
 }
 
-/** The report scope of one stack's deploy: two stacks may share a name across regions. */
 export function phaseScopeForStack(stackName: string, region: string): string {
   return `stack ${stackName} (${region})`;
 }
@@ -37,7 +13,6 @@ export function phaseScopeForStack(stackName: string, region: string): string {
 interface PhaseEntry {
   scope: string;
   phase: string;
-  /** A lap of a {@link PhaseClock} (wall clock), or an aggregate of a repeated operation. */
   kind: 'lap' | 'aggregate';
   count: number;
   totalMs: number;
@@ -45,7 +20,7 @@ interface PhaseEntry {
   maxLabel: string | undefined;
 }
 
-// Insertion order is report order: scope, then phase within it.
+// Insertion order is report order.
 const entries = new Map<string, Map<string, PhaseEntry>>();
 
 function entryFor(scope: string, phase: string, kind: PhaseEntry['kind']): PhaseEntry {
@@ -78,13 +53,11 @@ function add(
   }
 }
 
-/** Aggregate one occurrence of a repeated operation. No-op when off. */
 export function recordPhase(scope: string, phase: string, ms: number, label?: string): void {
   if (!phaseTimingsEnabled()) return;
   add(scope, phase, 'aggregate', ms, label);
 }
 
-/** Time `fn` as one occurrence of a repeated operation. Calls `fn` directly when off. */
 export async function timePhase<T>(
   scope: string,
   phase: string,
@@ -100,7 +73,6 @@ export async function timePhase<T>(
   }
 }
 
-/** {@link timePhase} for a synchronous `fn`: CPU work on the event loop. */
 export function timePhaseSync<T>(scope: string, phase: string, fn: () => T, label?: string): T {
   if (!phaseTimingsEnabled()) return fn();
   const start = now();
@@ -111,19 +83,11 @@ export function timePhaseSync<T>(scope: string, phase: string, fn: () => T, labe
   }
 }
 
-/**
- * Consecutive laps over one sequence: each `lap(phase)` records the time since
- * the previous lap (or since the clock was created).
- */
 export class PhaseClock {
   private last: number;
   private readonly enabled: boolean;
   private readonly scope: string;
 
-  /**
-   * `fromProcessStart`: the first lap starts at the process's time origin, so
-   * it holds Node's startup and the module load before the command ran.
-   */
   constructor(scope: string, options: { fromProcessStart?: boolean } = {}) {
     this.scope = scope;
     this.enabled = phaseTimingsEnabled();
@@ -142,10 +106,6 @@ function formatMs(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
 }
 
-/**
- * The report, one line per phase, grouped by scope in first-seen order. Empty
- * when nothing was recorded.
- */
 export function renderPhaseTimings(): string[] {
   if (entries.size === 0) return [];
   const all = [...entries.values()].flatMap((byPhase) => [...byPhase.values()]);

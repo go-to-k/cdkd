@@ -11,15 +11,8 @@ import {
 import { plainOrDescribed } from '../../../utils/pasteable-command.js';
 
 /**
- * Route an uncaught exception or unhandled rejection into `start-api`'s
- * graceful shutdown, so the warm containers and the profile credentials tmpdir
- * are still removed.
- *
- * Its own function so a test can drive the real listeners (go-to-k/cdkd#3361).
- * Each one receives whatever value nothing else caught, so it renders that value
- * with `safeStringify`: a bare `String()` throws for a null-prototype object,
- * and a throw from inside an `uncaughtException` listener ends the process at
- * once, skipping the shutdown this exists to run.
+ * Use `safeStringify`: `String()` can throw, and a throw inside an `uncaughtException` listener
+ * skips shutdown.
  */
 export function installFatalShutdownHandlers(
   logger: Pick<ReturnType<typeof getLogger>, 'error'>,
@@ -61,10 +54,8 @@ export function targetStackHint(
   if (target?.includes('/') !== true) return undefined;
   const stack = stackForConstructPath(target, stacks);
   if (stack === undefined) return target.slice(0, target.indexOf('/'));
-  // The lookup keeps the FIRST stack on a tie, and only a shared physical name
-  // ties: the reversed list then answers with another stack. Return that name
-  // as a pattern, which selects every stack carrying it, so the served-union
-  // check refuses the clones instead of serving the first (#5175).
+  // On a tie (shared physical name) return the name, so every such stack is selected and then
+  // refused, not just the first.
   return stackForConstructPath(target, [...stacks].reverse()) === stack ? stack : stack.stackName;
 }
 
@@ -81,28 +72,14 @@ export function pickTargetStacks(
   cfnStackFallback?: string,
   targetFallback?: StackInfo | string
 ): StackInfo[] {
-  // Resolution chain (first non-empty wins):
-  //   1. `--stack <pattern>`                            (explicit)
-  //   2. `--from-cfn-stack <explicit-name>`             (PR #44 mirror)
-  //   3. positional target's stack-name prefix          (PR #45 mirror)
-  //      e.g. `cdkd local start-api MyStack/MyApi` infers `MyStack`;
-  //      `targetStackHint` passes the prefix-matched stack itself.
-  //
-  // CDK apps typically deploy each synth stack under its own stack-name,
-  // so any of the three values identifies the synth target unambiguously
-  // without the user having to repeat themselves via `--stack`.
   const effective = pattern ?? cfnStackFallback ?? targetFallback;
-  // A CDK nested stack is served with the stack it is deployed under, and a
-  // stack with nested stacks counts as one stack (go-to-k/cdk-local#986).
   if (effective !== undefined && typeof effective !== 'string') {
     return withNestedDescendants([effective], stacks);
   }
   const top = topLevelStacks(stacks);
   if (effective) {
-    // By identity: two stacks sharing a physical name (a Stage deployed twice)
-    // are both selected, and `assertServedLogicalIdsUnambiguous` refuses
-    // their shared name rather than one being dropped silently (#5175). A
-    // pattern no top-level stack matches may name a nested stack by its path.
+    // Dedupe by identity: stacks sharing a physical name must all be selected so they are refused,
+    // not silently dropped.
     const named = matchStacks(top, [effective], { dedupe: 'identity' });
     const matched =
       named.length > 0
@@ -116,9 +93,6 @@ export function pickTargetStacks(
   }
   if (top.length === 1) return stacks;
   if (stacks.length === 0) return [];
-  // Multi-stack apps can be served as a union — every stack contributes
-  // its routes — but for v1 we require an explicit selection so users
-  // don't accidentally serve a side-stack's API.
   throw new Error(
     `Multi-stack app: pass --stack '<name>', --from-cfn-stack '<name>', or a stack-qualified target like "<StackName>/<construct>" to pick a target. Available stacks: ${top.map((s) => plainOrDescribed(s.stackName, 'stack name')).join(', ')}.`
   );

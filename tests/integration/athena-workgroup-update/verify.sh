@@ -1,28 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd Athena WorkGroup configuration UPDATE integ (issue #6561).
-# The workgroup (Cloud Control route) never declares
-# WorkGroupConfiguration.EngineVersion; AWS fills it in at create. A
-# configuration change is one op writing the whole WorkGroupConfiguration,
-# and Cloud Control refused it for dropping the read-only
-# EngineVersion.EffectiveEngineVersion. Phases: deploy -> UPDATE (output
-# location, cutoff, enforcement, description, tags; EngineVersion must stay as
-# AWS holds it, the workgroup must not be replaced) -> the same with every
-# DescribeType failing (#8009: the read-only snapshot answers) -> declare EngineVersion
-# -> remove it again (SelectedEngineVersion back to AUTO, as CloudFormation
-# does, the read-only leaf kept) -> destroy.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -43,19 +22,14 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdAthenaWorkgroupUpdateExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 WG="${STACK}-wg"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Resolved after Phase 1 from the stack output.
 RESULTS_BUCKET=""
 
 sweep_log_groups() {
@@ -124,7 +98,6 @@ ENFORCE=$(wg_field 'Configuration.EnforceWorkGroupConfiguration')
 SELECTED=$(wg_field 'Configuration.EngineVersion.SelectedEngineVersion')
 EFFECTIVE=$(wg_field 'Configuration.EngineVersion.EffectiveEngineVersion')
 CREATED=$(wg_field 'CreationTime')
-# The arm's premise: AWS filled in an EngineVersion the template never declared.
 case "${EFFECTIVE}" in
   "" | None) echo "FAIL: premise: AWS holds no EffectiveEngineVersion (got '${EFFECTIVE}')" >&2; exit 1 ;;
 esac
@@ -155,12 +128,6 @@ AFTER_EFFECTIVE=$(wg_field 'Configuration.EngineVersion.EffectiveEngineVersion')
 [ "$(wg_field 'CreationTime')" = "${CREATED}" ] || { echo "FAIL: the workgroup was replaced (CreationTime changed)" >&2; exit 1; }
 echo "    OK: EngineVersion intact, updated in place"
 
-# --- Phase 2b: the same carry while DescribeType fails (issue #8009) ---------
-# Before #8009 a failed read-only lookup read as "no read-only path", so this
-# whole-WorkGroupConfiguration op dropped EngineVersion.EffectiveEngineVersion
-# and Cloud Control refused it. Nothing listens at the override: every
-# DescribeType cdkd sends fails at once, and nothing else cdkd does goes
-# through that client.
 echo "==> Phase 2b: UPDATE (cutoff) with DescribeType failing -- the read-only snapshot answers (#8009)"
 UNREACHABLE_CFN="http://127.0.0.1:9"
 P2B_LOG="$(mktemp)"
@@ -169,7 +136,6 @@ SNAPSHOT_8009="Using cdkd's bundled read-only snapshot for AWS::Athena::WorkGrou
 expect_2b_log() { # usage: expect_2b_log <fixed string> <what>
   grep -qF -- "$1" "${P2B_LOG}" || { cat "${P2B_LOG}" >&2; echo "FAIL: Phase 2b: $2 (missing: $1)" >&2; exit 1; }
 }
-# The premise: the lookup really fails, so the snapshot is what answers.
 if AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" aws cloudformation describe-type --type RESOURCE \
     --type-name AWS::Athena::WorkGroup --region "${REGION}" --query TypeName --output text >/dev/null 2>&1; then
   echo "FAIL: Phase 2b: DescribeType succeeded through ${UNREACHABLE_CFN} — the override is not honored" >&2
@@ -211,8 +177,6 @@ env -u CDKD_TEST_ENGINE CDKD_TEST_UPDATE=true \
 
 SELECTED=$(wg_field 'Configuration.EngineVersion.SelectedEngineVersion')
 EFFECTIVE=$(wg_field 'Configuration.EngineVersion.EffectiveEngineVersion')
-# CloudFormation (AWS CDK CLI A/B, measured in #6561) resets the removed
-# SelectedEngineVersion to AUTO and keeps the read-only leaf.
 [ "${SELECTED}" = "AUTO" ] || { echo "FAIL: SelectedEngineVersion after removal is '${SELECTED}' (CloudFormation resets it to AUTO)" >&2; exit 1; }
 case "${EFFECTIVE}" in
   "" | None) echo "FAIL: EffectiveEngineVersion is gone after removal (got '${EFFECTIVE}')" >&2; exit 1 ;;
@@ -227,7 +191,6 @@ env -u CDKD_TEST_ENGINE CDKD_TEST_UPDATE=true CDKD_TEST_DESC_BUMP=true \
   node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose </dev/null >"${P4B_LOG}" 2>&1 || P4B_RC=$?
 [ "${P4B_RC}" -eq 0 ] || { cat "${P4B_LOG}" >&2; echo "FAIL: Phase 4b: the deploy exited ${P4B_RC}, want 0" >&2; exit 1; }
-# Sentinel: the patch line must be there, else a reworded log reads as "not re-sent".
 P4B_PATCH=$(grep -E 'Generated [0-9]+ patch operations for WorkGroup:' "${P4B_LOG}" || true)
 [ -n "${P4B_PATCH}" ] || { cat "${P4B_LOG}" >&2; echo "FAIL: Phase 4b: no 'Generated N patch operations for WorkGroup' line" >&2; exit 1; }
 case "${P4B_PATCH}" in
@@ -259,7 +222,6 @@ assert_gone "bucket ${RESULTS_BUCKET} still exists after destroy" aws s3api head
 echo "    OK: results bucket gone"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state gone"
-# Lambda auto-creates /aws/lambda/* log groups on invoke; sweep so orphan-zero.
 sweep_log_groups
 echo "    OK: lambda log groups swept"
 

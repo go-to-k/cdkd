@@ -1,49 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd EventBridge custom bus + Archive integ.
-#
-# First AWS::Events::Archive coverage in the integ suite. Asserts the archive
-# config reaches AWS, the retention/pattern UPDATE is applied in place
-# (CreationTime unchanged), and destroy removes archive-then-bus cleanly.
-# Confirmed-clean /hunt-bugs pattern; regression guard.
-#
-# Phases:
-#   1. Deploy; assert retention=3 and single-source pattern; capture
-#      CreationTime.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true; assert retention=7, two-source
-#      pattern, and CreationTime unchanged (in-place update).
-#   3. Re-deploy with CDKD_TEST_REMOVAL=true too: the L1 removal archive
-#      drops Description + EventPattern, leaving none of EventPattern /
-#      RetentionDays / Description declared (go-to-k/cdkd#7538). Assert the
-#      SDK update succeeds, both values stay live and the archive was not recreated.
-#   4. Recreate the empty test archive on Cloud Control. Check rollback,
-#      one remaining setting and the refusal when none remain.
-#   4b. go-to-k/cdkd#8667: a second bus (CcBus) is moved onto Cloud Control
-#      while nothing holds it, then given an archive, which keeps a rule
-#      EventBridge manages on it.
-#   4c. go-to-k/cdkd#8687: rename the bus. Both named archives read its ARN
-#      in their create-only SourceArn, so `cdkd diff` warns and `cdkd deploy`
-#      refuses at its plan, before the bus or anything else is replaced.
-#   5. Destroy + assert archives + bus are gone and the cdkd state is removed.
-#      CcBus's Cloud Control delete must wait out its archive's managed
-#      rule, which AWS removes after the archive (#6479 on the SDK route);
-#      before #8667 its handler failed on the first refusal.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -64,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdEventbridgeArchiveExample"
@@ -75,9 +32,6 @@ ARCHIVE_NAME="cdkd-integ-archive"
 REMOVAL_ARCHIVE_NAME="cdkd-integ-archive-removal"
 unset CDKD_ARCHIVE_CC CDKD_CC_BUS_8667 CDKD_ARCHIVE_BUS_8687
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -121,7 +75,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy baseline (retention 3, single source) ---------------
 echo "==> Phase 1: deploy custom bus + archive"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -158,7 +111,6 @@ if ! grep -q 'integ.removal' <<<"${REMOVAL_PATTERN_P1}"; then
 fi
 echo "    removal archive created (Description + EventPattern set)"
 
-# --- Phase 2: grow retention + pattern (in-place UPDATE) ------------------
 echo "==> Phase 2: re-deploy with retention 7 + second source"
 env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -183,7 +135,6 @@ if [ "${CREATED_P1}" != "${CREATED_P2}" ]; then
 fi
 echo "    retention + pattern updated in place (CreationTime unchanged)"
 
-# --- Phase 3: removal leaving none of the three declared (#7538) ----------
 echo "==> Phase 3: re-deploy with the removal archive's Description + EventPattern removed"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -246,8 +197,7 @@ done
 [ "$(archive_state)" = "${BEFORE}" ] || { echo "FAIL: refusal changed the archive record"; exit 1; }
 
 echo "==> Phase 4b: a second bus onto Cloud Control, then given an archive (#8667)"
-# The fixture's own bus cannot be re-created: its archives hold it, and a
-# named bus is deleted first (AWS refuses while their managed rules remain).
+# Use a second bus: the main one cannot be re-created while its archives' managed rules remain.
 CC_BUS_NAME="cdkd-integ-archive-cc-bus"
 CDKD_CC_BUS_8667=bus archive_deploy one --pin-cc-api RemovalArchive
 CDKD_CC_BUS_8667=bus archive_deploy one --pin-cc-api RemovalArchive --recreate-via-cc-api CcBus --force-stateful-recreation
@@ -276,7 +226,6 @@ if DEPLOY_OUT=$(CDKD_ARCHIVE_BUS_8687=renamed archive_deploy one --pin-cc-api Re
   exit 1
 fi
 grep -qF "${REFUSAL}" <<<"${DEPLOY_OUT}" || { echo "${DEPLOY_OUT}"; echo "FAIL: deploy failed without the plan's stateful refusal (#8687)" >&2; exit 1; }
-# The progress line colors its parts: strip ANSI before matching.
 if sed $'s/\x1b\\[[0-9;]*m//g' <<<"${DEPLOY_OUT}" | grep -qF '(AWS::Events::EventBus) replaced'; then
   echo "${DEPLOY_OUT}"
   echo "FAIL: the bus was replaced before the refusal; the plan must refuse first (#8687)" >&2

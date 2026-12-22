@@ -4,23 +4,15 @@ import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 
 export const STACK_NAME = 'CdkdDestroyNestedXregionExample';
-/** The stack's region. verify.sh runs the destroys with AWS_REGION=us-east-1. */
 export const STACK_REGION = 'us-west-2';
-/** Explicit, so a same-named sentinel can sit in the CLI's region. */
+/** Explicit name so verify.sh can create a same-named sentinel stream in the CLI's region. */
 export const CHILD_STREAM_NAME = `${STACK_NAME}-child-stream`;
-/** The parent's Cloud Control-routed resource (go-to-k/cdkd#5115). */
 export const PARENT_API_NAME = `${STACK_NAME}-api`;
 
-/**
- * The nested child. Its only resource is an explicitly named Kinesis stream:
- * the Kinesis provider captures `ambientRegion()` when it is constructed, so
- * a child destroyed with a provider built in the CLI's region deletes the
- * same-named stream THERE (go-to-k/cdkd#4941).
- */
 class ChildNestedStack extends cdk.NestedStack {
   constructor(scope: Construct, id: string, props?: cdk.NestedStackProps) {
     super(scope, id, props);
-    // `<parent>~Child` as the child's state key (issue #575).
+    // The logical id `Child` makes the child's state key `<parent>~Child`.
     (this.nestedStackResource as cdk.CfnResource).overrideLogicalId('Child');
     new kinesis.Stream(this, 'Stream', {
       streamName: CHILD_STREAM_NAME,
@@ -33,15 +25,8 @@ class ChildNestedStack extends cdk.NestedStack {
 }
 
 /**
- * A stack pinned to us-west-2 whose nested child holds a named Kinesis stream,
- * destroyed by `cdkd destroy` and `cdkd state destroy` from a shell whose
- * region is us-east-1 (go-to-k/cdkd#4941).
- *
- * The parent also holds a REST API, a type cdkd routes through Cloud Control:
- * the registry's Cloud Control fallback is built in its constructor, so a
- * registry built outside the stack's AWS scope deletes it with a CLI-region
- * client, which the region check refuses (go-to-k/cdkd#5115).
- *
+ * Keep the parent's REST API: cdkd routes it through Cloud Control, whose client must use the
+ * stack's region.
  * covers: AWS::ApiGateway::RestApi
  * covers: AWS::CloudFormation::Stack
  * covers: AWS::Kinesis::Stream

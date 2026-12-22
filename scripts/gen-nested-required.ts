@@ -1,36 +1,3 @@
-/**
- * Codegen: ship each SDK-provider type's nested `required` lists into the
- * runtime (issue #1802).
- *
- * Reads: tests/fixtures/cfn-schemas/*.json — the `nestedRequired`,
- * `combinatorNestedRequired` and `orphanNestedRequired` sections written by
- * `scripts/refresh-cfn-schemas.mjs` (`extractNestedRequired` and its two
- * siblings, issue #7953).
- *
- * Also reads (#8099): tests/fixtures/cfn-registry-nested-required.json, every
- * registry type's nested `required` lists, and
- * tests/fixtures/cfn-nested-required-measured.json, the members a CREATE
- * change set named as missing per path
- * (`scripts/measure-undeclared-and-nested-required.ts`), into
- * `CFN_REFUSED_NESTED_REQUIRED`: the measured refusals of the whole registry,
- * not only of the types with a schema fixture.
- * For measured combinator paths outside those fixtures (#8330), also read
- * cfn-preflight-paths-measured.json and cfn-registry-unreached-nested-required.json.
- *
- * Writes: src/provisioning/nested-required.generated.ts
- *
- * The deploy pre-flight (`ProviderRegistry.validateResourceProperties` ->
- * `src/provisioning/nested-required.ts`) refuses a nested block that is
- * PRESENT but lacks a member its schema definition requires — only for the
- * types that module lists as measured to be enforced by CloudFormation. The
- * table carries every captured type; the filter lives beside the refusal.
- *
- * A generated module rather than a runtime JSON read for the reason
- * `gen-property-coverage.ts` gives: `package.json` `files` ships only `dist/`.
- *
- * Usage: node --experimental-strip-types scripts/gen-nested-required.ts
- * CI runs it through `vp run gen:all-matrices` and fails on a diff.
- */
 import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,7 +16,6 @@ type Section = 'nestedRequired' | 'combinatorNestedRequired' | 'orphanNestedRequ
 
 type SchemaFixture = { resourceType?: unknown } & Partial<Record<Section, Record<string, string[]>>>;
 
-/** One generated table per fixture section, in this order. */
 const TABLES: ReadonlyArray<{ section: Section; name: string; doc: string }> = [
   {
     section: 'nestedRequired',
@@ -75,7 +41,6 @@ const TABLES: ReadonlyArray<{ section: Section; name: string; doc: string }> = [
   },
 ];
 
-/** Collect `{ type -> { path -> required members } }` of one section, types and paths sorted. */
 export function collectNestedRequired(
   fixtures: readonly SchemaFixture[],
   section: Section = 'nestedRequired'
@@ -94,13 +59,6 @@ export function collectNestedRequired(
   return out.sort(([a], [b]) => a.localeCompare(b));
 }
 
-/**
- * Collect `{ type -> { path -> refused members } }` from the measurement
- * (#8099): per path, the members a change set named as missing, kept only
- * where the measured `required` list is still the registry snapshot's list
- * for that path, and only members of that list. Paths and types with no
- * refusal are left out.
- */
 export function collectRefusedNestedRequired(
   measured: { types?: unknown },
   snapshot: { types?: unknown }
@@ -129,7 +87,6 @@ export function collectRefusedNestedRequired(
   return out.sort(([a], [b]) => a.localeCompare(b));
 }
 
-/** Add only measured refusals missing from the individual schema fixtures. */
 export function addMeasuredCombinators(
   fixtures: SchemaFixture[],
   measured: Record<string, { combinators?: Record<string, { required: string[]; refused: boolean }> }>,
@@ -165,9 +122,7 @@ function main(): void {
     JSON.parse(readFileSync(UNREACHED, 'utf8')).types
   );
   const tables = TABLES.map((t) => ({ ...t, rows: collectNestedRequired(fixtures, t.section) }));
-  // Only the direct table is never legitimately empty. The combinator and
-  // orphan tables hold a handful of types and may empty on a schema change; a
-  // measured path losing its row fails `nested-required-enforced-paths.test.ts`.
+  // Only the direct table is never legitimately empty; the combinator and orphan tables may be.
   if (tables[0]!.rows.length === 0) {
     throw new Error(
       `No nestedRequired section found in ${FIXTURE_DIR}. ` +
@@ -176,8 +131,7 @@ function main(): void {
   }
 
   const snapshot = JSON.parse(readFileSync(REGISTRY_SNAPSHOT, 'utf8')) as { types?: unknown };
-  // A floor, so a truncated or emptied snapshot fails here instead of
-  // silently disabling the check (1,4xx types listed a nested path, 2026-12).
+  // Floor: a truncated or emptied snapshot must fail here, not silently disable the check.
   const listed = Object.values((snapshot.types ?? {}) as Record<string, unknown>).filter(
     (row) => row !== null && typeof row === 'object' && Object.keys(row).length > 0
   ).length;

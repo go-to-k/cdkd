@@ -1,86 +1,40 @@
 /**
- * go-to-k/cdkd#7510 (a recurrence of #6610): properties of a resource whose
- * LIVE value belongs to a scaler record of the same stack.
- *
- * An `AWS::ApplicationAutoScaling::ScalableTarget` registers a scalable
- * dimension of ANOTHER resource (a provisioned table's write capacity, an ECS
- * service's desired count), and Application Auto Scaling then writes that
- * property at runtime: at registration (raising it to `MinCapacity`) and on
- * every scaling activity. EC2 Auto Scaling scaling policies and scheduled
- * actions do the same to an Auto Scaling group's `DesiredCapacity`. The
- * parent's template declares the property too (its INITIAL value), so the
- * #6610 rows, which keep comparing a member the parent declares, do not
- * cover it: this is the distinct "declared, but its live value belongs to the
- * scaler" verdict (`live-owned` in `SIBLING_WRITE_PAIRS`).
- *
- * For such a path, `cdkd drift` compares the LIVE value against itself (the
- * baseline takes it), and `drift --revert` sends the live value (the desired
- * bag takes it), so a revert never lowers capacity the scaler raised, even
- * below its own `MinCapacity`. CloudFormation's drift detection reports the
- * change (measured on #7510); it has no revert, and the revert is the
- * destructive half, so detection gives way to keep the two consistent: what
- * drift reports is what `--revert` would write. `cdkd drift` prints one info
- * line naming each such path that differs, so nothing is swallowed silently.
- *
- * The owners come from the stack's OWN state records (no AWS call), matched by
- * the scaler's recorded `ResourceId` against ids built from the parent's
- * physical id. A target that names no recorded parent (a value this table
- * cannot rebuild) leaves the property compared: never a guess.
- *
- * {@link SCALABLE_DIMENSION_VERDICTS} classifies EVERY `ScalableDimension` the
- * Application Auto Scaling SDK defines (a unit test fails on an unclassified
- * one): mapped onto a parent type and property path, or `none` with the
- * evidence that no parent cdkd provisions holds the value.
+ * Scaler-owned values compare live-to-live and `--revert` sends the live value, so a revert never
+ * lowers capacity the scaler raised.
  */
 import { hasOwnKey } from '../../utils/own-keys.js';
 import { isPlainRecord, plainString } from './rows.js';
 
-/** A path segment: a property key, or the one list element whose `key` member equals `equals`. */
 export type OwnedPathSegment = string | { key: string; equals: string };
 
-/** One property path of a parent a scaler record of the stack owns at runtime. */
 export interface ScalingOwnedPath {
   path: readonly OwnedPathSegment[];
-  /** The owning record's logical id. */
   owner: string;
   ownerType: string;
 }
 
-/** A parent type one scalable dimension writes, and where. */
 export interface ScalableDimensionTarget {
   parent: string;
-  /** The parent property the dimension writes, as `SIBLING_WRITE_PAIRS` names it. */
   key: string;
-  /**
-   * The owned path when `resourceId` (the target's recorded `ResourceId`)
-   * names this parent, from its physical id and recorded properties;
-   * `undefined` when it names another resource or cannot be matched.
-   */
   ownedPath: (
     resourceId: string,
     physicalId: string,
     properties: Record<string, unknown>
   ) => OwnedPathSegment[] | undefined;
-  /** Which read returns the property. */
   evidence: string;
 }
 
-/** One `ScalableDimension` value and its verdict. */
 export interface ScalableDimensionVerdict {
   dimension: string;
-  /** Empty for a `none` verdict. */
   targets: readonly ScalableDimensionTarget[];
-  /** For `none`: why no parent cdkd provisions collides. */
   evidence?: string;
 }
 
-/** The text after `marker` in an ARN-shaped `id`, or `undefined`. */
 function after(id: string, marker: string): string | undefined {
   const at = id.indexOf(marker);
   return at < 0 ? undefined : id.slice(at + marker.length);
 }
 
-/** A target whose ResourceId is `<prefix><physical id>` and writes `path`. */
 function byPhysicalId(
   parent: string,
   prefix: string,
@@ -123,16 +77,10 @@ function dynamoDbIndex(unit: string): ScalableDimensionTarget {
   };
 }
 
-/** A cluster reference (a name, or an ARN naming it after `cluster/`) as the cluster's name. */
 function ecsClusterName(cluster: string): string {
   return after(cluster, ':cluster/') ?? cluster;
 }
 
-/**
- * The `service/<cluster>/<service>` id an ECS service answers to: from its
- * ARN (`createService` records it), the legacy short ARN plus its recorded
- * `Cluster` (`default` when absent), or the composite `<cluster>|<service>`.
- */
 function ecsServiceResourceId(
   physicalId: string,
   properties: Record<string, unknown>
@@ -151,7 +99,6 @@ function ecsServiceResourceId(
   return `service/default/${tail}`;
 }
 
-/** A Lambda alias or version, by its qualified ARN: `function:<name>:<qualifier>`. */
 function lambdaQualified(parent: string): ScalableDimensionTarget {
   const path = ['ProvisionedConcurrencyConfig', 'ProvisionedConcurrentExecutions'];
   return {
@@ -185,11 +132,6 @@ function cassandraTable(unit: string): ScalableDimensionTarget {
 const CC_SCHEMA = (key: string): string =>
   `Cloud Control: the registry schema holds ${key} (from the schema, not measured)`;
 
-/**
- * Every `ScalableDimension` of `@aws-sdk/client-application-auto-scaling`,
- * classified. A `none` verdict needs no code: no parent cdkd provisions holds
- * the value the dimension writes.
- */
 export const SCALABLE_DIMENSION_VERDICTS: readonly ScalableDimensionVerdict[] = [
   {
     dimension: 'appstream:fleet:DesiredCapacity',
@@ -262,8 +204,6 @@ export const SCALABLE_DIMENSION_VERDICTS: readonly ScalableDimensionVerdict[] = 
   },
   {
     dimension: 'elasticmapreduce:instancegroup:InstanceCount',
-    // A group declared inside an `AWS::EMR::Cluster` is not matched: the
-    // cluster's record holds no instance group id, so its count stays compared.
     targets: [
       {
         parent: 'AWS::EMR::InstanceGroupConfig',
@@ -382,17 +322,12 @@ export const SCALABLE_DIMENSION_VERDICTS: readonly ScalableDimensionVerdict[] = 
 
 const ASG = 'AWS::AutoScaling::AutoScalingGroup';
 
-/** The group name `AutoScalingGroupName` names. */
 const groupNamed = (properties: Record<string, unknown>): string | undefined =>
   plainString(properties['AutoScalingGroupName']);
 
 /**
- * An ECS capacity provider's group, while ECS manages its scaling: ECS then
- * creates a target-tracking policy OUTSIDE the stack that moves the group's
- * `DesiredCapacity`. `AutoScalingGroupArn` takes the group's name (what CDK
- * passes) or its ARN. A provider whose `ManagedScaling.Status` is not
- * `DISABLED` counts as managing it: an absent block is left to the safe side,
- * since a revert lowering a managed group strands tasks.
+ * ECS managed scaling creates an out-of-stack policy moving DesiredCapacity; an absent
+ * ManagedScaling block counts as managed.
  */
 function capacityProviderGroup(properties: Record<string, unknown>): string | undefined {
   const provider = properties['AutoScalingGroupProvider'];
@@ -404,12 +339,9 @@ function capacityProviderGroup(properties: Record<string, unknown>): string | un
   return after(group, ':autoScalingGroupName/') ?? group;
 }
 
-/** Writers of an Auto Scaling group's sizes, matched by the group name `group` reads. */
 export const EC2_AUTO_SCALING_WRITERS: ReadonlyArray<{
   child: string;
-  /** The group the writer's recorded properties name. */
   group: (properties: Record<string, unknown>) => string | undefined;
-  /** The ASG keys this writer's recorded properties make it write. */
   keys: (properties: Record<string, unknown>) => string[];
   key: string;
 }> = [
@@ -426,8 +358,7 @@ export const EC2_AUTO_SCALING_WRITERS: ReadonlyArray<{
     key: 'DesiredCapacity',
   },
   {
-    // A scheduled action sets the sizes it declares; a new MinSize / MaxSize
-    // moves DesiredCapacity too, so that is always the action's.
+    // A new MinSize/MaxSize also moves DesiredCapacity, so it is always the scheduled action's.
     child: 'AWS::AutoScaling::ScheduledAction',
     group: groupNamed,
     keys: (properties) => [
@@ -442,7 +373,6 @@ export const EC2_AUTO_SCALING_WRITERS: ReadonlyArray<{
 
 const VERDICT_BY_DIMENSION = new Map(SCALABLE_DIMENSION_VERDICTS.map((v) => [v.dimension, v]));
 
-/** A path for display: `GlobalSecondaryIndexes[IndexName=gsi].ProvisionedThroughput.ReadCapacityUnits`. */
 export function formatOwnedPath(path: readonly OwnedPathSegment[]): string {
   let out = '';
   for (const segment of path) {
@@ -452,11 +382,6 @@ export function formatOwnedPath(path: readonly OwnedPathSegment[]): string {
   return out;
 }
 
-/**
- * The paths of this resource (its own recorded `properties`, for an ECS
- * service's `Cluster` or a group's `JobFlowId`) that a scaler record of the
- * stack (`context.siblings`) owns.
- */
 export function scalingOwnedPaths(
   resourceType: string,
   physicalId: string | undefined,
@@ -495,7 +420,6 @@ export function scalingOwnedPaths(
   return out;
 }
 
-/** Loose scalar equality: a template's `"2"` and a read's `2` are one size. */
 function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   const scalar = (v: unknown): boolean => typeof v === 'string' || typeof v === 'number';
@@ -503,7 +427,6 @@ function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** The one element of `list` whose `key` member equals `equals`, as its index; -1 when none or several. */
 function soleMatch(list: readonly unknown[], key: string, equals: string): number {
   let found = -1;
   for (let i = 0; i < list.length; i++) {
@@ -515,10 +438,6 @@ function soleMatch(list: readonly unknown[], key: string, equals: string): numbe
   return found;
 }
 
-/**
- * `live`'s value at `path` (property keys only) wrapped in just that path's
- * containers, `undefined` when live lacks it or the path selects a list element.
- */
 function onlyPath(
   live: unknown,
   path: readonly OwnedPathSegment[]
@@ -530,16 +449,6 @@ function onlyPath(
   return inner === undefined ? undefined : { value: { [head]: inner.value } };
 }
 
-/**
- * `bag` with `live`'s value at `path`, copy-on-write; `bag` by identity when
- * nothing changes, or when live lacks the value (a missing live value, or an
- * element `equals` matches not exactly once on each side, leaves the property
- * compared). A container the bag lacks (a Lambda alias whose template sets no
- * `ProvisionedConcurrencyConfig`) is added holding the owned leaf alone.
- *
- * `loose` asks only whether a value the bag HOLDS differs (`"2"` and `2` are
- * one size): a bag without the path has nothing the scaler moved.
- */
 function withLiveAt(
   bag: unknown,
   live: unknown,
@@ -575,7 +484,6 @@ function withLiveAt(
   return copy;
 }
 
-/** `bag` holding `live`'s value at every owned path; `bag` by identity when nothing changes. */
 export function withLiveScalingOwnedValues(
   bag: Record<string, unknown>,
   live: Record<string, unknown>,
@@ -586,7 +494,6 @@ export function withLiveScalingOwnedValues(
   return out;
 }
 
-/** The owned paths whose `bag` value differs from `live`'s (`"2"` and `2` alike), for the info line. */
 export function scalingOwnedDifferences(
   bag: Record<string, unknown>,
   live: Record<string, unknown>,

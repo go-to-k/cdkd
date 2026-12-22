@@ -31,12 +31,8 @@ export async function update(
 ): Promise<ResourceUpdateResult> {
   const changed = (key: string): boolean => !jsonEqual(properties[key], previousProperties[key]);
 
-  // Only the ModifyInstanceFleet surface is mutable on AWS. Every other
-  // property is registry-createOnly (routed through DELETE+CREATE before
-  // reaching here); a createOnly change that arrives anyway means the
-  // replacement layer was bypassed — refuse it with a --replace pointer.
-  // A secret-derived `Name` is recorded as its `{{resolve:...}}` reference
-  // and handed here resolved, which is no change (go-to-k/cdkd#4275).
+  // Replacement handles createOnly changes; a secret-derived `Name` recorded as `{{resolve:...}}`
+  // arrives resolved and is no change.
   const MUTABLE = new Set([
     'TargetOnDemandCapacity',
     'TargetSpotCapacity',
@@ -47,9 +43,8 @@ export async function update(
     if (!changed(key)) continue;
     if (
       !MUTABLE.has(key) &&
-      // `ClusterId` ADDRESSES the calls below by its desired value, so a secret
-      // rotated under an unchanged reference would reach another cluster:
-      // never exempted.
+      // `ClusterId` addresses the calls by desired value, so it is never exempted: a rotated
+      // secret would reach another cluster.
       (key === 'ClusterId' ||
         !(await unchangedBehindSecretReference({
           resourceType,
@@ -67,15 +62,6 @@ export async function update(
     }
   }
 
-  // Issue #1160: a LEFT_IN_PLACE_ON_REMOVAL property removed from the
-  // desired side has nothing to send — ModifyInstanceFleet keeps a field it
-  // is not sent, and cdkd sends no reset, as CloudFormation leaves it
-  // (LEFT_IN_PLACE_ON_REMOVAL). Counting it as a change only
-  // issued a ModifyInstanceFleet (and a resize wait) changing nothing. Named
-  // once, and only after the update SUCCEEDED (the shared caller's warning
-  // has the same timing): a retried attempt would repeat it. Not on
-  // `drift --revert`: its previous side is an AWS readback, so a key the
-  // desired side lacks was never removed from a template.
   const removed = context?.removedProperties;
   const leftInPlaceNames = LEFT_IN_PLACE_ON_REMOVAL.filter((key) =>
     removed !== undefined
@@ -92,14 +78,8 @@ export async function update(
       )
     );
   };
-  // go-to-k/cdkd#7506: what each capacity sends. A declared one is sent as
-  // declared. One the desired side lacks KEEPS its live target ('keep'), as
-  // CloudFormation keeps a removed capacity (CAPACITIES) — on a template
-  // removal and on `drift --revert` alike. A rollback revert whose restored
-  // record lacks a capacity the failed deploy's record held puts back the
-  // restored record's own reading (`restoredObservedProperties`, what AWS held
-  // after that deploy), the #7507 pattern: with no usable reading it keeps the
-  // live target and says so. `replayingState` alone never licenses a reset.
+  // A removed capacity keeps the live target; a rollback restores the record's observed reading;
+  // `replayingState` alone never licenses a reset.
   const replaying = context?.replayingState === true;
   const capacityPlan = new Map<CapacityKey, number | 'keep'>();
   const keptOnRollback: CapacityKey[] = [];
@@ -110,9 +90,6 @@ export async function update(
       continue;
     }
     if (properties[key] !== undefined) {
-      // Declared but not a number (a masked or unresolved value): a change to
-      // it is refused, as the cluster's inline fleets refuse it, and a rollback
-      // keeps the live target. Unchanged, it is kept silently.
       if (!changed(key)) {
         capacityPlan.set(key, 'keep');
         continue;
@@ -184,23 +161,12 @@ export async function update(
   this.logger.debug(`Updating EMR instance fleet ${logicalId}: ${physicalId}`);
 
   try {
-    // BOTH capacities must be present, even when the template declares only
-    // one. `AddInstanceFleet` tolerates an absent capacity (AWS defaults it to
-    // 0), but `ModifyInstanceFleet` rejects the same payload with
-    //   "The instance fleet (if-...) should have both
-    //    targetOnDemandCapacity and targetSpotCapacity specified."
-    // (the SDK v3 serializer omits `undefined` members; issue #1400). A kept
-    // capacity therefore sends the fleet's LIVE target, read here — never a
-    // constant `0`, which scaled a removed capacity to zero where
-    // CloudFormation keeps it (#7506), and which the record cannot replace:
-    // after a kept removal it no longer holds the live value. The read happens
-    // only when a capacity is undeclared AND a ModifyInstanceFleet follows,
-    // whose resize wait polls this same call for minutes.
-    // `drift --revert`'s previous side IS a live reading, so it needs no read.
+    // ModifyInstanceFleet rejects a payload lacking either capacity; send a kept one as the live
+    // target, never a constant 0.
     const readback = (key: CapacityKey): number | undefined =>
       context?.desiredFromAwsReadback ? toNumber(previousProperties[key]) : undefined;
-    // Also read for a declared capacity the record lacks: after a kept removal
-    // the live target is not 0, and the resize wait's direction needs it.
+    // Also read for a declared capacity the record lacks: the live target may not be 0, and the
+    // resize wait's direction needs it.
     const needsRead = CAPACITIES.some(
       (key) =>
         readback(key) === undefined &&
@@ -234,9 +200,8 @@ export async function update(
       onDemand: toSend('TargetOnDemandCapacity'),
       spot: toSend('TargetSpotCapacity'),
     };
-    // The resize wait skips a kept dimension (0 -> 0 settles on any reading):
-    // nothing changes there, and a target AWS has not fully provisioned (an
-    // unfulfilled Spot request) must not hold the update.
+    // Skip kept dimensions in the wait (0 -> 0): an unfulfilled Spot request must not hold the
+    // update.
     const waitOn = (key: CapacityKey, sent: number): { want: number; had: number } =>
       capacityPlan.get(key) === 'keep'
         ? { want: 0, had: 0 }
@@ -255,17 +220,6 @@ export async function update(
     await this.getClient().send(
       new ModifyInstanceFleetCommand({ ClusterId: clusterId, InstanceFleet: modify })
     );
-    // The resize is async; poll until the fleet has actually reached the new
-    // target capacity. Waiting on fleet State alone is NOT enough: right
-    // after ModifyInstanceFleet the fleet is still in the PRE-resize RUNNING
-    // state, so a State-only wait returns instantly. Wait on provisioned
-    // capacity meeting the target instead — and on a scale-DOWN wait for
-    // provisioned to DRAIN to the target (a State-only or `>=`-only wait would
-    // return immediately because the stale pre-resize provisioned capacity is
-    // still ABOVE the new lower target). Direction is derived PER DIMENSION
-    // from prev vs new target inside waitForFleetReady — a swap between
-    // On-Demand and Spot at a constant total would make a summed check
-    // vacuous (see its docstring).
     await this.waitForFleetReady(
       clusterId,
       physicalId,
@@ -273,9 +227,6 @@ export async function update(
       resourceType,
       { onDemand: waitOnDemand.want, spot: waitSpot.want },
       { onDemand: waitOnDemand.had, spot: waitSpot.had },
-      // Resize path: tolerate a stale pre-modify failed state so a deploy
-      // that RECOVERS a SUSPENDED fleet is not aborted by the read lag.
-      // See waitForFleetReady's docstring.
       true,
       context?.maskSecrets
     );

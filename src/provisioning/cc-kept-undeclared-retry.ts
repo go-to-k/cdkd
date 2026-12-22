@@ -12,32 +12,8 @@ import {
 type Table = ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>>;
 
 /**
- * go-to-k/cdkd#8729: Cloud Control builds an update's request from its read
- * model, so a top-level member the template no longer declares (or never
- * did) but AWS still holds rides along on every later update. CloudFormation's
- * template-only request never carries it. Some handlers then refuse an
- * unrelated change without naming the member: a Verified Access endpoint whose
- * undeclared `SseSpecification` (kept by AWS when the template dropped it)
- * went out beside a policy removal failed with "An internal error has
- * occurred" (HTTP 500); without `SseSpecification` the same update completes
- * and AWS keeps the key, as under CloudFormation (both measured).
- *
- * The `remove` ops for every top-level member of `live` (the read model) that:
- * - is non-empty there, and `desired` (the template) does not declare it;
- * - no op of `patch` writes, reaches, or lies below;
- * - `table` (`CC_TOP_LEVEL_REMOVALS`) measures as `kept-cfn-parity` for the
- *   type with a plain Cloud Control `remove` (no `omitRemoval`, no
- *   `onlyWhileValue` shape, none of its `onlyWhileUndeclared` siblings
- *   declared): a removal AWS was measured to ignore, so leaving it out of the
- *   request changes nothing AWS holds.
- * Sorted by key; empty when nothing qualifies.
- *
- * Each row measured ONE declared value removed alone; this removes several
- * at once beside another change, AWS-filled ones included. A handler that
- * re-sends its whole configuration on any change could still clear one: an
- * unmeasured combination. Performance and strict measurement gave way here,
- * deliberately: the pass runs only after a refusal that would otherwise fail
- * the deploy, sends once, and warns with each path.
+ * Selects only undeclared members whose removal AWS was measured to ignore; sent once, and only
+ * after a refusal that would otherwise fail the deploy.
  */
 export function keptUndeclaredRemovals(
   resourceType: string,
@@ -75,31 +51,16 @@ function nonEmpty(value: unknown): boolean {
   return true;
 }
 
-/** The re-sends this pass made that were refused again (the #8708 fallback still runs after one). */
 const keptRetryFailures = new WeakSet<object>();
 
-/** Whether `thrown` is a {@link sendWithoutKeptUndeclared} re-send's own refusal. */
 export function isKeptUndeclaredRetryFailure(thrown: unknown): boolean {
   return typeof thrown === 'object' && thrown !== null && keptRetryFailures.has(thrown);
 }
 
-/** The hook `sendWithEmptyKeyRetry` takes to log this pass's re-send. */
 export interface KeptUndeclaredHooks {
-  /** The update is re-sent once without these undeclared, measured-kept members (go-to-k/cdkd#8729). */
   onKeptUndeclaredRemoved?: (paths: readonly string[]) => void;
 }
 
-/**
- * Re-send ONCE without {@link keptUndeclaredRemovals} when the refusal
- * (`error`) is one no other retry took (`thrown` is still `error`): AWS's own
- * text of a refusal ({@link refusalText}) carrying a content code, not an
- * empty-member refusal, on a template bag (a deploy or a rollback replay;
- * never `drift --revert`, whose bag is the read-back, nor a protection flip).
- * The read model is read afresh (the first attempt may have written). Anything
- * else rethrows `thrown`. The re-send's own refusal propagates, carrying the
- * first, and is marked ({@link isKeptUndeclaredRetryFailure}) so the #8708
- * fallback may still try the pre-#8078 request.
- */
 export async function sendWithoutKeptUndeclared<T>(
   thrown: unknown,
   error: unknown,
@@ -121,7 +82,6 @@ export async function sendWithoutKeptUndeclared<T>(
   const first = refusalText(error);
   if (first === undefined) throw error;
   if (!isContentRefusalCode((error as { ccErrorCode?: unknown } | null)?.ccErrorCode)) throw error;
-  // No read for a type the ledger gives nothing to remove (review of #8729).
   const measured = (args.keptTable ?? CC_TOP_LEVEL_REMOVALS).get(args.resourceType);
   if (measured === undefined || !hasEligibleRow(measured)) throw error;
   let live: Record<string, unknown> | undefined;
@@ -143,7 +103,7 @@ export async function sendWithoutKeptUndeclared<T>(
     return await args.send([...patch, ...removals]);
   } catch (retryError) {
     try {
-      keptRetryFailures.add(retryError as object); // first: a frozen message must not skip #8708
+      keptRetryFailures.add(retryError as object); // Add to keptRetryFailures before editing the message: a frozen message throws here, and the failure must already be marked.
       (retryError as { message: string }).message +=
         `\ncdkd: this was a re-send without the undeclared ${removals.map((op) => op.path.slice(1)).join(', ')} (go-to-k/cdkd#8729); the first attempt was refused: ${first}`;
     } catch {
@@ -153,7 +113,6 @@ export async function sendWithoutKeptUndeclared<T>(
   }
 }
 
-/** {@link KeptUndeclaredHooks} writing one `warn` line: the re-send removes NON-empty values. */
 export function keptUndeclaredLog(
   logicalId: string,
   warn: (line: string) => void
@@ -166,12 +125,6 @@ export function keptUndeclaredLog(
   };
 }
 
-/**
- * The `.catch` for a refusal no named or empty-member retry took: first
- * {@link sendWithoutKeptUndeclared} (go-to-k/cdkd#8729), then, when that pass
- * sent nothing or its re-send was refused too, the go-to-k/cdkd#8708 re-send of
- * the request without its up-front removals (`base`).
- */
 export function unnamedRefusalFallbacks<T>(
   error: unknown,
   emptyMemberRefusal: boolean,
@@ -186,7 +139,6 @@ export function unnamedRefusalFallbacks<T>(
     sendWithoutKeptUndeclared(thrown, error, emptyMemberRefusal, patch, args).catch(
       (e: unknown) => {
         const keptFailed = isKeptUndeclaredRetryFailure(e);
-        // Nothing for #8708 to drop: the kept re-send's refusal (carrying the first) propagates.
         if (keptFailed && upFrontRemovals.length === 0) throw e;
         const fallback = sendWithoutUpFrontRemovals(
           keptFailed ? error : e,
@@ -197,7 +149,6 @@ export function unnamedRefusalFallbacks<T>(
           args
         );
         if (!keptFailed) return fallback;
-        // #8708's refusal carries the kept re-send's too, not only the first.
         return fallback.catch((last: unknown) => {
           try {
             (last as { message: string }).message +=

@@ -30,10 +30,8 @@ const walk = (dir: string): string[] =>
     return statSync(p).isDirectory() ? walk(p) : p.endsWith('.ts') ? [p] : [];
   });
 
-/** Repo-relative file -> the index of the family it belongs to. */
 const familyOf = new Map<string, number>(
   FAMILIES.flatMap(({ host, dir }, i) =>
-    // Recursive: a module split into a nested directory stays IN the family (#5835).
     [host, ...walk(join(REPO_ROOT, dir)).map((p) => relative(REPO_ROOT, p).split('\\').join('/'))].map(
       (file) => [file, i] as const
     )
@@ -45,9 +43,6 @@ const isInternal = (decl: ts.Declaration): boolean =>
 
 /** `file:line expr` for every reach of a family's `@internal` member from outside it. */
 function outsideReaches(): { reaches: string[]; scanned: number } {
-  // Every non-family file, not only the ones that NAME a host: a re-export
-  // (`src/index.ts`) or an inferred type reaches a host with no path in sight.
-  // Every src file: a member of one family reaching another family's
   // `@internal` member is as much an outside caller as any other module.
   const roots = walk(join(REPO_ROOT, 'src'));
   const config = ts.parseJsonConfigFileContent(
@@ -66,7 +61,6 @@ function outsideReaches(): { reaches: string[]; scanned: number } {
         const nameNode = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
         decl = checker.getSymbolAtLocation(nameNode)?.declarations?.[0];
       } else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
-        // `const { member } = host` reaches the member without a dot.
         const key = node.propertyName ?? node.name;
         if (ts.isIdentifier(key)) {
           decl = checker.getTypeAtLocation(node.parent).getProperty(key.text)?.declarations?.[0];
@@ -92,7 +86,6 @@ describe('split hosts keep their @internal members inside the family (#4200, #43
     'no src file outside a family reaches an @internal member of it',
     () => {
       const { reaches, scanned } = outsideReaches();
-      // A floor: the scan must have found the engine's and the resolver's callers.
       expect(scanned).toBeGreaterThan(20);
       expect(
         reaches,

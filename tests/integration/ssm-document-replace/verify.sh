@@ -1,53 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd AWS::SSM::Document content change under each UpdateMethod
-# (issue #6568).
-#
-# `AWS::SSM::Document` goes through its SDK provider (issue #8052; Cloud
-# Control before it). Under the default
-# `UpdateMethod: Replace` a `Content` change replaces the document (what
-# CloudFormation does); cdkd called it an in-place update, and the handler
-# refused it with "Create-Only Property cannot be updated". The conditional
-# rule in `src/analyzer/replacement-rules/rules.ts`
-# (`ssmDocumentChangeReplaces`) now replaces it, and keeps a `NewVersion`
-# document's change in place.
-#
-# Phases:
-#   1. Deploy an unnamed Command document (no updateMethod), a named one
-#      (`updateMethod: NewVersion`), both running `echo cdkd-<label>-v1`, and
-#      `DocRequires`, a Command document declaring `Requires`. Assert state
-#      records all three on the SDK route, AWS reports the first two Active
-#      with the v1 command, and the outputs agree. Assert AWS dropped
-#      `DocRequires`' Requires (the #8052 premise).
-#   1b. `--recreate-via-cc-api DocRequires`: the record moves to Cloud
-#      Control (a new name), the shape every existing record of the type has.
-#   2. `cdkd diff` reports no changes.
-#   3. `cdkd diff` under CDKD_TEST_UPDATE=true (v1 -> v2) marks the unnamed
-#      document's Content `[requires replacement]` and the named one's not.
-#   4. UPDATE (CDKD_TEST_UPDATE=true). Assert the unnamed document was
-#      replaced: a new name in state carrying the v2 command, the old name
-#      gone. Assert the named document kept its name, gained one version
-#      (latest = previous + 1, the default version), and its default version
-#      carries the v2 command. Assert `DocRequires` (issue #8052), whose
-#      only change is its `cdkd-8052` tag, flipped to the SDK route under the
-#      SAME name (physicalId parity) and carries the v2 tag: on Cloud Control
-#      the update failed `#/Requires: expected minimum item count: 1, found: 0`.
-#      A diff under the same mode is clean.
-#   5. Destroy. Assert both documents and the state file are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -68,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 export AWS_PAGER=""
 
@@ -92,9 +45,7 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DIFF_LOG}"
-  # `state destroy` throws when there is no state, as before any run and after a
-  # PASS, so its failure means something only for a state that exists. Anything
-  # but a clean not-found counts as existing: keeping a record costs nothing.
+  # `state destroy` throws if no state exists; anything but a clean not-found counts as existing.
   STATE_LEFT=0
   if [ -n "${STATE_BUCKET:-}" ]; then
     if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
@@ -107,12 +58,8 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded a document leaves a name
-  # nothing here knows (the handler generates the unnamed one's), so the
-  # documents are found by the stack tag both carry. The account is shared
-  # and a peer may be running this fixture, so the pre-run pass only reports
-  # a match and stops. The teardown deletes every tagged document, a peer's
-  # started mid-run included; that peer collides on the named document anyway.
+  # Shared account: the pre-run pass only reports tagged documents, since a peer may be running
+  # this.
   LEFT_BY_TAG=""
   case "${STACK}" in
     CdkdSsm?*)
@@ -136,7 +83,6 @@ cleanup() {
       echo "WARN: teardown sweep refused: STACK='${STACK}' does not match CdkdSsm?*" >&2
       ;;
   esac
-  # The state is the only record of what a failed `state destroy` left behind.
   if [ "${STATE_LEFT}" = "1" ]; then
     echo "WARN: state destroy failed: s3://${STATE_BUCKET:-}/${STATE_KEY} is kept, and documents of ${STACK} may remain" >&2
   fi
@@ -181,7 +127,6 @@ assert_runs() { # usage: assert_runs <name> <expected command marker> <label>
 }
 assert_clean_diff() { # $1 = phase label; runs under the caller's CDKD_TEST_UPDATE
   node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1
-  # cdkd's own line (src/cli/commands/diff.ts), naming this stack.
   if ! grep -qF "No changes detected for stack ${STACK}" "${DIFF_LOG}"; then
     echo "FAIL: diff $1 is not clean. Tail:" >&2
     tail -20 "${DIFF_LOG}" >&2
@@ -189,7 +134,6 @@ assert_clean_diff() { # $1 = phase label; runs under the caller's CDKD_TEST_UPDA
   fi
 }
 
-# --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy (an unnamed default-method document + a named NewVersion one)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -221,14 +165,11 @@ assert_runs "${UNNAMED_V1}" "cdkd-unnamed-v1" "phase 1"
 assert_runs "${NAMED_DOC}" "cdkd-named-v1" "phase 1"
 NAMED_LATEST_V1="$(doc_field "${NAMED_DOC}" Document.LatestVersion)"
 echo "    ${UNNAMED_V1} and ${NAMED_DOC} (version ${NAMED_LATEST_V1}) are Active with the v1 command; outputs agree"
-# The #8052 premise: AWS drops a Command document's declared Requires, so a
-# read model (Cloud Control's included) holds `Requires: []`.
 REQUIRES_LIVE="$(doc_field "${REQUIRES_SDK}" 'length(Document.Requires || `[]`)')"
 [ "${REQUIRES_LIVE}" = "0" ] ||
   { echo "FAIL: ${REQUIRES_SDK} kept ${REQUIRES_LIVE} Requires entries; the #8052 premise (AWS drops them) no longer holds" >&2; exit 1; }
 echo "    ${REQUIRES_SDK} is live with Requires dropped by AWS"
 
-# --- Phase 1b: move DocRequires onto Cloud Control ---------------------------
 echo "==> Phase 1b: --recreate-via-cc-api ${REQUIRES_LOGICAL} (the record every pre-#8052 document has)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --recreate-via-cc-api "${REQUIRES_LOGICAL}" --force-stateful-recreation --yes
@@ -243,20 +184,14 @@ REQUIRES_ROUTE="$(read_state "s['resources']['${REQUIRES_LOGICAL}'].get('provisi
   { echo "FAIL: ${REQUIRES_CC} is not Active after the Cloud Control create" >&2; exit 1; }
 echo "    ${REQUIRES_LOGICAL} is on Cloud Control as ${REQUIRES_CC}"
 
-# --- Phase 2: diff is clean -------------------------------------------------
 echo "==> Phase 2: diff (expect no changes)"
-# Empty rather than unset: a function call cannot take `env -u`, and the stack
-# only updates when the value is exactly `true`.
+# Empty, not `env -u` (a function call cannot take it); the stack updates only on exactly `true`.
 CDKD_TEST_UPDATE= assert_clean_diff "after the create"
 echo "    diff reports no changes"
 
-# --- Phase 3: the diff classifies each Content change -----------------------
 echo "==> Phase 3: diff under the update (v1 -> v2)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1 || true
 DIFF_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${DIFF_LOG}")"
-# The `- Content:` property line under each resource's `[~] <logicalId>`
-# header (src/cli/commands/diff-recursive/render.ts). The line itself is the
-# sentinel: its absence fails as "not shown" rather than reading as in place.
 content_line() { # usage: content_line <logicalId>
   awk -v id="$1" '
     /\[[~+-]\] / { cur = index($0, "] " id " (") > 0; next }
@@ -278,7 +213,6 @@ if grep -qF "replacement" <<<"${NAMED_LINE}"; then
 fi
 echo "    diff marks ${UNNAMED_LOGICAL} Content [requires replacement], ${NAMED_LOGICAL} Content in place"
 
-# --- Phase 4: UPDATE --------------------------------------------------------
 echo "==> Phase 4: update (both commands v1 -> v2)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
 
@@ -322,7 +256,6 @@ echo "    ${REQUIRES_LOGICAL} flipped to the SDK route as ${REQUIRES_CC} and car
 CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "    diff under the update mode reports no changes"
 
-# --- Phase 5: destroy -------------------------------------------------------
 echo "==> Phase 5: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

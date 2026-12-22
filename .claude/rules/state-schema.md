@@ -23,7 +23,7 @@ interface StackState {
   exportNames?: string[]; // v9+: see below
   skippedOutputs?: Record<string, string>; // no bump
   orphans?: StackOrphanRecord[]; // no bump: rollback-orphaned Retain records, verbatim; re-adopted on legacy stacks only
-  supersededResources?: SupersededResourceRecord[]; // no bump: a replaced old copy to delete (scrubbed like orphans); retried at cleanup, deleted by destroy, dropped once a record holds it (#5111); `heldForConsumers`: kept while an importer names it (#7017); diff / `--require-approval` count each as an `oldCopy` destructive change (#7235) unless an outside importer names it (#8666)
+  supersededResources?: SupersededResourceRecord[]; // no bump: a replaced old copy to delete (scrubbed like orphans); retried at cleanup, deleted by destroy, dropped for good once a record holds it (#5111; `dropHeldSuperseded` before a record goes or moves, #8842); `heldForConsumers`: kept while an importer names it (#7017); diff / `--require-approval` count each as an `oldCopy` destructive change (#7235) unless an outside importer names it (#8666)
   conditionVerdicts?: Record<string, { verdict: boolean; fingerprint: string }>; // no bump: see below
   parentStack?: string; // v6+: nested-stack CHILD records only (absent = top-level); key cdkd/{parentStack}~{parentLogicalId}/{region}/state.json
   parentLogicalId?: string; // v6+: the child's row logical id in the parent
@@ -137,7 +137,7 @@ The `imports` sibling for `Fn::GetStackOutput`: one entry per **same-account** r
 
 ## `observedBaselineRefused` (v10+)
 
-`cdkd import` DECLINED an `observedProperties` baseline here, so no observed-state writer (deploy auto-refresh, `state refresh-observed`, `drift --accept` / `--revert`) may synthesize one from `properties`. `undefined` = NOT refused. AUTHORITY: the field's JSDoc in `src/types/state.ts`.
+`cdkd import` DECLINED an `observedProperties` baseline here, so no observed-state writer (deploy auto-refresh, `state refresh-observed`, `drift --accept` / `--revert`) may synthesize one from `properties`. `undefined` = NOT refused.
 
 `observedBaselineRefusalReason` (no bump, #3462) never appears without the marker. `'unverifiable-parameter'`: the resource reads a parameter not provably deployed at the `Default` import and deploy bind, so `updateInPlace`'s rebuild carries both, NO readback. Only a replacement / CREATE clears them, a re-import that HAD a deployed-parameter source ARM 4 did not name, or `state refresh-observed --accept-refused` judged against `--template` (#3466); `buildStackState` carries both across a re-import on an unchanged physical id. Other arms record `'incomplete-resolution'`. ABSENT (older binary, #3468) is read FAIL CLOSED via `resourcesNamingDeclaredParameter` (`src/analyzer/parameter-dependence.ts`, "yes" on an unreadable template): `stampReasonlessParameterRefusals` stamps it at deploy start, before any readback, `buildStackState` carries it; a definition naming no declared parameter clears on UPDATE. "Is a baseline refused?" tests the marker alone; the pair via `hasUnverifiableParameterRefusal`, a template-less REMEDY through `refusedBaselineRemedy` (#3465).
 

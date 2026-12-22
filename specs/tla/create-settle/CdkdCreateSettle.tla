@@ -15,14 +15,14 @@
      src/provisioning/providers/pipes/shared.ts
 
    Code map:
-     Create    create.ts:78 CreatePipe; recorded at once (reportCreatedResource,
-               create.ts:112), so a live pipe is never unrecorded
-     Settle    create.ts:138 waitForSettled; settle.ts:70 a *_FAILED read
-               throws, settle.ts:95 marks the role-permission reason
-     Retire    create.ts:144 retireFailedCreate: DeletePipe (create.ts:253),
-               then the gone wait (create.ts:265); `gone` only on a NotFound
-               read (create.ts:257, :287)
-     Recreate  create.ts:161 only when the reason is the role-permission one,
+     Create    create.ts#create CreatePipe; recorded at once (reportCreatedResource,
+               create.ts#create), so a live pipe is never unrecorded
+     Settle    create.ts#waitForSettled; settle.ts#waitForSettled a *_FAILED read
+               throws, settle.ts#waitForSettled marks the role-permission reason
+     Retire    create.ts#retireFailedCreate: DeletePipe (create.ts#retireFailedCreate),
+               then the gone wait (create.ts#retireFailedCreate); `gone` only on a NotFound
+               read (create.ts#retireFailedCreate)
+     Recreate  create.ts#create only when the reason is the role-permission one,
                the budget is left, and the pipe was confirmed gone
                (RecreateBudget = PIPE_ROLE_PROPAGATION_RECREATES); a latched
                Ctrl-C or an expired resource deadline ends the loop there

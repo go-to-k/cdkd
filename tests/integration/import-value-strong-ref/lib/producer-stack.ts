@@ -2,14 +2,6 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 
-/**
- * Producer fixture: a single S3 bucket whose ARN is exported via the
- * canonical CloudFormation `Output.Export.Name` pattern. The consumer
- * stack imports this value via `cdk.Fn.importValue('IntegBucketArn')`.
- *
- * The bucket uses RemovalPolicy.DESTROY + autoDeleteObjects so the
- * verify.sh teardown step succeeds without manual cleanup.
- */
 export class ProducerStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

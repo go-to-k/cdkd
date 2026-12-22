@@ -47,39 +47,27 @@ import {
 import { recordedWithSkipped } from './lambda-emulator-qualified.js';
 
 const TYPE = 'AWS::ElasticLoadBalancingV2::ListenerRule';
-/** The most `DescribeRules` pages `import()` reads, following `NextMarker`, before giving up. */
 const IMPORT_PAGE_LIMIT = 100;
 type Bag = Record<string, unknown>;
 
-/** What this provider uses of the ELBv2 provider: its client, tag diff and tag read. */
 export type ListenerRuleElbv2Host = Pick<
   ELBv2Provider,
   'getClient' | 'applyTagDiff' | 'attachTags'
 >;
 
-/**
- * A listener rule ARN:
- * `arn:<partition>:elasticloadbalancing:<region>:<account>:listener-rule/<app|net|gwy>/<lb>/<lb-id>/<listener-id>/<rule-id>`.
- * Only the structure is checked, never the account's or the ids' spelling:
- * another emulator build may mint them otherwise, and the region is what an
- * update or delete compares with the client's.
- */
 const RULE_ARN =
   /^(arn:[^:]+:elasticloadbalancing:([^:]+):[^:]*:)listener-rule\/((?:app|net|gwy)\/[^/]+\/[^/]+\/[^/]+)\/[^/]+$/;
 
-/** The listener ARN a rule ARN names, or `undefined` for anything else. */
 export function listenerArnOfRule(ruleArn: string): string | undefined {
   const match = RULE_ARN.exec(ruleArn);
   return match ? `${match[1]}listener/${match[3]}` : undefined;
 }
 
-/** The rule ARN's region, or `undefined` when it is not a rule ARN. */
 function ruleArnRegion(ruleArn: string): string | undefined {
   const match = RULE_ARN.exec(ruleArn);
   return match ? canonicalizeRegion(match[2]!) : undefined;
 }
 
-/** ELBv2 limits a rule's priority to 1 - 50000. */
 function priorityOf(value: unknown): number {
   const n = coerceCfnInteger(value);
   if (n === undefined || n < 1 || n > 50000) {
@@ -98,7 +86,6 @@ function listOf(value: unknown, key: string, nonEmpty: boolean): Bag[] {
   return value as Bag[];
 }
 
-/** The predicate each optional or updatable key is read through, desired and previous alike. */
 const READERS: Record<string, (value: unknown) => unknown> = {
   Priority: priorityOf,
   Actions: (v) => listOf(v, 'Actions', true),
@@ -106,14 +93,12 @@ const READERS: Record<string, (value: unknown) => unknown> = {
   Transforms: (v) => (v == null ? undefined : listOf(v, 'Transforms', false)),
 };
 
-/** `Transforms` as `ModifyRule` sends it: a non-empty list, or nothing. */
 function sentTransforms(value: unknown): Bag[] | undefined {
   return Array.isArray(value) && value.length > 0 ? (value as Bag[]) : undefined;
 }
 
 const isBag = (v: unknown): v is Bag => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** CloudFormation's legacy top-level `Values` per field, and the `*Config` member AWS reads it back as. */
 const LEGACY_CONDITION_CONFIG: Readonly<Record<string, string>> = {
   'path-pattern': 'PathPatternConfig',
   'host-header': 'HostHeaderConfig',
@@ -121,12 +106,6 @@ const LEGACY_CONDITION_CONFIG: Readonly<Record<string, string>> = {
   'source-ip': 'SourceIpConfig',
 };
 
-/**
- * One condition in one spelling for a comparison: a legacy `{Field, Values}`
- * becomes its `*Config` member, as ELBv2 reads it back, so a template still
- * declaring the legacy form compares equal to the read-back (whose `Values`
- * echo `conditionsToSend` drops). Anything else is kept.
- */
 function configSpelledCondition(condition: unknown): unknown {
   if (!isBag(condition)) return condition;
   const field = condition['Field'];
@@ -139,11 +118,8 @@ function configSpelledCondition(condition: unknown): unknown {
 }
 
 /**
- * One action as a drift comparison side holds it: the OIDC `ClientSecret` and
- * `UseExistingClientSecret` left out (write-only: no read returns them), and
- * the `ForwardConfig` ELBv2 fills in for a declared `TargetGroupArn` (that one
- * group, weight 1 or none, stickiness off with no duration) left out, so a
- * template baseline and a read-back compare equal. Anything else is kept.
+ * Drop what would never match a read-back: the write-only OIDC secret and the `ForwardConfig`
+ * ELBv2 fills in for a `TargetGroupArn`.
  */
 function driftAction(action: unknown): unknown {
   if (!isBag(action)) return action;
@@ -175,19 +151,7 @@ function driftAction(action: unknown): unknown {
   return out;
 }
 
-/**
- * `AWS::ElasticLoadBalancingV2::ListenerRule` on AWS Emulator only
- * (go-to-k/cdkd#8391). The emulator's Cloud Control accepts the type and
- * reports SUCCESS, but creates no rule on the listener. This provider does
- * what CloudFormation's handler does: `CreateRule` with the declared
- * actions, conditions, transforms and tags; on an update, `SetRulePriorities`
- * for a new `Priority`, `ModifyRule` for new actions, conditions or
- * transforms (a removed `Transforms` resets them) and `AddTags` /
- * `RemoveTags`; `DeleteRule` on delete. `ListenerArn` is create-only, so a
- * new listener is a replacement. `Ref` and `Fn::GetAtt RuleArn` are the rule
- * ARN (the physical id); `Fn::GetAtt IsDefault` is `false`. Real AWS keeps
- * the Cloud Control route.
- */
+/** AWS Emulator only: its Cloud Control reports SUCCESS for this type but creates no rule. */
 export class EmulatorListenerRuleProvider implements ResourceProvider {
   static isActive(): boolean {
     return awsEndpointOverrideActive();
@@ -240,22 +204,12 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * The declared request. A malformed key is refused on the template path. A
-   * state-borne bag (a rollback replay, `drift --revert`) cannot be fixed by
-   * editing the template, so there a malformed key is warned about and left
-   * out: an update leaves the rule's value as it is, and a create of a rule
-   * without its required actions, conditions or priority is refused anyway
-   * (ELBv2 rejects every such rule).
-   */
   private read(
     logicalId: string,
     p: Bag,
     stateBorne: boolean,
     recordedListener?: string
   ): { listenerArn: string; values: Map<string, unknown>; skipped: string[] } {
-    // An update reads the listener off the rule ARN when the bag has none (a
-    // record written without the key): the rule cannot move, so it is the one.
     const listenerArn =
       p['ListenerArn'] == null && recordedListener !== undefined
         ? recordedListener
@@ -277,11 +231,6 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     return { listenerArn, values, skipped };
   }
 
-  /**
-   * The create's pre-flight. On a replay (a rollback re-creating the rule, a
-   * delete-first one included) it also refuses an OIDC action without its
-   * secret, so the refusal comes before the engine deletes anything.
-   */
   refuseCreate(logicalId: string, _type: string, p: Bag, context?: CreateContext): void {
     const req = this.createRequest(logicalId, p, context?.replayingState === true);
     if (context?.replayingState === true) {
@@ -289,7 +238,6 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     }
   }
 
-  /** The create's request: the required keys are refused on every path, the rest downgrade on a replay. */
   private createRequest(
     logicalId: string,
     p: Bag,
@@ -348,11 +296,7 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Refuses (non-retryable) an id that is not a rule ARN, or a rule ARN of
-   * another region than the client's: the call would miss it, and a not-found
-   * there reads as deleted.
-   */
+  /** Refuse another region's ARN too: the call would miss the rule, and not-found reads as deleted. */
   private async assertAddressable(logicalId: string, physicalId: string): Promise<void> {
     const arnRegion = ruleArnRegion(physicalId);
     if (arnRegion === undefined) {
@@ -398,9 +342,6 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
     const ruleListener = listenerArnOfRule(physicalId)!;
     const req = this.read(logicalId, p, stateBorne, ruleListener);
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any write on the
-    // template path; a state-borne one is warned about and left out (the rule
-    // keeps its tags), before any write too.
     try {
       refuseMalformedDesiredTags(p['Tags'], TYPE, logicalId);
     } catch (error) {
@@ -410,10 +351,8 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
         safeMsg`${logicalId}: the recorded Tags are unusable (${describeAwsFailure(error).detail}), so they are left out and the rule keeps its tags.`
       );
     }
-    // `ListenerArn` is create-only: the engine plans a new listener as a
-    // replacement, so a template naming another listener than the one the
-    // rule ARN names cannot be applied here. Compared with the rule ARN, not
-    // the record, which may hold another spelling of the same listener.
+    // Compare with the rule ARN's listener, not the record, which may spell the same listener
+    // differently.
     if (!stateBorne && req.listenerArn !== ruleListener) {
       throw markNonRetryable(
         new ProvisioningError(
@@ -433,12 +372,8 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
         return { usable: false, value: undefined };
       }
     };
-    // A key an earlier failed update left unsettled is re-sent: AWS may hold
-    // either side (UpdateContext.unsettledProperties). On a template-path
-    // update the engine names the changed keys (`changedProperties`), decided
-    // on the as-written bags: the record keeps a secret as its reference, so
-    // comparing it with the resolved bag would re-send an unchanged action.
-    // The rollback and revert arms set none and compare the two bags here.
+    // Prefer `changedProperties`: the record keeps secrets as references, so comparing it with the
+    // resolved bag re-sends unchanged actions.
     const changedKeys = context?.changedProperties;
     const differs = (key: string, same: () => boolean): boolean =>
       !req.skipped.includes(key) &&
@@ -491,12 +426,8 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
         );
       }
       if (differs('Tags', () => isDeepStrictEqual(previous['Tags'] ?? [], p['Tags'] ?? []))) {
-        // Removals stay scoped to the record's keys, so a tag another owner
-        // set is never removed. Tags an earlier failed update left unsettled
-        // are all put again, as AWS may hold either side: the record's side
-        // then holds only the keys the template drops, so the one diff
-        // removes those and puts every desired tag. A malformed record is
-        // passed as it is, so the diff stays add-only (#3994).
+        // Removals stay scoped to the record's keys, sparing others' tags; unsettled tags are all
+        // re-put, as AWS may hold either side.
         const desiredKeys = new Set(
           refuseMalformedDesiredTags(p['Tags'], TYPE, logicalId).map((t) => t.Key)
         );
@@ -526,16 +457,10 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     }
   }
 
-  /** `refuseSecretlessOidc` for this type (`elbv2/oidc-secret.ts`). */
   private refuseSecretlessOidc(logicalId: string, physicalId: string, actions: Bag[]): void {
     refuseSecretlessOidc(TYPE, 'rule', logicalId, physicalId, actions);
   }
 
-  /**
-   * What the rule still holds for each skipped key: the previous record's
-   * value when it is usable, else the live reading; an absent previous drops
-   * the key.
-   */
   private async keptValues(
     physicalId: string,
     skipped: readonly string[],
@@ -561,7 +486,6 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     return kept;
   }
 
-  /** `DeleteRule`; a rule already gone is deleted. */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -594,25 +518,10 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     return ['ListenerArn', 'Priority', 'Actions', 'Conditions', 'Transforms', 'Tags'];
   }
 
-  /**
-   * Both comparison sides with the actions' write-only OIDC secret and the
-   * `ForwardConfig` ELBv2 fills in left out (`driftAction`), and each
-   * condition's read-back `Values` echo dropped (`conditionsToSend`), so a
-   * template baseline and the read-back of the same rule compare equal. The
-   * comparator never walks into a list, so no unknown path can name these.
-   */
   canonicalizeDriftProperties(resourceType: string, properties: Bag): Bag {
     return this.canonicalRule(resourceType, properties);
   }
 
-  /**
-   * The proof after a successful update that a key an earlier failure left
-   * unsettled settled: the same folds as drift. The OIDC secret leaves both
-   * sides: the read-back never holds it, so keeping it would never settle a
-   * re-send that succeeded and would re-send the action on every deploy. It
-   * runs only after the update sent the declared action; a failed update is
-   * never proven, so its mark stays and the next deploy re-sends.
-   */
   canonicalizeUnsettledProperties(resourceType: string, properties: Bag): Bag {
     return this.canonicalRule(resourceType, properties);
   }
@@ -633,16 +542,10 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     };
   }
 
-  /**
-   * A rule with no transforms reads back without the key, and `update()`
-   * resets them on removal: an out-of-band addition is drift that
-   * `drift --revert` removes, while the template declares none.
-   */
   getDriftAbsentMeansDefaultKeys(_type: string, properties: Bag): readonly string[] {
     return properties['Transforms'] == null ? ['Transforms'] : [];
   }
 
-  /** The one rule, by its ARN; `undefined` when the id is not a rule ARN. */
   private async describeRule(physicalId: string): Promise<Rule | ResourceNotFound | undefined> {
     if (listenerArnOfRule(physicalId) === undefined) return undefined;
     try {
@@ -654,11 +557,6 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * The rule. `ListenerArn` (write-only: no read returns it) is the listener
-   * the rule ARN names; `Transforms` is reported when the rule has some or
-   * the record declares it; `Tags` always.
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -680,7 +578,6 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     return result;
   }
 
-  /** go-to-k/cdkd#7977: the rule, read by its ARN in the stack's region. */
   async readResourceAbsence(
     physicalId: string,
     type: string,
@@ -706,19 +603,11 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * Adopts a rule named by its ARN (`--resource`), when it is on the
-   * template's `ListenerArn` (when that is a string), or the template's
-   * `ListenerArn` rule of the declared `Priority`, read page by page. A
-   * listener's default rule is never adopted: no template declares it.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const id = resolveExplicitPhysicalId(input, null);
     const listenerArn = input.properties['ListenerArn'];
     let rule: Rule | undefined;
     if (id !== undefined) {
-      // Only a concrete listener ARN is compared: an unresolved reference
-      // names nothing to compare with.
       if (
         typeof listenerArn === 'string' &&
         listenerArn.startsWith('arn:') &&

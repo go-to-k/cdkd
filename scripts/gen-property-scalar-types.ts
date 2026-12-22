@@ -1,23 +1,3 @@
-/**
- * Codegen: ship every registry type's per-path scalar kinds into the runtime
- * (go-to-k/cdkd#7896).
- *
- * Reads: tests/fixtures/cfn-registry-scalar-types.json — written by
- * `scripts/refresh-registry-scalar-types.ts` (network, weekly).
- *
- * Writes: src/provisioning/property-scalar-types.generated.ts, and
- * src/provisioning/zone-id-sibling-paths.generated.ts (go-to-k/cdkd#8711: the
- * nested positions holding an Availability Zone name beside its zone id).
- *
- * `src/provisioning/schema-scalar-coerce.ts` sends a template scalar in the
- * type its schema declares, as CloudFormation does, and refuses one
- * CloudFormation refuses. A generated module rather than a runtime JSON read
- * for the reason `gen-property-coverage.ts` gives: `package.json` `files`
- * ships only `dist/`.
- *
- * Usage: node --experimental-strip-types scripts/gen-property-scalar-types.ts
- * CI runs it through `vp run gen:all-matrices` and fails on a diff.
- */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,20 +8,14 @@ const SNAPSHOT = resolve(repoRoot, 'tests/fixtures/cfn-registry-scalar-types.jso
 const OUT_FILE = resolve(repoRoot, 'src/provisioning/property-scalar-types.generated.ts');
 const ZONE_OUT_FILE = resolve(repoRoot, 'src/provisioning/zone-id-sibling-paths.generated.ts');
 
-/**
- * go-to-k/cdkd#8711: the member pairs naming one Availability Zone twice, by
- * name and by zone id. AWS reads both back when a template declares one.
- */
 export const ZONE_ID_PAIRS: ReadonlyArray<readonly [name: string, id: string]> = [
   ['AvailabilityZone', 'AvailabilityZoneId'],
   ['AvailabilityZones', 'AvailabilityZoneIds'],
   ['ZoneName', 'ZoneId'],
 ];
 
-/** Floor: fewer types is a truncated capture, never a refresh. */
 const MIN_TYPES = 1000;
 
-/** `[type, tree JSON]` per type, sorted, empty trees dropped. Exported for tests. */
 export function collectScalarTypes(snapshot: {
   types?: Record<string, unknown>;
 }): Array<[string, string]> {
@@ -55,12 +29,6 @@ export function collectScalarTypes(snapshot: {
     });
 }
 
-/**
- * go-to-k/cdkd#8711: per type, each NESTED schema object (below a top-level
- * property; `*` for an array's elements) holding both members of a
- * {@link ZONE_ID_PAIRS} pair, as `[container path, name, id]`. Sorted;
- * exported for tests.
- */
 export function collectZoneIdSiblingPaths(snapshot: {
   types?: Record<string, unknown>;
 }): Array<[string, Array<[string[], string, string]>]> {

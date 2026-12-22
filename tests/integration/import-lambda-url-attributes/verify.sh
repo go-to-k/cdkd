@@ -1,30 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that `cdkd import --migrate-from-cloudformation`
-# records the `AWS::Lambda::Url` attributes (issue #3624).
-#
-# Flow:
-#   1. Build cdkd; install the fixture's pinned aws-cdk.
-#   2. `cdk deploy` the stack (the existing CloudFormation stack to migrate).
-#   3. `cdkd import --migrate-from-cloudformation --yes`.
-#   4. Assert: the import printed no "Failed to resolve intrinsics" warning; the
-#      Url record carries FunctionUrl / FunctionArn equal to AWS's; UrlParam /
-#      ArnParam records hold the resolved values, not the raw Fn::GetAtt.
-#   5. `cdkd deploy` (no template change): assert no "Unknown attribute" line.
-#   6. `cdkd destroy --force`; assert the function, its role, both parameters
-#      and the state file are gone.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -59,8 +34,6 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Captured after `cdk deploy`; empty until then so cleanup can read them under
-# `set -u` when it fires earlier.
 FN_NAME=""
 ROLE_NAME=""
 URL_PARAM_NAME=""
@@ -86,8 +59,6 @@ cleanup() {
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}" || true
   fi
-  # Retained resources survive a CFn delete after the import's Retain
-  # injection, so reap them by the names captured after `cdk deploy`.
   for n in "${URL_PARAM_NAME}" "${ARN_PARAM_NAME}"; do
     [ -n "${n}" ] || continue
     aws ssm delete-parameter --name "${n}" --region "${REGION}" 2>/dev/null || true

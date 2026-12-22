@@ -9,15 +9,6 @@ import type {
 } from '@aws-sdk/client-ecs';
 import { camelToPascalCaseKeys } from '../agentcore-case-convert.js';
 
-/**
- * Convert the camelCase SDK `volumes` shape returned by
- * DescribeTaskDefinition back to the PascalCase CFn template form, so the
- * `readCurrentState` snapshot matches the deploy-time template
- * representation for drift comparison (issue #815). Only volume keys
- * present on the SDK side are emitted, so a future field cdkd does not
- * map cannot surface as phantom drift. TaskDefinitions are immutable
- * replace-only today, so this is forward-looking normalization.
- */
 export function volumesToCfn(
   this: ECSProvider,
   volumes?: Volume[]
@@ -91,15 +82,6 @@ export function volumesToCfn(
   });
 }
 
-/**
- * Reverse of `convertProxyConfiguration` for `readCurrentState` (issue
- * #1167): map the SDK camelCase `ProxyConfiguration` back to the CFn
- * PascalCase shape so the drift baseline (state `properties`, PascalCase)
- * and the AWS-current read compare apples-to-apples. Unlike the pure
- * first-letter flips, the SDK field `properties` maps back to the CFn key
- * `ProxyConfigurationProperties` (a `{Name,Value}[]`), so it needs an
- * explicit remap rather than `camelToPascalCaseKeys`.
- */
 export function proxyConfigurationToCfn(
   this: ECSProvider,
   config: ProxyConfiguration
@@ -117,33 +99,8 @@ export function proxyConfigurationToCfn(
 }
 
 /**
- * Reverse of `convertContainerDefinitions` for `readCurrentState` (issue
- * #1169). Emits CFn PascalCase so the drift baseline (state `properties`
- * PascalCase, or `observedProperties` captured via this same reader) compares
- * apples-to-apples instead of phantom-drifting on the whole array — the drift
- * comparator compares arrays wholesale via `deepEqual`, so the previous raw
- * SDK camelCase read (`result['ContainerDefinitions'] = td.containerDefinitions`)
- * never matched a PascalCase baseline.
- *
- * Two rules keep the read side matching a template that omits AWS's defaults:
- *   1. Only the fields `convertContainerDefinitions` can SET are emitted, so
- *      the round-trip is symmetric — a field cdkd cannot set is never surfaced
- *      as drift against a template that lacks it.
- *   2. AWS-defaulted-empty divergences are normalized away — `Cpu: 0`, empty
- *      arrays (`PortMappings` / `Environment` / ...), and an empty
- *      `LinuxParameters.Capabilities: {Add:[],Drop:[]}` are dropped so they
- *      equal "absent" (what the template has). AWS returns these defaults on
- *      EVERY read, so without this the `properties` fallback baseline
- *      (pre-observedProperties state) would phantom-drift on every run; the
- *      normalization trades that for a rare edge — a template that EXPLICITLY
- *      sets one of these to its empty/zero default AND has no observed baseline
- *      (CDK L2 never emits e.g. an explicit `Cpu: 0`). On the normal
- *      `observedProperties` path both sides run through this reader, so the
- *      snapshot is self-consistent regardless.
- *
- * Free-form maps (`DockerLabels`, `LogConfiguration.Options`) are copied
- * verbatim — their keys are user data (log-driver options / container labels),
- * NOT CFn property names, so they must not be case-flipped.
+ * Emit only fields convertContainerDefinitions can set and drop AWS's empty/zero defaults, or
+ * drift is phantom. Free-form maps are copied verbatim.
  */
 export function containerDefinitionsToCfn(
   this: ECSProvider,
@@ -154,8 +111,6 @@ export function containerDefinitionsToCfn(
     const out: Record<string, unknown> = {};
     if (c.name !== undefined) out['Name'] = c.name;
     if (c.image !== undefined) out['Image'] = c.image;
-    // Cpu 0 is the AWS default for a container that omits it; drop so it
-    // matches a template without an explicit Cpu.
     if (c.cpu !== undefined && c.cpu !== 0) out['Cpu'] = c.cpu;
     if (c.memory !== undefined) out['Memory'] = c.memory;
     if (c.memoryReservation !== undefined) out['MemoryReservation'] = c.memoryReservation;
@@ -207,9 +162,6 @@ export function containerDefinitionsToCfn(
     if (c.stopTimeout !== undefined) out['StopTimeout'] = c.stopTimeout;
     if (c.interactive !== undefined) out['Interactive'] = c.interactive;
     if (c.pseudoTerminal !== undefined) out['PseudoTerminal'] = c.pseudoTerminal;
-    // issue #1173: reverse-map the newly-settable sub-fields (see
-    // convertContainerDefinitions). FirelensConfiguration.Options is a
-    // free-form map copied verbatim; the rest are first-letter flips.
     if (c.repositoryCredentials) {
       out['RepositoryCredentials'] = camelToPascalCaseKeys(c.repositoryCredentials);
     }
@@ -245,10 +197,7 @@ export function containerDefinitionsToCfn(
       out['CredentialSpecs'] = [...c.credentialSpecs];
     }
     if (c.hostname !== undefined) out['Hostname'] = c.hostname;
-    // AWS returns `versionConsistency: 'enabled'` by default even when the
-    // template omits it, so drop that default to equal "absent" (mirrors the
-    // Cpu: 0 / empty-array normalization above); a non-default 'disabled'
-    // still surfaces so real drift is caught.
+    // AWS returns versionConsistency 'enabled' when the template omits it.
     if (c.versionConsistency !== undefined && c.versionConsistency !== 'enabled') {
       out['VersionConsistency'] = c.versionConsistency;
     }
@@ -256,13 +205,6 @@ export function containerDefinitionsToCfn(
   });
 }
 
-/**
- * Reverse of `convertLogConfiguration` for `containerDefinitionsToCfn`.
- * `LogDriver` flips; `Options` is a free-form log-driver option map copied
- * verbatim (its keys, e.g. `awslogs-group`, are NOT CFn property names);
- * `SecretOptions` is a `{Name, ValueFrom}[]` list. Emit-when-present so an
- * absent / empty sub-field does not phantom-drift.
- */
 export function logConfigurationToCfn(
   this: ECSProvider,
   lc: LogConfiguration
@@ -279,15 +221,6 @@ export function logConfigurationToCfn(
   return out;
 }
 
-/**
- * Reverse of `convertLinuxParameters` for `containerDefinitionsToCfn`. The
- * SET side is a mechanical first-letter flip (`pascalToCamelCaseKeys`), so the
- * read side is the inverse `camelToPascalCaseKeys` — plus normalization of the
- * AWS-defaulted-empty `Capabilities` / `Devices` / `Tmpfs`: AWS returns
- * `capabilities: {add:[], drop:[]}` even when the template set neither, so the
- * empty `Add` / `Drop` (and an otherwise-empty `Capabilities`) and empty
- * `Devices` / `Tmpfs` arrays are dropped to equal a template that omits them.
- */
 export function linuxParametersToCfn(
   this: ECSProvider,
   lp: LinuxParameters
@@ -307,16 +240,6 @@ export function linuxParametersToCfn(
   return out;
 }
 
-/**
- * Coerce a CFn boolean property to a real boolean at the wire boundary.
- * CFn templates can carry booleans as the strings "true" / "false"
- * (e.g. via Fn::Sub / parameter plumbing), so the SDK input must
- * normalize both. Returns `undefined` for absent props so the field is
- * omitted from the SDK input (AWS keeps its default) rather than being
- * forced to `false`.
- */
 export function coerceBool(this: ECSProvider, value: unknown): boolean | undefined {
-  // go-to-k/cdkd#8016: CloudFormation's own reading, case-insensitive
-  // (`'True'` is `true`); an exact-case match dropped it silently.
   return coerceCfnBoolean(value);
 }

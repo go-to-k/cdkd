@@ -20,64 +20,18 @@ import {
 } from '../../../scripts/check-gh-body-english.js';
 import { parseSubject } from '../../../scripts/gh-subject.js';
 
-// Every case below SPAWNS a `.ts` entry point, paying Node startup plus type
-// stripping per call. Vitest's default bound is 5 s and is an IN-PROCESS
-// bound, so these pass locally and time out on a loaded CI runner -- the shape
-// `.claude/rules/testing.md` records from go-to-k/cdkd#2553 (~2 s local, 5000 ms
-// in CI), and the one that reads as flakiness rather than an under-declared
-// bound. Measured here at up to 2088 ms locally during the go-to-k/cdkd#2717
-// test review. The bound's job is to stop a HANG, not to police latency, so it
-// is set generously.
+// These cases spawn Node with type stripping, which can exceed the 5 s default on a loaded CI
+// runner.
 vi.setConfig({ testTimeout: 60_000 });
 
 
-/**
- * Port of `.claude/hooks/gh-body-english-gate.test.sh` (144 cases), for the CI
- * check that replaced the hook.
- *
- * ## Why every literal here is a `\uXXXX` escape
- *
- * The hook's suite carried LITERAL hiragana and kanji, and it therefore had to
- * be listed in `.claude/hooks/non-english-allowlist.txt` -- a permanent,
- * per-path hole in the English-only rule, because the sibling PR-diff gate
- * reads a changed file's WHOLE content and would otherwise block every PR that
- * touched the suite. Escapes remove that dependency entirely: this file is pure
- * ASCII, needs no allowlist entry, and the code points are then checkable by
- * eye against the five ranges the checker declares. That is a small
- * strengthening the move to CI made available, so it is taken.
- *
- * ## What was dropped from the 144, and why
- *
- * 101 cases had shell parsing as their WHOLE subject and have no counterpart
- * here: flag spellings (`--body-file=`, `-F <p>`, glued `-F<p>`, `-f body=`,
- * `--field`, `--raw-field`, `--notes-file`, the deliberately-unscanned `-b` /
- * `-t` / `-n`), quoting (single / double / bare / spaced-and-quoted paths /
- * backslash-escaped paths / ANSI-C `$'...'` in three escape families / escaped
- * quotes / mid-word `$'...'` / apostrophe parity), heredoc extraction (both
- * redirect orders, `<<-` TAB-only stripping, indented terminators, several
- * chunks per path, empty bodies, `>f<<EOF` / `>f;` / `>f&&`), the
- * write-vs-append distinction, command-position segmentation (`&&` / `;` /
- * `||` / `|` / newline / backslash continuation / subshells / quoted
- * mentions), `cd` and `gh -C` / `-R` resolution, relative and `~/` path
- * spellings, byte-fidelity of a `$'...'` path, the `GATE_PERL_WORD` load
- * guard, the `__GATE_PW_OK` env guard, and the settings.json registration
- * check. None of them describe a property of the DETECTION, which is what was
- * ported.
- *
- * Every case that pinned a FALSE-POSITIVE avoidance or a documented KNOWN LIMIT
- * of the CHARACTER CLASS is here, plus cases the shell suite could not express
- * (per-field scoping, CRLF, the report's line numbers, the boundary code
- * points of all five ranges).
- *
- * Case count: 35 `it` blocks.
- */
+/** Keep non-English literals as \uXXXX escapes: the PR-diff language gate scans this whole file. */
 
-// --- the five ranges, as escapes -------------------------------------------
-const HIRAGANA = '\u3042\u308A\u304C\u3068\u3046'; // "arigatou"
-const KATAKANA = '\u30C6\u30B9\u30C8'; // "tesuto"
-const KANJI = '\u4FEE\u6B63'; // "shuusei"
-const HANGUL = '\uD14C\uC2A4\uD2B8'; // "teseuteu"
-const CJK_COMMA = '\u3001'; // ideographic comma
+const HIRAGANA = '\u3042\u308A\u304C\u3068\u3046';
+const KATAKANA = '\u30C6\u30B9\u30C8';
+const KANJI = '\u4FEE\u6B63';
+const HANGUL = '\uD14C\uC2A4\uD2B8';
+const CJK_COMMA = '\u3001';
 const IDEOGRAPHIC_SPACE = '\u3000';
 
 const REPO_ROOT = join(import.meta.dirname, '../../..');
@@ -87,7 +41,6 @@ function subject(fields: Record<string, unknown>) {
   return parseSubject(JSON.stringify({ kind: 'issue', number: 1, ...fields }));
 }
 
-/** Spawn the checker the way the workflow does, and report exit code + stdout. */
 function runCli(
   doc: unknown,
   env: Record<string, string> = {},
@@ -98,10 +51,8 @@ function runCli(
   try {
     const stdout = execFileSync('node', [SCRIPT, file], {
       encoding: 'utf8',
-      // `SENDER_TYPE: ''` is the DEFAULT, not merely a passthrough. Inheriting
-      // an ambient one would make every status-0 assertion here pass for the
-      // wrong reason -- the script would be SKIPPING rather than finding the
-      // subject clean (go-to-k/cdkd#2736 test review).
+      // `SENDER_TYPE: ''` overrides an ambient value, which would let status-0 cases pass by
+      // skipping.
       env: { ...process.env, SENDER_TYPE: '', ...env },
     });
     return { status: 0, stdout };
@@ -112,8 +63,6 @@ function runCli(
 }
 
 describe('the character class', () => {
-  // The five ranges IN ISOLATION. The shell suite added these because without
-  // them, deleting any single range from the class still passed every case.
   it('blocks hiragana alone', () => {
     expect(containsNonEnglish(HIRAGANA)).toBe(true);
   });
@@ -135,25 +84,19 @@ describe('the character class', () => {
     expect(containsNonEnglish(`a${IDEOGRAPHIC_SPACE}b`)).toBe(true);
   });
 
-  // Stronger than the shell suite could be: every range BOUNDARY, so shrinking
-  // a range by one code point at either end is caught. A range list is exactly
-  // the kind of constant that gets "tidied" into a narrower one.
   it('includes both endpoints of all five declared ranges', () => {
     const endpoints = [
-      0x3000, 0x303f, // CJK punctuation
-      0x3040, 0x309f, // hiragana
-      0x30a0, 0x30ff, // katakana
-      0x4e00, 0x9fff, // CJK ideographs
-      0xac00, 0xd7af, // hangul
+      0x3000, 0x303f,
+      0x3040, 0x309f,
+      0x30a0, 0x30ff,
+      0x4e00, 0x9fff,
+      0xac00, 0xd7af,
     ];
     for (const cp of endpoints) {
       expect(containsNonEnglish(String.fromCodePoint(cp))).toBe(true);
     }
   });
 
-  // ...and the code points immediately OUTSIDE each contiguous block, so
-  // widening is caught too. U+3000-U+30FF is contiguous across the first three
-  // ranges, hence four probes rather than ten.
   it('excludes the code points immediately outside each block', () => {
     const outside = [0x2fff, 0x3100, 0x4dff, 0xa000, 0xabff, 0xd7b0];
     for (const cp of outside) {
@@ -162,9 +105,6 @@ describe('the character class', () => {
   });
 
   it('is not a global regex', () => {
-    // A `g` flag makes `.test()` stateful via `lastIndex`, so alternating
-    // calls on the same string return true, false, true. The checker calls it
-    // once per line AND once per character in `offendingCharacters`.
     expect(NON_ENGLISH_RE.global).toBe(false);
     expect(containsNonEnglish(HIRAGANA)).toBe(true);
     expect(containsNonEnglish(HIRAGANA)).toBe(true);
@@ -172,8 +112,6 @@ describe('the character class', () => {
 });
 
 describe('false positives the class must not produce', () => {
-  // The brief's explicit list, and the shell suite's own control cases. Each of
-  // these is punctuation or a letter an ENGLISH body legitimately carries.
   it('passes em-dashes, en-dashes and curly quotes', () => {
     expect(containsNonEnglish('a — b – c')).toBe(false);
     expect(containsNonEnglish('“quoted” and ‘single’')).toBe(false);
@@ -189,8 +127,6 @@ describe('false positives the class must not produce', () => {
   });
 
   it('passes accented Latin', () => {
-    // The shell suite's `ACC` control: an ordinary U+00E9 is not blocked, and
-    // it was the carrier that made an encoding bug invisible there.
     expect(containsNonEnglish('café naïve résumé')).toBe(false);
   });
 
@@ -205,11 +141,7 @@ describe('false positives the class must not produce', () => {
 });
 
 describe('known limits of the class, pinned so they cannot change silently', () => {
-  // These PASS, and that is the hook's behaviour preserved character-for-
-  // character rather than an oversight. U+FF00-U+FFEF is outside all five
-  // declared ranges. Anyone widening the class must change these cases
-  // DELIBERATELY -- and must make the same change in the sibling PR-diff check,
-  // or a body rule and a file rule start disagreeing.
+  // Widening the character class requires the same change in the sibling PR-diff check.
   it('passes halfwidth katakana (U+FF65-U+FF9F)', () => {
     expect(containsNonEnglish('ｱｲｳ')).toBe(false);
   });
@@ -254,29 +186,18 @@ describe('which fields are scanned', () => {
   });
 
   it('does not invent a title for a comment', () => {
-    // A comment has none. If a caller supplies one anyway it must be ignored,
-    // not scanned -- the CI analogue of the hook extracting only the published
-    // field rather than scanning the whole command.
-    //
-    // BOTH layers are asserted, and separately. `parseSubject` drops the field
-    // and `scanSubject` skips it for this kind; either alone is sufficient, so
-    // a test that only checks the OUTCOME passes while one of them is broken.
-    // Measured: mutating `parseSubject` to keep the title failed 0 cases until
-    // the first assertion below existed.
+    // Assert both layers: either one alone drops the title, so an outcome-only check hides a
+    // broken one.
     const parsed = parseSubject(
       JSON.stringify({ kind: 'issue_comment', number: 5, title: KANJI, body: 'English.' }),
     );
     expect(parsed.title).toBeUndefined();
     expect(scanSubject(parsed)).toEqual([]);
-    // ...and the scan skips it even when a caller constructs the subject by
-    // hand rather than through `parseSubject`.
     expect(scanSubject({ kind: 'issue_comment', number: 5, title: KANJI, body: 'English.', labels: [] }))
       .toEqual([]);
   });
 
   it('does not scan labels, url or any other payload field', () => {
-    // The CI counterpart of "japanese in the PATH but english body passes":
-    // only what this repo PUBLISHED as prose is in scope.
     const found = scanSubject(
       subject({
         title: 'English title',
@@ -302,8 +223,6 @@ describe('the report', () => {
   });
 
   it('finds non-English on the LAST line of a multi-line body', () => {
-    // The shell suite's "multi-line body with japanese only on the last line";
-    // there it fenced `perl -ne` being line-wise, here it fences the split.
     const found = scanField('body', `english\nenglish\n${KANJI}`);
     expect(found).toHaveLength(1);
     expect(found[0]!.line).toBe(3);
@@ -323,8 +242,6 @@ describe('the report', () => {
   });
 
   it('blocks a localized Session-fit gloss', () => {
-    // The exact shape seen live (issue #1993): both halves of the line glossed
-    // in the session's chat language.
     const body = `Session-fit: next (\u4ECA\u56DE\u306F\u3084\u3089\u306A\u3044)`;
     const found = scanField('body', body);
     expect(found).toHaveLength(1);
@@ -357,8 +274,6 @@ describe('CRLF, which the hook never saw', () => {
 });
 
 describe('the CLI, as the workflow invokes it', () => {
-  // The requirement this whole file exists for: the check must be PROVEN to
-  // fail on a real violation, not merely to run.
   it('exits 1 and prints the report on a real violation', () => {
     const { status, stdout } = runCli({ kind: 'issue', number: 9, title: 'x', body: HANGUL });
     expect(status).toBe(1);
@@ -378,9 +293,6 @@ describe('the CLI, as the workflow invokes it', () => {
   });
 
   it('exits 2, never 0, when the subject cannot be read', () => {
-    // "Could not evaluate" must never be reported as "clean". This is the
-    // fail-open the retired hooks' own load guards existed to prevent, and it
-    // is the failure mode a CI port is most likely to reintroduce.
     expect(runCli('{ not json').status).toBe(2);
     expect(runCli({ kind: 'nonsense', number: 1, body: '' }).status).toBe(2);
   });
@@ -484,19 +396,9 @@ describe('Claude session links', () => {
 });
 
 describe('attacker text cannot become Markdown in the comment the bot posts', () => {
-  // The report is posted as a comment BY THE REPOSITORY'S BOT, and any GitHub
-  // account can open the issue that triggers it. The offending line used to be
-  // embedded in an inline code span, which one backtick closes -- so a body
-  // line could publish live links, real @mentions and `owner/repo#N` backlinks
-  // under the repo's own identity. Found (with a working PoC) by the security
-  // review of go-to-k/cdkd#2717, after the SAME finding was filed a round
-  // earlier as a minor and deferred.
-  //
-  // The fence must be LONGER than the longest backtick run in the text --
-  // a fixed ``` fence is escapable by a payload containing ```.
   const escapes = (quoted: string): boolean => {
     const ls = quoted.split('\n');
-    if (ls.length !== 3) return true; // forged extra rows
+    if (ls.length !== 3) return true;
     const fence = ls[0];
     return [...ls[1].matchAll(/`+/g)].some((m) => m[0].length >= fence.length);
   };
@@ -512,8 +414,6 @@ describe('attacker text cannot become Markdown in the comment the bot posts', ()
   });
 
   it('keeps the offending text readable rather than deleting it', () => {
-    // Containment must not become redaction -- the maintainer has to SEE what
-    // tripped the check in order to fix it.
     expect(fencedQuote('\u65E5 hello')).toContain('hello');
   });
 
@@ -523,15 +423,6 @@ describe('attacker text cannot become Markdown in the comment the bot posts', ()
 });
 
 describe('the RENDERED report contains attacker text (marked, not string shapes)', () => {
-  // The source-level cases above assert the fence is well formed. They cannot
-  // see what a Markdown renderer does with it, and that gap was real: indenting
-  // the fence to keep it inside its list item is invisible to a string
-  // assertion, and the go-to-k/cdkd#2717 review found the un-indented version
-  // terminating the list so every offender became its own <ul>.
-  //
-  // `marked` is already a devDependency, used by sibling suites
-  // for the same reason — answer "what does a READER see" by rendering, not by
-  // pattern-matching the source.
   const render = (text: string): string =>
     marked.parse(
       formatReport({ kind: 'issue', number: 1, title: 't', body: 'x', labels: [] }, [
@@ -539,18 +430,8 @@ describe('the RENDERED report contains attacker text (marked, not string shapes)
       ]),
     ) as string;
 
-  // Anything the payload could turn into LIVE markup, looked for OUTSIDE the
-  // code block. Searching the whole document is what made a first probe report
-  // a false leak: `onerror` appears as escaped text inside `<pre><code>`, which
-  // is exactly the containment working.
-  // The set includes INLINE emphasis and block constructs, not only links and
-  // scripts. Measured (go-to-k/cdkd#2717 review): with the narrow set, 3 of the
-  // 9 payloads survived an identity `fencedQuote` -- the tilde-fence case emits
-  // only `<strong>`, and the all-backticks case emits no markup at all, so
-  // neither could ever have failed. A detector that cannot see the markup its
-  // own payload produces makes the case vacuous however hostile the payload
-  // looks. Scoped to the report's `Found:` block so the surrounding prose's own
-  // `<strong>` cannot false-positive.
+  // Scoped to `Found:` to skip the report's own markup; inline tags are needed to catch some
+  // payloads.
   const liveMarkupOutsideCode = (html: string): boolean => {
     const found = html.slice(html.indexOf('Found:'), html.indexOf('(hiragana'));
     return /<a |<img |<script|href=|onerror=|<strong|<em|<h[1-6]|<blockquote|<hr/.test(
@@ -582,11 +463,6 @@ describe('the RENDERED report contains attacker text (marked, not string shapes)
   });
 
   it('renders an all-backtick payload as exactly one code block', () => {
-    // This payload carries NO markup, so it can never leak and the leak
-    // detector above is vacuous for it (measured: it was the one render case
-    // surviving an identity `fencedQuote`). What it CAN check is structure --
-    // a payload that is nothing but backticks is the one most likely to produce
-    // a malformed or doubled fence, and identity quoting does exactly that.
     const html = marked.parse(
       formatReport({ kind: 'issue', number: 1, title: 't', body: 'x', labels: [] }, [
         { field: 'body', line: 1, characters: ['U+65E5'], text: '``````' },
@@ -611,21 +487,7 @@ describe('the RENDERED report contains attacker text (marked, not string shapes)
   });
 });
 
-// No per-describe timeout: `vi.setConfig({ testTimeout: 60_000 })` at the top of
-// this file already covers every spawning case here, and a second bound is one
-// more thing to keep in step.
 describe('the Bot-sender filter', () => {
-  /**
-   * The rule used to live ONLY in `issue-conventions.yml`'s `english-issue`
-   * `if:`, where nothing could test it (go-to-k/cdkd#2736). It is here now, and
-   * the `if:` is a runner-saving filter -- the same split go-to-k/cdkd#2717 made
-   * for `isMintEvent`.
-   *
-   * What it protects: two jobs in that workflow POST COMMENTS, and a comment is
-   * itself an `issue_comment: created` event. Unfiltered, this check scans its
-   * own siblings' output -- and fails on it the moment a report QUOTES an
-   * offending body back at the author, which the author then cannot clear.
-   */
   it.each([['Bot'], ['bot'], ['  Bot  ']])('treats %j as a bot', (t) => {
     expect(isBotSender(t)).toBe(true);
   });
@@ -633,18 +495,11 @@ describe('the Bot-sender filter', () => {
   it.each([['User'], ['Organization'], [''], ['   '], [undefined]])(
     'treats %j as a human',
     (t) => {
-      // The default direction is load-bearing: an ABSENT SENDER_TYPE means the
-      // caller passed none (`english-pr` does not), and defaulting to SKIP
-      // would silently disable the check for any caller that forgot the env
-      // var. Scanning a bot's text costs one redundant run; not scanning a
-      // human's is the whole check gone.
       expect(isBotSender(t)).toBe(false);
     },
   );
 
   it('skips a violating subject when SENDER_TYPE is Bot', () => {
-    // The end-to-end direction. Without the env var this exact subject exits 1
-    // (the control below), so a skip that did nothing would be invisible here.
     const doc = { kind: 'issue', number: 9, title: 'x', body: HANGUL };
     const { status, stdout } = runCli(doc, { SENDER_TYPE: 'Bot' });
     expect(status).toBe(0);
@@ -657,11 +512,7 @@ describe('the Bot-sender filter', () => {
   });
 
   it('skips BEFORE reading the subject, so an unreadable one still exits 0', () => {
-    // Ordering is the property: a bot-authored comment must cost no read at
-    // all. Checked after the parse, this returns 2 and reds a job that had
-    // nothing to check.
     expect(runCli('{ not json', { SENDER_TYPE: 'Bot' }).status).toBe(0);
-    // The control -- same input, no env var -- is the 2 the ordering hides.
     expect(runCli('{ not json').status).toBe(2);
   });
 });

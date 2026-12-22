@@ -1,36 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh - DeletionPolicy: Snapshot on a ROLLED-BACK CREATE (issue #1358).
-#
-# A deploy that creates two resources and fails on the second rolls the first
-# one back. cdkd used to ORPHAN a rolled-back CREATE carrying
-# `DeletionPolicy: Snapshot` (left in AWS, dropped from state) — an untracked,
-# billing resource after a deploy that reported a completed rollback.
-# CloudFormation deletes it and honors the policy: final snapshot, then delete.
-#
-#   Phase 1: deploy — MUST fail (BadQueue has an out-of-range
-#            MessageRetentionPeriod) and MUST roll VolumeSnap back.
-#   Phase 2: assert the rollback took a COMPLETED final snapshot of the
-#            volume and then DELETED it; assert the old orphan log line is
-#            absent; assert state.json is gone.
-#   Phase 3: delete the final snapshot (test artifact; a real user would keep
-#            it) and verify zero orphans.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -51,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -60,20 +30,14 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 FIXTURE_TAG="rollback-deletion-policy-snapshot"
-# Per-run and private (mktemp), never a fixed /tmp path: the cleanup sweep
-# deletes EVERY snapshot of each id listed here, so a stale or planted id in a
-# shared, predictable file would widen what it deletes (issue #3455 review).
+# Must stay a per-run mktemp: cleanup deletes EVERY snapshot of each volume id listed in it.
 IDS_FILE="$(mktemp)"
 DEPLOY_LOG="/tmp/cdkd-integ-rollback-deletion-policy-snapshot-deploy.log"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# all_snapshot_ids_for <volume-id> — EVERY snapshot of the volume, tagged or
-# not (issue #3455: the Cloud Control delete handler was seen taking its own,
-# untagged snapshot, which a sweep keyed on cdkd's tag never reached). A
-# volume id is AWS-generated and never reused, so this cannot touch another
-# run's snapshots. Strict: a real probe failure (throttle, auth) returns
-# non-zero instead of reading as "no snapshot".
+# Every snapshot, not just tagged: Cloud Control deletes can take untagged ones. Volume ids are
+# never reused.
 all_snapshot_ids_for() {
   aws ec2 describe-snapshots --owner-ids self --region "${REGION}" \
     --filters "Name=volume-id,Values=$1" --query 'Snapshots[].SnapshotId' --output text
@@ -82,13 +46,7 @@ all_snapshot_ids_for() {
 cleanup() {
   echo "==> Cleanup: dropping any leftover snapshots + volumes + state"
   set +eu
-  # Recorded volume ids from this (or a previous failed) run — snapshots
-  # outlive their volumes, so the sweep is keyed on the recorded ids, never
-  # on a broad tag scan that could touch a parallel session's snapshots.
-  # The ids file is this run's own, so it cannot carry a failed sweep to the
-  # next run: a snapshot that could not be deleted is NAMED on stderr instead
-  # (the sweep is keyed ONLY on these recorded ids — a broad tag scan could
-  # touch a parallel session's snapshots — so nothing else would find it).
+  # Sweep only recorded ids: a broad tag scan could delete a parallel session's snapshots.
   if [ -f "${IDS_FILE}" ]; then
     while read -r vol_id; do
       [ -n "${vol_id}" ] || continue
@@ -104,8 +62,6 @@ cleanup() {
       done
     done < "${IDS_FILE}"
   fi
-  # Volumes by this fixture's tag (an ORPHANED volume — the pre-#1358
-  # behavior — survives with its tags, and so does one left by a failed run).
   for vol_id in $(aws ec2 describe-volumes --region "${REGION}" \
     --filters "Name=tag:cdkd-integ,Values=${FIXTURE_TAG}" \
     --query 'Volumes[].VolumeId' --output text 2>/dev/null); do
@@ -116,19 +72,14 @@ cleanup() {
       --region "${REGION}" --skip-final-snapshot --yes >/dev/null 2>&1
   fi
   if [ -n "${STATE_BUCKET:-}" ]; then
-    # `state destroy` above fails (and leaves state.json behind) whenever a
-    # resource cannot be deleted — e.g. an EBS volume AWS is still reaping.
-    # The tag sweep already covers this fixture's only AWS resource, so drop
-    # the record unconditionally; a surviving state.json would make the next
-    # run see the volume as already-created and never exercise the rollback.
+    # Drop state unconditionally: a surviving state.json makes the next run skip creating the
+    # volume.
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
-    # The rollback journal is a state.json SIBLING that `state destroy` does
-    # not sweep; a leftover would make the next run resume a stale plan.
+    # `state destroy` does not sweep the rollback journal; a leftover makes the next run resume a
+    # stale plan.
     aws s3 rm "s3://${STATE_BUCKET}/${JOURNAL_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
   fi
-  # `pre` (the pre-run sweep) keeps the file for this run; the EXIT trap
-  # removes it.
   if [ "${1:-}" != "pre" ]; then
     rm -f "${IDS_FILE}"
   fi
@@ -158,7 +109,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup pre
 
-# --- Phase 1: deploy, expected to FAIL and roll back ------------------------
 echo "==> Phase 1: deploy (VolumeSnap succeeds, BadQueue fails -> rollback)"
 set +e
 node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -173,9 +123,6 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
   exit 1
 fi
 
-# --- Phase 2: the rollback must have snapshotted, then deleted --------------
-# The pre-#1358 behavior. Asserted explicitly so a regression names itself
-# instead of surfacing only as a missing snapshot.
 if grep -q 'Leaving VolumeSnap' "${DEPLOY_LOG}"; then
   echo "FAIL: the rolled-back CREATE was ORPHANED instead of snapshot-deleted (issue #1358 regression)" >&2
   exit 1
@@ -210,10 +157,7 @@ if grep -q 'Rollback failed for VolumeSnap' "${DEPLOY_LOG}"; then
   exit 1
 fi
 
-# EBS DeleteVolume is asynchronous: the volume sits in `deleting` for a while
-# and describe-volumes keeps returning it, so a single immediate gone-probe
-# false-FAILs. Poll to a bound instead (observed: seconds normally, minutes on
-# a volume deleted moments after it was created + snapshotted).
+# EBS DeleteVolume is asynchronous and `deleting` volumes are still described, so poll.
 VOLUME_GONE=no
 for _ in $(seq 1 60); do
   if gone_probe aws ec2 describe-volumes --volume-ids "${VOL_ID}" --region "${REGION}"; then
@@ -227,9 +171,6 @@ if [ "${VOLUME_GONE}" != "yes" ]; then
   exit 1
 fi
 
-# `deleting` / `deleted` excluded: the pre-run cleanup's `delete-volume` is
-# async and a just-swept leftover keeps showing up in describe-volumes for a
-# while — it is not a leak of THIS run.
 REMAINING=$(aws ec2 describe-volumes --region "${REGION}" \
   --filters "Name=tag:cdkd-integ,Values=${FIXTURE_TAG}" \
   --query "Volumes[?State!='deleting' && State!='deleted'].VolumeId" --output text)
@@ -238,20 +179,15 @@ if [ -n "${REMAINING}" ]; then
   exit 1
 fi
 
-# Issue #3455: the volume must be deleted with EC2 `DeleteVolume`, never a
-# Cloud Control `DeleteResource` — the registry handler behind the latter was
-# seen snapshotting the volume on its own and then hanging past the wait. The
-# DELETE request list is the direct read of which route ran (Cloud Control
-# keeps requests for 7 days); the handler's stray snapshot happens on only a
-# few percent of deletes, so its absence alone could not tell the routes apart.
+# Check Cloud Control's DELETE requests: its stray snapshot is too rare for snapshot absence to
+# prove EC2 DeleteVolume ran.
 if ! CC_DELETES=$(aws cloudcontrol list-resource-requests --region "${REGION}" \
   --resource-request-status-filter Operations=DELETE \
   --query "ResourceRequestStatusSummaries[?Identifier=='${VOL_ID}'].RequestToken" --output text); then
   echo "FAIL: could not list Cloud Control DELETE requests to check the route" >&2
   exit 1
 fi
-# `|| true`: zero matches -- the PASS case -- exits grep 1, which pipefail
-# would turn into an abort at this assignment.
+# `|| true`: zero matches (the PASS case) makes grep exit 1, which aborts under pipefail.
 CC_DELETE_COUNT=$(printf '%s' "${CC_DELETES}" \
   | { grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' || true; } \
   | wc -l | tr -d ' ')
@@ -259,26 +195,18 @@ if [ "${CC_DELETE_COUNT}" != "0" ]; then
   echo "FAIL: ${VOL_ID} was deleted through Cloud Control (${CC_DELETE_COUNT} DeleteResource request(s)) — expected EC2 DeleteVolume (issue #3455)" >&2
   exit 1
 fi
-# ...and the only snapshot of the volume is cdkd's own.
 ALL_SNAPS=$(all_snapshot_ids_for "${VOL_ID}")
 if [ "${ALL_SNAPS}" != "${SNAP_ID}" ]; then
   echo "FAIL: snapshots of ${VOL_ID} are '${ALL_SNAPS}', expected only cdkd's ${SNAP_ID} (a stray snapshot cdkd did not take — issue #3455)" >&2
   exit 1
 fi
 
-# State: the rolled-back CREATE must be GONE from the resource map. The FILE
-# itself legitimately survives — since issue #1208 a clean automatic rollback
-# keeps the failed resource's pre-failure record (and the failed-only journal)
-# so `cdkd rollback --revert-failed` can still reach it — so asserting the
-# file is absent would be asserting the wrong thing.
+# state.json may legitimately survive a clean rollback; only the VolumeSnap entry must be gone.
 if gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
   echo "    state file absent (nothing left to record)"
 else
   STATE_JSON=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
-  # The resource map only: a rolled-back CREATE also retires its name
-  # generation under the same logical id (`retiredNameGenerations`, #5064).
-  # A state with no resource map must not read as "gone" (jq 1.8 answers
-  # `has` on null with false).
+  # A missing resource map must not read as "gone": jq 1.8 answers `has` on null with false.
   HAS_SNAP="$(jq -r '.resources | if type == "object" then has("VolumeSnap") else "unreadable" end' <<<"${STATE_JSON}" 2>/dev/null || true)"
   case "${HAS_SNAP}" in
     false) ;;
@@ -296,7 +224,6 @@ fi
 
 echo "    rollback path OK: ${SNAP_ID} completed, ${VOL_ID} deleted, state clean"
 
-# --- Phase 3: artifact cleanup + zero-orphan verification -------------------
 echo "==> Phase 3: deleting the final snapshot (test artifact)"
 aws ec2 delete-snapshot --snapshot-id "${SNAP_ID}" --region "${REGION}"
 assert_gone "final snapshot ${SNAP_ID} still present after artifact cleanup" \

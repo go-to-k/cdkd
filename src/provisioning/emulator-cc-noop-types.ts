@@ -1,21 +1,8 @@
 /**
- * What AWS Emulator's Cloud Control does with a resource type cdkd sends it
- * (go-to-k/cdkd#8351). For many types `create-resource` reports SUCCESS with
- * an identifier while the service's own API then shows nothing, so cdkd
- * would report a resource created that the emulator does not hold.
- *
- * Both tables are MEASURED, never inferred: `cloudcontrol create-resource` on
- * the emulator SUCCEEDED, then the service's read API (the call each row
- * names) did or did not find the resource. A type an SDK provider serves
- * under `--aws-emulator` belongs in neither table; the unit test
- * `emulator-cc-noop-types.test.ts` fails on such a row, and on a type in both,
- * so a row is removed when its provider lands. Measured on AWS Emulator
- * 1.0.1237.
- *
- * A LEAF: no imports, so the deploy path pays nothing for it on real AWS.
+ * Rows are MEASURED on the emulator, never inferred; a type with an SDK provider under
+ * --aws-emulator belongs in neither table.
  */
 
-/** Stored without being created. */
 export const EMULATOR_CC_NOOP_TYPES: ReadonlyMap<string, string> = new Map([
   ['AWS::ApiGateway::ApiKey', 'apigateway get-api-keys lists none'],
   ['AWS::ApiGateway::UsagePlan', 'apigateway get-usage-plans lists none'],
@@ -51,33 +38,17 @@ export const EMULATOR_CC_NOOP_TYPES: ReadonlyMap<string, string> = new Map([
   ['AWS::StepFunctions::Activity', 'stepfunctions describe-activity: ActivityDoesNotExist'],
 ]);
 
-/**
- * Created, as the service's API shows. Types with an SDK provider under the
- * emulator (`AWS::SNS::Topic`, `AWS::DynamoDB::Table`, `AWS::SQS::Queue`,
- * `AWS::Logs::LogGroup`, `AWS::SSM::Parameter` were also measured created)
- * stay out, as above.
- */
 export const EMULATOR_CC_APPLIED_TYPES: ReadonlyMap<string, string> = new Map([
   ['AWS::Logs::LogStream', 'logs describe-log-streams lists it'],
 ]);
 
-/** Where a resource goes in this run: an SDK provider, Cloud Control, or neither (unsupported). */
 export type EmulatorRoute = 'sdk' | 'cloud-control' | null;
 
-/** A template resource, with whatever its route is decided from. */
 export interface EmulatorRoutedResource {
   logicalId: string;
   resourceType: string;
 }
 
-/**
- * The pre-flight warnings for the template's resources routed to Cloud
- * Control, by each resource's own route (a recorded `provisionedBy: 'cc-api'`
- * or an SDK-unwired property sends an SDK type there too): one per measured
- * no-op type, naming its resources, then one line listing every other
- * Cloud Control type in neither table. Pure: the caller gates it on
- * `--aws-emulator` and logs the lines.
- */
 export function emulatorCcRouteWarnings<R extends EmulatorRoutedResource>(
   resources: ReadonlyArray<R>,
   routeOf: (resource: R) => EmulatorRoute

@@ -2,44 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { parse as parseYaml } from 'yaml';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 
-/**
- * Issue [#2280](https://github.com/go-to-k/cdkd/issues/2280): `cdkd list
- * --long --json` must put NOTHING but the payload on stdout — and this is the
- * worst of the six sites the issue names, because it needs no flags at all:
- * `src/synthesis/app-executor.ts` re-emits the CDK app's stderr (bundling
- * progress, warnings) at `logger.info` on a DEFAULT run, so any CDK app that
- * prints to stderr corrupts the payload with no `--verbose` involved.
- *
- * Issue [#2410](https://github.com/go-to-k/cdkd/issues/2410) then made the
- * reservation UNCONDITIONAL, because `--json` was never what made this a
- * payload stream: it selects the ENCODING, while `--long` /
- * `--show-dependencies` emit the same structured document as YAML and the
- * default mode emits one display id per line — the shape a shell loop reads.
- * All three were corruptible by exactly the chatter above. The cases below
- * are therefore split: the `--json` ones fence #2280's contract, the YAML and
- * default-mode ones fence #2410's, and the last one is the OVER-TIGHTENING
- * control that replaces #2280's now-obsolete "no flag ⇒ prose stays on
- * stdout" negative control. The FILENAME still says `json` because #2280's
- * changelog entry names it; the subject is `cdkd list`'s stdout in every mode.
- *
- * THE LOGGER IS DELIBERATELY NOT MOCKED IN THIS FILE (unlike
- * `tests/unit/cli/list.test.ts`): the defect is which `console` method
- * `ConsoleLogger.emit` picks, so the real logger runs and the console methods
- * are spied into an ordered fd-1 / fd-2 transcript — the measurement behind
- * that harness shape is documented in `tests/unit/cli/drift-json-stream.test.ts`.
- *
- * Two emission sources are driven, one per case:
- *  - the synth-chatter case MODELS `app-executor.ts`'s stderr re-emission by
- *    having the mocked synthesizer emit through the REAL global logger's
- *    `child('AppExecutor')` — the exact logger shape the production line uses
- *    (`this.logger = getLogger().child('AppExecutor')`); the child-logger
- *    inheritance of the reservation is separately fenced in
- *    `tests/unit/utils/logger-stdout-reservation.test.ts`, so what this case
- *    adds is that `listCommand` actually claims stdout before synthesis runs.
- *  - the `--role-arn` case drives REAL production prose end to end:
- *    `applyRoleArnIfSet` (`src/utils/role-arn.ts`) emits `Assumed role ...`
- *    at INFO with only STS mocked.
- */
+/** The logger is deliberately unmocked: the defect is which `console` method it picks. */
 
 const mockSynthesize = vi.fn();
 vi.mock('../../../src/synthesis/synthesizer.js', () => ({
@@ -151,9 +114,8 @@ describe('list keeps stdout to the payload in every mode (issues #2280, #2410)',
   });
 
   afterEach(() => {
-    // This file drives the REAL `applyRoleArnIfSet`, which publishes the
-    // assumed credentials process-wide. Without this, they persist into every
-    // later case in the file and decide which identity its clients resolve.
+    // The real `applyRoleArnIfSet` publishes credentials process-wide; reset so later cases do not
+    // inherit them.
     resetAwsClientDefaults();
     for (const [k, v] of Object.entries(envBefore)) {
       if (v === undefined) delete process.env[k];
@@ -165,9 +127,6 @@ describe('list keeps stdout to the payload in every mode (issues #2280, #2410)',
 
   it('--long --json with synth chatter leaves stdout a single JSON document', async () => {
     mockSynthesize.mockImplementation(async () => {
-      // Models `app-executor.ts`'s `this.logger.info(line)` re-emission of
-      // the CDK app's stderr — same logger, same level, same call path
-      // through `ConsoleLogger.emit`.
       getLogger().child('AppExecutor').info(CHATTER);
       return { stacks: [makeStack({ stackName: 'MyStack' })] };
     });
@@ -184,7 +143,6 @@ describe('list keeps stdout to the payload in every mode (issues #2280, #2410)',
       },
     ]);
 
-    // MOVED, not dropped — the operator still sees the bundling progress.
     expect(stderr).toContain(CHATTER);
     expect(stdout).not.toContain(CHATTER);
   });
@@ -203,11 +161,6 @@ describe('list keeps stdout to the payload in every mode (issues #2280, #2410)',
     expect(stdout).not.toContain(ASSUMED_LINE);
   });
 
-  /**
-   * Issue #2410, the YAML spelling of the same structured payload: `--long`
-   * with no `--json`. Under #2280's `options.json` gate this case put the
-   * chatter on stdout, in the middle of a YAML document.
-   */
   it('--long WITHOUT --json leaves stdout a single YAML document (issue #2410)', async () => {
     mockSynthesize.mockImplementation(async () => {
       getLogger().child('AppExecutor').info(CHATTER);
@@ -217,12 +170,6 @@ describe('list keeps stdout to the payload in every mode (issues #2280, #2410)',
     const { stdout, stderr, error } = await runList(['--long']);
 
     expect(error).toBeUndefined();
-    // `account` reads back as the STRING it is in the payload. It used to
-    // come back as a NUMBER — `toYaml` emitted the all-digit string unquoted
-    // and YAML's implicit typing resolved it — and this suite asserted that
-    // as-found, because parsing at all was the point here and the type
-    // divergence belonged to the serializer. Issue #2421 fixed the
-    // serializer, so the YAML and `--json` spellings above now agree.
     expect(parseYaml(stdout)).toEqual([
       {
         id: 'MyStack',
@@ -231,23 +178,12 @@ describe('list keeps stdout to the payload in every mode (issues #2280, #2410)',
       },
     ]);
 
-    // The command-level twin of `yaml.test.ts`'s column-0 pin, and the
-    // counterpart of the one `synth-stdout-stream.test.ts` carries: issue
-    // #2421 moved the leading-newline contract INTO `toYaml`, so
-    // `emitStructured` no longer strips it here. Without this, the removal of
-    // that `.replace(/^\n/, '')` is fenced only by a unit test on the
-    // serializer, not by the command that used to do the stripping.
     expect(stdout.startsWith('- id:')).toBe(true);
 
     expect(stderr).toContain(CHATTER);
     expect(stdout).not.toContain(CHATTER);
   });
 
-  /**
-   * Issue #2410, the default mode: one display id per line. No flags at all,
-   * which is what made this the worst spelling of the class — a shell loop
-   * over `cdkd list` read the bundling chatter as a stack name.
-   */
   it('default mode leaves stdout to the display ids alone (issue #2410)', async () => {
     mockSynthesize.mockImplementation(async () => {
       getLogger().child('AppExecutor').info(CHATTER);
@@ -259,22 +195,12 @@ describe('list keeps stdout to the payload in every mode (issues #2280, #2410)',
     const { stdout, stderr, error } = await runList([]);
 
     expect(error).toBeUndefined();
-    // Byte-exact: the payload is the id list and nothing else, in dependency
-    // order. `toContain` would pass with the chatter appended.
     expect(stdout).toBe('MyStack\nOtherStack\n');
 
     expect(stderr).toContain(CHATTER);
     expect(stdout).not.toContain(CHATTER);
   });
 
-  /**
-   * Issue #2410, the THIRD structured mode: `--show-dependencies` without
-   * `--long`. It takes a different branch in `listCommand` from the `--long`
-   * case above (its own `emitStructured` call with `DependencyRecord`s), and
-   * it is one of the three modes this command's reservation comment and the
-   * docs table both name — so leaving it unfenced would let a future change
-   * re-gate the reservation on `options.long` with every other case green.
-   */
   it('--show-dependencies WITHOUT --long leaves stdout a single YAML document', async () => {
     mockSynthesize.mockImplementation(async () => {
       getLogger().child('AppExecutor').info(CHATTER);
@@ -290,23 +216,6 @@ describe('list keeps stdout to the payload in every mode (issues #2280, #2410)',
     expect(stdout).not.toContain(CHATTER);
   });
 
-  /**
-   * The OVER-TIGHTENING control, replacing #2280's "no `--json` ⇒ prose stays
-   * on stdout" case (which #2410 deliberately made false). Two independent
-   * things would red it:
-   *  - the PAYLOAD being routed off stdout too, or partly leaking onto
-   *    stderr — pinned by the byte-exact `toBe` plus the `not.toContain` on
-   *    the other stream;
-   *  - a diagnostic being DUPLICATED onto both streams — pinned by the
-   *    exactly-once count.
-   *
-   * Two writers are exercised because they reach the streams by different
-   * mechanisms and only one of them goes through the code under test: the
-   * warn runs `ConsoleLogger.emit`'s `level === 'warn'` arm while the
-   * reservation is active, and the second is a DIRECT `process.stderr.write`
-   * (the shape of any stderr notice that bypasses the logger) that the
-   * reservation must leave untouched.
-   */
   it('warnings land on stderr exactly once and never on stdout, payload untouched', async () => {
     const WARN_LINE = 'lane2410-list-warn-control';
     const DIRECT_LINE = 'lane2410-list-direct-stderr-control';
@@ -320,7 +229,6 @@ describe('list keeps stdout to the payload in every mode (issues #2280, #2410)',
 
     expect(error).toBeUndefined();
 
-    // Payload still on stdout, byte-exact, and no part of it on stderr.
     expect(stdout).toBe('MyStack\n');
     expect(stderr).not.toContain('MyStack');
 

@@ -1,28 +1,8 @@
 /**
- * The reviewed classification behind `scripts/gen-credential-attributes.ts`
- * (go-to-k/cdkd#7391): every `Fn::GetAtt` attribute path in
- * `@aws-cdk/aws-service-spec` whose last name segment or documentation
- * `needsCredentialReview` names, keyed `Type.path`, judged `credential` (the
- * value authenticates a caller or decrypts data) or `not`, with the reason.
- *
- * Judged from the spec's documentation strings and the service's API
- * reference. When unsure, the row says `credential`: a mask only hides a
- * value from display, logs and recorded-value reuse, while a miss prints a
- * secret. A path is the attribute name, then `.Member` per struct step, `[]`
- * per array element and `{}` per map value (`describeValueShape`); a
- * free-form map or json value is keyed `<map>@path` / `<json>@path` and judged
- * whole, since no name check sees its keys.
- *
- * The generator fails on a matching path with no row here and on a row the
- * spec no longer yields, so a spec bump cannot add a credential unseen. Any
- * other path a spec bump adds needs a row here too, whatever its name: only
- * the paths no one had reviewed when that rule landed are exempt, listed in
- * `scripts/credential-attribute-unreviewed-baseline.txt`, which only shrinks
- * (go-to-k/cdkd#7838). Adding a row for one of them drops its baseline line on
- * the next `vp run gen:credential-attributes`.
+ * When unsure, say `credential`: a needless mask only hides a value, a miss prints a secret. Path:
+ * `.Member` struct, `[]` array, `{}` map value.
  */
 
-/** One reviewed row. */
 export interface AttributeClassification {
   verdict: 'credential' | 'not';
   reason: string;
@@ -1697,8 +1677,6 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
         'the device activation code: whoever holds it registers a device to the environment (#7829)'
       ),
     ],
-    // Free-form map / json values (`<map>@path` / `<json>@path`): keys no name
-    // check can see, so each one is judged as a whole.
     ['AWS::ARCRegionSwitch::Plan.<map>@HealthChecksForPlan', not('health check ids by plan step')],
     [
       'AWS::Bedrock::FlowVersion.<json>@Definition.Nodes[].Configuration.Collector',
@@ -1906,11 +1884,6 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       'AWS::VerifiedPermissions::PolicyStore.<map>@EncryptionState.KmsEncryptionState.EncryptionContext',
       not('the KMS encryption context, non-secret by KMS design'),
     ],
-    // New read-only attributes in aws-service-spec 0.1.241.
-    // Cloud Extensions returns the key ID and the authentication mode, never the secret key.
-    // RuntimeCredentials selects ambient credentials with an empty object. See
-    // https://docs.aws.amazon.com/systems-manager/latest/userguide/cloud-extensions-profiles.html
-    // Protect the whole Approved map since individual capability names are dynamic.
     ['AWS::AgentRegistry::RegistryRecord.QuarantineStatus', not(STATUS)],
     ['AWS::AgentRegistry::RegistryRecord.QuarantinedAt', not(TIME)],
     ['AWS::AgentRegistry::RegistryRecord.QuarantinedBy', not(ID)],
@@ -1983,4 +1956,60 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
     ['AWS::RedshiftServerless::ExpressConfiguration.LoggingConfiguration.S3TablePublishStatus.S3Tables', not(NAME)],
     ['AWS::RedshiftServerless::ExpressConfiguration.WorkgroupArn', not(ARN)],
     ['AWS::RedshiftServerless::ExpressConfiguration.WorkgroupName', not(NAME)],
+    ['AWS::BackupExternal::Appliance.ApplianceArn', not(ARN)],
+    ['AWS::BackupExternal::Appliance.ApplianceId', not(ID)],
+    ['AWS::BackupExternal::Appliance.ApplianceManagementStatus', not(STATUS)],
+    ['AWS::BackupExternal::Appliance.ApplianceOperationMode', not(ENUM)],
+    ['AWS::BackupExternal::Appliance.CreatedAt', not(TIME)],
+    ['AWS::BackupExternal::Appliance.HealthStatus', not(STATUS)],
+    ['AWS::BackupExternal::Appliance.PatchedAt', not(TIME)],
+    ['AWS::BackupExternal::Appliance.SoftwareVersion', not(NAME)],
+    ['AWS::BackupExternal::ApplianceNode.CreatedAt', not(TIME)],
+    ['AWS::BackupExternal::ApplianceNode.EnvironmentType', not(ENUM)],
+    ['AWS::BackupExternal::ApplianceNode.HealthStatus', not(STATUS)],
+    ['AWS::BackupExternal::ApplianceNode.IpAddress', not(IP)],
+    ['AWS::BackupExternal::ApplianceNode.NodeArn', not(ARN)],
+    ['AWS::BackupExternal::ApplianceNode.NodeId', not(ID)],
+    ['AWS::BackupExternal::ApplianceNode.NodeManagementStatus', not(STATUS)],
+    ['AWS::BackupExternal::ResourceProvider.AgentComplianceStatus', not(STATUS)],
+    ['AWS::BackupExternal::ResourceProvider.AgentUpgradeStatus', not(STATUS)],
+    ['AWS::BackupExternal::ResourceProvider.AgentUpgradeStatusMessage', not(OPAQUE_STATUS)],
+    ['AWS::BackupExternal::ResourceProvider.AgentVersionCurrent', not(NAME)],
+    ['AWS::BackupExternal::ResourceProvider.AgentVersionLatest', not(NAME)],
+    ['AWS::BackupExternal::ResourceProvider.Arn', not(ARN)],
+    ['AWS::BackupExternal::ResourceProvider.CreatedAt', not(TIME)],
+    ['AWS::BackupExternal::ResourceProvider.LastSyncCompletedAt', not(TIME)],
+    ['AWS::BackupExternal::ResourceProvider.LastSyncStartedAt', not(TIME)],
+    ['AWS::BackupExternal::ResourceProvider.Status', not(STATUS)],
+    ['AWS::BackupExternal::ResourceProvider.StatusMessage', not(OPAQUE_STATUS)],
+    ['AWS::BackupExternal::ResourceProvider.UpdatedAt', not(TIME)],
+    ['AWS::BackupExternal::ResourceTarget.CreatedAt', not(TIME)],
+    ['AWS::BackupExternal::ResourceTarget.ExternalIdentifier', not(ID)],
+    ['AWS::BackupExternal::ResourceTarget.ExternalName', not(NAME)],
+    ['AWS::BackupExternal::ResourceTarget.LastSyncedAt', not(TIME)],
+    ['AWS::BackupExternal::ResourceTarget.ProviderArn', not(ARN)],
+    ['AWS::BackupExternal::ResourceTarget.ProviderType', not(ENUM)],
+    ['AWS::BackupExternal::ResourceTarget.Status', not(STATUS)],
+    ['AWS::BackupExternal::ResourceTarget.StatusMessage', not(OPAQUE_STATUS)],
+    ['AWS::BackupExternal::ResourceTarget.TargetType', not(ENUM)],
+    ['AWS::BackupExternal::ResourceTarget.UpdatedAt', not(TIME)],
+    ['AWS::CloudFormation::TypePolicy.OrganizationId', not(ID)],
+    ['AWS::CloudFormation::TypePolicy.OwnerAccountId', not(ID)],
+    ['AWS::CloudFormation::TypePolicy.UpdatedAt', not(TIME)],
+    ['AWS::DSQL::Stream.Arn', not(ARN)],
+    ['AWS::DSQL::Stream.CreationTime', not(TIME)],
+    ['AWS::DSQL::Stream.Status', not(STATUS)],
+    ['AWS::DSQL::Stream.StreamIdentifier', not(ID)],
+    ['AWS::Lambda::Layer.Arn', not(ARN)],
+    ['AWS::Logs::LogGroup.LogGroupArn', not(ARN)],
+    ['AWS::ObservabilityAdmin::Connector.Arn', not(ARN)],
+    ['AWS::ObservabilityAdmin::Connector.Provider', not(ENUM)],
+    ['AWS::RDS::Integration.Statistics', not(STRUCT)],
+    ['AWS::RDS::Integration.Statistics.ReplicationLagMilliseconds', not(NUMBER)],
+    ['AWS::RDS::Integration.Statistics.TablesDropped', not(NUMBER)],
+    ['AWS::RDS::Integration.Statistics.TablesErrored', not(NUMBER)],
+    ['AWS::RDS::Integration.Statistics.TablesReplicating', not(NUMBER)],
+    ['AWS::RolesAnywhere::CRL.AliasArn', not(ARN)],
+    ['AWS::RolesAnywhere::Profile.AliasArn', not(ARN)],
+    ['AWS::RolesAnywhere::TrustAnchor.AliasArn', not(ARN)],
   ]);

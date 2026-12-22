@@ -71,7 +71,7 @@ The user provides an AWS resource type like `AWS::SES::EmailIdentity`.
    - Test import explicit-override path (knownPhysicalId verified, attrs returned)
    - Test import not-found (returns `null`, does not throw)
 
-8. **Check if `@aws-sdk/client-{service}` is already in package.json**. If not, tell the user to run `pnpm add @aws-sdk/client-{service}`.
+8. **Check if `@aws-sdk/client-{service}` is already in package.json**. If not, run `pnpm add @aws-sdk/client-{service}` and keep its floor equal to the locked version (`.claude/rules/package-and-release.md`).
 
 9. **Run typecheck, lint, build, and tests** to verify everything works.
 
@@ -83,5 +83,4 @@ The user provides an AWS resource type like `AWS::SES::EmailIdentity`.
 - Always use `.js` extension in imports (ESM)
 - Physical ID should match what CloudFormation uses for that resource type
 - Include delete idempotency (not-found errors treated as success)
-- Do NOT add the SDK client package yourself; tell the user if it's missing
 - Always create an integration test after the provider is implemented

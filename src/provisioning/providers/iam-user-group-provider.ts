@@ -88,22 +88,11 @@ export {
   MEMBERSHIP_SECRET_USER_NOT_MEMBER_SKIP_REASON,
 } from './iam-user-group/shared.js';
 
-/**
- * AWS IAM User / Group / UserToGroupAddition Provider
- *
- * Implements resource provisioning for:
- * - AWS::IAM::User
- * - AWS::IAM::Group
- * - AWS::IAM::UserToGroupAddition
- *
- * Uses multi-resource-type dispatch pattern.
- */
 export class IAMUserGroupProvider implements ResourceProvider {
   iamClient: IAMClient;
-  /** `CreateUser` / `CreateGroup` goes through this client, which refuses the SDK retry of a 5xx (issue #4639). */
+  /** CreateUser / CreateGroup use this client, which refuses the SDK retry of a 5xx. */
   readonly createClient = new IamCreateClientCache(() => this.iamClient);
   logger: ConsoleLogger = getLogger().child('IAMUserGroupProvider');
-  /** Re-read schedule of the post-write baseline capture; tests set it to zeros. */
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
 
   wrapMaskedError(
@@ -145,9 +134,6 @@ export class IAMUserGroupProvider implements ResourceProvider {
     this.iamClient = awsClients.iam;
   }
 
-  // ─── Dispatch ─────────────────────────────────────────────────────
-
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -157,7 +143,6 @@ export class IAMUserGroupProvider implements ResourceProvider {
     return refuseCreate.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s read-then-refuse checks, before a replacement's delete (go-to-k/cdkd#7632). */
   refuseCreateAfterReads(
     logicalId: string,
     resourceType: string,
@@ -204,8 +189,6 @@ export class IAMUserGroupProvider implements ResourceProvider {
   ): Promise<void | ResourceDeleteResult> {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
   }
-
-  // ─── AWS::IAM::User ──────────────────────────────────────────────
 
   createUser(
     logicalId: string,
@@ -344,8 +327,6 @@ export class IAMUserGroupProvider implements ResourceProvider {
     );
   }
 
-  // ─── AWS::IAM::Group ─────────────────────────────────────────────
-
   createGroup(
     logicalId: string,
     resourceType: string,
@@ -442,8 +423,6 @@ export class IAMUserGroupProvider implements ResourceProvider {
     );
   }
 
-  // ─── AWS::IAM::UserToGroupAddition ────────────────────────────────
-
   createUserToGroupAddition(
     logicalId: string,
     resourceType: string,
@@ -489,8 +468,6 @@ export class IAMUserGroupProvider implements ResourceProvider {
     );
   }
 
-  // ─── Identity (go-to-k/cdkd#4606) ────────────────────────────────
-
   isSameResource(
     journaledPhysicalId: string,
     record: { physicalId: string },
@@ -512,20 +489,14 @@ export class IAMUserGroupProvider implements ResourceProvider {
     return readIdIfExists.call(this, resourceType, name);
   }
 
-  // ─── readCurrentState dispatch ───────────────────────────────────
-
   /**
-   * A user's `Groups` is a membership SET that `ListGroupsForUser` lists in its
-   * own order, not the template's: compared order-insensitively, so a baseline
-   * captured right after the write (go-to-k/cdkd#6609), which records a
-   * still-unread declared group at its declared position, compares equal to a
-   * later read.
+   * ListGroupsForUser returns its own order, not the template's, so Groups compares
+   * order-insensitively.
    */
   getDriftUnorderedPaths(resourceType: string): string[] {
     return resourceType === 'AWS::IAM::User' ? ['Groups'] : [];
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): string[] {
     return getDriftReadbackKeys.call(this, resourceType);
   }
@@ -570,8 +541,6 @@ export class IAMUserGroupProvider implements ResourceProvider {
   ): Promise<Array<{ PolicyName: string; PolicyDocument: unknown }>> {
     return collectInlinePolicies.call(this, kind, physicalId, statePolicies, context);
   }
-
-  // ─── Import dispatch ──────────────────────────────────────────────
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return importImpl.call(this, input);

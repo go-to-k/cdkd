@@ -1,9 +1,3 @@
-/**
- * go-to-k/cdkd#6146: `cdkd diff`'s twin of the deploy's NoEcho value MAC
- * comparison. A property whose recorded MACs prove a `NoEcho` parameter value
- * it reads changed since the last deploy is shown changed, as the deploy sends
- * it; every other reader keeps the preview it had (the deploy decides it).
- */
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import {
   macWriteOnlyKeys,
@@ -29,30 +23,7 @@ import {
 import type { NoEchoPositionSources } from '../../../deployment/secret-redaction.js';
 import { getCreateOnlyPropertyPaths } from '../../../provisioning/create-only-properties.js';
 
-/**
- * Marks, in `changes`, each top-level property whose MACs prove its value
- * moved, and returns them as `<logicalId>.<property>`. Makes NO KMS call
- * unless some unchanged-or-updated record carries `noEchoValueMacs` (one
- * `GenerateMac` per `NoEcho` parameter then), and none for a nested child,
- * whose diff binds a redacted parameter bag. Never throws: no MACs is no
- * verdict.
- *
- * A property counts only where the deploy's comparison would send it: a
- * schema write-only key (the deploy lets a MAC decide only a key AWS does not
- * report; one a readback merely omits, which the deploy also lets a MAC
- * decide, is under-reported here, since the preview reads nothing back), not
- * unsettled, its template text unchanged since the MACs were
- * written (the go-to-k/cdkd#4451 fingerprint), and not create-only (the
- * deploy never replaces on a `NoEcho` parameter's word, maintainer decision 1
- * on #4043). It must read nothing but NoEcho parameters and literals, or
- * (go-to-k/cdkd#6209) have every other input resolved and hashed
- * (`maskedInputProof` over `inputSources`) with no NoEcho value in what they
- * resolved to: then the deploy's positioned guard holds too.
- */
-/**
- * One run's NoEcho value MACs per stack binding (`noEchoMacBinding`): no
- * plaintext, keys or values. Never logged.
- */
+/** Never log this cache. */
 export type NoEchoMacCache = Map<string, Promise<ReadonlyMap<string, NoEchoMac> | undefined>>;
 
 function macsFor(args: Parameters<typeof previewNoEchoMacChanges>[0]) {
@@ -71,16 +42,8 @@ function macsFor(args: Parameters<typeof previewNoEchoMacChanges>[0]) {
 }
 
 /**
- * Whether every input of `value` other than the NoEcho `parameters` resolves
- * and hashes, and nothing it resolved to holds the value of a NoEcho
- * parameter of the stack (any length: a short one only makes this answer no,
- * the preview it had). The search reads the form's JSON and also its string
- * leaves (object keys included) run together, so a value an `Fn::Join` with an empty delimiter
- * would build from two resolved operands is found too (one joined around a
- * delimiter or `Fn::Sub` text is not: the diff may then claim a send the
- * deploy's positioned guard declines, warning instead). A NoEcho parameter with no bound value here (one
- * this preview could not read) has no needle to search for: no claim. Never
- * throws.
+ * Also search string leaves joined together: an empty-delimiter Fn::Join can assemble a NoEcho
+ * value from two operands.
  */
 async function resolvesWithoutEcho(
   value: unknown,
@@ -97,7 +60,6 @@ async function resolvesWithoutEcho(
     if (typeof node === 'string') leaves.push(node);
     else if (Array.isArray(node)) node.forEach(collect);
     else if (node !== null && typeof node === 'object') {
-      // A resolved object's KEYS too: the JSON text holds them escaped only.
       for (const [key, child] of Object.entries(node)) {
         leaves.push(key);
         collect(child);
@@ -115,8 +77,6 @@ async function resolvesWithoutEcho(
     for (const item of values) {
       const needle = typeof item === 'string' ? item : JSON.stringify(item);
       if (needle === undefined || needle.length === 0) continue;
-      // A string leaf is in `leaves` raw, so its JSON-escaped spelling needs
-      // no search of its own; the JSON text adds keys and non-string values.
       if (texts.some((text) => text.includes(needle))) return false;
     }
   }
@@ -136,9 +96,7 @@ export async function previewNoEchoMacChanges(args: {
   logger: { debug(message: string): void; info(message: string): void };
   client?: () => NoEchoMacClient;
   cache?: NoEchoMacCache;
-  /** One schema write-only lookup per type for the whole run (`cdkd refactor`); else per call. */
   writeOnlyLookups?: MacWriteOnlyLookups;
-  /** The input fingerprint's sources (go-to-k/cdkd#4543); absent: only a key reading nothing else. */
   inputSources?: MaskedInputSources;
 }): Promise<string[]> {
   if (args.nestedChild || args.parameterValues === undefined) return [];
@@ -151,9 +109,7 @@ export async function previewNoEchoMacChanges(args: {
     candidates.push([logicalId, change, record]);
   }
   if (candidates.length === 0) return [];
-  // One set of MACs per stack binding per cache: a cache lives for one run of
-  // one command, whose parameter values for a stack do not change. Never
-  // keyed by a value (no plaintext-keyed bag).
+  // Never key this cache by a parameter value (no plaintext keys).
   const cacheKey = noEchoMacBinding(args.stackInstanceId, args.stackName, args.region);
   const cached = args.cache?.get(cacheKey);
   const current = await (cached ?? macsFor(args));
@@ -167,11 +123,6 @@ export async function previewNoEchoMacChanges(args: {
     const recorded = noEchoValueMacsOf(record);
     const fingerprints = maskedPropertyFingerprintsOf(record);
     const unsettled = new Set(record.unsettledProperties ?? []);
-    // The deploy lets a MAC decide only a key AWS does not report: the
-    // schema's write-only keys are the ones this read-only preview can know
-    // (unknown is no claim). It reads nothing back, so a key whose type's
-    // readback merely omits it (which the deploy also lets a MAC decide) is
-    // under-reported here: shown as before, never claimed.
     const writeOnly = await macWriteOnlyKeys(change.resourceType, writeOnlyLookups);
     const keys: string[] = [];
     for (const [key, entry] of recorded) {
@@ -179,11 +130,6 @@ export async function previewNoEchoMacChanges(args: {
       if (writeOnly?.has(key) !== true || unsettled.has(key)) continue;
       if (fingerprints.get(key) !== maskedPropertyFingerprint(templateProps[key])) continue;
       if ((change.propertyChanges ?? []).some((pc) => pc.path === key)) continue;
-      // Only a key every NoEcho leaf of which sits where the template reads a
-      // NoEcho parameter (no attribute or other route that could carry the
-      // value elsewhere): the deploy's `positioned` guard, decidable here for
-      // a key that reads nothing else, or whose every other input resolved to
-      // a value holding no NoEcho value.
       const parameters = noEchoMacParametersOf(templateProps[key], args.sources);
       if (noEchoMacVerdict(entry, parameters, current) !== 'changed') continue;
       if (

@@ -10,17 +10,6 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * `cdkd export` over everyday CDK shapes (go-to-k/cdkd#7437). Each one used to
- * block the export:
- *
- * - `userPool.addClient()` / `addDomain()`: composite identifiers
- *   `[UserPoolId, ClientId]` / `[UserPoolId, Domain]`;
- * - an `HttpUserPoolAuthorizer`: composite identifier `[AuthorizerId, ApiId]`;
- * - `topic.addSubscription(new SqsSubscription(queue))`: the queue policy it
- *   adds is a type CloudFormation cannot import, so the export pre-deletes it
- *   and phase 2 re-creates it;
- * - `topic.addToResourcePolicy()`: the same for its `AWS::SNS::TopicPolicy`.
- *
  * covers: AWS::Cognito::UserPool
  * covers: AWS::Cognito::UserPoolClient
  * covers: AWS::Cognito::UserPoolDomain
@@ -39,8 +28,7 @@ export class ExportCommonShapesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // A Cognito domain prefix is global across accounts: verify.sh passes one
-    // carrying the account id, the same for the deploy and the export synth.
+    // A Cognito domain prefix is global; deploy and export synth must get the same value.
     const domainPrefix =
       process.env['CDKD_EXPORT_SHAPES_DOMAIN_PREFIX'] ??
       `cdkd-export-shapes-${process.env['CDK_DEFAULT_ACCOUNT'] ?? 'local'}`;
@@ -62,7 +50,6 @@ export class ExportCommonShapesStack extends cdk.Stack {
     const topic = new sns.Topic(this, 'Topic');
     const queue = new sqs.Queue(this, 'Queue', { removalPolicy: cdk.RemovalPolicy.DESTROY });
     topic.addSubscription(new subs.SqsSubscription(queue));
-    // A topic policy verify.sh finds by its Sid after the export.
     topic.addToResourcePolicy(
       new iam.PolicyStatement({
         sid: 'CdkdExportShapesPublish',

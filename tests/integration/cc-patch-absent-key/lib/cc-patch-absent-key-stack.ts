@@ -2,21 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
-/**
- * An SSM patch baseline whose `RejectedPatches` starts as `[]` (issue #7658).
- *
- * `AWS::SSM::PatchBaseline` has no SDK provider, so it goes through Cloud
- * Control, which applies an update patch to the model its read handler
- * returns. That model leaves out an empty `RejectedPatches`, so cdkd's
- * `replace /RejectedPatches` failed with `noSuchPath`, where CloudFormation
- * updates the baseline.
- *
- * `CDKD_TEST_UPDATE=true` sets `RejectedPatches: ['kernel*']` and changes the
- * description and approval rule. The baseline carries a stack tag, so the
- * teardown finds one a failed deploy created before state recorded it.
- *
- * covers: AWS::SSM::PatchBaseline
- */
+/** covers: AWS::SSM::PatchBaseline */
 export class CcPatchAbsentKeyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

@@ -3,18 +3,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * Issue #1802 fixture. `AWS::SQS::Queue` is one of the types CloudFormation
- * enforces nested `required` lists on: its `Tags` element requires both `Key`
- * and `Value`.
- *
- * - `CDKD_TEST_PARTIAL=true` overrides `Queue`'s tag to `{Key}` only — a
- *   PRESENT block missing a required member, and declares a Gateway with
- *   partial blocks from schema alternatives (#8330). Pre-flight must refuse both
- *   before any AWS call (on a fresh stack AND on a deployed one).
- * - `GuardedQueue` always carries a partial tag, but only inside the arm of an
- *   `Fn::If` that never resolves: pre-flight must treat the unresolved
- *   intrinsic as unknown and let the stack deploy (the positive control for
- *   the fail-safe direction).
+ * GuardedQueue's partial tag sits in a never-resolved Fn::If arm on purpose: pre-flight must let
+ * it deploy.
  */
 export class NestedRequiredStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -26,7 +16,7 @@ export class NestedRequiredStack extends cdk.Stack {
     });
     if (process.env.CDKD_TEST_PARTIAL === 'true') {
       queue.addPropertyOverride('Tags', [{ Key: 'owner' }]);
-      // Use a raw L1 so synthesis preserves empty blocks and array positions.
+      // Raw L1 so synthesis preserves empty blocks and array positions.
       new cdk.CfnResource(this, 'Gateway', {
         type: 'AWS::BedrockAgentCore::Gateway',
         properties: {

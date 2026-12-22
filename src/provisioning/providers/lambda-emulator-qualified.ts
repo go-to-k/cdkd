@@ -16,14 +16,6 @@ import { errorNamed } from '../resource-absence.js';
 import { sdkWaitCapMs } from '../resource-timeout-registry.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
-/**
- * What the emulator-only `AWS::Lambda::Version` and `AWS::Lambda::Alias`
- * providers share (go-to-k/cdkd#8357): the qualified ARN both record as their
- * physical id, and the provisioned concurrency each can declare on its
- * qualifier.
- */
-
-/** A qualified function ARN split at its LAST `:`, or `undefined` for anything else. */
 export function splitQualifiedArn(
   arn: string
 ): { functionArn: string; qualifier: string } | undefined {
@@ -31,10 +23,7 @@ export function splitQualifiedArn(
   return match ? { functionArn: match[1]!, qualifier: match[2]! } : undefined;
 }
 
-/**
- * Refuses (non-retryable) a qualified ARN naming another region than the
- * client's: the call would miss it, and a not-found there reads as deleted.
- */
+/** Refuse another region before calling: a not-found there would read as deleted. */
 export async function assertArnInClientRegion(
   client: LambdaClient,
   arn: string,
@@ -51,12 +40,6 @@ export async function assertArnInClientRegion(
   }
 }
 
-/**
- * The bag a create or update RECORDS when a state-borne block was unusable and
- * skipped: each skipped key takes the value AWS still holds for it (`kept`,
- * the previous record's on an update) or is left out (a create sent nothing).
- * `undefined` when nothing was skipped (record the desired bag).
- */
 export function recordedWithSkipped(
   desired: Record<string, unknown>,
   skipped: readonly string[],
@@ -71,11 +54,6 @@ export function recordedWithSkipped(
   return out;
 }
 
-/**
- * `ProvisionedConcurrencyConfig.ProvisionedConcurrentExecutions` as a number,
- * or `undefined` when the block is absent. A malformed block is refused: the
- * caller decides whether that throws (template) or warns (a state record).
- */
 export function provisionedConcurrency(value: unknown): number | undefined {
   if (value == null) return undefined;
   const refusal = configIntegerRefusal(
@@ -92,10 +70,7 @@ export function provisionedConcurrency(value: unknown): number | undefined {
   return n;
 }
 
-/**
- * A failed status, AWS's reason at `debug` and its code plus the `--verbose`
- * pointer in the message (go-to-k/cdkd#2319: a thrown message is persisted).
- */
+/** Thrown messages are persisted: AWS's reason goes to debug only. */
 function wrapStatusReasonError(
   mask: Mask,
   head: string,
@@ -107,16 +82,11 @@ function wrapStatusReasonError(
   return new Error(mask(`${head}. ${text.summary}`));
 }
 
-/** The operation's `maskSecrets`: a qualifier or function name may be secret-derived. */
 export type Mask = (text: string) => string;
 const identity: Mask = (text) => text;
 const defaultSleep = (ms: number): Promise<void> => deadlineSleep(ms);
 
-/**
- * A qualified ARN for a message, its function name and qualifier each masked
- * as a WHOLE value first: the masker's substring arm skips a secret shorter
- * than its floor, which only the whole-value arm catches.
- */
+/** Mask name and qualifier as whole values first: substring masking skips very short secrets. */
 export function maskedQualifiedArn(arn: string, mask: Mask): string {
   const split = splitQualifiedArn(arn);
   if (!split) return mask(arn);
@@ -125,15 +95,9 @@ export function maskedQualifiedArn(arn: string, mask: Mask): string {
   return mask(`${split.functionArn.slice(0, cut + 1)}${mask(name)}:${mask(split.qualifier)}`);
 }
 
-/** The poll interval while provisioned concurrency is allocated, or a version settles. */
 export const PROVISIONED_CONCURRENCY_POLL_MS = 1_000;
-/** How long either may take before the create or update fails. */
 export const PROVISIONED_CONCURRENCY_WAIT_MS = 15 * 60_000;
 
-/**
- * Puts provisioned concurrency on the qualifier and waits until it is
- * `READY`, as CloudFormation's handlers do; `FAILED` throws with AWS's reason.
- */
 export async function putProvisionedConcurrency(
   client: LambdaClient,
   functionName: string,
@@ -152,7 +116,6 @@ export async function putProvisionedConcurrency(
   const shown = mask(qualifier);
   const watch = startInterruptWatch(mask(`provisioned concurrency on ${shown}`));
   try {
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     const deadline =
       Date.now() + sdkWaitCapMs('AWS::Lambda::Alias', PROVISIONED_CONCURRENCY_WAIT_MS);
     for (;;) {
@@ -185,11 +148,6 @@ export async function putProvisionedConcurrency(
   }
 }
 
-/**
- * Waits until a published version leaves `Pending` and no update is in
- * progress on it, as CloudFormation's handler does after `PublishVersion` and
- * `PutFunctionScalingConfig`; `Failed` throws with AWS's reason.
- */
 export async function waitForVersionSettled(
   client: LambdaClient,
   versionArn: string,
@@ -199,7 +157,6 @@ export async function waitForVersionSettled(
   const shown = maskedQualifiedArn(versionArn, mask);
   const watch = startInterruptWatch(mask(`version ${shown}`));
   try {
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     const deadline =
       Date.now() + sdkWaitCapMs('AWS::Lambda::Version', PROVISIONED_CONCURRENCY_WAIT_MS);
     for (;;) {
@@ -230,7 +187,6 @@ export async function waitForVersionSettled(
   }
 }
 
-/** Removes the qualifier's provisioned concurrency; none held is already done. */
 export async function deleteProvisionedConcurrency(
   client: LambdaClient,
   functionName: string,
@@ -249,7 +205,6 @@ export async function deleteProvisionedConcurrency(
   }
 }
 
-/** The qualifier's provisioned concurrency in the CloudFormation shape, or `undefined` when it has none. */
 export async function readProvisionedConcurrency(
   client: LambdaClient,
   functionName: string,

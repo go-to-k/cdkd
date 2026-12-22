@@ -29,6 +29,7 @@ import { recreateDestroyThenCreate } from './update-replace/recreate.js';
 import { TemplateParser } from '../../analyzer/template-parser.js';
 import { prefixRenameReason } from '../../analyzer/diff-calculator/prefix-rename.js';
 import { replaceCreateFirst } from './update-replace/create-first.js';
+import { markReplacedFromInPlaceRow } from './update-in-place/replaced-readers-mark.js';
 import {
   customResourcePayloadLeaves,
   customResourcePayloadLeavesField,
@@ -37,7 +38,6 @@ import { customResourceStackIdFor } from './custom-resource-stack-id.js';
 import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
 import { baselinePendingField } from '../observed-capture-missed.js';
 
-/** A branch of `provisionUpdate` (`update/provision-update.ts`), split out of it (#4350). */
 export async function updateByReplacement(
   engine: DeployEngine,
   {
@@ -87,25 +87,11 @@ export async function updateByReplacement(
     typeChanged: boolean;
     updateReplacePolicy: 'Delete' | 'Retain' | 'Snapshot' | undefined;
     updateSecrets: RecordedSecretValues;
-    /**
-     * go-to-k/cdkd#4411: the parent this resource was stored inside, which
-     * this deploy destroyed and re-created under the same physical id. The
-     * old resource went with it, so it is created anew and never deleted.
-     */
     lostWithParent?: string | undefined;
-    /**
-     * go-to-k/cdkd#5064 phase 2: the new record's name generation (the next
-     * one, bound around this call by `update.ts`), or the old record's carried
-     * where the generation does not move.
-     */
     nameGenerationFields: Pick<ResourceState, 'nameGeneration' | 'nameGenerationHigh'>;
-    /** go-to-k/cdkd#6437: an `AutoScalingReplacingUpdate` drives the replacement. */
     policyReplacement?: boolean;
   }
 ): Promise<ResourceOutcomeSignal | void> {
-  // go-to-k/cdkd#4682: the resource is still in the template, so a custom
-  // resource's delete of the OLD record gets today's values at its NoEcho
-  // coordinates instead of being skipped. Never persisted or logged.
   const noEchoDeleteValues = await noEchoDeleteValuesFromResolved({
     record: currentResource,
     templateResource: template?.Resources?.[logicalId],
@@ -138,53 +124,33 @@ export async function updateByReplacement(
     updateReplacePolicy,
   });
 
-  // Resource replacement. The order is chosen by the arms below. CREATE new
-  // first by default; the old one is then deleted in the cleanup phase, inline
-  // right after the create where it cannot wait (`deleteReplacedAfterCreate`),
-  // or not at all under `UpdateReplacePolicy: Retain`. DELETE old first for
-  // `--recreate-via-*` unless the name moves (#3931), for the delete-first
-  // types unless Retain keeps the old one or its link went with a re-created
-  // parent, and for `--replace` after a name collision.
   let replacementReason: string;
   if (recreateViaCcApi) {
     replacementReason = '--recreate-via-cc-api flag (mid-life SDK→CC migration)';
   } else if (recreateViaSdkProvider) {
-    // #651 reverse direction.
     replacementReason = '--recreate-via-sdk-provider flag (mid-life CC→SDK migration)';
   } else if (policyReplacement === true) {
-    // go-to-k/cdkd#6437: no immutable property changed; the template's
-    // `UpdatePolicy` asked for the replacement.
     replacementReason = 'UpdatePolicy AutoScalingReplacingUpdate (WillReplace: true)';
   } else if (change.prefixRename !== undefined) {
-    // go-to-k/cdkd#7324: the declared name is unchanged; its derivation moved.
     replacementReason = prefixRenameReason(change.prefixRename);
   } else {
-    replacementReason = `immutable properties changed: ${change.propertyChanges
-      ?.filter((pc) => pc.requiresReplacement)
-      .map((pc) => pc.path)
-      .join(', ')}`;
+    const immutablePaths = (change.propertyChanges ?? [])
+      .filter((pc) => pc.requiresReplacement)
+      .map((pc) => pc.path);
+    if (immutablePaths.length > 0) {
+      replacementReason = `immutable properties changed: ${immutablePaths.join(', ')}`;
+    } else if (lostWithParent !== undefined) {
+      replacementReason = `stored in ${lostWithParent}, which was re-created under the same id`;
+    } else if (typeChanged) {
+      replacementReason = 'resource type changed';
+    } else {
+      replacementReason = 'replacement required';
+    }
   }
   engine.logger.info(
     safeMsg`Replacing ${logicalId} (${typeChanged ? `${oldResourceType} -> ${resourceType}` : resourceType}) - ${replacementReason}`
   );
 
-  // The new (replacement) resource gets a fresh routing decision —
-  // a property the SDK provider used to leave unwritten may now be
-  // wired, or vice versa. The OLD resource's delete uses the
-  // state-recorded layer (sticky) so a CC-managed legacy is
-  // deleted via CC even if the template now would land on SDK.
-  //
-  // When the recreate is driven by `--recreate-via-cc-api`, pass
-  // an explicit `provisionedBy: 'cc-api'` hint so the routing
-  // decision tree's rule 2 ("sticky CC") returns CC even when
-  // the template itself has no SDK-unwired property. The new
-  // physical id then stamps `provisionedBy: 'cc-api'` on state
-  // and all subsequent ops stick to CC.
-  //
-  // #651: `--recreate-via-sdk-provider` is the reverse — force
-  // `provisionedBy: 'sdk'` so the routing decision returns the
-  // SDK provider even though the current state record sticks at
-  // 'cc-api'. The new physical id stamps `provisionedBy: 'sdk'`.
   const recreateDirectionHint: 'sdk' | 'cc-api' | undefined = recreateViaCcApi
     ? 'cc-api'
     : recreateViaSdkProvider
@@ -194,20 +160,11 @@ export async function updateByReplacement(
     resourceType,
     properties: resolvedProps,
     ...(recreateDirectionHint && { provisionedBy: recreateDirectionHint }),
-    // Issue #3713: the baseline an unrecognized property is compared
-    // against. A replacement mints a NEW physical resource, but one
-    // replacing a resource that deployed with the key unchanged keeps
-    // its route — on presence, a typo CloudFormation would reject but
-    // the SDK route tolerated would fail the replacement instead.
-    // Inert for the sticky-escape: without a `'cc-api'` record hint
-    // rule 2 is not consulted, and with one `forceCcApi` pins it.
+    // previousProperties: an unrecognized key already deployed unchanged keeps its route instead
+    // of failing the replacement.
     previousProperties: currentResource.properties,
-    // Issue #2719: `--recreate-via-cc-api` passes `provisionedBy:
-    // 'cc-api'` as a HINT, and for a type with an `'sdk-coverage'`
-    // exemption the sticky-escape would read that hint and divert the
-    // resource straight back to the SDK provider -- turning the user's
-    // explicit "recreate this through Cloud Control" into a no-op.
-    // Pinning here is what keeps the flag meaning what it says.
+    // forceCcApi: without it the sticky-escape diverts an 'sdk-coverage' exempt type back to the
+    // SDK provider, ignoring --recreate-via-cc-api.
     ...(recreateViaCcApi && { forceCcApi: true }),
   });
   const replaceProvider = replaceDecision.provider;
@@ -215,7 +172,6 @@ export async function updateByReplacement(
     replaceDecision.provisionedBy === 'cc-api'
       ? preparePropertiesForCcApi(engine.providerRegistry, resourceType, resolvedProps, logicalId)
       : resolvedProps;
-  // go-to-k/cdkd#6309: sent with the new resource's Create, then recorded.
   const typedPayloadLeaves = customResourcePayloadLeaves(
     resourceType,
     template?.Resources?.[logicalId]?.Properties,
@@ -224,56 +180,27 @@ export async function updateByReplacement(
     engine.noEchoRun.noEchoConditions,
     stateResources
   );
-  // go-to-k/cdkd#7400: the new resource's request StackId, sent and recorded.
   const customResourceStackId = await customResourceStackIdFor(engine, resourceType, stackName);
 
-  // Order: property-driven replacement (immutable prop changed)
-  // creates the NEW resource first so the old survives a CREATE
-  // failure — matches CFn's safe-replacement order. The
-  // `--recreate-via-cc-api` flag (#615) instead destroys the OLD
-  // resource first: the user-named recreate target almost always
-  // has a user-supplied physical name (e.g. `functionName: 'foo'`),
-  // and a create-first attempt with the same name collides with
-  // the existing resource. Brief deletion-window downtime is the
-  // explicit cost of opting into recreate; the design doc § 2
-  // calls this out as "Old physical resource: destroyed via SDK
-  // Provider ... New physical resource: created via CC API",
-  // i.e. destroy-then-create — except when the template also renames
-  // the target (go-to-k/cdkd#3931): the old resource then does not
-  // hold the new name, so `createFirstThenDeleteOld` creates first.
-  // (`updateReplacePolicy` is read once in `update/finish.ts`, before the stateful
-  // guard, and reused here.)
-  //
-  // Issue #2668: BOTH inputs come from the state record. The layer
-  // always did; the TYPE used to be the template's, so on a Type change
-  // the old resource's delete was dispatched at the NEW type's provider
-  // — a loud API error, a silent leak, or (where the two types'
-  // physical-id namespaces overlap) the deletion of an unrelated live
-  // resource of the new type.
+  // Old resource's type and layer both come from state: a Type change must not dispatch its delete
+  // to the new type's provider.
   const oldDeleteRoute = engine.providerRegistry.getProviderFor({
     resourceType: oldResourceType,
     provisionedBy: currentResource.provisionedBy,
   });
   const oldDeleteProvider = oldDeleteRoute.provider;
 
-  // Whether an EQUAL physical id on the two halves names the SAME
-  // resource — what the two name-idempotent guards below assume. True
-  // within one type; across a Type change only for the custom-resource
-  // family (`equalIdNamesSameResource` has the reasoning).
+  // An equal physical id across a Type change is a different resource, except in the
+  // custom-resource family.
   const equalIdIsSameResource = equalIdNamesSameResource({
     oldType: oldResourceType,
     newType: resourceType,
     createLayer: replaceDecision.provisionedBy,
-    // Issue #3892: a Glue table's id is placed by DatabaseName, so an
-    // equal id can be a genuinely new table in another database.
     oldProperties: currentResource.properties,
     newProperties: resolvedProps,
     physicalId: currentResource.physicalId,
   });
 
-  // go-to-k/cdkd#3937 / #3931: a name KNOWN to move off the one the old
-  // resource holds, probed where the create would adopt a taken one.
-  // Before any arm below creates or deletes anything.
   const nameChange = await checkedReplacementNameChange(engine.replacementDeps(), {
     logicalId,
     resourceType,
@@ -291,20 +218,12 @@ export async function updateByReplacement(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- shape varies by ResourceProvider impl
   let createResult: any;
   if (recreateFlagged && nameChange !== undefined) {
-    // go-to-k/cdkd#3931: the destroy-then-create below exists to free
-    // a name the old resource holds; this one moves to another, so the
-    // old resource is deleted only once its replacement exists — and,
-    // under Retain, a collision is refused at once rather than retried
-    // as a late name release.
     const retainOld = updateReplacePolicy === 'Retain';
     const recreateFlagName = recreateViaCcApi
       ? '--recreate-via-cc-api'
       : '--recreate-via-sdk-provider';
     if (retainOld) {
-      // Issue #2603, as on the destroy-then-create arm.
       engine.replacementRun.retainedOldOnReplacement.add(logicalId);
-      // go-to-k/cdkd#4438: the kept resource still holds this stack's create
-      // token, so the create below must not send it again.
       await noteRetainedResource(oldResourceType, logicalId);
       engine.logger.warn(
         safeMsg`  ⚠ ${logicalId} has UpdateReplacePolicy: Retain — ${recreateFlagName} leaves the old physical resource (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}) in place, no longer tracked by cdkd.`
@@ -354,9 +273,6 @@ export async function updateByReplacement(
       recreateViaCcApi,
       typedPayloadLeaves,
       customResourceStackId,
-      // go-to-k/cdkd#6589: the records that still depend on the old resource
-      // and whose template definition still references it, named if AWS
-      // refuses its delete because something uses it.
       sameStackDependents: Object.entries(stateResources)
         .filter(([id, record]) => {
           if (id === logicalId) return false;
@@ -393,15 +309,10 @@ export async function updateByReplacement(
       typedPayloadLeaves,
       customResourceStackId,
       nameChange,
-      // go-to-k/cdkd#6437: the old group goes only once the new one serves.
       awaitInService: policyReplacement === true,
     });
   }
 
-  // Issue #2274: the replacement path re-CREATES, so the fresh create
-  // result carries its own `NoEcho` declaration and must register it —
-  // the create arm's registration is in a different `case` and does not
-  // run here.
   registerNoEchoAttributes(
     engine.secretsRun,
     engine.maskingDeps(),
@@ -412,13 +323,24 @@ export async function updateByReplacement(
     stackName
   );
 
-  // go-to-k/cdkd#4411: the new resource holds the old one's physical id, so
-  // the old one was destroyed first (every arm above refuses an equal id
-  // whose old resource survived: the name-idempotent and Retain guards), and
-  // whatever AWS stored inside it went with it. Read by the UPDATE arm of
-  // each resource that may be such a child.
   if (equalIdIsSameResource && createResult.physicalId === currentResource.physicalId) {
     engine.replacementRun.recreatedUnderSameId.add(logicalId);
+  }
+  // The plan promoted no reader of a child it never planned to replace; a NoEcho-fed
+  // replacement is raised only at deploy time, so its readers were not promoted either.
+  if (
+    lostWithParent !== undefined &&
+    !(change.propertyChanges ?? []).some(
+      (pc) => pc.requiresReplacement && pc.noEchoPromoted !== true
+    )
+  ) {
+    markReplacedFromInPlaceRow(engine.replacementRun, {
+      logicalId,
+      resourceType,
+      newPhysicalId: createResult.physicalId,
+      oldRecord: currentResource,
+      resolvedProperties: resolvedProps,
+    });
   }
 
   const recordedReplacementProperties = propertiesToRecord(
@@ -432,7 +354,6 @@ export async function updateByReplacement(
     ...nameGenerationFields,
     resourceType,
     properties: recordedReplacementProperties,
-    // #2790: a new physical resource, so its evidence is rebuilt, never carried.
     ...acceptedCreateOnlyDropsField(
       recordedReplacementProperties,
       resourceType,
@@ -440,23 +361,18 @@ export async function updateByReplacement(
       'new-resource'
     ),
     ...(createResult.attributes && { attributes: createResult.attributes }),
-    // go-to-k/cdkd#3869: the new resource's create result is authoritative.
     ...secretNamedAttributesField(createResult),
     ...(dependencies && dependencies.length > 0 && { dependencies }),
     ...extractTemplateAttributes(template, logicalId),
     provisionedBy: replaceDecision.provisionedBy,
-    ...baselinePendingField(engine.options, replaceProvider), // #8575: until the drain installs it
-    // go-to-k/cdkd#6309: positions of the bag this replacement wrote, for the
-    // new resource's later `Update` / `Delete` payloads.
+    ...baselinePendingField(engine.options, replaceProvider),
     ...customResourcePayloadLeavesField(typedPayloadLeaves),
     ...customResourceStackIdField(customResourceStackId),
   };
   engine.stackRecordsView?.ccCreateKeys?.record(logicalId, stateResources[logicalId]);
-  // State now holds the resource, so no later failure journals an orphan (#5511).
+  // State now holds the resource, so no later failure may journal it as an orphan.
   clearCreatedReport();
   engine.recordInlinePolicyWrite(logicalId, 'create');
-  // go-to-k/cdkd#4656: a new resource, so its echo fidelity is read afresh
-  // (whatever this deploy read of the old one is dropped).
   await establishNoEchoEchoFidelity(
     engine.noEchoRun,
     engine.noEchoDeps(),
@@ -476,7 +392,6 @@ export async function updateByReplacement(
     { afterOwnWrite: true },
     updateSecrets,
     undefined,
-    // go-to-k/cdkd#8171: the keys the replacement's create reports it wrote.
     ownWriteSentOf(createResult)
   );
 
@@ -484,9 +399,6 @@ export async function updateByReplacement(
   if (progress) progress.current++;
   const replacePrefix = progress ? `[${progress.current}/${progress.total}] ` : '  ';
   renderer.removeTask(logicalId);
-  // go-to-k/cdkd#4043 (review CODE m1): the old resource's delete was skipped
-  // (`provisionResource` turns the row into a partial update), so the line
-  // says so instead of a clean `replaced`.
   const replacedSkip = engine.replacementRun.replacedDeleteSkips.get(logicalId);
   const replacedLine = safeMsg`${replacePrefix}${yellow('↻')} ${bold(logicalId)} ${gray(`(${resourceType})`)} ${yellow('replaced')}`;
   if (replacedSkip !== undefined) {

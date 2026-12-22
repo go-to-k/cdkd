@@ -1,8 +1,3 @@
-/**
- * `cdkd local run-task <target>`. The implementation lives in
- * `./local-run-task/*.ts`; this module keeps the command factory and re-exports
- * every name it exported before the split, so importers and tests are unchanged.
- */
 import { Command, InvalidArgumentError, Option } from 'commander';
 import {
   appOptions,
@@ -147,20 +142,15 @@ export function createLocalRunTaskCommand(): Command {
     )
     .action(withErrorHandling(localRunTaskCommand));
 
-  // The same flag family `start-service` / `start-alb` inherit from cdk-local's
-  // engine (go-to-k/cdkd#5768).
   addImageOverrideOptions(cmd);
   [...commonOptions, ...appOptions, ...contextOptions, ...stateOptions].forEach((opt) =>
     cmd.addOption(opt)
   );
   cmd.addOption(regionOption);
-  // `--aws-emulator [url]` / `--ca-bundle <file>` (go-to-k/cdkd#6131, #6132),
-  // the same spelling the cdk-local engine commands register.
   addAwsEndpointOptions(cmd);
   return cmd;
 }
 
-/** `--wait-timeout`: a whole number of seconds, at least 1. */
 function parseWaitTimeout(value: string): number {
   const n = Number(value);
   if (!/^\d+$/.test(value.trim()) || !Number.isSafeInteger(n) || n < 1) {

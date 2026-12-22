@@ -45,18 +45,11 @@ import {
 } from '../iam-policy/principal-identity.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
-/**
- * go-to-k/cdkd#6722: `AddUserToGroup` / `RemoveUserFromGroup` name both the
- * group and the user, either of which may be a same-named principal cdkd did
- * not create: each membership write is compared through
- * {@link compareMembershipWrites} first.
- */
 const MEMBERSHIP_OWNER: PolicyOwner = {
   label: 'IAM UserToGroupAddition',
   resourceType: 'AWS::IAM::UserToGroupAddition',
   membership: true,
 };
-/** One user in one group; IAM names are case-insensitive. */
 const membershipKey = (group: string, user: string): string =>
   JSON.stringify([group.toLowerCase(), user.toLowerCase()]);
 
@@ -65,11 +58,6 @@ const membership = (group: string, user: string): MembershipPrincipals => [
   ['user', user],
 ];
 
-/**
- * `createUserToGroupAddition`'s pre-flight: every check it makes on the bag
- * before any AWS call, run before a destroy-then-create replacement's delete
- * too (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function userToGroupAdditionPreflight(
   logicalId: string,
   resourceType: string,
@@ -78,7 +66,6 @@ export function userToGroupAdditionPreflight(
   const groupName = properties['GroupName'] as string;
   const read = readPrincipalLists({ Users: properties['Users'] });
   if ('malformed' in read) {
-    // Before any call (go-to-k/cdkd#3888).
     throw new ProvisioningError(
       `Users of IAM UserToGroupAddition ${logicalId} is not a list of IAM user names — no ` +
         `user was added to the group`,
@@ -124,7 +111,6 @@ export async function createUserToGroupAddition(
 
     log.debug(`Successfully created IAM UserToGroupAddition ${logicalId}`);
 
-    // Physical ID is the logical ID (no AWS-generated ID for this resource)
     return {
       physicalId: logicalId,
     };
@@ -133,7 +119,6 @@ export async function createUserToGroupAddition(
   }
 }
 
-/** go-to-k/cdkd#6722: the memberships the create adds, each in-stack principal compared. */
 async function compareAdditionCreate(
   this: IAMUserGroupProvider,
   logicalId: string,
@@ -153,7 +138,6 @@ async function compareAdditionCreate(
   });
 }
 
-/** What `createUserToGroupAddition` throws for `error`, masked. */
 function wrapAdditionCreateError(
   provider: IAMUserGroupProvider,
   logicalId: string,
@@ -161,7 +145,6 @@ function wrapAdditionCreateError(
   log: MaskedLogSinks,
   error: unknown
 ): Error {
-  // The identity refusals: already worded (no AWS text) and marked.
   if (error instanceof RecordedIdentityError) return error;
   const cause = error instanceof Error ? error : undefined;
   return provider.wrapMaskedError(
@@ -178,11 +161,6 @@ function wrapAdditionCreateError(
   );
 }
 
-/**
- * `createUserToGroupAddition`'s pre-flight and its read-then-refuse compare
- * (go-to-k/cdkd#6722), awaited by a destroy-then-create replacement before
- * its delete (go-to-k/cdkd#7632). Reads only.
- */
 export async function additionCreateReadChecks(
   this: IAMUserGroupProvider,
   logicalId: string,
@@ -225,17 +203,11 @@ export async function updateUserToGroupAddition(
   const newUsers = new Set(users.next.Users ?? []);
   const oldGroupName = previousProperties['GroupName'] as string;
   const oldUsers = new Set(users.prev.Users ?? []);
-  // A GroupName respelled only in case names the same group (go-to-k/cdkd#6774):
-  // not a move, which would remove every user and re-add them.
   const groupMoved =
     Boolean(oldGroupName) && oldGroupName.toLowerCase() !== groupName?.toLowerCase();
-  // go-to-k/cdkd#6774: in the same group, a user respelled only in case is
-  // neither added nor removed.
   const { added, removed } = diffPrincipalNames(users.next.Users, users.prev.Users);
 
   try {
-    // go-to-k/cdkd#6722: the memberships the arms below add and remove,
-    // compared before any write.
     const skipRemoval = await compareMembershipWrites({
       client: this.iamClient,
       owner: MEMBERSHIP_OWNER,
@@ -248,7 +220,6 @@ export async function updateUserToGroupAddition(
       operation: 'update',
       warn: (message) => log.warn(message),
     });
-    // If group changed, remove from old group and add to new group
     if (groupMoved) {
       for (const userName of oldUsers) {
         throwIfDeadlineExpired();
@@ -276,7 +247,6 @@ export async function updateUserToGroupAddition(
         );
       }
     } else {
-      // Same group: add new users, remove old users
       for (const userName of added) {
         throwIfDeadlineExpired();
         await this.iamClient.send(
@@ -312,7 +282,6 @@ export async function updateUserToGroupAddition(
       wasReplaced: false,
     };
   } catch (error) {
-    // The identity refusals: already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
@@ -338,35 +307,10 @@ export async function deleteUserToGroupAddition(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
-  // UserToGroupAddition is metadata-only (RemoveUserFromGroup); the
-  // "skipping" returns below trigger when input properties are missing,
-  // not when AWS reports the user/group missing, so the region check
-  // does not apply here. The context is read only for the destroy's
-  // secret-principal opt-in (go-to-k/cdkd#4150).
-  //
-  // Issue #1770 re-judged both arms and CONVERTED them to `'skipped'`. They
-  // logged at DEBUG, which reads as "routine, nothing to do" — but it is not:
-  // `GroupName` and `Users` are both REQUIRED by the CloudFormation schema
-  // for AWS::IAM::UserToGroupAddition, and `createUserToGroupAddition` above
-  // THROWS on either being absent, so a record missing one cannot have come
-  // from a successful create — it is CORRUPT, not empty. The memberships its
-  // AddUserToGroup calls made therefore survive the destroy, and the users
-  // keep every permission the group grants. That is exactly "cdkd could not
-  // address it", and it is why the level is now WARN — a skip preserves state
-  // and exits non-zero, and the user needs to see why at normal verbosity.
-  //
-  // An empty `Users: []` is a genuinely different shape and stays a
-  // `deleted`: an array is truthy, so it falls through to the loop below and
-  // correctly does nothing. Its producer is UPDATE, not create —
-  // `updateUserToGroupAddition` diffs against the new list, so an EMPTY desired
-  // `Users: []` removes every old user and records `[]`.
-  // (Create cannot produce it: it rejects `users.length === 0`.)
+  // Missing GroupName/Users is corrupt state (both required), hence 'skipped'; an empty `Users:
+  // []` is valid and stays 'deleted'.
   this.logger.debug(`Deleting IAM UserToGroupAddition ${logicalId}`);
 
-  // Neither arm has a second source to fall back on, unlike the
-  // Lambda-permission / IAM-policy arms: `RemoveUserFromGroup` is addressed
-  // by GroupName + UserName, and this resource's physicalId is just the
-  // logicalId (see `createUserToGroupAddition`), so it names neither.
   if (!properties) {
     this.logger.warn(
       `No properties for UserToGroupAddition ${logicalId}, skipping deletion — GroupName and ` +
@@ -374,7 +318,6 @@ export async function deleteUserToGroupAddition(
         `the group memberships are LEFT IN PLACE, UNLESS the group or the users are ` +
         `themselves part of this stack (their own deletes remove exactly these memberships, ` +
         `and then only the cdkd record is stale — clear it with ` +
-        // go-to-k/cdkd#4602: the whole-stack form only on a stack destroy.
         `${stateOrphanRecordRemedy(context, logicalId)}). ` +
         `Otherwise restore the record's properties in state.json and re-run, or remove the ` +
         `users from the group by hand. ${DEPLOY_SKIP_CAVEAT}`
@@ -399,8 +342,6 @@ export async function deleteUserToGroupAddition(
     return { outcome: 'skipped', reason: MEMBERSHIP_MISSING_FIELDS_SKIP_REASON };
   }
 
-  // go-to-k/cdkd#3952: Users is read below (a redacted entry is malformed
-  // there); GroupName is the other half of the address.
   const redactedGroup = redactedDeleteAddressSkip(
     this.logger,
     logicalId,
@@ -410,28 +351,18 @@ export async function deleteUserToGroupAddition(
   );
   if (redactedGroup) return redactedGroup;
 
-  // A present `Users` that is not a list of IAM user names (go-to-k/cdkd#3888):
-  // refused before any call rather than guessing which users it names.
   const read = readPrincipalLists({ Users: properties['Users'] });
-  // go-to-k/cdkd#4150: a Users list that is malformed ONLY because it holds
-  // secret references is resolved, on a caller that opts in (a destroy), to
-  // the users the CURRENT secret value names; see
-  // `DeleteContext.resolveSecretDerivedPrincipals` for why a deploy must not.
   let users: string[] | undefined = 'malformed' in read ? undefined : read.lists.Users;
   let mask: (text: string) => string = (text) => text;
   let maskError: <T>(error: T) => T = (error) => error;
   let resolvedNames: ReadonlySet<string> = new Set();
   const memo = context?.resolveSecretDerivedPrincipals?.retryMemo;
   const optIn = context?.resolveSecretDerivedPrincipals;
-  // A mask never resolves, so a list holding one is not attempted (and its
-  // skip does not say "fix that and re-run").
   const resolutionAttempted =
     'malformed' in read &&
     optIn !== undefined &&
     isResolvableSecretPrincipalList(properties['Users']);
   if (resolutionAttempted) {
-    // A retry of this delete reuses the first attempt's resolution (and does
-    // not repeat its warning).
     const reused = memo?.resolved;
     const resolved =
       reused ??
@@ -458,8 +389,6 @@ export async function deleteUserToGroupAddition(
     }
   }
   if ('malformed' in read && users === undefined) {
-    // The same parent clause the missing-fields arm carries: a group or users
-    // deleted by this destroy remove exactly these memberships.
     const repair =
       read.secretDerived.length > 0
         ? 'The recorded Users is secret-derived (cdkd keeps the dynamic reference or its mask ' +
@@ -483,23 +412,12 @@ export async function deleteUserToGroupAddition(
     return { outcome: 'skipped', reason: MEMBERSHIP_MALFORMED_USERS_SKIP_REASON };
   }
 
-  // go-to-k/cdkd#4150: a user the secret's CURRENT value names outside the
-  // group means the value may have rotated since the membership was added,
-  // so a user only the OLD value named may still be a member. Reporting
-  // DELETED would drop the record, the last trace of that membership.
-  // `RemoveUserFromGroup` does NOT say so: for an existing user outside the
-  // group it SUCCEEDS (measured), so membership is read first, from
-  // `ListGroupsForUser` (paginated; a user holds at most 10 groups), for
-  // each user a secret supplied that this delete has not removed already.
+  // `RemoveUserFromGroup` succeeds for a non-member, so read membership first: a rotated secret
+  // may leave the old user in the group.
   let secretUserNotMember = false;
-  // go-to-k/cdkd#4946: each removal is part of the delete itself, so a
-  // refusal after one leaves a partial membership, never a whole survivor.
   let removedAny = false;
-  // go-to-k/cdkd#7372: `AddUserToGroup` succeeds for a member already in the
-  // group (measured), so a construct renamed (its new logical id created
-  // before this one is deleted) leaves two records of one membership. A
-  // membership a surviving record names stays. IAM names are
-  // case-insensitive.
+  // `AddUserToGroup` succeeds for an existing member, so two records can name one membership; keep
+  // it if a survivor names it.
   const held = membersHeldBySurvivors(resourceType, logicalId, (record) => {
     const group = record.properties?.['GroupName'];
     const listed = readPrincipalLists({ Users: record.properties?.['Users'] });
@@ -519,11 +437,6 @@ export async function deleteUserToGroupAddition(
   }
   users = users?.filter((user) => keptFor(user) === undefined);
   try {
-    // go-to-k/cdkd#6722: a group or user of this stack whose name another
-    // principal now holds refuses the delete before any removal (the record
-    // is kept). A name a secret resolved is compared too: an in-stack record
-    // holds the resolved name as its physical id. The refusal names logical
-    // ids only.
     await compareMembershipWrites({
       client: this.iamClient,
       owner: MEMBERSHIP_OWNER,
@@ -543,8 +456,6 @@ export async function deleteUserToGroupAddition(
       ) {
         let isMember: boolean;
         try {
-          // IAM names are case-insensitive: a recorded GroupName in another
-          // case names the same group.
           const wanted = groupName.toLowerCase();
           isMember = (await this.readLiveGroups(userName)).some((g) => g.toLowerCase() === wanted);
         } catch (error) {
@@ -571,8 +482,6 @@ export async function deleteUserToGroupAddition(
         if (!(error instanceof NoSuchEntityException)) {
           throw error;
         }
-        // An earlier attempt of THIS delete (the runner's retry) removing it
-        // is not a rotation; a user gone since the membership read above is.
         if (
           resolvedNames.has(userName) &&
           memo?.detached.has(injectiveKey('Users', userName)) !== true
@@ -590,16 +499,10 @@ export async function deleteUserToGroupAddition(
     }
     this.logger.debug(`Successfully deleted IAM UserToGroupAddition ${logicalId}`);
   } catch (error) {
-    // go-to-k/cdkd#4150: the whole chain is masked, cause included — an SDK
-    // error body can quote a principal name resolved from a secret. The
-    // clone keeps each link's prototype, `$metadata` and markers, so the
-    // retry classifiers read it as before.
-    // The identity refusals: worded by cdkd (logical ids only) and marked.
+    // An SDK error can quote a secret-resolved principal name, so mask the whole chain, cause
+    // included.
     if (error instanceof RecordedIdentityError) throw error;
     const cause = error instanceof Error ? error : undefined;
-    // The marks survive `maskError`'s clone of the chain. An AWS-authored
-    // failure is named by its class (`wrapMaskedError`, issue #2319), its text
-    // logged at debug through the operation's masker as well as `mask`.
     const opMask = createMaskedLogSinks(this.logger, context?.maskSecrets).mask;
     const failure = this.wrapMaskedError(
       (text) => mask(opMask(text)),

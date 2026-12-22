@@ -11,12 +11,6 @@ import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 
-/**
- * VPC context provider
- *
- * Discovers VPC details including subnets, route tables, and AZs.
- * CDK provider type: "vpc-provider"
- */
 export class VpcContextProvider implements ContextProvider {
   private logger = getLogger().child('VpcContextProvider');
   private awsConfig: ContextProviderAwsConfig | undefined;
@@ -37,7 +31,6 @@ export class VpcContextProvider implements ContextProvider {
     const client = new EC2Client({ ...ambientClientDefaults(), ...(region && { region }) });
 
     try {
-      // 1. Find VPC
       const vpcFilters: Filter[] = filter
         ? Object.entries(filter).map(([name, value]) => ({
             Name: name,
@@ -62,7 +55,6 @@ export class VpcContextProvider implements ContextProvider {
       const vpcId = vpc.VpcId!;
       this.logger.debug(`Found VPC: ${vpcId}`);
 
-      // 2. Get subnets
       const subnetsResponse = await client.send(
         new DescribeSubnetsCommand({
           Filters: [{ Name: 'vpc-id', Values: [vpcId] }],
@@ -70,7 +62,6 @@ export class VpcContextProvider implements ContextProvider {
       );
       const subnets = subnetsResponse.Subnets ?? [];
 
-      // 3. Get route tables
       const rtResponse = await client.send(
         new DescribeRouteTablesCommand({
           Filters: [{ Name: 'vpc-id', Values: [vpcId] }],
@@ -78,7 +69,6 @@ export class VpcContextProvider implements ContextProvider {
       );
       const routeTables = rtResponse.RouteTables ?? [];
 
-      // Build subnet → route table mapping
       const subnetRouteTableMap = new Map<string, string>();
       let mainRouteTableId: string | undefined;
       for (const rt of routeTables) {
@@ -92,7 +82,6 @@ export class VpcContextProvider implements ContextProvider {
         }
       }
 
-      // 4. Classify subnets
       const routeTableInfos = routeTables.map((rt) => ({
         routeTableId: rt.RouteTableId ?? '',
         routes: (rt.Routes ?? []).map((r) => ({
@@ -109,14 +98,12 @@ export class VpcContextProvider implements ContextProvider {
         subnetGroupNameTag
       );
 
-      // Sort by AZ for consistent ordering
       const sortByAz = (a: SubnetInfo, b: SubnetInfo) => a.az.localeCompare(b.az);
 
       const publicSubnets = classifiedSubnets.filter((s) => s.type === 'Public').sort(sortByAz);
       const privateSubnets = classifiedSubnets.filter((s) => s.type === 'Private').sort(sortByAz);
       const isolatedSubnets = classifiedSubnets.filter((s) => s.type === 'Isolated').sort(sortByAz);
 
-      // 5. Get VPN gateway (optional)
       let vpnGatewayId: string | undefined;
       if (returnVpnGateways !== false) {
         const vpnResponse = await client.send(
@@ -130,7 +117,6 @@ export class VpcContextProvider implements ContextProvider {
         vpnGatewayId = vpnResponse.VpnGateways?.[0]?.VpnGatewayId;
       }
 
-      // 6. Build result
       const azs = [...new Set(subnets.map((s) => s.AvailabilityZone!))].sort();
 
       const result: Record<string, unknown> = {
@@ -167,9 +153,6 @@ export class VpcContextProvider implements ContextProvider {
     }
   }
 
-  /**
-   * Classify subnets as Public, Private, or Isolated
-   */
   private classifySubnets(
     subnets: Subnet[],
     subnetRouteTableMap: Map<string, string>,
@@ -180,7 +163,6 @@ export class VpcContextProvider implements ContextProvider {
     }[],
     subnetGroupNameTag: string
   ): SubnetInfo[] {
-    // Build route table → has IGW/NAT mapping
     const rtHasIgw = new Map<string, boolean>();
     const rtHasNat = new Map<string, boolean>();
     for (const rt of routeTables) {
@@ -195,15 +177,12 @@ export class VpcContextProvider implements ContextProvider {
       const az = subnet.AvailabilityZone!;
       const routeTableId = subnetRouteTableMap.get(subnetId) || mainRouteTableId || '';
 
-      // Determine type from tags first
       const tags = subnet.Tags ?? [];
       const nameTag = tags.find((t) => t.Key === subnetGroupNameTag);
       let name = nameTag?.Value || '';
 
-      // Determine type
       let type: 'Public' | 'Private' | 'Isolated';
       if (nameTag?.Value) {
-        // Trust tag-based classification
         const lowerName = nameTag.Value.toLowerCase();
         if (lowerName.includes('public')) {
           type = 'Public';
@@ -212,7 +191,6 @@ export class VpcContextProvider implements ContextProvider {
         } else if (lowerName.includes('isolated')) {
           type = 'Isolated';
         } else {
-          // Fall back to route analysis
           type = this.classifyByRoute(routeTableId, rtHasIgw, rtHasNat, subnet);
         }
       } else {
@@ -239,9 +217,6 @@ export class VpcContextProvider implements ContextProvider {
     return 'Isolated';
   }
 
-  /**
-   * Build subnet groups for asymmetric subnet support
-   */
   private buildSubnetGroups(subnets: SubnetInfo[]): unknown[] {
     const groups = new Map<string, SubnetInfo[]>();
     for (const subnet of subnets) {

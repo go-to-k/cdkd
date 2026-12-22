@@ -2,44 +2,14 @@ import { subTarget } from '../utils/sub-target.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { stackInstanceIdCarriedFrom, type ResourceState, type StackState } from '../types/state.js';
 import { defineOwnKey, hasOwnKey, hasPlainPrototype } from '../utils/own-keys.js';
+import { dropHeldSuperseded } from '../deployment/superseded-resources.js';
 import { retiredNameGenerationsAfter, withNameGenerationReached } from './name-generation.js';
 
-/**
- * One logical-id rename `cdkd refactor` applies to a stack's record
- * (go-to-k/cdkd#5201): the record held under `from` moves to `to` unchanged,
- * so the AWS resource it names is kept rather than replaced.
- */
 export interface LogicalIdRename {
   from: string;
   to: string;
 }
 
-/**
- * The record `state` becomes once every rename in `renames` is applied. Pure:
- * nothing is read from or written to AWS, because under cdkd a resource's
- * identity IS its state record.
- *
- * - The moved record keeps every field verbatim (physical id, attributes,
- *   observed baseline, secret bookkeeping), takes the template's
- *   `aws:cdk:path` for its new id, and raises its name-generation high-water
- *   mark past any generation the NEW id retired earlier, so a later
- *   replacement never asks AWS for a name an earlier copy of that id held.
- * - The OLD id's generation is retired, so re-adding the old logical id later
- *   asks for the next generation's name instead of the one the renamed
- *   resource still holds (a stack with a `stackInstanceId`; a legacy stack
- *   has no generations to retire).
- * - Every other record's `dependencies`, and any `Ref` / `Fn::GetAtt` /
- *   `Fn::Sub` naming an old id that its `properties` or `attributes` still
- *   hold unresolved, are rewritten to the new id.
- * - A superseded record (`supersededResources`) labelled with an old id is
- *   relabelled, as its replacement's record moved; it and every rollback-orphan
- *   record have their references rewritten as the live records do.
- * - `skippedOutputs` is DROPPED, as by every writer that rebuilds state
- *   outside a deploy (the flat rule on that field's doc).
- *
- * Throws on a rename the caller should have refused: an `from` not in
- * `resources`, a `to` already there, or an id named twice.
- */
 export function applyLogicalIdRenames(
   state: StackState,
   renames: readonly LogicalIdRename[],
@@ -103,8 +73,6 @@ export function applyLogicalIdRenames(
         };
       }),
     }),
-    // A rollback-orphan record keeps its own logical id (the refactor refuses
-    // to rename one), but a dependency it names may be a renamed id.
     ...(Array.isArray(state.orphans) && {
       orphans: state.orphans.map((entry) =>
         entry === null || typeof entry !== 'object'
@@ -116,7 +84,6 @@ export function applyLogicalIdRenames(
   };
 }
 
-/** The template resource's `aws:cdk:path`, when it declares one. */
 function constructPathOf(template: CloudFormationTemplate, logicalId: string): string | undefined {
   const resources = template.Resources ?? {};
   if (!hasOwnKey(resources, logicalId)) return undefined;
@@ -126,11 +93,6 @@ function constructPathOf(template: CloudFormationTemplate, logicalId: string): s
   return typeof path === 'string' ? path : undefined;
 }
 
-/**
- * `record` with every reference to a renamed id rewritten. A value this walk
- * cannot read (a non-object entry, a non-array `dependencies`) is returned
- * verbatim: a refactor renames, it never repairs or reshapes a record.
- */
 function rewriteRecordReferences(
   record: ResourceState,
   renames: ReadonlyMap<string, string>
@@ -159,12 +121,6 @@ function rewriteRecordReferences(
   return out;
 }
 
-/**
- * `value` with each `Ref` / `Fn::GetAtt` / `Fn::Sub` reference to a renamed
- * logical id pointed at its new id. A `Fn::Sub` placeholder that its own
- * variable map defines is a variable, not a resource, and is left alone.
- * Exported for its unit tests.
- */
 export function renameReferencesInValue(
   value: unknown,
   renames: ReadonlyMap<string, string>
@@ -226,11 +182,7 @@ function renameSubArgument(arg: unknown, renames: ReadonlyMap<string, string>): 
   return renameReferencesInValue(arg, renames);
 }
 
-/**
- * A `Fn::Sub` template string with each `${Id}` / `${Id.Attr}` placeholder of
- * a renamed id rewritten. `${!Literal}` is CloudFormation's escape for a
- * literal `${`, so it is skipped.
- */
+/** `${!Literal}` is CloudFormation's escape for a literal `${`; skip it. */
 function renameSubTemplate(
   template: string,
   renames: ReadonlyMap<string, string>,
@@ -246,8 +198,6 @@ function renameSubTemplate(
     if (renamed === undefined) return whole;
     const suffix = inner.slice(target.length);
     if (bindings && shadowed.has(renamed + suffix)) {
-      // The destination is a local variable. Keep its existing uses intact
-      // and bind the renamed reference under a fresh, unambiguous key.
       reserved ??= new Set([
         ...shadowed,
         ...renames.values(),
@@ -268,22 +218,11 @@ function renameSubTemplate(
   });
 }
 
-/** One record moving between two stacks (go-to-k/cdkd#5202). */
 export interface LogicalIdMove {
-  /** Its logical id in the source stack. */
   from: string;
-  /** Its logical id in the destination stack. */
   to: string;
 }
 
-/**
- * The SOURCE stack's record once `moves` leave it: each moved record is
- * dropped (its AWS resource is now the destination's), every remaining
- * record's `dependencies` entry naming one is dropped (the reference is now
- * cross-stack), and each moved id's name generation is retired as for any
- * record that leaves a stack. `skippedOutputs` is dropped by the flat rule.
- * Throws on a `from` not in `resources`.
- */
 export function removeMovedRecords(state: StackState, moves: readonly LogicalIdMove[]): StackState {
   const leavingIds = new Set<string>();
   for (const { from } of moves) {
@@ -301,11 +240,14 @@ export function removeMovedRecords(state: StackState, moves: readonly LogicalIdM
     }
     defineOwnKey(resources, logicalId, withoutDependencies(record, leavingIds));
   }
-  const { skippedOutputs: _dropped, ...rest } = state;
+  // A left-behind superseded entry would make the next deploy delete the destination's resource.
+  const carried = { ...state };
+  dropHeldSuperseded(carried, state.resources);
+  const { skippedOutputs: _dropped, ...rest } = carried;
   void _dropped;
   return {
     ...rest,
-    ...stackInstanceIdCarriedFrom(state),
+    ...stackInstanceIdCarriedFrom(carried),
     resources,
     ...retiredNameGenerationsAfter(state, leaving),
     ...(Array.isArray(state.orphans) && {
@@ -319,22 +261,12 @@ export function removeMovedRecords(state: StackState, moves: readonly LogicalIdM
   };
 }
 
-/**
- * The DESTINATION stack's record once `moved` arrive: each record is added
- * under its new logical id verbatim (physical id, attributes, observed
- * baseline and secret bookkeeping), with the template's construct path, its
- * references to the other moved records renamed, its dependencies on records
- * that stayed in the source dropped, and its name-generation high-water mark
- * raised past any generation the destination retired for that id. Throws on
- * a `to` already in `resources`.
- */
 export function insertMovedRecords(
   state: StackState,
   moved: ReadonlyArray<LogicalIdMove & { record: ResourceState; source?: string }>,
   template: CloudFormationTemplate
 ): StackState {
-  // References resolve within the record's OWN source stack: two sources can
-  // move records sharing a logical id (one construct path, two stacks).
+  // Rename within each source stack only: two sources can share a logical id.
   const renamesBySource = new Map<string | undefined, Map<string, string>>();
   for (const m of moved) {
     const group = renamesBySource.get(m.source) ?? new Map<string, string>();
@@ -383,7 +315,6 @@ export function insertMovedRecords(
   };
 }
 
-/** `record` with each `dependencies` entry in `drop` removed; anything unreadable verbatim. */
 function withoutDependencies(record: ResourceState, drop: ReadonlySet<string>): ResourceState {
   if (record === null || typeof record !== 'object' || !Array.isArray(record.dependencies)) {
     return record;

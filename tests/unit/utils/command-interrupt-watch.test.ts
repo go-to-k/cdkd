@@ -13,21 +13,8 @@ import {
 } from '../../../src/provisioning/interrupt-watch.js';
 
 /**
- * Issue #2117 — the command-scoped SIGINT record the destroy commands lacked.
- *
- * These pin the helper in isolation. The wiring into the multi-stack loops is
- * pinned at the command level in `tests/unit/cli/destroy-command-sigint.test.ts`
- * and `tests/unit/cli/state-destroy-command-sigint.test.ts`, because the defect
- * this issue names is a loop reading a stale value — which no test of this file
- * alone can see.
- */
-
-/**
- * Capture stderr by REPLACING `process.stderr.write`.
- *
- * `vi.spyOn` is not equivalent here: the helper writes through the binding it
- * captured, and a passing vitest test hides console output anyway, so the
- * replacement is the only form whose result the assertions can read.
+ * Replace `process.stderr.write` itself; `vi.spyOn` is not equivalent for the binding the helper
+ * captures.
  */
 function captureStderr(): { output: string[]; restore: () => void } {
   const output: string[] = [];
@@ -96,15 +83,6 @@ describe('watchCommandInterrupt (issue #2117)', () => {
 
       expect(exitSpy).toHaveBeenCalledWith(130);
       expect(cap.output.join('')).toContain('Force-quit.');
-      // The HEDGED recovery line, which the shared `interrupt-watch.ts`
-      // force-quit printed in this exact window before this watch took the
-      // window over. Dropping it was a real loss rather than tidying: the
-      // "no lock is held here" reasoning holds only while
-      // `destroy-runner.ts`'s `releaseLock` succeeded, and that call is caught
-      // and merely WARNED — so the one path where a lock really is stranded is
-      // also the path where the user would be left with no recovery command at
-      // all. It stays a placeholder because this handler has no per-stack
-      // context to qualify it with (issue #2170).
       expect(cap.output.join('')).toContain('cdkd force-unlock \'<stack-name>\'');
     } finally {
       cap.restore();
@@ -112,17 +90,10 @@ describe('watchCommandInterrupt (issue #2117)', () => {
   });
 
   it('does NOT print the recovery line on the first signal', () => {
-    // The negative control for the case above: a hedged lock hint on the
-    // graceful notice would train users to run `force-unlock` after every
-    // ordinary Ctrl-C, where the lock IS released on the way out.
     const cap = captureStderr();
     try {
       arm();
       process.emit('SIGINT', 'SIGINT');
-      // A POSITIVE marker first, so the negative below is not satisfied by the
-      // handler printing nothing at all (a silent first signal, an arm() that
-      // no longer registers, a capture that missed the write) — every one of
-      // which would leave a bare `not.toContain` green while saying nothing.
       expect(cap.output.join('')).toContain('will stop before starting another stack');
       expect(cap.output.join('')).not.toContain('cdkd force-unlock');
     } finally {
@@ -131,13 +102,8 @@ describe('watchCommandInterrupt (issue #2117)', () => {
   });
 
   /**
-   * Stand in for `runDestroyForStack`'s own SIGINT handler.
-   *
-   * Load-bearing, and its ABSENCE is what let a blocker ship: the original
-   * version of the in-flight case below installed nothing, so the branch it
-   * meant to pin ("defer, because the runner is armed") passed for the wrong
-   * reason — nobody was listening at all, which is the very state the deferral
-   * must NOT be taken in.
+   * Stands in for the runner's SIGINT handler; without it the deferral case passes because nobody
+   * is listening.
    */
   function installRunnerHandler(): () => void {
     const runnerHandler = (): void => {};
@@ -152,17 +118,11 @@ describe('watchCommandInterrupt (issue #2117)', () => {
     try {
       const watch = arm();
       await watch.runStack(async () => {
-        // Two signals inside the bracket, with a runner handler really
-        // registered. That one owns the escalation because it alone can
-        // release the stack lock and print the `force-unlock` recovery line.
         process.emit('SIGINT', 'SIGINT');
         process.emit('SIGINT', 'SIGINT');
       });
       expect(exitSpy).not.toHaveBeenCalled();
-      // Silent too: the runner prints its own drain notice, and a second one
-      // from here would collide with the live renderer's display.
       expect(cap.output.join('')).toBe('');
-      // ...but the signal is still RECORDED, which is the point of the watch.
       expect(watch.interrupted()).toBe(true);
     } finally {
       removeRunner();
@@ -189,37 +149,20 @@ describe('watchCommandInterrupt (issue #2117)', () => {
   });
 
   it('QUITS instead of deferring when the runner has not armed yet', async () => {
-    // The blocker two independent reviewers found. `runDestroyForStack`
-    // registers its handler ~200 lines in, after the strong-reference
-    // pre-flight scan and the per-stack prompt. Deferring across that window
-    // swallowed the signal entirely: no notice, no exit, no escalation — and
-    // the runner then started with `lock.interrupted` false and deleted the
-    // whole stack the user had just asked to stop.
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const cap = captureStderr();
     try {
       const watch = arm();
       await watch.runStack(async () => {
-        // NO runner handler: this is the pre-registration window.
         process.emit('SIGINT', 'SIGINT');
       });
       expect(exitSpy).toHaveBeenCalledWith(130);
       expect(cap.output.join('')).toContain('armed its per-stack teardown');
-      // The message must be honest about what quitting here does and does not
-      // guarantee. It used to claim flatly "Nothing was deleted and no stack
-      // lock is held", and on a multi-stack run whose earlier stacks already
-      // completed BOTH halves are false — including the lock, for exactly the
-      // reason the second-signal branch above is already hedged:
-      // `destroy-runner.ts` catches a failing `releaseLock` and only warns.
       expect(cap.output.join('')).toContain('No delete was issued for this stack');
-      // Names the run shape both destroy commands have, not `--all`, which
-      // `cdkd state destroy` no longer takes (go-to-k/cdkd#3865).
       expect(cap.output.join('')).toContain(
         'on a multi-stack run, stacks processed earlier are already destroyed'
       );
       expect(cap.output.join('')).not.toContain('no stack lock is held');
-      // Hedged the same way the branch above is, so the user losing the
-      // process is still told how to recover.
       expect(cap.output.join('')).toContain('cdkd force-unlock \'<stack-name>\'');
     } finally {
       cap.restore();
@@ -227,9 +170,6 @@ describe('watchCommandInterrupt (issue #2117)', () => {
   });
 
   it('does NOT count the interrupt-watch latch as a graceful owner', async () => {
-    // `interrupt-watch.ts`'s shared handler is a LATCH, not a shutdown path.
-    // Treating its presence as "someone else will handle this" reintroduces the
-    // swallow one window inward, which is why the count subtracts it.
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const cap = captureStderr();
     beginCommandInterruptScope();
@@ -240,12 +180,7 @@ describe('watchCommandInterrupt (issue #2117)', () => {
       await watch.runStack(async () => {
         process.emit('SIGINT', 'SIGINT');
       });
-      // Still a force-quit: the latch does not make this window graceful.
       expect(exitSpy).toHaveBeenCalledWith(130);
-      // ...and it is the PRE-REGISTRATION force-quit, not the between-stacks
-      // one. Asserting only the exit code cannot tell the two apart, and the
-      // capture was previously created and never read — so the case did not
-      // actually pin which branch the latch failed to divert.
       expect(cap.output.join('')).toContain('armed its per-stack teardown');
     } finally {
       probe.dispose();
@@ -266,7 +201,6 @@ describe('watchCommandInterrupt (issue #2117)', () => {
       expect(exitSpy).not.toHaveBeenCalled();
       removeRunner();
 
-      // Same second signal, now delivered in the between-stacks gap.
       process.emit('SIGINT', 'SIGINT');
 
       expect(exitSpy).toHaveBeenCalledWith(130);
@@ -279,15 +213,8 @@ describe('watchCommandInterrupt (issue #2117)', () => {
   it('decrements the in-flight depth even when the stack THROWS', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const cap = captureStderr();
-    // Removed in the OUTER `finally`, not in the body: a failing assertion
-    // between the two skips the removal, and the leaked SIGINT listener then
-    // outlives the case — `afterEach` only disposes the WATCH. Measured by
-    // forcing the assertion above to fail with a listener-count probe appended
-    // to the file: the body-only shape leaves 1 listener standing for every
-    // later case, this shape leaves 0. Today's two remaining cases happen not
-    // to be sensitive to it, which is precisely the problem — the next case
-    // added below would take a different branch after an unrelated failure,
-    // and the deferral branch is chosen on exactly that listener count.
+    // Remove in the outer `finally` too: a leaked SIGINT listener changes which branch later cases
+    // take.
     const removeRunner = installRunnerHandler();
     let runnerRemoved = false;
     const removeRunnerOnce = (): void => {
@@ -303,11 +230,9 @@ describe('watchCommandInterrupt (issue #2117)', () => {
           throw new Error('destroy blew up');
         })
       ).rejects.toThrow('destroy blew up');
-      // Deferred while the runner was armed, so nothing has quit yet.
       expect(exitSpy).not.toHaveBeenCalled();
       removeRunnerOnce();
 
-      // A leaked depth would suppress the force-quit for the rest of the run.
       process.emit('SIGINT', 'SIGINT');
       expect(exitSpy).toHaveBeenCalledWith(130);
     } finally {
@@ -341,12 +266,6 @@ describe('forwardSigtermToSigint unwinds its own interrupt scope on a throw', ()
   });
 
   it('leaves the provider-side watch UNARMED when the SIGTERM registration throws', () => {
-    // The guard had zero coverage: deleting `endCommandInterruptScope()` from
-    // that catch reddened nothing. The failure it prevents is permanent and
-    // silent — the scope depth stays raised for the life of the PROCESS, which
-    // arms the provider-side watch for every command that follows, including
-    // the ones property 3 exists to keep on Node's default terminate. The
-    // caller cannot unwind it either: it never received an unregister function.
     const originalOn = process.on.bind(process);
     const onSpy = vi.spyOn(process, 'on').mockImplementation(((
       event: string,
@@ -361,8 +280,6 @@ describe('forwardSigtermToSigint unwinds its own interrupt scope on a throw', ()
       onSpy.mockRestore();
     }
 
-    // The observable consequence of the scope, rather than the private counter:
-    // a wait started now must NOT arm the shared handler.
     const probe = startInterruptWatch('a provider wait');
     try {
       expect(interruptWatchListenerCount()).toBe(0);

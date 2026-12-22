@@ -52,8 +52,6 @@ import {
 } from './cluster-restore.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
-// ─── DBCluster ────────────────────────────────────────────────────
-
 export async function createDBCluster(
   this: RDSProvider,
   logicalId: string,
@@ -87,13 +85,9 @@ export async function createDBCluster(
     );
   }
 
-  // go-to-k/cdkd#5639: CloudFormation reads the source before restoring: its
-  // scalability type picks the request, and a point-in-time source's
-  // encryption is checked (a snapshot's is not).
   let limitless = false;
-  // CloudFormation reads a declared snapshot even when a point-in-time source
-  // wins (`isRestoreFromSnapshot` is checked first, its answer then replaced),
-  // so a snapshot it cannot find fails that create too.
+  // CloudFormation reads a declared snapshot even when point-in-time wins, so a missing one fails
+  // the create.
   const declaredSnapshot = properties['SnapshotIdentifier'];
   if (
     restore?.kind === 'point-in-time' &&
@@ -113,7 +107,6 @@ export async function createDBCluster(
     refuseRestoreEncryption(properties, source, resourceType, logicalId);
     limitless = isLimitlessSource(source);
   } else if (restore?.kind === 'point-in-time') {
-    // Named by its resource id: the source's automated backups are read instead.
     const backup = await readRestoreBackup.call(
       this,
       restore.source.value,
@@ -139,20 +132,13 @@ export async function createDBCluster(
     }
   }
 
-  // go-to-k/cdkd#4583: true while a cluster THIS create made is left in AWS
-  // (CreateDBCluster returned and the self-cleanup below did not delete it).
   let clusterLeftBehind = false;
-  // go-to-k/cdkd#4655: the `DbClusterResourceId` CreateDBCluster returned,
-  // carried on the failure's mark as the orphan's identity.
   let createdResourceId: string | undefined;
   try {
     const serverlessV2Config = properties['ServerlessV2ScalingConfiguration'] as
       | ServerlessV2ScalingProps
       | undefined;
 
-    // #609 — CFn `MasterUserSecret` is `{ KmsKeyId }`; only the key id is a
-    // create input (`MasterUserSecretKmsKeyId`). The object may also carry
-    // read-only `SecretArn` / `SecretStatus` (ignored on the write side).
     const masterUserSecret = properties['MasterUserSecret'] as { KmsKeyId?: string } | undefined;
 
     const response = await (restore !== undefined
@@ -181,9 +167,6 @@ export async function createDBCluster(
                 ? Number(properties['BackupRetentionPeriod'])
                 : undefined,
             DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
-            // #609 security-cluster backfill. `!== undefined` for the booleans so
-            // an explicit `false` opt-out reaches AWS rather than being dropped by
-            // a truthy gate. `MonitoringInterval` is CFn-string-typed → Number().
             ...(properties['ManageMasterUserPassword'] !== undefined && {
               ManageMasterUserPassword: properties['ManageMasterUserPassword'] as boolean,
             }),
@@ -207,44 +190,27 @@ export async function createDBCluster(
             ...(serverlessV2Config && {
               ServerlessV2ScalingConfiguration: serverlessV2ScalingToSend(serverlessV2Config),
             }),
-            // go-to-k/cdkd#2762: parameter group, windows, tag copying, storage type.
             ...clusterCreateBackfillMembers(properties),
-            // go-to-k/cdkd#5639: a Multi-AZ DB cluster's instance class and storage.
             ...clusterCreateMultiAzMembers(properties),
-            // go-to-k/cdkd#5639: the declared list, as CloudFormation's create sends it.
             ...(logExports !== undefined &&
               logExports.length > 0 && { EnableCloudwatchLogsExports: logExports }),
-            // go-to-k/cdkd#5639: each declared scalar, as CloudFormation's create
-            // sends it (the Data API flag included: CreateDBCluster takes it for
-            // provisioned and Serverless v2 clusters).
             ...clusterCreateScalarMembers(properties),
             ...(httpEndpoint !== undefined && { EnableHttpEndpoint: httpEndpoint }),
-            // go-to-k/cdkd#8475: the declared network mode flags.
             ...clusterNetworkingCreateMembers(properties),
-            // go-to-k/cdkd#5639: create-only (a change replaces the cluster).
             ...(properties['ClusterScalabilityType'] != null && {
               ClusterScalabilityType: properties[
                 'ClusterScalabilityType'
               ] as CreateDBClusterCommandInput['ClusterScalabilityType'],
             }),
-            // go-to-k/cdkd#5639: create-only (a change replaces the cluster).
             ...(properties['EngineMode'] != null && {
               EngineMode: properties['EngineMode'] as string,
             }),
-            // go-to-k/cdkd#5639: CreateDBCluster alone, as CloudFormation's create
-            // sends it; ModifyDBCluster has no member for it.
-            // An empty list leaves the choice to RDS, as an absent one does.
             ...(availabilityZones !== undefined &&
               availabilityZones.length > 0 && { AvailabilityZones: availabilityZones }),
-            // go-to-k/cdkd#5639: the global cluster to join, as CloudFormation's
-            // create sends it (a blank one names none).
             ...(globalClusterId !== undefined && { GlobalClusterIdentifier: globalClusterId }),
-            // go-to-k/cdkd#5639: the read replica's source, as CloudFormation's
-            // create sends it (a blank one names none).
             ...(replicationSource !== undefined && {
               ReplicationSourceIdentifier: replicationSource,
             }),
-            // go-to-k/cdkd#5984: RDS creates the writer instance with the cluster.
             ...(expressFlag !== undefined &&
               !expressSkipped && { WithExpressConfiguration: express }),
             ...(tags.length > 0 && { Tags: tags }),
@@ -252,14 +218,10 @@ export async function createDBCluster(
         ));
     clusterLeftBehind = true;
     createdResourceId = response.DBCluster?.DbClusterResourceId;
-    // go-to-k/cdkd#5511: reported before the post-create wiring and waits.
     reportCreatedResource(logicalId, resourceType, dbClusterIdentifier, createdResourceId);
 
     const cluster = response.DBCluster;
     if (!cluster) {
-      // Theoretical AWS SDK contract violation: CreateDBCluster returned
-      // success but with no DBCluster. Cannot clean up — we have no
-      // identifier to delete. Has never been observed in practice.
       throw new Error(`${restoreCallName(restore)} did not return DBCluster`);
     }
     if (restore !== undefined) {
@@ -273,27 +235,10 @@ export async function createDBCluster(
 
     this.logger.debug(`Successfully created DBCluster ${logicalId}: ${dbClusterIdentifier}`);
 
-    // CreateDBClusterCommand has succeeded — AWS has now committed the
-    // cluster and BILLING HAS STARTED (Aurora minimum ~$0.07/hour idle).
-    // This is the **cost-leak class** (poll-failure case mentioned in
-    // Issue #376): if `waitForClusterAvailable` times out or AWS
-    // reports CREATE_FAILED via the waiter, the cluster keeps running
-    // until manual cleanup. Wrap the post-create wiring in an inner
-    // try/catch that issues a best-effort
-    // `ModifyDBCluster(DeletionProtection: false)` (if template asked
-    // for protection) + `DeleteDBCluster(SkipFinalSnapshot: true)`
-    // before re-throwing the original error. We do NOT wait for the
-    // cluster to fully delete (the deploy is already failing — making
-    // the user wait another 5-30 min on RDS's eventual termination is
-    // bad UX; the same UX choice we made for EC2 Instance in PR #379).
-    // When cleanup itself fails, the WARN escalates to `THE CLUSTER
-    // IS STILL RUNNING AND BILLING` with the exact recovery commands.
     const wantsDeletionProtection = properties['DeletionProtection'] === true;
     try {
-      // go-to-k/cdkd#5639: CloudFormation's create follows a restore with a
-      // ModifyDBCluster once the cluster is available (`shouldUpdateAfterCreate`),
-      // then turns the Data API on (`enableHttpEndpointV2`). The follow-up always
-      // carries a BackupRetentionPeriod, so this wait runs under --no-wait too.
+      // The follow-up modify always carries BackupRetentionPeriod, so wait for `available` even
+      // under --no-wait.
       if (restore !== undefined) {
         await this.waitForClusterAvailable(
           logicalId,
@@ -314,8 +259,6 @@ export async function createDBCluster(
           if (arn === undefined)
             throw new Error('The restored DBCluster has no ARN to enable the Data API on');
           await this.sendHttpEndpointChange(logicalId, dbClusterIdentifier, arn, true);
-          // As the handler's `enableHttpEndpointV2` stabilizes, and as an
-          // update waits for the setting (skipped with --no-wait).
           if (process.env['CDKD_NO_WAIT'] !== 'true') {
             await this.waitForClusterState(
               logicalId,
@@ -326,11 +269,6 @@ export async function createDBCluster(
           }
         }
       }
-      // Wait for cluster to become available (skip with --no-wait). A
-      // restore or a read replica copies its source's data first, so either
-      // waits to the resource deadline when `--resource-timeout` allows more
-      // than a create's 30 minutes (go-to-k/cdkd#5639): a create timing out
-      // here deletes the cluster, where CloudFormation would have waited.
       if (process.env['CDKD_NO_WAIT'] !== 'true') {
         await this.waitForClusterAvailable(
           logicalId,
@@ -342,9 +280,6 @@ export async function createDBCluster(
               ? 'replicating from its source'
               : undefined
         );
-        // go-to-k/cdkd#5639: CloudFormation's create stabilizes only once
-        // local write forwarding is no longer `enabling`
-        // (`BaseHandlerStd.isLocalWriteForwardingStabilized`).
         if (localWriteForwardingFlag(properties['EnableLocalWriteForwarding']) === true) {
           await this.waitForClusterState(
             logicalId,
@@ -353,9 +288,6 @@ export async function createDBCluster(
             'local write forwarding setting'
           );
         }
-        // go-to-k/cdkd#5639: likewise global write forwarding
-        // (`BaseHandlerStd.isGlobalWriteForwardingStabilized`), on a create or
-        // a restore's follow-up ModifyDBCluster.
         if (globalWriteForwardingFlag(properties['EnableGlobalWriteForwarding']) === true) {
           await this.waitForClusterState(
             logicalId,
@@ -364,8 +296,6 @@ export async function createDBCluster(
             'global write forwarding setting'
           );
         }
-        // go-to-k/cdkd#5984: CloudFormation's create completes with the
-        // writer RDS created `available`.
         if (express) {
           await this.waitForInstanceAvailable(
             logicalId,
@@ -373,8 +303,6 @@ export async function createDBCluster(
           );
         }
       } else {
-        // go-to-k/cdkd#6940: the `available` wait, run later if the deploy
-        // needs the cluster (a Fn::GetAtt of its endpoint, a custom resource).
         deferReadiness(logicalId, resourceType, dbClusterIdentifier, async (signal) => {
           await this.waitForClusterAvailable(
             logicalId,
@@ -395,9 +323,7 @@ export async function createDBCluster(
         });
       }
 
-      // go-to-k/cdkd#5639: once the cluster is available, as CloudFormation's
-      // create handler attaches them (`addAssociatedRoles`). A role's failure
-      // is not this cluster name's collision (#3826).
+      // A role failure must not be treated as this cluster name's collision.
       if (roles !== 'skipped') {
         try {
           await this.applyAssociatedRoles(
@@ -415,7 +341,6 @@ export async function createDBCluster(
         }
       }
 
-      // Describe to get final attributes
       const described = await this.describeDBCluster(dbClusterIdentifier);
       const expressWriterId = express
         ? await readExpressWriterId.call(this, dbClusterIdentifier, maskerOrIdentity(mask))
@@ -427,15 +352,10 @@ export async function createDBCluster(
         ...(effectiveProperties !== undefined && { effectiveProperties }),
       };
     } catch (innerError) {
-      // go-to-k/cdkd#5984: whether the writer under `<cluster>-instance-1` is
-      // this cluster's, read before the cleanup and named in its recovery.
       let ownWriter = false;
       try {
         // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         await continueAfterDeadline(async () => {
-          // Flip DeletionProtection off first when template requested it
-          // — otherwise DeleteDBCluster rejects with `InvalidParameter
-          // Combination: Cannot delete protected DB cluster`.
           if (wantsDeletionProtection) {
             try {
               await this.getClient().send(
@@ -453,9 +373,8 @@ export async function createDBCluster(
               );
             }
           }
-          // go-to-k/cdkd#5984: RDS refuses the cluster delete while the writer
-          // it created for this cluster exists; it takes it once the writer is
-          // `deleting`. Only a member of this cluster: a name is no attribution.
+          // RDS refuses the cluster delete while its express writer exists; delete only a writer
+          // that is a member of this cluster.
           ownWriter = express && (await isOwnExpressWriter.call(this, dbClusterIdentifier));
           if (ownWriter) {
             try {
@@ -482,16 +401,10 @@ export async function createDBCluster(
           );
         });
       } catch (cleanupError) {
-        // Issue #5426: a cluster deleted from outside cdkd (the create wait
-        // read `deleting`) refuses this delete yet is not left running: say
-        // so instead of the billing warning. Only AWS's own not-found class
-        // counts as gone; any other read keeps the warning. Either way the
-        // created-before-failure mark stays (fail closed): a not-found read
-        // can be read-after-create lag, and a later delete of a gone
-        // cluster is a no-op success.
+        // Keep the created-before-failure mark even when not found: it can be read-after-create
+        // lag.
         const retiring = await this.partialClusterRetiring(dbClusterIdentifier);
         if (retiring !== undefined) {
-          // AWS's refusal text at debug only, masked (go-to-k/cdkd#2319).
           this.logger.debug(
             maskerOrIdentity(mask)(
               `Cleanup delete of partially-created DBCluster ${logicalId} refused: ${maskerOrIdentity(mask)(describeAwsFailure(cleanupError).detail)}`
@@ -504,21 +417,14 @@ export async function createDBCluster(
           );
           throw innerError;
         }
-        // The identifier is TEMPLATE-chosen (or generated), so the recovery
-        // commands render through `pasteableAwsCommand` (issue #3136): one
-        // that cannot be printed exactly withholds them rather than naming
-        // another cluster.
         const aws = pasteableAwsCommand();
         const unprotect = wantsDeletionProtection
           ? aws`aws rds modify-db-cluster --db-cluster-identifier ${dbClusterIdentifier} --no-deletion-protection --apply-immediately; `
           : aws``;
-        // go-to-k/cdkd#5984: RDS refuses the cluster delete while its writer exists.
         const writer = ownWriter
           ? aws`aws rds delete-db-instance --db-instance-identifier ${expressWriterIdentifier(dbClusterIdentifier)} --skip-final-snapshot; `
           : aws``;
-        // The class at warn, AWS's text at debug (go-to-k/cdkd#2319): a denied
-        // DeleteDBCluster names the caller's assumed-role ARN. Masked: AWS's
-        // text can echo the create's resolved inputs.
+        // Secrecy: AWS text (caller ARN, echoed inputs) goes to debug only, masked.
         const m = maskerOrIdentity(mask);
         const cleanupFailure = describeAwsFailure(cleanupError);
         const cleanupHead = `Failed to delete partially-created DBCluster ${logicalId} (${dbClusterIdentifier}): `;
@@ -547,8 +453,8 @@ export async function createDBCluster(
                 error instanceof Error ? error : undefined
               )
           );
-    // go-to-k/cdkd#4583: name the cluster still in AWS for the failed-CREATE
-    // journal; never before CreateDBCluster returned (another owner's name).
+    // Mark only after CreateDBCluster returned: before that the name may be another owner's
+    // cluster.
     if (clusterLeftBehind) {
       markCreatedBeforeFailure(
         thrown,

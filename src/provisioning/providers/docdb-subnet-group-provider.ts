@@ -35,7 +35,6 @@ import {
 } from './docdb-shared.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 const DOCDB_SUBNET_GROUP_READBACK_KEYS: readonly string[] = [
   'DBSubnetGroupDescription',
   'DBSubnetGroupName',
@@ -43,15 +42,6 @@ const DOCDB_SUBNET_GROUP_READBACK_KEYS: readonly string[] = [
   'Tags',
 ];
 
-/**
- * AWS DocumentDB DB subnet group provider (`AWS::DocDB::DBSubnetGroup`).
- *
- * A class of its own, split from `DocDBProvider` (issue #3866), because the
- * Cloud Control fallback was then decided per PROVIDER, and the DB cluster and
- * instance were `NON_PROVISIONABLE`. This type has always had Cloud Control
- * handlers and keeps the #614 auto-route, `--recreate-via-cc-api` and the
- * unrecognized-property route.
- */
 export class DocDBSubnetGroupProvider implements ResourceProvider {
   private docdbClient?: DocDBClient;
   private createClient?: DocDBClient;
@@ -67,8 +57,6 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
 
   private getClient(): DocDBClient {
     if (!this.docdbClient) {
-      // Built together with the create client, so both capture the identity
-      // active at this ONE call (issue #4639).
       this.docdbClient = new DocDBClient({
         ...ambientClientDefaults(),
         ...(this.providerRegion ? { region: this.providerRegion } : {}),
@@ -84,25 +72,14 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
   }
 
   /**
-   * The client `CreateDBSubnetGroup` goes through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
-   * keeps the full SDK retry.
-   *
-   * It carries no idempotency token, and the subnet group name is unique per
-   * account and region, so the SDK's own replay of a 5xx whose request had
-   * succeeded collides with what the first send made, and that "already
-   * exists" surfaced from the engine's FIRST attempt as a name somebody else
-   * holds. Refused here, the 5xx reaches the deploy engine's retry, which
-   * marks the create as possibly replayed (`withRetry`, #3978). Nothing is
-   * adopted on that collision: a name is not attribution
-   * (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+   * No SDK 5xx retry here: a replayed create that had succeeded collides as "already exists".
+   * Don't adopt on that collision.
    */
   private getCreateClient(): DocDBClient {
     this.getClient();
     return this.createClient as DocDBClient;
   }
 
-  /** The one type this provider serves; anything else is a registration bug. */
   private assertType(resourceType: string, logicalId: string, physicalId?: string): void {
     if (resourceType !== 'AWS::DocDB::DBSubnetGroup') {
       throw new ProvisioningError(
@@ -114,11 +91,6 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * The failure wrap the create, update and delete catches throw
-   * ({@link wrapDocDBFailure}, go-to-k/cdkd#2319). A method, so
-   * `gen-update-wrap-coverage` sees the catch that throws it as a wrap.
-   */
   private wrapCaughtError(
     mask: ((text: string) => string) | undefined,
     error: unknown,
@@ -127,7 +99,6 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
     return wrapDocDBFailure(this.logger, mask, error, build);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -137,11 +108,6 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * `create()`'s pre-flight: every check it makes on the bag before any AWS
-   * call. It makes no call, so a destroy-then-create replacement runs it
-   * BEFORE deleting the old group (`refuseCreate`, go-to-k/cdkd#7627).
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -149,7 +115,6 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
     _context?: CreateContext
   ): { tags: ReturnType<typeof refuseMalformedDesiredTags> } {
     this.assertType(resourceType, logicalId);
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
   }
 
@@ -214,10 +179,8 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
   ): Promise<ResourceUpdateResult> {
     this.assertType(resourceType, logicalId, physicalId);
     this.logger.debug(safeMsg`Updating DocDB DBSubnetGroup ${logicalId}: ${physicalId}`);
-    // go-to-k/cdkd#2613: the physical id is the subnet group NAME, so a client in another region
-    // than the state record would modify and retag a same-named group cdkd does not manage. Outside
-    // the try: a refusal is not an AWS failure to re-label. Refuse before any call; the client's
-    // region is resolved only when there is one to compare with.
+    // Physical id is the subnet group name: check region before any call, or a same-named group
+    // elsewhere gets modified.
     assertRegionMatch(
       context?.expectedRegion ? await this.getClient().config.region() : undefined,
       context?.expectedRegion,
@@ -226,23 +189,15 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
       physicalId,
       'pre-update'
     );
-    // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
     try {
-      // Class 2 — `SubnetIds: []` would be rejected by AWS as a structurally
-      // invalid input (DBSubnetGroup requires ≥ 2 subnets in distinct AZs).
-      // Skip the field when empty so the ModifyDBSubnetGroup call is a no-op
-      // for the subnet list (description-only updates are legitimate).
+      // AWS rejects `SubnetIds: []`; omit it when empty.
       const subnetIds = properties['SubnetIds'] as string[] | undefined;
       const sendSubnetIds = subnetIds !== undefined && subnetIds.length > 0;
       const modifyInput = {
         DBSubnetGroupName: physicalId,
-        // #1160 reset-on-removal: CFn declares DBSubnetGroupDescription
-        // required, so a CFn-valid template can never remove it — but
-        // cdkd's create() tolerates absence with the `Subnet group for
-        // <logicalId>` fallback, so removal resets to the same fallback for
-        // create/update parity instead of silently keeping the old value.
+        // Removal resets to the same fallback `create()` uses.
         DBSubnetGroupDescription: clearOnUpdateRemoval(
           properties['DBSubnetGroupDescription'] as string | undefined,
           previousProperties['DBSubnetGroupDescription'] as string | undefined,
@@ -252,8 +207,6 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
       } as ConstructorParameters<typeof ModifyDBSubnetGroupCommand>[0];
       await this.getClient().send(new ModifyDBSubnetGroupCommand(modifyInput));
 
-      // Apply tag diff. DocDB uses ARN-keyed AddTagsToResource /
-      // RemoveTagsFromResource. DescribeDBSubnetGroups returns the ARN.
       const desc = await this.getClient().send(
         new DescribeDBSubnetGroupsCommand({ DBSubnetGroupName: physicalId })
       );
@@ -344,14 +297,6 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Adopt an existing DocDB DB subnet group into cdkd state. The
-   * `DBSubnetGroupName` is usually present in CDK templates and is resolved
-   * via a `DescribeDBSubnetGroups` existence check. There is no
-   * `aws:cdk:path` tag fallback: AWS rejects `aws:`-prefixed tag writes, so
-   * that tag never exists on a real resource and the walk could not match
-   * (issue #1134).
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (input.resourceType !== 'AWS::DocDB::DBSubnetGroup') return null;
     const explicit = resolveExplicitPhysicalId(input, 'DBSubnetGroupName');
@@ -366,15 +311,9 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
         throw err;
       }
     }
-    // A DBSubnetGroup reaching here needs an explicit `--resource` override
-    // or a `DBSubnetGroupName` in the template.
     return null;
   }
 
-  /**
-   * go-to-k/cdkd#7977: an exact-name `DescribeDBSubnetGroups` answering
-   * `DBSubnetGroupNotFoundFault` or an empty list (names are stored lower-cased).
-   */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -400,17 +339,10 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
     );
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return DOCDB_SUBNET_GROUP_READBACK_KEYS;
   }
 
-  /**
-   * Read the AWS-current DB subnet group in CFn-property shape: the keys
-   * `create()` accepts, plus `Tags` via a follow-up
-   * `ListTagsForResource(ResourceName=arn)`. Returns `RESOURCE_NOT_FOUND` when
-   * the group is gone (`DBSubnetGroupNotFoundFault` or an empty list).
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -430,8 +362,6 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
         new DescribeDBSubnetGroupsCommand({ DBSubnetGroupName: physicalId })
       )) as unknown as typeof resp;
     } catch (err) {
-      // go-to-k/cdkd#4283: only the fault NAME proves the resource is gone;
-      // the looser message match keeps its old "cannot tell" answer.
       if ((err as { name?: unknown } | null)?.name === 'DBSubnetGroupNotFoundFault')
         return RESOURCE_NOT_FOUND;
       if (isDocDBNotFoundError(err, 'DBSubnetGroupNotFoundFault')) return undefined;

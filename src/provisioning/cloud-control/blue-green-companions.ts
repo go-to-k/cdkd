@@ -7,23 +7,6 @@ import type {
   DeleteCompanionRow,
 } from './delete-companions.js';
 
-/**
- * go-to-k/cdkd#8558: what deleting an `AWS::RDS::Deployment` (a blue/green
- * deployment) leaves. Measured on Cloud Control, the route cdkd deletes it
- * through, and on a CloudFormation stack delete (a MySQL instance, us-east-1):
- *
- * - before a switchover, the handler sends `DeleteBlueGreenDeployment` with
- *   `DeleteTarget`, and the green copy goes with it: nothing is left;
- * - after a switchover, RDS refuses `DeleteTarget`
- *   (`InvalidBlueGreenDeploymentStateFault`), the handler resends without it,
- *   and the old blue instance, which the switchover renamed (`<name>-old1`),
- *   stays and keeps billing. The deployment's `SwitchoverDetails` name it as the
- *   source member.
- *
- * The old instance holds the data from before the switchover, so it is named
- * to check before deleting, and its command keeps a final snapshot.
- */
-
 const SWITCHED_OVER = 'SWITCHOVER_COMPLETED';
 
 interface Member {
@@ -32,7 +15,6 @@ interface Member {
   region: string;
 }
 
-/** `arn:<partition>:rds:<region>:<account>:(db|cluster):<id>` */
 function memberOf(arn: unknown): Member | undefined {
   if (typeof arn !== 'string') return undefined;
   const parts = arn.split(':');
@@ -43,13 +25,6 @@ function memberOf(arn: unknown): Member | undefined {
   return { kind, id, region: parts[3] };
 }
 
-/**
- * The old blue members a switched-over deployment's model names, instances
- * first. Backstop: a member that is the deployment's `Target` or any pair's
- * `TargetMember` (now production) is never named. `Source` is NOT excluded:
- * after a switchover the model's `Source` is the renamed old instance itself
- * (measured), the very survivor.
- */
 export function oldBlueMembers(model: Record<string, unknown> | undefined): Member[] {
   if (model?.['Status'] !== SWITCHED_OVER) return [];
   const details = model['SwitchoverDetails'];
@@ -62,10 +37,7 @@ export function oldBlueMembers(model: Record<string, unknown> | undefined): Memb
     .map((d) => (d as { SourceMember?: unknown } | null)?.SourceMember)
     .filter((arn) => !production.has(arn))
     .map(memberOf)
-    // Fail closed: only the switchover's own rename (`<name>-old1`) is named,
-    // so a stale model naming production as a source names nothing.
     .filter((m): m is Member => m !== undefined && /-old\d+$/.test(m.id));
-  // Instances first: a cluster refuses its delete while it has instances.
   return members.sort((a, b) => Number(a.kind === 'cluster') - Number(b.kind === 'cluster'));
 }
 
@@ -91,16 +63,12 @@ async function blueGreenCompanions(
   if (members.length === 0) return;
   const cmd = pasteableAwsCommand(deps.mask);
   sink.billing = 'the old instances keep billing until they are deleted';
-  // An instance of a cluster takes no final snapshot of its own (RDS refuses
-  // one on a cluster member): the cluster's keeps the data.
   const clustered = members.some((m) => m.kind === 'cluster');
   if (clustered) {
     sink.order = "Delete a cluster's instances before the cluster.";
   }
   for (const m of members) {
     const final = `${m.id}-final`;
-    // A read replica takes no final snapshot either (RDS refuses one): read
-    // whether the member is one; unread, the advice says to drop the flag.
     const replica = m.kind === 'db' && !clustered ? await isReadReplica(m.id, deps) : undefined;
     const plain = clustered || replica === true;
     sink.survivors.push(
@@ -130,7 +98,6 @@ async function blueGreenCompanions(
   }
 }
 
-/** Whether the instance is a read replica; `undefined` when the read failed. */
 async function isReadReplica(id: string, deps: DeleteCompanionDeps): Promise<boolean | undefined> {
   try {
     const response = (await deps.clients
@@ -148,7 +115,6 @@ async function isReadReplica(id: string, deps: DeleteCompanionDeps): Promise<boo
 
 const hint = pasteableAwsCommand();
 
-/** The #8558 row, spread into `DELETE_COMPANION_ROWS`. */
 export const BLUE_GREEN_ROWS: Readonly<Record<string, DeleteCompanionRow>> = {
   'AWS::RDS::Deployment': {
     service: 'RDS',

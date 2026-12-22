@@ -1,24 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Fn::GetAtt CloudTrail SnsTopicArn and AppSync
-# GraphQLEndpointArn / RealtimeUrl (issue #6242).
-#
-# Measured against CloudFormation: SnsTopicArn is the notified topic's ARN (cdkd
-# served the trail's own ARN), and the AppSync two are built on the endpoint id
-# of the API's GraphQL host (cdkd refused them). Asserts each against AWS, then
-# an UPDATE that moves the trail to a second topic, then destroys clean.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -39,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdGetattCloudtrailAppsyncExample"
@@ -49,8 +31,6 @@ TRAIL="${STACK}-trail"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp)"
 
-# Lambda auto-creates a log group for the S3 auto-delete custom resource, which
-# neither CloudFormation nor cdkd deletes. Swept by this fixture's own prefix.
 sweep_log_groups() { (
   set +eu
   case "${STACK}" in

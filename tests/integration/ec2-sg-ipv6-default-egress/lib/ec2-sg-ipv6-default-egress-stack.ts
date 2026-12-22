@@ -3,30 +3,8 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import type { Construct } from 'constructs';
 
 /**
- * Security groups in a VPC with an IPv6 block (go-to-k/cdkd#8533).
- *
- * AWS gives a group in such a VPC a second default egress rule, to `::/0`,
- * beside the IPv4 one. cdkd revoked only the IPv4 one when the template
- * declares `SecurityGroupEgress`, so `allowAllOutbound: false` still allowed
- * all IPv6 egress, `allowAllOutbound: true` read as drift on a fresh stack,
- * and `allowAllIpv6Outbound: true` failed to create. CloudFormation leaves
- * exactly the declared rules (measured us-east-1).
- *
- * Each group depends on the VPC's IPv6 block, so AWS gives it the `::/0`
- * default at creation (a group whose IPv4 default is already revoked gains
- * none when the block arrives later).
- *
- * - `Open` (`allowAllOutbound: true`) and `Closed` (`allowAllOutbound: false`)
- *   declare egress; `Plain` declares none and keeps both defaults.
- * - `CDKD_TEST_UPDATE=declare` makes `Late` (declaring no egress before)
- *   declare a rule: the update replaces both defaults with it.
- * - `CDKD_TEST_UPDATE=declare,dual` adds `Dual`
- *   (`allowAllIpv6Outbound: true`), whose `::/0` rule duplicates the default.
- * - `Empty`, `Emptied`, `Cleared`: `SecurityGroupEgress: []` (go-to-k/cdkd#8631).
- *
- * No instance, subnet or gateway: a VPC, its Amazon-provided IPv6 block and
- * the groups cost nothing.
- *
+ * Each group must depend on the VPC's IPv6 block: a group whose IPv4 default is already revoked
+ * gains no ::/0 rule later.
  * covers: AWS::EC2::VPC
  * covers: AWS::EC2::VPCCidrBlock
  * covers: AWS::EC2::SecurityGroup
@@ -76,10 +54,8 @@ export class Ec2SgIpv6DefaultEgressStack extends cdk.Stack {
         ],
       }),
     });
-    // go-to-k/cdkd#8631: `SecurityGroupEgress: []` declares no rule, as
-    // CloudFormation reads it (measured): `Empty` keeps both defaults until
-    // `dual` gives it a rule, `Emptied` (omitted -> `[]`) keeps them, and
-    // `Cleared` (a rule -> `[]`) is left with none.
+    // `SecurityGroupEgress: []` declares no rule but does not revoke the defaults: `Empty` and
+    // `Emptied` keep both, while `Cleared` (a rule, then `[]`) ends with none.
     const rule443 = (description: string) => [
       { ipProtocol: 'tcp', fromPort: 443, toPort: 443, cidrIp: '10.53.0.0/16', description },
     ];

@@ -75,9 +75,6 @@ const TABLE_BUCKET_READBACK_KEYS = [
   'Tags',
   'UnreferencedFileRemoval',
 ] as const;
-// A Table's `StorageClassConfiguration` is read on every existing table, so
-// never captured unset; a baseline lacking it predates the read
-// (`canonicalizeDriftPair`, go-to-k/cdkd#8448).
 const TABLE_READBACK_KEYS = [
   'Compaction',
   'OpenTableFormat',
@@ -87,17 +84,6 @@ const TABLE_READBACK_KEYS = [
 
 export { parseNamespaceCompositeId, parseTableCompositeId } from './s3-tables/shared.js';
 
-/**
- * SDK Provider for AWS S3 Tables resources
- *
- * Supports:
- * - AWS::S3Tables::TableBucket
- * - AWS::S3Tables::Namespace
- * - AWS::S3Tables::Table
- *
- * S3 Tables API calls are synchronous - the CC API adds unnecessary
- * polling overhead for operations that complete immediately.
- */
 export class S3TablesProvider implements ResourceProvider {
   client: S3TablesClient | undefined;
   createClient: S3TablesClient | undefined;
@@ -118,16 +104,11 @@ export class S3TablesProvider implements ResourceProvider {
       new Set([
         'TableBucketName',
         'Tags',
-        // go-to-k/cdkd#2762: the first two on CreateTableBucket, the rest by
-        // their own Put* call after it; on an update, each by its own Put* when
-        // it changed (see applyTableBucketConfigUpdate for a removal).
         'EncryptionConfiguration',
         'StorageClassConfiguration',
         'MetricsConfiguration',
         'UnreferencedFileRemoval',
         'ReplicationConfiguration',
-        // go-to-k/cdkd#6167: by PutTableBucketLogging, after the create and
-        // on an update.
         'LoggingConfiguration',
       ]),
     ],
@@ -139,18 +120,9 @@ export class S3TablesProvider implements ResourceProvider {
         'Namespace',
         'TableName',
         'Name',
-        // `OpenTableFormat` is the canonical CFn schema name (per AWS
-        // docs); `Format` is accepted as a legacy/SDK-API-style alias.
-        // The handler reads either and prefers the CFn-canonical form.
         'OpenTableFormat',
         'Format',
         'Tags',
-        // go-to-k/cdkd#2762: `IcebergMetadata` and `StorageClassConfiguration`
-        // on CreateTable (both create-only); `Compaction` and
-        // `SnapshotManagement` by PutTableMaintenanceConfiguration, after the
-        // create and on an update. `WithoutMetadata` (create-only, only value
-        // `Yes`) declares a table with no schema, which is CreateTable
-        // without `metadata`: nothing to send.
         'IcebergMetadata',
         'StorageClassConfiguration',
         'Compaction',
@@ -160,27 +132,10 @@ export class S3TablesProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * What `cdkd drift` does not read back for a Table, both create-only and
-   * schema write-only: Iceberg metadata is written once into the table's
-   * metadata file (no S3 Tables Get returns it; `GetTable` names only the
-   * file's location), and `WithoutMetadata` is a create-time declaration with
-   * no AWS-side value. `StorageClassConfiguration` is read back
-   * (`GetTableStorageClass`, go-to-k/cdkd#8448); a revert of it is refused
-   * by `update()`, as no API changes it in place.
-   */
   getDriftUnknownPaths(resourceType: string): string[] {
     return resourceType === 'AWS::S3Tables::Table' ? ['IcebergMetadata', 'WithoutMetadata'] : [];
   }
 
-  /**
-   * go-to-k/cdkd#8448: an observed baseline captured before the Table read
-   * returned `StorageClassConfiguration` lacks it (the read now returns it on
-   * every table, so only such a baseline does), and drift compares no
-   * top-level key the baseline lacks. Where the template declares the class,
-   * the baseline is completed with it, so a table holding another class is
-   * still reported. The readback is never touched.
-   */
   canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
@@ -190,14 +145,6 @@ export class S3TablesProvider implements ResourceProvider {
     return canonicalizeDriftPair.call(this, resourceType, baseline, aws, properties);
   }
 
-  /**
-   * `ReplicationConfiguration` and `LoggingConfiguration` are read back only
-   * while configured (see `readTableBucketConfigs`), so a baseline captured
-   * with one off has no key and a console-side enable would be compared
-   * nowhere. Each is named while the template leaves it off: drift compares
-   * it, and `drift --revert` sends it absent, which update() deletes or turns
-   * off (docs/provider-rules.md, "getDriftAbsentMeansDefaultKeys()").
-   */
   getDriftAbsentMeansDefaultKeys(
     resourceType: string,
     properties: Record<string, unknown>
@@ -225,7 +172,6 @@ export class S3TablesProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -385,7 +331,6 @@ export class S3TablesProvider implements ResourceProvider {
     return createTable.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     switch (resourceType) {
       case 'AWS::S3Tables::TableBucket':
@@ -393,7 +338,6 @@ export class S3TablesProvider implements ResourceProvider {
       case 'AWS::S3Tables::Table':
         return TABLE_READBACK_KEYS;
       default:
-        // Namespace reads back only identity keys echoed from the physical id.
         return [];
     }
   }
@@ -406,7 +350,6 @@ export class S3TablesProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, logicalId, resourceType);
   }
 
-  /** go-to-k/cdkd#7977: see `readS3TablesAbsence`. */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,

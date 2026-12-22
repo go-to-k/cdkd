@@ -10,30 +10,6 @@ import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { VERBOSE_POINTER } from '../../../src/utils/aws-failure-text.js';
 import { isNameCollisionErrorFrom } from '../../../src/deployment/retryable-errors.js';
 
-/**
- * Issue #2063, ELBv2 LoadBalancer arm — the arm issue #2050's threading left
- * out. It runs no `withRetry`, so it has neither of that issue's two retry
- * sinks; what it has instead is the pair of surfaces that exist without one:
- *
- * 1. THE THROWN `ProvisioningError`. `deploy-engine.ts` prints it at ERROR —
- *    DEFAULT verbosity. On the CREATE path `createLoadBalancer` builds it; on
- *    the UPDATE path `updateLoadBalancer` has no try/catch at all, so the raw
- *    AWS rejection propagates to `update()`'s outer catch, which is where the
- *    masking has to happen. Two different frames, hence two sets of tests —
- *    fixing one and assuming the other follows is the "hole shaped like
- *    whichever path a given deploy takes" the issue names.
- * 2. THE PARTIAL-CREATE CLEANUP `warn`, also DEFAULT verbosity.
- *
- * The payload is `Name` / `Subnets` / `SecurityGroups` / `LoadBalancerAttributes`
- * values out of the RESOLVED `properties` bag — a `{{resolve:secretsmanager:...}}`
- * scalar is already plaintext by the time a provider sees it, and AWS quotes a
- * rejected value straight back into its message.
- *
- * Every assertion is on the STRING that escaped — the thrown error's `message`
- * or the logger's argument. Asserting that a masker was PASSED would be
- * satisfied by the very code this issue is about.
- */
-
 const mockSend = vi.fn();
 
 vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async () => {
@@ -45,7 +21,7 @@ vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async () => {
     ...actual,
     ElasticLoadBalancingV2Client: vi.fn(() => ({
       send: (command: { constructor: { name: string }; input?: { Names?: unknown } }) =>
-        // The by-name lookup before a create (go-to-k/cdkd#4403): the name is free.
+        // The by-name lookup before a create must report the name as free.
         command.input?.Names !== undefined
           ? Promise.reject(
               Object.assign(new Error('One or more resources not found'), {
@@ -84,23 +60,12 @@ const logger = getLogger() as unknown as {
 const LB_TYPE = 'AWS::ElasticLoadBalancingV2::LoadBalancer';
 const LB_ARN = 'arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/lb/abc123';
 
-/**
- * A Secrets Manager JSON DOCUMENT, per issue #2063 acceptance item 4 — not a
- * scalar. A scalar passes under BOTH orderings of mask-vs-stringify and so
- * cannot tell them apart; a document contains `"` and `\` that `JSON.stringify`
- * escapes, which is what makes a mask applied AFTER stringification silently
- * miss. The literal is distinctive so it cannot collide with another suite's
- * "must not appear" needle and produce a false leak report.
- */
+/** A JSON document, not a scalar: its escaped quotes catch a mask applied after JSON.stringify. */
 const SECRET_PLAINTEXT = '{"user":"elbv2-lb-2063","pass":"p\\x2fw#8f1c"}';
 const SECRET_EXPR = '{{resolve:secretsmanager:elbv2-lb-2063:SecretString:doc::}}';
 
 const maskSecrets = createSecretMasker(new Map([[SECRET_PLAINTEXT, SECRET_EXPR]]));
 
-/**
- * An AWS validation rejection that quotes the offending value back — the shape
- * that makes these log lines a disclosure surface at all.
- */
 function awsRejection(prefix: string): Error {
   const err = new Error(`ValidationError: ${prefix} ${SECRET_PLAINTEXT} was rejected`);
   err.name = 'ValidationError';
@@ -125,16 +90,7 @@ function loggedLines(): string {
     .join('\n');
 }
 
-/**
- * Does any string LEAF of the request payload equal the secret verbatim?
- *
- * Deliberately NOT `JSON.stringify(input).includes(...)`: the fixture secret is
- * a JSON document, so `stringify` escapes its `"` and `\` and the literal no
- * longer occurs in the serialized text — the exact gap acceptance item 4 of
- * issue #2063 is about, which this helper's first draft walked straight into.
- * Walking the leaves asks the question the non-vacuity check actually means:
- * did the plaintext reach AWS on the wire?
- */
+/** Walk the leaves: JSON.stringify escapes the secret, so searching serialized text would miss it. */
 function payloadHasSecretLeaf(value: unknown): boolean {
   if (typeof value === 'string') return value === SECRET_PLAINTEXT;
   if (Array.isArray(value)) return value.some(payloadHasSecretLeaf);
@@ -161,12 +117,8 @@ async function captureThrow(fn: () => Promise<unknown>): Promise<ProvisioningErr
 }
 
 /**
- * The resolved template bag. The secret rides in TWO members on purpose,
- * because the LoadBalancer create path splits across two AWS calls: `Tags` goes
- * out on `CreateLoadBalancer` itself, while `LoadBalancerAttributes` rides a
- * separate post-create `ModifyLoadBalancerAttributes`. A bag carrying only the
- * latter makes the CreateLoadBalancer-rejection test's non-vacuity check fail —
- * which is how this fixture was built, rather than assumed.
+ * The secret is in both Tags and LoadBalancerAttributes because they go out on different AWS
+ * calls.
  */
 const LB_PROPERTIES: Record<string, unknown> = {
   Name: 'my-lb',
@@ -184,7 +136,6 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
   });
 
   describe('create path — thrown ProvisioningError', () => {
-    /** CreateLoadBalancer itself rejects: the outer catch is the only surface. */
     function primeCreateRejection(): void {
       mockSend.mockImplementation((command: unknown) => {
         if (command instanceof CreateLoadBalancerCommand) {
@@ -201,12 +152,8 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
         provider.create('Lb', LB_TYPE, LB_PROPERTIES, { maskSecrets })
       );
 
-      // Non-vacuity: the request really did carry the plaintext, so a masked
-      // message is the fix working rather than the value never arriving.
       expectPayloadCarriedThePlaintext(CreateLoadBalancerCommand);
 
-      // go-to-k/cdkd#2319: the thrown (persisted) message names the class only;
-      // AWS's text, which quotes the value back, reaches the debug line, masked.
       expect(thrown.message).toBe(`Failed to create LoadBalancer Lb: ValidationError. ${VERBOSE_POINTER}`);
       expect(debugLines()).toContain('Failed to create LoadBalancer Lb: ValidationError: load balancer attribute');
       expect(debugLines()).toContain(SECRET_MASK);
@@ -223,7 +170,7 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
       const cause = thrown.cause as Error & { $metadata?: { httpStatusCode?: number } };
       expect(cause).toBeInstanceOf(Error);
       expect(cause.$metadata?.httpStatusCode).toBe(400);
-      // Deliberate: the cause is the ORIGINAL object. Only rendered text is masked.
+      // Deliberate: the cause is the original object; only rendered text is masked.
       expect(cause.message).toContain(SECRET_PLAINTEXT);
     });
 
@@ -232,10 +179,6 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
 
       const thrown = await captureThrow(() => provider.create('Lb', LB_TYPE, LB_PROPERTIES));
 
-      // The back-compatible default the SecretMaskingContext contract mandates:
-      // absent means unmasked, and the sentence still reaches the operator --
-      // on the debug line, since the thrown message names the class only
-      // (go-to-k/cdkd#2319).
       expect(thrown.message).toBe(`Failed to create LoadBalancer Lb: ValidationError. ${VERBOSE_POINTER}`);
       expect(debugLines()).toContain('Failed to create LoadBalancer Lb');
       expect(debugLines()).toContain(SECRET_PLAINTEXT);
@@ -248,12 +191,9 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
         if (command instanceof CreateLoadBalancerCommand) {
           return Promise.resolve({ LoadBalancers: [{ LoadBalancerArn: LB_ARN, DNSName: 'd' }] });
         }
-        // The attributes wiring fails AFTER AWS committed the LB, which is what
-        // sends the provider into its best-effort cleanup...
         if (command instanceof ModifyLoadBalancerAttributesCommand) {
           return Promise.reject(awsRejection('load balancer attribute'));
         }
-        // ...and the cleanup itself then fails, which is the line under test.
         if (command instanceof DeleteLoadBalancerCommand) {
           return Promise.reject(awsRejection('delete request for'));
         }
@@ -265,10 +205,7 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
       ).rejects.toThrow();
 
       const warned = warnLines();
-      // Non-vacuity: the cleanup-failure branch really did fire.
       expect(warned).toContain('Failed to clean up partially-created LoadBalancer Lb');
-      // go-to-k/cdkd#2319: a denied DeleteLoadBalancer names the caller, so the
-      // warn carries the class; AWS's text reaches the debug line, masked.
       expect(warned).toContain(`: ValidationError. ${VERBOSE_POINTER} Manual deletion`);
       expect(warned).not.toContain(SECRET_PLAINTEXT);
       expect(debugLines()).toContain(
@@ -277,11 +214,6 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
       expect(loggedLines()).not.toContain(SECRET_PLAINTEXT);
     });
 
-    // go-to-k/cdkd#3361: a cleanup rejection `String()` cannot convert (a
-    // null-prototype object) must not out-throw the catch: the warn still
-    // prints and the wiring failure is what the caller sees. A non-Error takes
-    // `cleanupFailureText`'s withheld arm, so this pins the catch as a whole;
-    // `maskErrorMessage` itself only ever receives an `Error` now.
     it('still warns and rethrows the wiring failure when the cleanup rejects with an unconvertible value', async () => {
       mockSend.mockImplementation((command: unknown) => {
         if (command instanceof CreateLoadBalancerCommand) {
@@ -306,8 +238,6 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
       );
     });
 
-    // Positive control: a cdkd-authored or transport cleanup failure keeps its
-    // text at warn, masked.
     it('keeps a cdkd-authored cleanup failure at warn, masked', async () => {
       mockSend.mockImplementation((command: unknown) => {
         if (command instanceof CreateLoadBalancerCommand) {
@@ -336,11 +266,6 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
   });
 
   describe('update path — thrown ProvisioningError from the outer catch in update()', () => {
-    /**
-     * `updateLoadBalancer` has NO try/catch: the raw AWS rejection propagates
-     * out of it, so `update()`'s outer frame is the only masking site on this
-     * path. A fix applied only to `createLoadBalancer` leaves this green-free.
-     */
     function primeUpdateRejection(command: unknown): void {
       mockSend.mockImplementation((sent: unknown) => {
         if (
@@ -363,7 +288,6 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
 
       expectPayloadCarriedThePlaintext(ModifyLoadBalancerAttributesCommand);
 
-      // The sentence proves it came out of `update()`'s frame, not an arm's.
       expect(thrown.message).toBe(`Failed to update ELBv2 resource Lb: ValidationError. ${VERBOSE_POINTER}`);
       expect(debugLines()).toContain('Failed to update ELBv2 resource Lb: ValidationError: load balancer property');
       expect(debugLines()).toContain(SECRET_MASK);
@@ -404,42 +328,9 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
     });
   });
 
-  /**
-   * The SUCCESS-path debug lines (issue #2063 code + security review).
-   *
-   * Everything above fences a FAILURE surface. These two lines are the other
-   * shape entirely: the AWS call SUCCEEDS and the provider then logs what it
-   * sent. `update()`'s outer catch never runs, so nothing downstream can mask
-   * them — a resolved property value reaches the terminal verbatim under
-   * `--verbose`.
-   *
-   * Debug level is not an exemption here: issue #1997 shipped this exact
-   * shape as a real leak (a resolved ASG name in a debug line), and
-   * `--verbose` is the ordinary way to run a deploy that is misbehaving.
-   *
-   * The discriminating input is a secret that AWS ACCEPTS, or the call
-   * rejects and the line is never reached: `CapacityUnits` is coerced with
-   * `Number()`, so the fixture uses a numeric-looking secret. `Number()` does
-   * NOT round-trip every value AWS accepts, which is precisely why the mask is
-   * applied to the RAW property rather than to the coerced number, and why the
-   * fixture carries a leading zero — see the block comment on the fixture
-   * below. (An earlier revision of this header claimed the opposite, that a
-   * number stringifies back to the same digits. True of `4071`, false of
-   * `'0471'` / `'1e5'` / `' 4071'`, and that false claim is what the round-2
-   * review of issue #2063 caught masking the coerced value.)
-   */
   describe('success-path debug lines', () => {
-    // Sub-MIN_NEEDLE_LENGTH on purpose (issue #2063 round-2 review). At 4+
-    // characters the substring arm masks the ASSEMBLED sentence too, so a mask
-    // relocated onto the finished line stays green and the "masked on the RAW
-    // value" rationale is unfenced. Below the floor only the whole-value arm can
-    // reach it, which is exactly what masking before interpolation buys.
-    //
-    // The LEADING ZERO fences the second property independently: the update arm
-    // computes `Number(properties[...].CapacityUnits)`, and `'07'` does not
-    // round-trip through it. So a masker applied to the COERCED number sees
-    // `'7'`, matches nothing, and prints the value unmasked -- which is the
-    // defect the round-2 review measured. One fixture, two discriminators.
+    // '07' is below MIN_NEEDLE_LENGTH and becomes '7' under Number(), so only masking the raw
+    // value works.
     const NUMERIC_SECRET = '07';
     const numericMasker = createSecretMasker(
       new Map([[NUMERIC_SECRET, '{{resolve:secretsmanager:elbv2-cap:SecretString:units::}}']])
@@ -470,8 +361,6 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
         { maskSecrets: numericMasker }
       );
 
-      // Non-vacuity: the line must actually have been emitted, or a masked
-      // assertion passes over silence.
       expect(debugLines()).toContain('Requested capacity reservation of');
       expect(debugLines()).toContain(SECRET_MASK);
       expect(debugLines()).not.toContain(`of ${NUMERIC_SECRET} LCU`);
@@ -515,11 +404,8 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
     });
 
     it('masks the EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic debug line', async () => {
-      // `on` / `off` are the only values AWS accepts here, so a REACHABLE
-      // secret at this site is necessarily sub-MIN_NEEDLE_LENGTH — the debug
-      // line is only emitted once the SetSecurityGroups call succeeded. That
-      // makes the whole-value arm the only one that can mask it, so this case
-      // also fences masking on the RAW value rather than the assembled line.
+      // 'on' is below MIN_NEEDLE_LENGTH, so only whole-value masking of the raw value can catch
+      // it.
       const flagSecret = 'on';
       const flagMasker = createSecretMasker(
         new Map([[flagSecret, '{{resolve:secretsmanager:elbv2-pl:SecretString:flag::}}']])
@@ -546,12 +432,6 @@ describe('ELBv2Provider LoadBalancer secret masking (#2063)', () => {
   });
 });
 
-/**
- * go-to-k/cdkd#2319: a create / update wrap that withholds AWS's text restates
- * an "already exists" so a create-first replacement still recognises the
- * collision -- but not from a post-create wiring step's failure, where "it"
- * would read as this load balancer (#3826).
- */
 describe('ELBv2Provider LoadBalancer wraps restate a name collision (#2319)', () => {
   let provider: ELBv2Provider;
 
@@ -611,7 +491,6 @@ describe('ELBv2Provider LoadBalancer wraps restate a name collision (#2319)', ()
 
     const thrown = await captureThrow(() => provider.create('Lb', LB_TYPE, LB_PROPERTIES));
 
-    // Premise: the wiring step really failed after the create.
     expect(mockSend.mock.calls.some((c) => c[0] instanceof DeleteLoadBalancerCommand)).toBe(true);
     expect(thrown.message).toBe(`Failed to create LoadBalancer Lb: ConflictException. ${VERBOSE_POINTER}`);
     expect(isNameCollisionErrorFrom(thrown, 'Lb')).toBe(false);

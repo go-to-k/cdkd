@@ -40,7 +40,6 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   const derivedPolicyName = generateResourceNameWithFallback(
     properties['ManagedPolicyName'] as string | undefined,
@@ -48,35 +47,26 @@ export async function update(
     { maxLength: 128 }
   );
   const oldPolicyName = derivePolicyNameFromArn(physicalId);
-  // Issue #2177 -- see `create()`, including the derived-name needles. The
-  // recorded ARN's name is paired with the PREVIOUS value it was derived from,
-  // and with the DESIRED one too, for the reason `IAMRoleProvider.update`
-  // gives (issue #4023).
+  // Pair the recorded name with the previous value it came from, and on a drift revert with the
+  // desired one too; either may be a secret.
   const log = withDerivedNameMasks(
     this.logger,
     createMaskedLogSinks(this.logger, context?.maskSecrets),
     [
       [properties['ManagedPolicyName'], derivedPolicyName],
       [previousProperties['ManagedPolicyName'], oldPolicyName],
-      // Only on a revert: on a template-path rename the recorded name is
-      // NOT derived from the desired value, and masking it would hide the
-      // old name for no reason.
+      // Pair the recorded name with the desired value only on a revert: on a template rename it is
+      // not derived from it, so masking would needlessly hide it.
       ...(context?.desiredFromAwsReadback === true
         ? [[properties['ManagedPolicyName'], oldPolicyName] as [unknown, string]]
         : []),
-      // The ARN carries the PATH too (go-to-k/cdkd#4339): after a secret
-      // rotation it names the pre-rotation path, which this deploy's masker
-      // never resolved. The root path names nothing secret, and as a needle
-      // it would hide every `/`.
       [previousProperties['Path'], recordedNonRootPath(physicalId)],
     ]
   );
   const { value: v } = log;
   log.debug(`Updating IAM managed policy ${logicalId}: ${v(physicalId)}`);
-  // Issue #4023: `cdkd drift --revert` keeps the recorded name, as
-  // `IAMRoleProvider.update` does and for the same reason — the derivation
-  // runs outside the deploy's stack-name / prefix scope, and a policy's name
-  // cannot change in place, so a mismatch would REPLACE the live policy.
+  // Revert keeps the recorded name: derivation runs outside the deploy's prefix scope, and a new
+  // name would REPLACE the live policy.
   const revertKeepsName =
     context?.desiredFromAwsReadback === true && derivedPolicyName !== oldPolicyName;
   if (revertKeepsName) {
@@ -88,9 +78,6 @@ export async function update(
         `deploy renames the policy.`
     );
   }
-  // go-to-k/cdkd#5064, #8263: a policy no template ever named keeps its
-  // recorded name, whatever produced it (a CloudFormation migration included),
-  // never a replacement.
   const generatedNameKept = recordedGeneratedNameKept({
     recorded: oldPolicyName,
     derived: derivedPolicyName,
@@ -103,16 +90,10 @@ export async function update(
     );
   }
   const newPolicyName = revertKeepsName || generatedNameKept ? oldPolicyName : derivedPolicyName;
-  // BOTH sides before any call (go-to-k/cdkd#3906). The previous side is the
-  // state record, and a rollback revert or `drift --revert` replays this
-  // method with a recorded bag as the DESIRED side: a string there was
-  // walked by character, ATTACHING the policy to one-letter principals.
   const newPrincipals = principalsOf(properties);
   const oldPrincipals = principalsOf(previousProperties);
-  // A recorded list cdkd redacted (a dynamic reference or its mask) cannot be
-  // repaired in state. With a well-formed desired side it is not refused:
-  // the in-place arm below reads that kind from IAM, ADD-only
-  // (go-to-k/cdkd#3906).
+  // A redacted recorded list with a well-formed desired side is read from IAM, ADD-only, not
+  // refused.
   const liveKinds =
     !('malformed' in newPrincipals) && onlySecretDerived(oldPrincipals)
       ? oldPrincipals.malformed
@@ -143,12 +124,8 @@ export async function update(
   const newDescription = properties['Description'] as string | undefined;
   const oldDescription = previousProperties['Description'] as string | undefined;
 
-  // ManagedPolicyName, Path, and Description are all immutable on AWS. A
-  // secret-derived Path / Description is recorded as its `{{resolve:...}}`
-  // reference and handed here resolved, which is no change, so it must not
-  // REPLACE the policy (go-to-k/cdkd#4275). The name is already compared with
-  // the one the ARN carries; the ARN carries the path too. The description
-  // has no non-secret identity, so it takes the masker arm.
+  // A secret-derived Path/Description is state's {{resolve:}} reference vs. a resolved value; that
+  // is no change, not a replacement.
   const pathChanged =
     newPath !== oldPath &&
     !(await unchangedBehindSecretReference({
@@ -169,9 +146,6 @@ export async function update(
     }));
   const needsReplacement = newPolicyName !== oldPolicyName || pathChanged || descriptionChanged;
 
-  // Issue #4023: the replacement arm re-derives the name inside `create()`,
-  // so on a revert it would still create under the derived name and delete
-  // the recorded policy. A revert never replaces: refuse before any call.
   if (needsReplacement && context?.desiredFromAwsReadback === true) {
     throw markNonRetryable(
       new ProvisioningError(
@@ -190,22 +164,13 @@ export async function update(
       newPolicyName !== oldPolicyName ? 'ManagedPolicyName' : pathChanged ? 'Path' : 'Description';
     log.debug(`${reason} changed, replacing managed policy: ${v(physicalId)} (${reason} mutation)`);
 
-    // The masker is forwarded (issue #2177) and NOTHING else: this context
-    // never carries `replayingState`, so a create-side pre-flight refusal
-    // would still fire on a rollback replay (see `CreateContext`).
+    // Forward only maskSecrets: replayingState is never passed, so create's pre-flight refusals
+    // still fire on a rollback replay.
     const createResult = await this.create(logicalId, resourceType, properties, {
       maskSecrets: log.mask,
     });
-    // What the inner delete left behind, if anything (issue #1819). The new
-    // policy already exists, so the replacement cannot be aborted — the
-    // honest outcome is "updated, and the old policy survives", which is what
-    // the update's `'partial'` arm says. Before that channel existed this was
-    // a `logger.warn` and the deploy exited 0 with the old policy alive and
-    // no longer in cdkd state.
     let orphanReason: string | undefined;
     try {
-      // This operation's masker reaches the delete's own lines too
-      // (go-to-k/cdkd#4339): they name the OLD policy ARN.
       const deleteResult = await this.delete(
         logicalId,
         physicalId,
@@ -213,17 +178,10 @@ export async function update(
         previousProperties,
         {
           maskSecrets: log.mask,
-          // go-to-k/cdkd#7117: the stack's principals attaching the old ARN
-          // move to the new policy only after this update returns.
           detachUndeclaredPrincipals: true,
-          // go-to-k/cdkd#6655: the old record's ids, so a stranger holding
-          // the old ARN is refused rather than deleted.
           ...(context?.recordedAttributes && { recordedAttributes: context.recordedAttributes }),
         }
       );
-      // Issue #1778: a SKIP is a non-throwing "I did not address this
-      // resource", so it sails straight past the catch below — the one path
-      // that would have told the user the old policy is still there.
       if (deleteResult?.outcome === 'skipped') {
         orphanReason = log.mask(
           `old managed policy ${v(physicalId)} was not deleted: ${deleteResult.reason}`
@@ -234,20 +192,13 @@ export async function update(
         );
       }
     } catch (error) {
-      // No `oldResourceSurvivor: 'kept'` (go-to-k/cdkd#4911): `delete()`
-      // detaches the policy before `DeletePolicy` refuses, so it is not whole.
-      // `error` is `delete()`'s wrap, which names an AWS failure by its class
-      // (go-to-k/cdkd#2319): this reason is persisted as a RESOURCE_SKIPPED.
-      // go-to-k/cdkd#6655: a stranger under the old name is no survivor of
-      // this stack; its refusal's own `cdkd state orphan` remedy would name
-      // the NEW record, so it is not quoted.
+      // delete() detaches before DeletePolicy can refuse, so never report the old policy as kept
+      // whole.
       orphanReason = log.mask(
         error instanceof RecordedIdentityMismatchError
           ? `old managed policy ${v(physicalId)} was not deleted: the managed policy now holding that name is not the one cdkd created (its ${error.attribute} differs from the recorded one), so cdkd left it alone`
           : `old managed policy ${v(physicalId)} could not be deleted: ${safeStringify(error)}`
       );
-      // On a mismatch the refusal's own remedy and "clean it up by hand" both
-      // point at the wrong resource: say only what happened.
       if (error instanceof RecordedIdentityMismatchError) log.warn(`${orphanReason}.`);
       else
         log.warn(
@@ -261,17 +212,13 @@ export async function update(
       wasReplaced: true as const,
       ...(createResult.attributes ? { attributes: createResult.attributes } : {}),
     };
-    // The old physical id travels in the reason: state now points at the NEW
-    // policy and nothing else downstream still knows the one that survived.
     return orphanReason !== undefined
       ? { ...base, outcome: 'partial' as const, reason: orphanReason }
       : base;
   }
 
-  // The secret-derived recorded kinds come from IAM, and only to decide what
-  // to ADD: IAM's list also holds attachments made elsewhere (a Role's
-  // `ManagedPolicyArns`, another stack, the console), so nothing is detached
-  // on its evidence. The well-formed recorded kinds keep the record.
+  // IAM's list includes attachments made elsewhere: use it only to decide what to add, never to
+  // detach.
   const oldLists = { ...oldPrincipals.lists };
   if (liveKinds.length > 0) {
     let live: Record<'Groups' | 'Roles' | 'Users', string[]>;
@@ -288,12 +235,8 @@ export async function update(
         error instanceof Error ? error : undefined
       );
     }
-    // Warned only where IAM holds a name the template does not: the one case
-    // the ADD-only diff leaves something the user may need to detach.
     const unmatched: string[] = [];
     for (const kind of liveKinds) {
-      // IAM names ignore case (go-to-k/cdkd#6774): a live `my-role` is the
-      // `My-Role` the template names.
       const desired = new Set((newPrincipals.lists[kind] ?? []).map((n) => n.toLowerCase()));
       oldLists[kind] = live[kind].filter((name) => desired.has(name.toLowerCase()));
       if (live[kind].some((name) => !desired.has(name.toLowerCase()))) unmatched.push(kind);
@@ -310,8 +253,6 @@ export async function update(
 
   let createdVersionId: string | undefined;
   try {
-    // go-to-k/cdkd#6722: every attach and detach below is compared before any
-    // write (the version calls included), so a refusal leaves nothing changed.
     const strangers = await this.comparePrincipalChanges(
       logicalId,
       physicalId,
@@ -319,9 +260,6 @@ export async function update(
       oldLists,
       log
     );
-    // Update PolicyDocument by creating a new version + setting as default.
-    // AWS caps managed policies at 5 versions; prune the oldest non-default
-    // before creating a new one when already at the cap.
     const newDocument = properties['PolicyDocument'];
     const oldDocument = previousProperties['PolicyDocument'];
     if (newDocument) {
@@ -345,7 +283,6 @@ export async function update(
       }
     }
 
-    // Diff principal attachments.
     await this.updatePrincipals(
       physicalId,
       newPrincipals.lists.Groups,
@@ -358,7 +295,6 @@ export async function update(
       strangers
     );
 
-    // Diff tags.
     await this.updateTags(
       physicalId,
       resourceType,
@@ -368,19 +304,10 @@ export async function update(
       log
     );
 
-    // go-to-k/cdkd#6232: `attributes` REPLACES the record. The PolicyId never
-    // changes for this ARN, so the record's is carried; the DefaultVersionId
-    // is the new version's when this update created one, else the record's.
-    // go-to-k/cdkd#6242: so are the counts / dates / `IsAttachable`, unless
-    // this update changed what they report — a new default version
-    // (`UpdateDate`) or an attachment (`AttachmentCount`) — or the record
-    // lacks one (written before it was recorded): then IAM is re-read once.
-    // A tag-only update makes no extra call.
+    // attributes REPLACES the record, so carry over unchanged values.
     const recorded = context?.recordedAttributes;
     const recordedString = (key: string): string | undefined => {
       const value = recorded?.[key];
-      // A redacted value (`***`, or an id the state redaction spliced a
-      // `{{resolve:...}}` into) is never carried: left absent, it is re-read.
       return typeof value === 'string' && value !== '' && !holdsSecretDerivedEntry(value)
         ? value
         : undefined;
@@ -404,8 +331,6 @@ export async function update(
       CreateDate: recordedDate('CreateDate'),
       UpdateDate: recordedDate('UpdateDate'),
     };
-    // A caller handing no record at all gets the carried set without a
-    // read, as before.
     const versionMoved = createdVersionId !== undefined;
     const attachmentsMoved = principalListsDiffer(newPrincipals.lists, oldLists);
     const reRead =
@@ -426,7 +351,6 @@ export async function update(
           log.debug
         )
       : carried;
-    // A custom resource downstream waits for IAM to propagate this write.
     deferIamPropagationSettle(logicalId, resourceType, physicalId);
     return {
       physicalId,
@@ -434,8 +358,6 @@ export async function update(
       attributes: managedPolicyAttributes(physicalId, readBack),
     };
   } catch (error) {
-    // go-to-k/cdkd#6722: a principal compare's refusal, worded by cdkd
-    // (logical ids only) and marked, is not re-labelled as an AWS failure.
     if (error instanceof RecordedIdentityError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
@@ -453,26 +375,11 @@ export async function update(
   }
 }
 
-/**
- * Recover the policy name from `arn:<partition>:iam::<account>:policy/<path><name>`.
- * Used to decide whether `ManagedPolicyName` was mutated relative to the
- * physical id we recorded — name + path are immutable on AWS, so any
- * difference is a replacement signal.
- */
 function derivePolicyNameFromArn(arn: string): string {
-  // ARN shape: arn:<partition>:iam::<account>:policy/<path-may-contain-slashes>/<name>
-  // The final '/'-delimited segment is the name; path is everything between
-  // the leading 'policy/' and the name. Partition-agnostic already: the parse
-  // never looks left of the last '/', so no partition literal is involved.
   const ix = arn.lastIndexOf('/');
   return ix >= 0 ? arn.slice(ix + 1) : arn;
 }
 
-/**
- * The `Path` a policy ARN carries (`policy/team/a/Name` -> `/team/a/`, a bare
- * `policy/Name` -> `/`), or `undefined` when the physical id is not a policy
- * ARN, so the caller keeps its own comparison (go-to-k/cdkd#4275).
- */
 function derivePolicyPathFromArn(arn: string): string | undefined {
   const marker = ':policy/';
   const at = arn.indexOf(marker);
@@ -481,25 +388,13 @@ function derivePolicyPathFromArn(arn: string): string | undefined {
   return resource.slice(0, resource.lastIndexOf('/') + 1);
 }
 
-/**
- * The recorded path the policy ARN carries, as a mask needle: `undefined` for
- * the root `/`, which names nothing secret and would hide every `/`
- * (go-to-k/cdkd#4339).
- */
 function recordedNonRootPath(arn: string): string | undefined {
   const path = derivePolicyPathFromArn(arn);
   return path === '/' ? undefined : path;
 }
 
-/** The text `managedPolicyAttributes` records for a date (seconds, optional fraction, UTC). */
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
-/**
- * Whether this update attaches or detaches anything: some kind's desired and
- * (live-corrected) recorded lists differ ignoring case. The same diff
- * `updatePrincipals` acts on (`diffPrincipalNames`, go-to-k/cdkd#6774), so
- * `false` means it made no call.
- */
 function principalListsDiffer(
   desired: Partial<Record<'Groups' | 'Roles' | 'Users', string[] | undefined>>,
   previous: Partial<Record<'Groups' | 'Roles' | 'Users', string[] | undefined>>

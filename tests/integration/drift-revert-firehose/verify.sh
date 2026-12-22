@@ -55,16 +55,6 @@
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -85,7 +75,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../revert-identity.sh
@@ -285,6 +274,31 @@ echo "==> Phase 9: cdkd drift reads the disabled block as the never-set one"
 run_drift
 expect_drift_rc 0 "Phase 9"
 
+# --- Phase 9a: members the deploy never set (go-to-k/cdkd#8845) --------------
+# UpdateDestination keeps a member the request omits, so the revert has to send
+# the value that clears it. The names point at no log group: nothing is written.
+echo "==> Phase 9a: set members the template never declared, out of band"
+update_dest "${L2_STREAM}" '{"ErrorOutputPrefix":"oob-err/","FileExtension":".oob","CustomTimeZone":"Asia/Tokyo","CloudWatchLoggingOptions":{"Enabled":true,"LogGroupName":"/cdkd/oob","LogStreamName":"oob"}}'
+run_drift
+expect_drift_rc 1 "Phase 9a (drift)"
+for member in ErrorOutputPrefix FileExtension CustomTimeZone CloudWatchLoggingOptions.LogGroupName \
+  CloudWatchLoggingOptions.LogStreamName; do
+  if ! grep -qF "ExtendedS3DestinationConfiguration.${member}" "${DRIFT_LOG}"; then
+    echo "FAIL: Phase 9a: the drift report does not name ${member}" >&2
+    exit 1
+  fi
+done
+run_drift --revert -y
+expect_drift_rc 0 "Phase 9a (revert)"
+CLEARED="$(stream_dest "${L2_STREAM}" '[Prefix,ErrorOutputPrefix,FileExtension,CustomTimeZone,CloudWatchLoggingOptions.[Enabled,LogGroupName,LogStreamName]]' | jq -c .)"
+if [ "${CLEARED}" != '["l2/","","","UTC",[false,"",""]]' ]; then
+  echo "FAIL: Phase 9a: the live destination is ${CLEARED} after --revert" >&2
+  exit 1
+fi
+run_drift
+expect_drift_rc 0 "Phase 9a (after the revert)"
+echo "    ok: Phase 9a: members set out of band are cleared, and read as unset"
+
 # --- Phase 9b: S3 <-> ExtendedS3 destination switch (go-to-k/cdkd#7538) -------
 legacy_identity() { # -> "<ARN> <CreateTimestamp>"
   aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
@@ -450,6 +464,41 @@ for row in "${SPLUNK_STREAM}:SplunkDestinationDescription:splunk-destination-upd
   expect_drift_rc 0 "Phase 9e (${cfn_key}) drift after --revert"
   echo "    ok: Phase 9e (${cfn_key}): prefix drift reported under S3Configuration and reverted"
 done
+
+# go-to-k/cdkd#8845: the same clears inside a nested S3Configuration and on a
+# destination other than S3. These streams have no observed baseline yet, and a
+# revert against a template keeps what it does not declare, so record one first.
+echo "==> Phase 9e2: members set out of band on the Splunk stream are cleared"
+node "${LOCAL_DIST}" state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+read -r version dest_id <<<"$(aws firehose describe-delivery-stream --region "${REGION}" \
+  --delivery-stream-name "${SPLUNK_STREAM}" \
+  --query 'DeliveryStreamDescription.[VersionId,Destinations[0].DestinationId]' --output text)"
+SPLUNK_LOGGING='{"Enabled":true,"LogGroupName":"/cdkd/oob","LogStreamName":"oob"}'
+aws firehose update-destination --region "${REGION}" --delivery-stream-name "${SPLUNK_STREAM}" \
+  --current-delivery-stream-version-id "${version}" --destination-id "${dest_id}" --splunk-destination-update \
+  "{\"CloudWatchLoggingOptions\":${SPLUNK_LOGGING},\"S3Update\":{\"ErrorOutputPrefix\":\"oob-err/\",\"CloudWatchLoggingOptions\":${SPLUNK_LOGGING}}}" \
+  >/dev/null
+run_drift
+expect_drift_rc 1 "Phase 9e2 (drift)"
+for member in CloudWatchLoggingOptions.LogGroupName S3Configuration.ErrorOutputPrefix \
+  S3Configuration.CloudWatchLoggingOptions.LogGroupName; do
+  if ! grep -qF "SplunkDestinationConfiguration.${member}" "${DRIFT_LOG}"; then
+    echo "FAIL: Phase 9e2: the drift report does not name ${member}" >&2
+    exit 1
+  fi
+done
+run_drift --revert -y
+expect_drift_rc 0 "Phase 9e2 (revert)"
+CLEARED="$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${SPLUNK_STREAM}" \
+  --query 'DeliveryStreamDescription.Destinations[0].SplunkDestinationDescription.[CloudWatchLoggingOptions.[Enabled,LogGroupName,LogStreamName],S3DestinationDescription.[Prefix,ErrorOutputPrefix,CloudWatchLoggingOptions.[Enabled,LogGroupName,LogStreamName]]]' \
+  --output json | jq -c .)"
+if [ "${CLEARED}" != '[[false,"",""],["splunk/","",[false,"",""]]]' ]; then
+  echo "FAIL: Phase 9e2: the live Splunk destination is ${CLEARED} after --revert" >&2
+  exit 1
+fi
+run_drift
+expect_drift_rc 0 "Phase 9e2 (after the revert)"
+echo "    ok: Phase 9e2: the Splunk stream's members are cleared, and read as unset"
 
 # --- Phase 9f: a Snowflake destination appears (go-to-k/cdkd#8458) -----------
 # Firehose refuses a destination-type change to or from Snowflake, so the

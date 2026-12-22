@@ -18,32 +18,17 @@ export function emitResult(result: AgentCoreInvokeResult): void {
     process.exitCode = 1;
   }
   if (result.streamed) {
-    // The SSE body was already written chunk-by-chunk via the onChunk sink;
-    // just terminate with a newline so the shell prompt resumes cleanly.
     process.stdout.write('\n');
     return;
   }
   process.stdout.write(`${result.raw}\n`);
 }
 
-/**
- * Finish a `/ws` exchange: the frames were already streamed to stdout via the
- * onMessage sink, so just terminate with a newline (so the shell prompt resumes
- * cleanly) and note the frame count at debug level.
- */
 export function emitWsResult(result: AgentCoreWsResult): void {
   process.stdout.write('\n');
   getLogger().debug(`Agent /ws closed after ${result.frames} frame(s).`);
 }
 
-/**
- * Build the JSON-RPC request to send to an MCP runtime from `--event`:
- *   - no `--event` (empty object) → `tools/list` (discover the server's tools),
- *   - an object with a string `method` → that method + its `params`,
- *   - anything else → a fail-fast error.
- *
- * Exported for unit testing.
- */
 export function buildMcpRequest(event: unknown): McpJsonRpcRequest {
   if (event === undefined || event === null) return { method: 'tools/list', params: {} };
   if (typeof event !== 'object' || Array.isArray(event)) {
@@ -68,7 +53,6 @@ export function buildMcpRequest(event: unknown): McpJsonRpcRequest {
   };
 }
 
-/** Print the MCP JSON-RPC response; exit 1 when it carried a JSON-RPC error. */
 export function emitMcpResult(result: McpInvokeResult): void {
   if (!result.ok) {
     getLogger().warn('MCP server returned a JSON-RPC error.');
@@ -77,14 +61,6 @@ export function emitMcpResult(result: McpInvokeResult): void {
   process.stdout.write(`${result.raw}\n`);
 }
 
-/**
- * Build the JSON-RPC request to send to an A2A runtime from `--event`:
- *   - no `--event` (empty object) → `agent/getCard` (discover the agent's card),
- *   - an object with a string `method` → that method + its `params`,
- *   - anything else → a fail-fast error.
- *
- * Exported for unit testing.
- */
 export function buildA2aRequest(event: unknown): A2aJsonRpcRequest {
   if (event === undefined || event === null) return { method: 'agent/getCard', params: {} };
   if (typeof event !== 'object' || Array.isArray(event)) {
@@ -109,7 +85,6 @@ export function buildA2aRequest(event: unknown): A2aJsonRpcRequest {
   };
 }
 
-/** Print the A2A JSON-RPC response; exit 1 when it carried a JSON-RPC error. */
 export function emitA2aResult(result: A2aInvokeResult): void {
   if (!result.ok) {
     getLogger().warn('A2A server returned a JSON-RPC error.');
@@ -118,23 +93,12 @@ export function emitA2aResult(result: A2aInvokeResult): void {
   process.stdout.write(`${result.raw}\n`);
 }
 
-/** Map a `--platform` value to the architecture `buildContainerImage` expects. */
 export function platformToArchitecture(platform: string): 'x86_64' | 'arm64' {
   return platform === 'linux/amd64' ? 'x86_64' : 'arm64';
 }
 
-/** Where {@link resolveAgentCorePlatform} took the platform from. */
 export type AgentCorePlatformSource = 'flag' | 'template' | 'default' | 'unresolved';
 
-/**
- * The docker `--platform` for an AgentCore runtime (issue go-to-k/cdkd#7857).
- * An explicit `--platform` always wins. Otherwise the runtime's own
- * `CpuConfigurations[0].Architecture` decides: `X86_64` -> `linux/amd64`,
- * `ARM64` -> `linux/arm64`. Absent, it is `linux/arm64`, the AWS default for
- * a runtime that declares none. A value that is not a literal (an intrinsic,
- * or a string this mapping does not know) also falls back to `linux/arm64`,
- * reported as `unresolved` so the caller can say so.
- */
 export function resolveAgentCorePlatform(
   explicit: string | undefined,
   resource: { Properties?: Record<string, unknown> } | undefined
@@ -142,20 +106,16 @@ export function resolveAgentCorePlatform(
   if (explicit !== undefined) return { platform: explicit, source: 'flag' };
   const cpu = resource?.Properties?.['CpuConfigurations'];
   if (cpu === undefined) return { platform: 'linux/arm64', source: 'default' };
-  // `CpuConfigurations` itself an intrinsic (e.g. `Fn::If`) is not a list.
   if (!Array.isArray(cpu)) return { platform: 'linux/arm64', source: 'unresolved' };
-  // An empty list takes the AWS default.
   if (cpu.length === 0) return { platform: 'linux/arm64', source: 'default' };
   const first: unknown = cpu[0];
   if (first === null || typeof first !== 'object' || Array.isArray(first)) {
     return { platform: 'linux/arm64', source: 'unresolved' };
   }
-  // The entry itself an intrinsic (`{ "Fn::If": [...] }`) carries no literal arch.
   if (Object.keys(first).some((k) => k === 'Ref' || k.startsWith('Fn::'))) {
     return { platform: 'linux/arm64', source: 'unresolved' };
   }
   const arch = (first as Record<string, unknown>)['Architecture'];
-  // An entry without `Architecture` takes the AWS default too.
   if (arch === undefined) return { platform: 'linux/arm64', source: 'default' };
   if (arch === 'X86_64') return { platform: 'linux/amd64', source: 'template' };
   if (arch === 'ARM64') return { platform: 'linux/arm64', source: 'template' };

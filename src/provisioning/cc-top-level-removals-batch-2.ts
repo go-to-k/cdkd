@@ -1,28 +1,12 @@
-/**
- * The second batch of go-to-k/cdkd#8040's Cloud Control top-level removal
- * measurements, merged into `CC_TOP_LEVEL_REMOVALS`
- * (`./cc-top-level-removals.ts`, which documents the verdicts). A module of
- * its own so neither file nears the 1000-line source cap.
- *
- * Each row is a one-property removal from a non-default value: the same
- * `cdk synth` template through cdkd (Cloud Control) and through
- * CloudFormation, read back from the service API (us-east-1, 2026-12-11 UTC).
- * The rows left unmeasured stay in
- * `scripts/cc-top-level-removal-unmeasured-baseline.txt`; why each was left
- * is in the #8040 comments.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts, #8006)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts, #8006) */
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
 import { APPSYNC_FUNCTION_10, KEPT_10, RESET_10 } from './cc-top-level-removals-batch-10.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
-/** The live A/Bs of go-to-k/cdkd#8040's second batch. */
 const BATCH_2 = { measuredOn: '2026-12-11', evidence: '#8040' } as const;
 const RESET: CcRemovalMeasurement = { ...BATCH_2, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_2, verdict: 'kept-cfn-parity' };
-/** Rows of batch-2 types measured in #8040's third batch, after their bugs' fixes (2026-12-12). */
 const BATCH_3 = { measuredOn: '2026-12-12', evidence: '#8040' } as const;
 const RESET_3: CcRemovalMeasurement = { ...BATCH_3, verdict: 'reset' };
 const KEPT_3: CcRemovalMeasurement = { ...BATCH_3, verdict: 'kept-cfn-parity' };
@@ -31,15 +15,7 @@ const RESET_5: CcRemovalMeasurement = { ...DEC_13, verdict: 'reset' };
 const RESET_8 = RESET_5;
 const KEPT_8: CcRemovalMeasurement = { ...DEC_13, verdict: 'kept-cfn-parity' };
 
-/**
- * A required property of the registry schema, removed: CloudFormation fails
- * the update, and Cloud Control rejects it ("Model validation failed (#:
- * required key [X] not found)"), measured per row. Only for a property the
- * top-level required pre-flight does not enforce (see the batch-1 helper in
- * `./cc-top-level-removals.ts`, go-to-k/cdkd#8100).
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts) */
 function requiredProperty(property: string): CcRemovalMeasurement {
   return {
     ...BATCH_2,
@@ -51,7 +27,6 @@ function requiredProperty(property: string): CcRemovalMeasurement {
   };
 }
 
-/** A measured refusal that is not a schema-required property. */
 function refused(
   cause: string,
   nextStep: string,
@@ -60,7 +35,6 @@ function refused(
   return { ...BATCH_2, verdict: 'refuse-cfn-fails', cause, nextStep, ...condition };
 }
 
-/** The measured rows, by resource type then top-level property. */
 export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
 > = [
@@ -166,7 +140,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
         { onlyWhileUndeclared: ['ContainerProperties', 'EcsProperties', 'NodeProperties'] }
       ),
       Parameters: RESET_5,
-      // #8165: the FARGATE revision lost both the platform and its read-back defaults.
       PlatformCapabilities: RESET_5,
       PropagateTags: RESET,
       RetryStrategy: RESET,
@@ -713,7 +686,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       RunConfig: KEPT,
       RuntimeVersion: requiredProperty('RuntimeVersion'),
       Schedule: requiredProperty('Schedule'),
-      // StartCanaryAfterCreation is write-only: decided in cc-write-only-removals.ts (#8081).
       SuccessRetentionPeriod: KEPT,
       Tags: RESET,
       VPCConfig: RESET,

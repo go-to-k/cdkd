@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- a standalone SecurityGroupIngress whose source changes is
-# replaced, and a rolled-back replacement leaves no rule behind (issue #7071).
-#
-# The rule's physical id is <GroupId>|<IpProtocol>|<FromPort>|<ToPort>, with no
-# source, so the new rule of a source change has the old rule's id. cdkd read
-# that as "the create returned the existing rule" and refused the deploy; the
-# new rule stayed authorized, recorded nowhere, and the rollback left it.
-# CloudFormation replaces the rule (measured: UPDATE_COMPLETE, new sgr- ids,
-# only the new rules left).
-# Phases:
-#   1. deploy v1: Dst admits 2049 from Src and 443 from 198.51.100.0/24;
-#   2. deploy `fail` (Src replaced, InCidr moved to 192.0.2.0/24, then a queue
-#      AWS refuses): the deploy fails and rolls back; Dst holds exactly the v1
-#      rules again (pre-fix: InCidr refused as a name-idempotent create and
-#      192.0.2.0/24 left open on Dst), state records them, drift is clean;
-#   3. deploy v2: succeeds; Dst holds exactly 2049 from the new Src and 443 from
-#      192.0.2.0/24, each recorded under its new sgr- id; the old Src is gone;
-#      drift is clean;
-#   4. destroy: no group, VPC or state file of this fixture left.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   -- defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdSgIngressSourceReplacementExample"
@@ -65,7 +31,6 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 unset CDKD_TEST_UPDATE
 
-# This fixture's VPCs, by tag (one normally; a crashed earlier run may leave more).
 fixture_vpcs() { # usage: fixture_vpcs -- ids, one per line, or a hard failure
   aws ec2 describe-vpcs --region "${REGION}" \
     --filters "Name=tag:cdkd-integ,Values=${FIXTURE_TAG}" \
@@ -82,7 +47,7 @@ cleanup() {
   for vpc in $(fixture_vpcs); do
     case "${vpc}" in
       vpc-?*)
-        # Twice: Dst's rule references Src, so Src's first delete can fail.
+        # Two passes: Dst's rule references Src, so Src's first delete can fail.
         for _pass in 1 2; do
         for gid in $(aws ec2 describe-security-groups --region "${REGION}" \
           --filters "Name=vpc-id,Values=${vpc}" \
@@ -120,8 +85,6 @@ echo "==> Pre-run cleanup"; cleanup
 state_field() { # usage: state_field <jq path>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r "$1"
 }
-# Every ingress rule of <group> on <port>, one `<sgr id> <source>` per line,
-# sorted; <source> is the CIDR or the referenced group id.
 port_rules() { # usage: port_rules <group id> <port>
   local out
   out="$(aws ec2 describe-security-group-rules --region "${REGION}" \
@@ -130,7 +93,6 @@ port_rules() { # usage: port_rules <group id> <port>
     --output text)" || return 1
   printf '%s\n' "${out}" | awk 'NF' | LC_ALL=C sort
 }
-# <group> admits exactly one rule on <port>, from <source>; prints its sgr- id.
 only_rule() { # usage: only_rule <phase> <group id> <port> <source>
   local rules
   rules="$(port_rules "$2" "$3")" || return 1
@@ -175,7 +137,6 @@ if deploy "${DEPLOY_LOG}"; then
   echo "FAIL: phase 2: the deploy with the refused queue succeeded" >&2; exit 1
 fi
 PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${DEPLOY_LOG}")"
-# The refusal this fixture exists for; and the failure must be the queue's.
 if grep -q 'NAMED_REPLACEMENT_IDEMPOTENT_CREATE\|name-idempotent' <<<"${PLAIN}"; then
   echo "FAIL: phase 2: a rule's source change was refused as a name-idempotent create (go-to-k/cdkd#7071)" >&2; exit 1
 fi
@@ -183,7 +144,6 @@ grep -q 'Failed to create resource Bad' <<<"${PLAIN}" || {
   echo "FAIL: phase 2: the deploy did not fail on the Bad queue (if cdkd reworded its line, update this check)" >&2; exit 1; }
 grep -qE 'InCidr \(AWS::EC2::SecurityGroupIngress\) replaced' <<<"${PLAIN}" || {
   echo "FAIL: phase 2 premise: InCidr was not replaced before the queue failed" >&2; exit 1; }
-# THE ARM: after the rollback Dst holds exactly the v1 rules; 192.0.2.0/24 is not open.
 [ "$(state_field '.resources.Src.physicalId // ""')" = "${SRC1}" ] || {
   echo "FAIL: phase 2: Src no longer records ${SRC1} after the rollback" >&2; exit 1; }
 SG_ID2="$(only_rule "phase 2" "${DST}" 2049 "${SRC1}")"

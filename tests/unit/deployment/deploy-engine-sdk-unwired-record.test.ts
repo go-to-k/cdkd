@@ -9,13 +9,10 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { ccUpdateUnsupportedRejection } from '../_cc-unsupported-action.js';
 
-// No real AWS client: the create-only DescribeType prefetch reads the
-// process-global client factory (see _inert-cloudformation-client.ts).
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
 );
 
-// Logger silenced — keep test output clean.
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
     debug: vi.fn(),
@@ -41,36 +38,10 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
   })),
 }));
 
-// p-limit no-op so concurrency does not gate this test.
 vi.mock('p-limit', () => ({
   default: vi.fn(() => <T>(fn: () => T) => fn()),
 }));
 
-/**
- * Issue [#2750](https://github.com/go-to-k/cdkd/issues/2750) — the WRITE half.
- *
- * `--allow-unsupported-properties <Type>:<Prop>` keeps a resource on its SDK
- * Provider and accepts that the property is never sent to AWS. The record that
- * deploy then wrote carried the full TEMPLATE bag, that property included, so
- * state claimed a value AWS did not hold. Everything reading the bag was told
- * the same thing — and the one that made it a silent data loss was the later
- * flag-less deploy: the resource correctly auto-routes to Cloud Control (issue
- * #614), `CloudControlProvider.update` builds its JSON Patch from the recorded
- * bag, finds the property identical on both sides, omits it, and the deploy
- * reports success having sent nothing for it.
- *
- * Measured live on `AWS::Logs::LogGroup` / `ResourcePolicyDocument` by
- * `tests/integration/sdk-to-cc-autoroute/` — the type and property this file
- * uses, so the unit and the fixture pin the same case. The end-to-end sequence
- * stays the fixture's job; what is assertable here without Cloud Control is the
- * half that causes the damage: what the engine PERSISTS.
- *
- * The premise (that `ResourcePolicyDocument` really is SDK-unwired for this type,
- * and the other keys really are handled) is asserted rather than assumed —
- * `property-coverage.generated.ts` is regenerated from the CFn schema
- * fixtures, and a provider gaining coverage would otherwise turn every case
- * below into a vacuous pass.
- */
 describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () => {
   const stackName = 'sdk-unwired-record-stack';
   const RESOURCE_TYPE = 'AWS::Logs::LogGroup';
@@ -93,8 +64,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
       },
     ],
   };
-  // What the template declares: everything above PLUS the property the SDK
-  // provider has no wiring for.
   const DESIRED = { ...WRITTEN, [DROPPED]: POLICY };
 
   it('PREMISE: the fixture keys are classified as this file assumes', () => {
@@ -211,10 +180,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
     ]);
   }
 
-  /**
-   * The poisoned record a pre-fix binary wrote: the full template bag, the
-   * never-written property included, on the SDK route.
-   */
   function recordedByOldBinary(): Record<string, unknown> {
     return { ...DESIRED, RetentionInDays: 3 };
   }
@@ -255,12 +220,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
       expect(savedRecord().properties).toEqual(WRITTEN);
     });
 
-    /**
-     * The NEGATIVE CONTROL, and the case a route-blind narrowing gets wrong:
-     * Cloud Control forwards the FULL property map, so a cc-api record really
-     * does describe AWS. Stripping the key there would make every later diff
-     * report it as an addition and re-send it forever.
-     */
     it('records the FULL bag on the Cloud Control route', async () => {
       mockProviderRegistry.getProviderFor.mockReturnValue({
         provider: mockProvider,
@@ -277,10 +236,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
     });
 
     it('composes with effectiveProperties — the provider narrows first, the route second', async () => {
-      // Both narrowings must apply, and neither may undo the other: a provider
-      // that reports what it narrowed still knows nothing about a key it has no
-      // wiring for, so recording `effectiveProperties` verbatim would put the
-      // silent drop back whenever the provider happens to echo the bag.
       mockStateBackend.getState.mockResolvedValue({ state: null, etag: undefined });
       mockProvider.create.mockResolvedValue({
         physicalId: PHYSICAL_ID,
@@ -311,18 +266,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
       expect(savedRecord().properties).toEqual(WRITTEN);
     });
 
-    /**
-     * The READ half's other end, and what heals a record a pre-fix binary
-     * already poisoned. When the flag is dropped the resource auto-routes to
-     * Cloud Control, whose `update` diffs `previousProperties` against the
-     * desired bag: with the stale key still on the previous side the patch omits
-     * it and the property never reaches AWS — the reported bug. The engine
-     * strips it before the call, so the patch carries an `add`.
-     *
-     * Asserted on the ARGUMENT rather than on an outcome: the provider is a
-     * mock, so no patch exists to observe, and the argument is the thing the
-     * fix changes.
-     */
     it('hands the provider a previous side with the never-written key removed', async () => {
       mockProviderRegistry.getProviderFor.mockReturnValue({
         provider: mockProvider,
@@ -343,37 +286,18 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
         unknown
       >;
       expect(previousProperties).not.toHaveProperty(DROPPED);
-      // Not a wholesale replacement of the previous side: everything the SDK
-      // route DID write must survive, or the patch would re-send the whole bag.
       expect(previousProperties['RetentionInDays']).toBe(3);
 
-      // The UPDATE site's negative control for `propertiesToRecord`'s route
-      // gate. This deploy lands on Cloud Control, which sends the full map, so
-      // the record must KEEP the property — hardcoding `'sdk'` at that site
-      // passed the whole suite until this line, and its consequence is the
-      // mirror of the bug: after the healing update the record would be
-      // narrowed while `provisionedBy: 'cc-api'`, so every later diff would
-      // report the key as an addition and re-send it forever.
       expect(savedRecord().properties).toHaveProperty(DROPPED);
       expect(savedRecord().provisionedBy).toBe('cc-api');
     });
 
-    /**
-     * The engine's SECOND gate on the healing path, and the one the diff test
-     * cannot reach: even after `DiffCalculator` reports an UPDATE, the update
-     * arm re-compares the resolved bag against the record and skips the
-     * resource when they match. Against a record a pre-fix binary poisoned the
-     * never-written key sits on BOTH sides there, so the recorded bag makes
-     * that skip fire and no provider is ever chosen.
-     */
     it('does not skip the resource when the ONLY difference is the never-written key', async () => {
       mockProviderRegistry.getAllowedUnsupportedProperties.mockReturnValue(new Set());
       mockProviderRegistry.getProviderFor.mockReturnValue({
         provider: mockProvider,
         provisionedBy: 'cc-api',
       });
-      // A poisoned record IDENTICAL to the template — the flag-less redeploy of
-      // an otherwise unchanged stack, which is the issue's headline sequence.
       const poisoned = { ...DESIRED };
       mockStateBackend.getState.mockResolvedValue({
         state: {
@@ -425,9 +349,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
     });
 
     it('leaves the previous side ALONE for a record already on Cloud Control', async () => {
-      // The mirror of the case above. A cc-api record's bag was written by
-      // Cloud Control from the full map, so the key on the previous side is a
-      // real AWS value; removing it would make every update re-send it.
       mockProviderRegistry.getProviderFor.mockReturnValue({
         provider: mockProvider,
         provisionedBy: 'cc-api',
@@ -460,7 +381,7 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
       mockProvider.create.mockResolvedValue({ physicalId: `${PHYSICAL_ID}-2`, attributes: {} });
       mockDiffCalculator.calculateDiff.mockResolvedValue(changeMap('UPDATE'));
 
-      // a log group is a stateful type (src/provisioning/stateful-types.ts); the replacement guard needs the opt-in, which is not what this test is about
+      // A log group is a stateful type, so replacing it needs the opt-in.
       await makeEngine({ forceStatefulRecreation: true }).deploy(stackName, template);
 
       expect(mockProvider.create).toHaveBeenCalled();
@@ -488,7 +409,7 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
         ])
       );
 
-      // a log group is a stateful type (src/provisioning/stateful-types.ts); the replacement guard needs the opt-in, which is not what this test is about
+      // A log group is a stateful type, so replacing it needs the opt-in.
       await makeEngine({ forceStatefulRecreation: true }).deploy(stackName, template);
 
       expect(mockProvider.create).toHaveBeenCalled();
@@ -496,40 +417,12 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
     });
   });
 
-  /**
-   * Issue [#2809](https://github.com/go-to-k/cdkd/issues/2809): the no-change
-   * re-check's DESIRED operand. Since #2750 its stored operand is the record
-   * minus the removable drops the SDK route cannot write, while the desired
-   * one was the full resolved bag, so for an SDK-routed resource carrying an
-   * allow-listed removable drop the two could never be equal and neither the
-   * skip nor the attribute-only branch nested inside it was reachable. (A
-   * create-only drop stays on both sides, so it never caused a mismatch.)
-   *
-   * The diff is mocked to REPORT an UPDATE. The real diff reaches this arm two
-   * ways: a property change the re-check exists to absorb (an intrinsic
-   * resolving to the value already stored), and a policy-only change carried
-   * in `attributeChanges`, which the SNS cases below use and
-   * `tests/integration/sdk-to-cc-autoroute` phases 4b/4c exercise live. What
-   * it never reports is a property change confined to the dropped key, since
-   * it narrows both of its own sides.
-   *
-   * A consequence, and deliberate: a record a pre-#2750 binary wrote still
-   * HOLDS the allow-listed key, and a flag-ful policy-only deploy now takes the
-   * attribute-only branch, which keeps the recorded properties as they are, so
-   * the leftover key stays. The redundant `update()` used to rewrite it away.
-   * The deploy's comparisons are not misled by it: the diff's stored side and
-   * `currentPropsAsWritten` narrow the record first. `cdkd drift` compares
-   * against the recorded properties only for a record with no observed
-   * baseline. A deploy without the flag narrows nothing on the desired side
-   * and is the healing path.
-   */
   describe('the no-change re-check narrows its DESIRED side too (#2809)', () => {
     function recordState(
       logicalId: string,
       resourceType: string,
       physicalId: string,
       properties: Record<string, unknown>,
-      // `undefined` = a pre-v7 record, which carries no marker at all.
       provisionedBy: 'sdk' | 'cc-api' | undefined,
       deletionPolicy?: 'Delete' | 'Retain'
     ): StackState {
@@ -575,9 +468,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
     }
 
     it('skips the provider when the ONLY difference is the allow-listed drop', async () => {
-      // What a post-#2750 binary records: the template bag minus the drop. The
-      // allow set (from `beforeEach`) names that drop, so this deploy stays on
-      // the SDK route and nothing it can send differs from what AWS holds.
       mockStateBackend.getState.mockResolvedValue({
         state: recordState('MyLogGroup', RESOURCE_TYPE, PHYSICAL_ID, WRITTEN, 'sdk'),
         etag: 'etag-old',
@@ -594,10 +484,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
     });
 
     it('also skips for a record with NO provisionedBy marker, which counts as SDK', async () => {
-      // A pre-v7 record was SDK-managed, and `currentPropsAsWritten` narrows it
-      // (its test is `=== 'cc-api'`), so the desired side must narrow for it
-      // too. Keyed on `=== 'sdk'` instead, this record would compare an
-      // unnarrowed desired bag against a narrowed stored one -- the defect.
       mockStateBackend.getState.mockResolvedValue({
         state: recordState('MyLogGroup', RESOURCE_TYPE, PHYSICAL_ID, WRITTEN, undefined),
         etag: 'etag-old',
@@ -614,10 +500,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
     });
 
     it('still skips on the Cloud Control route, where the record DOES hold the key', async () => {
-      // The route gate's control. Cloud Control forwards the full map, so a
-      // cc-api record holds the key and so does the template: nothing differs.
-      // Narrowing the desired side regardless of route would remove the key
-      // from ONE operand only and send an update for a resource nothing changed.
       mockStateBackend.getState.mockResolvedValue({
         state: recordState('MyLogGroup', RESOURCE_TYPE, PHYSICAL_ID, DESIRED, 'cc-api'),
         etag: 'etag-old',
@@ -634,12 +516,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
     });
 
     it('compares the FULL desired bag when the registry double has no allow-set method', async () => {
-      // `getAllowedUnsupportedProperties` is called `?.()` for the test doubles,
-      // as at the diff call. Without an allow set nothing is narrowed, so the
-      // drop stays on the desired side, the record lacks it, and the provider
-      // is called -- the pre-#2809 comparison, not a throw. Dropping the
-      // `allowedSdkUnwired` guard hands the helper `undefined`, and the drop
-      // present here makes that throw.
       delete (mockProviderRegistry as Partial<typeof mockProviderRegistry>)
         .getAllowedUnsupportedProperties;
       mockProvider.update.mockResolvedValue({
@@ -663,9 +539,8 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
     describe('an attribute-only flip on a type whose update() RE-CREATES', () => {
       const SUB_TYPE = 'AWS::SNS::Subscription';
       const SUB_DROPPED = 'Region';
-      // The shape CDK emits: `Region` is set only for a topic in ANOTHER region,
-      // so the topic (and the subscription, which lives with it) is in
-      // us-west-2 while the queue stays in the stack's us-east-1.
+      // CDK sets `Region` only for a topic in another region, hence us-west-2 while the queue
+      // stays in us-east-1.
       const SUB_ARN = 'arn:aws:sns:us-west-2:123456789012:orders:5f2c0b44';
       const SUB_WRITTEN = {
         Protocol: 'sqs',
@@ -681,12 +556,9 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
         for (const key of Object.keys(SUB_WRITTEN)) {
           expect(coverage.handled.has(key)).toBe(true);
         }
-        // Removable, not merely a drop: a CREATE-ONLY drop is left on BOTH sides
-        // by the record-side helper, so the skip was reachable all along and
-        // this whole case would pass without the fix.
+        // The drop must be removable: a create-only drop stays on both sides, and this case would
+        // pass vacuously.
         expect(withoutSdkUnwiredProperties(SUB_TYPE, SUB_DESIRED)).toEqual(SUB_WRITTEN);
-        // And through the helper the re-check itself calls, with this case's
-        // allow set: the desired side the engine compares is the written bag.
         expect(
           withoutAcceptedSdkUnwiredProperties(
             SUB_TYPE,
@@ -720,12 +592,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
 
         await makeEngine().deploy(stackName, subTemplate);
 
-        // The provider is a mock, so what is pinned HERE is that no provider
-        // call happens for a flip no AWS property carries. That the real one
-        // would re-create is pinned beside the provider, by
-        // `tests/unit/provisioning/sns-subscription-provider.test.ts`'s
-        // "update() unsubscribes the old subscription before subscribing a new
-        // one": Unsubscribe first, then Subscribe, and a different ARN.
         expect(mockProvider.update).not.toHaveBeenCalled();
         expect(mockProvider.delete).not.toHaveBeenCalled();
         expect(mockProvider.create).not.toHaveBeenCalled();
@@ -733,13 +599,9 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
           .resources['MySub']!;
         expect(saved.deletionPolicy).toBe('Retain');
         expect(saved.physicalId).toBe(SUB_ARN);
-        // The refresh keeps the narrowed record as written: it must not pick
-        // up the template's `Region`, which the SDK route never sent.
         expect(saved.properties).toEqual(SUB_WRITTEN);
-        // `toEqual` ignores an own key whose value is `undefined`, so a
-        // `Region: undefined` regression would pass it; the own-key list does
-        // not. Not `toStrictEqual`: the persisted bag is a null-prototype
-        // copy, which that matcher rejects on the prototype alone.
+        // `toEqual` ignores `undefined`-valued own keys; `toStrictEqual` rejects the persisted
+        // null-prototype bag.
         expect(Reflect.ownKeys(saved.properties).map(String).sort()).toEqual(
           Object.keys(SUB_WRITTEN).sort()
         );
@@ -748,13 +610,6 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
   });
 
   describe('the engine WIRES the allow set into the diff', () => {
-    /**
-     * The desired side's half of the narrowing lives in `DiffCalculator`, and it
-     * cannot ask a registry — so the engine has to hand it the flag set. Without
-     * this the record-side fix alone reports the template's key as ADDED on
-     * every later flag-ful deploy, and for a create-only property that is a
-     * REPLACEMENT of a resource nobody touched.
-     */
     it("passes the registry's allow set as calculateDiff's 5th argument", async () => {
       mockStateBackend.getState.mockResolvedValue({ state: priorState(), etag: 'etag-old' });
       mockProvider.update.mockResolvedValue({

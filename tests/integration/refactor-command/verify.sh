@@ -1,45 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — `cdkd refactor` (go-to-k/cdkd#5201) against real AWS.
-#
-# Generation "a" and generation "b" (CDKD_TEST_UPDATE=true) differ only in
-# construct ids. Without a refactor, deploying "b" would replace the table,
-# the queue and both topics. With `cdkd refactor`, the state records are
-# renamed and the deploy of "b" touches nothing.
-#
-# The whole run uses a NON-default --state-prefix, so every cdkd command's
-# prefix handling (state read, lock, conditional save) is exercised, and the
-# default-prefix key is asserted never to appear.
-#
-# Phases:
-#   1. Deploy generation "a"; record physical ids; write a data item.
-#   2. Under generation "b":
-#      a. `cdkd diff --fail-on=destructive` reports the replacement (rc != 0).
-#      b. `cdkd refactor --dry-run` refuses on the ambiguous topics and
-#         writes nothing (state ETag unchanged).
-#      c. `cdkd refactor --dry-run --override-file` plans 4 renames, writes nothing.
-#      d. `cdkd refactor --yes --override-file` renames 4 records.
-#      e. State holds the new logical ids under the SAME physical ids.
-#      f. `cdkd diff --fail` reports no change (rc 0).
-#      g. `cdkd deploy` keeps every physical id, the data item, and the SSM
-#         parameter's Version (no update).
-#   3. Destroy; every resource and the state record are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -60,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -76,10 +37,8 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cdkd() { node "${LOCAL_DIST}" "$@"; }
 
-# Every cdkd call targets the non-default prefix.
 STATE_FLAGS=(--state-bucket "${STATE_BUCKET:-}" --state-prefix "${PREFIX}" --region "${REGION}")
 
-# The state ETag (quotes included), or "absent".
 state_etag() {
   local out
   if out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
@@ -95,7 +54,6 @@ state_etag() {
   return 1
 }
 
-# The physical id of the ONE state resource whose logical id starts with $1.
 physical_id_of() { # usage: physical_id_of <logical-id-prefix> <resources-listing>
   local matches
   matches="$(printf '%s\n' "$2" | awk -v p="$1" 'index($1, p) == 1 { print $3 }')"
@@ -106,7 +64,6 @@ physical_id_of() { # usage: physical_id_of <logical-id-prefix> <resources-listin
   printf '%s' "${matches}"
 }
 
-# The logical id of the ONE state resource whose logical id starts with $1.
 logical_id_of() { # usage: logical_id_of <logical-id-prefix> <resources-listing>
   local matches
   matches="$(printf '%s\n' "$2" | awk -v p="$1" 'index($1, p) == 1 { print $1 }')"
@@ -135,7 +92,6 @@ cleanup() {
     esac
   done
   aws ssm delete-parameter --name "${PARAM_NAME}" --region "${REGION}" >/dev/null 2>&1
-  # Unset until the pre-run cleanup has run (see below).
   [ -n "${MAP_DIR:-}" ] && rm -rf "${MAP_DIR}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -166,12 +122,11 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Outside the fixture tree: the mapping file names the AWS account id. Made
-# AFTER the pre-run cleanup, which would otherwise remove it.
+# Outside the fixture tree (it names the account id), and made AFTER the pre-run cleanup, which
+# would remove it.
 MAP_DIR="$(mktemp -d)"
 MAP_FILE="${MAP_DIR}/refactor-map.json"
 
-# --- Phase 1: deploy generation "a" ------------------------------------------
 echo "==> Phase 1: deploy generation a"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --state-prefix "${PREFIX}" --region "${REGION}" --yes
@@ -204,7 +159,6 @@ if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${DEFAUL
   exit 1
 fi
 
-# --- Phase 2: generation "b" -------------------------------------------------
 export CDKD_TEST_UPDATE=true
 
 echo "==> Phase 2a: diff reports the replacement a plain deploy would make"
@@ -215,15 +169,10 @@ set -e
 printf '%s\n' "${OUT_2A}"
 [ "${rc}" -ne 0 ] || { echo "FAIL: diff --fail-on=destructive exited 0 before the refactor" >&2; exit 1; }
 echo "    diff --fail-on=destructive rc=${rc}"
-# go-to-k/cdkd#5203: the table's removal names where it reappears; the two
-# look-alike topics are ambiguous, so neither carries a hint. Sentinel: the
-# removal row itself must be there before its hint is judged.
 TABLE_ROW="$(printf '%s\n' "${OUT_2A}" | grep -F "[-] ${OLD_TABLE_ID} (" || true)"
 [ -n "${TABLE_ROW}" ] || { echo "FAIL: diff shows no removal row for ${OLD_TABLE_ID}" >&2; exit 1; }
 grep -qF "(moved to ${STACK}.StorageData" <<<"${TABLE_ROW}" \
   || { echo "FAIL: the table's removal row carries no refactor hint" >&2; exit 1; }
-# The hint carries the typed --state-bucket / --state-prefix (go-to-k/cdkd#6265),
-# so pasting it refactors THIS key space, not the default one (#7304).
 grep -qF "run 'cdkd refactor --state-bucket ${STATE_BUCKET} --state-prefix ${PREFIX}' to keep it)" <<<"${TABLE_ROW}" \
   || { echo "FAIL: the table's hint does not name cdkd refactor with the run's state flags" >&2; exit 1; }
 TOPIC_ROWS="$(printf '%s\n' "${OUT_2A}" | grep -F '(AWS::SNS::Topic)' | grep -F '[-] ' || true)"
@@ -285,10 +234,8 @@ for pair in "${OLD_TABLE_ID} -> ${NEW_TABLE_ID}" "${OLD_QUEUE_ID} -> ${NEW_QUEUE
     "${OLD_TOPIC_X_ID} -> ${NEW_TOPIC_X_ID}" "${OLD_TOPIC_Y_ID} -> ${NEW_TOPIC_Y_ID}"; do
   grep -qF "${pair}" <<<"${OUT_2C}" || { echo "FAIL: plan lacks ${pair}" >&2; exit 1; }
 done
-# Plan lines are indented two spaces; cdkd's own notices (the --region
-# deprecation warning) are not, and must not trip this. The positive anchor
-# proves the plan lines still carry that indent, so a drift in it fails here
-# instead of making the negative grep pass vacuously.
+# Unindented cdkd notices must not trip this; the positive grep keeps the negative one from
+# passing vacuously.
 grep -qE "^  ${OLD_TABLE_ID} -> ${NEW_TABLE_ID}  " <<<"${OUT_2C}" \
   || { echo "FAIL: plan lines are no longer two-space indented; the check below would be vacuous" >&2; exit 1; }
 if grep -qE '^  (Warning:|Not refactored|Refused|Ambiguous)' <<<"${OUT_2C}"; then
@@ -345,7 +292,6 @@ PARAM_VERSION_G="$(aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGI
   || { echo "FAIL: SSM parameter was updated (Version ${PARAM_VERSION_A} -> ${PARAM_VERSION_G})" >&2; exit 1; }
 echo "    every physical id, the data item and the parameter Version are unchanged"
 
-# --- Phase 3: destroy --------------------------------------------------------
 echo "==> Phase 3: destroy"
 cdkd destroy "${STACK}" "${STATE_FLAGS[@]}" --force
 assert_table_deleted() { # usage: assert_table_deleted <table-name> <context>

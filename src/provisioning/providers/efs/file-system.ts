@@ -46,11 +46,6 @@ import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-lo
 import { waitForBackupPolicySettled } from './settle-waits.js';
 import { immutablePropertyChange, type ImmutableProperty } from '../../immutable-property-guard.js';
 
-/**
- * The FileSystem properties `UpdateFileSystem` cannot change, with the value
- * AWS holds when none is sent (`Encrypted` false, `PerformanceMode`
- * `generalPurpose`, per the EFS CreateFileSystem reference).
- */
 export const EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
   { key: 'Encrypted', awsDefault: false, same: (a, b) => String(a) === String(b) },
   { key: 'KmsKeyId' },
@@ -66,15 +61,8 @@ export async function updateFileSystem(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks,
-  /** The desired bag is a state replay or an AWS readback, not the template. */
   stateBorneDesired: boolean
 ): Promise<ResourceUpdateResult> {
-  // Defensive guard: any non-mutable diff means the replacement-detection
-  // layer should have routed this through DELETE+CREATE — if we reach
-  // here with an Encrypted / KmsKeyId / PerformanceMode / AvailabilityZoneName
-  // change, refuse to silently apply a partial update.
-  // A REMOVED or newly declared key moves it too (go-to-k/cdkd#8092), unless
-  // the other side holds the value AWS uses when none is sent.
   for (const spec of EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES) {
     const { key } = spec;
     const moved = immutablePropertyChange(
@@ -97,38 +85,8 @@ export async function updateFileSystem(
   const oldThroughputMode = previousProperties['ThroughputMode'] as ThroughputMode | undefined;
   const oldProvisioned = previousProperties['ProvisionedThroughputInMibps'] as number | undefined;
 
-  // Removal semantics (issue #1160, efs batch) — live CFn A/B 2026-08-11
-  // split the SUSPECT row in two:
-  //  - Removing ThroughputMode alone from a NON-provisioned file system is
-  //    RETAINED by CloudFormation (elastic stayed elastic through a CFn
-  //    removal update), so the pass-through skip below is CFn parity there.
-  //    Pinned by a negative unit test — do not "fix" it into a divergence.
-  //  - Removing ThroughputMode + ProvisionedThroughputInMibps from a
-  //    'provisioned' file system IS reset by CloudFormation to the create
-  //    default 'bursting' (provisioned@1MiBps -> bursting, Provisioned
-  //    cleared). UpdateFileSystem itself merges (an absent field keeps the
-  //    live value), so mirror CFn by sending ThroughputMode: 'bursting'
-  //    explicitly. This also stops provisioned-throughput billing, which
-  //    the pre-fix silent drop kept running.
-  //  - A template with ThroughputMode: 'provisioned' and no
-  //    ProvisionedThroughputInMibps (e.g. the value removed while the mode
-  //    is kept) is REJECTED by CloudFormation: live CFn A/B
-  //    go-to-k/cdkd#5547, alone and beside a tag + lifecycle change, failed
-  //    with "Throughput value must be specified for provisioned throughput
-  //    mode." before any EFS mutation (no UpdateFileSystem in CloudTrail),
-  //    rolled back, and the value stayed 2 MiB/s. A bursting -> provisioned
-  //    switch with no value fails there too (the EFS API refuses it). So
-  //    refuse up front, before any call, with CFn's message (below) — only
-  //    when the throughput would CHANGE (a value-less provisioned record on
-  //    both sides sends nothing for it, so the rest of the update goes on),
-  //    and only on the template path: a state replay (rollback, drift
-  //    revert) warns and leaves the live throughput as it is, since the
-  //    user cannot edit a state record through the template.
-  //  - Removing ONLY ThroughputMode from a 'provisioned' file system while
-  //    keeping ProvisionedThroughputInMibps is RETAINED by CloudFormation
-  //    (live CFn A/B, go-to-k/cdkd#5464: provisioned@1MiBps stayed so for
-  //    2 min after UPDATE_COMPLETE), so sending nothing is parity — pinned
-  //    by a negative unit test.
+  // CloudFormation rejects 'provisioned' without a throughput value, so refuse before any call,
+  // but only if throughput would change; a state replay only warns.
   const throughputValueMissing =
     newThroughputMode === 'provisioned' &&
     newProvisioned === undefined &&
@@ -164,16 +122,12 @@ export async function updateFileSystem(
     effectiveThroughputMode !== oldThroughputMode;
   const provisionedChanged = newProvisioned !== undefined && newProvisioned !== oldProvisioned;
 
-  // Separate post-create control-plane properties — each compares deep so a
-  // changed nested value (or a removal) fires its own Put*/Update* call.
   const changed = (key: string): boolean =>
     JSON.stringify(properties[key]) !== JSON.stringify(previousProperties[key]);
   const lifecycleChanged = changed('LifecyclePolicies');
   const backupChanged = changed('BackupPolicy');
   const policyChanged = changed('FileSystemPolicy') || changed('BypassPolicyLockoutSafetyCheck');
   const protectionChanged = changed('FileSystemProtection');
-  // FileSystemTags is tag-updatable in the CFn schema (go-to-k/cdkd#5464):
-  // CloudFormation retags in place, and a removed key is untagged.
   const tagsChanged = changed('FileSystemTags');
   if (tagsChanged) {
     refuseMalformedDesiredTags(
@@ -194,9 +148,6 @@ export async function updateFileSystem(
     !protectionChanged &&
     !tagsChanged
   ) {
-    // No mutable diff — nothing to do (silent success, matching the
-    // wider provider convention). Drift comparator wouldn't have
-    // surfaced this resource if there was no diff to start with.
     log.debug(`No mutable diff for EFS FileSystem ${logicalId}, skipping update`);
     return { physicalId, wasReplaced: false };
   }
@@ -213,19 +164,9 @@ export async function updateFileSystem(
         })
       );
 
-      // EFS UpdateFileSystem is async; wait until the FileSystem state
-      // returns to `available` so the comparator's next read sees the
-      // final values rather than `updating`.
       await this.waitForFileSystemAvailable(physicalId, logicalId, resourceType, log);
     }
 
-    // Post-create control-plane diffs — separate Put*/Update* APIs. Each is
-    // applied only when its value changed. A REMOVAL resets each one, as
-    // CloudFormation does (live CFn A/B, go-to-k/cdkd#1160, 2026-10-28):
-    // LifecyclePolicies -> cleared; FileSystemPolicy -> DeleteFileSystemPolicy;
-    // BackupPolicy -> DISABLED and FileSystemProtection -> ENABLED arrive
-    // here already injected (`removalDefaults`). Every reset call is
-    // accepted on a file system already at that default.
     if (lifecycleChanged) {
       await this.applyLifecyclePolicies(
         physicalId,
@@ -287,22 +228,6 @@ export async function updateFileSystem(
   }
 }
 
-// ─── Post-ACTIVE control-plane helpers ─────────────────────────────
-//
-// LifecyclePolicies / BackupPolicy / FileSystemPolicy / FileSystemProtection
-// are NOT settable on CreateFileSystem — each has its own EFS API
-// (PutLifecycleConfiguration / PutBackupPolicy / PutFileSystemPolicy /
-// UpdateFileSystemProtection). Called from both create() (after ACTIVE) and
-// update() (only when the value changed). Each is idempotent and wrapped in
-// retryOnTransientControlPlane because back-to-back EFS control-plane ops can
-// collide with an IncorrectFileSystemLifeCycleState / "in progress" error.
-
-/**
- * Apply `LifecyclePolicies` via `PutLifecycleConfiguration`. CFn shape is an
- * array of `{ TransitionToIA?, TransitionToPrimaryStorageClass?,
- * TransitionToArchive? }`. An empty / dropped array clears all lifecycle
- * policies (PutLifecycleConfiguration with `LifecyclePolicies: []`).
- */
 export async function applyLifecyclePolicies(
   this: EFSProvider,
   fileSystemId: string,
@@ -311,7 +236,6 @@ export async function applyLifecyclePolicies(
   previousSpec?: unknown
 ): Promise<void> {
   if (spec === undefined) {
-    // Removal (new absent, previous present): clear all policies.
     if (previousSpec === undefined) return;
   }
   const policies = (spec as LifecyclePolicy[] | undefined) ?? [];
@@ -329,10 +253,6 @@ export async function applyLifecyclePolicies(
   log.debug(`Set ${policies.length} LifecyclePolicy entry(ies) on EFS FileSystem ${fileSystemId}`);
 }
 
-/**
- * Apply `BackupPolicy` via `PutBackupPolicy`. CFn shape is
- * `{ Status: 'ENABLED' | 'DISABLED' }`.
- */
 export async function applyBackupPolicy(
   this: EFSProvider,
   fileSystemId: string,
@@ -353,8 +273,6 @@ export async function applyBackupPolicy(
     `set BackupPolicy on ${fileSystemId}`,
     log
   );
-  // go-to-k/cdkd#7132: the policy answers ENABLING / DISABLING; CloudFormation
-  // completes only once it reads the requested status.
   await waitForBackupPolicySettled(
     this.getClient(),
     fileSystemId,
@@ -365,13 +283,6 @@ export async function applyBackupPolicy(
   log.debug(`Set BackupPolicy Status=${log.value(status)} on EFS FileSystem ${fileSystemId}`);
 }
 
-/**
- * Apply `FileSystemPolicy` via `PutFileSystemPolicy`. The CFn `FileSystemPolicy`
- * property is a JSON policy *object* but the SDK's `Policy` field is a JSON
- * *string*, so an object value is `JSON.stringify`'d. `BypassPolicyLockoutSafetyCheck`
- * is a field ON `PutFileSystemPolicy` (not a standalone resource property), so
- * the two wire together.
- */
 export async function applyFileSystemPolicy(
   this: EFSProvider,
   fileSystemId: string,
@@ -396,11 +307,6 @@ export async function applyFileSystemPolicy(
   log.debug(`Set FileSystemPolicy on EFS FileSystem ${fileSystemId}`);
 }
 
-/**
- * Remove the file system's access policy via `DeleteFileSystemPolicy` — what
- * CloudFormation sends when `FileSystemPolicy` leaves the template
- * (go-to-k/cdkd#1160). Succeeds when no policy is attached.
- */
 export async function deleteFileSystemPolicy(
   this: EFSProvider,
   fileSystemId: string,
@@ -414,10 +320,6 @@ export async function deleteFileSystemPolicy(
   log.debug(`Deleted FileSystemPolicy on EFS FileSystem ${fileSystemId}`);
 }
 
-/**
- * Apply `FileSystemProtection` via `UpdateFileSystemProtection`. CFn shape is
- * `{ ReplicationOverwriteProtection: 'ENABLED' | 'DISABLED' | 'REPLICATING' }`.
- */
 export async function applyFileSystemProtection(
   this: EFSProvider,
   fileSystemId: string,
@@ -444,15 +346,8 @@ export async function applyFileSystemProtection(
   );
 }
 
-/**
- * How long a delete waits for a deleted replication configuration to finish
- * tearing down: DeleteFileSystem keeps refusing until it has (CloudFormation's
- * handler polled for about six minutes in the #6751 probe), capped by what the
- * enclosing --resource-timeout has left. Mutable for tests.
- */
 export const REPLICATION_TEARDOWN_WAIT = { intervalMs: 15_000, attempts: 60 };
 
-/** Sleep `ms` in one-second slices, throwing as soon as `watch` sees a Ctrl-C. */
 async function sleepUnlessInterrupted(ms: number, watch: InterruptWatch): Promise<void> {
   for (let left = ms; ; left -= 1_000) {
     if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -461,7 +356,6 @@ async function sleepUnlessInterrupted(ms: number, watch: InterruptWatch): Promis
   }
 }
 
-/** DeleteFileSystem's refusal of a file system that is in a replication. */
 function isReplicationRefusal(error: unknown): boolean {
   const e = error as { name?: unknown; message?: unknown } | null;
   return (
@@ -470,24 +364,20 @@ function isReplicationRefusal(error: unknown): boolean {
 }
 
 /**
- * Delete the replication configuration `fileSystemId` is the SOURCE of, as
- * CloudFormation's handler does before DeleteFileSystem (#6751). A file
- * system that is only a DESTINATION belongs to another source's
- * configuration, so its refusal stands. Returns whether one was deleted.
+ * A file system that is only a replication DESTINATION belongs to another source's configuration:
+ * never delete that.
  */
 async function deleteOwnReplication(
   this: EFSProvider,
   fileSystemId: string,
   onRead: (read: DescribeReplicationConfigurationsCommandOutput) => void
 ): Promise<boolean> {
-  // A failed read leaves the delete's own refusal as the reported cause.
   const resp = await this.getClient()
     .send(new DescribeReplicationConfigurationsCommand({ FileSystemId: fileSystemId }))
     .catch(() => undefined);
   const own = (resp?.Replications ?? []).find((r) => r.SourceFileSystemId === fileSystemId);
   if (!own) return false;
   onRead(resp!);
-  // A re-run while an earlier delete is still tearing it down: only wait.
   const destinations = own.Destinations ?? [];
   if (destinations.length > 0 && destinations.every((d) => d.Status === 'DELETING')) return true;
   try {
@@ -495,7 +385,6 @@ async function deleteOwnReplication(
       new DeleteReplicationConfigurationCommand({ SourceFileSystemId: fileSystemId })
     );
   } catch (error) {
-    // Already gone (a concurrent teardown): DeleteFileSystem is retried anyway.
     if ((error as { name?: unknown } | null)?.name !== 'ReplicationNotFound') throw error;
   }
   this.logger.debug(
@@ -515,8 +404,6 @@ export async function deleteFileSystem(
 
   const send = (): Promise<unknown> =>
     this.getClient().send(new DeleteFileSystemCommand({ FileSystemId: physicalId }));
-  // Set once cdkd deleted the replication configuration: a later refusal
-  // then leaves a file system that is no longer as recorded (#4946).
   let replicationDeleted = false;
   let replication: DescribeReplicationConfigurationsCommandOutput | undefined;
   try {
@@ -529,8 +416,8 @@ export async function deleteFileSystem(
       });
       if (!replicationDeleted) throw error;
       const watch = startInterruptWatch(`EFS FileSystem ${logicalId} (replication teardown)`);
-      // The per-resource deadline does not cancel this call, so the wait never
-      // outlives it and sends no DeleteFileSystem once it has expired.
+      // The per-resource deadline does not cancel this call: the wait must not outlive it, nor
+      // send DeleteFileSystem after it expires.
       const deadline = Date.now() + enclosingDeadlineRemainingMs();
       let lastRefusal: unknown = error;
       try {
@@ -558,10 +445,7 @@ export async function deleteFileSystem(
     if (replicationDeleted)
       await warnReplicaLeft.call(this, logicalId, physicalId, replication, context);
   } catch (error) {
-    // A Ctrl-C ends the wait as itself, not as an AWS delete failure.
     if (isInterruptedWaitError(error)) {
-      // go-to-k/cdkd#8546: the replication is already gone, so this is the
-      // last chance to name its destination.
       if (replicationDeleted) {
         await warnReplicaLeft.call(this, logicalId, physicalId, replication, context, true);
         throw markDeleteStarted(error);
@@ -600,13 +484,6 @@ export async function deleteFileSystem(
   }
 }
 
-/**
- * go-to-k/cdkd#8546: cdkd deleted the replication configuration of a file
- * system on the SDK route (one set up outside the template), as Cloud
- * Control's and CloudFormation's deletes do, which leaves each destination
- * file system in AWS. Named now: once the replication is gone, nothing links
- * the source to it. `failed`: the file system's own delete did not finish.
- */
 async function warnReplicaLeft(
   this: EFSProvider,
   logicalId: string,
@@ -615,8 +492,7 @@ async function warnReplicaLeft(
   context: DeleteContext | undefined,
   failed = false
 ): Promise<void> {
-  // Never throws: a warning must not turn a finished delete into a failed one,
-  // nor replace a failed delete's own error.
+  // Never throws: a warning must not fail a finished delete or replace a failed delete's error.
   try {
     let region = '<region>';
     try {
@@ -633,8 +509,7 @@ async function warnReplicaLeft(
       ),
       ...found.unidentified.map((u) => safeMsg`  - not identified: ${u}`),
     ];
-    // The replication was set up outside the template, so its destination
-    // may be a file system the user made: never said to be EFS's.
+    // The destination may be a file system the user made: never call it EFS's.
     this.logger.warn(
       (failed
         ? safeMsg`The delete of ${logicalId} (AWS::EFS::FileSystem) did not finish, after cdkd deleted its replication configuration`

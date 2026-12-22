@@ -1,10 +1,3 @@
-/**
- * The create pre-flights of the three Route 53 types (go-to-k/cdkd#7627):
- * every check each create makes on the bag before its first AWS call, run by
- * both `create()` and `refuseCreate` (before a destroy-then-create
- * replacement's delete). A module of its own, so the companion modules'
- * exports stay one-per-delegator.
- */
 import type { Route53Provider } from '../route53-provider.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -20,13 +13,6 @@ import {
   recordSetKey,
 } from './record-set-group-shape.js';
 
-/**
- * The call-free head of {@link resolveHostedZoneId}: the template's own
- * `HostedZoneId` when it declares one, `undefined` when only a
- * `HostedZoneName` is left to look up, and the "Either ... is required"
- * refusal when it names neither. Shared with the create pre-flights
- * (go-to-k/cdkd#7627), which run it before a replacement's delete.
- */
 export function templateHostedZoneId(
   properties: Record<string, unknown>,
   logicalId: string,
@@ -34,10 +20,6 @@ export function templateHostedZoneId(
   physicalId: string | undefined,
   noun: string
 ): string | undefined {
-  // Guard the TYPE, not just presence: an unresolved intrinsic
-  // (`Fn::ImportValue` / `Fn::GetAtt` / a Parameter `Ref`) is an OBJECT and
-  // therefore truthy, so an unguarded read stringifies it to
-  // `[object Object]` and sends that to AWS as a zone id.
   const hostedZoneId = properties['HostedZoneId'];
   if (typeof hostedZoneId === 'string' && hostedZoneId) return hostedZoneId;
   const hostedZoneName = properties['HostedZoneName'];
@@ -50,20 +32,12 @@ export function templateHostedZoneId(
   );
 }
 
-// ─── AWS::Route53::HostedZone ──────────────────────────────────────
-
-/** What `hostedZoneCreatePreflight` read off the bag, for the create to send. */
 export interface HostedZoneCreatePreflight {
   name: string;
   delegationSetId: string | undefined;
   createComment: string;
 }
 
-/**
- * The error `createHostedZone`'s catch throws for a failure that is not
- * already a ProvisioningError, shared with {@link hostedZoneCreatePreflight}
- * so a refusal raised from the pre-flight reads byte-identically.
- */
 export function wrapHostedZoneCreateError(
   provider: Route53Provider,
   mask: ((text: string) => string) | undefined,
@@ -88,12 +62,6 @@ export function wrapHostedZoneCreateError(
       );
 }
 
-/**
- * `createHostedZone`'s pre-flight: every check it makes on the bag before any
- * AWS call, and the values the create sends. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old zone
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function hostedZoneCreatePreflight(
   this: Route53Provider,
   logicalId: string,
@@ -111,11 +79,8 @@ export function hostedZoneCreatePreflight(
     );
   }
 
-  // go-to-k/cdkd#2762: create-only (declaring it used to route the zone
-  // through Cloud Control). Sent as declared; Route 53 accepts both the bare
-  // id and its `/delegationset/` form (measured us-east-1, 2026-10-27). A
-  // non-string is refused, not dropped: dropping it would give the zone a
-  // fresh set of name servers, which cannot be changed afterwards.
+  // Refuse a non-string DelegationSetId rather than drop it: a zone's name servers cannot be
+  // changed afterwards.
   let delegationSetId: string | undefined;
   try {
     delegationSetId =
@@ -138,10 +103,6 @@ export function hostedZoneCreatePreflight(
   let createComment: string;
   try {
     const hostedZoneConfig = properties['HostedZoneConfig'] as Record<string, unknown> | undefined;
-    // Refuse a malformed container rather than silently dropping the comment
-    // (issue #1493): the truthiness gate in the create indexes it, so a
-    // string / array / unresolved intrinsic would yield `undefined` and no
-    // comment. Wrapped as the create's catch wraps it.
     createComment = readConfigString(
       hostedZoneConfig,
       'Comment',
@@ -154,15 +115,6 @@ export function hostedZoneCreatePreflight(
   return { name, delegationSetId, createComment };
 }
 
-// ─── AWS::Route53::RecordSet ───────────────────────────────────────
-
-/**
- * `createRecordSet`'s pre-flight: every check it makes on the bag before any
- * AWS call. It makes no call, so a destroy-then-create replacement runs it
- * BEFORE deleting the old record (`refuseCreate`, go-to-k/cdkd#7627). The
- * zone lookup by `HostedZoneName` is a call, so only the template's own zone
- * keys are checked here.
- */
 export function recordSetCreatePreflight(
   this: Route53Provider,
   logicalId: string,
@@ -182,25 +134,12 @@ export function recordSetCreatePreflight(
   templateHostedZoneId(properties, logicalId, resourceType, undefined, 'record set');
 }
 
-// ─── AWS::Route53::RecordSetGroup ──────────────────────────────────
-
-/** The usable entries of `RecordSets` (none when it is not a list). */
 export function listedRecords(properties: Record<string, unknown>): Record<string, unknown>[] {
   const parsed = groupRecordSets(properties);
   return 'refusal' in parsed ? [] : parsed.records;
 }
 
 // cfn-verdict: route53-record-set-group-shapes (dated in scripts/cfn-verdicts.ts, #8006)
-/**
- * The group shapes CloudFormation refuses (go-to-k/cdkd#6540, measured):
- * - a zone key on a `RecordSets` entry ("Encountered unsupported property
- *   HostedZoneName" / "... HostedZoneId");
- * - a group naming neither or both of `HostedZoneId` / `HostedZoneName`
- *   ("Exactly one of HostedZoneId and HostedZoneName must be specified");
- * - an empty or absent `RecordSets` ("Property RecordSets cannot be empty.");
- * - a group `HostedZoneName` other than the zone's exact spelling.
- * Template paths only; a state record warns.
- */
 export function refuseCfnGroupZoneShape(
   provider: Route53Provider,
   properties: Record<string, unknown>,
@@ -232,8 +171,6 @@ export function refuseCfnGroupZoneShape(
         `specified (the group names ${zoneKeys.length === 0 ? 'neither' : 'both'})`
     );
   }
-  // Only an absent or empty list is "empty"; a malformed one keeps
-  // `desiredGroup`'s own message.
   const listed = properties['RecordSets'];
   if (listed === undefined || listed === null || (Array.isArray(listed) && listed.length === 0)) {
     refuse(`Record set group ${logicalId}: RecordSets cannot be empty`);
@@ -249,10 +186,6 @@ export function refuseCfnGroupZoneShape(
   );
 }
 
-/**
- * The group's records and zone properties from a DESIRED bag, refusing a
- * malformed list or a record cdkd cannot identify before any AWS call.
- */
 export function desiredGroup(
   properties: Record<string, unknown>,
   logicalId: string,
@@ -287,14 +220,6 @@ export function desiredGroup(
   return { records: parsed.records, zone: zone.zone };
 }
 
-/**
- * `createRecordSetGroup`'s pre-flight: every check it makes on the bag before
- * any AWS call, and the records and zone keys the create then uses. It makes
- * no call, so a destroy-then-create replacement runs it BEFORE deleting the
- * old records (`refuseCreate`, go-to-k/cdkd#7627). The zone lookup by
- * `HostedZoneName` is a call, so only the template's own zone keys are
- * checked here.
- */
 export function recordSetGroupCreatePreflight(
   this: Route53Provider,
   logicalId: string,
@@ -302,7 +227,6 @@ export function recordSetGroupCreatePreflight(
   properties: Record<string, unknown>,
   replayingState: boolean
 ): { records: Record<string, unknown>[]; zone: Record<string, unknown> } {
-  // CloudFormation's own refusals first, then cdkd's shape checks.
   refuseCfnGroupZoneShape(
     this,
     properties,

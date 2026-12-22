@@ -5,59 +5,22 @@ import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { rethrowIfDeadlineStopped } from '../../../deployment/resource-deadline.js';
 
 /**
- * go-to-k/cdkd#7538: the `LoadBalancers` / `ServiceRegistries` an
- * `AWS::ECS::Service` update holds when a template removes them.
- *
- * A TEMPLATE removal sends nothing: CloudFormation updates the service in
- * place and keeps both attached (real CloudFormation A/B, us-east-1: the
- * target group and the Cloud Map registry stayed on the service). So a record
- * without one says nothing about what AWS held before a failed deploy, and:
- *
- * - a template update diffs the removed key as unchanged (nothing sent);
- * - only a rollback revert (`replayingState`) of a failed deploy that
- *   declared it sends anything for an absent desired side — what AWS held
- *   after the RESTORED record's deploy, read from its `observedProperties`
- *   (`UpdateContext.restoredObservedProperties`, where `readCurrentState`
- *   always emits both, `[]` for none, which detaches);
- * - no snapshot (a record older than the capture), or an unusable / redacted
- *   value: send nothing and say so — `replayingState` alone never licenses
- *   changing the live value;
- * - a `cdkd drift --revert` (`desiredFromAwsReadback`) is left alone: its
- *   desired bag is a readback, where an absent key is AWS holding none.
- *
- * One deliberate departure, as for an API Gateway stage (#7586): an entry
- * whose referent — the target group (or classic load balancer) of a
- * `LoadBalancers` entry, the Cloud Map service of a `ServiceRegistries` one —
- * is a record of this stack that this same deploy DELETES
- * (`UpdateContext.removedInThisDeploy`) is DETACHED: the update sends the
- * list without it. Keeping it would leave the service pointing at a deleted
- * referent (a target group) or fail the referent's delete (a Cloud Map service
- * with registered tasks). Detaching is what the user asked for and what cdkd
- * did before #7538. A referent outside the stack is never in that set, so its
- * entry is kept. An entry the template removed in an EARLIER deploy (neither
- * side declares it; only the record's observed value holds it) is detached
- * the same way when its referent goes now.
+ * A template removal keeps these attached, as in CloudFormation, unless this deploy deletes the
+ * entry's referent. A rollback revert may still detach them.
  */
 
-/** The two kept keys. */
 export const SERVICE_KEPT_ON_REMOVAL = ['LoadBalancers', 'ServiceRegistries'] as const;
 type KeptKey = (typeof SERVICE_KEPT_ON_REMOVAL)[number];
 
-/** The `UpdateContext` members a template deploy's referent detach reads. */
 export type ServiceRemovedReferents = Pick<
   UpdateContext,
   'removedInThisDeploy' | 'recordObservedProperties'
 >;
 
-/** How the update reached `updateService`, read off its `UpdateContext`. */
 export interface ServiceKeepContext extends ServiceRemovedReferents {
   readonly replayingState: boolean;
   readonly desiredFromAwsReadback: boolean;
-  /**
-   * Whether the service runs the ECS rolling controller. Under CODE_DEPLOY /
-   * EXTERNAL, UpdateService cannot change the lists, so a removed entry is
-   * kept even when its referent goes, as CloudFormation keeps it.
-   */
+  /** Under CODE_DEPLOY / EXTERNAL controllers, UpdateService cannot change these lists. */
   readonly ecsController: boolean;
   readonly restoredObservedProperties?: Readonly<Record<string, unknown>> | undefined;
 }
@@ -69,7 +32,6 @@ const isOptionalString = (v: unknown): boolean => v === undefined || typeof v ==
 const isOptionalPort = (v: unknown): boolean =>
   v === undefined || (typeof v === 'number' && Number.isInteger(v));
 
-/** Each entry's shape check, per kept key: the CFn members, nothing else. */
 const ENTRY_CHECKS: Readonly<Record<KeptKey, (entry: Record<string, unknown>) => boolean>> = {
   LoadBalancers: (e) =>
     Object.keys(e).every((k) =>
@@ -96,7 +58,6 @@ const ENTRY_CHECKS: Readonly<Record<KeptKey, (entry: Record<string, unknown>) =>
     typeof e['RegistryArn'] === 'string',
 };
 
-/** Whether a snapshot value is a list cdkd can send back. */
 function usableList(key: KeptKey, value: unknown): value is Array<Record<string, unknown>> {
   return (
     Array.isArray(value) &&
@@ -105,11 +66,6 @@ function usableList(key: KeptKey, value: unknown): value is Array<Record<string,
   );
 }
 
-/**
- * The stack records an entry points at, as `[resource type, physical id]`:
- * a target group by ARN (the alternate one of a blue/green entry too), a
- * classic load balancer by name, a Cloud Map service by the id ending its ARN.
- */
 export function entryReferents(
   key: KeptKey,
   entry: Readonly<Record<string, unknown>>
@@ -133,10 +89,6 @@ export function entryReferents(
   return out;
 }
 
-/**
- * `list` without the entries whose referent `removed` deletes from this
- * stack, or `undefined` when nothing goes (or `list` is not a list).
- */
 function withoutRemovedReferents(
   key: KeptKey,
   list: unknown,
@@ -151,14 +103,6 @@ function withoutRemovedReferents(
   return kept.length === list.length ? undefined : kept;
 }
 
-/**
- * The desired bag `updateService` diffs against `previousProperties`:
- * `properties` with each kept key it omits set to the list to hold — the
- * previous side's (nothing sent), minus any entry whose referent this deploy
- * deletes, or on a rollback revert the snapshot's.
- *
- * @param warn receives the no-usable-snapshot warning of a rollback revert.
- */
 export function withKeptServiceRemovals(
   properties: Readonly<Record<string, unknown>>,
   previousProperties: Readonly<Record<string, unknown>>,
@@ -173,7 +117,6 @@ export function withKeptServiceRemovals(
     if (desired[key] !== undefined) continue;
     const previous = previousProperties[key];
     if (previous === undefined) {
-      // Removed by an EARLIER deploy: only the record's observed value holds it.
       const observed = ctx.recordObservedProperties?.[key];
       if (removed === undefined || !usableList(key, observed)) continue;
       const kept = withoutRemovedReferents(key, observed, removed);
@@ -181,8 +124,6 @@ export function withKeptServiceRemovals(
       continue;
     }
     if (!ctx.replayingState) {
-      // A previous list cdkd cannot read back (a redaction, a secret
-      // reference) is never filtered and sent: it is kept, nothing sent.
       desired[key] =
         (removed !== undefined &&
           usableList(key, previous) &&
@@ -192,7 +133,6 @@ export function withKeptServiceRemovals(
     }
     const snapshot = ctx.restoredObservedProperties;
     if (snapshot !== undefined) {
-      // Left absent: the update's own reset (`[]`) runs.
       if (!Object.hasOwn(snapshot, key)) continue;
       const observed = snapshot[key];
       if (usableList(key, observed)) {
@@ -210,35 +150,17 @@ export function withKeptServiceRemovals(
   return desired;
 }
 
-/** What a target group or Cloud Map service delete looks for on the stack's ECS services. */
 export type ServiceReferent =
   | { readonly kind: 'target-group'; readonly arn: string }
   | { readonly kind: 'registry'; readonly id: string };
 
-/** A stack ECS service holding a referent only as a kept removal. */
 export interface HoldingService {
   readonly logicalId: string;
   readonly physicalId: string;
   readonly key: KeptKey;
-  /** Whether an observed entry is one of the referent's (what the detach drops). */
   readonly detached: (entry: unknown) => boolean;
 }
 
-/**
- * The surviving `AWS::ECS::Service` records of this stack whose template
- * removed `LoadBalancers` / `ServiceRegistries` in an earlier deploy (the
- * record declares none) while their `observedProperties` show AWS still
- * holding `referent`, which this operation now deletes. A deleted target
- * group raises no refusal (ELB deletes it under the service, which is left
- * pointing at nothing), and a Cloud Map service is refused only while tasks
- * are registered, so the referent's delete detaches these first
- * (`service-referent-detach.ts`). A service whose template still declares the
- * key, one outside the stack, one this operation deletes and one retained
- * (`DeletionPolicy: Retain`) are never in it. Reads state only: no AWS call.
- * Only the SDK route's target group / Cloud Map deletes ask; a classic load
- * balancer, or one routed to Cloud Control, is deleted as CloudFormation
- * deletes it.
- */
 export function stackServicesHolding(referent: ServiceReferent): HoldingService[] {
   const view = getStackRecords();
   if (view === undefined) return [];
@@ -249,7 +171,6 @@ export function stackServicesHolding(referent: ServiceReferent): HoldingService[
   const holding: HoldingService[] = [];
   for (const [logicalId, record] of view.survivors()) {
     if (record.resourceType !== 'AWS::ECS::Service') continue;
-    // A service the user keeps on its way out of the stack is left as it is.
     if (shouldRetainResource(record.deletionPolicy)) continue;
     if (record.properties?.[key] !== undefined) continue;
     const observed = record.observedProperties?.[key];
@@ -262,15 +183,6 @@ export function stackServicesHolding(referent: ServiceReferent): HoldingService[
   return holding;
 }
 
-/**
- * Before a target group or Cloud Map service delete: detach the stack's ECS
- * services {@link stackServicesHolding} names, loading the ECS client only
- * when there is one. A failed detach is warned and the delete goes ahead, as
- * CloudFormation's would.
- *
- * @param client the deleting provider's client, whose region the ECS call takes.
- * @returns how many services it detached.
- */
 export async function detachKeptServiceHolders(
   referent: ServiceReferent,
   client: { config: { region: () => Promise<string> } },

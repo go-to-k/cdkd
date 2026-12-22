@@ -15,9 +15,8 @@ import { markNonRetryable } from './retryable-errors.js';
 import { shownType } from './recreate-target-readers.js';
 
 /**
- * go-to-k/cdkd#7079: the `--replace-resource` targets of `stackName`.
- * `undefined` for any other stack: a nested child engine receives the
- * parent's option bag, and a logical id is unique only within one template.
+ * Other stacks get none: nested child engines receive the parent's options, and ids repeat across
+ * templates.
  */
 export function replaceResourceIdsFor(
   replaceResources: DeployEngineOptions['replaceResources'],
@@ -27,14 +26,11 @@ export function replaceResourceIdsFor(
   return replaceResources.logicalIds.size > 0 ? replaceResources.logicalIds : undefined;
 }
 
-/** A target this deploy does not replace, and why. */
 export interface UnreplacedTarget {
   logicalId: string;
-  /** The diff's verdict for the id; `undefined` when this deploy has no such resource. */
   changeType: ResourceChange['changeType'] | undefined;
 }
 
-/** The warning for a target the plan does not replace; `cdkd diff` prints the same (go-to-k/cdkd#7089). */
 export function renderUnreplacedTarget(stackName: string, target: UnreplacedTarget): string {
   return target.changeType === undefined
     ? safeMsg`--replace-resource ${target.logicalId}: not replaced, stack ${stackName} has no such resource.`
@@ -42,29 +38,8 @@ export function renderUnreplacedTarget(stackName: string, target: UnreplacedTarg
 }
 
 /**
- * Plan each target's UPDATE as a replacement: every property change of its
- * row requires replacement, exactly the row a template create-only change
- * produces, so the engine takes the property-driven replacement arm (create
- * first where the name changes, its stateful guard) and the plan, the change
- * summary and `--require-approval` all show it. Its readers were promoted by
- * the diff, which takes the targets as forced replacements (`diff.ts`).
- *
- * Only an UPDATE row is a replacement of a change this deploy makes. A
- * `NO_CHANGE` row, or an UPDATE carrying no template property change (none,
- * or only the diff's speculative ones: a read of a replaced or in-place
- * updated resource, whose value may not move), is REFUSED: there is nothing
- * the template changes to replace for (a destroy and re-create of an
- * unchanged resource is `--recreate-via-*`'s). So is a row a `NoEcho` value
- * feeds (`noEchoPromoted`): the engine settles it with the value in hand and
- * never replaces on its word, so the plan would promise a replacement the
- * deploy does not make. The forced changes drop the speculative marks, so
- * the engine never lowers them back to in place. A CREATE
- * (no old resource), a DELETE (going away) or an id this stack lacks (another
- * stack of the run may hold it) is returned, and the caller says so. A nested
- * stack is refused: its properties all update in place, and replacing one
- * would delete and re-create its whole child stack.
- *
- * Mutates `changes` in place, as the diff's promotion passes do.
+ * Mutates changes. Forced changes must drop speculative marks, or the engine lowers them to
+ * in-place.
  */
 export function planReplaceResourceTargets(
   changes: Map<string, ResourceChange>,
@@ -110,30 +85,17 @@ export function planReplaceResourceTargets(
       const { inPlacePropagated: _inPlace, replacementPropagated: _replaced, ...forced } = pc;
       return { ...forced, requiresReplacement: true };
     });
-    // Replaced anyway, as the diff drops the mark after its own passes.
     delete change.providerReplacement;
     replaced.push(logicalId);
   }
   return { replaced, unreplaced };
 }
 
-/**
- * Refuse a stateful target before anything is provisioned, unless
- * `--force-stateful-recreation` confirms the data loss. `UpdateReplacePolicy:
- * Retain` keeps the old resource and its data, so it needs no confirmation.
- * The engine's replacement guard would refuse the same target mid-deploy;
- * this one refuses it before any other resource has been changed.
- */
 export function refuseStatefulReplaceResourceTargets(input: {
   targetIds: readonly string[];
   state: StackState;
   template: CloudFormationTemplate;
   forceStatefulRecreation: boolean;
-  /**
-   * go-to-k/cdkd#8125: the run's `--replace`. Its delete-first retry frees a
-   * kept name the holder proof keys (`replaceFreesKeptName`), so the target's
-   * line then names no collision. `cdkd diff` takes no `--replace`: `false`.
-   */
   replace: boolean;
 }): void {
   if (input.forceStatefulRecreation) return;
@@ -141,8 +103,8 @@ export function refuseStatefulReplaceResourceTargets(input: {
   for (const logicalId of input.targetIds) {
     const record = input.state.resources[logicalId];
     if (record === undefined) continue;
-    // The template's policy alone, as the engine's guard reads it: a recorded
-    // `Retain` the template dropped no longer keeps the old resource.
+    // Template policy only: a recorded Retain that the template dropped no longer keeps the old
+    // resource.
     if (input.template.Resources?.[logicalId]?.UpdateReplacePolicy === 'Retain') continue;
     const reason = isStatefulRecreateTargetForReplace(
       record.resourceType,
@@ -150,10 +112,6 @@ export function refuseStatefulReplaceResourceTargets(input: {
       record.observedProperties
     );
     if (reason === null) continue;
-    // go-to-k/cdkd#8122: the target is replaced create-first, so a name the
-    // template declares and keeps collides on the advised re-run. Not under
-    // `--replace` where its delete-first retry frees the name (#8125), as at
-    // the resource (`refuseStatefulPropertyReplacement`).
     const declaredName =
       input.replace && replaceFreesKeptName(record.resourceType)
         ? undefined
@@ -179,13 +137,6 @@ export function refuseStatefulReplaceResourceTargets(input: {
   );
 }
 
-/**
- * The declared name a `--replace-resource` target's replacement keeps
- * (`keptDeclaredName`), comparing the template with the record: a property
- * whose two values differ in any spelling, an unresolved intrinsic included,
- * counts as changed, so an undecidable name reads as moved and keeps the
- * plain advice.
- */
 function keptTargetName(
   record: StackState['resources'][string],
   declared: { Type?: string; Properties?: Record<string, unknown> } | undefined
@@ -203,7 +154,6 @@ function keptTargetName(
   );
 }
 
-/** A property change the template itself makes, not one the diff promoted speculatively. */
 function isTemplateChange(pc: NonNullable<ResourceChange['propertyChanges']>[number]): boolean {
   return (
     pc.inPlacePropagated !== true && pc.replacementPropagated !== true && pc.noEchoPromoted !== true

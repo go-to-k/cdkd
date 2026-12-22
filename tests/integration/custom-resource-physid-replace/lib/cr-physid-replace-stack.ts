@@ -5,34 +5,8 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as cr from 'aws-cdk-lib/custom-resources';
 
 /**
- * go-to-k/cdkd#6117: a `cr.Provider`-backed custom resource whose handler
- * answers `PhysicalResourceId = Name`. When `Name` changes, the Update answers
- * a NEW id, and CloudFormation then sends the OLD id a `Delete` (with the old
- * properties) in the stack's cleanup phase.
- *
  * covers: AWS::CloudFormation::CustomResource
  * covers: AWS::Lambda::Function
- *
- * The handler writes an SSM parameter `/cdkd-integ/<stack>/res/<physical id>`
- * on Create / Update and deletes it on Delete, recording each Delete as
- * `/cdkd-integ/<stack>/deleted/<physical id>` holding the `Name` its
- * `ResourceProperties` carried, so verify.sh reads back which id got a Delete
- * and with which properties. The parameters are not stack resources: verify.sh
- * sweeps them.
- *
- * go-to-k/cdkd#6120: an Update also records `/cdkd-integ/<stack>/updated/<Name>`
- * holding the physical id it was sent to, and a Create REFUSES a `Name` whose
- * `res/` parameter already exists (`Overwrite: false`), as a handler owning a
- * named resource does. A rollback that re-Creates an id the handler still
- * holds therefore fails, where CloudFormation's rollback `Update` succeeds.
- *
- * `CDKD_TEST_UPDATE=true` changes `Name` from `<stack>-name-1` to
- * `<stack>-name-2`. `CDKD_TEST_UPDATE=rollback` changes it to
- * `<stack>-name-4` and makes `Gate` (a second resource on the same handler,
- * updated after `Res`) fail its Update, so the automatic rollback reverts the
- * id move. `CDKD_TEST_UPDATE=fail` changes it to `<stack>-name-3` with the
- * same failing `Gate`, so a `--no-rollback` deploy stops with the old id left
- * in state for `cdkd destroy`.
  */
 export class CrPhysidReplaceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

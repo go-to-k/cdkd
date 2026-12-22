@@ -12,13 +12,6 @@ import { commandHole, pasteableCommand } from '../utils/pasteable-command.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { deadlineSleep } from '../deployment/resource-deadline.js';
 
-/**
- * go-to-k/cdkd#6655 (D1): the AWS-minted id cdkd recorded for the resource a
- * delete addresses BY NAME, or `undefined` for a record that holds none (one
- * written before the attribute existed), holds it masked (a mask is no id),
- * or of a type {@link SURVIVOR_IDENTITY_ATTRIBUTES} does not list. Read off
- * `DeleteContext.recordedAttributes`.
- */
 export function recordedIdentityId(
   resourceType: string,
   context: DeleteContext | undefined
@@ -26,15 +19,9 @@ export function recordedIdentityId(
   if (!Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, resourceType)) return undefined;
   const key = SURVIVOR_IDENTITY_ATTRIBUTES[resourceType]!;
   const value = context?.recordedAttributes?.[key];
-  // A mask anywhere in it, or a secret reference: no id (one predicate, both sides).
   return isUsableIdentityValue(value) ? { key, value } : undefined;
 }
 
-/**
- * What {@link assertRecordedIdentity} throws: worded by cdkd with no AWS text,
- * so a provider's catch rethrows it as is rather than wrapping it as an AWS
- * failure.
- */
 export class RecordedIdentityError extends ProvisioningError {
   constructor(
     message: string,
@@ -44,55 +31,30 @@ export class RecordedIdentityError extends ProvisioningError {
     cause?: Error
   ) {
     super(message, resourceType, logicalId, physicalId, cause);
-    // `ProvisioningError` pins its own prototype; without this the subclass
-    // is lost and `instanceof` answers false.
+    // `ProvisioningError` pins its own prototype; without this, `instanceof` on the subclass is
+    // false.
     Object.setPrototypeOf(this, new.target.prototype);
     this.name = 'RecordedIdentityError';
   }
 }
 
 /**
- * The refusal of a live holder of the recorded name whose AWS-minted id is
- * not the recorded one (go-to-k/cdkd#6655, `.claude/rules/provider-delete-path.md`):
- * it was deleted and the name taken again, by this stack or another owner.
- * Thrown before any write, so nothing was sent and the record is kept.
- *
- * Non-retryable in the CONSTRUCTOR: the class refuses in every case, and a
- * retry would only read the same holder again. The message names the
- * attribute, never either value, and carries none of the already-deleted
- * classifiers' needles (it is rendered into the `Error` whose catch reads
- * those by substring).
+ * Non-retryable. The message must carry neither id value nor any "already deleted" classifier
+ * substring.
  */
 export class RecordedIdentityMismatchError extends RecordedIdentityError {
-  /** The recorded attribute whose live value differs (`RoleId`, ...). */
   public readonly attribute: string;
 
   constructor(params: {
-    /** `IAM role`, `IAM managed policy`, ... */
     label: string;
     resourceType: string;
     logicalId: string;
     physicalId: string;
     attribute: string;
     context: DeleteContext | undefined;
-    /**
-     * How the USER can hand the name to another resource of their own (`an
-     * RDS blue/green switchover, or a restore ...`): static text, never a
-     * value. When set, the message says the resource under the name is not
-     * the recorded one without claiming the recorded one is gone (a
-     * blue/green switchover keeps it under another name), and names
-     * {@link reAdoptRemedy} for the user's own replacement before the
-     * `cdkd state orphan` step. Absent: the IAM wording.
-     */
+    /** Static text, never a value. */
     replacedBy?: string | undefined;
-    /**
-     * go-to-k/cdkd#6665: how AWS ITSELF re-creates a resource of the type
-     * under its fixed name for a resource of the stack (`Lambda writing to
-     * its /aws/lambda/<function> group`): static text, never a value. When
-     * set (and `replacedBy` is not), the message names that benign cause
-     * with {@link reAdoptRemedy} and deleting it by hand, before the
-     * `cdkd state orphan` step for any other holder.
-     */
+    /** Static text, never a value. */
     recreatedBy?: string | undefined;
   }) {
     const { label, resourceType, logicalId, physicalId, attribute, context, replacedBy } = params;
@@ -128,14 +90,6 @@ export class RecordedIdentityMismatchError extends RecordedIdentityError {
   }
 }
 
-/**
- * go-to-k/cdkd#6655: `cdkd import <stack> --resource <logicalId>=<physicalId>
- * --force`, which re-reads the resource under the name and replaces the
- * record, recorded identity id included (`reimportedAttributes`): the
- * remedy for a resource the user put under the name themselves. The stack,
- * region and physical id are quoted holes (no value is printed); the logical
- * id is named only when plain.
- */
 export function reAdoptRemedy(logicalId: string): string {
   return pasteableCommand('cdkd import', [
     { hole: 'stack' },
@@ -147,42 +101,20 @@ export function reAdoptRemedy(logicalId: string): string {
 }
 
 /**
- * How long a delete waits before reading again when the live id differs from
- * the recorded one. IAM reads are eventually consistent: right after a
- * same-name replacement, a read can still answer for the resource just
- * deleted, so one more read separates that lag from a real successor before
- * the non-retryable refusal. Paid only on a mismatch, never on the normal path.
- * The mirror case is accepted: a re-read that is itself stale and answers the
- * recorded id lets a successor that took the name within those seconds be
- * deleted. The wait does not watch Ctrl-C (at most 5 s). A re-read that fails
- * (a throttle) throws to the caller's retry, whose next attempt reads, finds
- * the mismatch and waits again: one wait per retry attempt, bounded by the
- * retry budget.
+ * IAM reads are eventually consistent after a same-name replacement, so a mismatch is re-read once
+ * before refusing.
  */
 export const RECORDED_IDENTITY_REREAD_DELAY_MS = 5_000;
 
-/**
- * Compare the id a delete's own read returned with the recorded one: returns
- * when nothing is recorded or the ids are equal. On a difference it reads once
- * more after {@link RECORDED_IDENTITY_REREAD_DELAY_MS} (`reread`), and throws
- * {@link RecordedIdentityMismatchError} when the ids still differ. A read that
- * answered without an id while one is recorded throws too (a plain
- * {@link RecordedIdentityError}, marked not gone and otherwise left to the
- * retry classifiers): it cannot tell this resource from a successor, and the
- * by-name delete is what the check exists to stop.
- */
 export async function assertRecordedIdentity(params: {
   label: string;
   resourceType: string;
   logicalId: string;
   physicalId: string;
   liveId: string | undefined;
-  /** The same read again, answering the live id (`undefined` when it has none). */
   reread: () => Promise<string | undefined>;
   context: DeleteContext | undefined;
-  /** {@link RecordedIdentityMismatchError}'s `replacedBy`. */
   replacedBy?: string | undefined;
-  /** {@link RecordedIdentityMismatchError}'s `recreatedBy`. */
   recreatedBy?: string | undefined;
 }): Promise<void> {
   const recorded = recordedIdentityId(params.resourceType, params.context);
@@ -194,8 +126,8 @@ export async function assertRecordedIdentity(params: {
     liveId = await params.reread();
   }
   if (typeof liveId !== 'string' || liveId === '') {
-    // Marked not gone: the logical id is interpolated, and the delete
-    // classifiers read a `NotFound` needle in a message as "already deleted".
+    // Marked not gone: a `NotFound` substring from the interpolated logical id would read as
+    // "already deleted".
     throw markNotGone(
       new RecordedIdentityError(
         `Cannot delete ${label} ${logicalId}: AWS answered without its ${recorded.key}, so cdkd ` +
@@ -219,11 +151,6 @@ export async function assertRecordedIdentity(params: {
   });
 }
 
-/**
- * go-to-k/cdkd#6655: the warning an in-place update answering with another
- * identity id than the recorded one gets (the recorded id is kept). Names the
- * attribute, never either value.
- */
 export function differingIdentityWarning(
   logicalId: string,
   resourceType: string,
@@ -232,10 +159,6 @@ export function differingIdentityWarning(
   return safeMsg`${logicalId} (${resourceType}): the update answered with another ${attribute} than the recorded one, so it may have reached another resource under the same name; cdkd keeps the recorded ${attribute}. Check the resource before deleting anything by hand.`;
 }
 
-/**
- * The `onDiffering` callback a rollback revert passes: the
- * {@link differingIdentityWarning} line for `op`, through the op's masker.
- */
 export function identityWarner(
   logger: { warn: (message: string) => void },
   mask: (text: string) => string,

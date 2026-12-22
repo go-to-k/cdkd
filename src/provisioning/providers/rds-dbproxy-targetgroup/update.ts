@@ -39,14 +39,6 @@ import { waitForProxyTargetsAvailable } from './settle-wait.js';
 import { connectionPoolConfigForUpdate } from './pool-config.js';
 import { runSwap } from '../../../deployment/resource-deadline.js';
 
-/**
- * In-place update support: target add/remove (DBClusterIdentifiers /
- * DBInstanceIdentifiers diff) via `RegisterDBProxyTargets` /
- * `DeregisterDBProxyTargets`, and ConnectionPoolConfigurationInfo
- * rewrite via `ModifyDBProxyTargetGroup`. DBProxyName + TargetGroupName
- * are part of the resource identity — a diff in either surfaces as
- * replacement upstream (not handled here).
- */
 export async function update(
   this: RDSDBProxyTargetGroupProvider,
   logicalId: string,
@@ -65,18 +57,8 @@ export async function update(
       physicalId
     );
   }
-  // WARN, not throw: a rollback replays through `update()` with a historical
-  // cdkd STATE record as the desired bag, so refusing here could leave a
-  // resource un-rollbackable with no template-side remedy (issue #1513). The
-  // `delete()` / `readCurrentState` reads below stay unguarded for the same
-  // reason — both are state-side, never template-borne.
-  //
-  // Kept as a warning on EVERY caller, the template path included, when the
-  // #3728 split was widened (issue #3740). `TargetGroupName` is createOnly
-  // (CFn schema), so a changed value is a REPLACEMENT and never reaches
-  // `update()`: a malformed value arriving here is one the recorded target
-  // group already carries, and the only template edit that changes it
-  // replaces the resource — not a repair a refusal could point at.
+  // Warn, don't throw: rollback replays state records through update(), and refusing could block
+  // the rollback.
   const targetGroupName = requireConfigString(
     properties['TargetGroupName'],
     'default',
@@ -84,27 +66,14 @@ export async function update(
     { onUnusable: (message) => this.logger.warn(message) }
   );
 
-  // Defensive: reject diffs in immutable identity fields. Replacement-rules.ts
-  // SHOULD have routed those to a CREATE+DELETE replacement upstream; we
-  // double-check here so a missing rule entry doesn't silently corrupt state.
-  // The fields let through below because their recorded side is a secret
-  // reference: confirmed against AWS before any write (see the probe).
   const exemptedBySecretReference: string[] = [];
   for (const field of ['DBProxyName', 'TargetGroupName']) {
     const oldVal = previousProperties[field];
-    // Compare the GUARDED value for TargetGroupName, not the raw one. The
-    // guard above may have warned and substituted 'default'; comparing the
-    // raw `null` here would then throw `ResourceUpdateNotSupportedError` and
-    // send the engine into a REPLACEMENT — making the warning's "using the
-    // default for this update" a lie twelve lines after it was logged.
+    // Compare the guarded TargetGroupName: a raw null would trigger a replacement after the
+    // warning promised the default.
     const newVal = field === 'TargetGroupName' ? targetGroupName : properties[field];
-    // TargetGroupName defaults to 'default' on AWS — treat undefined and
-    // 'default' as equivalent on either side to avoid false-positive diff.
     const normalize = (v: unknown) =>
       field === 'TargetGroupName' && (v === undefined || v === 'default') ? 'default' : v;
-    // A secret-derived name is recorded as its `{{resolve:...}}` reference
-    // and handed here resolved, which is no change (go-to-k/cdkd#4275). The
-    // physical id is the target group ARN, which names neither field.
     if (JSON.stringify(normalize(oldVal)) === JSON.stringify(normalize(newVal))) continue;
     if (
       await unchangedBehindSecretReference({
@@ -125,8 +94,6 @@ export async function update(
     }
   }
 
-  // Refused on every path, before any call: a malformed desired list read as
-  // empty would untag every live key (tag-list.ts).
   refuseMalformedDesiredTags(
     properties['Tags'],
     resourceType,
@@ -137,13 +104,8 @@ export async function update(
     DBPROXY_TAG_OPTIONS
   );
 
-  // Every AWS call below -- the live target read, the pool, deregister and
-  // register calls -- addresses the proxy by NAME, which another region can
-  // also hold, and the deregister arm reads NotFound as success: refuse a
-  // wrong-region client before any of them goes out.
-  // The client region is resolved only when there is a recorded region to
-  // hold it to: without one the check is a no-op, and resolving it can fail
-  // on a client with no region configured.
+  // Check region first: proxy names repeat across regions and deregister reads NotFound as
+  // success. Resolving an unconfigured region can throw.
   if (context?.expectedRegion) {
     assertRegionMatch(
       await this.getClient().config.region(),
@@ -155,18 +117,8 @@ export async function update(
     );
   }
 
-  // go-to-k/cdkd#4275: every write below is addressed by the DESIRED proxy
-  // and target group names, not by the physical id. A field exempted above
-  // proves only that its desired value is still secret-derived, and a secret
-  // ROTATED under an unchanged reference resolves to another proxy's name:
-  // AWS must confirm the desired names still address the recorded target
-  // group (its ARN is the physical id) before anything is written. Any
-  // failure to confirm keeps the refusal.
-  //
-  // A rollback revert re-resolves BOTH sides with today's secret, so they
-  // compare equal and nothing is exempted above, while the names may now
-  // address another proxy: a replay is confirmed the same way, whatever the
-  // names' provenance (the masker's substring floor misses a short name).
+  // Writes go by name, and a rotated secret or rollback replay can resolve to another proxy:
+  // confirm the target group ARN first.
   const replayCheck = exemptedBySecretReference.length === 0 && context?.replayingState === true;
   if (exemptedBySecretReference.length > 0 || replayCheck) {
     const fields = replayCheck
@@ -175,12 +127,9 @@ export async function update(
     const provenance = replayCheck
       ? 'replayed by a rollback, which resolves any secret they come from again'
       : 'secret-derived';
-    // Each resolved name masked as a VALUE first, so one below the masker's
-    // substring floor is caught where AWS quotes it, then the whole line.
     const base = context?.maskSecrets ?? ((t: string) => t);
     const maskNames = (text: string): string => {
       let out = text;
-      // Longest first: a name inside the other must not break its match.
       for (const name of [dbProxyName, targetGroupName].sort((a, b) => b.length - a.length)) {
         const masked = base(name);
         if (name !== '' && masked !== name) out = out.split(name).join(masked);
@@ -198,11 +147,6 @@ export async function update(
       );
       liveArn = response.TargetGroups?.[0]?.TargetGroupArn;
     } catch (error) {
-      // A NOT-FOUND answer is an answer, not a failure: the resolved names
-      // address nothing, which is the usual shape of a rotated proxy name
-      // (AWS throws rather than returning an empty list). It falls through
-      // to the non-retryable rotation refusal below; re-running would never
-      // help it.
       const notFound =
         error instanceof Error &&
         (error.name === 'DBProxyNotFoundFault' || error.name === 'DBProxyTargetGroupNotFoundFault');
@@ -215,14 +159,8 @@ export async function update(
       );
     }
     if (lookupFailure !== undefined) {
-      // The refusal names the failure's CLASS only (the wire code, e.g.
-      // `ThrottlingException`, `AccessDenied`): it
-      // is not a rotation, and the operator's next step depends on which.
-      // A `ProvisioningError`, NOT `ResourceUpdateNotSupportedError`: the
-      // engine turns the latter into a replacement under `--replace`, and an
-      // unconfirmed lookup is no evidence of a rename. The AWS text stays on
-      // the cause (masked by the engine's error path), stamped so the retry
-      // classifiers read it: a throttle stays retryable.
+      // Not ResourceUpdateNotSupportedError: under --replace it causes a replacement. Stamp the
+      // cause so a throttle stays retryable.
       const failureClass =
         lookupFailure instanceof Error && lookupFailure.name !== ''
           ? lookupFailure.name
@@ -240,13 +178,8 @@ export async function update(
       throw refusal;
     }
     if (liveArn !== physicalId) {
-      // A `ProvisioningError`, NOT `ResourceUpdateNotSupportedError`
-      // (go-to-k/cdkd#4275): the template still spells the same reference, so
-      // this is a rotation, not a rename, and the engine turns the typed error
-      // into a replacement under `--replace`. Under `UpdateReplacePolicy:
-      // Retain` that replacement is create-only, and `create()` registers the
-      // targets on whatever proxy the secret now names, which can be another
-      // environment's. Non-retryable: re-running reads the same secret.
+      // Not ResourceUpdateNotSupportedError: a replacement under --replace could register targets
+      // on another environment's proxy.
       throw markNonRetryable(
         new ProvisioningError(
           `${fields} of AWS::RDS::DBProxyTargetGroup ${logicalId} is ${provenance}, and ` +
@@ -263,12 +196,6 @@ export async function update(
     }
   }
 
-  // go-to-k/cdkd#3945: both sides are read as target lists before ANY call,
-  // the pool config included. The previous side is the state record, and a
-  // rollback revert or `drift --revert` replays this method with a recorded
-  // bag as the DESIRED side, so neither is trusted to be a list. A refusal,
-  // not a warning, on every caller: a malformed list names no target, and
-  // any diff against it deregisters a real one or registers a stranger.
   const next = readTargetLists({
     DBClusterIdentifiers: properties['DBClusterIdentifiers'],
     DBInstanceIdentifiers: properties['DBInstanceIdentifiers'],
@@ -278,11 +205,7 @@ export async function update(
     DBInstanceIdentifiers: previousProperties['DBInstanceIdentifiers'],
   });
   const mask = context?.maskSecrets ?? ((t: string) => t);
-  // A recorded list cdkd keeps as a dynamic reference or its mask is read
-  // from the proxy instead, when the desired side is well-formed (the IAM
-  // `readPrincipalSides` rule, go-to-k/cdkd#3906). ADD-only: the live list
-  // is narrowed to the desired identifiers, so nothing is deregistered on
-  // its evidence — a target registered elsewhere stays, and is warned about.
+  // ADD-only when the recorded list is read live: never deregister on its evidence.
   if (
     next.malformed.length === 0 &&
     prev.malformed.length > 0 &&
@@ -343,9 +266,6 @@ export async function update(
 
   const client = this.getClient();
 
-  // 1. ConnectionPoolConfigurationInfo diff. A removal keeps the live pool,
-  // as CloudFormation keeps it (go-to-k/cdkd#7538); only a rollback revert
-  // restores the pre-deploy reading (`pool-config.ts`).
   const newPool = connectionPoolConfigForUpdate(
     properties['ConnectionPoolConfigurationInfo'],
     previousProperties['ConnectionPoolConfigurationInfo'],
@@ -377,8 +297,6 @@ export async function update(
     }
   }
 
-  // 2. Target diff: deregister removed, register added. Process clusters
-  // and instances independently so the SDK call shape stays clean.
   const clustersToRemove = missingIdentifiers(
     prev.lists.DBClusterIdentifiers,
     next.lists.DBClusterIdentifiers
@@ -416,8 +334,6 @@ export async function update(
       );
       accepted();
     } catch (error) {
-      // Idempotent: a target that's already gone is fine. The region was
-      // checked before the first call, so this NotFound is this region's.
       if (!(error instanceof DBProxyTargetNotFoundFault)) {
         throw this.wrapError(
           error,
@@ -452,9 +368,6 @@ export async function update(
       throw this.wrapError(error, 'UPDATE (register)', resourceType, logicalId, physicalId, mask);
     }
   };
-  // go-to-k/cdkd#7132: the added targets read REGISTERING; CloudFormation
-  // completes only once they read AVAILABLE. Only the targets this update
-  // registered are waited on.
   const registered = async (): Promise<void> => {
     if (clustersToAdd.length === 0 && instancesToAdd.length === 0) return;
     await waitForProxyTargetsAvailable(
@@ -486,7 +399,6 @@ export async function update(
   });
   await registered();
 
-  // 3. Tags diff, addressed by the physicalId (the TargetGroupArn).
   const tagsToRemove = tagPlan.remove;
   const tagsToAdd = [...tagPlan.set].map(([Key, Value]) => ({ Key, Value }));
   if (tagsToRemove.length > 0) {

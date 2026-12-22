@@ -1,24 +1,6 @@
 #!/usr/bin/env bash
-# The destroy names the snapshots a Redshift Serverless snapshot copy configuration copied to another region (#8557).
-#
-# Phases:
-#   1. Deploy a namespace (copy configuration to DEST) and an idle workgroup.
-#   2. Take a snapshot and wait until its copy shows in DEST.
-#   3. Destroy. The namespace's delete leaves the copy in DEST (CloudFormation's
-#      leaves it too); the destroy must name it with the command that deletes it.
-#   4. Delete the source snapshot and the copy (the stack owns neither).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -39,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -74,7 +55,6 @@ snapshot_status() { # usage: snapshot_status <name> <region>
     --query snapshot.status --output text
 }
 
-# Deletes a snapshot by name once it is not mid-copy (a no-op when gone).
 delete_snapshot() { # usage: delete_snapshot <name> <region>
   for _ in $(seq 1 120); do
     (gone_probe aws redshift-serverless get-snapshot --snapshot-name "$1" --region "$2") && return 0
@@ -106,8 +86,8 @@ cleanup() {
     destroy_rc=$?
     set -e
   fi
-  # A run stopped between the snapshot and its copy: the copy can still show
-  # up after the source is gone, so give it a few minutes before deleting it.
+  # The copy can still appear after the source snapshot is gone, so wait a few minutes before
+  # deleting it.
   if ! (gone_probe aws redshift-serverless get-snapshot --snapshot-name "${SNAP}" --region "${REGION}"); then
     for _ in $(seq 1 16); do
       (gone_probe aws redshift-serverless get-snapshot --snapshot-name "${COPY}" --region "${DEST}") || break
@@ -143,7 +123,6 @@ for i in $(seq 1 40); do
   [ "${i}" -lt 40 ] || { echo "FAIL: could not take snapshot ${SNAP}" >&2; exit 1; }
   sleep 15
 done
-# The copy shows in DEST (COPYING first) once the source snapshot is taken.
 for i in $(seq 1 80); do
   (gone_probe aws redshift-serverless get-snapshot --snapshot-name "${COPY}" --region "${DEST}") || break
   [ "${i}" -lt 80 ] || { echo "FAIL: premise: no copy ${COPY} appeared in ${DEST}" >&2; exit 1; }
@@ -156,14 +135,12 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 STACK_PHASE=destroyed
 assert_gone "namespace ${NAME} still exists after destroy" aws redshift-serverless get-namespace --namespace-name "${NAME}" --region "${REGION}"
 assert_gone "workgroup ${NAME} still exists after destroy" aws redshift-serverless get-workgroup --workgroup-name "${NAME}" --region "${REGION}"
-# --- #8557: the destroy names the copy it leaves -----------------------------
 if (gone_probe aws redshift-serverless get-snapshot --snapshot-name "${COPY}" --region "${DEST}"); then
   echo "FAIL: #8557 premise: the destroy removed the copy ${COPY} in ${DEST}" >&2
   exit 1
 fi
 grep -Eq "aws( --profile [^ ]+)? redshift-serverless delete-snapshot --snapshot-name ${COPY} --region ${DEST}" "${DESTROY_LOG}" ||
   { echo "FAIL [#8557]: the destroy did not name the copy ${COPY} it leaves in ${DEST}" >&2; exit 1; }
-# The snapshot taken in the source region is the user's, not a copy: never named.
 if grep -Fq -- "--snapshot-name ${SNAP} " "${DESTROY_LOG}"; then
   echo "FAIL [#8557]: the destroy named the source snapshot ${SNAP} as a copy" >&2
   exit 1

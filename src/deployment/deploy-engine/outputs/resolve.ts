@@ -1,5 +1,6 @@
 import { collectSkippedOutputs } from '../../../analyzer/skipped-outputs.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { maskCreateOnlyCredentialOutputs } from '../../secret-redaction/create-only-credential-copies.js';
 import type { ResourceState } from '../../../types/state.js';
 import { DeployEngine, EMPTY_SECRETS } from '../../deploy-engine.js';
 import { EXPORT_NAME_SCOPE, handleOutputResolutionFailure } from './failure.js';
@@ -294,6 +295,7 @@ export async function resolveOutputs(
           provenanceSink,
         });
         refuseMaskedOutputReads(outputKey, ownReads);
+        if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);
         // A resolution that RETURNS `undefined` is as unresolved as one that
         // throws, so under `--strict-getatt` it takes the same failure arm
         // (issue #3168). No `Fn::GetAtt` arm answers `undefined` any more —
@@ -582,6 +584,7 @@ export async function resolveOutputs(
         // provenance too.
         const aliasedSink = run.outputProvenanceSinks.get(outputKey);
         if (aliasedSink !== undefined) run.outputProvenanceSinks.set(exportName, aliasedSink);
+        if (run.maskReadOutputs.has(outputKey)) run.maskReadOutputs.add(exportName);
         // A SET: two outputs declaring one Export.Name (which CloudFormation
         // rejects) alias the same key twice, and the second write wins the
         // value; the name must not be persisted twice.
@@ -684,7 +687,10 @@ export function buildDisplayOutputs(
     const v = resolvedOutputs[key];
     if (v !== undefined) display[key] = v;
   }
-  return display;
+  // go-to-k/cdkd#8832: a bag carried from a legacy record can hold a
+  // create-only credential the positional masks never saw; the deploy result
+  // reaches stdout and `--outputs-file`.
+  return maskCreateOnlyCredentialOutputs(display);
 }
 
 /**

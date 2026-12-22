@@ -1,27 +1,3 @@
-/**
- * Issue #2176 — the composite-id masker is THREADED, not merely available.
- *
- * `compositeIdSeparatorRefusal` gained a masker in the first cut of this work
- * and three reviewers found it INERT: all 22 call sites used the identity
- * default, so no refusal in production was masked while the change looked
- * complete. It is now threaded at the 15 deploy-path sites, and this file is
- * what keeps it that way — a round-2 test reviewer measured that deleting the
- * `maskSecrets:` key from every one of them broke nothing.
- *
- * The other 7 sites are `import()` paths, which have no `CreateContext` to
- * thread and no secret bag to build one from; they keep the identity default
- * deliberately.
- *
- * Each case drives the PROVIDER (not the helper) so the assertion fails if the
- * key is dropped at that call site — which is the whole point.
- *
- * SCOPE, stated because an earlier header over-claimed it: this file covers the
- * two sites exercised below (S3Tables Namespace create, EC2 Route create +
- * update). The other 12 remain unfenced — a round-3 reviewer confirmed that
- * dropping their key breaks nothing — and a per-site fence for all 15 is what
- * the dataflow critic in issue #2178 is for. Do not read this file as covering
- * the set.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const { mockSend } = vi.hoisted(() => ({ mockSend: vi.fn() }));
@@ -39,7 +15,6 @@ import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js
 import { createSecretMasker, SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import type { RecordedSecretValues } from '../../../src/deployment/secret-redaction.js';
 
-/** Carries the separator, so the refusal actually fires. */
 const OFFENDING_NS = 'ns|with_separator';
 
 function bagOf(...values: string[]): RecordedSecretValues {
@@ -53,9 +28,6 @@ describe('composite-id masker threading (issue #2176)', () => {
     const provider = new S3TablesProvider();
     const maskSecrets = createSecretMasker(bagOf(OFFENDING_NS));
 
-    // Assert on the MESSAGE: the positive marker is what proves the masker
-    // arrived, and its absence is exactly what a dropped `maskSecrets:` key
-    // produces at this call site.
     expect.assertions(2);
     await provider
       .create(
@@ -114,8 +86,6 @@ describe('composite-id masker threading (issue #2176)', () => {
   });
 
   it('EC2 Route create: the refusal masks the destination segment', async () => {
-    // The site round 3 threaded. Its helper takes a CALLBACK rather than a
-    // context, which is why the thread originally stopped one layer short.
     const provider = new EC2Provider();
     const offending = '10.0.0.0/16|extra';
     const maskSecrets = createSecretMasker(bagOf(offending));

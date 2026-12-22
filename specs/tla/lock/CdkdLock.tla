@@ -21,23 +21,23 @@
      tests/unit/state/_conditional-s3.ts
 
    Code map (paths relative to src/; lock-manager/ = state/lock-manager/):
-     Acquire        lock-manager/acquire.ts:61   PUT lock IfNoneMatch:'*'
-     ReadExisting   lock-manager/acquire.ts:82   getLockRecord + isLockExpired
-     DelExpired     lock-manager/acquire.ts:103  DELETE lock IfMatch:<read etag>
-     PutAfterDel    lock-manager/acquire.ts:161  PUT lock IfNoneMatch:'*' (retry once)
-     Renew          lock-manager/renewal.ts:76   PUT lock IfMatch:<held etag>, 412/404 => lost
-     Release        lock-manager/release.ts:68   DELETE lock IfMatch:<held etag>, skip if lost
-     ForceUnlock    lock-manager/release.ts:288  DELETE lock, unconditional
-     ReadState      state/s3-state-backend/state-record.ts:221 GET state
-     Save           deployment/deploy-engine/execute.ts:969  PUT state IfMatch:<currentEtag>
-     RetryRead/Save deployment/deploy-engine/execute.ts:985 -> state/state-save-conflict.ts:39
+     Acquire        lock-manager/acquire.ts#acquireLock   PUT lock IfNoneMatch:'*'
+     ReadExisting   lock-manager/acquire.ts#getLockRecord + isLockExpired
+     DelExpired     lock-manager/acquire.ts#acquireLock  DELETE lock IfMatch:<read etag>
+     PutAfterDel    lock-manager/acquire.ts#acquireLock  PUT lock IfNoneMatch:'*' (retry once)
+     Renew          lock-manager/renewal.ts#doRenewLock   PUT lock IfMatch:<held etag>, 412/404 => lost
+     Release        lock-manager/release.ts#doReleaseLock   DELETE lock IfMatch:<held etag>, skip if lost
+     ForceUnlock    lock-manager/release.ts#forceReleaseLock  DELETE lock, unconditional
+     ReadState      state/s3-state-backend/state-record.ts#getState GET state
+     Save           deployment/deploy-engine/execute.ts#persistStateAfterOutputFailure  PUT state IfMatch:<currentEtag>
+     RetryRead/Save deployment/deploy-engine/execute.ts#persistStateAfterOutputFailure -> state/state-save-conflict.ts#retryStateSaveOverOwnWrite
                     RetryMode "own" (main since #7523's fix): readOwnStateWrite
-                    (state/s3-state-backend/state-record.ts:367) GETs the body only
+                    (state/s3-state-backend/state-record.ts#readOwnStateWrite) GETs the body only
                     when this process has landed a write, and the retry PUTs only
                     over this process's own last write; otherwise it refuses.
                     RetryMode "blind" (before the fix): re-read the ETag only and
                     PUT the SAME in-memory body IfMatch:<fresh etag>.
-                    (state/s3-state-backend/state-record.ts:477 is the PUT itself)
+                    (state/s3-state-backend/state-record.ts#saveState is the PUT itself)
 
    Modelling assumptions:
      L1 One S3 call = one atomic step; S3 is strongly consistent per key.
@@ -47,9 +47,9 @@
      L2 A deadline is the clock reading the code took plus TTL.  A renewal
         reads the clock just before its PUT; the trace harness never advances
         the clock while a lock PUT is in flight, so that is the PUT's step.
-        An acquisition attempt reads it ONCE, at its start (acquire.ts:49),
+        An acquisition attempt reads it ONCE, at its start (acquire.ts#acquireLock),
         and the takeover PUT after DelExpired reuses that body
-        (acquire.ts:161): `stamp` carries that reading, so a takeover's lease
+        (acquire.ts#acquireLock): `stamp` carries that reading, so a takeover's lease
         is short by the takeover's own latency.  (Found by trace validation:
         the first cut stamped every deadline at its PUT.)  The harness relies
         on the code getting from its clock read to the parked S3 call in
@@ -60,12 +60,12 @@
         not a step.  `TimelyRenewal = FALSE` lets the clock pass a live
         holder's deadline: that is how starved renewals are represented.
      L4 A renewal already in flight when the process starts to release can
-        still land: `releaseLock` awaits it (lock-manager/release.ts:36) before
+        still land: `releaseLock` awaits it (lock-manager/release.ts#doReleaseLock) before
         it reads the ETag.  Renew is therefore enabled in "releasing" too.
         The code lands at most ONE such renewal (`releaseLock` stops the
         timer first); the model allows more, a deliberate over-approximation.
      L5 Acquisition retries are bounded by MaxAttempts; the free re-attempts
-        after an empty read (acquire.ts:299) and the reads behind them change
+        after an empty read (acquire.ts#acquireLockWithRetry) and the reads behind them change
         no S3 object, so they are not separate steps.
      L6 A save is one PUT; any failed save ends the process's write phase.
 *)
@@ -123,7 +123,7 @@ Take(p, t) ==
 
 Acquire(p) ==
   /\ pc[p] = "idle"
-  /\ stamp' = [stamp EXCEPT ![p] = now]   \* acquire.ts:49
+  /\ stamp' = [stamp EXCEPT ![p] = now]   \* acquire.ts#acquireLock
   /\ IF lock = NoLock
      THEN Take(p, now) /\ UNCHANGED attempts
      ELSE /\ pc' = [pc EXCEPT ![p] = "readExisting"]
@@ -152,7 +152,7 @@ DelExpired(p) ==
 PutAfterDel(p) ==
   /\ pc[p] = "putAfterDel"
   /\ IF lock = NoLock
-     THEN Take(p, stamp[p]) /\ UNCHANGED attempts   \* acquire.ts:161 reuses the lockInfo
+     THEN Take(p, stamp[p]) /\ UNCHANGED attempts   \* acquire.ts#acquireLock reuses the lockInfo
      ELSE GiveUpOrRetry(p) /\ UNCHANGED <<lock, etag, heldEtag>>
   /\ UNCHANGED <<now, state, lost, seen, curEtag, incorporated, savesLeft, forced, lostUpdate, renewedAt, stamp>>
 
@@ -178,7 +178,7 @@ Save(p) ==
   /\ pc[p] = "working"
   /\ IF state.ver = curEtag[p]
      THEN WriteState(p)
-     \* "own" asks S3 only when this process landed a write (state-record.ts:377).
+     \* "own" asks S3 only when this process landed a write (state-record.ts#readOwnStateWrite).
      ELSE /\ pc' = [pc EXCEPT ![p] =
                      IF RetryMode = "blind" \/ (RetryMode = "own" /\ savesLeft[p] < Saves)
                      THEN "retryRead" ELSE "releasing"]

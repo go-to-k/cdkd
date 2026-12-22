@@ -1,25 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd Athena WorkGroup RecursiveDeleteOption integ (issue #7514,
-# recurrence of #5875). The option is write-only and a parameter of Athena's
-# DeleteWorkGroup; Cloud Control DeleteResource sends only the identifier, so
-# a used workgroup failed `WorkGroup ... is not empty` on removal and destroy.
-# Phases: deploy -> use two workgroups (named query + finished query) and
-# prove the premise (a non-recursive delete is refused) -> remove one from the
-# template -> destroy. The unused `plain` workgroup (no option) stays on the
-# Cloud Control delete.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -40,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdAthenaWorkgroupRecursiveDeleteExample"
@@ -49,12 +30,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 WG_REMOVED="${STACK}-removed"
 WG_DESTROYED="${STACK}-destroyed"
 WG_PLAIN="${STACK}-plain"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Resolved after Phase 1 from the stack output.
 RESULTS_BUCKET=""
 
 sweep_log_groups() {
@@ -138,8 +115,6 @@ use_workgroup "${WG_REMOVED}"
 use_workgroup "${WG_DESTROYED}"
 echo "    OK: both workgroups hold a named query and a finished query"
 
-# The premise the fix answers: a delete WITHOUT the option (what Cloud Control
-# DeleteResource sends) is refused while the workgroup holds the named query.
 if PREMISE="$(aws athena delete-work-group --work-group "${WG_REMOVED}" --region "${REGION}" 2>&1)"; then
   echo "FAIL: premise: a non-recursive DeleteWorkGroup of a used workgroup succeeded" >&2
   exit 1

@@ -5,21 +5,9 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { plainIdentOr } from '../../utils/display-safe.js';
 import { type RecreateTargetsValidation, NESTED_STACK_RESOURCE_TYPE } from './validate.js';
 
-/**
- * Render the validation failures into a single multi-line error
- * message. Returns `null` when the validation was clean (no errors).
- * The deploy command throws this string as the message of a
- * `ProvisioningError` so the surface is `cdkd deploy` exit code 1
- * with the same shape as other pre-flight failures.
- */
 export function renderRecreateTargetsErrors(validation: RecreateTargetsValidation): string | null {
   const lines: string[] = [];
 
-  // Reviewer caught: shared error categories (unknownLogicalIds /
-  // missingFromState / blockedStatefulTargets) can be triggered by EITHER
-  // direction's list, so the prefix needs to be neutral — naming
-  // `--recreate-via-cc-api` when the user only passed
-  // `--recreate-via-sdk-provider` is misleading. Use the umbrella prefix.
   const FLAG_UMBRELLA = '--recreate-via-cc-api / --recreate-via-sdk-provider';
 
   if (validation.unknownLogicalIds.length > 0) {
@@ -36,37 +24,14 @@ export function renderRecreateTargetsErrors(validation: RecreateTargetsValidatio
         `cdkd synth | jq '.Resources | keys'). Recreate operates on the ` +
         `synth template's logical ids, not CDK display paths.`
     );
-    // Issue [#2567] — the multi-stack shape, rendered for EVERY unknown id
-    // rather than only for a template with nested stacks: a plain multi-stack
-    // app is exactly the audience, and gating this on nesting made it
-    // unreachable for them.
-    //
-    // THIS PARAGRAPH DELIBERATELY DOES NOT DESCRIBE WHAT THE RUN DOES NEXT.
-    // Three review rounds produced three different wrong descriptions of that
-    // — "one unknown id fails the entire run" (WorkGraph has no fail-fast),
-    // "only the stacks that could not resolve it stop" (a stack depending on a
-    // refuser is skipped too), and "the stack that owns the id, where the
-    // recreate DOES run" (that owner is itself skipped when it depends on a
-    // refusing stack). The orchestration is genuinely intricate — the flag list
-    // is run-global while each stack validates it against its OWN template, so
-    // every stack that does not declare the id refuses — and none of it is what
-    // a user at this prompt needs. What they need is which stack to name it in.
-    // Say only that. The unit case pins this note's rendered LINE by equality,
-    // so a rewrite -- or an appended sentence -- reds and has to be argued for;
-    // two weaker instruments were tried first and each let a fresh wrong
-    // description through.
+    // Do not describe here what the run does next: multi-stack orchestration makes such claims
+    // wrong.
     lines.push(
       `  Note: each stack of this deploy validates this WHOLE flag list ` +
         `against its OWN template, so an id declared by a different stack of ` +
         `the same run is reported here as unknown. Name it in a deploy of ` +
         `only that stack.`
     );
-    // Issue [#2567] — the nesting shape, which IS gated on the template
-    // actually declaring a nested stack so an ordinary typo keeps the plain
-    // message. Not a typo and not fixable by re-reading the template: the
-    // flags name logical ids of the stack being deployed, and the engine
-    // matches them only against that stack, so a child's resource is not
-    // addressable from here.
     if (validation.nestedStackLogicalIds.length > 0) {
       lines.push(
         `  Note: resources inside a nested stack are NOT addressable — the ` +
@@ -151,12 +116,6 @@ export function renderRecreateTargetsErrors(validation: RecreateTargetsValidatio
         `${validation.blockedNestedStackTargets.length} nested-stack resource(s):`
     );
     for (const blocked of validation.blockedNestedStackTargets) {
-      // `resourceType` is the STATE record's. When the TEMPLATE is the nested
-      // half, say both: refusing something the state calls an SNS topic reads
-      // like a mistake with no second type shown. The mirror shape (state
-      // nested, template ordinary) prints the state type alone — the row is
-      // still refused, and naming the ordinary template type would explain
-      // nothing about why.
       const templateType = validation.nestedStackLogicalIds.includes(blocked.logicalId)
         ? NESTED_STACK_RESOURCE_TYPE
         : undefined;
@@ -194,7 +153,6 @@ export function renderRecreateTargetsErrors(validation: RecreateTargetsValidatio
     );
   }
 
-  // #651 reverse-direction errors.
   if (validation.conflictingDirections.length > 0) {
     if (lines.length > 0) lines.push('');
     lines.push(
@@ -227,7 +185,6 @@ export function renderRecreateTargetsErrors(validation: RecreateTargetsValidatio
     );
   }
 
-  // #665 — mirror of blockedAlreadySdk for the forward direction.
   if (validation.blockedAlreadyCcApi.length > 0) {
     if (lines.length > 0) lines.push('');
     lines.push(
@@ -322,19 +279,14 @@ export function renderRecreateTargetsErrors(validation: RecreateTargetsValidatio
 }
 
 /**
- * A refusal row's type is the STATE record's, chosen by a state-bucket writer
- * (go-to-k/cdkd#4165): a plain type prints as before, any other is described,
- * so no pasted span of the refusal runs and no newline forges a row.
+ * The recorded type is state-writer text: never print it raw, so it cannot forge rows or pasteable
+ * commands.
  */
 function recordedTypeShown(resourceType: string): string {
   return plainIdentOr(resourceType, 'a resource type that is not a plain identifier');
 }
 
-/**
- * Trim-then-lower-case, the pair `CloudControlProvider` applies to both sides
- * of its own region assert. `canonicalizeRegion` only lower-cases, so a state
- * record carrying stray whitespace would still fail a `!==` compare.
- */
+/** Trim too: canonicalizeRegion only lower-cases. */
 export function foldRegion(region: string | undefined): string | undefined {
   return canonicalizeRegion(region?.trim());
 }

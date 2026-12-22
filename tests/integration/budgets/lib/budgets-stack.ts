@@ -3,29 +3,7 @@ import { Construct } from 'constructs';
 import * as budgets from 'aws-cdk-lib/aws-budgets';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
-/**
- * Minimal AWS::Budgets::Budget fixture for the new BudgetsBudgetProvider
- * (issue #1041). Budgets are free, so the fixture costs nothing.
- *
- * covers: AWS::Budgets::Budget
- *
- * Baseline: a 1 USD monthly cost budget, filtered to SQS spend, with one
- * ACTUAL/GREATER_THAN 80% email notification.
- *
- * CDKD_TEST_UPDATE=true exercises the in-place UPDATE paths:
- *   - BudgetLimit 1 -> 2 USD (UpdateBudget; the budget name is unchanged so
- *     this must NOT replace the budget)
- *   - notification threshold 80 -> 90 (the reconciler deletes the old
- *     notification and creates the new one — notifications are addressed by
- *     value, there is no notification id)
- *   - a second email subscriber appears on the notification set
- *   - ResourceTags env=dev, team=platform -> env=prod with team REMOVED
- *     (the tag diff: UntagResource for the dropped key, TagResource for the
- *     changed one; issue #3989)
- *
- * The SQS queue is the `cdkd drift` sibling (issue #2151): drift must compare
- * it beside the budget, which the provider reads back itself (issue #5183).
- */
+/** covers: AWS::Budgets::Budget */
 export class BudgetsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -50,9 +28,8 @@ export class BudgetsStack extends cdk.Stack {
           amount: isUpdate ? 2 : 1,
           unit: 'USD',
         },
-        // Read back only on `ShowFilterExpression` (issue #5183): Phase 2d's
-        // `drift --revert` sends the readback, so a missing filter would be
-        // cleared on AWS.
+        // Keep the filter: `drift --revert` sends the readback, so a filter missing from it would
+        // be cleared on AWS.
         filterExpression: {
           dimensions: { key: 'SERVICE', values: ['Amazon Simple Queue Service'] },
         },

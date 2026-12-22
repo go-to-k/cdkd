@@ -7,23 +7,58 @@
 # (iam.AccessKey + piping secretAccessKey into a Secrets Manager secret).
 # This test proves the full lifecycle against real AWS:
 #
-#   Phase 1 (create): deploy user + access key + secret; assert the key is
-#     Active on AWS, and the Secrets Manager secret holds the key's
-#     create-time-only SecretAccessKey (Fn::GetAtt resolved from cached
-#     attributes — there is NO read-back API for it).
+#   Phase 1 (create, `deploy --all`): deploy user + access key + secret AND
+#     the consumer stack in ONE run (a cross-stack reader gets the key only in
+#     the run that creates it, go-to-k/cdkd#8832); assert the key is Active on
+#     AWS, and the Secrets Manager secret holds the key's create-time-only
+#     SecretAccessKey (Fn::GetAtt resolved from cached attributes — there is
+#     NO read-back API for it).
+#   Phase 1a (go-to-k/cdkd#8832): no state object holds a SecretAccessKey:
+#     the key records' attribute is exactly `***` with SecretAccessKey in
+#     noEchoAttributeNames, and every reader's leaf (the secret's
+#     SecretString, the nested parameter, the exported Output) is `***`; the
+#     shared exports index holds the export as `***` too. The values compared
+#     against are read from AWS, never from state.
 #   Phase 1c (issue #7388): `cdkd diff` of a key rotation and of a changed
 #     secret value, and `cdkd state show` / `state resources`, print the
-#     SecretAccessKey masked.
+#     SecretAccessKey masked (`state show` prints the stored `***`).
 #   Phase 1d (issue #7409): a credential leaving its stack through an Output
 #     stays masked. A nested child's second key, read by the parent through
 #     the child's Output, and the first key exported to a consumer stack
 #     (Fn::ImportValue): the parent's and the consumer's `cdkd diff` (text and
 #     --json) and the parent's `cdkd state show` (with and without
-#     --show-nested) print neither key. The consumer is destroyed at its end.
+#     --show-nested) print neither key. The consumer's state holds neither
+#     (go-to-k/cdkd#8832). The consumer is destroyed at its end.
+#   Phase 1h (go-to-k/cdkd#8832): the consumer deployed again in a LATER run
+#     (all its readers are new) gets only the producer's `***`: `cdkd diff`
+#     warns and exits 0, `cdkd deploy` refuses before any AWS write
+#     (MASKED_CROSS_STACK_VALUE); neither parameter nor the consumer's state
+#     exists afterwards.
+#   Phase 1e (go-to-k/cdkd#8832): a record in the pre-#8832 shape (plaintext
+#     attribute and SecretString, no noEchoAttributeNames), planted with
+#     s3api, is masked by a no-change `cdkd deploy`; planted again, by
+#     `cdkd scrub`.
+#   Phase 1f (go-to-k/cdkd#8832, CDKD_TEST_LATE_READER=true): a NEW parameter
+#     reading the existing key's secret. `cdkd diff` warns, `cdkd deploy`
+#     refuses before any AWS write (CREATE_ONLY_CREDENTIAL_UNAVAILABLE): the
+#     parameter is never created, the key and the secret are untouched.
+#   Phase 1g (go-to-k/cdkd#8832, CDKD_TEST_ROTATE=true from here on): the
+#     Serial bump creates a new key in the same deploy, WITHOUT
+#     --force-stateful-recreation; the deploy succeeds, the secret takes its
+#     40-char value, the old key is deleted, state holds no plaintext.
+#   Phase 1i (go-to-k/cdkd#8832, CDKD_TEST_SECRET_DESCRIPTION=true): only the
+#     secret's Description changes. The deploy succeeds without sending
+#     SecretString: the AWSCURRENT VersionId is unchanged and state still
+#     holds `***`. A second deploy drops the Description again, same checks.
+#   Phase 1j (go-to-k/cdkd#8832, CDKD_TEST_SECRET_JSON=true): the secret's
+#     SecretString becomes a JSON object embedding the key (Fn::Join).
+#     `cdkd diff` warns, `cdkd deploy` refuses before any AWS write
+#     (CREATE_ONLY_CREDENTIAL_UNAVAILABLE); the secret's value and VersionId
+#     and the user's keys are unchanged.
 #   Phase 2 (update, CDKD_TEST_UPDATE=true): flip Status to Inactive — the
 #     only in-place-mutable property; assert the flip landed, the physical id
-#     survived, AND the secret value survived (the provider must not wipe the
-#     create-time attributes on update). The same update moves the user and a
+#     survived, AND the secret value survived while state still holds only the
+#     mask (go-to-k/cdkd#8832). The same update moves the user and a
 #     group from `/` to `/cdkd-moved/` (#3723): IAM must hold the new path and
 #     state the ARN read after the move.
 #   Phase 2c (go-to-k/cdkd#7538, CDKD_TEST_REMOVAL=true): `Path` removed from
@@ -39,11 +74,21 @@
 #     beside a queue SQS refuses, so the deploy rolls back; assert both are
 #     back at `/cdkd-moved/`, put back from the restored record's observed
 #     snapshot (the record names no Path). Pre-fix cdkd sent `/`.
+#   Phase 2e (go-to-k/cdkd#8832, CDKD_TEST_ROTATE=3 + CDKD_TEST_PATH_ROLLBACK):
+#     a second rotation lands, then the refused queue rolls the deploy back.
+#     Observational: the deploy fails, no state object holds plaintext (every
+#     S3 version of the rollback journal included), and a retry of the
+#     rotation (without the queue) succeeds and leaves exactly the keys state
+#     records on both users.
+#
+# Secret hygiene: a key is never printed and never passed on a command line
+# (visible in `ps`). Every comparison reads its needles from a mode-600 file
+# in a mode-700 work directory (`grep -F -f`).
 #   Phase 2b (issue #6750): add a user created out of band to the group, and
 #     assert `cdkd destroy` refuses the group naming that user (as
 #     CloudFormation's DeleteConflict does) and leaves the membership.
-#   Phase 3 (destroy): tear down; assert the key, user, secret, and state
-#     file are gone.
+#   Phase 3 (destroy): tear down; assert the keys, both users, the secret,
+#     and the state file are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -51,16 +96,6 @@
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -81,16 +116,15 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
-# Shared S3 VERSION-sweep helpers (issue #2096). This fixture asserts that the
-# create-time IAM SecretAccessKey is CACHED in state `attributes` -- so a real,
-# usable AWS credential is in every state.json this fixture writes, by design.
-# The state bucket is VERSIONED, so `aws s3 rm` only writes a delete marker and
-# each of those credentials stays readable via GetObjectVersion long after the
-# IAM user that owned it was deleted.
+# Shared S3 VERSION-sweep helpers (issue #2096). State holds the IAM
+# SecretAccessKey only as `***` (go-to-k/cdkd#8832), but Phase 1e PLANTS it in
+# plaintext (the pre-#8832 shape), and a regression would write it again. The
+# state bucket is VERSIONED, so `aws s3 rm` only writes a delete marker and
+# each such version stays readable via GetObjectVersion long after the IAM
+# user that owned it was deleted.
 . ../s3-versions.sh
 
 STACK="CdkdIamAccessKeyExample"
@@ -117,6 +151,11 @@ JOIN_PARAM="/cdkd-iam-access-key/imported-join-7831"
 KEY_EXPORT_NAME="CdkdIamAccessKeySecretExport-7409"
 
 USER_NAME="cdkd-iam-access-key-user"
+# The nested child's key is on its own user (IAM allows two keys per user, and
+# Phase 1g's rotation needs room for a second one on USER_NAME).
+NESTED_USER_NAME="cdkd-iam-access-key-nested-user"
+# go-to-k/cdkd#8832: Phase 1f's refused late reader.
+LATE_PARAM="/cdkd-iam-access-key/late-reader-8832"
 GROUP_NAME="cdkd-iam-access-key-group"
 # Issue #6750: the out-of-stack user Phase 2b adds to the group.
 OOB_USER="cdkd-iam-access-key-oob-6750"
@@ -165,13 +204,16 @@ cleanup() {
   # Direct sweep in case state-based teardown could not run: every access key
   # on the fixture user, then the user, then the secret (force, no recovery
   # window — a scheduled deletion would block the next run's same-name create).
-  local kid
-  for kid in $(aws iam list-access-keys --user-name "${USER_NAME}" \
-    --query 'AccessKeyMetadata[].AccessKeyId' --output text 2>/dev/null); do
-    aws iam delete-access-key --user-name "${USER_NAME}" --access-key-id "${kid}" >/dev/null 2>&1
+  local kid user
+  for user in "${USER_NAME}" "${NESTED_USER_NAME}"; do
+    for kid in $(aws iam list-access-keys --user-name "${user}" \
+      --query 'AccessKeyMetadata[].AccessKeyId' --output text 2>/dev/null); do
+      aws iam delete-access-key --user-name "${user}" --access-key-id "${kid}" >/dev/null 2>&1
+    done
   done
   aws iam delete-login-profile --user-name "${USER_NAME}" >/dev/null 2>&1
   aws iam delete-user --user-name "${USER_NAME}" >/dev/null 2>&1
+  aws iam delete-user --user-name "${NESTED_USER_NAME}" >/dev/null 2>&1
   # go-to-k/cdkd#7538: Phase 2c's inline policy refuses DeleteGroup.
   aws iam delete-group-policy --group-name "${GROUP_NAME}" --policy-name cdkd-7538-companion >/dev/null 2>&1
   aws iam delete-group --group-name "${GROUP_NAME}" >/dev/null 2>&1
@@ -182,8 +224,13 @@ cleanup() {
   aws ssm delete-parameter --name "${NESTED_PARAM}" --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${IMPORTED_PARAM}" --region "${REGION}" >/dev/null 2>&1
   aws ssm delete-parameter --name "${JOIN_PARAM}" --region "${REGION}" >/dev/null 2>&1
+  aws ssm delete-parameter --name "${LATE_PARAM}" --region "${REGION}" >/dev/null 2>&1
   rm -f "${CMD_OUT:-}" "${CMD_SHOWN:-}"
   [ -n "${WORK_7538:-}" ] && rm -rf "${WORK_7538}"
+  # Phase 1e's planted (plaintext) state body lives here.
+  [ -n "${WORK_8832:-}" ] && rm -rf "${WORK_8832}"
+  # The needle files: every key this run met, in plaintext.
+  [ -n "${NEEDLE_DIR:-}" ] && rm -rf "${NEEDLE_DIR}"
   set -eu
 }
 
@@ -209,40 +256,132 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Issue #7409: every SecretAccessKey this fixture's state records (the parent's
-# and the nested child's), read from state, one per line. A missing state file
-# reads as none.
-state_key_needles() {
-  local key
-  for key in "${STATE_KEY}" "${CHILD_STATE_KEY}"; do
-    aws s3 cp "s3://${STATE_BUCKET}/${key}" - 2>/dev/null |
-      jq -r '.resources[]? | select(.resourceType == "AWS::IAM::AccessKey") | .attributes.SecretAccessKey // empty' 2>/dev/null || true
+# Every SecretAccessKey this run has met. State holds only `***`
+# (go-to-k/cdkd#8832), so the values come from AWS: the secret's current and
+# previous versions (a rotation or a rollback moves the other one to
+# AWSPREVIOUS) and the nested parameter, plus every value read earlier in the
+# run (KNOWN_SECRETS: a rotated-away key's secret is in AWS no more). A missing
+# resource (or secret stage) reads as none, any other read failure FAILs the
+# run.
+#
+# A key is never a command-line argument (`ps` shows argv): refresh_needles
+# writes the needles, one per line, to a mode-600 file in a mode-700 directory,
+# and every comparison is `grep -F -f "${NEEDLE_FILE}"`. A line shorter than 20
+# characters (the CLI's `None`, an empty line) is no needle: a key is 40.
+NEEDLE_DIR=$(mktemp -d)
+chmod 700 "${NEEDLE_DIR}"
+NEEDLE_FILE="${NEEDLE_DIR}/keys"
+# Phase 1b / 2c: the generated login password, the same way.
+LOGIN_NEEDLE_FILE="${NEEDLE_DIR}/login-password"
+KNOWN_SECRETS=""
+remember_secret() { # usage: remember_secret <value>
+  if [ -n "$1" ]; then
+    KNOWN_SECRETS="${KNOWN_SECRETS}$1"$'\n'
+  fi
+}
+read_needle() { # usage: read_needle aws <service> <read-verb> [args...]
+  local out
+  if out="$("$@" 2>&1)"; then
+    printf '%s\n' "${out}"
+    return 0
+  fi
+  grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" && return 0
+  echo "FAIL: could not read a key to compare against ($2 $3): ${out}" >&2
+  exit 1
+}
+key_needles() {
+  local stage
+  for stage in AWSCURRENT AWSPREVIOUS; do
+    read_needle aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" --version-stage "${stage}" \
+      --region "${REGION}" --query 'SecretString' --output text
+  done
+  read_needle aws ssm get-parameter --name "${NESTED_PARAM}" --region "${REGION}" \
+    --query 'Parameter.Value' --output text
+  printf '%s' "${KNOWN_SECRETS}"
+}
+# Rewrites ${NEEDLE_FILE} from key_needles. Exits the run when the keys cannot
+# be read; returns 1 when there is none to compare against (a vacuous check),
+# which refresh_needles_strict turns into a failure.
+refresh_needles() { # usage: refresh_needles <label>
+  local raw
+  raw=$(key_needles) || { echo "FAIL: $1: could not collect the keys to compare against (output withheld)" >&2; exit 1; }
+  (umask 077 && awk 'length($0) >= 20' <<<"${raw}" >"${NEEDLE_FILE}")
+  [ -s "${NEEDLE_FILE}" ]
+}
+refresh_needles_strict() { # usage: refresh_needles_strict <label>
+  refresh_needles "$1" || { echo "FAIL: $1: no key to compare against (the check would be vacuous)" >&2; exit 1; }
+}
+# Whether <file> (or stdin, `-`) holds any needle. Never prints a match.
+holds_key() { # usage: holds_key <file>|-
+  grep -qF -f "${NEEDLE_FILE}" -- "$1"
+}
+# go-to-k/cdkd#8832: no state object of this fixture may hold a key. Reads each
+# named object (it must exist) and compares it to every needle; nothing read
+# is printed.
+assert_state_keyless() { # usage: assert_state_keyless <label> <state key>...
+  local label="$1" key body
+  shift
+  refresh_needles_strict "${label}"
+  for key in "$@"; do
+    body=$(aws s3 cp "s3://${STATE_BUCKET}/${key}" -) ||
+      { echo "FAIL: ${label}: could not read s3://${STATE_BUCKET}/${key}" >&2; exit 1; }
+    [ -n "${body}" ] || { echo "FAIL: ${label}: s3://${STATE_BUCKET}/${key} is empty" >&2; exit 1; }
+    if holds_key - <<<"${body}"; then
+      echo "FAIL: ${label}: s3://${STATE_BUCKET}/${key} holds a SecretAccessKey in plaintext (value withheld; go-to-k/cdkd#8832)" >&2
+      exit 1
+    fi
   done
 }
+# go-to-k/cdkd#8832: the stored shape. Each check is a jq boolean, so no value
+# is printed. <checks> is a jq expression over the state body yielding true.
+assert_state_shape() { # usage: assert_state_shape <label> <state key> <jq boolean>
+  local got
+  got=$(aws s3 cp "s3://${STATE_BUCKET}/$2" - | jq -r "$3") ||
+    { echo "FAIL: $1: could not read or evaluate s3://${STATE_BUCKET}/$2" >&2; exit 1; }
+  [ "${got}" = "true" ] || { echo "FAIL: $1 (got ${got}; values withheld)" >&2; exit 1; }
+}
+# The parent's masked shape: the key's attribute, its NoEcho name, the
+# secret's SecretString, the nested parameter's Value and the exported Output.
+PARENT_MASKED='.resources.CiKey.attributes.SecretAccessKey == "***"
+  and ((.resources.CiKey.noEchoAttributeNames // []) | index("SecretAccessKey") != null)
+  and .resources.CiSecret.properties.SecretString == "***"
+  and .resources.NestedKeyParam.properties.Value == "***"
+  and .outputs.KeySecretExport == "***"'
+CHILD_MASKED='.resources.NestedKey.attributes.SecretAccessKey == "***"
+  and ((.resources.NestedKey.noEchoAttributeNames // []) | index("SecretAccessKey") != null)'
+# go-to-k/cdkd#8832: the shared exports index stores the exported key as `***`
+# (other stacks' entries are not judged; assert_state_keyless covers the body).
+INDEX_MASKED=".exports[\"${KEY_EXPORT_NAME}\"].value == \"***\""
 # Print a captured command's output only after asserting it holds no
-# SecretAccessKey: the ones read so far plus every one state records. A deploy
+# SecretAccessKey (refresh_needles). A deploy
 # prints the stack's Outputs, and KeySecretExport is the key (#7409): the
 # template outputs it on purpose and the AWS CDK CLI prints it the same way, so
 # that one row is dropped (not judged, not printed) and every other line is.
 CMD_OUT=$(mktemp)
 CMD_SHOWN=$(mktemp)
-print_if_keyless() { # usage: print_if_keyless <label> <file>
-  local needle
+print_if_keyless() { # usage: print_if_keyless <label> <file>; returns 1 (output withheld) when no key can be read
+  if ! refresh_needles "$1"; then
+    echo "FAIL: $1: no key could be read from AWS to check the output against (output withheld)" >&2
+    return 1
+  fi
   grep -vF '.KeySecretExport = ' "$2" >"${CMD_SHOWN}" || true
-  while IFS= read -r needle || [ -n "${needle}" ]; do
-    [ -n "${needle}" ] || continue
-    if grep -qF -- "${needle}" "${CMD_SHOWN}"; then
-      echo "FAIL: $1 printed a SecretAccessKey in clear text (output withheld)" >&2
-      exit 1
-    fi
-  done <<<"$(printf '%s\n%s\n' "${SECRET_VALUE_1:-}" "${NESTED_SECRET:-}"; state_key_needles)"
+  # The exclusion covers that one row only: a second matching line would be
+  # an unchecked copy.
+  if [ "$(grep -cF '.KeySecretExport = ' "$2" || true)" -gt 1 ]; then
+    echo "FAIL: $1 printed more than one KeySecretExport line (output withheld)" >&2
+    exit 1
+  fi
+  if holds_key "${CMD_SHOWN}"; then
+    echo "FAIL: $1 printed a SecretAccessKey in clear text (output withheld)" >&2
+    exit 1
+  fi
   cat "${CMD_SHOWN}"
 }
 run_guarded() { # usage: run_guarded <label> <command...>; output printed only once checked
   local label="$1" rc=0
   shift
   "$@" >"${CMD_OUT}" 2>&1 || rc=$?
-  print_if_keyless "${label}" "${CMD_OUT}"
+  print_if_keyless "${label}" "${CMD_OUT}" || { echo "FAIL: ${label} exited ${rc}" >&2; exit 1; }
   if [ "${rc}" -ne 0 ]; then
     echo "FAIL: ${label} exited ${rc}" >&2
     exit 1
@@ -250,11 +389,52 @@ run_guarded() { # usage: run_guarded <label> <command...>; output printed only o
 }
 
 # --- Phase 1: create -------------------------------------------------------
-echo "==> Phase 1: deploy (user + access key + secret holding SecretAccessKey)"
-run_guarded "Phase 1 deploy" env -u CDKD_TEST_UPDATE -u CDKD_TEST_CONSUMER_SUFFIX -u CDKD_TEST_REMOVAL -u CDKD_TEST_PATH_ROLLBACK node "${LOCAL_DIST}" deploy "${STACK}" \
+# Every mode this fixture's stacks read, unset: each deploy below names the
+# ones it sets.
+NO_MODES=(env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_PATH_ROLLBACK -u CDKD_TEST_ROTATE
+  -u CDKD_TEST_LATE_READER -u CDKD_TEST_SECRET_SUFFIX -u CDKD_TEST_CONSUMER_SUFFIX
+  -u CDKD_TEST_SECRET_DESCRIPTION -u CDKD_TEST_SECRET_JSON)
+
+# --verbose (issue #7831): the consumer's Fn::Join over the imported key prints
+# a `Resolved Fn::Join` line, which run_guarded checks holds no key. Two shapes:
+# `prefix` reads the key from the exports index's credential marker and masks
+# only the key (`prefix-7831-***`); `whole` is the run that creates the key,
+# where the consumer recovers the masked output in memory (go-to-k/cdkd#8832)
+# and the whole joined value is a needle (`Resolved Fn::Join: ***`). The
+# sentinel is the `Resolved Fn::Join` line itself, so a reworded or absent line
+# fails rather than passing vacuously; a prefixed line must always be masked.
+assert_join_masked() { # usage: assert_join_masked <prefix|whole> <label>
+  grep -qF 'Resolved Fn::Join' "${CMD_SHOWN}" ||
+    { echo "FAIL: $2 printed no Resolved Fn::Join line (sentinel)" >&2; exit 1; }
+  if grep -F 'prefix-7831-' "${CMD_SHOWN}" | grep -vqF 'prefix-7831-***'; then
+    echo "FAIL: a line of $2 prints the Fn::Join prefix without the masked key" >&2
+    exit 1
+  fi
+  case "$1" in
+    prefix)
+      grep -qF 'prefix-7831-***' "${CMD_SHOWN}" ||
+        { echo "FAIL: $2 printed no prefix-7831-*** line" >&2; exit 1; } ;;
+    whole)
+      grep -qE 'Resolved Fn::Join: (prefix-7831-)?\*\*\*$' "${CMD_SHOWN}" ||
+        { echo "FAIL: $2 printed no masked Fn::Join line" >&2; exit 1; } ;;
+    *) echo "FAIL: assert_join_masked: unknown shape $1" >&2; exit 1 ;;
+  esac
+}
+
+# --- Phase 1: create -------------------------------------------------------
+# go-to-k/cdkd#8832: the consumer stack (#7409) reads the key's secret through
+# Fn::ImportValue, and a cross-stack reader gets the value only in the run that
+# creates the key. So both stacks deploy in ONE run (`--all`); a later run
+# deploying a new consumer alone is refused (Phase 1h).
+echo "==> Phase 1: deploy --all (user + access key + secret holding SecretAccessKey, and the consumer stack)"
+run_guarded "Phase 1 deploy --all" "${NO_MODES[@]}" node "${LOCAL_DIST}" deploy --all \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --yes
+  --yes --verbose
+# The consumer's create, in the same run as the producer's.
+assert_join_masked whole "the consumer's create deploy (--all --verbose)"
+aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${CONSUMER}/${REGION}/state.json" >/dev/null ||
+  { echo "FAIL: Phase 1: --all did not deploy ${CONSUMER} (no state at cdkd/${CONSUMER}/${REGION}/state.json)" >&2; exit 1; }
 
 STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
 if [ -z "${STATE}" ]; then
@@ -276,8 +456,8 @@ fi
 echo "    OK: access key ${KEY_ID_1} exists and is Active"
 
 # The create-time-only SecretAccessKey must have reached the Secrets Manager
-# secret via Fn::GetAtt (resolved from the provider's cached attributes — IAM
-# never returns the secret again after CreateAccessKey).
+# secret via Fn::GetAtt (resolved in the create deploy itself — IAM never
+# returns the secret again after CreateAccessKey, and state keeps only `***`).
 SECRET_VALUE_1=$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" \
   --region "${REGION}" --query 'SecretString' --output text)
 if ! grep -qE '^[A-Za-z0-9/+=]{40}$' <<<"${SECRET_VALUE_1}"; then
@@ -288,6 +468,7 @@ if grep -q 'Fn::GetAtt\|Token' <<<"${SECRET_VALUE_1}"; then
   echo "FAIL: secret value carries an unresolved intrinsic: ${SECRET_VALUE_1}" >&2
   exit 1
 fi
+remember_secret "${SECRET_VALUE_1}"
 echo "    OK: secret holds a resolved 40-char SecretAccessKey"
 # Issue #7409: the nested child's key, read by the parent through the child's
 # Output into an SSM parameter.
@@ -297,7 +478,21 @@ if ! grep -qE '^[A-Za-z0-9/+=]{40}$' <<<"${NESTED_SECRET}" || [ "${NESTED_SECRET
   echo "FAIL: ${NESTED_PARAM} does not hold the nested child's own 40-char SecretAccessKey (length: ${#NESTED_SECRET})" >&2
   exit 1
 fi
+remember_secret "${NESTED_SECRET}"
 echo "    OK: the parent's SSM parameter holds the nested child's SecretAccessKey"
+
+# --- Phase 1a: state holds no SecretAccessKey (go-to-k/cdkd#8832) -----------
+# The create deploy handed the real keys to every reader in AWS (asserted
+# above); state must keep only the mask, at the key records and at every leaf
+# read from them.
+echo "==> Phase 1a: state holds every SecretAccessKey only as *** (go-to-k/cdkd#8832)"
+assert_state_keyless "Phase 1a" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
+assert_state_shape "Phase 1a: the parent's key, secret, nested parameter or exported Output is not stored as ***" \
+  "${STATE_KEY}" "${PARENT_MASKED}"
+assert_state_shape "Phase 1a: the nested child's key is not stored as ***" "${CHILD_STATE_KEY}" "${CHILD_MASKED}"
+assert_state_shape "Phase 1a: the exports index entry ${KEY_EXPORT_NAME} is not stored as ***" \
+  "${INDEX_KEY}" "${INDEX_MASKED}"
+echo "    OK: parent and nested child state and the exports index hold the keys only as ***, with SecretAccessKey named NoEcho"
 
 # --- Phase 1c: diff and state print no credential attribute (#7388) --------
 # A property reading the key's SecretAccessKey through Fn::GetAtt printed the
@@ -306,13 +501,10 @@ echo "    OK: the parent's SSM parameter holds the nested child's SecretAccessKe
 # must carry the change (sentinel: the SecretString row) and no secret.
 echo "==> Phase 1c: cdkd diff / state output must not print the SecretAccessKey"
 assert_no_key() { # usage: assert_no_key <label> <file> <rc>
-  if grep -qF -- "${SECRET_VALUE_1}" "$2"; then
-    echo "FAIL: $1 printed the SecretAccessKey in clear text" >&2
-    exit 1
-  fi
-  # Issue #7409: nor the nested child's key.
-  if grep -qF -- "${NESTED_SECRET}" "$2"; then
-    echo "FAIL: $1 printed the nested child's SecretAccessKey in clear text" >&2
+  # Every key met so far, the nested child's (issue #7409) included.
+  refresh_needles_strict "$1"
+  if holds_key "$2"; then
+    echo "FAIL: $1 printed a SecretAccessKey in clear text (output withheld)" >&2
     exit 1
   fi
   if [ "$3" -ne 0 ]; then
@@ -341,7 +533,9 @@ grep -qF 'new: "***-x"' "${DIFF_OUT}" || { echo "FAIL: the suffixed SecretString
 rc=0
 node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_OUT}" 2>&1 || rc=$?
 assert_no_key "cdkd state show" "${DIFF_OUT}" "${rc}"
-grep -qF "SecretAccessKey: ****${SECRET_VALUE_1: -4}" "${DIFF_OUT}" || { echo "FAIL: cdkd state show does not render the SecretAccessKey masked" >&2; exit 1; }
+# go-to-k/cdkd#8832: state holds `***`, which `state show` prints as stored
+# (it printed `****<last4>` while state held the key).
+grep -qE '^ +SecretAccessKey: "?\*\*\*"?$' "${DIFF_OUT}" || { echo "FAIL: cdkd state show does not render the SecretAccessKey as the stored ***" >&2; exit 1; }
 rc=0
 node "${LOCAL_DIST}" state resources "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DIFF_OUT}" 2>&1 || rc=$?
 assert_no_key "cdkd state resources --json" "${DIFF_OUT}" "${rc}"
@@ -357,34 +551,21 @@ echo "    OK: diff (rotation and suffix, text and --json) and state commands pri
 # `-x` to both values (diff only), so each diff carries a Value row whose new
 # side is `***-x` (the sentinel).
 echo "==> Phase 1d: Output-propagated credentials stay masked (issue #7409)"
-# --verbose (issue #7831): the consumer's Fn::Join over the imported key prints
-# a `Resolved Fn::Join` line, which run_guarded checks holds no key. The parsed
-# marker is `***` after the prefix; the sentinel is the prefix itself, so a
-# reworded or absent line fails rather than passing vacuously.
-assert_join_masked() { # usage: assert_join_masked <label>
-  grep -qF 'prefix-7831-' "${CMD_SHOWN}" ||
-    { echo "FAIL: $1 printed no line with the Fn::Join prefix (sentinel)" >&2; exit 1; }
-  if grep -vqF 'prefix-7831-***' <<<"$(grep -F 'prefix-7831-' "${CMD_SHOWN}")"; then
-    echo "FAIL: a line of $1 prints the Fn::Join prefix without the masked key" >&2
-    exit 1
-  fi
-}
-run_guarded "Phase 1d consumer deploy" env -u CDKD_TEST_UPDATE -u CDKD_TEST_CONSUMER_SUFFIX \
-  node "${LOCAL_DIST}" deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
-assert_join_masked "the consumer's create deploy --verbose"
-# Issue #7831: the producer's deploy marked its exported key in the exports
-# index. Only the marker is read (`jq`), never printed: the entry holds the key.
-MARKER=$(aws s3 cp "s3://${STATE_BUCKET}/${INDEX_KEY}" - |
-  jq -r --arg n "${KEY_EXPORT_NAME}" '.exports[$n].credential // "absent"')
-if [ "${MARKER}" != "true" ]; then
-  echo "FAIL: the exports index entry ${KEY_EXPORT_NAME} carries credential=${MARKER}, expected true" >&2
+# The consumer's create ran in Phase 1 (`deploy --all`), beside the producer's.
+# go-to-k/cdkd#8832: the exports index holds the exported key as `***`, which
+# leaves the #7831 credential marker nothing to mask, so the marker is not
+# asserted. Only the comparison is printed, never the value.
+INDEX_VALUE_MASKED=$(aws s3 cp "s3://${STATE_BUCKET}/${INDEX_KEY}" - |
+  jq -r --arg n "${KEY_EXPORT_NAME}" '(.exports[$n].value // "absent") == "***"') || exit 1
+if [ "${INDEX_VALUE_MASKED}" != "true" ]; then
+  echo "FAIL: the exports index entry ${KEY_EXPORT_NAME} does not hold the key as ***" >&2
   exit 1
 fi
 # A no-change re-deploy resolves the Fn::Join only in its comparison pass,
-# which reads no producer state: the index marker alone masks the line.
-run_guarded "Phase 1d consumer no-change deploy" env -u CDKD_TEST_UPDATE -u CDKD_TEST_CONSUMER_SUFFIX \
+# which reads `***` from the index: the line shows the mask, never the key.
+run_guarded "Phase 1d consumer no-change deploy" "${NO_MODES[@]}" \
   node "${LOCAL_DIST}" deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
-assert_join_masked "the consumer's no-change deploy --verbose"
+assert_join_masked prefix "the consumer's no-change deploy --verbose"
 IMPORTED_SECRET=$(aws ssm get-parameter --name "${IMPORTED_PARAM}" --region "${REGION}" \
   --query 'Parameter.Value' --output text)
 if [ "${IMPORTED_SECRET}" != "${SECRET_VALUE_1}" ]; then
@@ -398,13 +579,21 @@ if [ "${JOINED_SECRET}" != "prefix-7831-${SECRET_VALUE_1}" ]; then
   exit 1
 fi
 unset IMPORTED_SECRET JOINED_SECRET
+# go-to-k/cdkd#8832: the consumer's records read the exported key; both store
+# `***`, the Fn::Join leaf whole.
+assert_state_keyless "Phase 1d" "cdkd/${CONSUMER}/${REGION}/state.json"
+assert_state_shape "Phase 1d: the consumer's ImportedKeyParam / ImportedJoinParam Value is not stored as ***" \
+  "cdkd/${CONSUMER}/${REGION}/state.json" \
+  '.resources.ImportedKeyParam.properties.Value == "***" and .resources.ImportedJoinParam.properties.Value == "***"'
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" >/dev/null ||
   { echo "FAIL: no nested child state at s3://${STATE_BUCKET}/${CHILD_STATE_KEY} (premise)" >&2; exit 1; }
-# The deploy marks the row's Output carrying the child's key (names only).
+# The row's Output carrying the child's key persists as the mask (#8832: the
+# child holds the key only as `***`, so there is no plaintext to name in
+# secretNamedAttributes; the attribute itself is masked).
 MARKED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
-  jq -r '[.resources.NestedKeyChild.secretNamedAttributes[]? | select(startswith("Outputs.") and endswith("SecretAccessKey"))] | length')
-if [ "${MARKED}" != "1" ]; then
-  echo "FAIL: the NestedKeyChild row names ${MARKED:-no} credential-carrying Outputs in secretNamedAttributes, expected 1" >&2
+  jq -r '[.resources.NestedKeyChild.attributes // {} | to_entries[] | select((.key | startswith("Outputs.")) and (.key | endswith("SecretAccessKey")))] | (length == 1 and all(.value == "***"))') || exit 1
+if [ "${MARKED}" != "true" ]; then
+  echo "FAIL: the NestedKeyChild row's credential-carrying Outputs attribute is not exactly one masked value (got ${MARKED:-nothing})" >&2
   exit 1
 fi
 for stack in "${STACK}" "${CONSUMER}"; do
@@ -429,8 +618,9 @@ for nested in "" --show-nested; do
   node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     ${extra[@]+"${extra[@]}"} >"${DIFF_OUT}" 2>&1 || rc=$?
   assert_no_key "cdkd state show ${nested:-(parent only)}" "${DIFF_OUT}" "${rc}"
-  grep -qF "****${NESTED_SECRET: -4}" "${DIFF_OUT}" ||
-    { echo "FAIL: cdkd state show ${nested:-(parent only)} does not render the nested key's Value masked" >&2; cat "${DIFF_OUT}" >&2; exit 1; }
+  # go-to-k/cdkd#8832: the parameter's Value is stored, and printed, as `***`.
+  grep -qE '^ +Value: "?\*\*\*"?$' "${DIFF_OUT}" ||
+    { echo "FAIL: cdkd state show ${nested:-(parent only)} does not render the nested key's Value as the stored ***" >&2; cat "${DIFF_OUT}" >&2; exit 1; }
 done
 run_guarded "Phase 1d consumer destroy" node "${LOCAL_DIST}" destroy "${CONSUMER}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -440,6 +630,60 @@ assert_gone "parameter ${JOIN_PARAM} still exists after the consumer's destroy" 
   aws ssm get-parameter --name "${JOIN_PARAM}" --region "${REGION}"
 rm -f "${DIFF_OUT}"
 echo "    OK: parent and consumer diffs (text and --json) and state show print neither key"
+
+# A refusal's parsed markers: its head, the reader's line and the remedy, each a
+# fixed string, matched with the ANSI colours stripped. The sentinel is an ERE
+# naming the reader and what it reads, independent of the wording around them,
+# so a reword fails loudly instead of reading as "not refused".
+assert_refusal() { # usage: assert_refusal <label> <head> <line> <remedy> <sentinel ERE>; reads ${CMD_SHOWN}
+  local plain
+  plain=$(sed $'s/\x1b\\[[0-9;]*m//g' "${CMD_SHOWN}")
+  if grep -qF -- "$2" <<<"${plain}" && grep -qF -- "$3" <<<"${plain}" && grep -qF -- "$4" <<<"${plain}"; then
+    return 0
+  fi
+  if grep -qE -- "$5" <<<"${plain}"; then
+    echo "FAIL: $1 names the reader and what it reads on one line but not in the expected refusal wording (sentinel: the wording drifted)" >&2
+  else
+    echo "FAIL: $1 printed no refusal matching: $3" >&2
+  fi
+  exit 1
+}
+# The plan-time refusal heads (src/deployment/create-only-credential-reads.ts).
+CRED_HEAD="Cannot create, replace or update a resource that needs a credential AWS returns only when it is created:"
+XSTACK_HEAD="Cannot create or update a resource that reads a value another stack's state holds only as ***:"
+
+# --- Phase 1h: a new cross-stack reader in a later run is refused ----------
+# go-to-k/cdkd#8832: the consumer is gone (Phase 1d's destroy), so deploying it
+# again creates every reader anew, in a run that does not create the key: the
+# producer's state and the exports index hold only `***`. The plan refuses
+# before any AWS write (MASKED_CROSS_STACK_VALUE), `cdkd diff` warns with the
+# same text and exits 0, and nothing of the consumer is created.
+echo "==> Phase 1h: a new consumer of the masked export in a later run is refused (go-to-k/cdkd#8832)"
+XSTACK_LINE="- ImportedKeyParam reads Fn::ImportValue '${KEY_EXPORT_NAME}'"
+XSTACK_REMEDY="change its Serial property and deploy both stacks together"
+XSTACK_SENTINEL="ImportedKeyParam.*${KEY_EXPORT_NAME}"
+rc=0
+"${NO_MODES[@]}" node "${LOCAL_DIST}" diff "${CONSUMER}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${CMD_OUT}" 2>&1 || rc=$?
+print_if_keyless "Phase 1h diff" "${CMD_OUT}"
+[ "${rc}" -eq 0 ] || { echo "FAIL: Phase 1h: cdkd diff ${CONSUMER} exited ${rc}; the refusal is a warning there" >&2; exit 1; }
+assert_refusal "Phase 1h: cdkd diff" "${XSTACK_HEAD}" "${XSTACK_LINE}" "${XSTACK_REMEDY}" "${XSTACK_SENTINEL}"
+rc=0
+"${NO_MODES[@]}" node "${LOCAL_DIST}" deploy "${CONSUMER}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${CMD_OUT}" 2>&1 || rc=$?
+print_if_keyless "Phase 1h deploy" "${CMD_OUT}"
+[ "${rc}" -ne 0 ] || { echo "FAIL: Phase 1h: the later-run deploy of a new consumer of the masked export succeeded" >&2; exit 1; }
+assert_refusal "Phase 1h: cdkd deploy" "${XSTACK_HEAD}" "${XSTACK_LINE}" "${XSTACK_REMEDY}" "${XSTACK_SENTINEL}"
+assert_gone "Phase 1h: ${IMPORTED_PARAM} exists after the refused deploy (the refusal must precede any AWS write)" \
+  aws ssm get-parameter --name "${IMPORTED_PARAM}" --region "${REGION}"
+assert_gone "Phase 1h: ${JOIN_PARAM} exists after the refused deploy (the refusal must precede any AWS write)" \
+  aws ssm get-parameter --name "${JOIN_PARAM}" --region "${REGION}"
+assert_gone "Phase 1h: the refused deploy wrote ${CONSUMER}'s state" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${CONSUMER}/${REGION}/state.json"
+assert_state_keyless "Phase 1h" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
+assert_state_shape "Phase 1h: the exports index entry ${KEY_EXPORT_NAME} is not stored as ***" \
+  "${INDEX_KEY}" "${INDEX_MASKED}"
+echo "    OK: diff warned, deploy refused before any write; neither parameter nor the consumer's state exists"
 
 # --- Phase 1b: the login profile's PasswordResetRequired is drift (#6755) ---
 # Before go-to-k/cdkd#6755 the user readback never read the login profile, so
@@ -451,7 +695,9 @@ echo "==> Phase 1b: flip the login profile's PasswordResetRequired out of band, 
 LOGIN_PW=$(aws secretsmanager get-secret-value --secret-id "${LOGIN_SECRET_NAME}" \
   --region "${REGION}" --query 'SecretString' --output text)
 [ "${#LOGIN_PW}" -eq 32 ] || { echo "FAIL: the generated login password is ${#LOGIN_PW} characters, expected 32" >&2; exit 1; }
-if grep -qF -- "${LOGIN_PW}" <<<"${STATE}"; then
+# Compared from a mode-600 file, never as an argument (`ps` shows argv).
+(umask 077 && printf '%s\n' "${LOGIN_PW}" >"${LOGIN_NEEDLE_FILE}")
+if grep -qF -f "${LOGIN_NEEDLE_FILE}" <<<"${STATE}"; then
   echo "FAIL: the login password is in state.json in plaintext" >&2
   exit 1
 fi
@@ -462,8 +708,8 @@ user_drift() { # usage: user_drift; fills ${DRIFT_OUT}, prints the user's report
   local rc=0
   node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_OUT}" || rc=$?
   case "${rc}" in 0 | 1 | 2) ;; *) echo "FAIL: cdkd drift exited ${rc}" >&2; exit 1 ;; esac
-  if grep -qF -- "${LOGIN_PW}" "${DRIFT_OUT}"; then
-    echo "FAIL: cdkd drift printed the login password" >&2
+  if grep -qF -f "${LOGIN_NEEDLE_FILE}" -- "${DRIFT_OUT}"; then
+    echo "FAIL: cdkd drift printed the login password (output withheld)" >&2
     exit 1
   fi
   jq -r --arg id "${USER_ID}" '[.[0] | to_entries[] | select((.value | type) == "array") | .key as $b | .value[]? | objects | select(.logicalId == $id) | $b] | join(",")' "${DRIFT_OUT}"
@@ -504,43 +750,238 @@ unset LOGIN_PW
 rm -f "${DRIFT_OUT}"
 echo "    OK: flipped back by hand, the user compares clean again; the password reached no output"
 
+# --- Phase 1e: a pre-#8832 record is masked by deploy and by scrub ---------
+# A record an older cdkd wrote holds the key in plaintext and names no NoEcho
+# attribute. The next deploy (even a no-change one) and `cdkd scrub` must mask
+# it: the type alone declares the attribute (go-to-k/cdkd#8832).
+echo "==> Phase 1e: a record holding the key in plaintext (pre-#8832 shape) is masked by deploy and by scrub"
+WORK_8832=$(mktemp -d)
+chmod 700 "${WORK_8832}"
+# Rewrites the parent's state.json to the older shape: the key's attribute and
+# the secret's SecretString hold the real key, and neither record names it
+# NoEcho (the key's noEchoAttributeNames; the secret's NoEcho leaf positions,
+# value MACs and mask fingerprints, whichever exist). Everything else is kept.
+# The value reaches jq through a mode-600 file (`--rawfile`), never argv or the
+# environment, and the value file and the planted body are deleted at once. The S3 versions each put leaves are under
+# STATE_PREFIX, so cleanup's noncurrent sweep and the success path's `all`
+# sweep purge them.
+plant_pre_8832_record() {
+  local src="${WORK_8832}/state.json" dst="${WORK_8832}/planted.json" val="${WORK_8832}/value"
+  aws s3api get-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" "${src}" >/dev/null
+  (umask 077 && printf '%s' "${SECRET_VALUE_1}" >"${val}")
+  jq --rawfile plant "${val}" '
+    .resources.CiKey.attributes.SecretAccessKey = $plant
+    | del(.resources.CiKey.noEchoAttributeNames)
+    | .resources.CiSecret.properties.SecretString = $plant
+    | del(.resources.CiSecret.noEchoLeaves, .resources.CiSecret.noEchoExactEchoLeaves,
+          .resources.CiSecret.noEchoValueMacs,
+          .resources.CiSecret.maskedPropertyFingerprints.SecretString,
+          .resources.CiSecret.maskedPropertyInputFingerprints.SecretString)' "${src}" >"${dst}"
+  aws s3api put-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --body "${dst}" \
+    --content-type application/json >/dev/null
+  rm -f "${src}" "${dst}" "${val}"
+  assert_state_shape "Phase 1e premise: the planted record does not hold the key in plaintext" "${STATE_KEY}" \
+    '(.resources.CiKey.attributes.SecretAccessKey | length) == 40
+      and (.resources.CiKey | has("noEchoAttributeNames") | not)
+      and .resources.CiSecret.properties.SecretString == .resources.CiKey.attributes.SecretAccessKey'
+}
+plant_pre_8832_record
+run_guarded "Phase 1e no-change deploy" "${NO_MODES[@]}" node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_state_keyless "Phase 1e (after the no-change deploy)" "${STATE_KEY}" "${CHILD_STATE_KEY}"
+assert_state_shape "Phase 1e: the no-change deploy did not mask the pre-#8832 record" "${STATE_KEY}" "${PARENT_MASKED}"
+echo "    OK: a no-change deploy masked the planted record"
+plant_pre_8832_record
+run_guarded "Phase 1e scrub" "${NO_MODES[@]}" node "${LOCAL_DIST}" scrub "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+assert_state_keyless "Phase 1e (after cdkd scrub)" "${STATE_KEY}" "${CHILD_STATE_KEY}"
+assert_state_shape "Phase 1e: cdkd scrub did not mask the pre-#8832 record" "${STATE_KEY}" "${PARENT_MASKED}"
+rm -rf "${WORK_8832}"
+echo "    OK: cdkd scrub masked the planted record"
+
+# --- Phase 1f: a reader added after the key's create deploy is refused -----
+# State holds only `***`, so a NEW resource reading the key's secret cannot be
+# resolved: the plan refuses before any AWS write and `cdkd diff` warns with
+# the same text (go-to-k/cdkd#8832), asserted by assert_refusal.
+echo "==> Phase 1f: a new reader of the existing key (CDKD_TEST_LATE_READER=true) is refused (go-to-k/cdkd#8832)"
+LATE_LINE="- LateReaderParam reads CiKey.SecretAccessKey (AWS::IAM::AccessKey)"
+assert_late_refusal() { # usage: assert_late_refusal <label>; reads ${CMD_SHOWN}
+  assert_refusal "$1" "${CRED_HEAD}" "${LATE_LINE}" 'change its Serial property' 'LateReaderParam.*CiKey'
+}
+rc=0
+"${NO_MODES[@]}" CDKD_TEST_LATE_READER=true node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${CMD_OUT}" 2>&1 || rc=$?
+print_if_keyless "Phase 1f diff" "${CMD_OUT}"
+[ "${rc}" -eq 0 ] || { echo "FAIL: Phase 1f: cdkd diff exited ${rc}; the refusal is a warning there" >&2; exit 1; }
+assert_late_refusal "Phase 1f: cdkd diff"
+rc=0
+"${NO_MODES[@]}" CDKD_TEST_LATE_READER=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${CMD_OUT}" 2>&1 || rc=$?
+print_if_keyless "Phase 1f deploy" "${CMD_OUT}"
+[ "${rc}" -ne 0 ] || { echo "FAIL: Phase 1f: the deploy adding a late reader of the key succeeded" >&2; exit 1; }
+assert_late_refusal "Phase 1f: cdkd deploy"
+assert_gone "Phase 1f: ${LATE_PARAM} exists after the refused deploy (the refusal must precede any AWS write)" \
+  aws ssm get-parameter --name "${LATE_PARAM}" --region "${REGION}"
+KEYS=$(list_keys)
+[ "$(printf '%s\n' "${KEYS}" | awk 'NF' | wc -l | tr -d ' ')" = "1" ] && grep -q "${KEY_ID_1}[[:space:]]*Active" <<<"${KEYS}" ||
+  { echo "FAIL: Phase 1f: the refused deploy changed ${USER_NAME}'s keys (got: ${KEYS}; want ${KEY_ID_1} Active alone)" >&2; exit 1; }
+SECRET_1F=$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" \
+  --region "${REGION}" --query 'SecretString' --output text)
+[ "${SECRET_1F}" = "${SECRET_VALUE_1}" ] ||
+  { echo "FAIL: Phase 1f: the refused deploy changed the secret's value (values withheld)" >&2; exit 1; }
+unset SECRET_1F
+assert_state_keyless "Phase 1f" "${STATE_KEY}" "${CHILD_STATE_KEY}"
+echo "    OK: diff warned, deploy refused before any write; the parameter does not exist, key and secret unchanged"
+
+# --- Phase 1g: rotation (go-to-k/cdkd#8832) --------------------------------
+# A Serial bump is the remedy the refusal names: the new key is created in the
+# same deploy, so its readers take the new secret, and the old key is deleted.
+# The rotation needs no --force-stateful-recreation: a Serial bump of an
+# access key is the documented remedy, and run_guarded fails the run on a
+# non-zero exit. Every later deploy keeps CDKD_TEST_ROTATE (dropping it would
+# bump the Serial back and rotate again).
+echo "==> Phase 1g: rotate the key (CDKD_TEST_ROTATE=true, Serial 2, no --force-stateful-recreation)"
+run_guarded "Phase 1g deploy" "${NO_MODES[@]}" CDKD_TEST_ROTATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+KEY_ID_ROT=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""')
+if [ -z "${KEY_ID_ROT}" ] || [ "${KEY_ID_ROT}" = "${KEY_ID_1}" ]; then
+  echo "FAIL: Phase 1g: state records CiKey as '${KEY_ID_ROT}' after the rotation, expected a new id (old: ${KEY_ID_1})" >&2
+  exit 1
+fi
+SECRET_VALUE_ROT=$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" \
+  --region "${REGION}" --query 'SecretString' --output text)
+remember_secret "${SECRET_VALUE_ROT}"
+if ! grep -qE '^[A-Za-z0-9/+=]{40}$' <<<"${SECRET_VALUE_ROT}"; then
+  echo "FAIL: Phase 1g: the secret is not a 40-char key after the rotation (length: ${#SECRET_VALUE_ROT})" >&2
+  exit 1
+fi
+[ "${SECRET_VALUE_ROT}" != "${SECRET_VALUE_1}" ] ||
+  { echo "FAIL: Phase 1g: the secret still holds the rotated-away key's secret (value withheld)" >&2; exit 1; }
+# The old key's delete runs in the deploy's cleanup pass; IAM's listing may lag.
+for _ in $(seq 1 12); do
+  KEYS=$(list_keys)
+  grep -qF "${KEY_ID_1}" <<<"${KEYS}" || break
+  sleep 5
+done
+if grep -qF "${KEY_ID_1}" <<<"${KEYS}"; then
+  echo "FAIL: Phase 1g: the rotated-away key ${KEY_ID_1} still exists 60s after the rotation (got: ${KEYS})" >&2
+  exit 1
+fi
+grep -q "${KEY_ID_ROT}[[:space:]]*Active" <<<"${KEYS}" ||
+  { echo "FAIL: Phase 1g: the new key ${KEY_ID_ROT} is not Active on ${USER_NAME} (got: ${KEYS})" >&2; exit 1; }
+assert_state_keyless "Phase 1g" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
+assert_state_shape "Phase 1g: the rotated key, or a reader of it, is not stored as ***" "${STATE_KEY}" "${PARENT_MASKED}"
+assert_state_shape "Phase 1g: the exports index entry ${KEY_EXPORT_NAME} is not stored as *** after the rotation" \
+  "${INDEX_KEY}" "${INDEX_MASKED}"
+echo "    OK: rotated ${KEY_ID_1} -> ${KEY_ID_ROT}; the secret took the new 40-char key, the old key is gone, state holds no plaintext"
+
+# The secret's AWSCURRENT version id, from describe-secret (no value is read).
+# A deploy that sends SecretString makes a new version; one that does not
+# leaves it.
+secret_current_version() {
+  aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}" --output json |
+    jq -r '[.VersionIdsToStages | to_entries[] | select(.value | index("AWSCURRENT")) | .key] | first // ""'
+}
+# The checks after a deploy that must leave the secret's value alone.
+assert_secret_unchanged() { # usage: assert_secret_unchanged <label> <version id before>
+  local now value
+  now=$(secret_current_version) || return 1
+  [ -n "${now}" ] && [ "${now}" = "$2" ] ||
+    { echo "FAIL: $1: the secret's AWSCURRENT version moved (${2} -> ${now:-none}), so SecretString was sent" >&2; exit 1; }
+  value=$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" \
+    --region "${REGION}" --query 'SecretString' --output text) || return 1
+  [ "${value}" = "${SECRET_VALUE_ROT}" ] ||
+    { echo "FAIL: $1: the secret's value changed (values withheld)" >&2; exit 1; }
+}
+VERSION_ROT=$(secret_current_version)
+[ -n "${VERSION_ROT}" ] || { echo "FAIL: the secret has no AWSCURRENT version after the rotation (premise)" >&2; exit 1; }
+
+# --- Phase 1i: only the secret's Description changes (go-to-k/cdkd#8832) ----
+# The secret's SecretString is exactly the key's secret, which state holds
+# only as `***`; an update that leaves it unchanged goes ahead without sending
+# it. Set the Description, then drop it again; each deploy must succeed and
+# leave the secret's version and value alone.
+echo "==> Phase 1i: change only the secret's Description (CDKD_TEST_SECRET_DESCRIPTION=true)"
+run_guarded "Phase 1i deploy (Description set)" "${NO_MODES[@]}" CDKD_TEST_ROTATE=true CDKD_TEST_SECRET_DESCRIPTION=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+DESC_1I=$(aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}" \
+  --query 'Description' --output text)
+[ "${DESC_1I}" = "cdkd-8832 description-only update" ] ||
+  { echo "FAIL: Phase 1i premise: the Description update did not land (got '${DESC_1I}')" >&2; exit 1; }
+assert_secret_unchanged "Phase 1i (Description set)" "${VERSION_ROT}"
+assert_state_keyless "Phase 1i (Description set)" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
+assert_state_shape "Phase 1i: the key, or a reader of it, is not stored as *** after the Description update" \
+  "${STATE_KEY}" "${PARENT_MASKED}"
+run_guarded "Phase 1i deploy (Description dropped)" "${NO_MODES[@]}" CDKD_TEST_ROTATE=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_secret_unchanged "Phase 1i (Description dropped)" "${VERSION_ROT}"
+assert_state_keyless "Phase 1i (Description dropped)" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
+assert_state_shape "Phase 1i: the key, or a reader of it, is not stored as *** after the Description removal" \
+  "${STATE_KEY}" "${PARENT_MASKED}"
+echo "    OK: Description-only updates deployed without sending SecretString; version and value unchanged, state masked"
+
+# --- Phase 1j: a SecretString embedding the key is refused (go-to-k/cdkd#8832)
+# A JSON SecretString built around the key (Fn::Join) is a change to the
+# secret-bearing property: cdkd would have to send the key, and holds only
+# `***`. The plan refuses before any AWS write
+# (CREATE_ONLY_CREDENTIAL_UNAVAILABLE); `cdkd diff` warns and exits 0.
+echo "==> Phase 1j: a JSON SecretString embedding the key (CDKD_TEST_SECRET_JSON=true) is refused"
+JSON_LINE="- CiSecret reads CiKey.SecretAccessKey (AWS::IAM::AccessKey)"
+rc=0
+"${NO_MODES[@]}" CDKD_TEST_ROTATE=true CDKD_TEST_SECRET_JSON=true node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${CMD_OUT}" 2>&1 || rc=$?
+print_if_keyless "Phase 1j diff" "${CMD_OUT}"
+[ "${rc}" -eq 0 ] || { echo "FAIL: Phase 1j: cdkd diff exited ${rc}; the refusal is a warning there" >&2; exit 1; }
+assert_refusal "Phase 1j: cdkd diff" "${CRED_HEAD}" "${JSON_LINE}" 'change its Serial property' 'CiSecret.*CiKey'
+rc=0
+"${NO_MODES[@]}" CDKD_TEST_ROTATE=true CDKD_TEST_SECRET_JSON=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${CMD_OUT}" 2>&1 || rc=$?
+print_if_keyless "Phase 1j deploy" "${CMD_OUT}"
+[ "${rc}" -ne 0 ] || { echo "FAIL: Phase 1j: the deploy embedding the key in a JSON SecretString succeeded" >&2; exit 1; }
+assert_refusal "Phase 1j: cdkd deploy" "${CRED_HEAD}" "${JSON_LINE}" 'change its Serial property' 'CiSecret.*CiKey'
+assert_secret_unchanged "Phase 1j" "${VERSION_ROT}"
+KEYS=$(list_keys)
+[ "$(printf '%s\n' "${KEYS}" | awk 'NF' | wc -l | tr -d ' ')" = "1" ] && grep -q "${KEY_ID_ROT}[[:space:]]*Active" <<<"${KEYS}" ||
+  { echo "FAIL: Phase 1j: the refused deploy changed ${USER_NAME}'s keys (got: ${KEYS}; want ${KEY_ID_ROT} Active alone)" >&2; exit 1; }
+assert_state_keyless "Phase 1j" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
+assert_state_shape "Phase 1j: the key, or a reader of it, is not stored as *** after the refused deploy" \
+  "${STATE_KEY}" "${PARENT_MASKED}"
+echo "    OK: diff warned, deploy refused before any write; the secret's version and value and the keys are unchanged"
+
 # --- Phase 2: update (Status flip — the only in-place-mutable property) ----
 echo "==> Phase 2: update (Status Active -> Inactive)"
-run_guarded "Phase 2 deploy" env -u CDKD_TEST_REMOVAL -u CDKD_TEST_PATH_ROLLBACK CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+run_guarded "Phase 2 deploy" "${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_TEST_ROTATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
 
 KEYS=$(list_keys)
-if ! grep -q "${KEY_ID_1}[[:space:]]*Inactive" <<<"${KEYS}"; then
-  echo "FAIL: access key ${KEY_ID_1} is not Inactive after the Status update (got: ${KEYS})" >&2
+if ! grep -q "${KEY_ID_ROT}[[:space:]]*Inactive" <<<"${KEYS}"; then
+  echo "FAIL: access key ${KEY_ID_ROT} is not Inactive after the Status update (got: ${KEYS})" >&2
   exit 1
 fi
 echo "    OK: Status flip landed in-place (Inactive)"
 
 # In-place means IN PLACE: the key id must survive the Status update.
-KEY_ID_2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | python3 -c "import json,sys; s=json.load(sys.stdin); [print(r['physicalId']) for r in s['resources'].values() if r['resourceType']=='AWS::IAM::AccessKey']")
-if [ "${KEY_ID_2}" != "${KEY_ID_1}" ]; then
-  echo "FAIL: physical id changed across the in-place update (${KEY_ID_1} -> ${KEY_ID_2})" >&2
+KEY_ID_2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""')
+if [ "${KEY_ID_2}" != "${KEY_ID_ROT}" ]; then
+  echo "FAIL: physical id changed across the in-place update (${KEY_ID_ROT} -> ${KEY_ID_2})" >&2
   exit 1
 fi
 echo "    OK: physical id stable across the in-place update"
 
-# The create-time secret must SURVIVE the update — the provider omits
-# attributes on update precisely so the cached SecretAccessKey is not wiped
-# (a partial attribute set would REPLACE the stored attributes).
+# The secret must SURVIVE the update: the key's update reads no new secret,
+# and the secret (its reader) is unchanged, so nothing may rewrite it. State
+# keeps holding only the mask (go-to-k/cdkd#8832; it held the key until then).
 SECRET_VALUE_2=$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" \
   --region "${REGION}" --query 'SecretString' --output text)
-if [ "${SECRET_VALUE_2}" != "${SECRET_VALUE_1}" ]; then
-  echo "FAIL: secret value changed across the Status update — the cached SecretAccessKey was not preserved" >&2
+if [ "${SECRET_VALUE_2}" != "${SECRET_VALUE_ROT}" ]; then
+  echo "FAIL: secret value changed across the Status update (values withheld)" >&2
   exit 1
 fi
-CACHED_SECRET=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | python3 -c "import json,sys; s=json.load(sys.stdin); [print(r['attributes'].get('SecretAccessKey','')) for r in s['resources'].values() if r['resourceType']=='AWS::IAM::AccessKey']")
-if [ "${CACHED_SECRET}" != "${SECRET_VALUE_1}" ]; then
-  echo "FAIL: state attributes no longer carry the create-time SecretAccessKey after update" >&2
-  exit 1
-fi
-echo "    OK: create-time SecretAccessKey survived the update (secret + state attributes)"
+assert_state_keyless "Phase 2" "${STATE_KEY}" "${CHILD_STATE_KEY}"
+assert_state_shape "Phase 2: the key, or a reader of it, is not stored as *** after the update" "${STATE_KEY}" "${PARENT_MASKED}"
+echo "    OK: the secret survived the update, and state still holds the key only as ***"
 
 # #3723: Path is mutable in place, and cdkd used to send nothing for it on
 # update. The deploy succeeded either way, so only IAM's own Path tells.
@@ -583,7 +1024,7 @@ principal_ids() { # usage: principal_ids; prints "<UserId> <GroupId>"
 IDS_2=$(principal_ids)
 
 echo "==> Phase 2c: synth the removal template and assert Path is ABSENT"
-CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" synth --region "${REGION}" \
+"${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ROTATE=true node "${LOCAL_DIST}" synth --region "${REGION}" \
   --output "${WORK_7538}/synth" >/dev/null
 HAS_PATH=$(jq -c '[.Resources[] | select(.Type == "AWS::IAM::User" or .Type == "AWS::IAM::Group")
   | .Properties | has("Path")]' "${WORK_7538}/synth/${STACK}.template.json")
@@ -596,7 +1037,7 @@ HAS_RESET=$(jq -c '[.Resources[] | select(.Type == "AWS::IAM::User") | .Properti
   { echo "FAIL: Phase 2c premise: the removal template's LoginProfile is not {Password} alone ([Password, PasswordResetRequired]: ${HAS_RESET})" >&2; exit 1; }
 
 echo "==> Phase 2c: re-deploy with Path removed from the user and the group"
-run_guarded "Phase 2c deploy" env -u CDKD_TEST_PATH_ROLLBACK CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true \
+run_guarded "Phase 2c deploy" "${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ROTATE=true \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 # The companions prove both updates ran.
 TAG_2C=$(aws iam list-user-tags --user-name "${USER_NAME}" --query "Tags[?Key=='cdkd-7538'].Value" --output text)
@@ -628,7 +1069,8 @@ case "${DRIFT_RC}" in 0 | 1 | 2) ;; *) echo "FAIL: Phase 2c: cdkd drift exited $
 LOGIN_PW_2C=$(aws secretsmanager get-secret-value --secret-id "${LOGIN_SECRET_NAME}" \
   --region "${REGION}" --query 'SecretString' --output text)
 [ -n "${LOGIN_PW_2C}" ] || { echo "FAIL: Phase 2c: could not read the login password to guard the drift output" >&2; exit 1; }
-if grep -qF -- "${LOGIN_PW_2C}" "${DRIFT_7538}"; then
+(umask 077 && printf '%s\n' "${LOGIN_PW_2C}" >"${LOGIN_NEEDLE_FILE}")
+if grep -qF -f "${LOGIN_NEEDLE_FILE}" -- "${DRIFT_7538}"; then
   echo "FAIL: Phase 2c: cdkd drift printed the login password (output withheld)" >&2
   exit 1
 fi
@@ -647,7 +1089,7 @@ echo "    OK: Path removed from the template, user and group stay at ${MOVED_PAT
 # --- Phase 2d: a rollback puts the observed Path back ------------------------
 echo "==> Phase 2d: deploy /cdkd-rollback/ beside a refused queue; the rollback must restore ${MOVED_PATH}"
 DEPLOY_2D_RC=0
-env CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_PATH_ROLLBACK=true \
+"${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_PATH_ROLLBACK=true CDKD_TEST_ROTATE=true \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose \
   >"${CMD_OUT}" 2>&1 || DEPLOY_2D_RC=$?
 cp "${CMD_OUT}" "${WORK_7538}/deploy2d.log"
@@ -678,6 +1120,135 @@ fi
 [ "$(principal_ids)" = "${IDS_2}" ] ||
   { echo "FAIL: Phase 2d: the user or group was replaced across the rollback" >&2; exit 1; }
 echo "    OK: the rollback put both back at ${MOVED_PATH} from the observed snapshot"
+
+# --- Phase 2e: a rotation the same deploy then rolls back (go-to-k/cdkd#8832)
+# CDKD_TEST_ROTATE=3 bumps the Serial again, beside Phase 2d's refused queue,
+# which now waits for the secret: the forward deploy creates a third key and
+# writes its secret to the secret before the queue fails.
+#
+# The rollback refuses the secret's revert (ROLLBACK_CREDENTIAL_UNRESTORABLE):
+# its baseline holds the old key's secret only as `***`, and the new key it
+# now holds is kept for it. This phase asserts that refusal, that no state
+# object holds a key, and that a retry of the rotation (without the queue)
+# succeeds and leaves exactly the keys state records on both users (no orphan
+# from the rolled-back half).
+echo "==> Phase 2e: rotate again (CDKD_TEST_ROTATE=3) beside the refused queue; observe the rollback"
+DEPLOY_2E_RC=0
+"${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_PATH_ROLLBACK=true CDKD_TEST_ROTATE=3 \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  >"${CMD_OUT}" 2>&1 || DEPLOY_2E_RC=$?
+# The forward deploy wrote a new key's secret: AWSCURRENT or AWSPREVIOUS now
+# holds it (a revert would move it to AWSPREVIOUS). key_needles reads both, so
+# the output check below covers it.
+print_if_keyless "Phase 2e deploy" "${CMD_OUT}"
+[ "${DEPLOY_2E_RC}" -ne 0 ] ||
+  { echo "FAIL: Phase 2e: the deploy beside the refused DoomedQueue succeeded" >&2; exit 1; }
+grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${CMD_SHOWN}" >/dev/null ||
+  { echo "FAIL: Phase 2e: no failure line names DoomedQueue" >&2; exit 1; }
+# The secret's revert refuses: its baseline holds the old key's secret only
+# as `***`, and the new key it now holds is kept for it (go-to-k/cdkd#8832).
+# Sentinel: the refusal's remedy, independent of the parsed phrase.
+if ! grep -F "may now hold a secret minted by the new copy" "${CMD_SHOWN}" >/dev/null; then
+  if grep -F "which finishes the rotation" "${CMD_SHOWN}" >/dev/null; then
+    echo "FAIL: Phase 2e: the rotation refusal's remedy printed without its cause (wording drift?)" >&2
+  else
+    echo "FAIL: Phase 2e: the rollback did not refuse to revert the secret over the rotated key" >&2
+  fi
+  exit 1
+fi
+# ... and the new key it kept is the one state records, alive in IAM.
+KEY_ID_2E=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""') || exit 1
+if [ -z "${KEY_ID_2E}" ] || [ "${KEY_ID_2E}" = "${KEY_ID_ROT}" ]; then
+  echo "FAIL: Phase 2e: state records CiKey as '${KEY_ID_2E}' after the refused rollback, expected the new key (old: ${KEY_ID_ROT})" >&2
+  exit 1
+fi
+KEYS=$(list_keys)
+grep -q "^${KEY_ID_2E}[[:space:]]" <<<"${KEYS}" ||
+  { echo "FAIL: Phase 2e: the kept key ${KEY_ID_2E} is not on ${USER_NAME} (got: ${KEYS})" >&2; exit 1; }
+# Premise: the rotation landed before the failure. One of the secret's two
+# stages holds a 40-char value that is neither key met so far (after Phase 1g
+# AWSPREVIOUS holds Phase 1's, so excluding only Phase 1g's would pass
+# vacuously). Values are only compared.
+ROTATED_2E=0
+for stage in AWSCURRENT AWSPREVIOUS; do
+  V_2E=$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" --version-stage "${stage}" \
+    --region "${REGION}" --query 'SecretString' --output text)
+  remember_secret "${V_2E}"
+  if grep -qE '^[A-Za-z0-9/+=]{40}$' <<<"${V_2E}" && [ "${V_2E}" != "${SECRET_VALUE_ROT}" ] &&
+    [ "${V_2E}" != "${SECRET_VALUE_1}" ]; then
+    ROTATED_2E=1
+  fi
+done
+unset V_2E
+[ "${ROTATED_2E}" = "1" ] ||
+  { echo "FAIL: Phase 2e premise: the secret never took a new key before the failure (the rotation did not land)" >&2; exit 1; }
+assert_state_keyless "Phase 2e (after the rollback)" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
+# The rollback journal: the deploy writes it before the automatic rollback
+# (Phase 2d's deploy did too), and a later success deletes it, leaving every
+# version readable in the versioned bucket. So every VERSION is checked, not
+# only a current object that may already be gone; at least one must exist.
+JOURNAL_KEY="${STATE_PREFIX}rollback-journal.json"
+assert_journal_keyless() { # usage: assert_journal_keyless <label> [none-ok]
+  local ids id n=0 copy="${NEEDLE_DIR}/journal.json"
+  refresh_needles_strict "$1"
+  ids=$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${JOURNAL_KEY}" --output json |
+    jq -r --arg k "${JOURNAL_KEY}" '.Versions[]? | select(.Key == $k) | .VersionId') ||
+    { echo "FAIL: $1: could not list the versions of s3://${STATE_BUCKET}/${JOURNAL_KEY}" >&2; exit 1; }
+  while IFS= read -r id; do
+    [ -n "${id}" ] || continue
+    # Copied into the mode-700 needle directory, deleted right after the check.
+    (umask 077 && aws s3api get-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" \
+      --version-id "${id}" "${copy}" >/dev/null) ||
+      { echo "FAIL: $1: could not read version ${id} of s3://${STATE_BUCKET}/${JOURNAL_KEY}" >&2; exit 1; }
+    if holds_key "${copy}"; then
+      rm -f "${copy}"
+      echo "FAIL: $1: version ${id} of s3://${STATE_BUCKET}/${JOURNAL_KEY} holds a SecretAccessKey in plaintext (value withheld; go-to-k/cdkd#8832)" >&2
+      exit 1
+    fi
+    rm -f "${copy}"
+    n=$((n + 1))
+  done <<<"${ids}"
+  # A successful deploy deletes the journal with its versions: after the
+  # retry none may remain.
+  [ "${n}" -gt 0 ] || [ "${2:-}" = "none-ok" ] ||
+    { echo "FAIL: $1: no version of s3://${STATE_BUCKET}/${JOURNAL_KEY} exists, though a failed deploy wrote one (premise)" >&2; exit 1; }
+  echo "    OK: $1: ${n} version(s) of the rollback journal hold no key"
+}
+assert_journal_keyless "Phase 2e (the rollback journal)"
+echo "    OK: the rotated deploy failed on DoomedQueue; no state object holds a key"
+
+echo "==> Phase 2e: retry the rotation without the queue"
+run_guarded "Phase 2e retry deploy" "${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ROTATE=3 \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+remember_secret "$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" \
+  --region "${REGION}" --query 'SecretString' --output text)"
+assert_state_keyless "Phase 2e (after the retry)" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
+assert_journal_keyless "Phase 2e (the rollback journal, after the retry)" none-ok
+assert_state_shape "Phase 2e: the key, or a reader of it, is not stored as *** after the retry" "${STATE_KEY}" "${PARENT_MASKED}"
+# Exactly the recorded keys exist, per user: no orphan of the rolled-back half
+# and no recorded key missing. IAM's listing may lag a delete.
+keys_match_state() { # usage: keys_match_state <user> <state key> <logical id>
+  local want got _i
+  want=$(aws s3 cp "s3://${STATE_BUCKET}/$2" - | jq -r --arg id "$3" '.resources[$id].physicalId // ""') || return 1
+  [ -n "${want}" ] || { echo "FAIL: Phase 2e: $2 records no $3" >&2; exit 1; }
+  for _i in $(seq 1 12); do
+    got=$(aws iam list-access-keys --user-name "$1" --query 'AccessKeyMetadata[].AccessKeyId' --output text) || return 1
+    [ "${got}" = "${want}" ] && return 0
+    sleep 5
+  done
+  echo "FAIL: Phase 2e: $1 holds access keys '${got}', state records '${want}' alone (an orphan or a missing key)" >&2
+  exit 1
+}
+keys_match_state "${USER_NAME}" "${STATE_KEY}" CiKey ||
+  { echo "FAIL: Phase 2e: could not read ${USER_NAME}'s keys or the parent state" >&2; exit 1; }
+keys_match_state "${NESTED_USER_NAME}" "${CHILD_STATE_KEY}" NestedKey ||
+  { echo "FAIL: Phase 2e: could not read ${NESTED_USER_NAME}'s keys or the child state" >&2; exit 1; }
+SECRET_2E=$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" \
+  --region "${REGION}" --query 'SecretString' --output text)
+grep -qE '^[A-Za-z0-9/+=]{40}$' <<<"${SECRET_2E}" ||
+  { echo "FAIL: Phase 2e: the secret is not a 40-char key after the retry (length: ${#SECRET_2E})" >&2; exit 1; }
+unset SECRET_2E
+echo "    OK: the retry succeeded; each user holds exactly the key its state records, state holds no plaintext"
 
 # --- Phase 2b: an out-of-stack member refuses the destroy (#6750) ---------
 # CloudFormation's delete handler holds no iam:RemoveUserFromGroup, so
@@ -731,6 +1302,9 @@ run_guarded "Phase 3 destroy" node "${LOCAL_DIST}" destroy "${STACK}" \
 assert_gone "user ${USER_NAME} still exists after destroy (key deletion must precede user deletion)" \
   aws iam get-user --user-name "${USER_NAME}"
 echo "    OK: user (and its access key) are gone"
+assert_gone "nested child's user ${NESTED_USER_NAME} still exists after destroy" \
+  aws iam get-user --user-name "${NESTED_USER_NAME}"
+echo "    OK: the nested child's user (and its access key) are gone"
 assert_gone "group ${GROUP_NAME} still exists after destroy" \
   aws iam get-group --group-name "${GROUP_NAME}"
 echo "    OK: group is gone"
@@ -785,4 +1359,4 @@ s3_assert_key_versions_swept "${STATE_BUCKET}" "${INDEX_KEY}" noncurrent \
   "iam-access-key exports index (the exported SecretAccessKey)"
 
 echo ""
-echo "==> iam-access-key test passed (create + in-place Status and Path update + secret preservation + clean destroy + zero surviving state versions)"
+echo "==> iam-access-key test passed (one-run create + masked state and index + late-reader and cross-stack refusals + rotation + Description-only update + JSON SecretString refusal + in-place Status and Path update + secret preservation + clean destroy + zero surviving state versions)"

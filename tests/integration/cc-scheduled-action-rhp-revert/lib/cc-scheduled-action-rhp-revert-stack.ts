@@ -4,19 +4,6 @@ import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#7212. Two Cloud Control-routed types whose read model holds a
- * value the template never declared, which their update refuses:
- *
- * - a `scaleOnSchedule` action (`AWS::AutoScaling::ScheduledAction`) reads
- *   back `EndTime: "null"` and the computed next run as `StartTime`;
- * - a response headers policy declaring only a frame option reads back `{}`
- *   for each other security header.
- *
- * `CDKD_TEST_UPDATE=true` changes the schedule to every minute (and its max
- * capacity) and the policy's custom header value. The group never launches an
- * instance: desired and min capacity are 0.
- */
 export class CcScheduledActionRhpRevertStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

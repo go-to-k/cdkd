@@ -1,16 +1,3 @@
-/**
- * go-to-k/cdkd#8469 (recurrence of #7736): a resource `cdkd rollback --orphan`
- * leaves at the failed deploy's configuration is a reader no run of the
- * rollback reverts. A copy it still uses -- a resource the failed deploy
- * CREATED, or a replacement's new copy -- is kept, recorded and warned (a
- * settled keep, exit 2), never deleted from under it.
- *
- * Every arm that removes such a copy is driven with an orphaned reader:
- * the CREATE delete (an orphaned UPDATE reader and an orphaned CREATE
- * reader), a renamed reversal's deferred delete of its new copy, and the
- * re-adopt of a retained old copy. Each has a control where the reader is
- * not orphaned, or orphaned but naming nothing the arm removes.
- */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   replayRollback,
@@ -88,13 +75,12 @@ function harness() {
     region: 'us-east-1',
     logger,
     recordEvent,
-    providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+    providerRegistry: { getProvider: () => provider, getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
   } as unknown as RollbackExecutorContext;
   const recording = { onSuperseded: vi.fn(), onSupersededSettled: vi.fn() };
   return { calls, warns, provider, ctx, recordEvent, recording };
 }
 
-/** The issue's shape: Key created, Tbl updated onto it. */
 function createdKeyShape(): { ops: CompletedOperation[]; state: Record<string, ResourceState> } {
   return {
     ops: [
@@ -181,7 +167,6 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(h.warns.join('\n')).toMatch(/keeping created Key .*Tbl2, left at the failed deploy's configuration by --orphan/);
   });
 
-  /** A renamed role replacement with a managed policy on its new copy. */
   function roleShape(retained: boolean): { ops: CompletedOperation[]; state: Record<string, ResourceState> } {
     return {
       ops: [
@@ -239,8 +224,8 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
   it("a split reversal's deferred delete keeps the new copy an orphaned reader uses, as superseded", async () => {
     const h = harness();
     const { ops, state } = roleShape(false);
-    // A second reader that does revert pulls the re-create ahead of it, so the
-    // new copy's delete is deferred to its own step (`delete-new`).
+    // The second, reverting reader pulls the re-create ahead, deferring the new copy's delete to
+    // `delete-new`.
     ops.push({
       logicalId: 'Managed2',
       changeType: 'UPDATE',
@@ -279,6 +264,58 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(h.warns.join('\n')).toMatch(/keeping its new resource .*Managed, left at the failed deploy's configuration by --orphan/);
   });
 
+  for (const [route, retained, split] of [
+    ['one-step', false, false],
+    ['split', false, true],
+    ['re-adopt', true, false],
+  ] as const) {
+    for (const readable of [true, false]) {
+      it(`${route}: a kept bucket is ${readable ? 'recorded with its generation' : 'left to the user when its generation is unreadable'}`, async () => {
+        const h = harness();
+        const BUCKET = 'AWS::S3::Bucket';
+        Object.assign(h.provider, {
+          replacedSurvivorIdentity: async (id: string) =>
+            id === NEW_ROLE && !readable ? { kind: 'unknown' } : { kind: 'owned', identity: `gen-${id}` },
+        });
+        const shape = roleShape(retained);
+        if (split) {
+          const id = `${MANAGED_ARN}2`;
+          shape.ops.push({
+            ...shape.ops.find((op) => op.logicalId === 'Managed')!,
+            logicalId: 'Managed2',
+            physicalId: id,
+            previousState: rec(id, MANAGED, { PolicyDocument: DOC, Roles: [OLD_ROLE] }, ['Role']),
+          });
+          shape.state['Managed2'] = rec(id, MANAGED, { PolicyDocument: DOC, Roles: [NEW_ROLE] }, ['Role']);
+        }
+        const { ops, state } = JSON.parse(JSON.stringify(shape).replaceAll(`"${ROLE}"`, `"${BUCKET}"`)) as typeof shape;
+        const result = await replayRollback(ops, state, 'S', h.ctx, {
+          orphanLogicalIds: new Set(['Managed']),
+          ...h.recording,
+        });
+        expect(h.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+        expect(state['Role']?.physicalId).toBe(OLD_ROLE);
+        expect(result.failures).toBe(0);
+        expect(
+          h.recording.onSuperseded.mock.calls.map(([e]) => [e.state.physicalId, e.identity])
+        ).toEqual(expect.arrayContaining(readable ? [[NEW_ROLE, `gen-${NEW_ROLE}`]] : []));
+        if (!readable) expect(h.recording.onSuperseded).not.toHaveBeenCalled();
+        const manual = /state does not track it: delete it manually once nothing uses it/;
+        if (readable) expect(h.warns.join('\n')).not.toMatch(manual);
+        else {
+          expect(h.warns.join('\n')).toMatch(manual);
+          expect(h.recordEvent).toHaveBeenCalledWith(
+            expect.objectContaining({
+              logicalId: 'Role',
+              physicalId: NEW_ROLE,
+              reason: expect.stringMatching(manual),
+            })
+          );
+        }
+      });
+    }
+  }
+
   it('re-adopt with no superseded writer refuses, naming the flags rather than a re-run that reverts', async () => {
     const h = harness();
     const { ops, state } = roleShape(true);
@@ -302,8 +339,6 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(result.failures).toBe(0);
   });
 
-  // Review round 1 (#8472): the arms that cannot keep the copy refuse, and a
-  // reader orphaned in another journal segment still holds it.
   for (const [name, mutate] of [
     ['a new copy no superseded record can hold (a NoEcho mask)', (st: Record<string, ResourceState>) => {
       st['Role'] = { ...st['Role']!, noEchoLeaves: [['Secret']] } as ResourceState;
@@ -341,7 +376,7 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     const h = harness();
     const { ops, state } = createdKeyShape();
     const [keyCreate, tblUpdate] = ops as [CompletedOperation, CompletedOperation];
-    // Read before the newer segment's replay, as `cdkd rollback` does.
+    // Must be read before the newer segment's replay.
     const orphanedReaders = orphanReaders(
       [{ operations: [keyCreate] }, { operations: [tblUpdate] }],
       state,
@@ -389,7 +424,6 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(why(['B'], [], [])).toBe("left as a later attempt's");
   });
 
-  // Review round 2 (#8472).
   it('the name-collision route never deletes the new copy first under an orphaned reader', async () => {
     const h = harness();
     h.provider.create.mockRejectedValue(awsSdkError("Resource of type 'AWS::S3::Bucket' already exists."));

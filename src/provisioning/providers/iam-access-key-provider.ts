@@ -45,6 +45,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { replayFollowedAmbiguousAttempt } from './ambiguous-create.js';
+import { createOnlyCredentialAttributesOf } from '../create-only-credential-attributes.js';
 import {
   continueAfterDeadline,
   throwIfDeadlineExpired,
@@ -79,14 +80,15 @@ const CREATE_DATE_SKEW_MARGIN_MS = 5_000;
  *
  * `SecretAccessKey` is a CREATE-TIME-ONLY attribute: `CreateAccessKey` is the
  * only API call that ever returns the secret, and there is no read-back. The
- * provider therefore captures it from the create response into the returned
- * `attributes`, exactly like CloudFormation does — `Fn::GetAtt` resolution
- * reads the cached value from cdkd state. This means the secret is persisted
- * in the S3 state file; that is the same trust boundary as the rest of cdkd
- * state (and CloudFormation likewise embeds the resolved value into whatever
- * resource consumed the `Fn::GetAtt`). `update()` deliberately omits
- * `attributes` so the create-time secret is preserved in state (a partial
- * attribute set would REPLACE the stored attributes, not merge).
+ * provider returns it from the create response in `attributes` and declares it
+ * in `noEchoAttributeNames` (go-to-k/cdkd#8832): a reader in the SAME deploy
+ * resolves `Fn::GetAtt` to the real value, and state stores only `***`, here
+ * and in every reader's property. A reader that needs the secret in a later
+ * deploy is refused before any AWS write; the remedy is a rotation (change
+ * `Serial`), which mints a new key in that deploy.
+ * `update()` deliberately omits `attributes` so the recorded attributes (the
+ * mask and its `noEchoAttributeNames` marker) survive: a partial attribute set
+ * would REPLACE the stored attributes, not merge.
  *
  * `Serial` is a replacement trigger with no API counterpart: the registry
  * schema marks it createOnly, so the diff layer classifies any change as a
@@ -384,12 +386,14 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         physicalId: accessKeyId,
         attributes: {
           // Create-time-only: CreateAccessKey is the ONLY source of the
-          // secret. Cached here so `Fn::GetAtt [<key>, SecretAccessKey]`
-          // resolves from state, like CloudFormation.
+          // secret. It serves `Fn::GetAtt [<key>, SecretAccessKey]` in THIS
+          // deploy; the declaration below makes the record persist the mask
+          // (go-to-k/cdkd#8832), so a later reader is refused.
           SecretAccessKey: secretAccessKey,
           // Registry-schema read-only primaryIdentifier.
           Id: accessKeyId,
         },
+        noEchoAttributeNames: createOnlyCredentialAttributesOf('AWS::IAM::AccessKey'),
       };
     } catch (error) {
       // Still under the user lock: whatever appeared since `baseline` did so
@@ -713,8 +717,9 @@ export class IAMAccessKeyProvider implements ResourceProvider {
 
       log.debug(`Successfully updated IAM access key ${logicalId}`);
 
-      // No `attributes`: the create-time SecretAccessKey cached in state must
-      // survive (a partial attribute set would replace, not merge).
+      // No `attributes`: the recorded SecretAccessKey mask and its
+      // noEchoAttributeNames marker must survive (a partial attribute set
+      // would replace, not merge).
       return {
         physicalId,
         wasReplaced: false,
@@ -818,10 +823,10 @@ export class IAMAccessKeyProvider implements ResourceProvider {
    * Resolve a `Fn::GetAtt` attribute.
    *
    * `Id` is the physical id. `SecretAccessKey` can NEVER be re-fetched from
-   * AWS (create-time-only) — deploy-time resolution reads it from the cached
-   * state attributes and never reaches this method; a live fetch (e.g.
-   * `cdkd orphan` reference rewriting on a state record missing the cached
-   * value) fails with an explicit error instead of a silent wrong answer.
+   * AWS (create-time-only): only the deploy that creates the key holds it, in
+   * memory, and state keeps `***` (go-to-k/cdkd#8832). A live fetch (e.g.
+   * `cdkd orphan` reference rewriting) fails with an explicit error naming
+   * the rotation remedy instead of a silent wrong answer.
    */
   // eslint-disable-next-line @typescript-eslint/require-await -- Id is local; SecretAccessKey is unreadable by design
   async getAttribute(
@@ -833,8 +838,9 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     if (attributeName === 'Id') return physicalId;
     if (attributeName === 'SecretAccessKey') {
       throw new ProvisioningError(
-        `SecretAccessKey for ${physicalId} cannot be read back from AWS — IAM returns it only from CreateAccessKey. ` +
-          `cdkd resolves it from the attributes cached in state at create time; this record has no cached value.`,
+        `SecretAccessKey for ${physicalId} cannot be read back from AWS — IAM returns it only from CreateAccessKey, ` +
+          `and cdkd does not store it (state keeps ***). Rotate the key to hand the reader a new secret: ` +
+          `change ${logicalId}'s Serial property (for example, increment it) and deploy; the old key is deleted.`,
         resourceType,
         logicalId,
         physicalId

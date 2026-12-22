@@ -19,23 +19,8 @@ import { subnetGroupCreatePreflight } from './subnet-group.js';
 import { cacheClusterCreatePreflight } from './cache-cluster.js';
 
 /**
- * The failure wrap every SubnetGroup / CacheCluster create, update and
- * delete catch builds.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
- * assumed-role ARN. AWS's own text goes to `debug` through the operation's
- * `maskSecrets` (`mask`), and the wrap is stamped `markRedactedCause`, so the
- * retry classifiers read the withheld text on the `cause` chain. An "already
- * exists" is restated ({@link relayedNameCollision}). A cdkd-authored or
- * transport error keeps its text, masked, stamped only when the mask changed
- * it (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like
- * an AWS one, unstamped (it has no chain). The deletes check `*NotFoundFault` by name before
- * they wrap.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
+ * AWS error text stays out of the thrown message, which is persisted. `build` runs twice: keep it
+ * side-effect-free and thread `error` as `cause`.
  */
 export function wrapCaughtError(
   this: ElastiCacheProvider,
@@ -52,11 +37,8 @@ export function wrapCaughtError(
 }
 
 /**
- * {@link wrapCaughtError} for a delete catch. The wrap names an AWS failure
- * by its CLASS, and the delete classifiers read `NotFound` in a message as
- * "already deleted": a class naming ANOTHER object's not-found (this
- * resource's own not-found returned before the wrap) is marked
- * `markNotGone`, so the record is kept (go-to-k/cdkd#2319).
+ * Delete classifiers read `NotFound` in a message as "already deleted", so another object's
+ * not-found class is marked `markNotGone`.
  */
 export function wrapDeleteError(
   this: ElastiCacheProvider,
@@ -68,11 +50,6 @@ export function wrapDeleteError(
   return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
 }
 
-/**
- * `create()`'s pre-flight, run before a destroy-then-create replacement's
- * delete (go-to-k/cdkd#7627): dispatches to the per-type pre-flight the
- * create arm runs. A type this provider does not serve refuses nothing here.
- */
 export function refuseCreate(
   this: ElastiCacheProvider,
   logicalId: string,

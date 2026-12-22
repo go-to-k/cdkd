@@ -1,53 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#7240.
-#
-# A BASIC AWS::Events::Connection (Cloud Control routed) whose password is a
-# Secrets Manager secret the stack generates. The password sits at the
-# write-only AuthParameters/BasicAuthParameters/Password, and Cloud Control
-# validates the read model it patches, which holds none: an update that does
-# not re-send AuthParameters is refused, a Description-only one included:
-#   #/AuthParameters/BasicAuthParameters: required key [Password] not found
-# A `cdkd drift --revert` whose DescribeType lookup failed (a throttle storm)
-# sent no password and hit that refusal (#7240), and a deploy update read the
-# same failure as "no write-only properties" (#7253). Both now take the
-# write-only names from cdkd's committed registry schema snapshot.
-#
-# Phases:
-#   1. Deploy. Premise: Cloud Control provisioned, the recorded password is a
-#      {{resolve:secretsmanager:...}} reference (never the plaintext), the
-#      baseline holds no Password, and the connection stores the secret's value.
-#   2. `cdkd drift` exits 0.
-#   3. Change the description OUT OF BAND.
-#   4. `cdkd drift` exits 1 and names the connection.
-#   5. With the CloudFormation endpoint unreachable (every lookup fails),
-#      `cdkd drift --revert -y` exits 0: it names the snapshot, the plan names
-#      AuthParameters, Cloud Control's refusal never shows, the output never
-#      prints the password, the description is back, the connection stores the
-#      secret's value, and the fixture's secret was not written (same versions).
-#   6. `cdkd drift` exits 0 again.
-#   7. With the CloudFormation endpoint unreachable, a deploy changing only the
-#      description (`-c description=updated`) succeeds: the warning names the
-#      snapshot, the description is 'updated', and the connection still stores
-#      the secret's value (same versions).
-#   8. `cdkd drift` exits 0.
-#   9. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -68,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -85,10 +38,9 @@ SECRET_ID="Password67973E0B"
 DRIFT_LOG=""
 DEPLOY_LOG=""
 REVERT_DIR=""
-# Nothing listens here: every DescribeType call fails at once (Phase 5).
+# Nothing listens here, so every DescribeType call fails at once.
 UNREACHABLE_CFN="http://127.0.0.1:9"
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -134,7 +86,7 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
+# Create after the pre-run cleanup, which removes it.
 REVERT_DIR="$(mktemp -d)"
 
 run_drift() { # usage: run_drift [extra drift flags...] -> sets DRIFT_RC; output in DRIFT_LOG
@@ -165,16 +117,16 @@ expect_description() { # usage: expect_description <want> <phase label>
   fi
   echo "    ok: $2: description '$1'"
 }
-# The secret's value and the connection's stored password are compared inside
-# jq, never printed or held in a shell variable; any failure reads as a mismatch.
+# Never print the secret or password, or hold them in shell variables; any failure reads as a
+# mismatch.
 expect_stored_password() { # usage: expect_stored_password <phase label>
   local arn same
   if ! arn="$(aws events describe-connection --name "${CONN_NAME}" --query SecretArn --output text)"; then
     echo "FAIL: $1: describe-connection failed" >&2
     return 1
   fi
-  # Read from stdin, never argv (visible to `ps`); jq's stderr, which can quote
-  # its input, is dropped.
+  # Pass secrets on stdin, never argv (visible to `ps`); drop jq's stderr, which can quote its
+  # input.
   same="$({
     aws secretsmanager get-secret-value --secret-id "${arn}" --query SecretString --output json
     aws secretsmanager get-secret-value --secret-id "${PW_SECRET_ARN}" --query SecretString --output json
@@ -199,7 +151,6 @@ if [ -z "${CONN_NAME}" ] || [ -z "${PW_SECRET_ARN}" ]; then
   echo "FAIL: Phase 1: the state lacks the connection or password secret record" >&2
   exit 1
 fi
-# Premise: without all three this run proves nothing.
 if [ "$(jq -r --arg id "${CONN_ID}" '.resources[$id].provisionedBy // empty' <<<"${STATE_JSON}")" != "cc-api" ]; then
   echo "FAIL: premise: ${CONN_ID} is not Cloud Control provisioned" >&2
   exit 1
@@ -234,14 +185,11 @@ fi
 echo "==> Phase 5: a revert whose write-only lookup fails reverts from the snapshot"
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-1-before" "${STACK}" "${CONN_ID}" || exit 1
 AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" run_drift --revert -y
-# A create-only lookup that runs fails too, and its warning names the
-# replacement classification it falls back to: that wording, not a
-# replacement. Since go-to-k/cdkd#8007 the type is in the bundled snapshot, so
-# that is the snapshot fallback's warning.
+# The failed create-only lookup warns "may be classified as a replacement", which is not a
+# replacement.
 revert_identity_verify "${REVERT_DIR}/revert-ids-1-before" "${REVERT_DIR}/revert-ids-1-after" 1 "${DRIFT_LOG}" \
   "ignore=may be classified as a replacement" || exit 1
 expect_drift_rc 0 "Phase 5"
-# Only after the fix: before it, this run was refused (exit 2) or sent no password.
 if ! grep -qF "AWS::Events::Connection schema (cloudformation:DescribeType failed twice): its write-only properties come from cdkd's committed registry schema snapshot" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 5: the revert does not name the snapshot — the lookup did not fail, or the wording drifted" >&2
   exit 1
@@ -289,8 +237,6 @@ if [ "${DEPLOY_RC}" != "0" ]; then
   rm -f "${DEPLOY_LOG}"
   exit 1
 fi
-# Only after the fix: before it, the failed lookup sent no AuthParameters and
-# Cloud Control refused the patch for the missing Password.
 if ! grep -qF "Failed to resolve write-only properties for AWS::Events::Connection via cloudformation:DescribeType" "${DEPLOY_LOG}" ||
   ! grep -qF "Using cdkd's committed registry schema snapshot instead (AuthParameters)" "${DEPLOY_LOG}"; then
   echo "FAIL: Phase 7: the deploy does not name the snapshot — the lookup did not fail, or the wording drifted" >&2
@@ -319,7 +265,7 @@ expect_drift_rc 0 "Phase 8"
 echo "==> Phase 9: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "connection ${CONN_NAME} leaked" aws events describe-connection --name "${CONN_NAME}"
-# ForceDeleteWithoutRecovery is asynchronous: poll the strict gone-probe.
+# ForceDeleteWithoutRecovery is asynchronous.
 SECRET_GONE=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   if gone_probe aws secretsmanager describe-secret --secret-id "${PW_SECRET_ARN}"; then

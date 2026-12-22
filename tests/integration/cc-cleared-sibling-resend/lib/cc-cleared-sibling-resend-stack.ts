@@ -3,26 +3,7 @@ import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as cfn from 'aws-cdk-lib/aws-cloudformation';
 
-/**
- * An update whose AWS side effect clears a declared property the template left
- * unchanged (go-to-k/cdkd#8175). Removing a SELF_MANAGED stack set's
- * `ManagedExecution` makes its handler call `UpdateStackSet` without
- * `Description`, and AWS clears it, under CloudFormation too. Cloud Control
- * applies cdkd's patch to the live model, so no later deploy sent the
- * description again, and `cdkd diff` / `cdkd drift` showed nothing. cdkd now
- * proves the loss from the record's snapshot and the read-back, and sends the
- * template's value once more.
- *
- * The stack set has no instances, so no stack is created in any account; the
- * two roles are the SELF_MANAGED administration and execution roles.
- *
- * covers: AWS::CloudFormation::StackSet
- *
- * Environment (verify.sh sets each phase inline):
- *   CSR_PHASE   1: Description + ManagedExecution { Active: true }.
- *               2: ManagedExecution removed, Description unchanged.
- *   CSR_SUFFIX  a per-run name suffix (IAM role names are account-wide).
- */
+/** covers: AWS::CloudFormation::StackSet */
 export class CcClearedSiblingResendStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

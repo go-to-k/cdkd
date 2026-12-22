@@ -2,10 +2,9 @@ import * as cdk from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
 
 /**
+ * An empty encrypted replication pair can take over 15 min to sync; declare the destination so
+ * destroy owns it.
  * covers: AWS::EFS::FileSystem
- *
- * An empty, encrypted replication pair can take more than 15 minutes
- * to synchronize. Manage the destination explicitly so destroy owns it.
  */
 export class EfsReplicationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -19,8 +18,6 @@ export class EfsReplicationStack extends cdk.Stack {
         FileSystemTags: [{ Key: 'Name', Value: id + '-dest' }],
       },
     });
-    // Changing the immutable performance mode exercises a CREATE inside
-    // the deploy engine's UPDATE deadline, including the old file system.
     const seed = process.env.CDKD_TEST_SEED === 'true';
     const source = new cdk.CfnResource(this, 'Source', {
       type: 'AWS::EFS::FileSystem',
@@ -38,10 +35,6 @@ export class EfsReplicationStack extends cdk.Stack {
     });
     source.addDependency(destination);
 
-    // go-to-k/cdkd#8485: a One Zone replica (`AvailabilityZoneName`, write-only)
-    // the service creates, then a tags-only update (CDKD_TEST_OZ=a -> b).
-    // Re-sending the unchanged ReplicationConfiguration was refused on every
-    // update ("... can only be created or deleted not modified").
     const oz = process.env.CDKD_TEST_OZ;
     if (oz !== undefined) {
       new cdk.CfnResource(this, 'OzSource', {

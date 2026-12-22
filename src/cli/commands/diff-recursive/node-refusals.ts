@@ -10,18 +10,11 @@ import {
 } from './refusals.js';
 import type { ComputeStackDiffOptions, NodePreflight } from './types.js';
 
-/**
- * One node's previews of the refusals `cdkd deploy` raises before changing
- * anything, each through the SAME finders the deploy refuses on: its plan
- * refusals (`refusals.ts`, #8100), `--update-policy`'s (#6437) and its
- * template pre-flight (`preflight-refusals.ts`, #8796).
- */
 export async function previewNodeRefusals(args: {
   changes: Map<string, ResourceChange>;
   stateResources: Record<string, ResourceState>;
   stackHasInstanceId: boolean;
   template: CloudFormationTemplate;
-  /** The condition verdicts this diff knows; an unknown one is absent. */
   knownConditions: Record<string, boolean> | undefined;
   maskForLog: MaskerFn;
   scope: ConditionScope;
@@ -44,9 +37,7 @@ export async function previewNodeRefusals(args: {
   );
   const blocking = [...plan.blocking, ...updatePolicy.blocking];
   const warnings = [...plan.warnings, ...updatePolicy.warnings];
-  // The pre-flight runs only where the deploy runs this node's engine:
-  // `ssmNameHeal` is `'pending'` exactly under a nested-stack row the deploy
-  // leaves alone (`childRowRunsEngine`).
+  // ssmNameHeal 'pending' means the deploy runs no engine for this node, so skip the pre-flight.
   if (options.preflight === undefined || options.ssmNameHeal === 'pending') {
     return { blocking, warnings };
   }
@@ -61,8 +52,6 @@ export async function previewNodeRefusals(args: {
       scope
     )
   );
-  // Under an ancestor row whose condition this diff could not settle, the
-  // deploy may prune the row and never run this node.
   const under = options.preflight.underCondition;
   return under === undefined
     ? {
@@ -81,7 +70,6 @@ export async function previewNodeRefusals(args: {
       };
 }
 
-/** Whether the deploy runs a nested child's engine for its parent's `row`. */
 export function childRowRunsEngine(row: ResourceChange | undefined): boolean {
   if (row?.changeType === 'CREATE') return true;
   if (row?.changeType === 'UPDATE' && row.nestedChildHeal === true) return true;
@@ -89,10 +77,6 @@ export function childRowRunsEngine(row: ResourceChange | undefined): boolean {
   return row?.changeType === 'UPDATE' && (row.propertyChanges?.length ?? 0) > 0;
 }
 
-/**
- * A nested-stack row's child's pre-flight: the row's `Condition` when this
- * diff could not settle it, unless an ancestor row already carries one.
- */
 export function childPreflight(
   preflight: NodePreflight,
   template: CloudFormationTemplate,

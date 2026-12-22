@@ -4,22 +4,9 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
- * VPC endpoints on cdkd's SDK provider (go-to-k/cdkd#6939): an Interface
- * endpoint (STS) in an isolated VPC and a Gateway endpoint (S3) on its route
- * tables, plus an SSM parameter whose value reads the Interface endpoint's
- * `NetworkInterfaceIds` and `DnsEntries` through `Fn::GetAtt`, so a GetAtt the
- * provider cannot answer fails the deploy rather than an output.
- *
+ * The SSM parameter makes an unanswerable GetAtt fail the deploy. CloudFormation keeps private DNS
+ * on when the property is removed.
  * covers: AWS::EC2::VPCEndpoint
- *
- * CDKD_TEST_UPDATE=true changes the Interface endpoint in place: a second
- * subnet, private DNS on, a narrower policy and another tag value; and gives
- * the Gateway endpoint a policy.
- *
- * CDKD_TEST_REMOVAL=true (with CDKD_TEST_UPDATE) then drops `PrivateDnsEnabled`
- * from the Interface endpoint and changes its tag to `removed`, the companion
- * change proving the update ran: CloudFormation keeps the live private DNS
- * setting on that removal (go-to-k/cdkd#7538), so it must stay on.
  */
 export class Ec2VpcEndpointStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -81,8 +68,6 @@ export class Ec2VpcEndpointStack extends cdk.Stack {
       }),
     });
 
-    // `<eni-ids joined by ,>|<first DnsEntries entry>`, checked against the
-    // live endpoint by verify.sh.
     new ssm.StringParameter(this, 'EndpointNetwork', {
       parameterName: `/cdkd-integ/${this.stackName}/endpoint-network`,
       stringValue: cdk.Fn.join('|', [

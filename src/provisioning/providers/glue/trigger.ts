@@ -60,10 +60,7 @@ import {
 import { triggerReadResourceAbsence } from './absence.js';
 import { TRIGGER_KEYS } from './readback-keys.js';
 
-/**
- * go-to-k/cdkd#5487: the top-level keys `UpdateTrigger`'s `TriggerUpdate`
- * carries, each marked unsettled before the call when it changes.
- */
+/** Must match the keys UpdateTrigger's TriggerUpdate carries. */
 const TRIGGER_UPDATE_KEYS = [
   'Description',
   'Schedule',
@@ -72,7 +69,6 @@ const TRIGGER_UPDATE_KEYS = [
   'EventBatchingCondition',
 ] as const;
 
-/** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function triggerWrapMaskedError(
   this: GlueTriggerProvider,
   mask: MaskerFn,
@@ -91,7 +87,6 @@ export function triggerGetClient(this: GlueTriggerProvider): GlueClient {
   return this.client;
 }
 
-/** The main create's client (issue #4639); see {@link newGlueClients}. */
 export function triggerGetCreateClient(this: GlueTriggerProvider): GlueClient {
   this.getClient();
   return this.createClient as GlueClient;
@@ -107,7 +102,6 @@ export function triggerGetStsClient(this: GlueTriggerProvider): STSClient {
   return this.stsClient;
 }
 
-/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
 export function triggerCreatePreflight(
   this: GlueTriggerProvider,
   logicalId: string,
@@ -115,7 +109,6 @@ export function triggerCreatePreflight(
   properties: Record<string, unknown>,
   _context?: CreateContext
 ) {
-  // go-to-k/cdkd#5095, as the Glue job's create.
   const name =
     (properties['Name'] as string | undefined) ?? generatedNameFor('AWS::Glue::Trigger', logicalId);
   const type = properties['Type'] as string | undefined;
@@ -134,7 +127,6 @@ export function triggerCreatePreflight(
       logicalId
     );
   }
-  // go-to-k/cdkd#4073: a malformed Tags is refused before any call.
   const tags = desiredGlueTags(properties['Tags'], resourceType, logicalId);
   return { name, type, actions, tags };
 }
@@ -146,7 +138,6 @@ export async function triggerCreate(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -216,7 +207,6 @@ export async function triggerUpdate(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // Issue #2177 -- the recorded name is a needle too after a rotated secret.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -224,13 +214,11 @@ export async function triggerUpdate(
   );
   const { value: v } = log;
   log.debug(`Updating Glue Trigger ${logicalId}: ${v(physicalId)}`);
-  // go-to-k/cdkd#4073: a malformed desired Tags is refused before any call,
-  // so a doomed update never deactivates the trigger.
+  // Refuse before any call so a doomed update never deactivates the trigger.
   desiredGlueTags(properties['Tags'], resourceType, logicalId, physicalId);
   const markUnsettled = (key: string): void => context?.markUnsettled?.(key);
   try {
-    // Glue requires the trigger be DEACTIVATED before UpdateTrigger. Read the
-    // current state to decide whether we need to stop+restart.
+    // Glue requires a trigger to be deactivated before UpdateTrigger.
     let active = false;
     try {
       const cur = await this.getClient().send(new GetTriggerCommand({ Name: physicalId }));
@@ -238,8 +226,6 @@ export async function triggerUpdate(
     } catch (err) {
       // Nothing stopped yet: a deadline stop ends the update here.
       rethrowIfDeadlineStopped(err);
-      // If GetTrigger fails for any reason other than NotFound, fall
-      // through and let UpdateTrigger surface a clear AWS error.
       if (!(err instanceof EntityNotFoundException)) {
         log.debug(
           `GetTrigger pre-check failed for ${v(physicalId)}; continuing anyway: ${
@@ -249,11 +235,8 @@ export async function triggerUpdate(
       }
     }
 
-    // A full replace: a field left out here is CLEARED on AWS, which is how a
-    // property removed from the template is reset, as CloudFormation does for
-    // Description and EventBatchingCondition (issue #1160). Never fill an
-    // absent field from `previousProperties`.
-    // go-to-k/cdkd#7029: a revert's read-back placeholders mean "unset" too.
+    // UpdateTrigger is a full replace that clears omitted fields; never fill them from
+    // previousProperties.
     const sent = withoutReadbackPlaceholders(
       properties,
       TRIGGER_READBACK_PLACEHOLDERS,
@@ -325,8 +308,6 @@ export async function triggerUpdate(
           } catch (restartError) {
             // Gone: nothing to re-activate; the update's own error says so.
             if (restartError instanceof EntityNotFoundException) return;
-            // The class at default level, AWS's text (which can name the
-            // caller) at debug only (go-to-k/cdkd#2319).
             const restartFailure = describeAwsFailure(restartError);
             log.warn(
               `Failed to re-activate Glue Trigger ${v(physicalId)} after a failed update: ${restartFailure.summary}`
@@ -374,10 +355,8 @@ export async function triggerUpdate(
 }
 
 /**
- * go-to-k/cdkd#5487: while the trigger reads ACTIVATING, DEACTIVATING,
- * CREATING or UPDATING, an unsettled key other than `Tags` is still
- * changing. A failed read keeps every name, which only costs the next deploy
- * a re-send.
+ * In a transitional state, unsettled keys other than Tags are still changing. A failed read keeps
+ * every name.
  */
 export async function triggerUnsettledInTransition(
   this: GlueTriggerProvider,
@@ -396,16 +375,11 @@ export async function triggerUnsettledInTransition(
       ? new Set([...names].filter((name) => name !== 'Tags'))
       : new Set();
   } catch (error) {
-    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
     rethrowIfThrottled(error);
     return names;
   }
 }
 
-/**
- * What {@link triggerReadCurrentState} emits for a member `GetTrigger` does
- * not return (go-to-k/cdkd#7029). A test pins this table to the read-back.
- */
 export const TRIGGER_READBACK_PLACEHOLDERS: Readonly<Record<string, unknown>> = {
   Schedule: '',
   Description: '',
@@ -433,7 +407,6 @@ export async function waitForTriggerDeactivated(
       if (state === 'DEACTIVATED' || state === 'CREATED') return true;
     } catch (err) {
       if (err instanceof EntityNotFoundException) throw err;
-      // Inconclusive read — keep polling until the budget is gone.
     }
     await sleep(TRIGGER_DEACTIVATE_POLL_INTERVAL_MS);
   }
@@ -449,11 +422,8 @@ export async function triggerDelete(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting Glue Trigger ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#2613: the physical id is a NAME, so a client in another
-  // region than the state record would delete a same-named
-  // trigger cdkd does not manage. Refuse before any call, not only
-  // on NotFound; the client's region is resolved only when there is one
-  // to compare with.
+  // The id is a name: check the region before any call, or a same-named trigger elsewhere gets
+  // deleted.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -462,17 +432,12 @@ export async function triggerDelete(
     physicalId,
     'pre-delete'
   );
-  // go-to-k/cdkd#4946: set once a stop is sent, so a refused
-  // `DeleteTrigger` is never read as a whole (still firing) survivor.
   let stripped = false;
   try {
-    // An ACTIVATED scheduled / conditional trigger should be stopped before
-    // deletion so a firing trigger does not race the delete.
     try {
       const cur = await this.getClient().send(new GetTriggerCommand({ Name: physicalId }));
       if (cur.Trigger?.State === 'ACTIVATED') {
-        // Before the stop: its failure is swallowed below and may have landed,
-        // unless AWS refused it by name (then nothing changed).
+        // Set before the stop: a failed StopTrigger is swallowed and may still have landed.
         stripped = true;
         try {
           await this.getClient().send(new StopTriggerCommand({ Name: physicalId }));
@@ -483,8 +448,6 @@ export async function triggerDelete(
         await this.waitForTriggerDeactivated(physicalId);
       }
     } catch (err) {
-      // Pre-check is best-effort; if it fails for anything other than NotFound
-      // (which DeleteTrigger handles below) let DeleteTrigger surface the error.
       if (!(err instanceof EntityNotFoundException)) {
         this.logger.debug(
           `GetTrigger pre-delete check failed for ${physicalId}; continuing: ${
@@ -514,9 +477,8 @@ export async function triggerDelete(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFound` as already deleted; only the typed not-found above means
+    // gone.
     const failure =
       error instanceof Error && error.name.includes('NotFound') ? markNotGone(wrapped) : wrapped;
     throw stripped ? markDeleteStarted(failure) : failure;
@@ -552,8 +514,6 @@ export async function triggerReadCurrentState(
   }
   if (!trig) return undefined;
 
-  // Predicate.Conditions[]: AWS preserves the array order on read; we
-  // surface entries as-is since cdkd state holds the same shape.
   const result: Record<string, unknown> = {
     Name: trig.Name ?? physicalId,
     Type: trig.Type ?? '',
@@ -584,7 +544,6 @@ export async function triggerReadCurrentState(
   return result;
 }
 
-/** The trigger ARN `TagResource` / `UntagResource` target. */
 export function triggerResourceArn(this: GlueTriggerProvider, physicalId: string): Promise<string> {
   return buildGlueResourceArn(
     this.getClient(),
@@ -611,7 +570,6 @@ export async function triggerImport(
 }
 
 export const triggerMethods = {
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => TRIGGER_KEYS,
   waitForTriggerDeactivated,
   refuseCreate: triggerCreatePreflight,

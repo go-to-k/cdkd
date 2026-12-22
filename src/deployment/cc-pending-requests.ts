@@ -1,40 +1,3 @@
-/**
- * Resume the Cloud Control CREATEs an earlier run stopped waiting for
- * (go-to-k/cdkd#3252).
- *
- * When a Cloud Control status poll fails for longer than its grace (or the
- * wait outlives its budget) the CREATE may still finish in AWS, and no state
- * record holds what it makes. The deploy engine journals the request token on
- * the failed op (`FailedOperation.pendingCloudControlRequest`); `cdkd deploy`,
- * `cdkd destroy` and `cdkd rollback` call {@link resolvePendingCloudControlRequests}
- * under the stack lock, before they read the journal for anything else, and
- * settle each token:
- *
- *  - the create made its resource (SUCCESS, or a FAILED / cancelled one that
- *    left a remnant):
- *     - a deploy whose CREATE of the logical id sends the same properties
- *       TAKES IT OVER (`create.ts` `resumeAbandonedCreate`), but only when
- *       the identifier is UNIQUE ({@link ccIdentifierIsUnique}): a NAME may
- *       since have been freed and taken by another owner, and the SUCCESS
- *       event does not prove the resource now under it is that create's;
- *     - anything else becomes a PROVEN ORPHAN, the shape a provider-proven
- *       failed create journals, carrying `createdIdentifierUnique` when the
- *       identifier is unique. That flag is the proof a delete needs on the
- *       Cloud Control route (`orphanNeedsIdentity`): destroy, `rollback
- *       --revert-failed` and the next successful deploy delete a unique one
- *       and name any other in a warning;
- *  - it made nothing, or Cloud Control no longer has the request (requests
- *    expire after seven days, and a token is invisible from another account
- *    or region) — the token goes, the latter with a warning;
- *  - still unknown (still running after the poll budget, or unreadable) — the
- *    command is REFUSED. Proceeding would let a deploy re-create beside a
- *    create still in flight, or a destroy remove the journal, the only record
- *    of the request.
- *
- * Every identifier it prints is masked by the op's own properties, which can
- * hold a `{{resolve:...}}` reference that produced part of it.
- */
-
 import type { FailedOperation } from './rollback-executor.js';
 import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
 import { samePhysicalId } from './replacement-name-holder/name-keys.js';
@@ -56,7 +19,6 @@ import { getTopLevelReadOnlyProperties } from '../provisioning/read-only-propert
 import { isNameGeneration, looksLikeCdkdGeneratedName } from '../provisioning/resource-name.js';
 import type { Logger } from '../types/config.js';
 
-/** The two Cloud Control provider methods the resolver needs. */
 export interface AbandonedRequestReader {
   resumeAbandonedRequest(
     requestToken: string,
@@ -66,7 +28,6 @@ export interface AbandonedRequestReader {
   buildResumeCommand(requestToken: string): Promise<string>;
 }
 
-/** The journal access the resolver needs. */
 export interface PendingRequestJournal {
   loadRollbackJournal(stackName: string, region: string): Promise<RollbackJournal | null>;
   rewriteRollbackJournalFailedOperations(
@@ -84,42 +45,23 @@ type Settlement =
 
 type PendingOp = FailedOperation & { pendingCloudControlRequest: { requestToken: string } };
 
-/** True when the op carries a journaled abandoned Cloud Control CREATE. */
 export function hasPendingCloudControlRequest(op: FailedOperation): op is PendingOp {
   return op.pendingCloudControlRequest !== undefined;
 }
 
-/** How many abandoned Cloud Control CREATEs the journal still holds. */
 export function pendingRequestCount(journal: RollbackJournal | null | undefined): number {
   return pendingRequests(journal ?? null).size;
 }
 
-/**
- * Re-poll every journaled abandoned Cloud Control CREATE of the stack and
- * settle it in the journal. Throws a {@link CdkdError} when any is still
- * unknown, after persisting what did settle. Returns whether the caller must
- * re-read the journal (it was rewritten, or re-read under the lock).
- *
- * `loaded` is the journal the caller already read, so a stack with nothing
- * pending costs no extra read (`null` when there is none or it could not be
- * read, which the caller's own read reports).
- */
+/** Returns whether the caller must re-read the journal. */
 export async function resolvePendingCloudControlRequests(params: {
   journal: PendingRequestJournal;
   loaded: RollbackJournal | null;
-  /** Built only when a request is pending, so a stack with none constructs nothing. */
   reader: () => AbandonedRequestReader;
   stackName: string;
   region: string;
-  /** The command being run, for the refusal: `deploy`, `destroy` or `rollback`. */
   command: string;
   logger: Logger;
-  /**
-   * The stack's state resources. A request whose resource state already
-   * records under its logical id (a resumed deploy saved it, then failed
-   * before the journal was cleared) is dropped, never turned into an orphan
-   * of a resource state owns.
-   */
   otherCopies?: CcCreateHistory['state'];
   stateResources?:
     | Readonly<
@@ -134,47 +76,21 @@ export async function resolvePendingCloudControlRequests(params: {
         >
       >
     | undefined;
-  /**
-   * The stack's instance id (go-to-k/cdkd#5064), from its record: an
-   * identifier segment carrying the suffix it derives is a NAME, never an
-   * AWS-minted id. `undefined` for a legacy record. A function for a stack
-   * with no record yet (a first deploy's write-ahead id): called at most once,
-   * and only when a settle compares an identifier.
-   */
   stackInstanceId: StackInstanceIdSource;
   /**
-   * Deploy only: offered each CREATE that completed. Answering `true` keeps
-   * the request in the journal for the deploy to RESUME — its CREATE of the
-   * logical id takes the resource instead of making another (create.ts) and
-   * then drops the token. `false` turns it into a proven orphan.
+   * `resume` returning true keeps the request journaled for the deploy's CREATE to take over;
+   * false makes it a proven orphan.
    */
   resume?: (op: FailedOperation, identifier: string) => boolean;
-  /** Keep settled holders even if the deploy's journal re-read fails. */
   onRewritten?: (segments: RollbackJournalSegment[]) => void;
-  /**
-   * go-to-k/cdkd#8728: the failed deploy's own rollback settles the request
-   * its CREATE abandoned, so it can delete what the create made before the
-   * resources it depends on. Worded for this run, and a request still unknown
-   * is warned about and kept in the journal rather than refusing the command.
-   */
   ownRun?: boolean;
-  /** Settle only these request tokens (the failed deploy's own); others are left as they are. */
   onlyTokens?: ReadonlySet<string>;
-  /** Called, after the journal rewrite, with each settled request's transform. */
   onSettled?: (requestToken: string, settle: (op: FailedOperation) => FailedOperation) => void;
-  /** Test seam for {@link ccIdentifierIsUnique}. */
   identifierUnique?: IdentifierUniqueness;
-  /**
-   * Awaited before the first Cloud Control call, only when a request is
-   * pending (a first deploy's state gate, which must refuse before anything
-   * is written).
-   */
   beforeSettle?: () => Promise<void>;
   /**
-   * For a caller NOT already holding the stack lock (destroy reads the journal
-   * before it locks): takes the lock around the settle, which then re-reads
-   * the journal under it. Called only when a request is pending, so a stack
-   * with none pays no lock.
+   * For a caller not holding the stack lock: wraps the settle, which re-reads the journal under
+   * the lock.
    */
   underLock?: (settle: () => Promise<boolean>) => Promise<boolean>;
 }): Promise<boolean> {
@@ -191,8 +107,8 @@ export async function resolvePendingCloudControlRequests(params: {
       try {
         current = await journal.loadRollbackJournal(stackName, region);
       } catch (error) {
-        // Fail CLOSED: the read that started this run held a request, and a
-        // caller that went on would sweep the journal holding its only record.
+        // Fail closed: a caller that went on would sweep the journal holding the request's only
+        // record.
         throw new CdkdError(
           safeMsg`cdkd ${params.command} of ${displayStackName(stackName)} refused: its rollback ` +
             'journal recorded an unsettled Cloud Control CREATE when this run started and cannot ' +
@@ -208,13 +124,11 @@ export async function resolvePendingCloudControlRequests(params: {
         state: params.otherCopies,
         segments: current?.segments,
       });
-    // Under the lock the caller's read is stale whatever happened here.
     return params.underLock !== undefined || pending.size > 0;
   };
   return params.underLock ? params.underLock(settle) : settle();
 }
 
-/** The journal's pending requests by token. */
 function pendingRequests(loaded: RollbackJournal | null): Map<string, PendingOp> {
   const pending = new Map<string, PendingOp>();
   for (const segment of loaded?.segments ?? []) {
@@ -292,8 +206,7 @@ async function settlePending(
           settlements.set(token, { kind: 'drop' });
           break;
         }
-        // Masked by the op's own properties: an identifier can carry a value
-        // a `{{resolve:...}}` reference produced (go-to-k/cdkd#3869).
+        // Mask by the op's properties: an identifier can carry a `{{resolve:...}}` value.
         const madeShown =
           displacedPhysicalIdShown({ ...op, physicalId: made }, logger, made) ?? 'a resource';
         const held = params.stateResources?.[op.logicalId];
@@ -309,10 +222,8 @@ async function settlePending(
           replacing !== undefined &&
           samePhysicalId(replacing.resourceType, replacing.physicalId, made)
         ) {
-          // go-to-k/cdkd#8770: a replacement's new copy under the id of the
-          // copy it replaced (a delete-first reusing the name) is not one
-          // cdkd can tell apart from that copy; the parser also refuses an
-          // orphan naming its own id as the one it replaced.
+          // A new copy with the replaced copy's id cannot be told apart, and the journal parser
+          // refuses an orphan that names itself as replaced.
           logger.warn(
             safeMsg`The CREATE of ${named} made ${madeShown}, the id of the resource it was ` +
               'replacing, so cdkd cannot tell the two apart and leaves it in place. Check it in AWS.'
@@ -322,8 +233,8 @@ async function settlePending(
         }
         const holder = keys.holder(op.resourceType, made, op.logicalId);
         if (holder !== undefined) {
-          // An id the handler returned, even a minted one, does not prove
-          // ownership if another record already holds it (#8310).
+          // A returned id, even an AWS-minted one, proves no ownership if another record already
+          // holds it.
           logger.warn(
             safeMsg`The Cloud Control CREATE of ${named} returned an identifier held by ${logicalIdShown(holder)}. ` +
               'cdkd cannot prove this request created it. It was left in place. Check the existing resource in AWS.'
@@ -338,9 +249,8 @@ async function settlePending(
           logicalId: op.logicalId,
           stackName,
           stackInstanceId: await stackInstanceId(),
-          // go-to-k/cdkd#5064 phase 2: one past the highest generation the op
-          // or the record names. Too many only reads a name as generated, the
-          // safe answer here (not unique: the resource is kept).
+          // Over-counting generations is safe: a name only reads as generated, so the resource is
+          // kept.
           nameGenerationsThrough: generationsThrough(op, held),
         });
         const ended =
@@ -364,8 +274,6 @@ async function settlePending(
           break;
         }
         if (op.pendingReplacementOf !== undefined && !unique) {
-          // go-to-k/cdkd#8770: the record still holds the copy it replaced,
-          // so importing this one under it would leave that copy untracked.
           logger.warn(
             safeMsg`The CREATE of ${named} ${ended} in AWS after cdkd stopped waiting, and made ` +
               safeMsg`${madeShown}, the new copy of a replacement. cdkd cannot prove its id is unique (it ` +
@@ -375,9 +283,6 @@ async function settlePending(
               "as the replacement's new copy."
           );
         } else if (params.resume !== undefined && !unique) {
-          // spec-S1: a deploy never takes over a NAME it cannot prove is still
-          // that create's, and its own CREATE asks for that same name, so it
-          // says what to do rather than leave the user to decode a collision.
           logger.warn(
             safeMsg`The CREATE of ${named} ${ended} in AWS after cdkd stopped waiting, and made ` +
               safeMsg`${madeShown}. cdkd cannot prove its id is unique (it may be a name, which can ` +
@@ -409,8 +314,7 @@ async function settlePending(
             'seven days, and a request is not visible from another account or region. cdkd cannot ' +
             'tell whether it created the resource and stops tracking the request. If it exists, ' +
             (op.pendingReplacementOf !== undefined
-              ? // go-to-k/cdkd#8770: the record still holds the replaced copy.
-                safeMsg`delete it by hand: it was the new copy of a replacement, and ${logicalIdShown(op.logicalId)}'s ` +
+              ? safeMsg`delete it by hand: it was the new copy of a replacement, and ${logicalIdShown(op.logicalId)}'s ` +
                 'state record still holds the resource it was replacing.'
               : safeMsg`adopt it with ${cdkdRemedy('cdkd import')} or delete it by hand.`)
         );
@@ -418,8 +322,7 @@ async function settlePending(
         break;
       case 'unresolved': {
         settlements.set(token, { kind: 'keep' });
-        // The failure text can name the resource (an abandoned wait's message
-        // carries the last identifier), which a secret may have produced.
+        // The failure text can name the resource, which a secret may have produced.
         const reason = holdsSecretReference(op.attemptedProperties)
           ? 'details withheld: its properties carry a secret'
           : displaySafe(describeAwsFailure(outcome.error).summary);
@@ -449,8 +352,6 @@ async function settlePending(
       rewritten.set(op.pendingCloudControlRequest.requestToken, orphan);
       return orphan;
     });
-    // go-to-k/cdkd#8728: the same settlement onto the caller's own copy of
-    // each op, its fields read off the journal's op the callback above built.
     for (const [token, settlement] of settlements) {
       if (settlement.kind === 'drop') params.onSettled?.(token, withoutPendingRequest);
       const orphan = rewritten.get(token);
@@ -484,7 +385,6 @@ async function settlePending(
     logger.warn(
       'cdkd still cannot tell whether a Cloud Control CREATE this deploy stopped waiting for made ' +
         'its resource. The rollback journal keeps the request, and the next cdkd deploy, destroy or ' +
-        // Each line was built with safeMsg above.
         safeMsg`rollback checks it again.\n${asIsMessage(unresolved.join('\n'))}`
     );
     return;
@@ -516,19 +416,13 @@ async function settlePending(
   }
 }
 
-/** Whether a journaled bag carries a secret: a mask, or a kept reference. */
 function holdsSecretReference(properties: unknown): boolean {
   if (properties === undefined) return false;
   return holdsMaskLeaf(properties) || valueMentionsDynamicReference(properties);
 }
 
-/**
- * Where a settle reads the stack instance id from: the record's value, or,
- * for a stack with no record yet, a read of its write-ahead sibling.
- */
 export type StackInstanceIdSource = string | undefined | (() => Promise<string | undefined>);
 
-/** Decides whether a Cloud Control identifier is unique (see {@link ccIdentifierIsUnique}). */
 export type IdentifierUniqueness = (args: {
   resourceType: string;
   identifier: string;
@@ -536,25 +430,12 @@ export type IdentifierUniqueness = (args: {
   logicalId: string;
   stackName: string;
   stackInstanceId: string | undefined;
-  /**
-   * go-to-k/cdkd#5064 phase 2: every name generation the identifier may carry
-   * a generated name of, 0 through this one. Absent: the scope's default.
-   */
   nameGenerationsThrough?: number | undefined;
 }) => Promise<boolean>;
 
 /**
- * Whether a Cloud Control identifier is UNIQUE: no later resource can hold
- * it, so the resource under it is the one the CREATE made, or gone. True only
- * when a component of it (split on `|` into the type's `primaryIdentifier`
- * fields) is a field the type marks read-only — AWS minted it — and none of
- * that component's `:`/`/` segments is, case-insensitively, a value the
- * CREATE sent or the name cdkd generates. An ARN or URL a type mints from a
- * NAME (an SNS topic's `TopicArn`, an SQS `QueueUrl`) is read-only but not
- * unique: a resource re-created under the name gets it back. Anything the
- * schema cannot answer, or a bag carrying a secret (a name cdkd cannot compare
- * against), is NOT unique: the safe answer, which keeps a resource rather than
- * deleting or adopting it.
+ * Unique means AWS-minted; an ARN or URL derived from a name is not. Any doubt must answer false,
+ * which keeps the resource.
  */
 export const ccIdentifierIsUnique: IdentifierUniqueness = async ({
   resourceType,
@@ -565,7 +446,6 @@ export const ccIdentifierIsUnique: IdentifierUniqueness = async ({
   stackInstanceId,
   nameGenerationsThrough,
 }) => {
-  // No bag: nothing to tell a name from an AWS-minted id by.
   if (attemptedProperties === undefined || holdsSecretReference(attemptedProperties)) return false;
   const [fields, readOnly] = await Promise.all([
     getPrimaryIdentifierFields(resourceType),
@@ -577,8 +457,7 @@ export const ccIdentifierIsUnique: IdentifierUniqueness = async ({
   const sent = new Set<string>();
   const collect = (value: unknown): void => {
     if (typeof value === 'string' || typeof value === 'number') {
-      // Whole and by segment: a sent name holding `/` or `:` is spread over
-      // several identifier segments.
+      // Also split: a sent name holding `/` or `:` spans several identifier segments.
       for (const piece of nameSegments(String(value))) sent.add(piece);
     } else if (Array.isArray(value)) value.forEach(collect);
     else if (value !== null && typeof value === 'object') Object.values(value).forEach(collect);
@@ -600,12 +479,6 @@ export const ccIdentifierIsUnique: IdentifierUniqueness = async ({
   });
 };
 
-/**
- * The highest name generation an abandoned create's identifier may carry a
- * generated name of: one past the op's own (absent = 0) and the record's
- * high-water mark. A malformed value counts as 0 plus the record's: any doubt
- * only widens what reads as generated.
- */
 function generationsThrough(
   op: { nameGeneration?: unknown },
   held: { nameGeneration?: unknown; nameGenerationHigh?: unknown } | undefined
@@ -619,10 +492,8 @@ function generationsThrough(
 }
 
 /**
- * A value's comparable pieces, lowercased: the whole value and its `:` / `/`
- * segments. For an ARN only its RESOURCE part counts: the `arn:<partition>:
- * <service>:<region>:<account>:` header is shared by every ARN in an account,
- * so a sent role ARN would otherwise make every minted ARN read as a name.
+ * Skip the ARN header: it is shared account-wide, so a sent ARN would make every minted ARN read
+ * as a name.
  */
 function nameSegments(value: string): string[] {
   const text = value.toLowerCase();
@@ -631,17 +502,11 @@ function nameSegments(value: string): string[] {
   return [text, body, ...body.split(/[:/]/)].filter((piece) => piece !== '');
 }
 
-/** The op without its request: a plain failed CREATE. */
 export function withoutPendingRequest(op: FailedOperation): FailedOperation {
   const { pendingCloudControlRequest: _settled, pendingReplacementOf: _of, ...rest } = op;
   return rest;
 }
 
-/**
- * The op without its request, as the proven orphan's base: a replacement's
- * (go-to-k/cdkd#8770) names the record it replaced, the shape a
- * provider-proven replacement orphan carries (`replacementOrphanOpFor`).
- */
 function settledOrphanBase(op: FailedOperation): FailedOperation {
   const of = op.pendingReplacementOf;
   const base = withoutPendingRequest(op);

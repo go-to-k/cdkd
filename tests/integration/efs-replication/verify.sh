@@ -1,17 +1,6 @@
 #!/usr/bin/env bash
-# EFS replication source stabilization on Cloud Control (#8385); the destroy names a service-created replica it leaves (#8546).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -32,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -58,22 +46,15 @@ assert_empty() {
   assert_gone "rollback journal still present" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}rollback-journal.json"
 }
 
-# Never tear down another run or purge the evidence from a failed recovery.
-# The run's OzSource by its Name tag (`<stack>-oz`), empty when none.
 oz_source_by_name() {
   aws efs describe-file-systems --region "${REGION}" --output json 2>/dev/null |
     jq -r --arg n "${STACK}-oz" '[.FileSystems[] | select(.Name == $n) | .FileSystemId] | first // empty' 2>/dev/null || true
 }
 
-# #8485's One Zone replica: the service creates it, so the stack never owns
-# it. Delete it once its replication is gone (a no-op when unset).
 delete_oz_replica() {
-  # A failed or interrupted arm may not have read the replica's id yet: look it
-  # up from the record's OzSource first.
   if [ -z "${OZ_SOURCE:-}" ]; then
     OZ_SOURCE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | jq -r '.resources.OzSource.physicalId // empty' 2>/dev/null || true)"
   fi
-  # Not in the record (a create that failed after EFS made the pair): by name.
   if [ -z "${OZ_SOURCE:-}" ]; then
     OZ_SOURCE="$(oz_source_by_name)"
   fi
@@ -85,8 +66,7 @@ delete_oz_replica() {
   if [ -n "${OZ_SOURCE:-}" ]; then
     aws efs delete-replication-configuration --region "${REGION}" --source-file-system-id "${OZ_SOURCE}" >/dev/null 2>&1 || true
   fi
-  # The replica stays read-only until its replication is gone; then delete it
-  # and wait until it is gone too.
+  # The replica stays read-only until its replication is gone.
   for _ in $(seq 1 90); do
     (gone_probe aws efs describe-file-systems --region "${REGION}" --file-system-id "${OZ_DEST}") && return 0
     aws efs delete-file-system --region "${REGION}" --file-system-id "${OZ_DEST}" >/dev/null 2>&1 || true
@@ -96,6 +76,7 @@ delete_oz_replica() {
   return 1
 }
 
+# Never tear down another run, or purge the evidence of a failed recovery.
 cleanup() {
   local destroy_rc=0
   trap - EXIT INT TERM
@@ -193,12 +174,9 @@ AFTER="$(inspect true)"
 test "${BEFORE}" = "${AFTER}"
 assert_replicating
 
-# --- #8485: a One Zone replica, then a tags-only update ------------------
-# Without CDKD_TEST_UPDATE the template matches the record (the removal above
-# was refused), so OzSource is the only change.
+# No CDKD_TEST_UPDATE here, so OzSource is the only template change.
 echo "==> #8485: create OzSource with a One Zone replica (tag a)"
 if ! CDKD_TEST_OZ=a deploy --resource-timeout 30m; then
-  # The pair may exist without a record: cleanup finds it by name.
   echo "FAIL: creating OzSource failed" >&2
   exit 1
 fi
@@ -209,7 +187,6 @@ OZ_DEST="$(jq -er '.Replications[0].Destinations[0].FileSystemId' <<<"${REPL}")"
 aws efs describe-file-systems --region "${REGION}" --file-system-id "${OZ_DEST}" --output json |
   jq -e '.FileSystems[0].AvailabilityZoneName != null' >/dev/null ||
   { echo "FAIL: #8485 premise: OzSource's replica is not One Zone" >&2; exit 1; }
-# The arm proves the Cloud Control patch only while OzSource takes that route.
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e '.resources.OzSource.provisionedBy == "cc-api"' >/dev/null ||
   { echo "FAIL: #8485 premise: OzSource is not on the Cloud Control route" >&2; exit 1; }
 echo "==> #8485: OzSource tag a -> b only (must succeed)"
@@ -226,19 +203,12 @@ echo "    OzSource tag b landed; replica ${OZ_DEST} kept"
 DESTROY_LOG="$(mktemp)"
 CDKD_TEST_OZ=b node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DESTROY_LOG}"
 STACK_PHASE=destroyed
-# --- #8546: the destroy names the replica it leaves -------------------------
-# Deleting OzSource deletes its replication and leaves the One Zone replica
-# EFS created (CloudFormation leaves it too); the destroy must name it with its
-# region and the delete command. Destination, which the template declares by
-# FileSystemId, is the stack's own and deleted by it: never named.
-# The replica outlives the destroy; delete_oz_replica below removes it.
 aws efs describe-file-systems --region "${REGION}" --file-system-id "${OZ_DEST}" >/dev/null ||
   { echo "FAIL: #8546 premise: the destroy removed OzSource's replica ${OZ_DEST}" >&2; exit 1; }
 grep -Fq "EFS file system ${OZ_DEST} in ${REGION} (the replication destination)" "${DESTROY_LOG}" &&
   grep -Eq "aws( --profile [^ ]+)? efs delete-file-system --file-system-id ${OZ_DEST} --region ${REGION}" "${DESTROY_LOG}" ||
   { echo "FAIL [#8546]: the destroy did not name the One Zone replica ${OZ_DEST} it leaves" >&2; exit 1; }
-# Fail closed: the negative control below proves nothing on an empty id, or
-# when a failed read for Source only said it could not read.
+# The negative check below is vacuous on an empty id or an unreadable Source.
 [ -n "${DESTINATION:-}" ] || { echo "FAIL [#8546]: no declared destination id to check" >&2; exit 1; }
 if grep -Eq "(Deleted|delete) Source \(AWS::EFS::FileSystem\).*(could not read|cannot name)" "${DESTROY_LOG}"; then
   echo "FAIL [#8546]: the destroy could not read Source's replication, so the declared-destination check is vacuous" >&2

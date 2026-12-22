@@ -74,12 +74,10 @@ import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 const MANAGED_POLICY_TYPE = 'AWS::IAM::ManagedPolicy';
 
-/** A managed policy's `Groups` / `Roles` / `Users` (each absent when not set). */
 type PrincipalLists = Readonly<
   Partial<Record<'Groups' | 'Roles' | 'Users', readonly string[] | undefined>>
 >;
 
-/** Each listed principal as `[kind, name]`, the order `updatePrincipals` writes. */
 function principalPairs(
   lists: PrincipalLists
 ): Array<readonly [InlinePolicyPrincipalKind, string]> {
@@ -90,17 +88,9 @@ function principalPairs(
   ];
 }
 
-/**
- * A CUSTOMER-managed policy ARN, the physical id this provider records:
- * `arn:<partition>:iam::<12-digit account>:policy/<path><name>`, the path `/`
- * or `/…/` of printable ASCII, the name 1-128 of `A-Z a-z 0-9 + = , . @ _ -`
- * (IAM's `PolicyName` pattern). Captures the partition-and-account prefix
- * and the name. An AWS-managed ARN (account `aws`) never matches.
- */
 const CUSTOMER_POLICY_ARN_RE =
   /^(arn:aws[a-z0-9-]*:iam::\d{12}):policy\/(?:[!-~]{0,510}\/)?([\w+=,.@-]{1,128})$/;
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 const IAM_MANAGED_POLICY_READBACK_KEYS: readonly string[] = [
   'Description',
   'Groups',
@@ -111,45 +101,16 @@ const IAM_MANAGED_POLICY_READBACK_KEYS: readonly string[] = [
   'Users',
 ];
 
-/**
- * AWS IAM Managed Policy Provider
- *
- * Implements resource provisioning for AWS::IAM::ManagedPolicy using the IAM SDK.
- * Cloud Control API does support this type, but a dedicated SDK provider wins
- * via Tier 1 of the provider registry and gives cdkd direct control over:
- *   - PolicyDocument updates (via CreatePolicyVersion + SetDefaultPolicyVersion +
- *     prune oldest non-default when at the 5-version limit)
- *   - Attachment fan-out (Groups / Roles / Users) on create + update
- *   - Detach-before-delete cleanup (a ManagedPolicy with attached principals
- *     or with non-default versions cannot be deleted directly)
- *
- * Physical id is the policy ARN (`arn:<partition>:iam::<account>:policy/<path><name>`)
- * since path is part of the identity — two policies with the same name in
- * different paths are distinct.
- */
 export class IAMManagedPolicyProvider implements ResourceProvider {
   iamClient: IAMClient;
-  /** `CreatePolicy` goes through this client, which refuses the SDK retry of a 5xx (issue #4639). */
+  /** CreatePolicy must use this client, which does not SDK-retry a 5xx. */
   readonly createClient = new IamCreateClientCache(() => this.iamClient);
   logger: ConsoleLogger = getLogger().child('IAMManagedPolicyProvider');
-  /** Re-read schedule of the post-write baseline capture; tests set it to zeros. */
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
 
   /**
-   * A failure wrap that never quotes AWS's own text (issue #2319). The thrown
-   * message is persisted to `deployments/{runId}.jsonl`, and an IAM
-   * `AccessDenied` names the caller's assumed-role ARN, so an AWS-authored
-   * failure is named by its class plus the `--verbose` pointer: AWS's text
-   * goes to `debug` through the masker, and the wrap is stamped
-   * `markRedactedCause` so the retry classifiers read the withheld text on the
-   * unmasked `cause` chain. An "already exists" is restated
-   * ({@link relayedNameCollision}). A cdkd-authored or transport error, or a
-   * non-`Error` throw, keeps its text masked (issue #2177,
-   * `wrapMaskedAwsError`, issue #4244).
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call. A method, so `gen-update-wrap-coverage`
-   * sees the catch that throws it as a wrap.
+   * Never quote AWS text: it is persisted and can name the caller ARN. `build` runs twice, so it
+   * must be side-effect free.
    */
   wrapMaskedError(
     mask: MaskerFn,
@@ -160,8 +121,8 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     if (!(error instanceof Error)) return build(mask(failure.detail));
     if (!failure.redacted) return wrapMaskedAwsError(mask, error, build);
     this.logger.debug(mask(build(mask(failure.detail)).message));
-    // Not from a post-create step (`markAuxiliaryFailure`), where "it" would
-    // read as the resource just created.
+    // No "already exists" relay for post-create failures: it would read as the resource just
+    // created.
     const relay = isAuxiliaryFailure(error) ? '' : relayedNameCollision(failure.detail);
     return markRedactedCause(build(`${mask(failure.summary)}${relay}`));
   }
@@ -177,11 +138,8 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
         'Groups',
         'Roles',
         'Users',
-        // Not a CloudFormation property: the deploy pre-flight refuses a
-        // template declaring it (go-to-k/cdkd#7573) unless the live registry
-        // schema cannot be read. Kept for the REMOVAL: a policy an earlier
-        // cdkd tagged has `Tags` in its record, and the update dropping them
-        // untags it, reaching what CloudFormation would have deployed.
+        // Tags is not a CloudFormation property; kept so dropping it from an old record untags the
+        // policy.
         'Tags',
       ]),
     ],
@@ -192,7 +150,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     this.iamClient = awsClients.iam;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -202,7 +159,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s read-then-refuse check, before a replacement's delete (go-to-k/cdkd#7632). */
   refuseCreateAfterReads(
     logicalId: string,
     resourceType: string,
@@ -250,12 +206,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
   }
 
-  /**
-   * The not-found arm of `delete`, after the region check. A journaled
-   * failed-CREATE orphan already gone settles with exit 0 (go-to-k/cdkd#4606),
-   * so it is said once at info; the ARN is interpolated verbatim for the
-   * caller's printing bag to mask.
-   */
   async goneOnDelete(
     logicalId: string,
     physicalId: string,
@@ -281,8 +231,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     _resourceType: string,
     attributeName: string
   ): Promise<unknown> {
-    // `Ref` also returns the ARN. Every other attribute this type's create
-    // records (go-to-k/cdkd#6232, #6242) needs a GetPolicy.
     if (attributeName === 'PolicyArn') return physicalId;
     if ((MANAGED_POLICY_READ_BACK_KEYS as readonly string[]).includes(attributeName)) {
       const resp = await this.iamClient.send(new GetPolicyCommand({ PolicyArn: physicalId }));
@@ -291,18 +239,11 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     return undefined;
   }
 
-  /**
-   * `Roles` / `Users` / `Groups` are attachment SETS that `ListEntitiesForPolicy`
-   * lists in entity-id order (measured for roles, us-east-1, 2026-11-19), not
-   * the template's: compared order-insensitively, so a baseline captured right
-   * after the write (go-to-k/cdkd#6609), which records a still-unread declared
-   * entry at its declared position, compares equal to a later read.
-   */
+  /** ListEntitiesForPolicy lists in entity-id order, not template order. */
   getDriftUnorderedPaths(resourceType: string): string[] {
     return resourceType === 'AWS::IAM::ManagedPolicy' ? ['Roles', 'Users', 'Groups'] : [];
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return IAM_MANAGED_POLICY_READBACK_KEYS;
   }
@@ -321,27 +262,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 
-  // ── identity (go-to-k/cdkd#4606) ──────────────────────────────────
-
-  /**
-   * go-to-k/cdkd#4606: whether the managed policy a failed CREATE journaled is
-   * the one the record under the same logical id holds (a fix-forward that
-   * created a new one there under another name).
-   *
-   * Only `AWS::IAM::ManagedPolicy`; both ids must be customer-managed policy
-   * ARNs (the physical id this provider records) of one partition and
-   * account, else `'unknown'`. Equal ARNs are `'same'` without a read:
-   * whatever holds the ARN now is the record's, and deleting by it would
-   * delete it. Two whose policy NAMES are equal ignoring case (another case,
-   * or another path) are `'unknown'`: a policy name is unique per account
-   * regardless of case and path, and this check does not decide on IAM's
-   * rules for it. A policy can be neither renamed nor moved. After the region
-   * check the record's policy must read back (else `'unknown'`); the
-   * journaled one is `'same'` when it reads back under the record's
-   * `PolicyId`, `'different'` under another, and `'different'` when IAM
-   * reports it gone: the record's policy answers to its own, other, ARN. Any
-   * other read failure throws, which the caller reads as `'unknown'`.
-   */
   async isSameResource(
     journaledPhysicalId: string,
     record: { physicalId: string },
@@ -361,25 +281,9 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     if (recordId === undefined) return 'unknown';
     const journaledId = await this.readPolicyIdIfExists(journaledPhysicalId);
     if (journaledId === undefined) return 'different';
-    // Unreachable as 'same' while the names differ beyond case; kept so the
-    // verdict rests on AWS's answer.
     return journaledId === recordId ? 'same' : 'different';
   }
 
-  /**
-   * go-to-k/cdkd#4655 / #4606: the policy's `PolicyId`
-   * ({@link policyIdentityToken}). One re-created under the ARN answers with
-   * another, so the settle keeps it rather than deleting it as the failed
-   * CREATE's orphan. A failed CREATE's own token comes from its
-   * `CreatePolicy` response, on the failure's mark
-   * (`markCreatedBeforeFailure`); this is the live read.
-   *
-   * `undefined` for another type, an id that is not a customer-managed
-   * policy ARN, or a client in another region than `expectedRegion` (IAM is
-   * global, but the check keeps every identity read on the stack's own
-   * client). `RESOURCE_NOT_FOUND` only on `NoSuchEntityException`; any other
-   * failure, a response naming another policy, and one with no id throw.
-   */
   async resourceIdentity(
     physicalId: string,
     resourceType: string,
@@ -394,11 +298,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     return id === undefined ? RESOURCE_NOT_FOUND : id;
   }
 
-  /**
-   * The policy's `PolicyId` (`GetPolicy`), or `undefined` when IAM answers
-   * `NoSuchEntityException`. Any other failure, a response naming another
-   * policy, and one with no id throw: "could not read" never reads as "gone".
-   */
+  /** Only NoSuchEntity means gone; a failed or mismatched read must throw. */
   private async readPolicyIdIfExists(policyArn: string): Promise<string | undefined> {
     let answeredArn: string | undefined;
     let id: string | undefined;
@@ -418,15 +318,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     return token;
   }
 
-  // ── helpers ───────────────────────────────────────────────────────
-
-  /**
-   * go-to-k/cdkd#6722: an attach addresses the principal by name, so each
-   * in-stack principal with a recorded identity id that this deploy did not
-   * itself create or replace is read and compared; a holder with another id
-   * refuses (non-retryable) with nothing written. Called by `create()` before
-   * `CreatePolicy`.
-   */
   async assertAttachTargets(
     logicalId: string,
     physicalId: string,
@@ -441,16 +332,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     });
   }
 
-  /**
-   * go-to-k/cdkd#6722: the attach and detach `updatePrincipals` will send, both
-   * by name, compared first; called by `update()` before any write. An ADDED
-   * principal held by another id refuses the update (see
-   * {@link assertAttachTargets}); a LEAVING one is warned about and returned,
-   * for `updatePrincipals` to send it no detach, as an inline policy's leaving
-   * principal is (go-to-k/cdkd#6655). A rollback replaying an update backwards
-   * re-adds what the forward update removed, so a principal it skipped as a
-   * mismatch is refused here.
-   */
   async comparePrincipalChanges(
     logicalId: string,
     policyArn: string,
@@ -458,9 +339,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     recorded: PrincipalLists,
     log: MaskedLogSinks
   ): Promise<ReadonlySet<string>> {
-    // The same diff `updatePrincipals` sends (go-to-k/cdkd#6774): a name
-    // respelled only in case is neither attached nor detached, so neither
-    // compared.
     const diffs = {
       Groups: diffPrincipalNames(desired.Groups, recorded.Groups),
       Roles: diffPrincipalNames(desired.Roles, recorded.Roles),
@@ -550,21 +428,10 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     newUsers: string[] | undefined,
     oldUsers: string[] | undefined,
     log: MaskedLogSinks,
-    /**
-     * go-to-k/cdkd#6722: the leaving principals {@link comparePrincipalChanges}
-     * found held by another id (`injectiveKey(kind, name)`), sent no detach.
-     */
     strangers: ReadonlySet<string> = new Set()
   ): Promise<void> {
     const { value: v } = log;
-    // go-to-k/cdkd#6609: each detach is noted once its call succeeds (a
-    // tolerated "not found" included), so the capture right after waits for
-    // it (`own-write-removals.ts`); a note an earlier update that threw left
-    // behind is dropped first. Only this method notes for the type.
     clearOwnWriteRemovals(MANAGED_POLICY_TYPE, policyArn);
-    // go-to-k/cdkd#6774: a principal respelled only in case is the one the
-    // policy is attached to (IAM names ignore case): neither attached nor
-    // detached, as `comparePrincipalChanges` diffs it.
     const groups = diffPrincipalNames(newGroups, oldGroups);
     const roles = diffPrincipalNames(newRoles, oldRoles);
     const users = diffPrincipalNames(newUsers, oldUsers);
@@ -628,7 +495,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     }
   }
 
-  /** Every group, role and user the policy is attached to, read from IAM. */
   async readLivePrincipals(
     policyArn: string
   ): Promise<{ Groups: string[]; Roles: string[]; Users: string[] }> {
@@ -650,12 +516,8 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
   }
 
   /**
-   * Detach the policy from the principals AWS reports attached. With `declared`
-   * (go-to-k/cdkd#7117), when any attached principal is not one the record
-   * names, NOTHING is detached and those principals are returned for the caller
-   * to refuse over: detaching the declared ones first would leave the kept
-   * record claiming attachments AWS no longer holds, which a later deploy never
-   * re-attaches. Otherwise every attached principal is detached.
+   * If any principal is undeclared, detach nothing, or the kept record would claim attachments AWS
+   * no longer holds.
    */
   async detachAllPrincipals(
     policyArn: string,
@@ -719,11 +581,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     return [];
   }
 
-  /**
-   * Delete every non-default version of the policy. Required before
-   * `DeletePolicy` — AWS refuses to delete a policy that still has
-   * non-default versions.
-   */
   async deleteAllNonDefaultVersions(policyArn: string): Promise<void> {
     try {
       let marker: string | undefined;
@@ -757,16 +614,11 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * AWS caps managed policies at 5 versions. Before creating a new version,
-   * prune the oldest non-default version if at the cap.
-   */
   async ensureVersionCapacity(policyArn: string, log: MaskedLogSinks): Promise<void> {
     const { value: v } = log;
     const resp = await this.iamClient.send(new ListPolicyVersionsCommand({ PolicyArn: policyArn }));
     const versions = resp.Versions ?? [];
     if (versions.length < 5) return;
-    // Sort by CreateDate ascending; delete oldest non-default.
     const nonDefault = versions
       .filter((v) => !v.IsDefaultVersion && v.VersionId)
       .sort((a, b) => (a.CreateDate?.getTime() ?? 0) - (b.CreateDate?.getTime() ?? 0));
@@ -778,12 +630,6 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     log.debug(`Pruned oldest non-default version ${v(victim.VersionId)} of ${v(policyArn)}`);
   }
 
-  /**
-   * Diff the policy's tags. Both sides are read through `planTagDiff`
-   * (go-to-k/cdkd#3994): an unreadable record untags nothing. Since
-   * go-to-k/cdkd#7573 the pre-flight refuses a template declaring `Tags`, so
-   * this mostly untags what an earlier cdkd applied.
-   */
   async updateTags(
     policyArn: string,
     resourceType: string,

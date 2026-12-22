@@ -1,10 +1,4 @@
-/**
- * #8040 batch 9, us-east-1. Each comparison removed one property through
- * Cloud Control and CloudFormation. We compared service reads on success
- * and both handler errors on refusal. Existing types keep their own rows.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-9 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-9 (dated in scripts/cfn-verdicts.ts) */
 import { refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { refused11 } from './cc-top-level-removals-batch-11.js';
@@ -22,33 +16,23 @@ const BATCH_9 = { measuredOn: '2026-12-15', evidence: '#8040' } as const;
 export const RESET_9: CcRemovalMeasurement = { ...BATCH_9, verdict: 'reset' };
 export const KEPT_9: CcRemovalMeasurement = { ...BATCH_9, verdict: 'kept-cfn-parity' };
 
-// PR #8389: a Cloud Control `remove` of LoggingConfiguration left
-// GetVectorBucketLogging answering an empty status, as CloudFormation's
-// removal update did.
 const LOGGING_8389: CcRemovalMeasurement = {
   measuredOn: '2026-12-16',
   evidence: '#8389',
   verdict: 'reset',
 };
 
-// go-to-k/cdkd#8559: AWS fixed CloudFormation's Cloud Map Service handler on
-// 2026-12-10; batch 9 measured Description as kept before that fix reached
-// us-east-1. Re-measured: a Cloud Control `remove` of Description or
-// HealthCheckConfig clears it, as CloudFormation now does, and a `remove` of
-// DnsConfig fails in both handlers.
 const CLOUD_MAP_8559 = { measuredOn: '2026-12-18', evidence: '#8559' } as const;
 const CLOUD_MAP_RESET_8559: CcRemovalMeasurement = { ...CLOUD_MAP_8559, verdict: 'reset' };
 const CLOUD_MAP_DNS_CONFIG: CcRemovalMeasurement = {
   ...CLOUD_MAP_8559,
   verdict: 'refuse-cfn-fails',
-  // The SDK provider refuses it in update() (removedDnsRecordsRefusal).
   onlyViaCloudControl: true,
   cause: 'Cloud Map cannot take the DNS configuration away from an existing DNS service',
   nextStep:
     'keep DnsConfig in the template, or replace the service, for example by giving it a new Name',
 };
 
-// Both handlers rejected a method with just the API, resource and HTTP verb.
 const METHOD_AUTHORIZATION: CcRemovalMeasurement = {
   ...BATCH_9,
   verdict: 'refuse-cfn-fails',
@@ -57,8 +41,6 @@ const METHOD_AUTHORIZATION: CcRemovalMeasurement = {
   nextStep: 'keep AuthorizationType in the template or explicitly set the new authorization type',
 };
 
-// With only Scope and the other required key left, WAF rejected the null
-// member on CloudFormation and Cloud Control rejected the missing key.
 function requiredWebAclKey(property: 'DefaultAction' | 'VisibilityConfig'): CcRemovalMeasurement {
   return {
     ...BATCH_9,
@@ -69,10 +51,6 @@ function requiredWebAclKey(property: 'DefaultAction' | 'VisibilityConfig'): CcRe
   };
 }
 
-// PR #8543: one DocumentDB cluster per side, created with every property
-// below declared and non-default, then updated without them (two groups of
-// removals). CloudFormation and Cloud Control left the same values: Port went
-// back to 27017 and the tags were removed; every other value stayed.
 const DOCDB_8543 = { measuredOn: '2026-12-17', evidence: '#8543' } as const;
 const DOCDB_RESET: CcRemovalMeasurement = { ...DOCDB_8543, verdict: 'reset' };
 const DOCDB_KEPT: CcRemovalMeasurement = { ...DOCDB_8543, verdict: 'kept-cfn-parity' };
@@ -148,7 +126,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
     {
       Description: RESET_9,
       MetricsConfig: RESET_9,
-      // AppSync stores no role for an HTTP source; the other types require one.
       ServiceRoleArn: neverHeld8672({ property: 'Type', values: ['HTTP'] }),
     },
   ],

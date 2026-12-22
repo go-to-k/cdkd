@@ -4,9 +4,6 @@ import * as ws from 'aws-cdk-lib/aws-apigatewayv2';
 import type { Construct } from 'constructs';
 
 /**
- * On removal, Cloud Control leaves both references live in API Gateway.
- * Destroy must recover both delete dependencies from state (#8328).
- *
  * covers: AWS::ApiGatewayV2::Api
  * covers: AWS::ApiGatewayV2::Integration
  * covers: AWS::ApiGatewayV2::Route
@@ -31,8 +28,8 @@ export class ApiGatewayRetainedReferencesStack extends cdk.Stack {
       apiId: websocket.ref,
       integrationType: 'MOCK',
     });
-    // A REST deployment needs a method. Import it with the API so only
-    // the Stage's DeploymentId contributes a dependency on the deployment.
+    // The method is imported with the API so that only the Stage's DeploymentId depends on the
+    // deployment.
     const api = new rest.CfnRestApi(this, 'RestApi', {
       disableExecuteApiEndpoint: true,
       body: {
@@ -53,7 +50,6 @@ export class ApiGatewayRetainedReferencesStack extends cdk.Stack {
       },
     });
     const deployment = new rest.CfnDeployment(this, 'Deployment', { restApiId: api.ref });
-    // Move the targets to Cloud Control before attaching any users.
     if (targetsOnly) return;
     new ws.CfnRoute(this, 'Route', {
       apiId: websocket.ref,

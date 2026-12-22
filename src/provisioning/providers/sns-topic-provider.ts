@@ -46,7 +46,6 @@ export {
   normalizeDeliveryStatusProtocol,
 } from './sns-topic/shared.js';
 
-/** go-to-k/cdkd#8234: the AWS::SNS::Topic keys readCurrentState reports whenever set. */
 const TOPIC_KEYS: readonly string[] = [
   'ArchivePolicy',
   'ContentBasedDeduplication',
@@ -63,14 +62,6 @@ const TOPIC_KEYS: readonly string[] = [
   'TracingConfig',
 ];
 
-/**
- * AWS SNS Topic Provider
- *
- * Implements resource provisioning for AWS::SNS::Topic using the SNS SDK.
- * WHY: SNS CreateTopic is synchronous and idempotent - the CC API adds unnecessary
- * polling overhead (1s->2s->4s->8s) for an operation that completes immediately.
- * This SDK provider eliminates that polling and returns instantly.
- */
 export class SNSTopicProvider implements ResourceProvider {
   snsClient: SNSClient;
   logger: ConsoleLogger = getLogger().child('SNSTopicProvider');
@@ -96,7 +87,6 @@ export class SNSTopicProvider implements ResourceProvider {
     ],
   ]);
 
-  /** See {@link callerAccount}. */
   callerIdentity: { account: string; partition: string } | undefined;
 
   constructor() {
@@ -104,11 +94,6 @@ export class SNSTopicProvider implements ResourceProvider {
     this.snsClient = awsClients.sns;
   }
 
-  /**
-   * The caller's account and partition from STS, for the ARN a topic name
-   * maps to. Memoized on the instance only once a VALIDATED answer arrived:
-   * a failure is retried by the next lookup, never cached.
-   */
   async callerAccount(): Promise<{ account: string; partition: string }> {
     if (this.callerIdentity !== undefined) return this.callerIdentity;
     const identity = await getAwsClients().sts.send(new GetCallerIdentityCommand({}));
@@ -120,13 +105,6 @@ export class SNSTopicProvider implements ResourceProvider {
     return this.callerIdentity;
   }
 
-  /**
-   * Did a topic hold `topicName` before this create (go-to-k/cdkd#4403)?
-   * `CreateTopic` takes no ARN, so the one the name maps to is built from
-   * the caller's account and partition (STS) and this client's region, then
-   * read. Only SNS's own `NotFoundException` is `free`; a failed STS call, an
-   * unreadable identity or any other error is `unknown`.
-   */
   async topicHeldBefore(topicName: string): Promise<NameHeldBefore> {
     return nameHeldBefore(
       async () => {
@@ -144,7 +122,6 @@ export class SNSTopicProvider implements ResourceProvider {
     );
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -220,27 +197,7 @@ export class SNSTopicProvider implements ResourceProvider {
     return reconcileInlineSubscriptions.call(this, topicArn, oldSubs, newSubs, logicalId, mask);
   }
 
-  /**
-   * The failure wrap the create, update and delete catches throw.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
-   * assumed-role ARN. AWS's own text goes to `debug` through `mask`, and the
-   * wrap is stamped `markRedactedCause`, so the retry classifiers read the
-   * withheld text on the `cause` chain. An "already exists" is restated
-   * ({@link relayedNameCollision}) so a create-first replacement still
-   * recognises the collision, except from a post-create step's failure
-   * ({@link markAuxiliaryFailure}), where "it" would read as this resource. A
-   * non-`Error` throw is withheld the same way, unstamped: it has no chain.
-   *
-   * A cdkd-authored or transport error keeps its text, masked, stamped exactly
-   * when the mask changed it (`wrapMaskedAwsError`, issue #4244). The delete
-   * tests its typed not-found before it wraps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
-   */
+  /** `build` must pass `error` as `cause` and be side-effect free: it runs twice. */
   wrapCaughtError(
     mask: MaskerFn,
     error: unknown,
@@ -264,17 +221,6 @@ export class SNSTopicProvider implements ResourceProvider {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
   }
 
-  /**
-   * Resolve a single `Fn::GetAtt` attribute for an existing SNS topic.
-   *
-   * CloudFormation's `AWS::SNS::Topic` exposes `TopicName` and `TopicArn`.
-   * The cdkd physicalId is the topic ARN, so both are derivable without
-   * an AWS call. See:
-   * https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-properties-sns-topic.html#aws-properties-sns-topic-return-values
-   *
-   * Used by `cdkd orphan` to live-fetch attribute values that need to be
-   * substituted into sibling references.
-   */
   // eslint-disable-next-line @typescript-eslint/require-await -- consistent async signature with other providers
   async getAttribute(
     physicalId: string,
@@ -300,30 +246,17 @@ export class SNSTopicProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, logicalId, resourceType, properties);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     return resourceType === 'AWS::SNS::Topic' ? TOPIC_KEYS : [];
   }
 
-  /**
-   * No drift-unknown paths remain. `DeliveryStatusLogging` is reverse-mapped
-   * (see `readCurrentState`), and the inline `Subscription` list is now
-   * reverse-mapped too (issue #980) — but only when state actually recorded
-   * inline subscriptions, so a Topic whose subscriptions are managed as
-   * separate `AWS::SNS::Subscription` resources (CDK L2 `addSubscription()`)
-   * does not surface them here.
-   */
   getDriftUnknownPaths(): string[] {
     return [];
   }
 
   /**
-   * Fold `TracingConfig: 'PassThrough'` (issue #6226) and `SignatureVersion:
-   * '1'` (go-to-k/cdkd#8000) onto `''`. A topic that never set the attribute
-   * reads back as `''`, while a removal or a `drift --revert` resets it to
-   * SNS's default — the same live fact. Without the fold an unset baseline
-   * drifts against the reset forever. Both sides fold, so a declared default
-   * compares equal too.
+   * An unset TracingConfig / SignatureVersion reads '', but a reset writes the default; fold both
+   * or it drifts forever.
    */
   canonicalizeDriftProperties(
     _resourceType: string,
@@ -340,22 +273,15 @@ export class SNSTopicProvider implements ResourceProvider {
     return folded ? out : properties;
   }
 
-  /** go-to-k/cdkd#4705: the name `create()` sends when the template names none. */
   generatedCreateName(
     _resourceType: string,
     logicalId: string,
     properties: Record<string, unknown>
   ): string | undefined {
     if (properties['TopicName']) return undefined;
-    // go-to-k/cdkd#6100: the rule ends a FIFO topic's name with `.fifo`.
     return generatedNameFor('AWS::SNS::Topic', logicalId, { properties });
   }
 
-  /**
-   * go-to-k/cdkd#6100: a `FifoTopic` the plan cannot read (an intrinsic still
-   * unresolved) decides whether the name ends with `.fifo`, so the guard
-   * looks the name up at the create, with the resolved properties.
-   */
   lookupNeedsResolvedProperties(
     _resourceType: string,
     properties: Record<string, unknown>
@@ -368,7 +294,6 @@ export class SNSTopicProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 
-  /** go-to-k/cdkd#7977: whether no topic is at the ARN `physicalId` (`GetTopicAttributes` NotFound). */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,

@@ -59,10 +59,7 @@ export async function updateDBCluster(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating Neptune DBCluster ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  // go-to-k/cdkd#8510: drift reports a zone the cluster lost, which no call
-  // restores, so a revert of one is refused before any write.
   const zones = unrestorableZones(properties, previousProperties, context);
   if (zones.length > 0) {
     throw markNonRetryable(
@@ -81,16 +78,12 @@ export async function updateDBCluster(
   });
   const logExportConfig = logExportChange(
     logTypes,
-    // A malformed record only misses disables; every enable is idempotent.
     stringList(previousProperties['EnableCloudwatchLogsExports']) ?? []
   );
 
   try {
-    // AWS refuses a major EngineVersion without AllowMajorVersionUpgrade, and
-    // the cluster schema has no such flag: as the RDS provider, the raised
-    // version is the request. DBInstanceParameterGroupName is valid only
-    // beside the flag. A version newly declared compares with the live one.
-    // NetworkType compares the same way: the live value is what it changes.
+    // AWS refuses a major EngineVersion change without AllowMajorVersionUpgrade; the cluster
+    // schema has no such flag, so the new version implies it.
     const unrecorded = (key: string): boolean =>
       properties[key] != null && previousProperties[key] == null;
     const live =
@@ -109,7 +102,6 @@ export async function updateDBCluster(
       networkType !== (previousProperties['NetworkType'] ?? live?.NetworkType);
     markChangedUnsettled(CLUSTER_MODIFY_KEYS, properties, previousProperties, context);
     const send = sentOnUpdate(properties, previousProperties);
-    // Its own ProvisioningError names the cause; the catch passes it through.
     const vpcSgIds = await this.dbClusterSecurityGroupsToSend(
       logicalId,
       physicalId,
@@ -118,26 +110,9 @@ export async function updateDBCluster(
       previousProperties,
       context
     );
-    // #1160 reset-on-removal — ModifyDBCluster has merge semantics (an
-    // absent input field means "no change"), so a property REMOVED from
-    // the template is sent as an explicit reset only where CloudFormation
-    // resets it. Every property in CLUSTER_KEPT_ON_REMOVAL was measured as
-    // KEPT (#5004, #1160, #5544), so a removed one is passed through as
-    // absent and named in the warning below. DocDB differs on the port:
-    // there CloudFormation resets it to 27017. A removed
-    // VpcSecurityGroupIds IS reset, to the VPC's default security group
-    // (`dbClusterSecurityGroupsToSend`).
-    // go-to-k/cdkd#5994: AWS refuses the modify while the cluster is in a
-    // status that ends on its own (`backing-up` right after create), and
-    // CloudFormation waits it out. The same input is resent only after such a
-    // refusal, so a rollback replay sends exactly what it computed; a terminal
-    // status fails at once.
     const modifyInput: ModifyDBClusterCommandInput = {
       DBClusterIdentifier: physicalId,
       EngineVersion: send('EngineVersion') as string | undefined,
-      // #5004: CloudFormation KEEPS the live value of a removed
-      // DeletionProtection / BackupRetentionPeriod, so an absent value
-      // is passed through as absent (no reset).
       DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
       BackupRetentionPeriod:
         properties['BackupRetentionPeriod'] != null
@@ -146,8 +121,6 @@ export async function updateDBCluster(
       PreferredBackupWindow: send('PreferredBackupWindow') as string | undefined,
       PreferredMaintenanceWindow: send('PreferredMaintenanceWindow') as string | undefined,
       DBClusterParameterGroupName: properties['DBClusterParameterGroupName'] as string | undefined,
-      // #5004: a removed IamAuthEnabled is KEPT by CloudFormation (no reset).
-      // CFn property `IamAuthEnabled` maps to `EnableIAMDatabaseAuthentication`.
       EnableIAMDatabaseAuthentication: properties['IamAuthEnabled'] as boolean | undefined,
       ...(vpcSgIds !== undefined && { VpcSecurityGroupIds: vpcSgIds }),
       Port:
@@ -157,8 +130,7 @@ export async function updateDBCluster(
             ? Number(properties['Port'])
             : undefined,
       CopyTagsToSnapshot: properties['CopyTagsToSnapshot'] as boolean | undefined,
-      // Sent only on a change: re-sending one asks AWS for a network
-      // change on every update.
+      // Send NetworkType only on a change: re-sending it asks AWS for a network change.
       ...(networkChange && { NetworkType: networkType }),
       ...(scaling != null && { ServerlessV2ScalingConfiguration: scaling }),
       ...(logExportConfig !== undefined && {
@@ -183,8 +155,6 @@ export async function updateDBCluster(
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 
-    // go-to-k/cdkd#5498: what this call added, so a convergence after a
-    // later failure disables it, and nothing an out-of-band change enabled.
     const addedLogTypes = (logExportConfig?.EnableLogTypes ?? []).filter(
       (type) => !live?.EnabledCloudwatchLogsExports?.includes(type)
     );
@@ -196,7 +166,6 @@ export async function updateDBCluster(
     const described = await this.describeDBCluster(physicalId);
 
     if (logExportConfig !== undefined && process.env['CDKD_NO_WAIT'] !== 'true') {
-      // The delta, not the whole list: a type enabled out of band is not ours.
       const { EnableLogTypes: enabled = [], DisableLogTypes: disabled = [] } = logExportConfig;
       await this.waitForApplied(logicalId, 'EnableCloudwatchLogsExports', async () => {
         const live = (await this.describeDBCluster(physicalId))?.EnabledCloudwatchLogsExports;
@@ -219,20 +188,13 @@ export async function updateDBCluster(
       logicalId,
       physicalId,
       roles,
-      // A malformed record only misses detaches: `applyClusterRoles` reads
-      // what is live, so an attached role is not attached twice.
       associatedRoleList(previousProperties['AssociatedRoles']) ?? [],
       context?.maskSecrets,
       context
     );
 
-    // A changed VpcSecurityGroupIds also moves every member instance to
-    // `modifying` within about a second, and a member's own Modify* in the
-    // same deploy is then refused ("Database instance is not in available
-    // state"). CloudFormation reports the update only once it has settled, so
-    // wait here, but ONLY when the sent list differs from the previous one:
-    // an unchanged list (re-sent on every update) adds no time. `--no-wait`
-    // skips it, exactly as create() skips waitForClusterAvailable.
+    // A security group change puts member instances into `modifying`, which refuses their own
+    // Modify; wait, but only if the list changed.
     if (
       process.env['CDKD_NO_WAIT'] !== 'true' &&
       securityGroupListChanged(vpcSgIds, previousProperties['VpcSecurityGroupIds'])
@@ -298,13 +260,8 @@ export async function updateDBCluster(
 }
 
 /**
- * The `AssociatedRoles`, `EnableCloudwatchLogsExports` and
- * `ServerlessScalingConfiguration` a create or update sends, malformed ones
- * refused before any call. A state-borne bag downgrades a refusal to a
- * warning and leaves the block out, with one exception stated at it: a
- * malformed list on an UPDATE stays refused, since both lists are read as a
- * diff, and reading one as empty would detach every role or disable every
- * log (`.claude/rules/provider-aws-response-reads.md`, the list rule).
+ * A malformed list stays refused on UPDATE even from state: read as empty, it would detach every
+ * role or disable every log.
  */
 export function readClusterBlocks(
   this: NeptuneProvider,
@@ -356,16 +313,7 @@ export function readClusterBlocks(
   return { roles, logTypes, scaling };
 }
 
-/**
- * Attach the `desired` roles `previous` lacks and detach the `previous`
- * ones `desired` dropped, as CloudFormation plans them, minus what the live
- * list (read once `available`) already shows done, so a retry after a
- * partial run neither re-attaches nor re-detaches (neither call is
- * idempotent; `planAssociatedRoleChanges`). Both calls need
- * the cluster `available`, whatever `--no-wait` says. A ModifyDBCluster just
- * before can start only after the wait read `available`, so each call also
- * waits out and resends that refusal (#5194's rule).
- */
+/** Neither role attach nor detach is idempotent, so plan against the live list. */
 export async function applyClusterRoles(
   this: NeptuneProvider,
   logicalId: string,
@@ -378,8 +326,8 @@ export async function applyClusterRoles(
   const candidates = planAssociatedRoleChanges(desired, previous);
   if (candidates.toAdd.length === 0 && candidates.toRemove.length === 0) return;
 
-  // Bounded by the resource deadline, which does not cancel this operation:
-  // a wait that outlives it would attach after the engine gave up.
+  // The resource deadline does not cancel this operation: a wait that outlives it would attach
+  // after the engine gave up.
   const waitBudgetMs = Math.min(
     ROLE_AVAILABLE_MAX_WAIT_MS,
     enclosingDeadlineRemainingMs() - DEADLINE_MARGIN_MS
@@ -417,11 +365,7 @@ export async function applyClusterRoles(
       remainingMs: enclosingDeadlineRemainingMs(),
     });
   for (const role of toRemove) {
-    // A detach is an attempt too, so `associatedRolesNamed` never reads a
-    // role this run detached as detached outside cdkd. Marked BEFORE the
-    // call, unlike an attach (#5498): a detach AWS applied can still throw
-    // (a lost response, a replay's not-found), and the mark only matters
-    // for a role AWS no longer lists, so a detach that did nothing is inert.
+    // Mark before the call, unlike an attach: a detach AWS applied can still throw.
     marks?.markAttempted?.('AssociatedRoles', [associatedRoleKey(role)]);
     throwIfDeadlineExpired();
     await whenAvailable(() =>
@@ -450,12 +394,7 @@ export async function applyClusterRoles(
   }
 }
 
-/**
- * Poll until every attached role has left `PENDING` and every detached one
- * has gone. AWS accepted both calls, so a role still settling at the cap, or
- * one AWS reports `INVALID`, is a warning: the cluster itself is fine, and a
- * throw from create() would strand it.
- */
+/** A pending or INVALID role only warns: a throw from create() would strand the cluster. */
 export async function waitForClusterRolesSettled(
   this: NeptuneProvider,
   logicalId: string,
@@ -490,17 +429,6 @@ export async function waitForClusterRolesSettled(
   }
 }
 
-/**
- * Issue #5544: ONE warning naming each `kept` property this update dropped,
- * which `update()` leaves at its live value because CloudFormation does too
- * (the type is in `removalHandledInUpdate`, so the caller names none of
- * them). The removed set is the caller's `removedProperties` when set, else
- * the two bags compared (a direct call). A `drift --revert` baseline is a
- * readback, not a template, so nothing there was removed. `DBPort` and
- * `Port` are one setting: dropping one while the other stays is no removal.
- * `measured` is whether the parity with CloudFormation is measured, and so
- * whether the warning may claim it.
- */
 export function warnKeptRemovals(
   this: NeptuneProvider,
   logicalId: string,
@@ -529,12 +457,6 @@ export function warnKeptRemovals(
   );
 }
 
-/**
- * `PubliclyAccessible` as the boolean it means. Coercion alone would drop
- * `'no'` silently and leave the instance as it is, so a value that is no
- * boolean is refused before any call, except from a state-borne bag, which
- * the template cannot fix: left out, with a warning.
- */
 export function readPublicAccess(
   this: NeptuneProvider,
   properties: Record<string, unknown>,
@@ -561,14 +483,6 @@ export function readPublicAccess(
   return undefined;
 }
 
-/**
- * go-to-k/cdkd#2762: a removed `PubliclyAccessible: true` KEEPS the instance
- * public, so the warning says so outright. Real CloudFormation A/Bs measured
- * both arms: a template removal (IamAuthEnabled on), and a rollback, where
- * the record lacks the key because the failed update added it, and the
- * rollback's keyless template left it true. A `drift --revert` baseline is a
- * readback, so nothing there was removed.
- */
 export function warnPublicAccessKept(
   this: NeptuneProvider,
   logicalId: string,
@@ -590,19 +504,8 @@ export function warnPublicAccessKept(
 }
 
 /**
- * The `VpcSecurityGroupIds` a DBCluster update sends, or `undefined` to omit
- * it (ModifyDBCluster keeps the live groups then):
- *
- * - A non-empty declared list is sent as declared.
- * - An EMPTY list is omitted: `[]` would detach every group, and
- *   `readCurrentState` emits `[]` for a cluster with none, which
- *   `drift --revert` hands back as the desired bag.
- * - A list the previous template declared and the desired one omits is a
- *   removal (issue #1160). A real CloudFormation A/B showed CloudFormation
- *   then attaches the VPC's `default` security group in place of the
- *   declared ones, so cdkd looks that group up and sends it. A previous
- *   EMPTY list attached nothing, and a `drift --revert` baseline is a
- *   readback rather than a template, so neither counts as a removal.
+ * `[]` is omitted (it would detach every group; readback emits it). A removed list gets the VPC
+ * default group, as CloudFormation does.
  */
 export async function dbClusterSecurityGroupsToSend(
   this: NeptuneProvider,
@@ -619,8 +522,6 @@ export async function dbClusterSecurityGroupsToSend(
   if (context?.desiredFromAwsReadback === true) return undefined;
   if (!Array.isArray(previous) || previous.length === 0) return undefined;
 
-  // `missing` names what the lookup did not find (terminal); `awsError` is a
-  // failed call (left retryable).
   let groupId: string | undefined;
   let missing: string | undefined;
   let awsError: unknown;
@@ -651,10 +552,8 @@ export async function dbClusterSecurityGroupsToSend(
     awsError = error;
   }
   if (groupId === undefined) {
-    // go-to-k/cdkd#2319: the thrown message is persisted, so an AWS failure
-    // contributes only its summary (an EC2 UnauthorizedOperation names the
-    // caller's ARN). The full text goes to debug, masked, and the retry
-    // classifier reads it on `cause`.
+    // The thrown message is persisted and AWS text can name the caller's ARN: include only a
+    // summary; full text goes to debug, masked.
     const mask = context?.maskSecrets ?? ((text: string) => text);
     const failure = missing === undefined ? describeAwsFailure(awsError) : undefined;
     if (failure?.redacted === true) {
@@ -671,15 +570,11 @@ export async function dbClusterSecurityGroupsToSend(
       awsError instanceof Error ? awsError : undefined
     );
     if (missing !== undefined) throw markNonRetryable(refusal);
-    // Stamped whenever the message lost text the cause still holds: the
-    // AWS-authored summary, or a masker edit (the classifier must not miss
-    // retry wording a secret overlapped).
     const withheld =
       awsError instanceof Error &&
       (failure?.redacted === true || shown !== (failure?.summary ?? ''));
     throw withheld ? markRedactedCause(refusal) : refusal;
   }
-  // A warning, not info: the default group may grant wider access.
   this.logger.warn(
     safeMsg`${logicalId}: VpcSecurityGroupIds was removed from the template; attaching the VPC's default security group ${groupId}, as CloudFormation does.`
   );

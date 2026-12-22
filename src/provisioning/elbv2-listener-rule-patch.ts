@@ -14,14 +14,8 @@ function sortedStrings(value: unknown): unknown {
 }
 
 /**
- * The `*Config` member of a listener-rule condition whose `member` the
- * condition's legacy top-level `member` (`Values` by default) echoes: AWS
- * reads a condition back in both spellings, the top-level one empty or
- * holding the config's in any order. `undefined` when the condition holds no
- * such pair (no top-level `member`, no `*Config` object, or a value that
- * differs from every config's). The ONE predicate of the patch below and of
- * the drift comparator's spelling fold
- * (`drift-listener-rule-condition-echo.ts`, go-to-k/cdkd#8827).
+ * Shared by the patch and the drift comparator's spelling fold: AWS reads conditions back in both
+ * spellings, the top-level one empty or reordered.
  */
 export function echoedConditionConfig(condition: unknown, member = 'Values'): string | undefined {
   if (!isPlainObject(condition) || !Object.prototype.hasOwnProperty.call(condition, member)) {
@@ -37,19 +31,8 @@ export function echoedConditionConfig(condition: unknown, member = 'Values'): st
   )?.[0];
 }
 
-/**
- * The condition members a `*Config` member also holds, so a read can echo
- * them at the top level: `Values` and `RegexValues` (the registry schema's
- * pairs; `drift-listener-rule-condition-echo-population-8827.test.ts`).
- */
 export const CONDITION_ECHO_MEMBERS: readonly string[] = ['RegexValues', 'Values'];
 
-/**
- * One condition without each top-level member ({@link CONDITION_ECHO_MEMBERS})
- * that a `*Config` member beside it echoes: empty, or the config's values in
- * any order (the read-back echo). Anything else, including a top-level value
- * that differs from the config's, is returned as is.
- */
 function withoutEchoedValues(condition: unknown): unknown {
   if (!isPlainObject(condition)) return condition;
   let out: Record<string, unknown> = condition;
@@ -61,39 +44,14 @@ function withoutEchoedValues(condition: unknown): unknown {
   return out;
 }
 
-/**
- * The conditions as `ModifyRule` takes them: each read-back echo of a
- * `*Config` member's `Values` / `RegexValues` dropped (`withoutEchoedValues`). Shared with the
- * emulator's SDK provider (go-to-k/cdkd#8391), whose `drift --revert` desired
- * bag is the same read-back.
- */
+/** ModifyRule refuses top-level Values/RegexValues beside a *Config, and a read-back carries both. */
 export function conditionsToSend(value: unknown): unknown {
   return Array.isArray(value) ? value.map(withoutEchoedValues) : value;
 }
 
 /**
- * Extend a Cloud Control update patch for
- * `AWS::ElasticLoadBalancingV2::ListenerRule` so the conditions reach
- * `ModifyRule` in one spelling (go-to-k/cdkd#6663).
- *
- * Cloud Control applies the patch on top of the model its read handler
- * returns, and that model carries each `path-pattern` / `host-header`
- * condition twice: the legacy `Values` and the `PathPatternConfig` /
- * `HostHeaderConfig` CDK synthesizes. `ModifyRule` refuses both together
- * ("You cannot provide both Values and 'PathPatternConfig'"), so a patch that
- * changes only `Actions` or `Priority` failed although the template did not
- * change the conditions. CloudFormation sends the template's model.
- *
- * A non-empty patch with no op on `/Conditions` gets `add /Conditions` (which
- * replaces the member, RFC 6902) with the desired list; an existing `add` /
- * `replace` there keeps its op. Either value has each condition's top-level
- * `Values` dropped where a `*Config` member holds the same `Values`: a
- * template never declares both (AWS refuses them), and `cdkd drift --revert`'s
- * desired bag is the read-back snapshot, which always does. No AWS call is
- * added.
- *
- * Every other type, an empty patch, or a desired bag without a `Conditions`
- * list returns the same array.
+ * Cloud Control patches the read model, which spells conditions twice and ModifyRule refuses, so
+ * any non-empty patch must also send /Conditions in one spelling.
  */
 export function withListenerRuleConditionOps(
   resourceType: string,

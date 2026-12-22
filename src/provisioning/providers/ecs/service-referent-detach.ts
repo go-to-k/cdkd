@@ -17,35 +17,8 @@ import { isEcsErrorNamed, recordedServiceNames } from './shared.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
- * go-to-k/cdkd#7538: an ECS service keeps a target group or Cloud Map service
- * its template removed, as CloudFormation keeps it (service-removal-keep.ts).
- * When a LATER deploy removes the target group or Cloud Map service itself,
- * nothing in the service's template changed, so no service update detaches
- * it, and (measured, us-east-1):
- *
- * - ELB deletes a target group an ECS service still holds, without a refusal,
- *   leaving the service pointing at a target group that no longer exists;
- * - Cloud Map refuses to delete a service while tasks are registered in it
- *   (`ResourceInUse: Service contains registered instances; delete the
- *   instances before deleting the service`), and deletes it otherwise, leaving
- *   the ECS service pointing at nothing.
- *
- * CloudFormation's cleanup does the same: the target group goes, the Cloud Map
- * service stays live outside the stack, and the stack reports success. cdkd
- * before #7538 had detached on the first deploy, so the second one left
- * nothing dangling. So the referent's delete first detaches every ECS service
- * of THIS stack holding it only as a kept removal (`stackServicesHolding`):
- * `UpdateService` with the LIVE list (DescribeServices, so an entry added out
- * of band survives) minus the referent's entries, and drops those entries
- * from the record. Detaches of one service run one at a time, each reading
- * the list the previous one left: two target groups of one service deleted
- * concurrently would otherwise each send the other back. A service outside
- * the stack, one whose template still declares the key, and one already
- * detached (the live list holds no such entry) are never updated.
- *
- * @param region the deleting provider's client region, so the ECS call targets
- *   the same one.
- * @returns how many services it detached.
+ * ELB deletes a target group still in use; Cloud Map refuses one with instances. Detach first,
+ * only this stack's services holding it as a kept removal.
  */
 export async function detachStackServices(
   referent: ServiceReferent,
@@ -70,15 +43,11 @@ export async function detachStackServices(
   return detached;
 }
 
-/** The detaches in flight, per service physical id. */
 const detaching = new Map<string, Promise<unknown>>();
 
 /**
- * The lists the last detach of a service left (per operation, per physical id,
- * per key), as its UpdateService answered them, for {@link LAST_SENT_TTL_MS}: a
- * DescribeServices shortly after an UpdateService may still show the old
- * list, and filtering that would send back the entry just detached. Older
- * entries are re-read, so an out-of-band change since is not overwritten.
+ * DescribeServices may still show the old list right after UpdateService; filtering it would send
+ * a detached entry back.
  */
 type SentLists = Map<
   string,
@@ -86,7 +55,6 @@ type SentLists = Map<
 >;
 const lastSentByRun = new WeakMap<object, SentLists>();
 
-/** This operation's {@link lastSentByRun} entry (none outside one). */
 function lastSentOfRun(): SentLists | undefined {
   const view = getStackRecords();
   if (view === undefined) return undefined;
@@ -100,7 +68,7 @@ function lastSentOfRun(): SentLists | undefined {
 }
 const LAST_SENT_TTL_MS = 60_000;
 
-/** Run `fn` after every earlier detach of `key` settled. */
+/** Serialize detaches per service: concurrent ones would each send the other's removed entry back. */
 async function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prior = detaching.get(key) ?? Promise.resolve();
   const run = prior.catch(() => undefined).then(fn);
@@ -114,7 +82,6 @@ async function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Detach one holding service; `false` when there was nothing to send. */
 async function detachOne(
   client: ECSClient,
   service: HoldingService,
@@ -134,7 +101,6 @@ async function detachOne(
     const live = (
       await client.send(new DescribeServicesCommand({ ...ref, services: [ref.service] }))
     ).services?.[0];
-    // Gone or draining (a delete racing this one): nothing to detach.
     if (live === undefined || live.status !== 'ACTIVE') return false;
     list = (service.key === 'LoadBalancers' ? live.loadBalancers : live.serviceRegistries) ?? [];
   }

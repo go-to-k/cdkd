@@ -17,24 +17,8 @@ import type { MaskerFn } from '../../masked-retry-logger.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
 /**
- * Fill the mutable members shared by `CreateDataSource` and
- * `UpdateDataSource` from the CFn property bag — single mapper for both
- * paths (the `applyGraphQLApiConfig` pattern).
- *
- * REMOVAL semantics: `UpdateDataSource` is a FULL-REPLACE write like
- * `UpdateResolver` — an omitted member is cleared server-side, so removal
- * needs no reset sentinel (see `applyResolverConfig`'s note; pinned live
- * by the integ fixture's REMOVAL phase).
- *
- * The per-type sub-configs (`DynamoDBConfig` / `LambdaConfig` /
- * `HttpConfig` / `ElasticsearchConfig` / `OpenSearchServiceConfig` /
- * `EventBridgeConfig` / `RelationalDatabaseConfig`) are mutually exclusive
- * on the `Type` discriminator. The write side deliberately FORWARDS
- * whichever block the template carries rather than gating on `Type`:
- * gating would silently drop a mismatched block (the very silent-drop
- * class this batch closes), while AWS rejects a crossed shape with a loud
- * validation error. The read side (`readDataSource`) gates on the
- * response's own discriminator instead.
+ * UpdateDataSource replaces in full. Do not gate config blocks on Type, or a mismatched block is
+ * silently dropped.
  */
 export function applyDataSourceConfig(
   this: AppSyncProvider,
@@ -64,9 +48,6 @@ export function applyDataSourceConfig(
       ...(dynamo['UseCallerCredentials'] !== undefined
         ? { useCallerCredentials: dynamo['UseCallerCredentials'] as boolean }
         : {}),
-      // Conflict-detection toggle for a versioned data source. Nested
-      // silent drop until issue #1597 — invisible to top-level property
-      // coverage because `DynamoDBConfig` itself is a handled property.
       ...(dynamo['Versioned'] !== undefined ? { versioned: dynamo['Versioned'] as boolean } : {}),
     };
     const delta = this.asObject(
@@ -77,11 +58,6 @@ export function applyDataSourceConfig(
     );
     if (delta) {
       const deltaConfig: DeltaSyncConfig = {};
-      // CFn types BOTH TTLs as STRING (minutes) while the SDK members are
-      // longs — the one CFn->SDK divergence in this block that a verbatim
-      // forward would lose (the serializer drops a string where the model
-      // wants a number). `toDeltaSyncTtl` refuses a non-numeric value
-      // loudly rather than sending NaN.
       if (delta['BaseTableTTL'] !== undefined) {
         deltaConfig.baseTableTTL = this.toDeltaSyncTtl(
           delta['BaseTableTTL'],
@@ -123,11 +99,6 @@ export function applyDataSourceConfig(
     const httpConfig: HttpDataSourceConfig = {
       endpoint: http['Endpoint'] as string,
     };
-    // IAM-signed HTTP data sources (`AuthorizationType: AWS_IAM` +
-    // `AwsIamConfig`). Nested silent drop until issue #1597: without this
-    // the data source reaches AWS UNSIGNED, so every request to the
-    // endpoint goes out without SigV4 — a security-relevant drop, not a
-    // cosmetic one.
     const auth = this.asObject(
       http['AuthorizationConfig'],
       'HttpConfig.AuthorizationConfig',
@@ -136,9 +107,6 @@ export function applyDataSourceConfig(
     );
     if (auth) {
       const authConfig: AuthorizationConfig = {
-        // Required by both CFn and the SDK; forwarded verbatim so an
-        // omission reaches AWS as a loud validation error naming the field
-        // (same contract as `CachingConfig.Ttl`).
         authorizationType: auth['AuthorizationType'] as AuthorizationType,
       };
       const iam = this.asObject(
@@ -161,8 +129,6 @@ export function applyDataSourceConfig(
     }
     input.httpConfig = httpConfig;
   }
-  // Legacy Elasticsearch alias (Type: AMAZON_ELASTICSEARCH) — deprecated by
-  // AWS in favor of OpenSearch but still a live SDK member.
   const es = this.asObject(
     properties['ElasticsearchConfig'],
     'ElasticsearchConfig',
@@ -183,9 +149,6 @@ export function applyDataSourceConfig(
     resourceType
   );
   if (openSearch) {
-    // `openSearchServiceConfig` — the interior capitals are pinned by the
-    // typed literal below; an `opensearchServiceConfig` /
-    // `openSearchserviceConfig` near-miss would be serializer-dropped.
     const osConfig: OpenSearchServiceDataSourceConfig = {
       endpoint: openSearch['Endpoint'] as string,
       awsRegion: openSearch['AwsRegion'] as string,
@@ -225,8 +188,6 @@ export function applyDataSourceConfig(
     if (rdsEndpoint) {
       rdsConfig.rdsHttpEndpointConfig = {
         awsRegion: rdsEndpoint['AwsRegion'] as string,
-        // CFn spells it `DbClusterIdentifier` (capital D, lowercase b);
-        // the SDK member is `dbClusterIdentifier`.
         dbClusterIdentifier: rdsEndpoint['DbClusterIdentifier'] as string,
         ...(rdsEndpoint['DatabaseName'] !== undefined
           ? { databaseName: rdsEndpoint['DatabaseName'] as string }
@@ -240,7 +201,6 @@ export function applyDataSourceConfig(
     input.relationalDatabaseConfig = rdsConfig;
   }
   if (properties['MetricsConfig'] !== undefined) {
-    // Scalar enum (ENABLED / DISABLED), not a block.
     input.metricsConfig = properties['MetricsConfig'] as DataSourceLevelMetricsConfig;
   }
 }

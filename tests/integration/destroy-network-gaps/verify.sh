@@ -1,39 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — destroy order of VPC network attachments (go-to-k/cdkd#7208).
-#
-# `cdkd destroy` deletes event-driven: resources with no dependency edge between
-# them may be deleted concurrently or in a new order. No other fixture covers
-# the attachment shapes below, whose delete order the template only implies:
-#   * AWS::EC2::EgressOnlyInternetGateway on an IPv6-enabled VPC
-#     (AWS::EC2::VPCCidrBlock), deleted before the VPC
-#   * AWS::EC2::VPCPeeringConnection between two VPCs
-#   * AWS::EC2::TransitGatewayAttachment (VPC subnets) -> TransitGateway:
-#     the TGW refuses delete while the attachment is still deleting
-#   * AWS::EC2::VPCGatewayAttachment -> VPNGateway: detach before VPC delete
-#
-# Phases:
-#   1. Deploy; assert each resource exists in AWS (ids read from state.json).
-#   2. `cdkd destroy`; assert exit 0 and every resource is gone. TGW, TGW
-#      attachment, peering and VGW stay readable in a `deleted` state for a
-#      while, which counts as gone (polled up to ~5 min); the VPCs, the
-#      egress-only IGW and the state file must be NotFound.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -54,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -66,7 +33,6 @@ STATE_JSON="${TMPDIR:-/tmp}/cdkd-7208-state.$$.json"
 DESTROY_LOG="${TMPDIR:-/tmp}/cdkd-7208-destroy.$$.log"
 CLEANED_UP=0
 
-# Resource ids, filled from state.json after Phase 1.
 VPC_A="" ; VPC_B="" ; EIGW="" ; PEERING="" ; TGW="" ; TGW_ATTACH="" ; VGW=""
 
 cleanup() {
@@ -120,10 +86,7 @@ physical_id() { # usage: physical_id <resourceType>  (exactly one such resource)
   echo "${ids}"
 }
 
-# deleted_or_gone: poll until the resource is NotFound OR reads back in the
-# `deleted` state (TGW / peering / VGW stay readable as `deleted` for a while).
-# Any other probe failure hard-fails; still existing after ~5 min fails.
-# usage: deleted_or_gone "<desc>" "<jmespath state query>" aws ec2 describe-... [args...]
+# TGW, peering and VGW stay readable as `deleted` for a while, which counts as gone.
 deleted_or_gone() {
   local desc="$1" query="$2" out state i
   shift 2
@@ -149,13 +112,11 @@ deleted_or_gone() {
   exit 1
 }
 
-# --- Phase 1: deploy + assert every resource exists --------------------------
 echo "==> Phase 1: deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_JSON}" --region "${REGION}" >/dev/null
-# By logical id: the record order follows create completion, which varies.
 VPC_A="$(jq -r '.resources.VpcA.physicalId // empty' "${STATE_JSON}")"
 VPC_B="$(jq -r '.resources.VpcB.physicalId // empty' "${STATE_JSON}")"
 if [ -z "${VPC_A}" ] || [ -z "${VPC_B}" ]; then
@@ -172,7 +133,6 @@ for v in "${VPC_A}" "${VPC_B}" "${EIGW}" "${PEERING}" "${TGW}" "${TGW_ATTACH}" "
 done
 echo "    vpcs=${VPC_A},${VPC_B} eigw=${EIGW} peering=${PEERING} tgw=${TGW} tgw-attach=${TGW_ATTACH} vgw=${VGW}"
 
-# Which VPC is the TGW-attached one / VGW-attached one is read back from AWS.
 TGW_ATTACH_VPC="$(aws ec2 describe-transit-gateway-vpc-attachments \
   --transit-gateway-attachment-ids "${TGW_ATTACH}" --region "${REGION}" \
   --query 'TransitGatewayVpcAttachments[0].VpcId' --output text)"
@@ -208,7 +168,6 @@ if [ "${IPV6_ASSOC}" != "1" ]; then
   exit 1
 fi
 
-# --- Phase 2: destroy + assert everything is gone ----------------------------
 echo "==> Phase 2: destroy"
 DESTROY_RC=0
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -218,7 +177,6 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
   echo "FAIL: cdkd destroy exited ${DESTROY_RC}" >&2
   exit 1
 fi
-# An ordering problem shows as a refused delete that cdkd had to retry.
 if grep -qiE 'DependencyViolation|has dependent|IncorrectState|ResourceInUse' "${DESTROY_LOG}"; then
   echo "NOTE: destroy hit an ordering refusal it recovered from (see log above, go-to-k/cdkd#7208)"
 fi
@@ -232,9 +190,7 @@ deleted_or_gone "peering connection ${PEERING}" 'VpcPeeringConnections[0].Status
   aws ec2 describe-vpc-peering-connections --vpc-peering-connection-ids "${PEERING}" --region "${REGION}"
 deleted_or_gone "vpn gateway ${VGW}" 'VpnGateways[0].State' \
   aws ec2 describe-vpn-gateways --vpn-gateway-ids "${VGW}" --region "${REGION}"
-# DescribeEgressOnlyInternetGateways answers an unknown id with an EMPTY list, not
-# a NotFound error (probed), so the gone-assert is the list length; a failing
-# read aborts the run under `set -e` rather than reading as "gone".
+# An unknown egress-only IGW id returns an empty list, not NotFound, so assert on the list length.
 EIGW_LEFT="$(aws ec2 describe-egress-only-internet-gateways --egress-only-internet-gateway-ids "${EIGW}" \
   --region "${REGION}" --query 'length(EgressOnlyInternetGateways)' --output text)"
 if [ "${EIGW_LEFT}" != "0" ]; then

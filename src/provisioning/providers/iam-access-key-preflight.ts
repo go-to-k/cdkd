@@ -3,11 +3,7 @@ import { replayWarn, requireConfigString } from '../config-shape.js';
 import type { MaskedLogSinks } from '../masked-retry-logger.js';
 import type { CreateContext } from '../../types/resource.js';
 
-/**
- * Every check `IAMAccessKeyProvider.create()` makes on the bag before any AWS
- * call. It makes no call, so a destroy-then-create replacement runs it before
- * deleting the old key too (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: replacement runs it before deleting the old key. */
 export function accessKeyCreatePreflight(
   logicalId: string,
   resourceType: string,

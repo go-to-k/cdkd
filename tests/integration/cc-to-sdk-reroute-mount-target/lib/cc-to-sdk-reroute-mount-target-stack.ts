@@ -4,10 +4,8 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as efs from 'aws-cdk-lib/aws-efs';
 
 /**
- * The security group each routing phase declares. `SecurityGroups` is the only
- * mutable property, and consecutive deploys must differ: one the differ calls
- * NO_CHANGE never provisions the mount target, so it could not flip. verify.sh
- * runs its `cdkd diff` with `pinned`, because `seed` and `flip` declare one group.
+ * Consecutive phases must differ or the mount target is NO_CHANGE and never flips; seed and flip
+ * match on purpose.
  */
 const SECURITY_GROUP_BY_PHASE: Record<string, 'A' | 'B'> = {
   base: 'A',
@@ -16,18 +14,7 @@ const SECURITY_GROUP_BY_PHASE: Record<string, 'A' | 'B'> = {
   flip: 'B',
 };
 
-/**
- * physicalId-parity arm for issue 5641: a mount target recorded
- * `provisionedBy: 'cc-api'` returns to its SDK provider without churn.
- *
- * covers: AWS::EFS::MountTarget
- *
- * The schema's `primaryIdentifier` is `Id`; `EFSProvider.create` records the
- * CreateMountTarget `MountTargetId`, and Cloud Control returned the same
- * `fsmt-...` (measured us-east-1, 2026-11-02). The id is AWS-minted, so a flip
- * that kept it is its own identity witness: verify.sh proves the mint by
- * watching the recreate change it.
- */
+/** covers: AWS::EFS::MountTarget */
 export class CcToSdkRerouteMountTargetStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

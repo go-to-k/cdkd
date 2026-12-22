@@ -1,9 +1,3 @@
-/**
- * The bucket-level markers: `retained.json`, the refactor marker and the stack registry markers.
- *
- * Moved verbatim out of `src/state/s3-state-backend.ts` (go-to-k/cdkd#5835); the
- * `S3StateBackend` class keeps one `f.call(this, ...)` delegator per moved method.
- */
 import type { S3StateBackend } from '../s3-state-backend.js';
 import {
   GetObjectCommand,
@@ -23,13 +17,6 @@ import {
   isNoSuchKey,
 } from './shared.js';
 
-/**
- * The resources a destroy of this stack under THIS prefix kept
- * (`DeletionPolicy: Retain`) that a later create of the same stack here may
- * take back by name (go-to-k/cdkd#4705). A sibling of `state.json` that a
- * destroy does not delete. `[]` when there is none. A body that will not read
- * as such a record throws, naming the key.
- */
 export async function loadRetainedResources(
   this: S3StateBackend,
   stackName: string,
@@ -38,13 +25,6 @@ export async function loadRetainedResources(
   return (await this.loadRetainedRecord(stackName, region)) ?? [];
 }
 
-/**
- * As {@link loadRetainedResources}, but `null` when there is NO record at
- * all -- a stack this cdkd never destroyed or orphaned here, the only case
- * in which an older cdkd's history may still license a kept resource. An
- * empty record (`[]`) is the tombstone `state orphan` and a destroy that
- * kept nothing write (go-to-k/cdkd#4705 review D-1).
- */
 export async function loadRetainedRecord(
   this: S3StateBackend,
   stackName: string,
@@ -68,13 +48,6 @@ export async function loadRetainedRecord(
   return entries;
 }
 
-/**
- * go-to-k/cdkd#4705 review P3: write the empty retained-resource record
- * (the tombstone) only when there is none, in ONE conditional write
- * (`If-None-Match: *`); an existing record is left as it is. An endpoint
- * without conditional writes falls back to a read, then the write. Errors
- * throw.
- */
 export async function ensureRetainedTombstone(
   this: S3StateBackend,
   stackName: string,
@@ -97,8 +70,7 @@ export async function ensureRetainedTombstone(
     try {
       await put();
     } catch (error) {
-      // Review S-4: 409 ConditionalRequestConflict is a concurrent write
-      // in flight, not "a record exists": asked once more, it answers.
+      // 409 ConditionalRequestConflict is a write in flight, not "exists": retry once.
       if (!isConditionalConflict(error)) throw error;
       await put();
     }
@@ -111,11 +83,7 @@ export async function ensureRetainedTombstone(
   }
 }
 
-/**
- * Replace the stack's retained-resource record with `entries`. An empty list
- * is written, not deleted: it is the tombstone that ends the history license
- * (go-to-k/cdkd#4705 review D-1). Errors throw.
- */
+/** An empty list is written, not deleted: it is the tombstone that ends the history license. */
 export async function saveRetainedResources(
   this: S3StateBackend,
   stackName: string,
@@ -137,17 +105,10 @@ export async function saveRetainedResources(
       )
     );
   const fresh = new Set(entries.filter((e) => e.keptAt === undefined));
-  // A new entry is written with this machine's clock (review F-1): a crash
-  // or a failure before the S3 stamp below then leaves a skewed bound,
-  // never no bound at all.
+  // Stamp the local clock first so a crash before the S3-time restamp still leaves a bound.
   const provisional = Date.now();
   await put(entries.map((e) => (fresh.has(e) ? { ...e, keptAt: provisional } : e)));
   if (fresh.size === 0) return;
-  // Then S3's own clock (review E-8): the time of the write that recorded
-  // it, read back from the object. A holder created later is not the
-  // resource kept. Re-written only when this machine's clock is off by more
-  // than S3's one-second resolution allows (review H-1): usually one write
-  // and one HEAD.
   try {
     const head = await this.s3Client.send(
       new HeadObjectCommand({
@@ -165,7 +126,6 @@ export async function saveRetainedResources(
   }
 }
 
-/** The refactor marker with its ETag, or null when there is none. */
 export async function getRefactorMarker(
   this: S3StateBackend
 ): Promise<{ body: unknown; etag: string } | null> {
@@ -192,12 +152,6 @@ export async function getRefactorMarker(
   }
 }
 
-/**
- * Write the refactor marker conditionally: create it when `etag` is null
- * (`If-None-Match: *`), replace the version read otherwise (`If-Match`), and
- * delete it (conditionally) when `body` lists nothing. `'conflict'` when
- * another run changed it in between.
- */
 export async function saveRefactorMarker(
   this: S3StateBackend,
   body: { moves: unknown[] },
@@ -235,12 +189,6 @@ export async function saveRefactorMarker(
   }
 }
 
-/**
- * The stack's registry marker, or `null` when there is none. A marker that
- * does not read as `{ prefix: <a state prefix> }` throws a
- * `CrossPrefixReadError` naming the key, as does any error but a 404 (a 403
- * included: the caller tells "denied" from "failed").
- */
 export async function getRegistryMarker(
   this: S3StateBackend,
   stackName: string,
@@ -270,11 +218,6 @@ export async function getRegistryMarker(
   return { prefix, etag };
 }
 
-/**
- * Point the stack's marker at THIS prefix: create it (`If-None-Match: *`),
- * or, with `ifMatch`, replace exactly that version. `'conflict'` when the
- * condition failed (another writer got there first). Other errors throw.
- */
 export async function claimRegistryMarker(
   this: S3StateBackend,
   stackName: string,
@@ -302,13 +245,8 @@ export async function claimRegistryMarker(
 }
 
 /**
- * Delete the stack's marker when it points at THIS prefix, conditionally on
- * the version read (`If-Match`), so another prefix's re-claim between the
- * read and the delete is left alone (`'elsewhere'`). An endpoint that does
- * not implement the condition gets a re-read of the same version right
- * before an unconditional delete: the window then shrinks to one request,
- * and a lost re-claim is re-made by that prefix's next guarded command (no
- * marker is a scan, then a claim). Errors throw.
+ * Delete only the version read (`If-Match`) so another prefix's re-claim survives; without that
+ * support, re-read it just before an unconditional delete.
  */
 export async function releaseRegistryMarker(
   this: S3StateBackend,
@@ -316,8 +254,6 @@ export async function releaseRegistryMarker(
   region: string,
   known?: { prefix: string; etag: string } | null
 ): Promise<'released' | 'absent' | 'elsewhere'> {
-  // The version this run already read (review P3): no second GET. Without
-  // its ETag (a marker this run claimed), read it.
   const marker =
     known !== undefined && (known === null || known.etag !== '')
       ? known

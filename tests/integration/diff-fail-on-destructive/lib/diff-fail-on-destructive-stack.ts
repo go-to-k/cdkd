@@ -3,22 +3,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
-/**
- * Three SSM parameters whose changes cover each class `cdkd diff
- * --fail-on=destructive` and `cdkd deploy --require-approval=destructive`
- * tell apart (issue #4429). `CDKD_TEST_UPDATE` selects the phase:
- *
- * - unset: the baseline.
- * - `inplace`: `InPlace`'s value changes, an in-place update (not destructive).
- * - `destructive`: the same, plus `Renamed`'s `Name` changes (create-only, so a
- *   replacement) and the RETAIN parameter `Kept` leaves the template (an
- *   orphaning).
- *
- * - `queues*`: keep the destructive SSM result and exercise --allow-change
- *   over a queue update, a physical name replacement and a real deletion.
- *
- * covers: AWS::SSM::Parameter, AWS::SQS::Queue
- */
+/** covers: AWS::SSM::Parameter, AWS::SQS::Queue */
 export class DiffFailOnDestructiveStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -42,7 +27,6 @@ export class DiffFailOnDestructiveStack extends cdk.Stack {
         parameterName: '/cdkd-integ/fail-on/kept',
         stringValue: 'kept',
       });
-      // RETAIN as a decision: removing it from the template must orphan it.
       kept.applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
     }
 

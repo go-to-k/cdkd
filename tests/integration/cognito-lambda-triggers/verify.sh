@@ -1,33 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Cognito UserPool Lambda triggers integ.
-#
-# A daily CDK pattern: a UserPool with `lambdaTriggers` (preSignUp +
-# postConfirmation). CDK wires a UserPool LambdaConfig (one ARN per trigger) +
-# one AWS::Lambda::Permission per trigger granting cognito-idp invoke.
-#
-# Phases:
-#   1. Deploy. Assert the UserPool's LambdaConfig carries BOTH trigger ARNs.
-#   2. Functional: sign up a user. preSignUp sets autoConfirmUser=true and runs
-#      INLINE during SignUp, so a CONFIRMED user proves the LambdaConfig +
-#      Lambda permission actually work (a missing permission makes SignUp fail).
-#   3. Destroy + assert the UserPool and state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -57,9 +30,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 POOL_NAME="cdkd-cognito-triggers-pool"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 sweep_log_groups() {
@@ -71,9 +41,6 @@ sweep_log_groups() {
 }
 
 delete_pool_by_name() {
-  # Best-effort cleanup helper (only called from the cleanup trap): the body
-  # runs in a `set +eu` subshell so a lookup error just skips the delete and
-  # strict-mode changes can never leak into (or re-arm in) the caller.
   (
     set +eu
     local pid
@@ -121,7 +88,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -135,7 +101,6 @@ if [ -z "${POOL_ID}" ] || [ "${POOL_ID}" = "null" ]; then
 fi
 echo "    Resolved UserPoolId=${POOL_ID} ClientId=${CLIENT_ID}"
 
-# --- Assertion 1: LambdaConfig carries both trigger ARNs --------------
 LC="$(aws cognito-idp describe-user-pool --user-pool-id "${POOL_ID}" --region "${REGION}" \
   --query 'UserPool.LambdaConfig' --output json)"
 PRE="$(echo "${LC}" | jq -r '.PreSignUp // empty')"
@@ -147,7 +112,6 @@ if [ -z "${PRE}" ] || [ -z "${POST}" ]; then
 fi
 echo "    OK: LambdaConfig has both PreSignUp + PostConfirmation ARNs"
 
-# --- Assertion 2: functional sign-up auto-confirms (trigger fired) -----
 USERNAME="cdkd-probe-user"
 PASSWORD="Cdkd-Test-1234!"
 echo "==> Phase 2: sign up '${USERNAME}' (preSignUp must auto-confirm)"
@@ -161,14 +125,11 @@ if [ "${STATUS}" != "CONFIRMED" ]; then
 fi
 echo "    OK: user auto-confirmed (preSignUp trigger fired inline during SignUp)"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# Use describe-user-pool on the known id (strongly consistent) — list-user-pools
-# is eventually consistent and can still show a just-deleted pool for a few
-# seconds, which would be a false-positive failure.
+# Check by id: list-user-pools is eventually consistent and can still show a just-deleted pool.
 assert_gone "UserPool ${POOL_ID} still exists after destroy" aws cognito-idp describe-user-pool --user-pool-id "${POOL_ID}" --region "${REGION}"
 echo "    OK: UserPool is gone"
 

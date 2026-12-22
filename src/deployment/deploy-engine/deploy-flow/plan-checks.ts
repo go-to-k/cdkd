@@ -5,6 +5,14 @@ import {
 } from '../../secret-redaction/recorded-secrecy.js';
 import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
 import { diffLogMasker } from '../masking.js';
+import {
+  findCreateOnlyCredentialReads,
+  findMaskedCrossStackReads,
+  recordUnsentCredentialUpdates,
+  renderCreateOnlyCredentialReads,
+  renderCredentialIdentityReads,
+  renderMaskedCrossStackReads,
+} from '../../create-only-credential-reads.js';
 import { isSingleDynamicReferenceToken } from '../../secret-redaction.js';
 import { pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
@@ -40,8 +48,11 @@ import {
   findCcUpdateRefusedMembers,
   renderCcUpdateRefusedMembers,
 } from '../../../provisioning/cc-update-refused-members.js';
-import { isPinnedToCcApi } from '../routing.js';
-import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
+import { isPinnedToCcApi, peekRoutingForLabel } from '../routing.js';
+import {
+  isCertainReplacement,
+  isPlainTemplateDiffRow,
+} from '../../../analyzer/replacement-certainty.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
 import { isNameDerivedPropagatedReplacement } from '../../propagated-name-replacement.js';
 import {
@@ -129,6 +140,71 @@ export async function refuseUnsafePlan(
       forceStatefulRecreation: engine.options.forceStatefulRecreation === true,
       targetFlag: '--replace-resource',
     });
+  }
+  // go-to-k/cdkd#8832: a resource created, replaced or updated here that needs
+  // a create-only credential its producer's record holds only masked, or
+  // whose create-only property is built from one, before any provider call
+  // (the provision would refuse it mid-deploy). The `--recreate-via-*`
+  // targets count as replacements here, before their promotion below.
+  const recreateTargets = recreateTargetIdsFor(engine.options.recreateTargets, stackName);
+  const credentialFindings = await findCreateOnlyCredentialReads({
+    changes,
+    resources: currentState.resources,
+    template: effectiveTemplate,
+    recreateTargets,
+    conditions,
+    parameters: parameterValues,
+    routesToSdk: (logicalId) => {
+      const change = changes.get(logicalId);
+      return (
+        change !== undefined &&
+        peekRoutingForLabel(
+          engine.providerRegistry,
+          engine.options,
+          change,
+          currentState.resources[logicalId],
+          stackName,
+          logicalId
+        ) === 'sdk'
+      );
+    },
+  });
+  // The provision's backstop lets exactly these through, unsent.
+  recordUnsentCredentialUpdates(engine, stackName, credentialFindings.unsentUpdates);
+  if (credentialFindings.identity.length > 0) {
+    throw markNonRetryable(
+      new CdkdError(
+        renderCredentialIdentityReads(credentialFindings.identity),
+        'CREATE_ONLY_CREDENTIAL_IDENTITY'
+      )
+    );
+  }
+  if (credentialFindings.unavailable.length > 0) {
+    throw markNonRetryable(
+      new CdkdError(
+        renderCreateOnlyCredentialReads(credentialFindings.unavailable),
+        'CREATE_ONLY_CREDENTIAL_UNAVAILABLE'
+      )
+    );
+  }
+  // The cross-stack twin: another stack's record holds only the mask, and
+  // this process did not produce the value (the provision would refuse it).
+  const crossStackReads = await findMaskedCrossStackReads({
+    changes,
+    template: effectiveTemplate,
+    conditions,
+    recreateTargets,
+    resolve: (node, reads) =>
+      engine.resolver.resolve(node, {
+        ...diffResolverContext,
+        redactedAttributeReads: reads,
+        recordedSecretValues: new Map(),
+      }),
+  });
+  if (crossStackReads.length > 0) {
+    throw markNonRetryable(
+      new CdkdError(renderMaskedCrossStackReads(crossStackReads), 'MASKED_CROSS_STACK_VALUE')
+    );
   }
   // Issue #2668: refuse a Type change into or out of
   // `AWS::CloudFormation::Stack` before anything is provisioned. Every
@@ -385,18 +461,8 @@ export async function refuseUnsafePlan(
 }
 
 /**
- * go-to-k/cdkd#7963: the stateful guard (`refuseStatefulPropertyReplacement`)
- * over every replacement the plan already knows is certain: a `Type` change, a
- * replacing property change that is no ceiling (`isCertainReplacement`), or a
- * prefix rename, as `provision-update.ts` decides `propertyDrivenReplacement`,
- * or a reference reading a renamed resource's name (go-to-k/cdkd#8687).
- * Exempt as at the resource: `UpdateReplacePolicy: Retain`, and the `exempt`
- * ids (flag targets checked elsewhere). A record with accepted create-only
- * drops is left to the resource, where #2790 refuses it first. A replacement that reads a stored
- * secret reference against a plain template value is left to the resource,
- * where the deploy repairs it without sending (go-to-k/cdkd#7037). A ceiling
- * settled at run time still meets the guard there. Reads state only; returns
- * the refusal messages, so `cdkd diff` can print them as warnings.
+ * The stateful guard (`refuseStatefulPropertyReplacement`) over every replacement the plan can
+ * prove. Any other is left to the resource, where the deploy may settle it as unchanged.
  */
 export function findStatefulTemplateReplacementRefusals(input: {
   changes: ReadonlyMap<string, ResourceChange>;
@@ -426,26 +492,17 @@ export function findStatefulTemplateReplacementRefusals(input: {
     if (acceptedCreateOnlyDropsOf(record).size > 0) continue;
     const typeChanged = record.resourceType !== change.resourceType;
     const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
-    // go-to-k/cdkd#8687: a reference to a resource renamed by a literal
-    // create-only change, through a read that embeds the name, moves for
-    // certain, though its new value is still the reading intrinsic.
-    const nameDerived = new Set(
-      replacing.filter((pc) => isNameDerivedPropagatedReplacement(pc, logicalId, input))
+    // One proven row is enough: the resource's guard refuses whatever the others resolve to.
+    const proven = replacing.filter(
+      (pc) =>
+        isNameDerivedPropagatedReplacement(pc, logicalId, input) ||
+        (isPlainTemplateDiffRow(pc) && !planCannotSettle(pc))
     );
+    // Without one, the deploy may still settle an unreadable value as unchanged.
     const certain =
-      typeChanged ||
-      change.prefixRename !== undefined ||
-      replacing.some(isCertainReplacement) ||
-      nameDerived.size > 0;
-    if (!certain) continue;
-    // A replacing value the plan cannot read is settled at the resource:
-    // a masked or `NoEcho` value by a readback or its fingerprints and MACs
-    // (go-to-k/cdkd#7050), a stored reference by the legacy-spelling repair
-    // (go-to-k/cdkd#7037), an intrinsic once it resolves. The guard there
-    // still refuses whatever stays a replacement.
-    if (!typeChanged && replacing.some((pc) => !nameDerived.has(pc) && planCannotSettle(pc))) {
-      continue;
-    }
+      (change.prefixRename !== undefined || replacing.some(isCertainReplacement)) &&
+      !replacing.some(planCannotSettle);
+    if (!typeChanged && proven.length === 0 && !certain) continue;
     try {
       refuseStatefulPropertyReplacement(
         {
@@ -461,6 +518,9 @@ export function findStatefulTemplateReplacementRefusals(input: {
           oldResourceType: record.resourceType,
           resourceType: change.resourceType,
           typeChanged,
+          ...(proven.length > 0 && {
+            pending: new Set(replacing.filter((pc) => !proven.includes(pc))),
+          }),
         }
       );
     } catch (error) {

@@ -1,83 +1,6 @@
-/**
- * Codegen + CI critic: can every SDK provider's drift readback return each
- * property it handles? (issue #6696)
- *
- * THE GAP THIS CLOSES
- * -------------------
- * `cdkd drift` compares a resource's baseline against what the provider's
- * `readCurrentState` returns. The deploy-time baseline (`observedProperties`)
- * is captured through the SAME readback, so a property the readback never
- * returns is absent on both sides and is never compared: drift reports "no
- * drift" for it whatever AWS holds (#6631: an ECR repository readback without
- * `RepositoryPolicyText`). Nothing reds on such an omission.
- *
- * CLASSIFICATION (per SDK provider type x handled top-level property)
- * -------------------------------------------------------------------
- * Every handled property the committed CFn schema does not mark read-only is
- * classified (what a template can set, and so what a baseline can hold); one
- * the schema capture does not list at all is classified too and marked
- * `outsideSchema`:
- *   - read      — the readback path NAMES it in an emit position (below).
- *   - unknown   — the provider's `getDriftUnknownPaths` declares the WHOLE
- *                 property unreadable (a top-level entry), so drift knows it
- *                 is not compared.
- *   - baseline  — a {@link DRIFT_READBACK_BASELINE} entry: a known gap with its
- *                 tracking issue, or a property with nothing to read back
- *                 (write-only, a cdkd-side input), with its reason.
- *   - gap       — none of the above. BLOCKS CI.
- * A type whose provider declares no `readCurrentState` is listed as
- * `no-readback`: drift already reports it as `drift unknown`, so none of its
- * properties is classified. A `this.x()` call the walk cannot resolve BLOCKS
- * CI: the code behind it is unseen.
- *
- * WHAT IS WALKED (offline, TypeScript AST)
- * ----------------------------------------
- * From `readCurrentState()`, transitively: `this.x` to class members and
- * resolvable base classes, companion-file `this:` functions
- * (`scripts/provider-companion-files.ts`), and any identifier resolving to a
- * module-level function or variable of its file or of a relative `import`
- * under `src/`. Not walked: other classes, `*.generated.ts` modules, the
- * declarative provider tables (`handledProperties`, ...), and type positions.
- * A class serving several types is narrowed per type through `if` / `?:` /
- * `switch` on `resourceType`, as `gen-update-path-coverage.ts` does.
- *
- * WHEN A NAME COUNTS (an emit position)
- * -------------------------------------
- * Only in the provider's OWN files: its file, its companion directory, and a
- * helper module beside it that only its own provider family imports. Other modules (a shared
- * settle / sibling-owned table, another provider) are followed to resolve
- * calls, but name properties of many types without returning them for this
- * one, so they credit nothing. There: an object-literal key (`{ Prop: v }`,
- * `{ Prop }`), an assignment target (`out.Prop = v`, `out['Prop'] = v`), or a
- * string literal anywhere else (a key table the readback iterates) — except
- * an object-literal key or string inside a `new XCommand(...)` request, a
- * string used to READ an element (`resp['Prop']`), a string argument of a
- * call named like warn / log / debug / record / settle / unsettled, and a
- * string compared with `===` / `!==`: each names a property without
- * returning it.
- *
- * BOUNDS
- * ------
- * Positions, not values: a name in an emit position need not reach the
- * returned bag (a key of an unrelated local, a nested member of the same
- * name, a string compared with `===`). So a `gap` is certain to be one — the
- * readback cannot spell the key — while a `read` is not proof the key comes
- * back. Only TOP-LEVEL properties are classified; a nested member a readback
- * drops is out of reach. A dispatch the walk does not narrow (an object-literal
- * table indexed by the type) credits every entry's names to every type.
- *
- * Writes `docs/_generated/drift-readback-coverage.{json,md}`; `--check` fails
- * on any `gap`, on an unresolved call, and on a stale baseline entry (one whose
- * property is no longer a gap), so a fix has to delete its entry.
- *
- * Usage:
- *   node --experimental-strip-types scripts/gen-drift-readback-coverage.ts          # write the matrix
- *   node --experimental-strip-types scripts/gen-drift-readback-coverage.ts --check  # fail on a gap
- */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-// `typescript-v6` is an npm alias of typescript@6 (see gen-property-coverage.ts).
 import ts from 'typescript-v6';
 import { parseProviderSource } from './gen-property-coverage.ts';
 import {
@@ -101,7 +24,6 @@ const OUT_JSON = resolve(repoRoot, 'docs/_generated/drift-readback-coverage.json
 const OUT_MD = resolve(repoRoot, 'docs/_generated/drift-readback-coverage.md');
 
 export interface BaselineEntry {
-  /** The open issue tracking the gap, when it is one to close. */
   readonly issue?: number;
   readonly reason: string;
 }
@@ -109,17 +31,10 @@ export interface BaselineEntry {
 export const baselineKey = (resourceType: string, prop: string): string =>
   `${resourceType}#${prop}`;
 
-/**
- * `AWS::X::Y#Prop` -> why the readback does not return it. Every entry must
- * still be a gap: `--check` refuses a stale one, so closing a gap deletes its
- * entry. A known gap names its issue; an entry without one says why there is
- * nothing for a readback to return.
- */
 export const DRIFT_READBACK_BASELINE: ReadonlyMap<string, BaselineEntry> = new Map<
   string,
   BaselineEntry
 >([
-  // ---- nothing to read back ----
   ...(
     [
       ['AWS::AutoScaling::AutoScalingGroup', 'SkipZonalShiftValidation'],
@@ -174,11 +89,6 @@ export const DRIFT_READBACK_BASELINE: ReadonlyMap<string, BaselineEntry> = new M
   ]),
 ]);
 
-// ---------------------------------------------------------------------------
-// The readback walk.
-// ---------------------------------------------------------------------------
-
-/** Is `n` the name an identifier DECLARES (not a reference to resolve)? */
 function isDeclarationName(n: ts.Identifier): boolean {
   const p = n.parent;
   if (!p) return false;
@@ -201,7 +111,6 @@ function isDeclarationName(n: ts.Identifier): boolean {
   return false;
 }
 
-/** Is `node` inside a `new XCommand(...)` request (an argument, at any depth)? */
 function inCommandRequest(node: ts.Node): boolean {
   for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
     if (ts.isNewExpression(cur) && ts.isIdentifier(cur.expression) && /Command$/.test(cur.expression.text)) {
@@ -212,7 +121,6 @@ function inCommandRequest(node: ts.Node): boolean {
   return false;
 }
 
-/** Is `n` the target of an assignment (`x = ...`, `x ??= ...`)? */
 function isAssignmentTarget(n: ts.Node): boolean {
   const p = n.parent;
   return (
@@ -224,7 +132,6 @@ function isAssignmentTarget(n: ts.Node): boolean {
   );
 }
 
-/** The text of a property name a readback can emit, or null. */
 function nameText(name: ts.PropertyName): string | null {
   if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
   if (ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression)) {
@@ -238,16 +145,9 @@ export interface WalkInput {
   readonly file: string;
   readonly companions: ReadonlyMap<string, { file: string; fn: ts.FunctionDeclaration }>;
   readonly index: ModuleIndex;
-  /**
-   * The provider's OWN files (its file and its companion directory): names
-   * are taken only there. Other modules are followed to resolve calls, but a
-   * shared helper (a settle, warn or sibling-owned table) names properties of
-   * many types without returning any of them for this one.
-   */
   readonly ownFiles?: { has(f: string): boolean };
 }
 
-/** A call whose string arguments name a property it reports on, not one it returns. */
 const REPORTING_CALLEE = /warn|log|debug|record|settle|unsettled/i;
 
 function calleeName(call: ts.CallExpression): string | null {
@@ -258,24 +158,19 @@ function calleeName(call: ts.CallExpression): string | null {
 }
 
 export interface ReadbackWalk {
-  /** False when neither the class nor a resolvable base declares `readCurrentState`. */
   readonly hasReadback: boolean;
-  /** Every name the readback path spells in an emit position. */
   readonly names: ReadonlySet<string>;
-  /** Top-level properties `getDriftUnknownPaths` declares unreadable whole. */
   readonly unknown: ReadonlySet<string>;
-  /** `this.x(...)` calls on the readback path that resolve to nothing. */
   readonly unresolved: ReadonlySet<string>;
 }
 
-/** Walk `readCurrentState()` (and `getDriftUnknownPaths()`) of one class for one type. */
 export function walkReadback(input: WalkInput, resourceType: string): ReadbackWalk {
   const { cls, file, companions, index } = input;
   const members = classMembers(cls, file, index);
   const fallbackOwn = new Set([file, ...[...companions.values()].map((c) => c.file)]);
   const ownFiles = input.ownFiles ?? fallbackOwn;
-  // A mixin provider installs companion-file `this:` functions on its
-  // prototype (`ec2/drift.ts`), so a companion of the name is the method.
+  // A mixin provider installs companion-file `this:` functions on its prototype, so those count as
+  // methods.
   const memberOrCompanion = (name: string): { node: ts.Node; file: string } | undefined => {
     const member = members.get(name);
     if (member) return member;
@@ -287,7 +182,6 @@ export function walkReadback(input: WalkInput, resourceType: string): ReadbackWa
   const names = new Set<string>();
   const unknown = new Set<string>();
   if (!entry) return { hasReadback: false, names, unknown, unresolved };
-  // The method itself is the provider's, wherever a base class declares it.
   const isOwn = (f: string): boolean => f === entry.file || ownFiles.has(f);
 
   const resolveTarget = (n: ts.Node, nodeFile: string): { node: ts.Node; file: string } | null => {
@@ -299,8 +193,8 @@ export function walkReadback(input: WalkInput, resourceType: string): ReadbackWa
     }
     if (ts.isIdentifier(n) && !isDeclarationName(n)) {
       const hit = index.resolve(nodeFile, n.text);
-      // Another CLASS is infrastructure (an SDK client, the logger), and a
-      // GENERATED module names every type's properties: neither is followed.
+      // Don't follow classes (infrastructure) or generated modules (they name every type's
+      // properties).
       if (hit && !ts.isClassDeclaration(hit.node) && !hit.file.endsWith('.generated.ts')) {
         return ts.isFunctionDeclaration(hit.node)
           ? hit.node.body
@@ -337,9 +231,6 @@ export function walkReadback(input: WalkInput, resourceType: string): ReadbackWa
           return;
         }
       }
-      // `if (resourceType === X) return ...;` ends the walk of its block for
-      // X, and the code after it is another type's: a statement list stops at
-      // an if whose only taken arm ends the clause.
       if (ts.isBlock(n) || ts.isSourceFile(n)) {
         for (const st of n.statements) {
           visit(st, f);
@@ -367,7 +258,6 @@ export function walkReadback(input: WalkInput, resourceType: string): ReadbackWa
           return;
         }
       }
-      // ---- names in an emit position ----
       if (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) {
         const t = nameText(n.name);
         if (t !== null && !inCommandRequest(n)) onName(t);
@@ -379,8 +269,6 @@ export function walkReadback(input: WalkInput, resourceType: string): ReadbackWa
           ts.isElementAccessExpression(p) && p.argumentExpression === n && !isAssignmentTarget(p);
         const isImport = ts.isImportDeclaration(p) || ts.isExportDeclaration(p);
         const isKey = ts.isPropertyAssignment(p) && p.name === n;
-        // A string a reporting call takes, or one compared, names a property
-        // without putting it in the returned bag.
         const isReported =
           ts.isCallExpression(p) &&
           p.arguments.includes(n as ts.Expression) &&
@@ -395,7 +283,6 @@ export function walkReadback(input: WalkInput, resourceType: string): ReadbackWa
           ].includes(p.operatorToken.kind);
         if (!isElementRead && !isImport && !isKey && !isReported && !isCompared) onName(n.text);
       }
-      // ---- calls and references to follow ----
       const target = resolveTarget(n, f);
       if (target) {
         if (!seen.has(target.node)) {
@@ -429,10 +316,6 @@ export function walkReadback(input: WalkInput, resourceType: string): ReadbackWa
   return { hasReadback: true, names, unknown, unresolved };
 }
 
-// ---------------------------------------------------------------------------
-// Classification.
-// ---------------------------------------------------------------------------
-
 export type Status = 'read' | 'unknown' | 'baseline' | 'gap';
 
 export interface PropertyRow {
@@ -440,7 +323,6 @@ export interface PropertyRow {
   readonly status: Status;
   readonly issue?: number;
   readonly reason?: string;
-  /** The committed CFn schema capture does not list it (still classified). */
   readonly outsideSchema?: true;
 }
 
@@ -448,10 +330,8 @@ export interface TypeRow {
   readonly resourceType: string;
   readonly file: string;
   readonly className: string;
-  /** False: the provider declares no `readCurrentState`; `properties` is empty. */
   readonly hasReadback: boolean;
   readonly properties: readonly PropertyRow[];
-  /** See {@link ReadbackWalk.unresolved}. A non-empty list BLOCKS CI. */
   readonly unresolved: readonly string[];
 }
 
@@ -467,21 +347,13 @@ export interface ClassifyInput {
   readonly schema: (resourceType: string) => SchemaFacts | null;
   readonly baseline?: ReadonlyMap<string, BaselineEntry>;
   readonly displayFile?: string;
-  /** {@link helperFamilies} over the providers directory; absent: no helper is own. */
   readonly helperFamilies?: ReadonlyMap<string, string | null>;
 }
 
-/** The family of a provider facade: the first segment of its stem (`docdb-subnet-group` -> `docdb`). */
 export function providerFamily(providerFile: string): string {
   return basename(providerFile).replace(/-provider\.ts$/, '').split('-')[0]!;
 }
 
-/**
- * Each helper module beside the provider facades (`docdb-shared.ts`) -> the
- * one provider family whose files import it, or null when its importers span
- * several families (`db-associated-roles.ts`) or are no provider's files. A
- * provider's file is its facade or a file of its companion directory.
- */
 export function helperFamilies(
   providerFiles: readonly string[],
   companionsOf: (providerFile: string) => readonly string[],
@@ -502,12 +374,6 @@ export function helperFamilies(
   return new Map([...families].map(([h, set]) => [h, set.size === 1 ? [...set][0]! : null]));
 }
 
-/**
- * A predicate for the files whose names count for the provider at `file`: the
- * file, its companion directory, and a helper beside it that only its own
- * family imports — never another provider's facade or companion directory, a
- * helper several families share, nor a module outside the directory.
- */
 function providerOwnFiles(
   file: string,
   companions: readonly string[],
@@ -548,7 +414,6 @@ export function classifyFile(input: ClassifyInput): TypeRow[] {
       const handled = parseProviderSource(n.getText(), file).handled;
       for (const [resourceType, props] of handled) {
         const facts = schema(resourceType);
-        // Fail closed: a type without a committed schema would drop out unseen.
         if (!facts) {
           throw new Error(`${resourceType} (${input.displayFile ?? file}) has no CFn schema fixture`);
         }
@@ -556,9 +421,6 @@ export function classifyFile(input: ClassifyInput): TypeRow[] {
         const sorted = [...props]
           .filter((p) => !facts.readOnly.has(p))
           .sort((a, b) => a.localeCompare(b));
-        // A handled name the committed schema capture does not list (newer
-        // than the capture, or a cdkd-side input) is classified all the same,
-        // marked, so removing its emit still fails the check.
         const classifyOne = (p: string): PropertyRow => {
           if (walk.names.has(p)) return { property: p, status: 'read' };
           if (walk.unknown.has(p)) return { property: p, status: 'unknown' };
@@ -638,7 +500,6 @@ export function findUnresolved(report: DriftReadbackCoverageReport): string[] {
   );
 }
 
-/** Baseline keys that no longer name a `baseline` row. */
 export function findStaleBaselineEntries(
   report: DriftReadbackCoverageReport,
   baseline: ReadonlyMap<string, BaselineEntry> = DRIFT_READBACK_BASELINE
@@ -667,7 +528,6 @@ const diskHost: SourceHost = {
   read: (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null),
 };
 
-/** The matrix as `gen:drift-readback-coverage` builds it from the real tree. */
 export function loadReport(host: SourceHost = diskHost): DriftReadbackCoverageReport {
   const index = new ModuleIndex(host);
   const rows: TypeRow[] = [];

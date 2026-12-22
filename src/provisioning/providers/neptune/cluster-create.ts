@@ -36,16 +36,6 @@ import {
 } from './shared.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 
-// ─── DBCluster ────────────────────────────────────────────────────
-
-/**
- * `createDBCluster()`'s pre-flight: every check it makes on the bag before
- * any AWS call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old cluster
- * (`refuseCreate`, go-to-k/cdkd#7627). A state replay
- * (`context.replayingState`) leaves an unusable block out with a warning
- * instead, exactly as the create does.
- */
 export function clusterCreatePreflight(
   this: NeptuneProvider,
   logicalId: string,
@@ -57,7 +47,6 @@ export function clusterCreatePreflight(
   restore: ReturnType<typeof readClusterRestore>;
   dbClusterIdentifier: string;
 } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   const { roles, logTypes, scaling } = this.readClusterBlocks(properties, resourceType, logicalId, {
     creating: true,
@@ -67,8 +56,8 @@ export function clusterCreatePreflight(
   const dbClusterIdentifier =
     (properties['DBClusterIdentifier'] as string | undefined) ||
     generatedNameFor('AWS::Neptune::DBCluster', logicalId);
-  // Names only: no account is known here, and an ARN naming this very cluster
-  // deletes nothing at create, AWS answers it with AlreadyExists.
+  // ARNs are skipped: no account is known here, and AWS answers a self-restore by ARN with
+  // AlreadyExists.
   if (!String(properties['SourceDBClusterIdentifier']).startsWith('arn:')) {
     refuseRestoreFromItself(resourceType, properties, dbClusterIdentifier, logicalId, {
       region: this.providerRegion,
@@ -90,9 +79,8 @@ export async function createDBCluster(
     clusterCreatePreflight.call(this, logicalId, resourceType, properties, { replayingState });
   this.warnIgnoredRestoreProperties(logicalId, resourceType, properties, restore);
 
-  // CFn schema's writable port field is `DBPort`; `Port` is readOnly in the
-  // schema but older CDK versions emit it. Prefer DBPort, fall back to Port
-  // for backward compat.
+  // `DBPort` is the writable CFn property; older CDK versions emit `Port`, which is readOnly in
+  // the schema.
   const port =
     properties['DBPort'] != null
       ? Number(properties['DBPort'])
@@ -100,7 +88,6 @@ export async function createDBCluster(
         ? Number(properties['Port'])
         : undefined;
   const kmsKeyId = properties['KmsKeyId'] as string | undefined;
-  // What a create and a restore both take.
   const sharedInput = {
     DBClusterIdentifier: dbClusterIdentifier,
     VpcSecurityGroupIds: properties['VpcSecurityGroupIds'] as string[] | undefined,
@@ -113,8 +100,8 @@ export async function createDBCluster(
     ...(scaling != null && { ServerlessV2ScalingConfiguration: scaling }),
     ...(tags.length > 0 && { Tags: tags }),
   };
-  // Measured (#5638): a restore takes the type's port, not the source's, and
-  // `StorageEncrypted` has no restore member, so it reaches AWS as a key.
+  // A restore takes the type's default port, not the source's; `StorageEncrypted` has no restore
+  // member, so it reaches AWS as a key.
   const restoreInput = {
     ...sharedInput,
     Port: port ?? DEFAULT_CLUSTER_PORT,
@@ -125,17 +112,13 @@ export async function createDBCluster(
         : undefined),
   };
 
-  // go-to-k/cdkd#4583: set once CreateDBCluster returned (no self-cleanup).
   let clusterCreated = false;
-  // go-to-k/cdkd#4606: the `DbClusterResourceId` CreateDBCluster returned,
-  // carried on the failure's mark as the orphan's identity.
   let createdResourceId: string | undefined;
   try {
     const response = await (restore === undefined
       ? this.getCreateClient().send(
           new CreateDBClusterCommand({
             ...sharedInput,
-            // Neptune engine value is fixed: only `neptune` is accepted.
             Engine: 'neptune',
             EngineVersion: properties['EngineVersion'] as string | undefined,
             Port: port,
@@ -167,7 +150,7 @@ export async function createDBCluster(
         : this.getCreateClient().send(
             new RestoreDBClusterToPointInTimeCommand({
               ...restoreInput,
-              // Sent by the follow-up, see restoreFollowUp.
+              // Sent by restoreFollowUp instead.
               DBClusterParameterGroupName: undefined,
               SourceDBClusterIdentifier: restore.sourceDBClusterIdentifier,
               RestoreType: properties['RestoreType'] as string | undefined,
@@ -179,7 +162,6 @@ export async function createDBCluster(
           ));
     clusterCreated = true;
     createdResourceId = response.DBCluster?.DbClusterResourceId;
-    // go-to-k/cdkd#5511: reported before the available wait.
     reportCreatedResource(logicalId, resourceType, dbClusterIdentifier, createdResourceId);
 
     const cluster = response.DBCluster;
@@ -197,8 +179,6 @@ export async function createDBCluster(
         : restoreFollowUp(properties, restore, cluster.EngineVersion);
     const followingUp =
       followUp !== undefined && (followUp.parity !== undefined || followUp.declared.length > 0);
-    // A restore copies the source's data, so its wait follows the resource
-    // timeout. Skipped with --no-wait, unless a follow-up needs `available`.
     if (followingUp || process.env['CDKD_NO_WAIT'] !== 'true') {
       await this.waitForClusterAvailable(
         logicalId,
@@ -207,7 +187,6 @@ export async function createDBCluster(
         restore === undefined ? undefined : restoreWaitMs()
       );
     } else {
-      // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
       deferReadiness(logicalId, resourceType, dbClusterIdentifier, (signal) =>
         this.waitForClusterAvailable(
           logicalId,
@@ -230,8 +209,6 @@ export async function createDBCluster(
       }
       await this.applyClusterRoles(logicalId, dbClusterIdentifier, roles, [], mask, undefined);
     } catch (error) {
-      // The cluster itself was created: a follow-up's or a role's "already
-      // exists" is not this name's collision (#3826).
       markAuxiliaryFailure(error, logicalId);
       throw error;
     }
@@ -258,8 +235,6 @@ export async function createDBCluster(
                 error instanceof Error ? error : undefined
               )
           );
-    // go-to-k/cdkd#4583: the cluster exists and no state record will hold
-    // it; never before CreateDBCluster returned (another owner's name).
     if (clusterCreated) {
       markCreatedBeforeFailure(
         thrown,
@@ -274,11 +249,8 @@ export async function createDBCluster(
 }
 
 /**
- * The `ModifyDBCluster` calls after a restore ({@link restoreFollowUp}), sent
- * once the cluster is available, then waited out. A restore's first status
- * changes can refuse one as not available, as a role call (#5194's rule), in
- * a wording of their own. A refused `declared` group names its keys only, its
- * masked reason behind debug: AWS's text can echo a value.
+ * A refused `declared` group logs key names only, its masked reason at debug: AWS error text can
+ * echo a value.
  */
 export async function sendRestoreFollowUp(
   this: NeptuneProvider,
@@ -308,7 +280,6 @@ export async function sendRestoreFollowUp(
       remainingMs: enclosingDeadlineRemainingMs(),
     });
   if (followUp.parity !== undefined) await send(followUp.parity);
-  // Whether AWS refused the value: anything else still fails the create.
   const refused = async (members: RestoreFollowUp['declared'][number]): Promise<boolean> => {
     try {
       await send(members);
@@ -325,13 +296,11 @@ export async function sendRestoreFollowUp(
   };
   const { declared } = followUp;
   if (declared.length > 0 && (await refused(Object.assign({}, ...declared) as object))) {
-    // AWS refuses a call whole: one group at a time finds what it refused.
     const keys: string[] = [];
     for (const group of declared) {
       throwIfDeadlineExpired();
       if (declared.length === 1 || (await refused(group))) keys.push(...Object.keys(group));
     }
-    // Not a template key: the flag beside a declared EngineVersion.
     const refusedKeys = keys.filter((key) => key !== 'AllowMajorVersionUpgrade');
     if (refusedKeys.length > 0) {
       this.logger.warn(
@@ -347,7 +316,6 @@ export async function sendRestoreFollowUp(
       restoreWaitMs()
     );
   } else {
-    // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
     deferReadiness(logicalId, resourceType, physicalId, (signal) =>
       this.waitForClusterAvailable(
         logicalId,
@@ -360,14 +328,6 @@ export async function sendRestoreFollowUp(
   }
 }
 
-/**
- * Which restore keys this create leaves unused, as CloudFormation does: each
- * was measured deploying without an error (#5638), so a template relying on
- * one would otherwise get an empty cluster or the wrong source in silence.
- * A false `UseLatestRestorableTime` asks for nothing, so it stays unnamed. A
- * `SnapshotIdentifier` beside a source restores nothing, yet still draws the
- * retention {@link restoreFollowUp} sends. Names keys only.
- */
 export function warnIgnoredRestoreProperties(
   this: NeptuneProvider,
   logicalId: string,

@@ -8,32 +8,15 @@ import {
   HttpLambdaResponseType,
 } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 
-/**
- * Declare the HOST architecture on every function in this fixture (the shape
- * `tests/integration/local-invoke/lib/local-invoke-stack.ts` set, fenced by
- * `tests/unit/scripts/integ-fixture-host-architecture.test.ts`): a function
- * with no `architecture` is `X86_64`, which runs emulated on an arm64 host.
- */
+/** Set the host arch on every function: the default X86_64 runs emulated on arm64. */
 const HOST_ARCHITECTURE =
   process.arch === 'arm64' ? lambda.Architecture.ARM_64 : lambda.Architecture.X86_64;
 
 export interface MarkerStackProps extends cdk.StackProps {
-  /** Returned by the handler, so a response names the stack it came from. */
   marker: string;
-  /**
-   * Also front the handler with an HTTP API `Api` whose Stage variable and
-   * CORS origin carry the marker (issue go-to-k/cdkd#5181), so a response
-   * proves which stack's Stage and CORS served it. Its Lambda authorizer
-   * (cached 300 s) allows only `Authorization: Bearer <marker>`, so a verdict
-   * cached for one stack must never answer the other stack's API.
-   */
   httpApi?: boolean;
 }
 
-/**
- * One inline Lambda whose response carries this stack's marker, fronted by a
- * Function URL so `cdkd local start-api` can serve it too.
- */
 export class MarkerStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: MarkerStackProps) {
     super(scope, id, props);

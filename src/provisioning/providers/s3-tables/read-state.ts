@@ -27,29 +27,6 @@ import {
   cfnBucketStatus,
 } from './shared.js';
 
-// ─── readCurrentState dispatch ───────────────────────────────────
-
-/**
- * Read the AWS-current S3 Tables resource configuration in CFn-property
- * shape.
- *
- *  - **AWS::S3Tables::TableBucket**: `GetTableBucket` for the ARN; we
- *    surface `TableBucketName`, `Tags`, and each configuration property
- *    by its own Get (`readTableBucketConfigs`).
- *  - **AWS::S3Tables::Namespace**: parses `tableBucketARN|namespace`
- *    from physical id and surfaces `TableBucketARN` and `Namespace`
- *    (as a `string[]` with one entry, matching `create()`'s shape).
- *    The physical id IS the source of truth for both; `GetNamespace` is
- *    called only to tell whether the namespace still exists
- *    (go-to-k/cdkd#4283).
- *  - **AWS::S3Tables::Table**: parses `tableBucketARN|namespace|name`
- *    from physical id, calls `GetTable` to verify existence and recover
- *    `format`, surfaces `TableBucketARN`, `Namespace` (string), `Name`,
- *    `Format`, `Tags`, `Compaction`, `SnapshotManagement` and
- *    `StorageClassConfiguration`.
- *
- * Returns `RESOURCE_NOT_FOUND` when the resource is gone (`NotFoundException`).
- */
 export async function readCurrentState(
   this: S3TablesProvider,
   physicalId: string,
@@ -88,27 +65,14 @@ export async function readTableBucketCurrentState(
 
   const result: Record<string, unknown> = {};
   if (bucket.name !== undefined) result['TableBucketName'] = bucket.name;
-  // Tags: a second call. physicalId IS the bucket ARN, so
-  // ListTagsForResource takes it directly (no GetTableBucket → ARN
-  // recovery hop, unlike Table's compound physicalId case). Emit
-  // Tags: [] when AWS returns no tags or answers NotFoundException; any
-  // other failure throws (`readTagsBestEffort`, go-to-k/cdkd#6759).
   result['Tags'] = await this.readTagsBestEffort(physicalId);
   Object.assign(result, await this.readTableBucketConfigs(physicalId));
   return result;
 }
 
 /**
- * The TableBucket's configuration properties in CFn shape
- * (go-to-k/cdkd#2762), each by its own Get. Every one is emitted, at its
- * AWS default when unset, so a console-side change is compared — except
- * `ReplicationConfiguration` and `LoggingConfiguration`, each emitted only
- * while configured: their members are required, so there is no "off" value
- * to emit, and a removal deletes (turns off) it. A console-side enable is
- * still compared: {@link getDriftAbsentMeansDefaultKeys} names the key while
- * the template leaves it off. A read that fails for any other
- * reason than `NotFoundException` throws (go-to-k/cdkd#6759), so `cdkd drift`
- * reports `readFailed` instead of leaving the key uncompared.
+ * Emit each key at its AWS default when unset, except replication and logging: they have no "off"
+ * value, so emit only while configured.
  */
 export async function readTableBucketConfigs(
   this: S3TablesProvider,
@@ -158,7 +122,6 @@ export async function readTableBucketConfigs(
       const value = resp.configuration?.icebergUnreferencedFileRemoval;
       const settings = value?.settings?.icebergUnreferencedFileRemoval;
       return defined({
-        // Enabled on every table bucket unless turned off.
         Status: cfnBucketStatus(value?.status) ?? 'Enabled',
         UnreferencedDays: settings?.unreferencedDays,
         NoncurrentDays: settings?.nonCurrentDays,
@@ -180,7 +143,6 @@ export async function readTableBucketConfigs(
           Destinations: (rule.destinations ?? []).map((d) =>
             defined({
               DestinationTableBucketARN: d.destinationTableBucketARN,
-              // Read back only when set (an unset one is absent, not `disabled`).
               Metrics: d.metrics === undefined ? undefined : defined({ Status: d.metrics.status }),
             })
           ),
@@ -190,8 +152,6 @@ export async function readTableBucketConfigs(
     'absent',
     strict
   );
-  // go-to-k/cdkd#6167: emitted only while logging is on, as replication is:
-  // every member is required, so there is no "off" value to emit.
   await this.readConfig(
     out,
     'LoggingConfiguration',
@@ -217,12 +177,6 @@ export async function readTableBucketConfigs(
   return out;
 }
 
-/**
- * Run one configuration read into `out[key]`: `notFound` on
- * `NotFoundException` (the configuration is unset: its default, or no key).
- * Any other failure throws, `strict` (readUnsettled) or not
- * (go-to-k/cdkd#6759): left out, the key went uncompared by `cdkd drift`.
- */
 export async function readConfig(
   this: S3TablesProvider,
   out: CfnObject,
@@ -250,8 +204,6 @@ export async function readNamespaceCurrentState(
   const [tableBucketARN, namespaceName] = physicalId.split('|');
   if (!tableBucketARN || !namespaceName) return undefined;
 
-  // Existence only: a namespace deleted outside cdkd must read as gone, not
-  // as the physical id echoed back (go-to-k/cdkd#4283).
   try {
     await this.getClient().send(
       new GetNamespaceCommand({ tableBucketARN, namespace: namespaceName })
@@ -261,48 +213,20 @@ export async function readNamespaceCurrentState(
     throw err;
   }
 
-  // CDK 2.x's `s3tables.CfnNamespace` emits `Namespace` as a plain
-  // string (not a singleton array as CFn docs / AWS SDK suggest); the
-  // drift comparator only descends into keys present in state, so the
-  // readback shape must match the template-as-written shape. Emit the
-  // string form because (a) CDK is the dominant template source and
-  // (b) `createNamespace`'s string-vs-array tolerance accepts both
-  // inputs but state preserves the template-emitted shape. Templates
-  // that explicitly use the array form would see a one-time drift on
-  // the first `cdkd drift` invocation; not load-bearing for the
-  // dominant CDK-authored case.
+  // Emit `Namespace` as a string, as CDK writes it, to match the template-shaped state.
   return {
     TableBucketARN: tableBucketARN,
     Namespace: namespaceName,
   };
 }
 
-/**
- * Recover a table's `(bucketARN, namespace, name)` from EITHER id shape.
- *
- * cdkd's composite carries all three. CloudFormation's physicalId for this
- * type is the bare `TableARN` (single-field `primaryIdentifier`), and that
- * form reaches the SDK path in two ways worth tolerating rather than
- * rejecting:
- *
- * - every state row written by `cdkd import` before issue #1668, which
- *   stored the CFn id verbatim; and
- * - a CC-ROUTED table imported by this version, which deliberately records
- *   the ARN because Cloud Control's Identifier is the ARN — while
- *   `destroy` / `drift` route on `provisionedBy` ALONE (no properties), and
- *   `cdkd import` records `'sdk'`, so those paths land HERE with an ARN.
- *
- * Tolerating both is what makes the route-detection at import time
- * imprecision-proof: whichever shape is stored, every SDK path works.
- * `GetTable` accepts `tableArn` and returns the parts.
- */
+/** Accepts cdkd's composite id or a bare TableARN (imported or Cloud-Control-routed rows). */
 export async function resolveTableParts(
   this: S3TablesProvider,
   physicalId: string
 ): Promise<TablePartsResolution> {
   const composite = parseTableCompositeId(physicalId);
   if (composite) return composite;
-  // Legacy rows may carry MORE than 3 segments; keep accepting them.
   const parts = physicalId.split('|');
   if (parts.length > 3) {
     const [tableBucketARN, namespace, name] = parts;
@@ -315,12 +239,6 @@ export async function resolveTableParts(
     if (!resp.tableARN) return 'unparseable';
     return tableIdentityFromGetTable(resp.tableARN, resp.namespace, resp.name) ?? 'unparseable';
   } catch (err) {
-    // 'not-found' is NOT the same answer as 'unparseable'. Collapsing them
-    // makes a delete of an already-gone ARN row report
-    // "Invalid physical ID format" for a perfectly valid id — which fails
-    // the destroy and leaves the stack un-destroyable, the same shape of
-    // breakage this PR exists to fix. Recovery paths must tolerate a stale
-    // read.
     if (err instanceof NotFoundException) return 'not-found';
     throw err;
   }
@@ -330,9 +248,6 @@ export async function readTableCurrentState(
   this: S3TablesProvider,
   physicalId: string
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-  // A throttle or an AccessDenied on a bare-ARN row's `GetTable` throws
-  // (go-to-k/cdkd#6759): `cdkd drift` reports that one resource `readFailed`
-  // with its cause, where it used to report drift unknown and lose it.
   const resolved: TablePartsResolution = await this.resolveTableParts(physicalId);
   if (resolved === 'not-found') return RESOURCE_NOT_FOUND;
   if (resolved === 'unparseable') return undefined;
@@ -352,9 +267,7 @@ export async function readTableCurrentState(
     throw err;
   }
 
-  // CFn schema spells this property `TableName`; AWS API uses `name`.
-  // Emit BOTH so drift comparison works for state files written by
-  // either name (#613 B-bucket fix).
+  // Emit both `TableName` and `Name`: state may use either spelling.
   const tableNameValue = resp.name ?? name;
   const result: Record<string, unknown> = {
     TableBucketARN: tableBucketARN,
@@ -362,29 +275,13 @@ export async function readTableCurrentState(
     Name: tableNameValue,
     TableName: tableNameValue,
   };
-  // Emit BOTH `OpenTableFormat` (CFn-canonical) AND `Format`
-  // (legacy/SDK-API alias) so drift comparison works for state files
-  // written by either name (same #613 B-bucket symmetry as TableName/Name).
   if (resp.format !== undefined) {
     result['OpenTableFormat'] = resp.format;
     result['Format'] = resp.format;
   }
-  // Tags: a second call. ListTagsForResource takes the REAL table ARN
-  // AWS returned at create time — surfaced by `GetTable`'s `tableARN`
-  // field (the SAME response we just used to verify the table exists).
-  // Emit Tags: [] when AWS returned no tableARN, no tags, or
-  // NotFoundException; any other failure throws (`readTagsBestEffort`).
   result['Tags'] = resp.tableARN ? await this.readTagsBestEffort(resp.tableARN) : [];
 
-  // go-to-k/cdkd#2762: the maintenance properties, each at its AWS default
-  // when unset (both kinds are enabled on a new table). `IcebergMetadata` /
-  // `WithoutMetadata` have no read (getDriftUnknownPaths).
-  // go-to-k/cdkd#8448: the create-only storage class, as AWS holds it, read
-  // beside the maintenance so a table read takes no extra round trip. A table
-  // created without one holds the bucket's class at its creation (measured:
-  // INTELLIGENT_TIERING under such a bucket, kept after the bucket's class
-  // changed), so no default is filled in: the value is what GetTableStorageClass
-  // returns, and none on NotFoundException (the table went away mid-read).
+  // A table keeps the storage class its bucket had at creation, so fill in no default.
   const client = this.getClient();
   const storageClass: CfnObject = {};
   const [maintenance] = await Promise.all([
@@ -406,15 +303,6 @@ export async function readTableCurrentState(
   return result;
 }
 
-/**
- * go-to-k/cdkd#8448: `baseline` completed at a Table's
- * `StorageClassConfiguration` with the template's value when the baseline
- * lacks one, the template declares a usable one (the class the table was
- * created with: create-only, so a deploy changing it replaced the table) and
- * the readback (`aws`) holds one. An undeclared class is left out: a
- * top-level key the baseline lacks is not compared, as before. Returns
- * `baseline` by identity when nothing applies; never mutates it.
- */
 export function withTableStorageClassBaseline(
   resourceType: string,
   baseline: Record<string, unknown>,
@@ -430,7 +318,6 @@ export function withTableStorageClassBaseline(
   return { ...baseline, [key]: structuredClone(declared) };
 }
 
-/** `S3TablesProvider.canonicalizeDriftPair`: the baseline completed, the readback as read. */
 export function canonicalizeDriftPair(
   this: S3TablesProvider,
   resourceType: string,
@@ -453,12 +340,6 @@ function isPlainStorageClass(value: unknown): value is { StorageClass: string } 
   );
 }
 
-/**
- * The Table's `Compaction` / `SnapshotManagement` in CFn shape
- * (go-to-k/cdkd#2762). A read that fails for any other reason than
- * `NotFoundException` throws, `strict` (readUnsettled) or not
- * (go-to-k/cdkd#6759).
- */
 export async function readTableMaintenance(
   this: S3TablesProvider,
   _physicalId: string,
@@ -499,13 +380,6 @@ export async function readTableMaintenance(
   return result;
 }
 
-/**
- * go-to-k/cdkd#5487 / #2762: the live values of the configuration keys an
- * earlier update marked unsettled, for the engine's convergence step. The
- * same reads as `readCurrentState`, except that a failed read THROWS: left
- * out, a key would read as unset on AWS (a metrics configuration still on
- * would not be deleted).
- */
 export async function readUnsettled(
   this: S3TablesProvider,
   physicalId: string,
@@ -515,8 +389,7 @@ export async function readUnsettled(
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let live: CfnObject;
   if (resourceType === 'AWS::S3Tables::TableBucket') {
-    // The configuration Gets answer NotFound for an unset configuration AND
-    // for a gone bucket, so existence is read first.
+    // Configuration Gets answer NotFound for both unset and gone bucket, so check existence first.
     try {
       await this.getClient().send(new GetTableBucketCommand({ tableBucketARN: physicalId }));
     } catch (err) {
@@ -535,9 +408,6 @@ export async function readUnsettled(
         physicalId
       );
     }
-    // A composite id is parsed without a call, and the maintenance Get
-    // answers NotFound for a gone table as for an unset configuration, so
-    // existence is read first, as for the bucket.
     if ((await this.lookupTableArn(table.tableBucketARN, table.namespace, table.name)) === null) {
       return RESOURCE_NOT_FOUND;
     }

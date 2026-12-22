@@ -2,10 +2,8 @@ import { type CloudWatchClient, DescribeAlarmsCommand } from '@aws-sdk/client-cl
 import { readAbsenceInRegion } from '../../resource-absence.js';
 
 /**
- * go-to-k/cdkd#7977: whether no alarm is named `physicalId` in the stack's
- * region. `DescribeAlarms` with the exact `AlarmNames` key and both alarm
- * types answers a missing name with two empty lists (it throws no not-found).
- * `client` is the one `CloudWatchAlarmProvider.delete` sends through.
+ * DescribeAlarms throws no not-found: a missing name gives two empty lists, so query both alarm
+ * types.
  */
 export function readAlarmAbsence(
   client: CloudWatchClient,

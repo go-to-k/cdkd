@@ -21,14 +21,6 @@ import { CREATE_READY_STATES, TERMINAL_STATES, emrClusterProtectionSite } from '
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
-/**
- * Terminate an EMR cluster.
- *
- * The compensation boundary (issue #2204): a `--remove-protection` flip of
- * `TerminationProtected` whose `TerminateJobFlows` then fails terminally is
- * undone here, so a destroy that did not happen does not leave a live cluster
- * with its guard stripped.
- */
 export async function deleteImpl(
   this: EMRClusterProvider,
   logicalId: string,
@@ -68,22 +60,15 @@ export async function deleteOnce(
 ): Promise<void> {
   this.logger.debug(`Deleting EMR Cluster ${logicalId}: ${physicalId}`);
 
-  // Pre-check: resolve the current state so an already-terminated /
-  // gone-from-a-different-region cluster is handled idempotently before
-  // any terminate call.
   let current: Cluster | undefined;
   try {
     const resp = await this.getClient().send(new DescribeClusterCommand({ ClusterId: physicalId }));
     current = resp.Cluster;
   } catch (error) {
     if (error instanceof InvalidRequestException) {
-      // The cluster id is not valid in this region — either truly gone or
-      // the client is pointed at the wrong region. Guard with the state
-      // region before trusting NotFound.
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {
-        // go-to-k/cdkd#4606: a journaled orphan already gone is named once.
         this.logger.info(
           safeMsg`  EMR cluster ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );
@@ -110,8 +95,6 @@ export async function deleteOnce(
   const currentState = current?.Status?.State;
   if (currentState && TERMINAL_STATES.has(currentState)) {
     if (context?.failedCreateOrphan === true) {
-      // go-to-k/cdkd#4606: the usual journaled cluster — its create's wait
-      // saw it terminate, then the cleanup call failed.
       this.logger.info(
         safeMsg`  EMR cluster ${physicalId} (${logicalId}), which a failed deploy created, is already ${currentState}; nothing to delete`
       );
@@ -122,15 +105,6 @@ export async function deleteOnce(
   }
 
   try {
-    // Honor termination protection. Under --remove-protection, flip it off
-    // first (idempotent — EMR accepts the call when already false); a
-    // TerminateJobFlows against a protected cluster otherwise fails with a
-    // ValidationException. Mirrors the EC2/ASG --remove-protection pattern.
-    //
-    // The pre-check `DescribeCluster` above is this attempt's readback of the
-    // guard, so a terminal failure below restores ONLY a guard this run
-    // turned off. A rejected flip still fails the delete, as before: it is
-    // wrapped by the `catch` below, and nothing is recorded for it.
     if (context?.removeProtection) {
       await observeThenDisableProtection({
         flip,
@@ -154,9 +128,7 @@ export async function deleteOnce(
     }
 
     await this.getClient().send(new TerminateJobFlowsCommand({ JobFlowIds: [physicalId] }));
-    // AWS took the terminate. What can still throw after this is the
-    // termination WAIT (a poll failure or its timeout), against a cluster
-    // that is already shutting down, so it must not re-enable the guard.
+    // Terminate accepted: a later wait failure must not re-enable termination protection.
     flip.deleteAccepted = true;
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
@@ -174,22 +146,11 @@ export async function deleteOnce(
     );
   }
 
-  // Termination is async — poll until TERMINATED. A timeout is a hard error
-  // (never warn-and-continue): a still-running EMR cluster keeps billing
-  // per instance-hour and the destroy must not report success.
   await this.waitForClusterTerminated(physicalId, logicalId, resourceType, context?.maskSecrets);
 
   this.logger.debug(`Successfully deleted EMR Cluster ${logicalId}`);
 }
 
-/**
- * Issue the polling `DescribeCluster` with bounded tolerance for TRANSIENT
- * errors (throttling / 5xx / connection resets): up to
- * `maxConsecutiveTransient` consecutive failures are absorbed before the
- * error propagates. A 10-minute poll at 15s intervals would otherwise turn
- * a single throttle into a spurious failure + rollback cycle. Non-transient
- * errors propagate immediately.
- */
 export async function describeForPoll(
   this: EMRClusterProvider,
   clusterId: string,
@@ -204,9 +165,7 @@ export async function describeForPoll(
     return response.Cluster;
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
-    // `.detail`, never `.summary`: the substring test below is what keeps this
-    // degradation alive, and it matches AWS's OWN wording. Byte-identical to
-    // the ternary it replaced, minus that ternary's throw.
+    // Use `.detail`, not `.summary`: the substring test below matches AWS's own wording.
     const msg = describeAwsFailure(error).detail;
     const transient =
       name === 'ThrottlingException' ||
@@ -237,7 +196,6 @@ export async function waitForClusterReady(
   const startTime = Date.now();
   const transientState = { count: 0 };
 
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
     const cluster = await this.describeForPoll(clusterId, transientState);
     const state = cluster?.Status?.State;
@@ -283,13 +241,12 @@ export async function waitForClusterTerminated(
   const startTime = Date.now();
   const transientState = { count: 0 };
 
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
     let cluster: Cluster | undefined;
     try {
       cluster = await this.describeForPoll(clusterId, transientState);
     } catch (error) {
-      if (error instanceof InvalidRequestException) return; // aged out of Describe = gone
+      if (error instanceof InvalidRequestException) return;
       const cause = error instanceof Error ? error : undefined;
       throw this.wrapCaughtError(
         mask,
@@ -308,8 +265,7 @@ export async function waitForClusterTerminated(
     const state = cluster?.Status?.State;
     if (state && TERMINAL_STATES.has(state)) {
       if (state === 'TERMINATED_WITH_ERRORS') {
-        // The reason's code at warn, its text at debug (go-to-k/cdkd#2319): a
-        // validation reason names IAM role ARNs and the account id.
+        // AWS reason text names role ARNs and the account id: code at warn, text only at debug.
         const m = maskerOrIdentity(mask);
         const head = `EMR Cluster ${clusterId} terminated with errors: `;
         const stateReason = cluster?.Status?.StateChangeReason;

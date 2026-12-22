@@ -14,30 +14,13 @@ import type { IdLogSink } from './id-log.js';
 import { maskCallerIdentity } from './caller-identity.js';
 
 /**
- * go-to-k/cdkd#7121: an `AWS::LakeFormation::Resource` moving from the
- * service-linked role (`UseServiceLinkedRole: true`) to its own `RoleArn`.
- *
- * Lake Formation's `UpdateResource` refuses to move a registration off the
- * service-linked role ("Resource managed by Service Linked Role", measured),
- * and Cloud Control's update handler calls it: its read model cannot hold the
- * write-only `UseServiceLinkedRole`, so the handler never sees the switch.
- * CloudFormation applies the same change in place by calling
- * `DeregisterResource` and then `RegisterResource` with the new model
- * (CloudTrail, measured), keeping the location's ARN. cdkd does the same through
- * Cloud Control: `DeleteResource` (a deregister) and `CreateResource` with the
- * desired model (a register). Lake Formation permissions granted on the data
- * location survive the deregister (measured).
- *
- * The reverse change (its own role -> the service-linked role) needs nothing
- * here: Cloud Control's update applies it, by the same deregister + register
- * (measured), and that is also what a rollback replay of this switch sends.
+ * Lake Formation UpdateResource cannot leave the service-linked role; switch by deregister +
+ * register, as CloudFormation does.
  */
 export const LAKE_FORMATION_RESOURCE_TYPE = 'AWS::LakeFormation::Resource';
 
-/** The path of Lake Formation's service-linked role, `AWSServiceRoleForLakeFormationDataAccess`. */
 const SERVICE_LINKED_ROLE_PATH = ':role/aws-service-role/lakeformation.amazonaws.com/';
 
-/** The model keys a registration carries besides the role, copied back on a restore. */
 const REGISTRATION_FLAGS = ['WithFederation', 'HybridAccessEnabled'] as const;
 
 function isTrue(value: unknown): boolean {
@@ -48,13 +31,6 @@ function isServiceLinkedRoleArn(value: unknown): boolean {
   return typeof value === 'string' && value.includes(SERVICE_LINKED_ROLE_PATH);
 }
 
-/**
- * Whether the template moves the registration to its own role: the desired
- * side names a role that is not the service-linked one and does not ask for
- * the service-linked role, and the role keys changed. Whether the LIVE
- * registration is on the service-linked role is read separately: that, not
- * the previous record, decides the route.
- */
 export function movesToOwnRole(
   resourceType: string,
   previous: Record<string, unknown>,
@@ -70,7 +46,6 @@ export function movesToOwnRole(
   );
 }
 
-/** The registration to restore when the new one fails: the service-linked role, the live flags. */
 export function serviceLinkedRestoreModel(
   physicalId: string,
   live: Record<string, unknown>
@@ -89,13 +64,11 @@ export interface LakeFormationRoleSwitchInput {
   logicalId: string;
   physicalId: string;
   resourceType: string;
-  /** The desired properties, cleaned for Cloud Control (no nulls). */
   properties: Record<string, unknown>;
   previousProperties: Record<string, unknown>;
   log: IdLogSink;
 }
 
-/** The live registration's model, `'gone'` when Cloud Control says NotFound, `undefined` when unreadable. */
 async function readLiveRegistration(
   provider: CloudControlProvider,
   resourceType: string,
@@ -139,28 +112,13 @@ function createRegistration(
   );
 }
 
-/**
- * Re-register the location with its own role when the live registration is
- * on the service-linked role. Returns the create's final progress event when
- * it did (it takes the update's place), or `undefined` when this update is
- * not such a switch and goes through Cloud Control's update as before.
- *
- * Every update of a registration first reads it. A location Cloud Control
- * reports NotFound (a deploy stopped between this switch's deregister and its
- * register, or a deregister outside cdkd) is registered with the desired
- * model, whichever direction the update goes, instead of failing that update
- * and every later one on NotFound. A deploy whose template holds no change for
- * the registration sends no update, so it cannot see a missing one.
- */
 export async function switchLakeFormationOffServiceLinkedRole(
   provider: CloudControlProvider,
   input: LakeFormationRoleSwitchInput
 ): Promise<ProgressEvent | undefined> {
   const { logicalId, physicalId, resourceType, properties, previousProperties, log } = input;
   if (resourceType !== LAKE_FORMATION_RESOURCE_TYPE) return undefined;
-  // Its own GetResource, not the update's shared live-model read: this one
-  // must tell NotFound apart from an unreadable model. One call per update of
-  // this type only.
+  // Own GetResource: must tell NotFound apart from unreadable.
   const live = await readLiveRegistration(provider, resourceType, physicalId, log);
   if (live === 'gone') {
     log.warn(
@@ -197,14 +155,10 @@ export async function switchLakeFormationOffServiceLinkedRole(
       );
       deregistered = true;
     },
-    // No IAM propagation wait before the register: a role created moments
-    // earlier in the same deploy registers at once (measured: RegisterResource
-    // right after CreateRole, and through Cloud Control's create, 6 of 6).
     second: async () => {
       event = await createRegistration(provider, logicalId, resourceType, properties);
     },
-    // The location is deregistered now. Put the service-linked registration
-    // back, so the record (and a rollback replay) still describes AWS.
+    // Deregistered now: restore the service-linked registration so the record still describes AWS.
     recover: async (registerError) => {
       // The deregister failed: put back only a location it did take away;
       // the deregister's own failure is what propagates.
@@ -222,8 +176,6 @@ export async function switchLakeFormationOffServiceLinkedRole(
           serviceLinkedRestoreModel(physicalId, live)
         );
       } catch (restoreError) {
-        // A create whose wait failed may still have registered the location
-        // (the restore then fails on AlreadyExists): say what AWS holds now.
         const after = await readLiveRegistration(provider, resourceType, physicalId, log);
         const now =
           after === 'gone'

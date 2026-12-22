@@ -1,27 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda DocumentDB event source mapping update integ (issue #1160).
-# Baseline: a disabled DocumentDB mapping with db1 / c1 / UpdateLookup.
-# change: BatchSize 10 -> 20, CollectionName c1 -> c2, FullDocument -> Default.
-#   UpdateEventSourceMapping refuses DatabaseName / CollectionName, so the
-#   update must still succeed, apply BatchSize and FullDocument, keep c1 (as
-#   CloudFormation does) and warn about it. The same template deployed again
-#   warns again, since state records the kept c1.
-# removal: CollectionName and FullDocument leave the block; both stay live, as
-#   CloudFormation keeps them, and cdkd warns about FullDocument.
-# Then destroys clean.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -42,12 +22,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
-# Shared S3 VERSION-sweep helpers (issue #2096): the cluster's master password
-# is templated (a dynamic reference to the generated secret), and the state
-# bucket is versioned.
 . ../s3-versions.sh
 
 STACK="CdkdLambdaEsmDocumentdbExample"
@@ -66,10 +42,8 @@ TIMEOUT_OVERRIDES=(
   --resource-timeout AWS::DocDB::DBInstance=40m
 )
 
-# Best-effort removal of the billable DocDB pair when `cdkd destroy` did not
-# get them. Instance first: a cluster holding an instance refuses its delete,
-# and an instance still creating refuses its own, so each delete waits for a
-# deletable state and is retried. Anything still standing is named loudly.
+# Instance first: a cluster holding an instance, or an instance still creating, refuses delete, so
+# wait and retry.
 delete_docdb_leftovers() { (
   set +eu
   for _ in 1 2 3; do
@@ -120,7 +94,7 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
-    # NONCURRENT only, per ../s3-versions.sh; the success path sweeps all.
+    # Noncurrent versions only here; the success path sweeps all.
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" noncurrent
   fi
   set -eu
@@ -133,14 +107,11 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
 
-# Reads one member of the mapping's DocumentDBEventSourceConfig (or BatchSize).
-# Not silenced: a failed read aborts under `set -e`.
 esm_read() { # usage: esm_read <JMESPath under EventSourceMappings[0]>
   aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
     --query "EventSourceMappings[0].$1" --output text
 }
 
-# Deploys one phase, keeping its output for the warning checks.
 deploy_phase() { # usage: deploy_phase <CDKD_TEST_UPDATE value>
   if ! env CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --yes "${TIMEOUT_OVERRIDES[@]}" 2>&1 | tee "${LOG}"; then
@@ -149,9 +120,6 @@ deploy_phase() { # usage: deploy_phase <CDKD_TEST_UPDATE value>
   fi
 }
 
-# Asserts exactly one DocumentDBEventSourceConfig warning line for the mapping
-# carries <marker>. The sentinel is the mapping's own prefix, so a reworded
-# warning fails here instead of reading as "not warned".
 assert_docdb_warning() { # usage: assert_docdb_warning <marker>
   local sentinel="Mapping (AWS::Lambda::EventSourceMapping): DocumentDBEventSourceConfig"
   local lines
@@ -193,9 +161,6 @@ assert_eq "CollectionName after the change (kept, as CloudFormation keeps it)" \
   "$(esm_read DocumentDBEventSourceConfig.CollectionName)" c1
 assert_docdb_warning "DocumentDBEventSourceConfig.CollectionName cannot be changed on an existing event source mapping"
 
-# State records the kept c1, not the template's c2, so the same template
-# diffs as a change again and the warning repeats (a recorded c2 would deploy
-# as no change, silently).
 echo "==> Deploy (change again: state must still hold the kept CollectionName)"
 deploy_phase change
 assert_docdb_warning "DocumentDBEventSourceConfig.CollectionName cannot be changed on an existing event source mapping"
@@ -208,7 +173,6 @@ assert_eq "FullDocument after its removal (kept, as CloudFormation keeps it)" \
 assert_eq "CollectionName after its removal" "$(esm_read DocumentDBEventSourceConfig.CollectionName)" c1
 assert_docdb_warning "DocumentDBEventSourceConfig.FullDocument was removed from the template; the mapping keeps its current value"
 
-# The subnet group name is generated, so read it off the cluster before destroy.
 SUBNET_GROUP=$(aws docdb describe-db-clusters --db-cluster-identifier "${CLUSTER}" --region "${REGION}" \
   --query 'DBClusters[0].DBSubnetGroup' --output text)
 [ -n "${SUBNET_GROUP}" ] && [ "${SUBNET_GROUP}" != "None" ] \
@@ -241,8 +205,7 @@ VPCS=$(aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Value
   --query 'Vpcs[].VpcId' --output text)
 [ -n "${VPCS}" ] && { echo "FAIL: VPC(s) ${VPCS} tagged ${STACK}/Vpc still exist after destroy" >&2; exit 1; }
 echo "    OK: VPC gone"
-# POLLED, not probed once: `DeleteSecret` is asynchronous, so `describe-secret`
-# can still resolve for a few seconds after a force delete returns.
+# DeleteSecret is asynchronous: describe-secret can still resolve for a few seconds, so poll.
 SECRET_GONE=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET}" --region "${REGION}"; then

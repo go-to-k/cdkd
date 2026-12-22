@@ -1,47 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd creates, updates and destroys a GameLift FleetIQ game server
-# group through its SDK provider (go-to-k/cdkd#7549).
-#
-# Cloud Control's create handler fails for this type (it answers "Resource
-# Handler Internal Failure" without calling CreateGameServerGroup), so before
-# the provider a deploy failed at the group.
-#
-# Phases:
-#   1. Deploy. Assert the group is ACTIVE, the state record and the stack
-#      outputs carry its ARN and its Auto Scaling group ARN, and the declared
-#      balancing strategy, protection policy and tag are live.
-#   1b. Seed the group's record to provisionedBy=cc-api, as a record Cloud
-#      Control wrote would be. The type is a 'cc-broken' sticky exemption, so
-#      the update and destroy below must still reach the SDK provider. Cloud
-#      Control reads the group by the recorded physical id (the parity the
-#      exemption rests on).
-#   2. Update (CDKD_TEST_UPDATE=true): BalancingStrategy, the protection policy
-#      and a tag change in place, and DeleteOption RETAIN is declared. Assert
-#      the live values, the SAME Auto Scaling group ARN (an AWS-minted witness
-#      that the group was not replaced), and the record flipped to sdk.
-#   2b. Removal (CDKD_TEST_REMOVAL=true on top of the update): the two enums
-#      and Tags leave the template. Assert the enums keep their live values and
-#      the tag is removed, as CloudFormation does (A/B on go-to-k/cdkd#7549).
-#   3. Destroy. Assert the group is gone and its Auto Scaling group is still
-#      there: RETAIN was forwarded (GameLift's default SAFE_DELETE removes it).
-#      The retained Auto Scaling group is then deleted here.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -62,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -71,15 +30,13 @@ STACK="CdkdGameLiftGsgExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 GSG_NAME="${STACK}-gsg"
-# GameLift names the Auto Scaling group it builds after the game server group.
+# GameLift derives the Auto Scaling group's name from the game server group's name.
 ASG_NAME="gamelift-gameservergroup-${GSG_NAME}"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 delete_leftovers() { (
   set +eu
-  # The group first (FORCE_DELETE: it never hosts a game server here), then
-  # an Auto Scaling group a RETAIN delete or a failed run left.
   aws gamelift delete-game-server-group --game-server-group-name "${GSG_NAME}" \
     --delete-option FORCE_DELETE --region "${REGION}" >/dev/null 2>&1
   for _ in $(seq 1 60); do
@@ -125,7 +82,6 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# Two default-VPC subnets for the group.
 SUBNETS="$(aws ec2 describe-subnets --region "${REGION}" --filters Name=default-for-az,Values=true \
   --query 'Subnets[0:2].SubnetId' --output text)"
 CDKD_GSG_SUBNETS="$(printf '%s' "${SUBNETS}" | tr '\t' ',')"
@@ -144,7 +100,6 @@ describe() { # usage: describe <JMESPath under GameServerGroup>
     --region "${REGION}" --query "GameServerGroup.$1" --output text
 }
 
-# --- Phase 1: deploy ---------------------------------------------------
 echo "==> Phase 1: deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -158,7 +113,6 @@ case "${ASG_ARN}" in
   *) echo "FAIL: AutoScalingGroupArn is '${ASG_ARN}'" >&2; exit 1 ;;
 esac
 STATE="$(state_json)"
-# The synthesized logical id of the stack's top-level CfnGameServerGroup.
 GSG_LOGICAL="Gsg"
 GSG_TYPE="$(printf '%s' "${STATE}" | jq -r --arg id "${GSG_LOGICAL}" '.resources[$id].resourceType // ""')"
 [ "${GSG_TYPE}" = "AWS::GameLift::GameServerGroup" ] || { echo "FAIL: state has no ${GSG_LOGICAL} game server group (got '${GSG_TYPE}')" >&2; exit 1; }
@@ -176,15 +130,11 @@ TAG="$(aws gamelift list-tags-for-resource --resource-arn "${GSG_ARN}" --region 
 [ "${TAG}" = "initial" ] || { echo "FAIL: tag cdkd-integ is '${TAG}', expected initial" >&2; exit 1; }
 echo "    ${GSG_ARN} ACTIVE, Auto Scaling group recorded and output"
 
-# The drift readback (RoleArn, InstanceDefinitions, the enums, Tags) must
-# match what the deploy recorded, and compare completely: exit 1 is drift (or
-# a failure), 2 an incomplete comparison (an unreadable resource).
 DRIFT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || DRIFT_RC=$?
 [ "${DRIFT_RC}" = "0" ] || { echo "FAIL: cdkd drift exited ${DRIFT_RC} right after the deploy" >&2; exit 1; }
 echo "    cdkd drift reports no drift right after the deploy"
 
-# --- Phase 1b: seed a Cloud Control record -------------------------------
 echo "==> Phase 1b: seed the group record to provisionedBy=cc-api"
 CC_ARN="$(aws cloudcontrol get-resource --type-name AWS::GameLift::GameServerGroup \
   --identifier "${REC_ID}" --region "${REGION}" --query ResourceDescription.Properties --output text | jq -r '.GameServerGroupArn')"
@@ -196,7 +146,6 @@ SEEDED_LAYER="$(state_json | jq -r --arg id "${GSG_LOGICAL}" '.resources[$id].pr
 [ "${SEEDED_LAYER}" = "cc-api" ] || { echo "FAIL: seeding the record to cc-api did not stick (got '${SEEDED_LAYER}')" >&2; exit 1; }
 echo "    ${GSG_LOGICAL} recorded as cc-api; Cloud Control reads it by the same id"
 
-# --- Phase 2: in-place update -------------------------------------------
 echo "==> Phase 2: update (BalancingStrategy, protection, tag, DeleteOption RETAIN)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -213,7 +162,6 @@ REC_OPTION="$(printf '%s' "${STATE}" | jq -r --arg id "${GSG_LOGICAL}" '.resourc
 [ "${REC_OPTION}" = "RETAIN" ] || { echo "FAIL: DeleteOption is not recorded (got '${REC_OPTION}')" >&2; exit 1; }
 echo "    updated in place through the SDK provider; DeleteOption RETAIN recorded"
 
-# --- Phase 2b: removal -----------------------------------------------------
 echo "==> Phase 2b: remove BalancingStrategy, GameServerProtectionPolicy and Tags"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -224,13 +172,11 @@ TAG="$(aws gamelift list-tags-for-resource --resource-arn "${GSG_ARN}" --region 
 [ "${TAG}" = "None" ] || { echo "FAIL: tag cdkd-integ is still '${TAG}' after its removal" >&2; exit 1; }
 echo "    enums kept their live values, the removed tag is gone"
 
-# --- Phase 3: destroy forwards DeleteOption RETAIN -----------------------
 echo "==> Phase 3: destroy"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# The provider waits until the group is gone; GameLift may still list it as
-# DELETED for a while, which counts as gone too.
+# GameLift may still list a deleted group with status DELETED for a while.
 if ! gone_probe aws gamelift describe-game-server-group --game-server-group-name "${GSG_NAME}" --region "${REGION}"; then
   GSG_LEFT="$(describe Status)"
   [ "${GSG_LEFT}" = "DELETED" ] || { echo "FAIL: the group still exists after destroy (status ${GSG_LEFT})" >&2; exit 1; }

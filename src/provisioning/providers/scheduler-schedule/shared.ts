@@ -26,61 +26,40 @@ import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
 import { deadlineRetrySleep } from '../../../deployment/resource-deadline.js';
 
 /**
- * The attribute key under which cdkd records a schedule's AWS creation date
- * (`GetSchedule`'s `CreationDate`, ISO 8601): the only non-secret identity a
- * schedule has, since its ARN embeds the group, which may be secret-derived
- * (and is then recorded redacted). Not a CloudFormation attribute: no
- * template can `Fn::GetAtt` it, and no CloudFormation name contains `:`.
+ * Creation date is a schedule's only non-secret identity (the ARN embeds the group); `:` keeps the
+ * key from colliding with CFn attribute names.
  */
 export const RECORDED_CREATION_DATE_KEY = 'cdkd:CreationDate';
 
-/** The recorded creation date, or `undefined` when the record holds none. */
 export function recordedCreationDate(
   attributes: Readonly<Record<string, unknown>> | undefined
 ): string | undefined {
   const value = attributes?.[RECORDED_CREATION_DATE_KEY];
   if (typeof value !== 'string' || value === '') return undefined;
-  // Only a date this provider wrote: state redaction rewrites any attribute
-  // substring equal to a secret, and a rewritten date would match no schedule,
-  // so the delete would read every schedule of its name as "already gone".
+  // Accept only an exact ISO date: state redaction can rewrite substrings, and a rewritten date
+  // would read the schedule as already gone.
   const parsed = new Date(value);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString() === value ? value : undefined;
 }
 
 /**
- * The identity masker, for a RECORDED value: it masks nothing, so
- * `isSecretDerivedValue` answers from its spelling alone, a `{{resolve:`
- * reference or the whole mask. The mask arm matches state's `***` because
- * `MASK_WALK_DEPTH_CAP_MARKER` (what that function compares with) IS
- * `SECRET_MASK` (pinned by a unit test).
+ * Masks nothing, so secret-derivation is judged by spelling; relies on MASK_WALK_DEPTH_CAP_MARKER
+ * equalling SECRET_MASK.
  */
 export const RECORDED_ONLY = maskerOrIdentity(undefined);
 
-/**
- * A schedule's identity as cdkd compares it: its AWS creation date (in the form
- * cdkd records, `toISOString()`) and its target's ARN and role ARN. The date
- * alone can coincide for two same-named schedules created in one instant
- * (parallel environment deploys), and a target ARN alone is shared by every
- * schedule calling one universal target, queue or function.
- */
 export interface ScheduleIdentity {
   creation: string | undefined;
   targetArn: string | undefined;
   roleArn: string | undefined;
 }
 
-/** A recorded identity field: `undefined` when absent or itself redacted. */
 function usableRecorded(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' && !isSecretDerivedValue(value, RECORDED_ONLY)
     ? value
     : undefined;
 }
 
-/**
- * The recorded target half of a schedule's identity. A field that cannot
- * serve (absent, not a string, or secret-derived and so recorded redacted,
- * matching nothing) is `undefined` and is not compared.
- */
 export function recordedTarget(
   properties: Record<string, unknown> | undefined
 ): Pick<ScheduleIdentity, 'targetArn' | 'roleArn'> {
@@ -92,12 +71,10 @@ export function recordedTarget(
   return { targetArn: usableRecorded(fields['Arn']), roleArn: usableRecorded(fields['RoleArn']) };
 }
 
-/** Does a live schedule carry the recorded creation date? */
 export function sameRecordedDate(live: ScheduleIdentity, recorded: ScheduleIdentity): boolean {
   return live.creation !== undefined && live.creation === recorded.creation;
 }
 
-/** Does a live schedule's identity match the recorded one, field by field? */
 export function sameRecordedIdentity(live: ScheduleIdentity, recorded: ScheduleIdentity): boolean {
   return (
     sameRecordedDate(live, recorded) &&
@@ -106,45 +83,20 @@ export function sameRecordedIdentity(live: ScheduleIdentity, recorded: ScheduleI
   );
 }
 
-/**
- * The `ResourceDeleteResult.reason` for a secret-group schedule whose record
- * has no stack region to scope the search with. Fixed wording: a reason is
- * classified by SUBSTRING (`.claude/rules/provider-delete-path.md`).
- */
+/** Skip reasons are classified by substring; keep the wording fixed. */
 export const NO_REGION_FOR_SCHEDULE_SEARCH_SKIP_REASON =
   'secret-derived group and no recorded region — no delete issued';
 
-/** The same, for a schedule carrying the recorded date but not the recorded target. */
 export const AMBIGUOUS_SCHEDULE_SKIP_REASON =
   'schedule matches the recorded date but not its target — no delete issued';
 
-/**
- * A schedule group as the GroupName refusal prints it (go-to-k/cdkd#4239):
- * named when plain, described otherwise. The mask marker passes through as
- * itself: it is a fixed cdkd literal (pasted, at most a glob that runs
- * nothing), and it says that the group came from a secret.
- */
 export function groupShown(group: string): string {
   return group === SECRET_MASK ? group : plainOrDescribed(group, 'group name');
 }
 
 /**
- * The failure wrap the create / update / delete / getAttribute catches throw.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
- * caller's assumed-role ARN. AWS's own text goes to `debug` through the
- * operation's `maskSecrets` (`mask`), and the wrap is stamped
- * `markRedactedCause`, so the retry classifiers read the withheld text on the
- * `cause` chain. An "already exists" is restated ({@link relayedNameCollision}).
- * A cdkd-authored or transport error keeps its text, masked, stamped only
- * when the mask changed it (`wrapMaskedAwsError`, issue #4244); a non-`Error`
- * throw is withheld like an AWS one, unstamped (it has no chain). The delete
- * checks `ResourceNotFoundException` by type before it wraps.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
+ * AWS error text is persisted and can name role ARNs: keep it out of messages. `build` runs twice
+ * (no side effects) and must pass `error` as cause.
  */
 export function wrapCaughtError(
   this: SchedulerScheduleProvider,
@@ -160,13 +112,6 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-/**
- * Map the CFn property shape to the Scheduler SDK input shape. The two
- * are PascalCase-identical except `StartDate` / `EndDate` (CFn carries
- * ISO strings, read as UTC when offset-less as CFn does, issue #5311; the
- * SDK types `Date`) and the Target's ECS sub-shapes (camelCase islands in
- * the SDK model — see {@link toSdkTarget}, issue #1382).
- */
 export function toSdkFields(
   this: SchedulerScheduleProvider,
   properties: Record<string, unknown>
@@ -197,13 +142,8 @@ export function toSdkFields(
 }
 
 /**
- * Convert the CFn-shaped `Target` blob's ECS sub-shapes to the SDK shape
- * (issue #1382). `@aws-sdk/client-scheduler` is PascalCase except a few
- * camelCase islands the CFn schema spells PascalCase; the SDK serializer
- * silently drops unknown keys, so a Fargate target's
- * `NetworkConfiguration.AwsvpcConfiguration` never reached AWS and
- * CreateSchedule rejected with "Parameter NetworkConfiguration must be
- * specified".
+ * The SDK silently drops unknown keys, and a few Target ECS members are camelCase there though
+ * PascalCase in CFn.
  */
 export function toSdkTarget(
   this: SchedulerScheduleProvider,
@@ -238,12 +178,6 @@ export function toSdkTarget(
   return { ...target, EcsParameters: result } as unknown as Target;
 }
 
-/**
- * Inverse of {@link toSdkTarget} for `readCurrentState`: GetSchedule
- * returns the SDK spellings, but drift compares against the state's CFn
- * spellings — without the re-map every ECS Fargate schedule would report
- * phantom drift on `AwsvpcConfiguration` after deploy.
- */
 export function toCfnTarget(
   this: SchedulerScheduleProvider,
   target: Target
@@ -278,11 +212,6 @@ export function toCfnTarget(
   return { ...raw, EcsParameters: result };
 }
 
-/**
- * Flip the first letter's case on the listed keys of one array item
- * (`Type` <-> `type`, `CapacityProvider` <-> `capacityProvider`); keys
- * not listed (or absent) pass through unchanged.
- */
 export function renameItemKeys(
   this: SchedulerScheduleProvider,
   item: Record<string, unknown>,
@@ -303,7 +232,6 @@ export function renameItemKeys(
   return result;
 }
 
-/** A live schedule's {@link ScheduleIdentity}. Throws what `GetSchedule` throws. */
 export async function readIdentity(
   this: SchedulerScheduleProvider,
   name: string,
@@ -323,14 +251,7 @@ export async function readIdentity(
   };
 }
 
-/**
- * The creation date read back after a write that already succeeded. A
- * NotFound (read-after-write lag) or a throttle is retried briefly: a date
- * left unrecorded strands a secret-group schedule, whose update and delete
- * then have no identity to go on. Any failure that remains records nothing
- * rather than failing the write. The AWS text is not logged: it can quote the
- * group, which may be secret-derived.
- */
+/** Do not log the AWS text: it can quote a secret-derived group. */
 export async function creationDateBestEffort(
   this: SchedulerScheduleProvider,
   logicalId: string,

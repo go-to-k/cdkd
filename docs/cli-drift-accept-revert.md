@@ -37,8 +37,12 @@ last deployed template stay as they were. A resource with no snapshot, recorded
 by an older cdkd, gets one: `--accept` captures it from AWS, as
 [`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed) does, so the template
 properties stay as they were too.
-That keeps your next `cdkd deploy` from undoing what you accepted. A list entry
-added in AWS and accepted is not read as an entry to remove.
+A list entry added in AWS and accepted is not read as an entry to remove.
+
+A later `cdkd deploy` keeps what you accepted as long as the deploy does not
+update that resource. A deploy that updates it for another change sends the
+values in your template, and can put the accepted property back. To keep the
+accepted value, write it into your CDK code.
 
 A `cdkd deploy` running at the same moment cannot be overwritten by this
 write. cdkd saves the state file only if it has not changed since `--accept`
@@ -181,23 +185,17 @@ What to do for each:
 
 ### Types that cannot be reverted in place
 
-Some types report `update-not-supported` every time.
-
-AWS treats these as immutable:
+AWS has no update for some types, so they report `update-not-supported` every
+time. The common ones are:
 
 - `AWS::Lambda::LayerVersion`
 - `AWS::Lambda::Permission` (see
   [A revert never replaces a resource](#a-revert-never-replaces-a-resource))
+- `AWS::Glue::SecurityConfiguration`
 
-cdkd has no in-place update for these:
-
-- `AWS::AppSync::*`
-- `AWS::EFS::*`
-- `AWS::KinesisFirehose::DeliveryStream`
-- `AWS::ApiGatewayV2::*`
-- `AWS::Glue::Database`
-- `AWS::ServiceDiscovery::*`
-- `AWS::ElasticLoadBalancingV2::LoadBalancer`
+Other types report it when the drifted property is fixed at creation, such as
+the `Scheme` of an `AWS::ElasticLoadBalancingV2::LoadBalancer`, or is one that
+cdkd cannot change in place.
 
 Cloud Control cannot update a type in place when a required property is both
 write-only and create-only, such as a DataZone project's `DomainIdentifier`.

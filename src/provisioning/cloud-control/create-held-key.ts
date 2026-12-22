@@ -6,7 +6,6 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { recordSetNameKey } from '../../deployment/cc-create-keys.js';
 import { UNREVIEWED_HELD_KEY_TYPES } from '../unreviewed-safety.generated.js';
 
-/** Match Cloud Control's primaryIdentifier ordering, including composite keys. */
 export function declaredCreateKey(
   resourceType: string,
   properties: Record<string, unknown>
@@ -34,10 +33,8 @@ export function declaredCreateKey(
 }
 
 /**
- * A create handler that may update something existing (#8274) can return
- * its identifier on either SUCCESS or FAILED. Neither proves it created the
- * holder. Refuse before sending whenever the desired state names the whole
- * key, otherwise before adopting the result or deleting a supposed remnant.
+ * A create handler may update an existing resource and return its id on SUCCESS or FAILED: neither
+ * proves ownership.
  */
 export function refuseHeldCreateKey(
   logicalId: string,
@@ -71,8 +68,7 @@ export function refuseHeldCreateKey(
       logicalId
     )
   );
-  // Only the caller's own old copy, never a sibling or an ambiguous AWS
-  // outcome, can enter the existing --replace name-holder proof (#3979).
+  // Only the caller's own old copy may enter the --replace name-holder proof.
   if (phase === 'before' && holder === logicalId) markNameCollision(error);
   throw preflight ? markRefusedBeforeApplying(error) : error;
 }

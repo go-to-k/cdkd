@@ -1,48 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#7238.
-#
-# Cloud Control's read model of an RDS option group lists EVERY setting of
-# each option, and `cdkd drift --revert` replaced `/OptionConfigurations` with
-# that recorded snapshot. RDS refuses a non-modifiable setting
-# ("The setting: SERVER_AUDIT_LOGGING cannot be modified") and a valueless one
-# ("Value cannot be empty for setting: SERVER_AUDIT_INCL_USERS"), so every
-# revert failed. RDS also lists the settings in a new order after a modify,
-# which the drift compare read as drift.
-#
-# Phases:
-#   1. Deploy (SERVER_AUDIT_EVENTS=CONNECT). Premise: Cloud Control
-#      provisioned, and the recorded read model holds SERVER_AUDIT_LOGGING and
-#      a valueless SERVER_AUDIT_INCL_USERS.
-#   2. `cdkd drift` exits 0.
-#   3. Out of band: SERVER_AUDIT_EVENTS=QUERY and the modifiable, undeclared
-#      SERVER_AUDIT_QUERY_LOG_LIMIT=2048. `cdkd drift` exits 1.
-#   4. `cdkd drift --revert -y` exits 0: EVENTS is CONNECT again and
-#      QUERY_LOG_LIMIT is the recorded 1024. `cdkd drift` exits 0 (the
-#      reordered settings are no drift).
-#   5. Out of band: QUERY_LOG_LIMIT=2048, then `cdkd drift --accept -y`, so the
-#      record holds 2048 (and EVENTS, which the same call resets to its
-#      default CONNECT,QUERY). Then out of band EVENTS=QUERY.
-#   6. `cdkd drift --revert -y` exits 0: EVENTS is the recorded CONNECT,QUERY
-#      and QUERY_LOG_LIMIT keeps the recorded 2048 (a revert sending only the
-#      declared setting resets it to its default 1024). `cdkd drift` exits 0.
-#   7. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -73,7 +31,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 DRIFT_LOG=""
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -133,7 +90,6 @@ expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
     exit 1
   fi
 }
-# The logical id of the record whose constructPath is <path>.
 logical_id_at() { # usage: logical_id_at <constructPath>
   jq -r --arg p "$1" '[.resources | to_entries[] | select(.value.constructPath == $p) | .key] | if length == 1 then .[0] else empty end' \
     <<<"${STATE_JSON}"
@@ -175,7 +131,6 @@ if [ -z "${OG}" ]; then
   echo "FAIL: Phase 1: the option group record has no physical id" >&2
   exit 1
 fi
-# Premise: the recorded read model holds what RDS refuses to be sent.
 RECORDED="$(jq -c --arg id "${OG_ID}" '[.resources[$id].observedProperties.OptionConfigurations[].OptionSettings[]
   | select(.Name == "SERVER_AUDIT_LOGGING" or (.Name == "SERVER_AUDIT_INCL_USERS" and (has("Value") | not)))] | length' \
   <<<"${STATE_JSON}")"

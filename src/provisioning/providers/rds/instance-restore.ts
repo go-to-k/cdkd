@@ -14,55 +14,17 @@ import type { RDSProvider } from '../rds-provider.js';
 import { engineLifecycleSupportOf } from './instance-members.js';
 import { declared, positive } from './read-replica.js';
 
-/**
- * go-to-k/cdkd#5640: `DBSnapshotIdentifier` and `DBClusterSnapshotIdentifier`
- * on `AWS::RDS::DBInstance`, the snapshot restore, following CloudFormation's
- * RDS handler (the archived `aws-cloudformation-resource-providers-rds`,
- * `aws-rds-dbinstance` `CreateHandler`, `Translator`, `ResourceModelHelper`,
- * `ImmutabilityHelper`; read from the source, not measured):
- *
- * - CREATE: a non-empty value of either key makes the create a
- *   `RestoreDBInstanceFromDBSnapshot` (`isRestoreFromSnapshot` /
- *   `isRestoreFromClusterSnapshot`), carrying both keys as declared. The
- *   point-in-time keys and a read replica's source are tested first: a
- *   point-in-time key makes a `RestoreDBInstanceToPointInTime`
- *   (`./instance-pitr.ts`), and a declared `SourceDBInstanceIdentifier`
- *   makes a read replica; neither reads a snapshot key.
- * - The engine, when the template declares none, is the snapshot's
- *   (`fetchEngine`: the DB snapshot when declared, else the cluster snapshot).
- *   A DB snapshot is also read when `MultiAZ` is not true: an undeclared
- *   `MultiAZ` is sent as `false`, except for `sqlserver-ee` / `sqlserver-se`,
- *   which keep RDS's default (`getDefaultMultiAzForEngine`). Any read failure
- *   fails the create before anything is made, as the handler's does.
- * - The members the restore call has no room for go out in the same
- *   after-create `ModifyDBInstance` a read replica gets
- *   (`shouldUpdateAfterCreate` covers both; `./read-replica.ts`).
- * - UPDATE: an added or changed key is refused as the handler refuses it,
- *   "Resource is immutable" (`isDBSnapshotIdentifierMutable`); a removed one
- *   changes nothing. Neither is ever sent on an update.
- * - DRIFT: neither key is read back (DescribeDBInstances names no source
- *   snapshot).
- */
-
-/** The snapshot keys, in the order the handler tests them. */
 export const SNAPSHOT_RESTORE_KEYS = [
   'DBSnapshotIdentifier',
   'DBClusterSnapshotIdentifier',
 ] as const;
 
 export interface InstanceSnapshotRestore {
-  /** At least one of the two is set. */
   dbSnapshotIdentifier: string | undefined;
   dbClusterSnapshotIdentifier: string | undefined;
 }
 
-/**
- * The snapshot restore a template declares, `undefined` when it declares
- * neither key (absent or empty, as the handler's `hasValue` reads them). A
- * value that is not a string (an unresolved intrinsic, a list) is refused
- * before any call, on a state replay too: falling through would create an
- * EMPTY instance where a restore was meant.
- */
+/** Refuse non-strings on state replay too: falling through would create an EMPTY instance. */
 export function readInstanceSnapshotRestore(
   properties: Record<string, unknown>,
   resourceType: string,
@@ -88,7 +50,6 @@ export function readInstanceSnapshotRestore(
   return { dbSnapshotIdentifier, dbClusterSnapshotIdentifier };
 }
 
-/** The declared snapshot keys, for the warning a read replica's create gives (it reads neither). */
 export function declaredSnapshotKeys(properties: Record<string, unknown>): string[] {
   return SNAPSHOT_RESTORE_KEYS.filter((key) => {
     const value = properties[key];
@@ -96,23 +57,13 @@ export function declaredSnapshotKeys(properties: Record<string, unknown>): strin
   });
 }
 
-/** What the restore reads before its call: the engine and the `MultiAZ` it sends. */
 export interface SnapshotRestoreSource {
-  /** The declared engine, else the snapshot's. */
   engine: string | undefined;
-  /** The declared value, else the handler's default for the engine; `undefined` sends none. */
   multiAZ: boolean | undefined;
 }
 
 const MIRRORING_SQL_SERVER_ENGINES: ReadonlySet<string> = new Set(['sqlserver-ee', 'sqlserver-se']);
 
-/**
- * The snapshot reads CloudFormation's create makes before the restore call
- * (`fetchEngine`, then `fetchDBSnapshot` for the `MultiAZ` default). Each is
- * the handler's plain describe by the declared identifier; a snapshot it does
- * not list is refused, and any other failure stops the create before anything
- * is made.
- */
 export async function readSnapshotRestoreSource(
   this: RDSProvider,
   properties: Record<string, unknown>,
@@ -200,7 +151,6 @@ export async function readSnapshotRestoreSource(
   return { engine, multiAZ };
 }
 
-/** The handler's `isSqlServer`: an unknown engine counts as SQL Server. */
 function isSqlServer(engine: string | undefined): boolean {
   return engine === undefined || engine.includes('sqlserver');
 }
@@ -209,7 +159,6 @@ function isOracleCdbEngine(engine: string | undefined): boolean {
   return engine === 'oracle-ee-cdb' || engine === 'oracle-se2-cdb';
 }
 
-/** What {@link snapshotRestoreInput} needs beyond the declared bag. */
 export interface SnapshotRestoreParts {
   readonly identifier: string;
   readonly restore: InstanceSnapshotRestore;
@@ -222,13 +171,6 @@ export interface SnapshotRestoreParts {
   };
 }
 
-/**
- * `RestoreDBInstanceFromDBSnapshot`, as `Translator.restoreDbInstanceFromSnapshotRequest`
- * builds it from the declared members cdkd's SDK route handles (an undeclared
- * one is left out). The storage members go out unless the engine is SQL
- * Server (they then ride the after-create ModifyDBInstance), and an Oracle CDB
- * engine is left to the snapshot (the follow-up sends it).
- */
 export function snapshotRestoreInput(
   properties: Record<string, unknown>,
   parts: SnapshotRestoreParts
@@ -297,15 +239,6 @@ export function snapshotRestoreInput(
   };
 }
 
-/**
- * The declared keys a snapshot restore does not apply: cdkd does not send them
- * on the restore, and the after-create ModifyDBInstance does not carry them,
- * so the snapshot (or nothing) decides them (CloudFormation's archived handler
- * sends none of them either; some are newer RestoreDBInstanceFromDBSnapshot
- * members than it). `MasterUsername`
- * and `StorageEncrypted` are compared against the restored instance instead
- * ({@link snapshotRestoredDifferences}).
- */
 export function unusedSnapshotRestoreKeys(properties: Record<string, unknown>): string[] {
   return [
     'KmsKeyId',
@@ -323,21 +256,11 @@ export function unusedSnapshotRestoreKeys(properties: Record<string, unknown>): 
   });
 }
 
-/**
- * The declared keys only CloudFormation's after-create ModifyDBInstance
- * carries (`modifyDbInstanceAfterCreateRequest`) that do not by themselves
- * call for it (`shouldUpdateAfterCreate`): when nothing else does, the handler
- * sends no follow-up and they are not applied, so cdkd sends none either and
- * names them. A read replica's create carries the Database Insights and
- * Performance Insights members itself, a point-in-time restore's
- * `MaxAllocatedStorage`.
- */
 export function followUpOnlyKeys(
   properties: Record<string, unknown>,
   kind: 'replica' | 'restore' | 'pitr'
 ): string[] {
   return [
-    // A point-in-time restore carries it on its own call.
     ...(kind === 'pitr' ? [] : ['MaxAllocatedStorage']),
     'AllowMajorVersionUpgrade',
     'MasterUserSecret',
@@ -350,8 +273,6 @@ export function followUpOnlyKeys(
       : []),
   ].filter((key) => {
     const value = properties[key];
-    // As the follow-up trigger reads them (`./read-replica.ts`): a number only
-    // when positive, the secret only for the KmsKeyId it carries.
     if (key === 'MaxAllocatedStorage' || key === 'PerformanceInsightsRetentionPeriod') {
       return positive(value);
     }
@@ -362,10 +283,6 @@ export function followUpOnlyKeys(
   });
 }
 
-/**
- * The declared keys the restored instance does not hold, read off the restore
- * call's own answer (no extra call): the snapshot decides them.
- */
 export function snapshotRestoredDifferences(
   properties: Record<string, unknown>,
   instance: DBInstance
@@ -394,12 +311,6 @@ export function snapshotRestoredDifferences(
   return differences;
 }
 
-/**
- * Whether a create-time key holds a value an update could be asked to apply:
- * a string key when non-empty (`StringUtils.isNullOrEmpty`), and
- * `UseLatestRestorableTime` only when true (`isUseLatestRestorableTimeMutable`
- * treats any other value as mutable).
- */
 function createTimeKeySet(key: string, value: unknown): boolean {
   if (key === 'UseLatestRestorableTime') return coerceCfnBoolean(value) === true;
   return value != null && value !== '';
@@ -410,30 +321,15 @@ function sameCreateTimeValue(key: string, a: unknown, b: unknown): boolean {
   return key === 'UseLatestRestorableTime' && coerceCfnBoolean(a) === coerceCfnBoolean(b);
 }
 
-/**
- * The create-time keys (`keys`) an update adds or changes, which the handler
- * fails as "Resource is immutable" (`isDBSnapshotIdentifierMutable`,
- * `isDBClusterSnapshotIdentifierMutable`, and the point-in-time keys'
- * `is*Mutable`): mutable only when unchanged or removed (unset on the desired
- * side).
- */
 export function changedCreateTimeKeys(
   keys: readonly string[],
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   /**
-   * The deploy's own answer (`UpdateContext.changedProperties`): the record
-   * keeps a secret-derived value as its `{{resolve:...}}` token and a `NoEcho`
-   * one as `***`, which never equals the resolved desired value. Absent (a
-   * direct call), the two bags are compared. A value equal to the record is
-   * never a change (an update the engine forces names every key).
+   * Records keep secrets as `{{resolve:...}}` or `***`, so prefer changedProperties; a value equal
+   * to the record is never a change.
    */
   changedProperties?: ReadonlySet<string>,
-  /**
-   * `UpdateContext.noEchoOnlyChangedProperties`: named only for a fresh
-   * `NoEcho` value cdkd cannot compare with the recorded mask. Not refused:
-   * nothing is sent for the key either way.
-   */
   noEchoOnly?: ReadonlySet<string>
 ): string[] {
   return keys.filter((key) => {
@@ -446,11 +342,6 @@ export function changedCreateTimeKeys(
   });
 }
 
-/**
- * The create-time keys {@link changedCreateTimeKeys} leaves alone only
- * because the change set names them for an unconfirmed `NoEcho` value: they
- * may have changed, which an update cannot apply, so the caller warns.
- */
 export function unconfirmedCreateTimeKeys(
   keys: readonly string[],
   properties: Record<string, unknown>,

@@ -17,37 +17,37 @@
      src/cli/commands/import/observed-capture.ts
 
    Code map:
-     Head      read-state.ts:76 a read after own write takes up to
-               OWN_WRITE_HEAD_ATTEMPTS HEADs; read-state.ts:109 the last 404
+     Head      read-state.ts:45 a read after own write takes up to
+               OWN_WRITE_HEAD_ATTEMPTS HEADs; read-state.ts:71 the last 404
                is RESOURCE_NOT_FOUND
-     Confirm   read-state.ts:96 a 404 HEAD is confirmed by one GET
+     Confirm   read-state.ts:60 a 404 HEAD is confirmed by one GET
                (ConfirmByGet)
-     Miss      observed-capture.ts:201 (not found) and :211 (threw) mark the
-               read missed; observed-capture.ts:281 settleOwnWriteRead stamps
+     Miss      observed-capture.ts:147 (not found) and :157 (threw) mark the
+               read missed; observed-capture.ts:202 settleOwnWriteRead stamps
                the record (MarkMissed); the rollback replay's re-create takes
-               the same stamp (replay-observed-refresh.ts:164, :167)
-     Pending   create.ts:447 the record is BUILT with the marker
+               the same stamp (replay-observed-refresh.ts:97, :100)
+     Pending   create.ts:340 the record is BUILT with the marker
                (baselinePendingField, PendingMark); the drain replaces it with
                the baseline.  A deploy that fails or is interrupted after the
                write and before the drain (`--no-rollback`, Ctrl-C, a kill
                after a per-resource save) saves the record as built
                (FailBeforeDrain)
-     Report    observed-capture-missed.ts:39 captureMissedOf: drift reports a
+     Report    observed-capture-missed.ts:16 captureMissedOf: drift reports a
                marked record with no baseline as not compared (the drift
                command's compare step), never clean
-     Seed      expected-baseline.ts:103 baselineHoldingExpected: a fresh read
+     Seed      expected-baseline.ts:47 baselineHoldingExpected: a fresh read
                becomes the baseline with the record's claim at each
                difference drift reports (SeedExpected).  Its writers:
-     Refresh   observed-capture.ts:322 the deploy-start refresh of a record
+     Refresh   observed-capture.ts:217 the deploy-start refresh of a record
                with no baseline (observed-capture-expected.ts), a NO_CHANGE
                deploy after a missed or failed capture
      Update    the same install for the read after an in-place update, at
                the keys it left unchanged (UpdateOther)
-     Import    import/observed-capture.ts:490 a migrated row's deployed
+     Import    import/observed-capture.ts:198 a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read
-     Revert    replay-observed-refresh.ts:198 a rollback in-place revert's
-               re-read; replay-revert-unapplied.ts:66 the keys it sent, :86 a
+     Revert    replay-observed-refresh.ts:122 a rollback in-place revert's
+               re-read; replay-revert-unapplied.ts:37 the keys it sent, :56 a
                key AWS is still changing is no evidence
 
    AWS traits (per run):

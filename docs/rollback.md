@@ -119,7 +119,7 @@ or `cdkd rollback <stack> --revert-failed` retries the revert. Under
 
 ### What a rollback cannot bring back
 
-A rollback restores the stack's resources and their configuration. Three
+A rollback restores the stack's resources and their configuration. Four
 things are outside its reach:
 
 - **A deleted resource.** Once the deploy has deleted a resource, the
@@ -141,6 +141,15 @@ things are outside its reach:
   properties cdkd recorded at the last deploy. cdkd does not read the live
   resource first. If someone edited the resource in the console before the
   failed deploy, that edit is not restored.
+- **A secret a new copy minted.** A resource the deploy updated with a secret
+  that a new copy of another resource created, such as an
+  `AWS::IAM::AccessKey` rotated by a `Serial` change, keeps it. cdkd never
+  stored the previous secret
+  ([An access key's secret](state-management-secrets.md#an-access-key-s-secret)),
+  so the rollback sends nothing, reports a failure, and keeps the new copy
+  and the resources reading it as the deploy left them. A re-run refuses the same
+  way: finish the rotation with `cdkd deploy`, which then deletes the old
+  copy, or leave the resource as it is with `--orphan`.
 
 ### Resources with a `DeletionPolicy`
 

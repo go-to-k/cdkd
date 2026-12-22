@@ -5,12 +5,7 @@ import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
-/**
- * Exports a queue's URL and ARN (CDK's automatic strong references); phase 2
- * renames it, which replaces it.
- *
- * covers: AWS::SQS::Queue
- */
+/** covers: AWS::SQS::Queue */
 export class ProducerStack extends cdk.Stack {
   readonly queue: sqs.Queue;
   constructor(scope: Construct, id: string, props: cdk.StackProps & { updated: boolean }) {
@@ -22,12 +17,8 @@ export class ProducerStack extends cdk.Stack {
 }
 
 /**
- * A function that imports the queue's URL into its environment, an event
- * source mapping on the queue, and the IAM grant both need. With `fail`, a
- * queue AWS refuses (`MessageRetentionPeriod` above its 14-day maximum),
- * created after the function, so the deploy fails once the function moved
- * onto the new queue and rolls back to the imported values of phase 1.
- *
+ * The queue's over-14-day MessageRetentionPeriod is deliberate: AWS refuses it, forcing a
+ * rollback.
  * covers: AWS::Lambda::Function
  * covers: AWS::Lambda::EventSourceMapping
  * covers: AWS::IAM::Role

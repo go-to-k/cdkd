@@ -1,120 +1,6 @@
-/**
- * Codegen + CI critic: does every SDK provider's `update()` path reach each
- * property it handles? (issue #6611)
- *
- * THE GAP THIS CLOSES
- * -------------------
- * The most common `severity:high` class of late 2026-10 was an update that
- * silently never reaches AWS: the provider writes a property on create, the
- * diff shows the change, the deploy reports success, and AWS keeps the old
- * value (#5140, #5299, #5313, #5354, #5357, #5365, #5438, #5446). The property
- * coverage (`gen-property-coverage.ts`) records what create OR update writes,
- * so it cannot tell the update path apart.
- *
- * CLASSIFICATION (per SDK provider type x handled top-level property)
- * -------------------------------------------------------------------
- *   - update        — a read of the property on the `update()` path reaches
- *                     an EFFECT: it is sent, its change is refused
- *                     (`ResourceUpdateNotSupportedError`, which the deploy
- *                     engine turns into a replacement), or it is warned about.
- *                     The three are not told apart; each means the change is
- *                     not dropped silently.
- *   - replacement   — the diff replaces the resource for any change of it:
- *                     `replacementProperties` in cdkd's replacement rules
- *                     (`src/analyzer/replacement-rules/rules.ts`), or
- *                     create-only in the committed CFn schema while the rules
- *                     neither mark it updateable nor give it a conditional
- *                     predicate (`DiffCalculator`'s fallback order). A
- *                     CONDITIONAL replacement is not one: its in-place branch
- *                     still needs the update path.
- *   - allow-listed  — an {@link UPDATE_PATH_ALLOW_LIST} entry with its reason.
- *   - gap           — none of the above: a change would be dropped silently.
- *                     BLOCKS CI.
- * A `this.x()` call the walk cannot resolve also BLOCKS CI: the code behind it
- * is unseen, so the row's verdicts would rest on a partial read.
- *
- * WHAT IS WALKED (offline, TypeScript AST)
- * ----------------------------------------
- * From `update()`, transitively: `this.x` to class members and resolvable
- * base classes; `fn.call(this, ...)` and `this.x()` mixins to companion-file
- * `this:` functions (`scripts/provider-companion-files.ts`); any identifier
- * resolving to a module-level function or variable of its file, or to a
- * relative `import` under `src/`. Not walked: other classes (SDK clients, the
- * logger, `ReplacementRulesRegistry`), `*.generated.ts` modules, and the
- * declarative provider tables (DECLARATIVE_FIELDS), each of which names
- * properties without acting on them.
- *
- * WHEN A READ COUNTS (an effect position)
- * ---------------------------------------
- * A read is `<expr>.Prop`, `<expr>['Prop']`, a destructured `{ Prop }`, or the
- * string `'Prop'` anywhere but an object-literal key. It counts only in an
- * effect position:
- *   - inside a `new XCommand(...)`, `.send(...)`, `waitUntil*(...)`,
- *     `new ResourceUpdateNotSupportedError(...)` or `.warn(...)`;
- *   - in an argument a resolvable callee hands on to an effect itself (per
- *     PARAMETER, from the callee's own body), or any argument of a call that
- *     is a sink, takes a callback holding one, or is the value of an effect;
- *   - in the condition of an `if` / loop / `?:` / `&&` guarding a branch the
- *     type can take that REFUSES, or warns unless that branch is an early
- *     `return` (a "nothing to do" path). A branch that only SENDS does not
- *     count its guard: that is change detection, and the property counts only
- *     if the send (or a local it consumes) carries it — unless both arms send,
- *     so the value picks the call (`if (on) Enable else Disable`, or a switch
- *     with two sending cases);
- *   - in the value of a local that reaches an effect position (grown to a
- *     fixpoint), including a request local a helper fills: the parameter it
- *     binds is seeded as consumed in that helper;
- *   - for `const { a } = helper()`, only under the returned keys used.
- * A table under a negation in a guard (`!MUTABLE.has(key)`) and a string
- * compared with `!==` there name what the guarded refusal EXEMPTS: not reads.
- * So a property read only by change detection or validation (a `changed('X')`
- * flag guarding a send that does not carry it, a `typeof` refusal of a
- * malformed value) is a gap.
- *
- * A class handling several types is narrowed per type: an `if` / `switch` /
- * `?:` (through `&&` / `||`) comparing `resourceType` with an `'AWS::X::Y'`
- * literal walks only the branches the type can take, an early `return` on
- * such a test ends that type's walk of the block, and `TABLE[resourceType]` /
- * `MAP.get(resourceType)` over a literal keyed table walks only the entry,
- * and so does such a table referenced whole (#8040: the nested-stack update
- * reaches the removal ledger a generic check looks a child's type up in).
- *
- * BOUNDS
- * ------
- * Positions, not values: a read in an effect position need not be what the
- * effect carries (a same-named field of an AWS response, a property only
- * interpolated into a warning). A call whose result an effect consumes walks
- * its callee whole. A callee's parameters are judged per call site but not
- * per path inside it. A dispatch is an `if` / `else`, an early-return arm
- * before a sending tail, or a switch with two sending cases; two SIBLING ifs
- * toggling on one property (`if (on && !was) Enable; if (!on && was) Disable`)
- * are not one, so that shape reads as a gap. An early-return arm whose
- * condition reads the previous side is change detection, not a dispatch. The
- * other way, a dispatch still counts its condition when it is an if / else
- * change test whose arms both send, when one arm's send carries other
- * properties, when one arm sends the wrong command, or when a switch case
- * that should send was emptied to a `break` while two others still send. A
- * change refused with any error but
- * `ResourceUpdateNotSupportedError` is not a refusal here (a `ProvisioningError`
- * is also what a validation throws), so it would read as a gap. Only
- * TOP-LEVEL properties are classified: a nested
- * member an update drops (#5365's replica settings) is out of reach; the
- * sdk-wire harness (`tests/unit/provisioning/sdk-wire-*.ts`) pins what a call
- * carries.
- *
- * Writes `docs/_generated/update-path-coverage.{json,md}`; `--check` fails on
- * any `gap` and on a stale allow-list entry (one whose property is no longer a
- * gap), so a fix has to delete its entry and the critic then pins it.
- *
- * Usage:
- *   node --experimental-strip-types scripts/gen-update-path-coverage.ts          # write the matrix
- *   node --experimental-strip-types scripts/gen-update-path-coverage.ts --check  # fail on a gap
- */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-// `typescript-v6` is an npm alias of typescript@6 — TS7 no longer ships the
-// stable JS compiler API (see the note in gen-property-coverage.ts).
 import ts from 'typescript-v6';
 import { parseProviderSource } from './gen-property-coverage.ts';
 import { escapeCell } from './markdown-table.ts';
@@ -133,18 +19,6 @@ export interface AllowListEntry {
   readonly rationale: string;
 }
 
-/**
- * `AWS::X::Y#Prop` -> why the update path deliberately does not read it.
- * Every entry must still be a gap: `--check` refuses a stale one.
- *
- * Three kinds, each a change that has nothing to send:
- *   - DELETE-TIME input: read by `delete()` from the record, which the update
- *     rewrites, so the next delete honours the new value — as CloudFormation's
- *     delete handler reads its model.
- *   - CREATE-TIME input with no update member, where CloudFormation's update
- *     also leaves the resource as it is (measured where the reason says so).
- *   - REFUSED by a shape this walk cannot attribute to one property.
- */
 const DELETE_TIME = (reader: string): AllowListEntry => ({
   rationale: `delete-time input: ${reader} reads it from the record the update rewrites`,
 });
@@ -265,20 +139,13 @@ export const UPDATE_PATH_ALLOW_LIST: ReadonlyMap<string, AllowListEntry> = new M
 
 export const allowKey = (resourceType: string, prop: string): string => `${resourceType}#${prop}`;
 
-// ---------------------------------------------------------------------------
-// Module index: the declarations an identifier in walked code can resolve to.
-// ---------------------------------------------------------------------------
-
 interface ModuleInfo {
   readonly file: string;
   readonly sf: ts.SourceFile;
-  /** Module-level function / variable declarations by name. */
   readonly decls: Map<string, ts.Node>;
-  /** Local import name -> the resolved module file and the imported name. */
   readonly imports: Map<string, { file: string; name: string }>;
 }
 
-/** A source loader, injectable so unit tests run on in-memory files. */
 export interface SourceHost {
   read(file: string): string | null;
 }
@@ -287,7 +154,6 @@ const diskHost: SourceHost = {
   read: (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null),
 };
 
-/** `./x.js` from `from` -> the `.ts` file it names, or null outside the host. */
 function resolveImport(from: string, spec: string, host: SourceHost): string | null {
   if (!spec.startsWith('.')) return null;
   const base = resolve(dirname(from), spec);
@@ -349,7 +215,6 @@ export class ModuleIndex {
         stmt.exportClause &&
         ts.isNamedExports(stmt.exportClause)
       ) {
-        // `export { a as b } from './x.js'`: a re-export is resolvable through.
         const target = resolveImport(file, stmt.moduleSpecifier.text, this.host);
         if (target === null) continue;
         for (const el of stmt.exportClause.elements) {
@@ -362,7 +227,6 @@ export class ModuleIndex {
     return info;
   }
 
-  /** The declaration `name` resolves to in `file`, following imports. */
   resolve(file: string, name: string, depth = 0): { file: string; node: ts.Node } | null {
     if (depth > 8) return null;
     const mod = this.get(file);
@@ -375,22 +239,15 @@ export class ModuleIndex {
   }
 }
 
-// ---------------------------------------------------------------------------
-// The update-path walk.
-// ---------------------------------------------------------------------------
-
 /**
- * Is `e` the resource type under update — the `resourceType` parameter (or a
- * `type` alias)? Narrowing keys on this name only: an `'AWS::X::Y'` compared
- * with anything else (a referenced resource's `Type`) says nothing about which
- * type this update serves, and narrowing on it would skip a live branch.
+ * Narrow only on the resource type under update; a referenced resource's `Type` says nothing about
+ * it.
  */
 export function isResourceTypeOperand(e: ts.Expression): boolean {
   const name = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : null;
   return name === 'resourceType' || name === 'type';
 }
 
-/** The `'AWS::X::Y'` literal the resource type is compared against, with polarity. */
 function typeComparison(expr: ts.Expression): { literal: string; equal: boolean } | null {
   let e = expr;
   while (ts.isParenthesizedExpression(e)) e = e.expression;
@@ -416,11 +273,6 @@ function typeComparison(expr: ts.Expression): { literal: string; equal: boolean 
   return null;
 }
 
-/**
- * Which branches of a condition the type under classification can take, or
- * null when the condition does not test the resource type. `&&` / `||` chains
- * narrow through a resource-type comparison in either operand.
- */
 export function branchReach(
   expr: ts.Expression,
   resourceType: string
@@ -446,12 +298,10 @@ export function branchReach(
     : { then: l.then || r.then, else: l.else && r.else };
 }
 
-/** Does a case clause's statement list end the switch (a braced body included)? */
 export function endsClause(statements: ts.NodeArray<ts.Statement> | readonly ts.Statement[]): boolean {
   const last = statements[statements.length - 1];
   if (!last) return false;
   if (ts.isBlock(last)) return endsClause(last.statements);
-  // `if (...) return a; else return b;`: ends only when BOTH arms do.
   if (ts.isIfStatement(last)) {
     return (
       last.elseStatement !== undefined &&
@@ -462,10 +312,6 @@ export function endsClause(statements: ts.NodeArray<ts.Statement> | readonly ts.
   return ts.isBreakStatement(last) || ts.isReturnStatement(last) || ts.isThrowStatement(last);
 }
 
-/**
- * Is `this.x` invoked or handed on as a function here: `this.x()`, or
- * `this.x.call(...)` / `.apply(...)` / `.bind(...)`?
- */
 function isInvokedOrBound(n: ts.PropertyAccessExpression): boolean {
   const p = n.parent;
   if (ts.isCallExpression(p) && p.expression === n) return true;
@@ -476,7 +322,6 @@ function isInvokedOrBound(n: ts.PropertyAccessExpression): boolean {
   );
 }
 
-/** Is `node` an object-literal KEY (a name, not a read)? */
 function isObjectLiteralKey(node: ts.Node): boolean {
   const p = node.parent;
   if (!p) return false;
@@ -488,31 +333,19 @@ function isObjectLiteralKey(node: ts.Node): boolean {
 export interface WalkInput {
   readonly cls: ts.ClassDeclaration;
   readonly file: string;
-  /** `this:`-typed companion functions by name, with their file. */
   readonly companions: ReadonlyMap<string, { file: string; fn: ts.FunctionDeclaration }>;
   readonly index: ModuleIndex;
 }
 
 export interface WalkOutput {
-  /** Every name the update path reads (see the file header). */
   readonly reads: ReadonlySet<string>;
-  /** False when neither the class nor a resolvable base declares `update`. */
   readonly hasUpdate: boolean;
-  /**
-   * `this.x(...)` calls reached from `update()` that resolve to no member, no
-   * base-class member and no companion function. What runs behind one is
-   * invisible, so a property read only there would be a false gap — and, the
-   * other way, a confident classification would rest on code never seen.
-   */
   readonly unresolved: ReadonlySet<string>;
 }
 
 /**
- * Provider fields that DECLARE property names rather than act on them: the
- * coverage tables (`handledProperties` lists every property, and two update
- * paths iterate it for a no-op check) and the removal tables, which assert
- * what update() does on a removal. Walking one would count every name it
- * lists as read, so a claim would stand in for the code it describes.
+ * These declare property names without acting on them; walking one would count every listed name
+ * as read.
  */
 const DECLARATIVE_FIELDS: ReadonlySet<string> = new Set([
   'handledProperties',
@@ -521,11 +354,6 @@ const DECLARATIVE_FIELDS: ReadonlySet<string> = new Set([
   'removalHandledInUpdate',
 ]);
 
-/**
- * The callable / initialised members of `cls` and of every base class it
- * `extends` that resolves through the module index, nearest declaration
- * first, each with the file its body must resolve identifiers in.
- */
 export function classMembers(
   cls: ts.ClassDeclaration,
   file: string,
@@ -554,13 +382,9 @@ export function classMembers(
   return out;
 }
 
-/** What a subtree can do, following the calls it makes. */
 interface Effect {
-  /** Sends to AWS (`new XCommand`, `.send`, `waitUntil*`) or refuses (`ResourceUpdateNotSupportedError`). */
   readonly hard: boolean;
-  /** Refuses the change (`ResourceUpdateNotSupportedError`). */
   readonly refuse: boolean;
-  /** Warns (`.warn(...)`, `replayWarn(...)`, a local `warn(...)`). */
   readonly warn: boolean;
 }
 const NO_EFFECT: Effect = { hard: false, refuse: false, warn: false };
@@ -570,7 +394,6 @@ const orEffect = (a: Effect, b: Effect): Effect => ({
   warn: a.warn || b.warn,
 });
 
-/** The sink a call or `new` is, if any. */
 function sinkOf(n: ts.Node): Effect | null {
   if (ts.isNewExpression(n) && ts.isIdentifier(n.expression)) {
     const name = n.expression.text;
@@ -591,14 +414,12 @@ function sinkOf(n: ts.Node): Effect | null {
   return null;
 }
 
-/** Does a statement list end by leaving the function (an early `return`)? */
 function exitsEarly(node: ts.Node): boolean {
   const statements = ts.isBlock(node) ? node.statements : [node as ts.Statement];
   const last = statements[statements.length - 1];
   return last !== undefined && ts.isReturnStatement(last);
 }
 
-/** The local variable / parameter an assignment target or receiver is rooted in. */
 function rootName(e: ts.Expression): string | null {
   let cur: ts.Expression = e;
   for (;;) {
@@ -611,7 +432,6 @@ function rootName(e: ts.Expression): string | null {
   return ts.isIdentifier(cur) ? cur.text : null;
 }
 
-/** Names a binding (identifier or destructuring pattern) introduces. */
 function boundNames(name: ts.BindingName): string[] {
   if (ts.isIdentifier(name)) return [name.text];
   return name.elements.flatMap((el) => (ts.isOmittedExpression(el) ? [] : boundNames(el.name)));
@@ -622,7 +442,6 @@ const isAssignment = (n: ts.Node): n is ts.BinaryExpression =>
   n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
   n.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
 
-/** A mutating call on a local collection: `ops.push(x)`, `m.set(k, v)`, `Object.assign(t, x)`. */
 function mutatedRoot(n: ts.CallExpression): string | null {
   const callee = n.expression;
   if (!ts.isPropertyAccessExpression(callee)) return null;
@@ -635,14 +454,8 @@ function mutatedRoot(n: ts.CallExpression): string | null {
   return null;
 }
 
-/** A resource type key (`'AWS::X::Y'`); a `Type#Path` or `AWS::Region` key is not one. */
 const TYPE_KEY = /^AWS::[A-Za-z0-9]+::[A-Za-z0-9]+$/;
 
-/**
- * The literal key `n` is indexed by, when it is the table of `n['<key>']`,
- * `n.get('<key>')` or `n.has('<key>')`; else `null` (a whole reference, or a
- * computed key).
- */
 function literalTableKey(n: ts.Identifier): string | null {
   const p = n.parent;
   if (ts.isElementAccessExpression(p) && p.expression === n) {
@@ -661,7 +474,6 @@ function literalTableKey(n: ts.Identifier): string | null {
   return null;
 }
 
-/** Walk `update()` of one class for one resource type. */
 export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutput {
   const { cls, file, companions, index } = input;
   const members = classMembers(cls, file, index);
@@ -671,7 +483,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
 
   const reads = new Set<string>();
 
-  /** The declaration a callee or reference resolves to, with its file. */
   const resolveTarget = (n: ts.Node, nodeFile: string): { node: ts.Node; file: string } | null => {
     if (ts.isPropertyAccessExpression(n) && n.expression.kind === ts.SyntaxKind.ThisKeyword) {
       const member = members.get(n.name.text);
@@ -696,24 +507,19 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
     }
     if (ts.isIdentifier(n) && !isDeclarationName(n)) {
       const hit = index.resolve(nodeFile, n.text);
-      // Another CLASS is not followed: those are the infrastructure an update
-      // uses (SDK clients, the logger, `ReplacementRulesRegistry`, whose rules
-      // table names nearly every property), and a `this` in one is not the
-      // provider's. Nor a GENERATED module: `property-coverage.generated.ts`
-      // and `create-only-snapshot.generated.ts` name every type's properties.
+      // Do not follow classes (e.g. `ReplacementRulesRegistry`) or generated modules: they name
+      // nearly every property.
       if (hit && !ts.isClassDeclaration(hit.node) && !hit.file.endsWith('.generated.ts')) return hit;
     }
     return null;
   };
 
-  // ---- what a subtree can do (memoized per declaration) ----
   const effectMemo = new Map<ts.Node, Effect>();
   const effectOf = (node: ts.Node, nodeFile: string, locals?: Map<string, ts.Node>): Effect => {
     let acc = NO_EFFECT;
     const seen = new Set<ts.Node>();
     const visitE = (n: ts.Node, f: string, loc: Map<string, ts.Node> | undefined): void => {
       if (acc.hard && acc.refuse && acc.warn) return;
-      // Per-type narrowing, as in the reading walk.
       if (ts.isIfStatement(n) || ts.isConditionalExpression(n)) {
         const condition = ts.isIfStatement(n) ? n.expression : n.condition;
         const reach = branchReach(condition, resourceType);
@@ -752,7 +558,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
       };
       const target = resolveTarget(n, f);
       if (target && (ts.isCallExpression(n.parent) || ts.isCallExpression(n))) follow(target.node, target.file);
-      // A local closure called by name: `const apply = async () => send(...)`.
       if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && loc?.has(n.expression.text)) {
         follow(loc.get(n.expression.text)!, f);
       }
@@ -761,9 +566,8 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
     visitE(node, nodeFile, locals);
     return acc;
   };
-  // A declaration reached again while it is still being computed (a cycle)
-  // answers NO_EFFECT for now; every frame that saw such a provisional answer
-  // is left uncached, so a later question recomputes it in full.
+  // Cycles answer NO_EFFECT provisionally; frames that saw one stay uncached so they are
+  // recomputed.
   const inProgress: ts.Node[] = [];
   const provisional = new Set<ts.Node>();
   const declEffect = (decl: ts.Node, declFile: string): Effect => {
@@ -782,13 +586,11 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
     return e;
   };
 
-  // ---- the reading walk ----
   type Mode = 'effect' | 'plain';
   const walked = new Map<ts.Node, Set<string>>();
   const NO_SEED: ReadonlySet<string> = new Set();
 
-  // Which parameters of a callee its own body hands to an effect (memoized;
-  // `null` while being computed, read as "all", so a cycle can only add reads).
+  // `null` while being computed is read as "all", so a cycle can only add reads.
   const paramMemo = new Map<string, ReadonlySet<string> | null>();
   const nodeIds = new Map<ts.Node, number>();
   const consumedParams = (
@@ -829,18 +631,8 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
     const locals = localDeclarations(root);
     const requestLocals = requestDeclarations(root);
     const subtreeEffect = (n: ts.Node): Effect => effectOf(n, rootFile, locals);
-    // A guarded block counts when it sends or refuses, or warns without being
-    // an early-exit "nothing to do" path.
-    // A guarded branch makes its condition a read when it REFUSES or WARNS
-    // about the change (a warning on an early-exit skip path does not). A
-    // branch that only SENDS does not: the guard is change detection, and the
-    // property counts only if the send (or a local it consumes) carries it.
-    // An early-return dispatch must test the VALUE: its "other arm" is the
-    // rest of the update, which nearly always sends something, so a condition
-    // reading the previous side there (a `previousProperties` read, a local or
-    // closure derived from one) is change detection. An if / else keeps both
-    // arms in one statement, so its toggle (`if (on && !wasOn) Put else if
-    // (!on && wasOn) Delete`) still dispatches.
+    // An early-return dispatch must test the VALUE: a condition reading the previous side there is
+    // change detection.
     const previousNames = previousDerived(root);
     const testsValue = (condition: ts.Expression): boolean => {
       let tainted = false;
@@ -860,18 +652,13 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
       return e.refuse || (e.warn && !exitsEarly(n));
     };
 
-    // Locals whose value reaches an effect, grown to a fixpoint.
     const consumed = new Set<string>([...seed].filter((k) => !k.startsWith(RETURN_KEY)));
     const returnKeysFor = new Map<ts.CallExpression, Set<string>>();
     const earlyDispatch = new Set<ts.IfStatement>();
     const run = (collect: boolean): void => {
       const visit = (n: ts.Node, eff: boolean, cond: boolean, neg: boolean): void => {
-        // Per-type narrowing.
         if (ts.isIfStatement(n)) {
           const reach = branchReach(n.expression, resourceType);
-          // The condition counts when a branch this type can take refuses or
-          // warns, or when it DISPATCHES: both arms send, so the value picks
-          // the call (`if (on) Enable else Disable`).
           const condEff =
             eff ||
             ((!reach || reach.then) && guards(n.thenStatement)) ||
@@ -901,8 +688,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
               ? c.expression.text
               : null;
           if (isResourceTypeOperand(n.expression) && clauses.some((c) => literalOf(c) !== null)) {
-            // Enter at the matching label (or `default` when none matches) and
-            // fall through until a clause ends in break / return / throw.
             let start = clauses.findIndex((c) => literalOf(c) === resourceType);
             if (start < 0) start = clauses.findIndex((c) => ts.isDefaultClause(c));
             if (start >= 0) {
@@ -960,7 +745,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
         if (ts.isBinaryExpression(n)) {
           const op = n.operatorToken.kind;
           if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
-            // `cond && doIt()`: the left side guards the right.
             visit(n.left, eff || guards(n.right), cond || guards(n.right), neg);
             visit(n.right, eff, cond, neg);
             return;
@@ -984,8 +768,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
         if (ts.isVariableDeclaration(n)) {
           const names = boundNames(n.name);
           const live = eff || names.some((v) => consumed.has(v));
-          // `const { a, b } = helper(...)` with only `a` used: the helper's
-          // returned `a` is what reaches an effect, not everything it reads.
           const call = n.initializer ? unwrapCall(n.initializer) : undefined;
           if (!eff && call && ts.isObjectBindingPattern(n.name)) {
             const keys = new Set<string>();
@@ -1004,7 +786,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
             return;
           }
           if (n.initializer) visit(n.initializer, live, false, false);
-          // A destructuring read counts only for a binding whose value is used.
           if (!ts.isIdentifier(n.name)) visitBinding(n.name, eff);
           return;
         }
@@ -1040,7 +821,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
           n.expression.name.text === 'get' &&
           n.arguments.length === 1
         ) {
-          // `TABLE.get(resourceType)`: only this type's entry.
           const entry = keyedEntry(n.expression.expression, n.arguments[0]!, rootFile);
           if (entry) {
             if (!collect) walkUnit(entry.node, entry.file, eff ? 'effect' : 'plain');
@@ -1060,19 +840,12 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
               : NO_EFFECT;
           const mutated = ts.isCallExpression(n) ? mutatedRoot(n) : null;
           const args = n.arguments ?? [];
-          // The arguments count when the call sends, refuses or warns: itself,
-          // through its callee, through a callback handed to it (`diff(prev.X,
-          // next.X, (cfg) => put(cfg))`), or by filling a request a send
-          // consumes (`fill(input, properties)` before `send(new X(input))`).
           const composesEffect = args.some((a) => {
             const e = subtreeEffect(a);
             return e.hard || e.warn;
           });
           const base =
             eff || sink !== null || (mutated !== null && consumed.has(mutated)) || composesEffect;
-          // Per argument, through the callee's own use of the parameter it binds:
-          // a flag handed to a sending function counts only if that function's
-          // body hands its parameter on to the send.
           const calleeUnit = target ?? (local ? { node: local, file: rootFile } : null);
           const fn = calleeUnit ? signatureOf(calleeUnit.node) : undefined;
           const viaCall =
@@ -1090,7 +863,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
             const last = params[params.length - 1];
             return params[j] ?? (last?.dotDotDotToken ? last : undefined);
           };
-          // A request local handed in is filled there: seed its parameter.
           const seedNames = new Set<string>();
           for (const k of returnKeysFor.get(n as ts.CallExpression) ?? []) seedNames.add(RETURN_KEY + k);
           args.forEach((a, i) => {
@@ -1100,8 +872,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
             if (fills && param) {
               for (const name of boundNames(param.name)) seedNames.add(name);
             }
-            // A delegator forwarding a seeded rest parameter (`...args`)
-            // seeds every parameter from there on.
             if (ts.isSpreadElement(a) && ts.isIdentifier(a.expression) && seed.has(a.expression.text)) {
               for (let j = i - offset; j < params.length; j++) {
                 if (j >= 0) for (const name of boundNames(params[j]!.name)) seedNames.add(name);
@@ -1133,8 +903,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
           return;
         }
         if (ts.isFunctionLike(n) && n !== root) {
-          // A closure: its body is reached when it is called (a consumed local)
-          // or when it sits in an effect position (a callback handed to a send).
           const declName =
             ts.isVariableDeclaration(n.parent) && ts.isIdentifier(n.parent.name) ? n.parent.name.text : null;
           const body = (n as ts.FunctionLikeDeclaration).body;
@@ -1142,17 +910,10 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
           return;
         }
 
-        // Reads, and the references that make a local consumed.
         if (ts.isIdentifier(n) && !isDeclarationName(n)) {
           if (collect && eff) consumed.add(n.text);
           if (!collect) {
             const target = resolveTarget(n, rootFile);
-            // A table keyed by resource type, referenced whole (a ledger a
-            // generic check looks a CHILD resource's type up in, #8040): an
-            // entry of another type names that type's properties, never this
-            // one's, so only this type's entry is walked. A lookup by a literal
-            // key (`T.get('AWS::Other::Type')`) walks that key's entry, none for a
-            // key no type spells (`'AWS::Region'`, `'Type#Path'`).
             const entryFor = target ? typeKeyedTable(target.node) : null;
             const key = entryFor ? literalTableKey(n) : null;
             const walked =
@@ -1167,8 +928,8 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
                     file: target.file,
                   }
                 : target;
-            // A table under a negation in a guard (`!MUTABLE.has(key)`) names the
-            // properties the guarded refusal EXEMPTS, which is no read of them.
+            // A table under a negation in a guard (`!MUTABLE.has(key)`) names what the refusal
+            // EXEMPTS: not a read.
             if (walked) walkUnit(walked.node, walked.file, eff && !(cond && neg) ? 'effect' : 'plain');
           }
         } else if (ts.isPropertyAccessExpression(n)) {
@@ -1185,7 +946,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
           if (!collect && eff && ts.isStringLiteralLike(n.argumentExpression)) {
             reads.add(n.argumentExpression.text);
           }
-          // `TABLE[resourceType]`: only this type's entry.
           const entry = keyedEntry(n.expression, n.argumentExpression, rootFile);
           if (entry) {
             if (!collect) walkUnit(entry.node, entry.file, eff ? 'effect' : 'plain');
@@ -1203,12 +963,8 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
         ts.forEachChild(n, (c) => visit(c, eff, cond, neg));
       };
 
-      // Statements in order, with early-return narrowing: after
-      // `if (resourceType === 'A') return ...;` the rest is not type A's.
       const visitStatements = (statements: readonly ts.Statement[], eff: boolean): void => {
         statements.forEach((st, i) => {
-          // `if (on) { send(Enable); return; } send(Disable);`: an early-exit
-          // arm that sends, before a tail that sends, is a dispatch too.
           if (
             ts.isIfStatement(st) &&
             !st.elseStatement &&
@@ -1239,7 +995,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
           if (!ts.isIdentifier(el.name)) visitBinding(el.name, eff);
         }
       };
-      // `.get(resourceType)` on a keyed table: only this type's entry.
       const visitRootBody = (): void => {
         const body = ts.isFunctionLike(root) ? (root as ts.FunctionLikeDeclaration).body : root;
         if (body) visit(body, mode === 'effect', false, false);
@@ -1256,23 +1011,15 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
     return { consumed, settle, run };
   }
 
-  /**
-   * A module-level table keyed by resource type, as `[keys, entryFor]`: a
-   * `new Map([['AWS::X::Y', value], ...])`, an array of such
-   * `['AWS::X::Y', value]` tuples (a `measuredTable(...)` batch), or an
-   * object literal keyed by `'AWS::X::Y'`. Every entry must be keyed, or it is
-   * not one. `entryFor` answers this walk's type's entry, or an empty node.
-   */
   const typeKeyedTable = (decl: ts.Node): ((type: string) => ts.Node) | null => {
-    // (TYPE_KEY: a `Type#Path` or `AWS::Region` key is not a resource type.)
     if (!ts.isVariableDeclaration(decl) || !decl.initializer) return null;
     let init: ts.Expression = decl.initializer;
     while (ts.isAsExpression(init) || ts.isSatisfiesExpression(init) || ts.isParenthesizedExpression(init)) {
       init = init.expression;
     }
     const tuples = (list: ts.ArrayLiteralExpression): ((type: string) => ts.Node) | null => {
-      // Exactly `[type, value]` pairs with distinct keys: a longer row can name
-      // another type past its key, and a repeated key holds two entries.
+      // Require exact `[type, value]` pairs with distinct keys: longer rows can name another type;
+      // repeats hold two entries.
       const keyed = list.elements.filter(
         (e): e is ts.ArrayLiteralExpression =>
           ts.isArrayLiteralExpression(e) &&
@@ -1287,7 +1034,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
         keyed.find((e) => (e.elements[0] as ts.StringLiteralLike).text === type)?.elements[1] ??
         ts.factory.createNull();
     };
-    // `new Map([['AWS::X::Y', value], ...])`.
     if (
       ts.isNewExpression(init) &&
       ts.isIdentifier(init.expression) &&
@@ -1297,13 +1043,9 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
     ) {
       return tuples(init.arguments[0]);
     }
-    // `[['AWS::X::Y', value], ...]`.
     if (ts.isArrayLiteralExpression(init)) return tuples(init);
     if (ts.isObjectLiteralExpression(init)) {
-      // A spread holds entries this walk cannot see.
       if (init.properties.some(ts.isSpreadAssignment)) return null;
-      // Every key a distinct `'AWS::X::Y'` literal, as in the tuple form: a
-      // non-type key (`shared: [...]`) is read by every type.
       const entries = init.properties.filter(
         (p): p is ts.PropertyAssignment =>
           ts.isPropertyAssignment(p) && ts.isStringLiteralLike(p.name) && TYPE_KEY.test(p.name.text)
@@ -1318,7 +1060,6 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
     return null;
   };
 
-  /** `TABLE[resourceType]` / `TABLE.get(resourceType)` on a literal keyed table -> the entry. */
   const keyedEntry = (
     table: ts.Expression,
     key: ts.Expression,
@@ -1335,10 +1076,8 @@ export function walkUpdatePath(input: WalkInput, resourceType: string): WalkOutp
 }
 
 /**
- * Locals a unit builds a request in: `const input = { ... }` / `[]` /
- * `new Map()`. Only such a local, handed to a helper and later consumed by an
- * effect, makes that helper a request filler; a parameter forwarded to a
- * delegate does not (every update delegates its `logicalId`).
+ * Only a locally built request makes a helper a request filler; forwarded parameters like
+ * `logicalId` must not.
  */
 function requestDeclarations(root: ts.Node): Set<string> {
   const out = new Set<string>();
@@ -1362,13 +1101,6 @@ function requestDeclarations(root: ts.Node): Set<string> {
   return out;
 }
 
-/**
- * Names in a unit derived from the PREVIOUS or LIVE side: a parameter or
- * local named `previous*` / `prev*` / `old*` / `current*` / `cur*` / `live*` /
- * `existing*` / `recorded*` / `observed*`, and, to a fixpoint, a local whose value or a
- * closure whose body reads one (`const oldX = coerce(previousProperties.X)`,
- * `const changed = (k) => props[k] !== previousProperties[k]`).
- */
 function previousDerived(root: ts.Node): Set<string> {
   const names = new Set<string>();
   const isPrevName = (n: string): boolean =>
@@ -1406,10 +1138,8 @@ function previousDerived(root: ts.Node): Set<string> {
   return names;
 }
 
-/** A seed entry naming a returned object key the caller consumes. */
 const RETURN_KEY = 'return:';
 
-/** The call an initializer or return value is (through `await`, parens, `as`). */
 function unwrapCall(e: ts.Expression): ts.CallExpression | undefined {
   let cur = e;
   while (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isAwaitExpression(cur)) {
@@ -1418,7 +1148,6 @@ function unwrapCall(e: ts.Expression): ts.CallExpression | undefined {
   return ts.isCallExpression(cur) ? cur : undefined;
 }
 
-/** The function a resolved unit (a body, a declaration, a closure) is the body of. */
 function signatureOf(node: ts.Node): ts.SignatureDeclaration | undefined {
   if (ts.isFunctionLike(node)) return node;
   if (ts.isVariableDeclaration(node) && node.initializer && ts.isFunctionLike(node.initializer)) {
@@ -1428,7 +1157,6 @@ function signatureOf(node: ts.Node): ts.SignatureDeclaration | undefined {
   return undefined;
 }
 
-/** The local `const name = <function>` declarations directly inside a unit. */
 function localDeclarations(root: ts.Node): Map<string, ts.Node> {
   const out = new Map<string, ts.Node>();
   const visit = (n: ts.Node): void => {
@@ -1466,10 +1194,6 @@ function isDeclarationName(n: ts.Identifier): boolean {
   return ts.isImportSpecifier(p) || ts.isImportClause(p);
 }
 
-// ---------------------------------------------------------------------------
-// Replacement rules (parsed, not imported: the script stays bootstrap-free).
-// ---------------------------------------------------------------------------
-
 export interface RuleSets {
   readonly replacement: ReadonlySet<string>;
   readonly updateable: ReadonlySet<string>;
@@ -1477,11 +1201,8 @@ export interface RuleSets {
 }
 
 /**
- * `this.rules.set('AWS::X::Y', { replacementProperties: new Set([...]),
- * updateableProperties: new Set([...]), conditionalReplacements: new Map([[...]]) })`
- * per type. A `rules.set` this cannot read REFUSES: a silently missed
- * `replacementProperties` would only hide gaps, but a missed `updateable`
- * entry would invent replacements and hide real gaps too.
+ * An unreadable `rules.set` must throw: a missed `updateable` entry would invent replacements and
+ * hide real gaps.
  */
 export function parseReplacementRules(source: string): Map<string, RuleSets> {
   const sf = ts.createSourceFile('rules.ts', source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
@@ -1494,7 +1215,6 @@ export function parseReplacementRules(source: string): Map<string, RuleSets> {
     }
     const arr = e.arguments?.[0];
     if (arr === undefined) return s;
-    // `new Map(['A', 'B'].map((p) => [p, predicate]))`: the keys are the array's.
     if (
       kind === 'Map' &&
       ts.isCallExpression(arr) &&
@@ -1565,16 +1285,11 @@ export function parseReplacementRules(source: string): Map<string, RuleSets> {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Classification.
-// ---------------------------------------------------------------------------
-
 export type Status = 'update' | 'replacement' | 'allow-listed' | 'gap';
 
 export interface PropertyRow {
   readonly property: string;
   readonly status: Status;
-  /** For `replacement`: `rule` (replacementProperties) or `create-only` (schema). */
   readonly via?: 'rule' | 'create-only';
   readonly rationale?: string;
 }
@@ -1584,13 +1299,7 @@ export interface TypeRow {
   readonly file: string;
   readonly className: string;
   readonly properties: readonly PropertyRow[];
-  /**
-   * Handled names the committed schema lists as no writable top-level
-   * property (absent, or read-only): a template cannot change one, so it is
-   * not classified, but it is counted rather than dropped unseen.
-   */
   readonly outsideSchema: readonly string[];
-  /** See {@link WalkOutput.unresolved}. A non-empty list BLOCKS CI. */
   readonly unresolved: readonly string[];
 }
 
@@ -1625,17 +1334,14 @@ export function classifyProperty(
 
 export interface ClassifyInput {
   readonly file: string;
-  /** The provider's companion files (`scripts/provider-companion-files.ts`). */
   readonly companions: readonly string[];
   readonly index: ModuleIndex;
   readonly rules: ReadonlyMap<string, RuleSets>;
   readonly schema: (resourceType: string) => SchemaFacts | null;
   readonly allowList?: ReadonlyMap<string, AllowListEntry>;
-  /** The repo-relative name rows carry. */
   readonly displayFile?: string;
 }
 
-/** Classify every (type, handled property) of every class in one provider file. */
 export function classifyFile(input: ClassifyInput): TypeRow[] {
   const { file, index, rules, schema } = input;
   const allowList = input.allowList ?? UPDATE_PATH_ALLOW_LIST;
@@ -1665,14 +1371,10 @@ export function classifyFile(input: ClassifyInput): TypeRow[] {
       const handled = parseProviderSource(n.getText(), file).handled;
       for (const [resourceType, props] of handled) {
         const facts = schema(resourceType);
-        // Fail closed: a type without a committed schema would drop out with
-        // every gap it has (scripts/refresh-cfn-schemas.mjs captures one).
         if (!facts) {
           throw new Error(`${resourceType} (${input.displayFile ?? file}) has no CFn schema fixture`);
         }
         const walk = walkUpdatePath({ cls: n, file, companions, index }, resourceType);
-        // Fail closed: a provider class whose update() cannot be found would
-        // otherwise drop out of the matrix, and its gaps with it.
         if (!walk.hasUpdate) {
           throw new Error(
             `${n.name.text} (${input.displayFile ?? file}) handles ${resourceType} but no update() ` +
@@ -1738,14 +1440,12 @@ export function findGaps(report: UpdatePathCoverageReport): string[] {
   );
 }
 
-/** `Class (Type): callee` for every unresolved `this.x()` call. BLOCKS CI. */
 export function findUnresolved(report: UpdatePathCoverageReport): string[] {
   return report.types.flatMap((t) =>
     t.unresolved.map((u) => `${t.className} (${t.resourceType}): this.${u}()`)
   );
 }
 
-/** Allow-list keys that no longer name an `allow-listed` row. */
 export function findStaleAllowEntries(
   report: UpdatePathCoverageReport,
   allowList: ReadonlyMap<string, AllowListEntry> = UPDATE_PATH_ALLOW_LIST
@@ -1775,7 +1475,6 @@ function loadSchema(resourceType: string): SchemaFacts | null {
   };
 }
 
-/** The matrix as `gen:update-path-coverage` builds it from the real tree. */
 export function loadReport(host: SourceHost = diskHost): UpdatePathCoverageReport {
   const index = new ModuleIndex(host);
   const rules = parseReplacementRules(readFileSync(RULES_FILE, 'utf8'));

@@ -1,11 +1,3 @@
-/**
- * The `REPLACEMENT_EVIDENCE` rows (`./evidence.ts`) for the candidates only
- * the CloudFormation reference names, "Update requires: Updates are not
- * supported" (go-to-k/cdkd#8047), measured on go-to-k/cdkd#8058. Each A/B ran
- * the same change through a CloudFormation change set and execution and
- * through cdkd, in us-east-1, and read AWS back; a replacement reads as a new
- * physical id. A candidate no probe can reach says why.
- */
 import { type ReplacementEvidence, cannotProbe, conditional, update } from './evidence-rows.ts';
 
 const CODESTAR = cannotProbe(
@@ -84,14 +76,6 @@ export const DOCS_NOT_SUPPORTED_EVIDENCE: ReadonlyArray<readonly [string, Replac
     EVS
   ),
   ...rows('AWS::Organizations::Account', ['AccountName', 'Email', 'RoleName'], ORGANIZATIONS),
-  // Lightsail Instance (Cloud Control route): each change set read Modify,
-  // Replacement False, and executed UPDATE_COMPLETE under the same ARN with
-  // AWS keeping the old value (read-only CpuCount / RamSizeInGb / Location /
-  // State / MonthlyTransfer, and each member of an attached disk): CloudFormation
-  // ignores them. Adding a disk element attached the disk and emptying
-  // `Disks` detached it, under CloudFormation and cdkd alike. cdkd updated in
-  // place with the same read-back, except the SizeInGb step, whose patch
-  // carried read-only members (#8073).
   ...rows(
     'AWS::Lightsail::Instance',
     [
@@ -109,24 +93,13 @@ export const DOCS_NOT_SUPPORTED_EVIDENCE: ReadonlyArray<readonly [string, Replac
     update('cfn-measured', 8058)
   ),
   ['AWS::Lightsail::Instance#Hardware.Disks.*.SizeInGb', update('cfn-measured', 8058, 8073)],
-  // CloudFormation replaced the log group (a new generated name) on every
-  // class change, a removal from INFREQUENT_ACCESS included, while the change
-  // set read Replacement False; a removal from STANDARD kept it. The removal
-  // was re-measured on the Cloud Control route (#8648), where no provider
-  // refusal runs: the diff now plans each class change as a replacement, and
-  // the stateful guard still asks for --force-stateful-recreation.
   ['AWS::Logs::LogGroup#LogGroupClass', conditional('cfn-measured', 8058, 8648)],
-  // Adding, changing and removing a tag: UPDATE_COMPLETE under the same id
-  // with the tags read back as written, and cdkd the same.
   ...[
     'AWS::ServiceDiscovery::HttpNamespace',
     'AWS::ServiceDiscovery::PrivateDnsNamespace',
     'AWS::ServiceDiscovery::PublicDnsNamespace',
     'AWS::ServiceDiscovery::Service',
   ].map((type) => [`${type}#Tags`, update('cfn-measured', 8058)] as const),
-  // Each member change failed CloudFormation's update ("Template linked
-  // policy definition cannot be updated", rolled back, same PolicyId), and
-  // cdkd's update failed with the same message: neither replaces.
   ...rows(
     'AWS::VerifiedPermissions::Policy',
     [
@@ -143,14 +116,6 @@ export const DOCS_NOT_SUPPORTED_EVIDENCE: ReadonlyArray<readonly [string, Replac
       8058
     ),
   ],
-  // DynamoDB indexes (cdkd's SDK providers): every member change of an
-  // existing index rolled CloudFormation's update back under the same table
-  // ("Cannot update VI's properties", "Cannot update a GSI's KeySchema or
-  // Projection"; an IndexName change: "Cannot perform more than one index
-  // creation or deletion in a single update"), while the change set read
-  // Replacement False. Neither replaces the table: cdkd refuses each
-  // definition change with nothing applied, and applies an IndexName change
-  // as a drop and re-create of the index, which CloudFormation rolls back.
   ...rows(
     'AWS::DynamoDB::Table',
     [...VECTOR_INDEX_MEMBERS, 'VectorIndexes.*.Projection.NonKeyAttributes'],

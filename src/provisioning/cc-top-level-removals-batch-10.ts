@@ -1,18 +1,4 @@
-/**
- * #8040 batch 10, us-east-1. Each comparison removed one property through
- * Cloud Control (an SDK-backed type moved there with `--recreate-via-cc-api`
- * and held with `--pin-cc-api`) and through CloudFormation, and read the
- * service API before and after. Types measured in an earlier batch keep their
- * rows there and use the constants below.
- *
- * A refusal is unconditional only where no sibling can lift it. Where a
- * sibling's presence lifts it, the row is refused only in the measured shape
- * (`onlyWhileDeclared` / `onlyWhileUndeclared`, or `onlyWhileMemberDeclared`
- * for a sibling's member, #8673); where any other sibling value or the
- * removed value decides, the row stays unmeasured.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-10 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-10 (dated in scripts/cfn-verdicts.ts) */
 import { refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_11 } from './cc-top-level-removals-batch-11.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -21,11 +7,6 @@ const BATCH_10 = { measuredOn: '2026-12-19', evidence: '#8040' } as const;
 export const RESET_10: CcRemovalMeasurement = { ...BATCH_10, verdict: 'reset' };
 export const KEPT_10: CcRemovalMeasurement = { ...BATCH_10, verdict: 'kept-cfn-parity' };
 
-/**
- * #8672: AWS stores no value in the measured shape, and CloudFormation
- * completed the removal (#8040 batch 10). Re-measured through Cloud Control
- * with the removal sent: the update completed and AWS still held nothing.
- */
 export function neverHeld8672(
   onlyWhileValue: NonNullable<CcRemovalMeasurement['onlyWhileValue']>
 ): CcRemovalMeasurement {
@@ -38,7 +19,6 @@ type Condition = Pick<
   'onlyWhileDeclared' | 'onlyWhileUndeclared' | 'onlyWhileMemberDeclared'
 >;
 
-/** CloudFormation failed the removal (a Cloud Control-only type); Cloud Control failed it or reported success while AWS kept the value. */
 export function refused10(
   cause: string,
   nextStep: string,
@@ -47,7 +27,6 @@ export function refused10(
   return { ...BATCH_10, verdict: 'refuse-cfn-fails', cause, nextStep, ...when };
 }
 
-/** As {@link refused10}, on a type whose SDK provider decides its own route. */
 export function refusedViaCc10(
   cause: string,
   nextStep: string,
@@ -56,11 +35,6 @@ export function refusedViaCc10(
   return { ...refused10(cause, nextStep, when), onlyViaCloudControl: true };
 }
 
-/**
- * CloudFormation completed the removal and AWS kept the value, while the
- * Cloud Control `remove` failed or cleared it (#8169): the update leaves the
- * key out of its patch. Each was re-deployed with this omission in #8040.
- */
 export function omitted10(
   reason: string,
   onlyWhileUndeclared?: readonly string[]
@@ -73,9 +47,7 @@ export function omitted10(
   };
 }
 
-// Glue reads one job capacity back under all four keys (#8643). A lone
-// `remove` left the handler re-sending the others, so the job kept its
-// capacity where CloudFormation resets it to 10 DPUs (G.1X, 10 workers).
+// Glue reads one job capacity back under all four keys, so a lone `remove` keeps the capacity.
 const GLUE_CAPACITY = ['AllocatedCapacity', 'MaxCapacity', 'NumberOfWorkers', 'WorkerType'];
 const otherCapacityKeys = (key: string): readonly string[] =>
   GLUE_CAPACITY.filter((other) => other !== key);
@@ -96,8 +68,6 @@ export const GLUE_JOB_CAPACITY_10: Readonly<Record<string, CcRemovalMeasurement>
   WorkerType: glueWorkers('WorkerType', 'NumberOfWorkers'),
 };
 
-// CloudWatch rejects an alarm left without a member its form needs. Each
-// row names the siblings whose presence makes another form valid.
 const SINGLE_METRIC_ALTERNATIVES = ['Metrics', 'EvaluationCriteria'];
 function alarmMember(property: string, alternatives: readonly string[]): CcRemovalMeasurement {
   return refusedViaCc10(
@@ -128,8 +98,6 @@ export const ALARM_10: Readonly<Record<string, CcRemovalMeasurement>> = {
   Threshold: alarmMember('Threshold', ['ThresholdMetricId', 'EvaluationCriteria']),
 };
 
-// A VTL function needs its version and both templates (each also in an S3
-// location); a JavaScript one needs its code.
 const VTL_FUNCTION_NEXT = 'keep it, or switch the function to a JavaScript Runtime and Code';
 export const APPSYNC_FUNCTION_10: Readonly<Record<string, CcRemovalMeasurement>> = {
   Code: refused10(
@@ -184,8 +152,6 @@ export const APPSYNC_RESOLVER_10: Readonly<Record<string, CcRemovalMeasurement>>
   ),
 };
 
-// Measured on a task with Targets; a task without targets may omit both. An
-// empty Targets list counts as declared and is refused too (unmeasured).
 function maintenanceTaskLimit(property: string): CcRemovalMeasurement {
   return refused10(
     `Systems Manager requires ${property} on a maintenance window task with targets`,
@@ -204,8 +170,6 @@ export const MANAGED_LOGIN_SETTINGS_10 = refused10(
   { onlyWhileUndeclared: ['UseCognitoProvidedValues'] }
 );
 
-// As batch 8's DefaultRouteTableAssociation: CloudFormation sends an empty
-// modification, while Cloud Control reports success and AWS keeps the value.
 export const TRANSIT_GATEWAY_SG_REFERENCING_10: CcRemovalMeasurement = {
   ...refused10(
     'CloudFormation sends an empty transit gateway modification that EC2 rejects, and Cloud Control reports success while the gateway keeps the setting',
@@ -227,7 +191,6 @@ export const TRANSIT_GATEWAY_SG_REFERENCING_10: CcRemovalMeasurement = {
   onlyWhileSetUnchanged: 'TransitGatewayCidrBlocks',
 };
 
-// EC2 needs exactly one target on a route.
 // cfn-verdict: cc-top-level-removal-refusals-batch-10
 const ROUTE_TARGETS = [
   'CarrierGatewayId',
@@ -259,7 +222,6 @@ function gatewayAttachment(property: string, other: string): CcRemovalMeasuremen
   );
 }
 
-// Cloud Control keeps the subnets and reports success.
 // cfn-verdict: cc-top-level-removal-refusals-batch-10
 function loadBalancerSubnets(property: string, other: string): CcRemovalMeasurement {
   return refusedViaCc10(
@@ -309,11 +271,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
       Error: GLUE_CATALOG,
     },
   ],
-  [
-    'AWS::EC2::EIP',
-    // The instance association is released, as under CloudFormation.
-    { InstanceId: RESET_10, Tags: RESET_10 },
-  ],
+  ['AWS::EC2::EIP', { InstanceId: RESET_10, Tags: RESET_10 }],
   ['AWS::EC2::InstanceConnectEndpoint', { Tags: RESET_10 }],
   [
     'AWS::EC2::NatGateway',
@@ -322,10 +280,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
         'EC2 rejects an empty AvailabilityZoneAddresses on a regional NAT gateway',
         'keep AvailabilityZoneAddresses in the template'
       ),
-      // The read model pairs each secondary allocation with its private
-      // address. With the addresses undeclared too, both are removed and the
-      // address is released, as under CloudFormation; a lone remove failed in
-      // the handler. With them declared, CloudFormation fails too (#8660).
       // cfn-verdict: cc-top-level-removal-refusals-batch-10
       SecondaryAllocationIds: {
         ...refusedViaCc10(
@@ -501,7 +455,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
       Description: RESET_10,
       ManagedPolicyArns: RESET_10,
       MaxSessionDuration: KEPT_10,
-      // IAM reports the unset value as MaxSessionDuration's.
       MaxSigninSessionDuration: RESET_10,
       PermissionsBoundary: RESET_10,
       Policies: RESET_10,
@@ -598,7 +551,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
     {
       DeliveryPolicy: RESET_10,
       FilterPolicy: RESET_10,
-      // Refused alone and together with FilterPolicy.
       FilterPolicyScope: refusedViaCc10(
         'SNS rejects a null filter policy scope',
         'keep FilterPolicyScope in the template'

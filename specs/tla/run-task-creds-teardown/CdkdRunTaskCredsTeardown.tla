@@ -14,21 +14,21 @@
      src/cli/commands/local-profile-credentials-file.ts
 
    Code map (command.ts unless named):
-     Begin    :629-630 (Guard: `if (cleanupPromise || state.closing) return;`
+     Begin    #runTask (Guard: `if (cleanupPromise || state.closing) return;`
               before `channelsInFlight = resolveTaskCredentialChannels(...)`)
-     Mkdir    local-profile-credentials-file.ts:175 (`mkdtemp`, then the write)
-     Resolve  :646 (`channels = await channelsInFlight`); with SkipStart =
+     Mkdir    local-profile-credentials-file.ts#writeProfileCredentialsFile (`mkdtemp`, then the write)
+     Resolve  #runTask (`channels = await channelsInFlight`); with SkipStart =
               "early" (e2961c05c..19ef07023) a start check followed it here
-     Prepare  :658 and :665, the awaits between the resolution and the start
+     Prepare  #runTask, the awaits between the resolution and the start
               (the host-gateway probe, `--image-override`'s build)
-     Start    :687 (SkipStart = "late": the check with no await before the
-              runner), then :690 `runEcsTask`
-     Signal   :462 (`void cleanup().then(() => process.exit(...))`)
-     Finish   :767 (the `finally`'s `await cleanup()`)
-     Dispose  :235 (Await: `channels ?? await channelsInFlight`; off:
+     Start    #runTask (SkipStart = "late": the check with no await before the
+              runner), then #runEcsTask
+     Signal   #onShutdownSignal (`void cleanup().then(() => process.exit(...))`)
+     Finish   #runTask (the `finally`'s `await cleanup()`)
+     Dispose  #disposeCreds (Await: `channels ?? await channelsInFlight`; off:
               `channels` only)
-     Exit     the `process.exit` at :462 once the teardown's later awaits
-              (to :286, `flushStdio`) return: the body may still run first
+     Exit     the `process.exit` at #onShutdownSignal once the teardown's later awaits
+              (to #cleanup, `flushStdio`) return: the body may still run first
 
    Configs: R is the code now. R-prefix is the code before the review rounds
    (no fix). R-guard-prefix is e2961c05c (Await, the early start check, no

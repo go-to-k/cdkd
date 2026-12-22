@@ -70,8 +70,8 @@ import {
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
 export { inlineCodeFileNameForRuntime } from './lambda-function/shared.js';
 
-// `RecursiveLoop` / `RuntimeManagementConfig` are left out: their sub-reads drop
-// the key on a swallowed not-found, then report AWS's defaults (#8234).
+// Omits RecursiveLoop / RuntimeManagementConfig: their reads can drop the key on not-found, then
+// report AWS defaults.
 const FUNCTION_READBACK_KEYS = [
   'AcceleratorConfig',
   'Architectures',
@@ -104,17 +104,9 @@ const FUNCTION_READBACK_KEYS = [
   'VpcConfig',
 ] as const;
 
-/**
- * AWS Lambda Function Provider
- *
- * Implements resource provisioning for AWS::Lambda::Function using the Lambda SDK.
- * WHY: Lambda CreateFunction is synchronous - the CC API adds unnecessary polling
- * overhead (1s->2s->4s->8s) for an operation that completes immediately.
- * This SDK provider eliminates that polling and returns instantly.
- */
 export class LambdaFunctionProvider implements ResourceProvider {
   lambdaClient: LambdaClient;
-  /** `CreateFunction` goes through this client, which refuses the SDK retry of a 5xx (issue #4639). */
+  /** CreateFunction must go through this client, which refuses the SDK retry of a 5xx. */
   readonly createClient = new LambdaCreateClientCache(() => this.lambdaClient);
   ec2Client: EC2Client;
   logger: ConsoleLogger = getLogger().child('LambdaFunctionProvider');
@@ -160,9 +152,8 @@ export class LambdaFunctionProvider implements ResourceProvider {
   ]);
 
   /**
-   * Issue #1160 (`ResourceProvider.removalDefaults`): the CFn default each
-   * UpdateFunctionConfiguration field is reset to when the template removes
-   * it, since an absent field there means "no change" (#1155, #1157).
+   * An absent field in UpdateFunctionConfiguration means "no change", so a removal must send the
+   * default.
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     [
@@ -170,129 +161,66 @@ export class LambdaFunctionProvider implements ResourceProvider {
       new Map<string, unknown>([
         ['Timeout', 3],
         ['MemorySize', 128],
-        // Empty string clears the description.
         ['Description', ''],
-        // Empty Variables map removes all env vars (the whole-block removal
-        // twin of the per-key removal the diff already handles).
         ['Environment', { Variables: {} }],
-        // Empty list detaches all layers.
         ['Layers', []],
         ['TracingConfig', { Mode: 'PassThrough' }],
         ['EphemeralStorage', { Size: 512 }],
-        // Empty TargetArn detaches the DLQ.
         ['DeadLetterConfig', { TargetArn: '' }],
-        // Empty string resets to the AWS-managed default key.
         ['KmsKeyArn', ''],
-        // Empty list removes all EFS mounts.
         ['FileSystemConfigs', []],
-        // Empty object resets container image overrides to the image defaults.
         ['ImageConfig', {}],
-        // ApplyOn: 'None' disables SnapStart.
         ['SnapStart', { ApplyOn: 'None' }],
-        // LogFormat: 'Text' is the CFn default (Text format clears the
-        // JSON-only ApplicationLogLevel / SystemLogLevel filters).
         ['LoggingConfig', { LogFormat: 'Text' }],
-        // 'Terminate' is the CFn default: a removal turns recursive-loop
-        // detection back on (#6996, measured on a CFn A/B stack).
         ['RecursiveLoop', 'Terminate'],
       ]),
     ],
   ]);
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): every other
-   * property whose removal `update()` handles.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::Lambda::Function',
       new Set([
-        // A removed Handler keeps the live one, as CloudFormation does
-        // (go-to-k/cdkd#7538, lambda-function/handler-restore.ts).
         'Handler',
-        // Required, or create-only (a removal replaces the function).
         'Code',
         'Role',
         'Runtime',
         'FunctionName',
         'PackageType',
         'TenancyConfig',
-        // A presence toggle is routed to replacement (replacement-rules.ts).
         'DurableConfig',
-        // Diffed, or reset by their own call.
         'Tags',
         'Architectures',
         'VpcConfig',
         'ReservedConcurrentExecutions',
         'CodeSigningConfigArn',
         'RuntimeManagementConfig',
-        // Lambda Managed Instances: a removal is refused, reset by its own
-        // call, or (the publish flag) back to its default.
         'CapacityProviderConfig',
         'FunctionScalingConfig',
         'PublishToLatestPublished',
-        // Cleared by the `Runtime` change away from 'custom' it must ride
-        // with; kept with 'custom', it is refused.
         'RuntimeConfig',
-        // No reset payload exists (its one member is required), so a removal
-        // is refused.
         'AcceleratorConfig',
       ]),
     ],
   ]);
 
-  // ENI detach polling configuration (overridable for tests).
-  // Lambda VPC ENI detach is async and can take 20-40 minutes in the worst case;
-  // we poll up to 10 minutes and then warn-and-continue, since downstream Subnet/SG
-  // deletion has its own retry logic that handles a small remaining window.
-  // Budget for waiting on UpdateFunctionConfiguration to fully apply
-  // (LastUpdateStatus -> Successful) after pre-delete VPC detach.
-  // Cleanup-delete retry budget for `applyPostCreateConfig` (see there): a
-  // function that is still `Pending` rejects DeleteFunction, so the atomicity
-  // cleanup needs a few bounded attempts rather than one shot. Overridable in
-  // tests so the retry path costs no wall-clock.
   readonly cleanupDeleteRetryDelayMs: number = 2000;
 
   readonly eniWaitTimeoutMs: number = 10 * 60 * 1000;
   readonly eniWaitInitialDelayMs: number = 10_000;
   readonly eniWaitMaxDelayMs: number = 10_000;
 
-  // Budget for the post-Update wait that blocks until LastUpdateStatus
-  // === 'Successful'. Required to prevent the SECOND in-flight call (e.g.
-  // UpdateFunctionCode immediately after UpdateFunctionConfiguration)
-  // from racing the first with "function is currently in the following
-  // state: InProgress". Update typically settles in seconds; the 10-min
-  // cap is generous slack for layer-update / VPC-detach edge cases.
-  // Seconds (the SDK waiter contract is seconds, not ms).
-  //
-  // The post-CreateFunction `State=Active` wait used to live here too
-  // (PR #121) but doubled deploy time on benchmark stacks because every
-  // Lambda paid the cost regardless of whether anything synchronously
-  // invoked it. The Active wait now lives with the consumers that break
-  // against Pending: `CustomResourceProvider`'s invoke, the ELBv2 Lambda
-  // target (#5002), and every other type not measured to accept a Pending
-  // function (`lambda-pending-functions.ts`, #7376).
   readonly functionUpdateMaxWaitSeconds: number = 10 * 60;
   readonly latestPublishedPollMs: number = 3000;
   readonly latestPublishedDeadlineMarginMs: number = 15_000;
 
-  // delstack-style ENI cleanup tunables.
-  // - initial sleep: gives AWS time to publish post-detach ENI state via
-  //   DescribeNetworkInterfaces (right after the update, the API can return
-  //   an empty list even though ENIs still exist).
-  // - per-ENI retry budget: an in-use ENI cannot be deleted until AWS
-  //   finishes the asynchronous detach. AWS's hyperplane ENI release is
-  //   eventually-consistent and can take 5-30 minutes in practice — the
-  //   budget here must cover that worst case so downstream Subnet/SG
-  //   deletes don't race ahead and fail with "has dependencies".
-  // - retry interval: polling cadence inside the per-ENI loop.
+  // DescribeNetworkInterfaces can return empty right after detach although ENIs exist, and ENI
+  // release can take 5-30 minutes.
   readonly eniInitialSleepMs: number = 10_000;
   readonly eniDeleteRetryBudgetMs: number = 30 * 60 * 1000;
   readonly eniDeleteRetryIntervalMs: number = 15_000;
-  // - deadline margin: the per-ENI budget also ends this long before the
-  //   per-resource deadline (#5276). The budget alone equals the default
-  //   deadline, which also covers the detach and the delete, so without it a
-  //   slow release failed the delete instead of reaching the give-up.
+  // The ENI budget equals the default resource deadline, so end it this much earlier to reach the
+  // give-up instead of failing.
   readonly eniDeadlineMarginMs: number = 2 * 60 * 1000;
 
   constructor() {
@@ -310,7 +238,6 @@ export class LambdaFunctionProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -336,11 +263,8 @@ export class LambdaFunctionProvider implements ResourceProvider {
       logicalId: string;
       resourceType: string;
       functionName: string;
-      /** The create operation's sinks (issue #2177): every line below goes through them. */
       log: MaskedLogSinks;
-      /** Set `deleted` once the atomicity cleanup's DeleteFunction succeeded (#4583). */
       cleanup: { deleted: boolean };
-      /** A Managed Instances function: the cleanup waits until it is gone. */
       awaitGone: boolean;
     }
   ): Promise<void> {
@@ -563,7 +487,6 @@ export class LambdaFunctionProvider implements ResourceProvider {
     return unsettledInTransition.call(this, physicalId, _logicalId, _resourceType, names);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return FUNCTION_READBACK_KEYS;
   }
@@ -576,11 +499,6 @@ export class LambdaFunctionProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType);
   }
 
-  /**
-   * Completes an `observedProperties` baseline captured before
-   * `readCurrentState` read `DurableConfig.KMSKeyArn` and
-   * `FileSystemConfigs[].S3FilesConfig` (go-to-k/cdkd#7885).
-   */
   canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
@@ -590,29 +508,7 @@ export class LambdaFunctionProvider implements ResourceProvider {
     return completeLegacyReadbackBaseline.call(this, resourceType, baseline, aws, properties);
   }
 
-  /**
-   * Lambda ZIP-package `Code` sub-paths AWS does not return on read.
-   *
-   * `GetFunction` returns a pre-signed S3 URL for ZIP-deployed code
-   * (`Code.Location`), not the original `S3Bucket` / `S3Key` cdkd state
-   * holds. `ZipFile` is inline source that AWS never echoes back. These
-   * three fields are write-only via the GetFunction API (Category 1).
-   *
-   * `Code.ImageUri` IS recoverable — `GetFunction.Code.ImageUri` returns
-   * the templated image URI for container Lambdas — so it is surfaced by
-   * `readCurrentState` and NOT declared drift-unknown, and so is
-   * `Code.SourceKMSKeyArn` (`FunctionCodeLocation.SourceKMSKeyArn`,
-   * go-to-k/cdkd#8454). It changes only with a code upload, so a revert of it
-   * sends the template's code source filled at the positions above, or is
-   * refused before any write when it has none (`code-source.ts`).
-   * `Code.S3ObjectStorageMode` has no member on that read shape at all.
-   * `lambda-function-readback-parity-7885.test.ts` pins this list as exactly
-   * the template members `readCurrentState` does not read.
-   *
-   * Pre-PR this method returned the whole `['Code']` subtree as
-   * drift-unknown, which also hid `Code.ImageUri` drift on container
-   * Lambdas. Narrowing the skip-list re-enables that detection.
-   */
+  /** Do not widen to all of `Code`: ImageUri and SourceKMSKeyArn are readable. */
   getDriftUnknownPaths(): string[] {
     return [
       'Code.S3Bucket',
@@ -620,7 +516,6 @@ export class LambdaFunctionProvider implements ResourceProvider {
       'Code.S3ObjectVersion',
       'Code.S3ObjectStorageMode',
       'Code.ZipFile',
-      // A write-only directive: no read returns it.
       'PublishToLatestPublished',
     ];
   }

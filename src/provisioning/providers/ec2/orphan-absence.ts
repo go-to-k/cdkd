@@ -1,11 +1,4 @@
 import { coerceCfnBoolean } from '../../config-shape.js';
-/**
- * go-to-k/cdkd#7977: `EC2Provider.readResourceAbsence` for the EC2 types
- * whose journaled orphan has no identity token. Each read is keyed on the
- * physical id `create()` returns (an AWS id, or cdkd's composite whose first
- * segment is the parent the child cannot exist without); any other id form
- * answers `undefined` with no call.
- */
 import {
   DescribeInternetGatewaysCommand,
   DescribeNetworkAclsCommand,
@@ -23,7 +16,7 @@ type Read = { probe: AbsenceProbe; notFound: string[] };
 const idOf = (prefix: string, id: string | undefined): id is string =>
   id !== undefined && new RegExp(`^${prefix}-[0-9a-f]+$`).test(id);
 
-/** Protocols whose ports AWS reports back as sent (ports are ignored for the rest). */
+/** AWS reports ports back as sent only for these protocols. */
 const PORTED_PROTOCOLS: ReadonlySet<unknown> = new Set(['tcp', 'udp', 'icmp', 'icmpv6']);
 
 export async function readEc2ResourceAbsence(
@@ -82,7 +75,6 @@ function ec2AbsenceRead(
         },
       };
     case 'AWS::EC2::Route': {
-      // `<routeTableId>|<destination>`: the table's own not-found takes its routes.
       const [rtbId, destination] = parts;
       if (parts.length !== 2 || !idOf('rtb', rtbId) || !destination) return undefined;
       return {
@@ -92,13 +84,11 @@ function ec2AbsenceRead(
           const table = single(r.RouteTables, (t) => t.RouteTableId === rtbId);
           if (table === null) return true;
           if (table === undefined) return undefined;
-          // The match `readRouteCurrentState` makes (#6854, #7980).
           return findResourceRoute(table.Routes, destination) === undefined;
         },
       };
     }
     case 'AWS::EC2::NetworkAclEntry': {
-      // `<networkAclId>|<ruleNumber>|<egress>`.
       const [aclId, rule, egress] = parts;
       if (
         parts.length !== 3 ||
@@ -123,7 +113,6 @@ function ec2AbsenceRead(
       };
     }
     case 'AWS::EC2::SecurityGroupIngress': {
-      // `<groupId>|<ipProtocol>|<fromPort>|<toPort>` (`-1` = no port).
       const [groupId, protocol, from, to] = parts;
       if (
         parts.length !== 4 ||
@@ -144,8 +133,6 @@ function ec2AbsenceRead(
           const sg = single(r.SecurityGroups, (g) => g.GroupId === groupId);
           if (sg === null) return true;
           if (sg === undefined) return undefined;
-          // Ports are compared only where AWS keeps them as sent; for `-1` and
-          // the port-less protocols any rule of the protocol may be this one.
           const held = (sg.IpPermissions ?? []).some(
             (p) =>
               sgProtocolKey(p.IpProtocol) === wanted &&
@@ -161,7 +148,6 @@ function ec2AbsenceRead(
       if (!idOf('rtbassoc', physicalId)) return undefined;
       return {
         notFound: [],
-        // An exact-key filter (the id is hex, no wildcard): no table carries it.
         probe: async () => {
           const r = await client.send(
             new DescribeRouteTablesCommand({
@@ -177,7 +163,6 @@ function ec2AbsenceRead(
             .flatMap((t) => t.Associations ?? [])
             .find((a) => a.RouteTableAssociationId === physicalId);
           if (assoc === undefined) return r.NextToken ? undefined : true;
-          // `disassociated` is the association's terminal state: nothing is left to undo.
           const state = assoc.AssociationState?.State;
           return state === 'disassociated' ? true : state === 'failed' ? undefined : false;
         },
@@ -186,7 +171,6 @@ function ec2AbsenceRead(
       if (!idOf('aclassoc', physicalId)) return undefined;
       return {
         notFound: [],
-        // An exact-key filter (the id is hex, no wildcard): no ACL carries it.
         probe: async () => {
           const r = await client.send(
             new DescribeNetworkAclsCommand({
@@ -200,7 +184,6 @@ function ec2AbsenceRead(
         },
       };
     case 'AWS::EC2::VPCGatewayAttachment': {
-      // `<igw-…|vgw-…>|<vpcId>`; a Cloud Control type token names no gateway.
       const [gatewayId, vpcId] = parts;
       if (parts.length !== 2 || !idOf('vpc', vpcId)) return undefined;
       if (idOf('igw', gatewayId)) {
@@ -231,7 +214,6 @@ function ec2AbsenceRead(
             const vgw = single(r.VpnGateways, (g) => g.VpnGatewayId === gatewayId);
             if (vgw === null) return true;
             if (vgw === undefined) return undefined;
-            // `deleted` / `detached` are terminal: EC2 lists them a while after the fact.
             if (vgw.State === 'deleted') return true;
             return !(vgw.VpcAttachments ?? []).some(
               (a) => a.VpcId === vpcId && a.State !== 'detached'
@@ -246,10 +228,7 @@ function ec2AbsenceRead(
   }
 }
 
-/**
- * The one item an exact-id describe answered: `null` for an empty list (the
- * id is gone), `undefined` for no list or an item that is not the one asked.
- */
+/** `null`: the id is gone. `undefined`: cannot tell. */
 function single<T>(items: T[] | undefined, isAsked: (item: T) => boolean): T | null | undefined {
   if (items === undefined) return undefined;
   if (items.length === 0) return null;

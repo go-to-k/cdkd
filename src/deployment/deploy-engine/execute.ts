@@ -8,11 +8,7 @@ import {
   getNestedCleanupQueue,
   withNestedCleanupQueue,
 } from '../nested-cleanup-scope.js';
-import {
-  isSupersededHeldBySameType,
-  removeSuperseded,
-  supersededResourcesOf,
-} from '../superseded-resources.js';
+import { dropHeldSuperseded, supersededResourcesOf } from '../superseded-resources.js';
 import {
   type DeployEngine,
   type ProvisionCounts,
@@ -322,13 +318,10 @@ async function executeDeploymentBody(
   // row's save persists it; the ones an earlier deploy recorded are retried at
   // the cleanup below.
   engine.replacementRun.supersededHost = currentState;
-  let carriedSuperseded = supersededResourcesOf(currentState).filter((entry) => {
-    // One a record holds again (`cdkd rollback` took it back) leaves the live
-    // record too, so no later recording duplicates it.
-    if (!isSupersededHeldBySameType(entry, currentState.resources)) return true;
-    removeSuperseded(currentState, entry);
-    return false;
-  });
+  // One a record holds again (`cdkd rollback` took it back) leaves the live
+  // record too, so no later recording duplicates it.
+  dropHeldSuperseded(currentState, currentState.resources);
+  let carriedSuperseded = supersededResourcesOf(currentState);
 
   const run: DeployRun = {
     engine,
@@ -641,7 +634,8 @@ async function executeDeploymentBody(
       engine.maskingDeps(),
       stackName,
       resolvedOutputsBeforeRedaction,
-      outputs
+      outputs,
+      engine.outputsRun.maskReadOutputs
     );
     resolvedOutputFields = {
       outputs,

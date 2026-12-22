@@ -1,23 +1,6 @@
 /**
- * go-to-k/cdkd#8448: the offline evidence the class check over every SDK
- * provider's declared drift-unknown paths
- * (`drift-unknown-paths-class-8448.test.ts`) decides on.
- *
- * The rule (#8433): a path may be declared drift-unknown
- * (`getDriftUnknownPaths`) only when the AWS read API does not return it, never
- * because cdkd's read mapper omits it. Two questions answer that from the
- * checkout, with no AWS call:
- *
- * - {@link schemaFacts}: is the path a member of the type's CloudFormation
- *   registry schema, and is it (or an ancestor) `writeOnly` there?
- * - {@link readOutputMember}: does an output shape of a read command the
- *   provider imports (`Get*` / `Describe*` / `List*` from `@aws-sdk/client-*`,
- *   in the provider's file and its companion directory) declare a member at
- *   that path? Over-approximated on purpose: every read command the provider's
- *   own files import counts, and the path's FIRST segment may sit on any shape
- *   reachable from those outputs (a describe call wraps the resource in a list
- *   or an envelope), the rest must follow member by member. More hits mean
- *   more rows a reviewer reads, never a returned member passing unseen.
+ * Declare drift-unknown only if the AWS read API omits the path, not cdkd's mapper. The member
+ * search over-approximates on purpose.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -32,12 +15,7 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const require = createRequire(import.meta.url);
 
-/** A dotted declared path, `*` for every element of a list. */
 export const segmentsOf = (path: string): string[] => path.split('.');
-
-// ---------------------------------------------------------------------------
-// The CloudFormation registry schema.
-// ---------------------------------------------------------------------------
 
 type ScalarTree = { readonly [k: string]: ScalarTree | string };
 
@@ -50,14 +28,10 @@ const fixture = <T>(name: string): Readonly<Record<string, T>> =>
     JSON.parse(readFileSync(join(REPO, 'tests/fixtures', name), 'utf8')) as RegistryFixture<T>
   ).types;
 
-/** Per type, its top-level properties (every registry type). */
 const TOP = fixture<string[][]>('cfn-registry-top-level-properties.json');
-/** Per type, `A.B[].C` -> the one JSON kind its schema admits (objects and arrays). */
 const SHAPES = fixture<Record<string, string>>('cfn-registry-property-shapes.json');
-/** Per type, the single-typed scalar leaves as a tree. */
 const SCALARS = fixture<ScalarTree>('cfn-registry-scalar-types.json');
 
-/** `tests/fixtures/cfn-schemas/`'s nested member list, for a type the two captures above miss. */
 function committedSchemaPaths(type: string): Set<string> | undefined {
   const file = join(REPO, 'tests/fixtures/cfn-schemas', `${type.replace(/::/g, '-')}.json`);
   let schema: { nestedPropertyPaths?: Record<string, string[]> };
@@ -74,18 +48,10 @@ function committedSchemaPaths(type: string): Set<string> | undefined {
 }
 
 export interface SchemaFacts {
-  /**
-   * `true` / `false` when a capture settles it; `'unknown'` when the type's
-   * nested members are in no capture (a nested path of such a type).
-   * Below a free-form object (an `object` the schema gives no members, e.g. a
-   * string map such as a Glue connection's `ConnectionProperties`) is a member.
-   */
   readonly member: boolean | 'unknown';
-  /** The path, or an ancestor of it, is `writeOnly` in the schema. */
   readonly writeOnly: boolean;
 }
 
-/** `A.*.B` -> `A[].B`, the property-shapes key. */
 const shapeKey = (segs: readonly string[]): string =>
   segs.reduce((acc, s) => (s === '*' ? `${acc}[]` : acc === '' ? s : `${acc}.${s}`), '');
 
@@ -114,7 +80,6 @@ export function schemaFacts(type: string, path: string): SchemaFacts {
   }
   const committed = committedSchemaPaths(type);
   if (committed?.has(segs.filter((s) => s !== '*').join('.'))) return { member: true, writeOnly };
-  // Below a free-form object: an ancestor listed as `object` with no member beneath it.
   for (let i = segs.length - 1; i > 0; i--) {
     const key = shapeKey(segs.slice(0, i));
     if (shapes[key] !== 'object') continue;
@@ -123,7 +88,6 @@ export function schemaFacts(type: string, path: string): SchemaFacts {
       typeof scalarNodeAt(scalars, segs.slice(0, i)) === 'object';
     if (!listed) return { member: true, writeOnly };
   }
-  // Nested members of this top-level key are in no capture: nothing settles it.
   const nestedKnown =
     Object.keys(shapes).some((k) => k === segs[0] || k.startsWith(`${segs[0]}.`) || k.startsWith(`${segs[0]}[`)) ||
     scalarNodeAt(scalars, segs.slice(0, 1)) !== undefined ||
@@ -131,20 +95,11 @@ export function schemaFacts(type: string, path: string): SchemaFacts {
   return { member: nestedKnown ? false : 'unknown', writeOnly };
 }
 
-/**
- * A bag declaring EVERY member the type's schema lists, at every depth: an
- * object with all its members, a list with one element, a scalar of its schema
- * type (`'x'`, `1`, `true`; `'x'` where the schema admits several). A path a
- * provider declares drift-unknown for an empty bag but not for this one is
- * scoped to what the template declares (an AWS-filled member compared only
- * where declared), not hidden.
- */
 export function declaredBag(type: string): Record<string, unknown> {
   const shapes = SHAPES[type] ?? {};
   const scalars = SCALARS[type] ?? {};
   const scalarValue = (kind: string): unknown =>
     kind === 'i' || kind === 'n' ? 1 : kind === 'b' ? true : 'x';
-  // `key` is a property-shapes key (`A[].B`), `node` the scalar tree there.
   const valueAt = (key: string, node: ScalarTree | string | undefined): unknown => {
     if (typeof node === 'string') return scalarValue(node);
     const kind = shapes[key];
@@ -170,12 +125,10 @@ export function declaredBag(type: string): Record<string, unknown> {
     ...Object.keys(shapes).map((k) => /^[^.[]+/.exec(k)![0]),
   ]);
   for (const k of top) out[k] = valueAt(k, scalars[k]);
-  // A type whose nested members no capture lists still declares each top-level key.
   for (const [k] of TOP[type] ?? []) if (k !== undefined && !(k in out)) out[k] = 'x';
   return out;
 }
 
-/** Every path {@link declaredBag} sets, dotted with `*` for a list element. */
 export function bagPaths(bag: unknown, prefix = ''): string[] {
   const out: string[] = [];
   const at = (p: string): string => (prefix === '' ? p : `${prefix}.${p}`);
@@ -187,7 +140,6 @@ export function bagPaths(bag: unknown, prefix = ''): string[] {
   return [...new Set(out)];
 }
 
-/** A deep copy of `bag` without `path` (every list element's member). */
 export function omitPath(bag: Record<string, unknown>, path: string): Record<string, unknown> {
   const copy = structuredClone(bag);
   const drop = (node: unknown, segs: readonly string[]): void => {
@@ -207,10 +159,6 @@ export function omitPath(bag: Record<string, unknown>, path: string): Record<str
   return copy;
 }
 
-/**
- * A deep copy of `bag` with each edit applied: `undefined` drops the path
- * (`omitPath`), any other value sets it on every list element.
- */
 export function editBag(
   bag: Record<string, unknown>,
   edits: Readonly<Record<string, unknown>>
@@ -237,17 +185,11 @@ export function editBag(
   return copy;
 }
 
-/** `a` is `b`, or one is an ancestor of the other. */
 export const onOneLine = (a: string, b: string): boolean =>
   a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
 
-// ---------------------------------------------------------------------------
-// The provider's read commands and their output shapes.
-// ---------------------------------------------------------------------------
-
 const READ_COMMAND = /^(?:Get|Describe|List|BatchGet|Head|Lookup)[A-Z]\w*Command$/;
 
-/** The provider class's own source files: its module and its companion directory. */
 export function providerFiles(className: string): string[] {
   const index = readFileSync(join(REPO, 'src/provisioning/provider-classes.ts'), 'utf8');
   const m = new RegExp(
@@ -255,8 +197,6 @@ export function providerFiles(className: string): string[] {
   ).exec(index);
   if (m === null) throw new Error(`${className}: not re-exported by provider-classes.ts`);
   const file = join(REPO, 'src/provisioning', `${m[1]}.ts`);
-  // A class living in a companion directory (`glue/connection.ts`) owns that
-  // directory's siblings and the `<dir>-provider.ts` beside it as well.
   const dir = dirname(file);
   const ownerProvider = `${dir}-provider.ts`;
   const files = new Set<string>([file, ...companionFiles(file)]);
@@ -272,7 +212,6 @@ export interface ReadCommand {
   readonly command: string;
 }
 
-/** Every `Get*` / `Describe*` / `List*` command the files import from an SDK client. */
 export function readCommands(files: readonly string[]): ReadCommand[] {
   const out = new Map<string, ReadCommand>();
   for (const f of files) {
@@ -292,10 +231,8 @@ export function readCommands(files: readonly string[]): ReadCommand[] {
 }
 
 /**
- * Every read command of the client packages `commands` come from, imported or
- * not: a member only a read cdkd never calls returns is still a member the
- * read API returns (#8433), and a read in a shared module outside the
- * provider's own files is reached too.
+ * Includes read commands cdkd never imports: a member only they return is still returned by the
+ * read API.
  */
 export function packageReadCommands(commands: readonly ReadCommand[]): ReadCommand[] {
   const out: ReadCommand[] = [];
@@ -308,11 +245,7 @@ export function packageReadCommands(commands: readonly ReadCommand[]): ReadComma
   return out;
 }
 
-/**
- * A CloudFormation member an SDK read returns under another name, as
- * `type -> top-level property -> SDK member`. The walk matches names, so a
- * renamed member is invisible to it without a row here.
- */
+/** The walk matches names, so a CloudFormation member the SDK renames needs a row here. */
 const SDK_SPELLINGS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'AWS::DocDB::DBCluster': { MasterUserSecretKmsKeyId: 'MasterUserSecret.KmsKeyId' },
   'AWS::EC2::Instance': { LicenseSpecifications: 'Licenses' },
@@ -324,7 +257,6 @@ const SDK_SPELLINGS: Readonly<Record<string, Readonly<Record<string, string>>>> 
   'AWS::S3::Bucket': { MetadataConfiguration: 'MetadataConfigurationResult' },
 };
 
-/** The path, plus its SDK spelling when {@link SDK_SPELLINGS} renames its first segment. */
 export function sdkSpellingsOf(type: string, path: string): string[] {
   const [first, ...rest] = segmentsOf(path) as [string, ...string[]];
   const renamed = SDK_SPELLINGS[type]?.[first];
@@ -336,7 +268,6 @@ const interfacesCache = new Map<string, Interfaces>();
 
 const pkgRoot = (pkg: string): string => dirname(require.resolve(`${pkg}/package.json`));
 
-/** The client's model interfaces, parsed once per package. */
 export function clientInterfaces(pkg: string): Interfaces {
   let hit = interfacesCache.get(pkg);
   if (hit === undefined) {
@@ -346,7 +277,6 @@ export function clientInterfaces(pkg: string): Interfaces {
   return hit;
 }
 
-/** The model interface `<command>Output` extends, or undefined for an empty output. */
 export function outputRoot(cmd: ReadCommand): string | undefined {
   const text = readFileSync(
     join(pkgRoot(cmd.pkg), 'dist-types', 'commands', `${cmd.command}.d.ts`),
@@ -356,7 +286,6 @@ export function outputRoot(cmd: ReadCommand): string | undefined {
     text
   );
   if (m === null) throw new Error(`${cmd.pkg} ${cmd.command}: no CommandOutput declaration`);
-  // `Omit<GetObjectOutput, "Body">` (a streamed member typed apart) is its model.
   const bases = m[1]!
     .replace(/Omit<\s*(\w+)\s*,[^>]*>/g, '$1')
     .split(',')
@@ -378,7 +307,6 @@ const memberOf = (
   return undefined;
 };
 
-/** Follow `rest` below a member of `type`; the trail it took, or undefined. */
 function walkRest(
   ifaces: Interfaces,
   type: SdkMemberType,
@@ -394,7 +322,6 @@ function walkRest(
     return walkRest(ifaces, { kind: 'ref', refName: type.refName }, tail, `${trail}[]`);
   }
   if (type.kind !== 'ref' || type.refName === undefined) return undefined;
-  // A string map (`Record<string, string>`): any key can come back in it.
   if (type.refName === 'Record' || type.refName === 'Map') return `${trail}{${seg}}`;
   const m = memberOf(ifaces.get(type.refName), seg);
   return m === undefined ? undefined : walkRest(ifaces, m[1], tail, `${trail}.${m[0]}`);
@@ -402,7 +329,6 @@ function walkRest(
 
 const reachCache = new Map<string, readonly string[]>();
 
-/** Every shape reachable from the command's output, the output itself first. */
 function reachableShapes(cmd: ReadCommand): readonly string[] {
   const key = `${cmd.pkg}:${cmd.command}`;
   const cached = reachCache.get(key);
@@ -428,10 +354,6 @@ function reachableShapes(cmd: ReadCommand): readonly string[] {
   return reach;
 }
 
-/**
- * Every output member the path names, as `Command: Interface.member...`, over
- * every read command; empty when no output declares one. Sorted.
- */
 export function readOutputMembers(path: string, commands: readonly ReadCommand[]): string[] {
   const segs = segmentsOf(path);
   const hits = new Set<string>();

@@ -29,7 +29,6 @@ export {
   envKey,
 } from './refactor/apply.js';
 
-/** Create the `cdkd refactor` command. */
 export function createRefactorCommand(): Command {
   const cmd = new Command('refactor')
     .description(

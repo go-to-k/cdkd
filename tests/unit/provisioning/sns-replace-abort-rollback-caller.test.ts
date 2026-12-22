@@ -1,23 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
-/**
- * Issue #1778, caller-side coverage for the SNS DELETE-first replacement abort.
- *
- * The abort itself is pinned at the `update()` entry point by
- * `replace-path-delete-skip-outcome.test.ts`. None of `update()`'s three
- * callers was exercised there, and the one that matters is the rollback
- * executor's `revert` arm: it wraps `provider.update()` in `withRetry`
- * (`updateWithRollbackRetry`), so a deterministic abort would be re-attempted
- * through the full backoff schedule unless the thrown message is rejected by
- * `isRetryableTransientError`. The in-code comment on the abort asserts it is
- * right for every caller; this suite is what backs that assertion for the
- * caller whose retry wrapper could have falsified it.
- *
- * It drives the REAL `replayRollback` against the REAL provider, with only the
- * inner `delete` / `create` mocked, so the retry wrapper, the classifier and
- * the executor's best-effort accounting are all the shipped ones.
- */
-
 const warnSpy = vi.hoisted(() => vi.fn());
 const send = vi.hoisted(() => vi.fn());
 
@@ -82,7 +64,6 @@ function resourceState(properties: Record<string, unknown>): ResourceState {
   };
 }
 
-/** An in-place UPDATE op — same physicalId on both sides, so it classifies `revert`. */
 function updateOp(logicalId = 'MySub'): CompletedOperation {
   return {
     logicalId,
@@ -110,10 +91,8 @@ describe("the SNS replacement abort surfaces ONCE through the rollback executor'
   });
 
   /**
-   * The HOSTILE row is the one with teeth: `does not exist` is a real entry in
-   * `RETRYABLE_ERROR_MESSAGE_PATTERNS`, so interpolating the provider-supplied
-   * `reason` into the thrown message would make this exact abort classify as
-   * transient and take all 9 attempts here.
+   * The hostile reason contains `does not exist`, a retryable pattern, so interpolating it into
+   * the message would cause retries.
    */
   it.each([
     ['benign', SKIP_REASON],
@@ -121,8 +100,6 @@ describe("the SNS replacement abort surfaces ONCE through the rollback executor'
   ])(
     'a %s skip reason surfaces after ONE attempt and is counted as one failure',
     async (_kind, reason) => {
-      // The revert moves the endpoint back (a create-only change), so the
-      // replacement path; AWS still holds the NEW endpoint.
       send.mockImplementation((command: unknown) =>
         Promise.resolve(
           command instanceof GetSubscriptionAttributesCommand ? { Attributes: { ...NEW_PROPS } } : undefined
@@ -142,34 +119,23 @@ describe("the SNS replacement abort surfaces ONCE through the rollback executor'
         contextFor(provider)
       );
 
-      // ONE attempt. `withRetry`'s default schedule is 8 retries (9 attempts),
-      // so anything above 1 means the abort was classified transient.
       expect(updateSpy).toHaveBeenCalledTimes(1);
-      // No duplicate subscription was created on the rollback path either.
       expect(createSpy).not.toHaveBeenCalled();
       expect(send.mock.calls.map(([c]) => c instanceof GetSubscriptionAttributesCommand)).toEqual([true]);
 
-      // The executor's best-effort handler counts it and keeps going.
       expect(result.failures).toBe(1);
       expect(result.interrupted).toBe(false);
 
-      // The rollback warning names the resource and the consequence...
       const rollbackWarnings = rollbackLogger.warn.mock.calls.map((call) => String(call[0]));
       expect(rollbackWarnings.some((m) => m.includes('Rollback failed for MySub'))).toBe(true);
       expect(rollbackWarnings.some((m) => m.includes('deliver every message twice'))).toBe(true);
-      // ...and the state record is NOT rewritten to the reverted properties,
-      // so the subscription stays traceable.
       expect(stateResources['MySub']?.properties).toEqual(NEW_PROPS);
     }
   );
 
   /**
-   * The logical id is the one value the abort message deliberately keeps, and
-   * `MyDependencyViolationSub` — an ordinary composite CDK name — carries a
-   * real retryable pattern as a SUBSTRING. This is the end-to-end proof that
-   * `markNonRetryable` (not the message wording) is what makes the abort
-   * terminal: the pattern is present in the message and the real
-   * `updateWithRollbackRetry` still attempts exactly once.
+   * The logical id deliberately contains a retryable pattern: only markNonRetryable keeps this
+   * abort terminal.
    */
   it('a logical id containing a retryable pattern is still not retried', async () => {
     const provider = new SNSSubscriptionProvider();
@@ -191,17 +157,11 @@ describe("the SNS replacement abort surfaces ONCE through the rollback executor'
     expect(updateSpy).toHaveBeenCalledTimes(1);
     expect(result.failures).toBe(1);
 
-    // The abort — not some other failure — is what surfaced.
     const rollbackWarnings = rollbackLogger.warn.mock.calls.map((call) => String(call[0]));
     const abortWarning = rollbackWarnings.find((m) => m.includes('deliver every message twice'));
     expect(abortWarning).toBeDefined();
 
-    // TEETH: assert the surfaced message WOULD be classified retryable if it
-    // were not marked. A bare `includes('DependencyViolation')` passes either
-    // way (the logical id is echoed regardless), so it proves nothing; this
-    // fails the moment the input stops being able to exercise the marker —
-    // e.g. if the message stopped carrying the logical id, or the pattern
-    // left the retryable table — instead of quietly going inert.
+    // Proves the message would be retried if unmarked, so this test cannot silently go inert.
     const surfaced = String(abortWarning);
     expect(isRetryableTransientError(new Error(surfaced), surfaced)).toBe(true);
   });

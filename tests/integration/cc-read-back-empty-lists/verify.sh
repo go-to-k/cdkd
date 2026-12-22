@@ -1,82 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd Cloud Control update of a V2 CodePipeline whose read model
-# holds empty lists the template never declares (issue #8078).
-#
-# Cloud Control applies an update patch on top of the model its read handler
-# returns. A V2 pipeline's model spells the trigger lists the template leaves
-# out as `[]` (`GitConfiguration.PullRequest`, `Push[].Branches.Excludes`),
-# also for the default trigger AWS adds to a pipeline declaring no
-# `Triggers`, and `UpdatePipeline` refuses an empty list, so every update
-# failed ("Member must have length greater than or equal to 1"), where
-# CloudFormation applies it. cdkd now removes every undeclared empty list /
-# string member from the request, for every Cloud Control type.
-#
-# Phases:
-#   1. Deploy `Trig1` (minimal CodeStarSourceConnection trigger) and `NoTrig`
-#      (no Triggers), each with `Variables: [{V1: x}]`, over a PENDING
-#      CodeStar connection. Assert both are on the Cloud Control route and
-#      that each read model holds the empty trigger lists (the premise).
-#      Also a Keyspaces table `Tbl` created PROVISIONED 5/5, whose read model
-#      holds the WarmThroughput AWS computed from that mode (the premise).
-#      Also `DmsSub` / `DocDbSub`, event subscriptions with only SnsTopicArn
-#      and `Enabled: false` (issue #8093): assert each read model holds
-#      `EventCategories: []` (the premise).
-#      Also `JdCont` / `JdEcs`, FARGATE job definitions declaring no platform
-#      version (issue #8165): assert each read model holds the AWS-filled
-#      `LATEST` (`ContainerProperties.FargatePlatformConfiguration` /
-#      `EcsProperties.TaskProperties[0].PlatformVersion`; the premise).
-#      Also `AmpApp`, an Amplify app declaring `CustomHeaders` as YAML (issue
-#      #8168): assert its read model spells them differently (the premise).
-#   2. UPDATE (CDKD_TEST_UPDATE=true): only the variable default x -> y.
-#      Assert both pipelines report `y`, keep the trigger (push to main), and
-#      the pipeline names are unchanged, and each keeps its empty-value tag
-#      (`Value` is required, so the undeclared-empty pass must not remove it). `Tbl` drops its BillingMode: assert
-#      Keyspaces reports PAY_PER_REQUEST (the read-back WarmThroughput 5/5 was
-#      refused beside it before the fix). `DmsSub` / `DocDbSub` flip
-#      `Enabled` to true: assert AWS reports it (before #8128, re-sending the
-#      read-back `EventCategories: []` beside the unset SourceType was refused).
-#      `JdCont` / `JdEcs` drop `PlatformCapabilities`: assert Batch's latest
-#      ACTIVE revision of each is an EC2 one (before #8165's fix the read-back
-#      FARGATE platform version rode along and Batch refused it).
-#      `AmpApp` changes only `Description`: assert Amplify reports the new one
-#      and keeps the headers (before #8168's fix the read-back JSON spelling
-#      rode along and UpdateApp refused it as invalid YAML).
-#   3. drift --revert: set Trig1's default to `z` out of band, run
-#      `cdkd drift --revert`, assert it reports the revert and AWS holds `y`.
-#   3b. Amplify (#8168): drop `CustomHeaders` from the template
-#      (CDKD_TEST_AMP_STEP=removed, Description d3; AWS keeps the headers),
-#      then a Description-only update (CDKD_TEST_AMP_STEP=after, d4). Assert
-#      both land and the headers stay (before the fix the read-back JSON rode
-#      along on the second and UpdateApp refused it).
-#   3a. #8183: edit AmpApp's CustomHeaders out of band (YAML, as the console
-#      writes); assert `cdkd drift` exits 1 naming CustomHeaders alone, and
-#      `cdkd drift --revert` restores v8168 (before the fix it sent the
-#      read-back JSON list and UpdateApp refused it as invalid YAML).
-#   3a'. #8183: edit only AmpApp's Description out of band; `drift --revert`
-#      lands and the headers stay (CustomHeaders is left out of the request,
-#      never re-sent in its read-back spelling).
-#   3d. #8485: create `MrKs`, a multi-region keyspace (CDKD_TEST_KS_TAG=a, after
-#      every drift phase), then change only its tag (b); the deploy must succeed
-#      and the tag land (the re-sent RegionList was refused).
-#   3c. #8183: after 3b (CustomHeaders no longer declared, the baseline the
-#      read-back JSON), the same edit and revert: the baseline goes wrapped
-#      as {"customHeaders": ...}.
-#   4. Destroy. Assert the pipelines, the connection and the state are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -97,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 export AWS_PAGER=""
 
@@ -116,8 +40,8 @@ cleanup() {
   CLEANED_UP=1
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # `state destroy` throws when there is no state, as before any run and after a
-  # PASS, so its failure means something only for a state that exists.
+  # `state destroy` throws when there is no state, so its failure means something only for a state
+  # that exists.
   STATE_LEFT=0
   LEFT_BEHIND=""
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -136,10 +60,7 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded a resource leaves an id
-  # nothing here knows: the connection is found by its fixed name, the
-  # pipelines and bucket by the stack tag. The account is shared and a peer
-  # may be running this fixture, so the pre-run pass only reports a match.
+  # Shared account: a peer may be running this fixture, so the pre-run pass only reports matches.
   case "${STACK}" in
     CdkdCcReadBackEmptyLists)
       if CONN_ARNS="$(aws codestar-connections list-connections --region "${REGION}" \
@@ -156,8 +77,7 @@ cleanup() {
       else
         echo "WARN: could not list connections named ${STACK}: ${CONN_ARNS}" >&2
       fi
-      # The event subscriptions (#8093) by their stack-prefixed names: the
-      # DocumentDB one carries no tags.
+      # Found by name prefix: the DocumentDB subscription carries no tags.
       for svc in dms docdb; do
         if SUBS="$(aws "${svc}" describe-event-subscriptions --region "${REGION}" \
           --query 'EventSubscriptionsList[].CustSubscriptionId' --output text 2>&1)"; then
@@ -180,7 +100,6 @@ cleanup() {
           echo "WARN: could not list ${svc} event subscriptions: ${SUBS}" >&2
         fi
       done
-      # The Amplify app (#8168) by its stack-prefixed name.
       if APPS="$(aws amplify list-apps --region "${REGION}" \
         --query "apps[?name=='${STACK}-amp'].appId" --output text 2>&1)"; then
         for app in ${APPS}; do
@@ -195,8 +114,7 @@ cleanup() {
       else
         echo "WARN: could not list Amplify apps named ${STACK}-amp: ${APPS}" >&2
       fi
-      # The IAM roles by their stack-prefixed names (the pipeline role carries
-      # no tag): inline / managed policies first, then the role.
+      # By name prefix (the pipeline role has no tag); policies must be removed before the role.
       if ROLES="$(aws iam list-roles --query "Roles[?starts_with(RoleName, '${STACK}-')].RoleName" --output text 2>&1)"; then
         for role in ${ROLES}; do
           [ "${role}" = "None" ] && continue
@@ -243,8 +161,8 @@ cleanup() {
               fi
               ;;
             arn:aws:batch:*:job-definition/*)
-              # A deregistered revision stays (INACTIVE) with its tags; only an
-              # ACTIVE one is a leftover.
+              # A deregistered revision stays (INACTIVE) with its tags; only an ACTIVE one is a
+              # leftover.
               jd_status="$(aws batch describe-job-definitions --job-definitions "${arn}" --region "${REGION}" \
                 --query 'jobDefinitions[0].status' --output text 2>&1)" || jd_status="UNKNOWN"
               [ "${jd_status}" = "INACTIVE" ] && continue
@@ -323,7 +241,6 @@ push_includes() { # $1 = pipeline name
     python3 -c "import json, sys; print(json.load(sys.stdin))"
 }
 
-# --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy (V1 = x)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -334,8 +251,6 @@ for logical in Trig1 NoTrig; do
   route="$(read_state "s['resources']['${logical}'].get('provisionedBy', '')")"
   [ "${route}" = "cc-api" ] ||
     { echo "FAIL: ${logical} provisionedBy='${route}', expected cc-api (the path #8078 is about)" >&2; exit 1; }
-  # The premise: the read model holds the empty trigger lists. If AWS stops
-  # returning them, this run proves nothing about #8078.
   model="$(aws cloudcontrol get-resource --type-name AWS::CodePipeline::Pipeline --identifier "${name}" \
     --region "${REGION}" --query ResourceDescription.Properties --output text)"
   if ! printf '%s' "${model}" | python3 -c "
@@ -364,7 +279,6 @@ warm="$(aws cloudcontrol get-resource --type-name AWS::Cassandra::Table --identi
   { echo "FAIL [premise]: Tbl's read model WarmThroughput.ReadUnitsPerSecond is '${warm}', expected 5 (computed from PROVISIONED 5/5)" >&2; exit 1; }
 echo "    Tbl (${TABLE_ID}) PROVISIONED; its read model holds WarmThroughput 5/5"
 
-# Event subscriptions with no SourceType / EventCategories (#8093).
 DMS_SUB="$(read_state "s['resources']['DmsSub']['physicalId']")"
 DOCDB_SUB="$(read_state "s['resources']['DocDbSub']['physicalId']")"
 TOPIC_ARN="$(read_state "s['resources']['SubTopic']['physicalId']")"
@@ -388,7 +302,6 @@ for pair in "AWS::DMS::EventSubscription DmsSub ${DMS_SUB} dms" "AWS::DocDB::Eve
   echo "    ${logical} (${name}) disabled; its read model holds EventCategories: []"
 done
 
-# FARGATE job definitions declaring no platform version (#8165).
 latest_jd() { # $1 = job definition name; the newest ACTIVE revision as JSON, strict
   aws batch describe-job-definitions --job-definition-name "$1" --status ACTIVE --region "${REGION}" \
     --query 'jobDefinitions' --output json |
@@ -414,7 +327,6 @@ else:
   echo "    ${logical} (${name}) FARGATE; its read model holds the AWS-filled platform version LATEST"
 done
 
-# An Amplify app declaring CustomHeaders as YAML (#8168).
 AMP_ARN="$(read_state "s['resources']['AmpApp']['physicalId']")"
 AMP_ID="${AMP_ARN##*/}"
 route="$(read_state "s['resources']['AmpApp'].get('provisionedBy', '')")"
@@ -438,7 +350,6 @@ echo "    AmpApp (${AMP_ID}) created; its read model respells CustomHeaders: ${r
 
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 
-# --- Phase 2: UPDATE --------------------------------------------------------
 echo "==> Phase 2: update (V1 x -> y, subscriptions Enabled false -> true, job definitions FARGATE -> EC2, Amplify Description)"
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
   2>&1 | tee "${WORK}/update.log"; then
@@ -502,15 +413,12 @@ amp_description="$(printf '%s' "${amp}" | python3 -c "import json, sys; print(js
   { echo "FAIL [#8168]: AmpApp description is '${amp_description}' after the update, expected cdkd-8168-d2" >&2; exit 1; }
 printf '%s' "${amp}" | python3 -c "import json, sys; sys.exit(0 if 'X-Cdkd-Test' in (json.load(sys.stdin).get('customHeaders') or '') else 1)" ||
   { echo "FAIL [#8168]: AmpApp lost its custom headers across the update: ${amp}" >&2; exit 1; }
-# The measured row sends the declared YAML up front: the refusal-driven
-# re-send (the class net) must not have been needed.
 if grep -q "re-sending it once with the template's values" "${WORK}/update.log"; then
   echo "FAIL [#8168]: AmpApp's update was refused and re-sent; the measured row should have sent the declared CustomHeaders up front" >&2
   exit 1
 fi
 echo "    AmpApp updated in place: description cdkd-8168-d2, custom headers kept"
 
-# --- Phase 3: drift --revert ------------------------------------------------
 echo "==> Phase 3: drift --revert of an out-of-band V1 change on Trig1"
 TRIG1="${NAMES[0]}"
 aws codepipeline get-pipeline --name "${TRIG1}" --region "${REGION}" --query pipeline --output json |
@@ -526,7 +434,6 @@ aws codepipeline update-pipeline --cli-input-json "file://${WORK}/oob.json" --re
 [ "$(variable_default "${TRIG1}")" = "z" ] || { echo "FAIL: the out-of-band change did not land" >&2; exit 1; }
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes \
   > "${WORK}/revert.log" 2>&1 || { echo "FAIL [#8078]: drift --revert failed. Tail:" >&2; tail -20 "${WORK}/revert.log" >&2; exit 1; }
-# cdkd's own summary line (src/cli/commands/drift*), naming the revert.
 if ! grep -qE '(^|[^0-9])1 reverted' "${WORK}/revert.log"; then
   echo "FAIL: drift --revert did not report the revert. Tail:" >&2
   tail -20 "${WORK}/revert.log" >&2
@@ -536,10 +443,7 @@ value="$(variable_default "${TRIG1}")"
 [ "${value}" = "y" ] || { echo "FAIL [#8078]: after drift --revert Trig1 V1 is '${value}', expected y" >&2; exit 1; }
 echo "    drift --revert restored V1 = y"
 
-# --- #8183: drift / drift --revert of an out-of-band CustomHeaders edit ------
-# Amplify throttles header updates ("Rate exceeded for updates to custom
-# headers. Please wait a few minutes"), so the out-of-band write and the
-# revert each retry on that text alone.
+# Amplify throttles header updates ("Rate exceeded"), so the writes retry on that text alone.
 amp_headers_oob() { # $1 = header value to write out of band
   local i out
   for i in 1 2 3 4 5 6; do
@@ -560,7 +464,6 @@ amp_header_value() {
   aws amplify get-app --app-id "${AMP_ID}" --region "${REGION}" --query app.customHeaders --output text |
     python3 -c "import json, sys; print(json.loads(sys.stdin.read())[0]['headers'][0]['value'])"
 }
-# $1 = arm label. `cdkd drift` reads state, never synths, so no template env.
 amp_drift_revert() {
   local label="$1" rc=0 i
   amp_headers_oob "oob-8183"
@@ -583,7 +486,6 @@ sys.exit(0 if rows and [c['path'] for c in rows[0]['changes']] == ['CustomHeader
     grep -qF "Rate exceeded" "${WORK}/amp-revert-${label}.log" || break
     sleep 120
   done
-  # Before the fix: AWS's own refusal of the read-back JSON list.
   if grep -qF "top level must be key value pairs" "${WORK}/amp-revert-${label}.log"; then
     echo "FAIL [#8183 ${label}]: drift --revert sent the read-back JSON CustomHeaders and UpdateApp refused it" >&2
     tail -20 "${WORK}/amp-revert-${label}.log" >&2
@@ -615,7 +517,6 @@ amp_desc="$(aws amplify get-app --app-id "${AMP_ID}" --region "${REGION}" --quer
 echo "    AmpApp: a Description-only drift --revert landed, headers kept"
 
 
-# --- Phase 3b: Amplify CustomHeaders removed, then a later update ----------
 echo "==> Phase 3b: AmpApp drops CustomHeaders (d3), then a Description-only update (d4)"
 amp_check() { # $1 = expected description; no capture: a failed get-app fails the pipe
   if ! aws amplify get-app --app-id "${AMP_ID}" --region "${REGION}" --query app --output json |
@@ -641,9 +542,6 @@ echo "    AmpApp updated after CustomHeaders left the template; AWS kept the hea
 echo "==> Phase 3c: AmpApp CustomHeaders (no longer declared) edited out of band, then drift --revert (#8183, wrapped baseline)"
 amp_drift_revert undeclared
 
-# --- Phase 3d: a multi-region keyspace's tags-only update ------------------
-# go-to-k/cdkd#8485. Before the fix every update of MrKs re-sent the unchanged
-# RegionList and Keyspaces refused it ("No new replication region provided.").
 echo "==> Phase 3d: create MrKs (multi-region keyspace, tag a), then tag a -> b only"
 CDKD_TEST_UPDATE=true CDKD_TEST_AMP_STEP=after CDKD_TEST_KS_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
   { echo "FAIL: creating MrKs failed" >&2; exit 1; }
@@ -671,7 +569,6 @@ fi
   { echo "FAIL [#8485]: MrKs's tag change never reached AWS (cdkd-8485=${MR_TAG})" >&2; exit 1; }
 echo "    MrKs tag b landed; the multi-region keyspace updated"
 
-# --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CONN_ARN="$(read_state "s['resources']['Conn']['physicalId']")"
 PIPELINE_ROLE="$(read_state "s['resources']['PipelineRole']['physicalId']")"

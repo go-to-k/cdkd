@@ -1,32 +1,4 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation for `cdkd drift` + `cdkd drift --revert`
-# against VPC-requiring resource types (EFS / ServiceDiscovery
-# PrivateDnsNamespace / ELBv2 ALB).
-#
-# Steps:
-#   1. install + build cdkd (root) + install fixture deps
-#   2. cdkd deploy CdkdDriftRevertVpcExample
-#   3. inject drift via direct AWS SDK calls, and edit the standalone
-#      ingress rule's description out of band
-#   4. cdkd drift  -> assert exit 1 (drift detected)
-#   5. cdkd drift --revert -y  -> assert exit 0
-#   5b. the revert restored the ingress rule's description in place: same
-#       sgr- id (#6514), Description restored in AWS (state keeps the templated one), and the
-#       record's attributes.Id still names the live rule (#4476)
-#   6. cdkd drift  -> assert exit 0 (clean)
-#   6b. attach tg2 out-of-band, rewrite the recorded TargetGroupARNs to an
-#       import-style [{Ref}], cdkd deploy -> tg1 and tg2 stay attached, the
-#       retained-entries warning prints, the record heals (#3948)
-#   6c. the ALL group metrics are live; a legacy ALL baseline compares clean,
-#       and an out-of-band GroupMinSize disable is reported (#4021)
-#   7. cdkd destroy --force
-#
-# Auto-resolves AWS account ID + state bucket. Run from anywhere.
-#
-# VPC integ tests can leak hyperplane ENIs / NAT gateways if cleanup
-# fails — every AWS resource carries removalPolicy: DESTROY and the
-# cleanup trap re-attempts destroy on any failure exit.
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"
@@ -55,7 +27,7 @@ REVERT_DIR="$(mktemp -d)"
 
 cleanup() {
   rc=$?
-  # A planted #4021 state record goes back before destroy reads it.
+  # Restore a planted state record before destroy reads it.
   if [ "${STATE_PLANTED:-0}" = 1 ] && [ -s "${STATE_ORIG:-}" ]; then
     aws s3 cp "${STATE_ORIG}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
@@ -66,7 +38,7 @@ cleanup() {
   if [ "${TG2_ATTACHED:-0}" = 1 ]; then
     aws autoscaling detach-load-balancer-target-groups --auto-scaling-group-name "${ASG_NAME}" \
       --target-group-arns "${TG2_ARN}" --region "${REGION}" || true
-    # Wait for the detach to land, or destroy can meet tg2 still attached.
+    # Wait for the detach, or destroy can find tg2 still attached.
     wait_asg_tgs "${TG1_ARN}" || true
   fi
   if [ "${rc}" -ne 0 ]; then
@@ -84,18 +56,13 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 echo "[verify] step 2: cdkd deploy"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --verbose
 
-# Issue #4021: the ASG enables ALL group metrics. Check the live set right after
-# the first deploy, BEFORE anything reads it: the deploy-time observed capture
-# and step 5's revert both depend on it. KNOWN_METRICS mirrors
-# ALL_GROUP_METRICS in src/provisioning/providers/asg/shared.ts, a LOWER
-# bound (observed live on 2026-09-28): AWS may enable more, so the live set
-# must be a SUPERSET of it, not equal to it.
+# Mirrors ALL_GROUP_METRICS (asg/shared.ts), a lower bound: AWS may enable more, so the live set
+# must be a superset. Check it before anything reads it.
 KNOWN_METRICS="GroupAndWarmPoolDesiredCapacity GroupAndWarmPoolTotalCapacity GroupDesiredCapacity GroupInServiceCapacity GroupInServiceInstances GroupMaxSize GroupMinSize GroupPendingCapacity GroupPendingInstances GroupStandbyCapacity GroupStandbyInstances GroupTerminatingCapacity GroupTerminatingInstances GroupTerminatingRetainedCapacity GroupTerminatingRetainedInstances GroupTotalCapacity GroupTotalInstances WarmPoolDesiredCapacity WarmPoolMinSize WarmPoolPendingCapacity WarmPoolPendingRetainedCapacity WarmPoolTerminatingCapacity WarmPoolTerminatingRetainedCapacity WarmPoolTotalCapacity WarmPoolWarmedCapacity"
 asg_metrics() {
   aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "${METRICS_ASG_NAME}" \
     --region "${REGION}" --query "join(' ', sort(AutoScalingGroups[0].EnabledMetrics[].Metric || \`[]\`))" --output text
 }
-# $1 = metrics a live set must hold, $2 = metrics it must NOT hold, $3 = label.
 wait_asg_metrics() {
   local got="" i m ok
   for i in $(seq 1 24); do
@@ -114,9 +81,6 @@ METRICS_ASG_NAME="$(printf '%s' "${STATE_AFTER_DEPLOY}" \
   | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['DriftAsg']['physicalId'])")"
 wait_asg_metrics "${KNOWN_METRICS}" "" "step 2 (ALL group metrics live after the first deploy, #4021)"
 LIVE_METRICS="$(asg_metrics)"
-# The deploy-time observed capture must hold the SAME set AWS reports: a
-# capture taken before AWS reflected the enable would make step 5's revert
-# disable metrics.
 OBSERVED_METRICS="$(printf '%s' "${STATE_AFTER_DEPLOY}" | python3 -c "
 import json, sys
 mc = json.load(sys.stdin)['resources']['DriftAsg'].get('observedProperties', {}).get('MetricsCollection') or []
@@ -130,9 +94,6 @@ echo "[verify] step 2 ok: EnabledMetrics holds every known metric, and the obser
 echo "[verify] step 3: inject drift"
 node inject-drift.ts
 
-# go-to-k/cdkd#4476: the standalone ingress rule (port 8443 on Sg2). Its
-# recorded id must be the live rule's before the edit, or step 5b's comparison
-# proves nothing.
 ingress_record() { # prints "<groupId> <recorded attributes.Id>"
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "
 import json, sys
@@ -144,8 +105,7 @@ live_ingress_ids() { # $1 = group id -> the live port-8443 ingress rule ids
     --query "SecurityGroupRules[?IsEgress==\`false\` && FromPort==\`8443\`].SecurityGroupRuleId" \
     --output text
 }
-# Assigned first, so a failed state read aborts here under `set -e` rather
-# than reading as an empty id.
+# Assign first so a failed state read aborts under `set -e` instead of reading as an empty id.
 INGRESS_REC="$(ingress_record)"
 read -r INGRESS_SG OLD_INGRESS_ID <<<"${INGRESS_REC}"
 LIVE_INGRESS_ID="$(live_ingress_ids "${INGRESS_SG}")"
@@ -169,9 +129,6 @@ fi
 echo "[verify] step 4 ok: exit ${rc}"
 
 echo "[verify] step 5: cdkd drift --revert -y (expect exit 0)"
-# Logical ids of the resources inject-drift.ts drifted. The L1s carry their
-# construct id; the L2s (namespace, ALB, subnet) get a hash suffix, so they
-# are resolved from state (the only one of their type, or by physical id).
 state_lid() { # $1 = resource type, $2 = physical id ("" = the type must be unique)
   ${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json | python3 -c "
 import json, sys
@@ -194,11 +151,6 @@ ${CLI} drift "${STACK}" --revert -y --state-bucket "${STATE_BUCKET}" 2>&1 | tee 
 revert_identity_verify "${REVERT_DIR}/revert-ids-1-before" "${REVERT_DIR}/revert-ids-1-after" 7 "${REVERT_DIR}/revert-1.log" || exit 1
 [ "${REVERT_RC}" -eq 0 ] || { echo "[verify] FAIL: step 5: cdkd drift --revert -y exited ${REVERT_RC}, expected 0"; exit 1; }
 
-# go-to-k/cdkd#6514: reverting the description updates the rule in place
-# (`UpdateSecurityGroupRuleDescriptionsIngress`, as CloudFormation does), so
-# the live rule keeps its `sgr-` id and the record must still name it
-# (go-to-k/cdkd#4476: the record follows the live rule). Before #6514 the
-# revert revoked and re-authorized the rule under a new id.
 echo "[verify] step 5b: the ingress rule's description is restored in place, under the same id"
 INGRESS_REC="$(ingress_record)"
 read -r _ RECORDED_INGRESS_ID <<<"${INGRESS_REC}"
@@ -206,8 +158,7 @@ live_ingress_desc() { # $1 = rule id -> its live description
   aws ec2 describe-security-group-rules --security-group-rule-ids "$1" \
     --region "${REGION}" --query 'SecurityGroupRules[0].Description' --output text
 }
-# EC2 reads can lag the description update: poll until the one live rule is
-# the old one and carries the templated description again.
+# EC2 reads can lag the description update.
 wait_restored_ingress() { # $1 = group id, $2 = old rule id, $3 = wanted description
   local ids="" n=0 desc="" i
   for i in $(seq 1 12); do
@@ -236,9 +187,6 @@ if [ "${RECORDED_INGRESS_ID}" != "${OLD_INGRESS_ID}" ]; then
   echo "[verify] FAIL: step 5b: the record names '${RECORDED_INGRESS_ID}', the live rule is '${OLD_INGRESS_ID}' (#4476)"
   exit 1
 fi
-# Guard: the out-of-band edit changed AWS only, so the record held the
-# templated Description all along; the revert must not write the drifted
-# value it read back into state.
 RECORDED_INGRESS_DESC="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "
 import json, sys
 print(json.load(sys.stdin)['resources']['DriftSgIngress']['properties'].get('Description', ''))")"
@@ -248,17 +196,8 @@ if [ "${RECORDED_INGRESS_DESC}" != "drift-revert-vpc standalone ingress (templat
 fi
 echo "[verify] step 5b ok: rule ${OLD_INGRESS_ID} kept its id, its description is restored in AWS, and the record still names it with the templated description"
 
-# Known intermittent failure (go-to-k/cdkd#4147): AWS returns the ALB's
-# undeclared `ddos_protection.syn_cookie.mode` attribute only some of the time.
-# If step 2's observed capture lacked it and a later read returns it, step 5's
-# revert leaves it in place (no ELBv2 call removes a key; the revert warns) and
-# this step reports it as LoadBalancerAttributes drift, since one read cannot
-# tell it from an out-of-band value. Re-run the fixture. The opposite direction
-# (captured, then absent) is not drift (#4144).
-# Exit 0 with nothing drift unknown (go-to-k/cdkd#6696 makes a drift-unknown
-# row exit 2). The LaunchTemplate is Cloud Control-routed, and Cloud Control's
-# own read compares it: the drift deny-list only stops the fallback for an SDK
-# provider that has no read-back, so it never applies here.
+# Known flake: AWS returns ALB `ddos_protection.syn_cookie.mode` only sometimes, showing as drift;
+# re-run.
 echo "[verify] step 6: cdkd drift again (expect exit 0, every resource compared)"
 STEP6_OUT="$(mktemp)"
 set +e
@@ -284,13 +223,7 @@ fi
 rm -f "${STEP6_OUT}"
 echo "[verify] step 6 ok: exit 0, every resource compared, nothing drift unknown"
 
-# go-to-k/cdkd#3948: `cdkd import`'s raw-template fallback can record an
-# unresolved intrinsic in a list. A malformed RECORDED TargetGroupARNs must be
-# read from the live group ADD-only: not refused (that would wedge every later
-# deploy), not read as empty (no warning, nothing known about live extras), and
-# not taken whole (that would detach live entries the template never named).
-# tg2 is attached out-of-band first, so the three readings differ: ADD-only
-# keeps tg2 AND warns; read-as-empty keeps tg2 silently; whole detaches tg2.
+# Attach tg2 out of band first, so ADD-only, read-as-empty and take-whole give different results.
 echo "[verify] step 6b: import-style recorded TargetGroupARNs [{Ref}] -> deploy reads live ADD-only"
 STATE_TMP="$(mktemp)"
 DEPLOY_LOG="$(mktemp)"
@@ -331,8 +264,7 @@ wait_asg_tgs() {
   echo "[verify] FAIL: ASG target groups never became '${want}' (last '${got}')"
   return 1
 }
-# Set BEFORE the call: an attach that lands but then errors must still be
-# detached by the trap (whose detach tolerates "not attached").
+# Set before the call: an attach can land and still error, and the trap must detach it.
 TG2_ATTACHED=1
 aws autoscaling attach-load-balancer-target-groups --auto-scaling-group-name "${ASG_NAME}" \
   --target-group-arns "${TG2_ARN}" --region "${REGION}"
@@ -353,8 +285,6 @@ if [ "${LIVE_TGS}" != "${WANT_BOTH}" ]; then
   echo "[verify] FAIL: step 6b expected tg1 AND the out-of-band tg2 still attached, got '${LIVE_TGS}'"
   exit 1
 fi
-# Parsed marker plus an independent sentinel on the same warning line, so a
-# reworded warning fails loudly instead of reading as "no warning".
 WARN_LINES="$(grep -F 'left them attached' "${DEPLOY_LOG}" || true)"
 SENTINEL_LINES="$(grep -F 'TargetGroupARNs of AutoScalingGroup' "${DEPLOY_LOG}" | grep -F 'read it from Auto Scaling' || true)"
 if [ -z "${WARN_LINES}" ] || [ -z "${SENTINEL_LINES}" ]; then
@@ -368,25 +298,19 @@ if [ "${RECORDED_TGS}" != "[\"${TG1_ARN}\"]" ]; then
   echo "[verify] FAIL: step 6b expected the record to heal to [\"${TG1_ARN}\"], got ${RECORDED_TGS}"
   exit 1
 fi
-# tg2 is not a dependency of the ASG in the template, so destroy could delete it
-# while still attached: detach it and wait before step 7.
+# tg2 is no template dependency of the ASG: detach it and wait, or destroy may delete it while
+# attached.
 aws autoscaling detach-load-balancer-target-groups --auto-scaling-group-name "${ASG_NAME}" \
   --target-group-arns "${TG2_ARN}" --region "${REGION}"
 wait_asg_tgs "${TG1_ARN}"
 TG2_ATTACHED=0
 echo "[verify] step 6b ok: tg1 and tg2 attached after deploy, warning printed, record healed"
 
-# Issue #4021: the ASG's MetricsCollection is ALL (`{Granularity: 1Minute}`
-# with no Metrics). The live set must hold every metric cdkd knows ALL enables
-# (a superset: AWS may add more); the drift pair rule reads an ALL baseline as
-# known UNION live, so a missing KNOWN metric is drift and an extra one is not.
 echo "[verify] step 6c: ALL group metrics — legacy-baseline drift, out-of-band disable (#4021)"
 wait_asg_metrics "${KNOWN_METRICS}" "" "step 6c (ALL still enabled after steps 3-6b)"
 
-# The legacy record: no observedProperties, so drift compares the ALL template
-# value in `properties` against the per-metric readback. Other templated keys
-# may differ on that path, so only MetricsCollection is asserted, and the ASG
-# must have been compared at all.
+# Without observedProperties other keys may differ, so assert only MetricsCollection, and that the
+# ASG was compared.
 STATE_ORIG="$(mktemp)"
 STATE_PLANT="$(mktemp)"
 DRIFT_JSON="$(mktemp)"
@@ -432,7 +356,6 @@ if [ "${N}" != "0" ]; then
 fi
 echo "[verify] step 6c ok: legacy ALL baseline compares clean against the per-metric readback"
 
-# Still reported when a metric is disabled out of band.
 aws autoscaling disable-metrics-collection --auto-scaling-group-name "${ASG_NAME}" \
   --metrics GroupMinSize --region "${REGION}"
 wait_asg_metrics "" "GroupMinSize" "step 6c (out-of-band disable)"
@@ -443,8 +366,6 @@ if [ "${N}" = "0" ]; then
 fi
 echo "[verify] step 6c ok: an out-of-band disable under ALL is reported as drift"
 
-# ...and reverted, still on the legacy ALL record: the revert must re-enable
-# GroupMinSize (sent as AWS's ALL) and disable nothing.
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-2-before" "${STACK}" DriftAsg || exit 1
 REVERT_RC=0
 ${CLI} drift "${STACK}" --revert -y --state-bucket "${STATE_BUCKET}" >"${REVERT_DIR}/revert-2.log" 2>&1 || REVERT_RC=$?

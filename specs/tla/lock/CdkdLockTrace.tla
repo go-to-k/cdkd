@@ -32,7 +32,7 @@
        next event's time.  Sound because the trace is checked with
        TimelyRenewal = FALSE, where Tick's only guard is `now < MaxTime`.
      - SilentRelease: Release by a process that lost its lock sends nothing
-       to S3 (src/state/lock-manager/release.ts:45), so it is taken as soon as enabled.
+       to S3 (src/state/lock-manager/release.ts, #doReleaseLock), so it is taken as soon as enabled.
      - A transient renewal failure (outcome "503") changes no CdkdLock
        variable (assumption L3): a stuttering step, but its condition is still
        checked -- an unconditional renewal is rejected whatever S3 answered. *)

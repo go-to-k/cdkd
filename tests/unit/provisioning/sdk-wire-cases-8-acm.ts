@@ -75,7 +75,7 @@ export const ACM_CASES: TypeCase[] = [
     // CertificateTransparencyLoggingPreference and Tags are updated in place;
     // ValidationMethod is not create-only in the schema, but update() replaces
     // the certificate through create() when it changes
-    // (acm-certificate/update.ts:37-50); the rest is create-only.
+    // (acm-certificate/update.ts:33-42); the rest is create-only.
     createOnly: createOnlyOf('AWS::CertificateManager::Certificate'),
     arm: armPendingThenIssued,
     exempt: {},

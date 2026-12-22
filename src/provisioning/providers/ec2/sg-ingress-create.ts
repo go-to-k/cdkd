@@ -40,14 +40,7 @@ import {
   deadlineRetrySleep,
 } from '../../../deployment/resource-deadline.js';
 
-// ─── AWS::EC2::SecurityGroupIngress ───────────────────────────────
-
-/**
- * `createSecurityGroupIngress`'s pre-flight: every check it makes on the bag
- * before any AWS call, and the reads the create then uses. It makes no call,
- * so a destroy-then-create replacement runs it before deleting the old rule
- * (`refuseCreate`, go-to-k/cdkd#7627). The parameters are the create's own.
- */
+/** Must make no AWS call: a destroy-then-create replacement runs this before deleting the old rule. */
 export function createSecurityGroupIngressPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -69,40 +62,17 @@ export function createSecurityGroupIngressPreflight(
       logicalId
     );
   }
-  // go-to-k/cdkd#7580: never the all-traffic `-1` default, on any path.
   refuseIngressWithoutProtocol(properties, logicalId, resourceType);
 
-  // Guarded HERE rather than in `buildIpPermission` (which re-reads the same
-  // bag on this path): that helper is also reached from
-  // `deleteSecurityGroupIngress` and from the REVOKE half of the inline-rule
-  // update diff, both carrying STATE-borne rules, where a refusal would break
-  // destroy and rollback. Refusing on the create path stops a malformed value
-  // before the helper is ever reached. `coerceNumber` because an unquoted
-  // YAML `IpProtocol: -1` is a NUMBER today and deploys fine (issue #1513).
-  // `narrowIngressIpProtocol` wraps that guard and ALSO reports the bag that
-  // describes what it resolved, so the engine can record the value actually
-  // sent instead of the malformed / numeric one the template wrote (issue
-  // #1633). The refusal / warn behavior is unchanged — the callback is
-  // forwarded verbatim.
+  // Guard here, not in `buildIpPermission`: state-borne delete and revoke paths share it and must
+  // not refuse.
   const { ipProtocol, narrowed } = narrowIngressIpProtocol(properties, onUnusableProtocol);
-  // Absent unless the resolved protocol differs from the declared one, which
-  // is what keeps an ordinary rule's state record byte-identical.
   const effectiveProperties = narrowed === properties ? undefined : narrowed;
   const fromPort = properties['FromPort'] as number | undefined;
   const toPort = properties['ToPort'] as number | undefined;
 
-  // Refuse a `|` in any segment BEFORE `AuthorizeSecurityGroupIngress` runs
-  // (issue #1672). `GroupId` is an AWS-generated `sg-...` and the ports are
-  // numbers, so the only segment cdkd's own guards would let through as an
-  // arbitrary string is `IpProtocol` — `requireConfigString` accepts any
-  // non-blank string. AWS itself would reject such a protocol, so this is
-  // unverified defense-in-depth rather than a measured hazard; refusing here
-  // rather than leaving it to AWS keeps the id from being recorded on the
-  // "already exists" arm below. The downgrade reuses `onUnusableProtocol`,
-  // which `updateSecurityGroupIngress` passes UNCONDITIONALLY: that path has
-  // already REVOKED the rule, so a throw would leave it deleted from AWS with
-  // no template-side remedy — the same constraint the protocol guard above
-  // records.
+  // Refuse `|` before Authorize; the update path has already revoked the rule, so its callback
+  // warns instead.
   const physicalId = packCompositeId(
     resourceType,
     logicalId,
@@ -112,38 +82,11 @@ export function createSecurityGroupIngressPreflight(
       { name: 'fromPort', value: fromPort ?? '-1' },
       { name: 'toPort', value: toPort ?? '-1' },
     ],
-    // Issue #2176: the masker goes through unconditionally, and the refusal
-    // arm stays conditional. Threaded a round later than its 13 siblings
-    // because this helper takes a CALLBACK rather than a context, so the
-    // thread stopped one layer short of the dispatcher that holds one. The
-    // UPDATE twin is threaded too (round 3): `.claude/rules/providers.md`
-    // notes the update arm is the one a multi-destination bag actually
-    // reaches, so closing only the create side would have left the reachable
-    // half open.
     { maskSecrets, ...(onUnusableProtocol && { onRefusal: onUnusableProtocol }) }
   );
   return { groupId, ipProtocol, effectiveProperties, physicalId };
 }
 
-/**
- * @param onUnusableProtocol When supplied, a `|` in a composite-id segment
- *   WARNS instead of throwing. Passed by `updateSecurityGroupIngress`, which
- *   reaches this method as the re-create half of a delete-then-create
- *   replacement: by then `RevokeSecurityGroupIngress` has already committed,
- *   so a refusal would leave the rule deleted from AWS with the op failed —
- *   and on a rollback replay the value comes from a STATE record, which no
- *   template edit can fix. Absent (the plain CREATE dispatch) it throws. An
- *   absent or malformed `IpProtocol` refuses either way (go-to-k/cdkd#7580,
- *   `refuseIngressWithoutProtocol`), and the update refuses it before revoking.
- * @param replayingState A rollback replay, whose rule is one this stack
- *   recorded: an identical rule already on the group is adopted
- *   (go-to-k/cdkd#4355, {@link resolveDuplicateIngress}).
- * @param revokedRule Set by `updateSecurityGroupIngress`: the physical id of
- *   the previous rule it has just revoked, which a refusal names.
- * @param onIdLookedUp Called once the "already exists" arm has looked the
- *   rule id up, so a caller wanting the id does not walk the group again
- *   (go-to-k/cdkd#4484).
- */
 export async function createSecurityGroupIngress(
   this: EC2Provider,
   logicalId: string,
@@ -166,14 +109,8 @@ export async function createSecurityGroupIngress(
       maskSecrets
     );
 
-  // go-to-k/cdkd#4355: set once a send of THIS call failed ambiguously and
-  // was re-sent below, so a Duplicate on the re-send may be that send's rule.
   let earlierSendAmbiguous = false;
   try {
-    // One SDK send per call (go-to-k/cdkd#4355): each failure is classified
-    // per send, the engine's retry repeats a throttle or a 5xx, and
-    // `sendAuthorizeIngress` re-sends a socket error itself — neither the
-    // single-send client nor the engine's retry would.
     const response = await this.sendAuthorizeIngress(
       logicalId,
       () => {
@@ -181,50 +118,27 @@ export async function createSecurityGroupIngress(
       },
       {
         GroupId: groupId,
-        // Override the protocol with the GUARDED value. `buildIpPermission`
-        // deliberately re-reads the raw bag (it is shared with the
-        // state-borne delete / revoke paths), so this is what stringifies a
-        // NUMBER protocol (issue #1513); an absent or malformed one was
-        // refused above (go-to-k/cdkd#7580).
+        // `buildIpPermission` re-reads the raw bag, so override with the guarded protocol (YAML
+        // can give a number).
         IpPermissions: [{ ...this.buildIpPermission(properties), IpProtocol: ipProtocol }],
       }
     );
 
-    // Issue #1761: the `sgr-...` rule id is read off the response the
-    // MUTATING call itself returned — deliberately not from a follow-up
-    // `DescribeSecurityGroupRules`. Adding an `await` between the Authorize
-    // above and the return below re-creates the issue #1710 orphan class: a
-    // throw there leaves the rule live on AWS while the failed CREATE
-    // journals no physicalId, so nothing ever revokes it.
-    // `singleSecurityGroupRuleId` is pure and cannot throw.
+    // Read the rule id from this response; an await before return that throws would orphan the
+    // live rule with no journaled physicalId.
     const ruleId = singleSecurityGroupRuleId(response.SecurityGroupRules);
 
     this.logger.debug(`Successfully created SecurityGroupIngress ${logicalId}: ${physicalId}`);
 
     return {
       physicalId,
-      // Recorded under `Id`, which is BOTH the type's CloudFormation
-      // `primaryIdentifier` and its only `Fn::GetAtt` attribute name (live
-      // `describe-type`, us-east-1, 2026-08-13: `primaryIdentifier` and
-      // `readOnlyProperties` are both exactly `["/properties/Id"]`). cdkd's
-      // physicalId for the type is the composite tuple its own revoke call
-      // needs, which is NOT the CFn identifier — so without this attribute
-      // `cdkd export` has nothing to resolve (issue #1761).
+      // `Id` is the CFn primaryIdentifier and only GetAtt attribute; the physicalId is not, so
+      // `cdkd export` needs this.
       attributes: ruleId ? { Id: ruleId } : {},
       ...(effectiveProperties && { effectiveProperties }),
     };
   } catch (error) {
-    // An identical rule is already on the group. Adopted only when it is
-    // this stack's own (go-to-k/cdkd#4355); otherwise the create refuses.
     if (error instanceof Error && error.message.includes('already exists')) {
-      // The Authorize FAILED, so no response carries the rule id — but an
-      // adopted rule is reported as provisioned and state is written from
-      // it, so the id has to be looked up or `cdkd export` refuses exactly
-      // the resources a re-run adopted (issue #1761). The refusal names it
-      // too. Best-effort by construction: `lookupIngressRuleId` swallows its
-      // own failures and returns `undefined`. Safe to `await` here in a way
-      // the success arm is not — this path created nothing, so there is
-      // nothing to orphan.
       const desired = { ...properties, IpProtocol: ipProtocol };
       const existingRuleId = await this.lookupIngressRuleId(logicalId, groupId, desired);
       onIdLookedUp?.();
@@ -235,17 +149,11 @@ export async function createSecurityGroupIngress(
         desired,
         existingRuleId,
         replayingState,
-        // An earlier send of THIS write may have authorized the rule: an
-        // earlier engine retry of this dispatch failed without a definite
-        // answer. (Each send is classified on its own: `ec2SingleSend`.)
         ownAttemptMayHaveLanded:
           earlierSendAmbiguous || getPriorAttempts(logicalId)?.possiblyLanded() === true,
         ...(maskSecrets && { maskSecrets }),
         ...(revokedRule !== undefined && { revokedRule }),
       });
-      // The same record the success arm writes: this arm reports the rule as
-      // provisioned, so state is written here too and the narrowing has to
-      // reach it or the phantom drift survives on the idempotent path.
       return {
         physicalId,
         attributes: existingRuleId ? { Id: existingRuleId } : {},
@@ -265,12 +173,8 @@ export async function createSecurityGroupIngress(
           cause
         )
     );
-    // go-to-k/cdkd#4355: an Authorize AWS PROVABLY did not apply (a 4xx or
-    // a throttle on a single send, with no earlier attempt of this dispatch
-    // left in doubt) is journaled without its bag, so a rule someone adds by
-    // hand before the re-run is not adopted. Anything else may have landed:
-    // its bag stays evidence, and the dispatch remembers it so a duplicate
-    // on the engine's retry keeps its bag too.
+    // Journal a provably unapplied Authorize without its bag, so a rule added by hand is not
+    // adopted on re-run.
     const lookup = getPriorAttempts(logicalId);
     if (
       authorizeDefinitelyNotApplied(error) &&
@@ -286,18 +190,8 @@ export async function createSecurityGroupIngress(
 }
 
 /**
- * Send one `AuthorizeSecurityGroupIngress` through the single-send client,
- * re-sending up to {@link AUTHORIZE_SOCKET_RESENDS} times on a socket error
- * that can follow a written request (go-to-k/cdkd#4355). The SDK would have
- * re-sent those, but `ec2SingleSend` turns its retries off so every failure
- * is classified per send, and the engine's retry does not repeat socket
- * errors — without this a network blip fails the create outright.
- *
- * Each such failure may have authorized the rule, so it is reported through
- * `onAmbiguousResend` and noted on the dispatch: a Duplicate from the
- * re-send then refuses WITHOUT the refusal mark, keeping the evidence for
- * the next deploy. Any other failure (and the last socket error) is thrown
- * unchanged.
+ * `ec2SingleSend` disables SDK retries and the engine skips socket errors, so re-send here; each
+ * failed send may have landed.
  */
 export async function sendAuthorizeIngress(
   this: EC2Provider,
@@ -317,7 +211,6 @@ export async function sendAuthorizeIngress(
       ) {
         throw error;
       }
-      // A connect timeout sent nothing, so it is re-sent without the flag.
       if (!connectTimeout) {
         onAmbiguousResend();
         getPriorAttempts(logicalId)?.notePossiblyLanded();
@@ -333,31 +226,8 @@ export async function sendAuthorizeIngress(
 }
 
 /**
- * Decide what an `InvalidPermission.Duplicate` on an ingress create means
- * (go-to-k/cdkd#4355): return to adopt the existing rule, throw to refuse.
- *
- * AWS reports the same error for a rule an interrupted run of THIS stack
- * left behind (the Authorize landed, the run died before state recorded it)
- * and for an identical rule another owner added by hand or from another
- * stack. Adopting the second records it as this stack's, and `cdkd destroy`
- * then revokes it from under its owner. So the rule is adopted only when
- * this stack's own records show it:
- *
- * - a rollback replay (`replayingState`), whose bag IS a state record; or
- * - a bag this stack's rollback journal recorded for the logical id
- *   ({@link getPriorAttempts}) that describes the same rule.
- *
- * A retry of the same create in this run (the engine's, after a send that
- * got no definite answer) whose first Authorize may have landed is NOT
- * evidence in this run: AWS records no creation time for a rule, so nothing
- * tells that rule from a stranger's added meanwhile. It refuses, but WITHOUT
- * the refusal mark (`ownAttemptMayHaveLanded`), so the failed op keeps its
- * attempted bag and the next `cdkd deploy` adopts — a pre-existing identical
- * rule included. A throttled send applied nothing and leaves no doubt.
- *
- * Anything else refuses, naming the existing rule — including a journal
- * that cannot be read, and a caller that bound no evidence. The journal is
- * read only here, so an ordinary create makes no extra call.
+ * Adopt a duplicate rule only on this stack's own record evidence; else `cdkd destroy` could
+ * revoke another owner's rule.
  */
 export async function resolveDuplicateIngress(
   this: EC2Provider,
@@ -375,20 +245,12 @@ export async function resolveDuplicateIngress(
 ): Promise<void> {
   const { logicalId, resourceType, groupId, desired, existingRuleId } = input;
   if (input.replayingState) {
-    // The replay licence needs no further evidence (its bag is a state
-    // record), so the adopted id is logged where an operator can audit it.
     this.logger.warn(
       safeMsg`SecurityGroupIngress ${logicalId}: the rollback replay adopted the existing identical rule ${existingRuleId ?? '(id not found)'} on ${groupId} as this stack's`
     );
     return;
   }
   const wanted = ingressRuleIdentity(groupId, desired);
-  // go-to-k/cdkd#4492: another record of THIS stack already holds the rule —
-  // two template rules CDK could not dedupe (a token port resolving to a
-  // literal one), or a standalone rule repeating its group's inline one. AWS
-  // keeps one rule for both. Not when the holder records a rule id the live
-  // rule does not carry (or the live id is unknown): then the live rule is
-  // not proven to be the one this stack made.
   const holder = stackIngressRuleHolder(getStackRecords()?.live(), logicalId, groupId, desired, {
     live: existingRuleId,
   });
@@ -398,9 +260,6 @@ export async function resolveDuplicateIngress(
     );
     return;
   }
-  // A twin dispatched in the same deploy may have authorized the rule and
-  // not yet recorded it. Wait for it to settle, then ask again: adopted only
-  // once its record holds the live rule, never when it failed.
   const sibling = await this.settledInFlightIngressHolder(
     logicalId,
     resourceType,
@@ -426,8 +285,7 @@ export async function resolveDuplicateIngress(
         return;
       }
     } catch (error) {
-      // `summary` in the thrown (persisted) message: an S3 AccessDenied's
-      // `detail` names the caller's role ARN and the bucket key.
+      // Persist only `summary`: `detail` can name the caller's role ARN and bucket key.
       const failure = describeAwsFailure(error);
       unreadable = failure.summary;
       this.logger.debug(
@@ -460,7 +318,6 @@ export async function resolveDuplicateIngress(
       ? ''
       : ` This was an update: the previous rule (${input.revokedRule}) has already been ` +
         `revoked, and the existing rule was left untouched` +
-        // Only a deploy journals the op `--revert-failed` replays.
         (lookup === undefined
           ? '.'
           : `; 'cdkd rollback <stack> --revert-failed' re-authorizes the previous rule` +
@@ -476,22 +333,13 @@ export async function resolveDuplicateIngress(
       logicalId
     )
   );
-  // Marked so the failed op is journaled WITHOUT this bag: the bag is what a
-  // later deploy reads as "this stack attempted the rule", and what
-  // `cdkd rollback --revert-failed` reverts an update FROM (revoking it).
-  // Left unmarked when this dispatch's own earlier send may have made the
-  // rule: then the bag is the evidence the next deploy adopts on.
+  // Mark so no bag is journaled (it reads as evidence), unless this dispatch's own send may have
+  // made the rule.
   if (!input.ownAttemptMayHaveLanded) markRefusedBeforeApplying(refusal);
   throw refusal;
 }
 
-/**
- * go-to-k/cdkd#4492: a create or update of this deploy still in flight whose
- * rule is the one `desired` describes — a twin dispatched beside this one,
- * whose Authorize won — awaited until it settles, then the live records
- * re-asked for a holder of the live rule (any record, by the same check). `undefined` when there is none, when it failed, or when
- * it is itself waiting (two writes that both met someone else's rule).
- */
+/** Do not await a twin that is itself waiting. */
 export async function settledInFlightIngressHolder(
   this: EC2Provider,
   logicalId: string,
@@ -513,19 +361,11 @@ export async function settledInFlightIngressHolder(
     const holder = stackIngressRuleHolder(view.live(), logicalId, groupId, desired, {
       live: existingRuleId,
     });
-    // Any record now holding the live rule is this stack's evidence, as on
-    // the first ask — the twin itself, or another record that settled
-    // meanwhile (the twin may record a stale id).
     if (holder !== undefined) return holder;
   }
   return undefined;
 }
 
-/**
- * Every rule on `groupId`, walking `NextToken` up to {@link MAX_SG_RULE_PAGES}
- * pages; `undefined` when the group could not be read whole. Throws what
- * `DescribeSecurityGroupRules` throws.
- */
 export async function listGroupRules(
   this: EC2Provider,
   groupId: string
@@ -533,7 +373,6 @@ export async function listGroupRules(
   return listSecurityGroupRules(this.ec2Client, groupId);
 }
 
-/** {@link listGroupRules} over any EC2 client. */
 export async function listSecurityGroupRules(
   client: { send: EC2Provider['ec2Client']['send'] },
   groupId: string
@@ -557,7 +396,6 @@ export async function listSecurityGroupRules(
   return rules;
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const sgIngressCreateMethods = {
   createSecurityGroupIngressPreflight,
   createSecurityGroupIngress,

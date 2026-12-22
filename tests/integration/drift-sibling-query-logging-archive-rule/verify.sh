@@ -1,41 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#8241 (two #6610 sibling pairs):
-#   AWS::Route53::HostedZone       <- AWS::Route53::QueryLoggingConfig (whole key)
-#   AWS::AccessAnalyzer::Analyzer  <- AWS::AccessAnalyzer::ArchiveRule (by RuleName)
-#
-# Phases:
-#   1. Deploy: the analyzer declares rule cdkd-own. `cdkd drift` exits 0.
-#      CDKD_TEST_UPDATE=rule then adds the sibling rule cdkd-sibling with the
-#      analyzer unchanged, so its baseline lacks it (premise, read from state).
-#      `cdkd drift` exits 0 (before the fix it reported cdkd-sibling as
-#      ArchiveRules drift, exit 1).
-#   2. Add rule cdkd-stranger OUT OF BAND: `cdkd drift` exits 1 naming it, never
-#      cdkd-sibling; `--revert -y` deletes the stranger ONLY.
-#   3. CDKD_TEST_UPDATE=rule,comment UPDATES the zone while its query logging config
-#      exists, so the zone's re-captured baseline holds the config (premise).
-#      `cdkd drift` exits 0.
-#   4. CDKD_TEST_UPDATE=rule,comment,noqlc removes the config; the zone is unchanged.
-#      The deploy leaves the zone's baseline at `{}`, so `cdkd drift` exits 0
-#      (before the fix the baseline kept the config: drift exit 1, and
-#      `--revert` re-created it). `--revert -y` then leaves the zone without one.
-#   5. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — must be us-east-1 (Route 53 query logs need a us-east-1 log group)
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -56,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../revert-identity.sh
@@ -68,14 +33,13 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ANALYZER="cdkd-drift-sibling-analyzer"
 LOG_GROUP="/aws/route53/cdkd-drift-sibling-qlc"
 POLICY_NAME="cdkd-drift-sibling-qlc"
-# The phases set the mode; an inherited value would deploy one early.
+# An inherited CDKD_TEST_UPDATE would deploy a phase's change early.
 unset CDKD_TEST_UPDATE
 DRIFT_LOG=""
 REVERT_DIR=""
 ZONE_ID=""
 STRANGER=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -127,16 +91,13 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
+# Must follow the pre-run cleanup, which removes REVERT_DIR.
 REVERT_DIR="$(mktemp -d)"
 
-# Premise: no analyzer of the fixture's name survived the cleanup (a crashed
-# run's leftover would fail the create with a name conflict).
 if aws accessanalyzer get-analyzer --region "${REGION}" --analyzer-name "${ANALYZER}" >/dev/null 2>&1; then
   echo "FAIL: premise: analyzer ${ANALYZER} exists outside cdkd state; delete it first" >&2
   exit 1
 fi
-# Premise: the account-level analyzer quota is 1 per region.
 OTHER_ANALYZERS="$(aws accessanalyzer list-analyzers --region "${REGION}" --type ACCOUNT \
   --query "analyzers[?name!='${ANALYZER}'].name" --output text)"
 if [ -n "${OTHER_ANALYZERS}" ] && [ "${OTHER_ANALYZERS}" != "None" ]; then
@@ -144,13 +105,11 @@ if [ -n "${OTHER_ANALYZERS}" ] && [ "${OTHER_ANALYZERS}" != "None" ]; then
   exit 1
 fi
 
-# The analyzer's live archive rule names, sorted and space-joined.
 rules() {
   aws accessanalyzer list-archive-rules --region "${REGION}" --analyzer-name "${ANALYZER}" \
     --query 'archiveRules[].ruleName' --output text | tr -s ' \t' '\n' | { grep -v -e '^$' -e '^None$' || true; } \
     | sort | tr '\n' ' ' | sed 's/ $//'
 }
-# Polled up to 60 s until it equals the wanted set; a different set after that fails.
 expect_rules() { # usage: expect_rules <label> <want>
   local got="" i
   for i in $(seq 1 12); do
@@ -167,12 +126,10 @@ expect_rules() { # usage: expect_rules <label> <want>
   fi
   echo "    ok: $1 archive rules [${got}]"
 }
-# How many query logging configs the zone has live.
 live_configs() {
   aws route53 list-query-logging-configs --hosted-zone-id "${ZONE_ID}" \
     --query 'length(QueryLoggingConfigs)' --output text
 }
-# Polled up to 60 s like expect_rules.
 expect_configs() { # usage: expect_configs <label> <want count>
   local got="" i
   for i in $(seq 1 12); do
@@ -189,7 +146,6 @@ expect_configs() { # usage: expect_configs <label> <want count>
   fi
   echo "    ok: $1 query logging configs ${got}"
 }
-# The zone record's recorded QueryLoggingConfig, as compact JSON.
 zone_baseline() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
     | jq -c '.resources.Zone.observedProperties.QueryLoggingConfig // "absent"'
@@ -240,8 +196,6 @@ aws accessanalyzer create-archive-rule --region "${REGION}" --analyzer-name "${A
 expect_rules "Phase 2 (out-of-band)" "cdkd-own cdkd-sibling cdkd-stranger"
 run_drift
 expect_drift_rc 1 "Phase 2"
-# Sentinel: the drifted block must be the analyzer's, so a reworded report
-# cannot pass the rule-name greps below vacuously.
 if ! grep -q "(AWS::AccessAnalyzer::Analyzer)" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 2: no AWS::AccessAnalyzer::Analyzer drift block — the report wording drifted" >&2
   exit 1

@@ -1,45 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd AWS::VpcLattice::TargetGroup and AWS::VpcLattice::Service
-# without a Name (issue #8063).
-#
-# The types have no SDK provider, so they go through Cloud Control. Their
-# schemas leave `Name` optional, and the create handler names an un-named one
-# `random-<uuid>` on EACH invocation: the re-invocation re-sends the create
-# under the same client token with another name, and VPC Lattice refuses it
-# ("The request uses the same client token as a previous, but non-identical
-# request"). The create failed on every stack and left the first target group
-# behind out of state. cdkd now fills a generated name on the create
-# (`FALLBACK_NAME_RULES` in `src/provisioning/resource-name/fallback-rules.ts`),
-# as CloudFormation generates one, and takes it back out of the update bag.
-#
-# Phases:
-#   1. Deploy a VPC (no NAT), an IP target group and a service, neither named.
-#      Assert: the deploy succeeds; state records both on the Cloud Control
-#      route; AWS reports each ACTIVE under a generated
-#      `cdkdvpclatticedefaultname-...` name (never the handler's `random-...`)
-#      that fits the schema's pattern.
-#   2. `cdkd diff` reports no changes (the generated name must not read as a
-#      create-only change on the next run).
-#   3. UPDATE (CDKD_TEST_UPDATE=true: health check path /healthz, service auth
-#      type AWS_IAM). Assert both reached AWS in place (same ARN, same creation
-#      time, same name); a diff under the same mode is clean.
-#   4. Destroy. Assert the target group, the service, the VPC and the state
-#      file are gone, and no target group of any name is left in the VPC.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -60,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 export AWS_PAGER=""
@@ -73,14 +34,12 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 TG_LOGICAL="TargetGroup"
 SERVICE_LOGICAL="Service"
 VPC_LOGICAL="Vpc8378EB38"
-# Every name cdkd generates here starts with the lowercased stack name.
+# Must match the lowercased stack name, which starts every name cdkd generates here.
 NAME_PREFIX="cdkdvpclatticedefaultname-"
 WORK_DIR=""
 
 CLEANED_UP=0
 PRE_RUN=0
-# Ids of this fixture's target groups / services, by the generated-name prefix.
-# Best-effort: the sweep below runs under `set +eu`.
 tg_ids_by_prefix() {
   aws vpc-lattice list-target-groups --region "${REGION}" \
     --query "items[?starts_with(name, '${NAME_PREFIX}')].id" --output text 2>/dev/null | grep -v '^None$'
@@ -100,9 +59,8 @@ cleanup() {
     rm -f "${WORK_DIR:?}"/*.log
     rmdir "${WORK_DIR}" 2>/dev/null
   fi
-  # `state destroy` throws when there is no state, as before any run and after a
-  # PASS, so its failure means something only for a state that exists. Anything
-  # but a clean not-found counts as existing: keeping a record costs nothing.
+  # `state destroy` fails when no state exists; anything but a clean not-found counts as existing,
+  # so the record is kept.
   STATE_LEFT=0
   if [ -n "${STATE_BUCKET:-}" ]; then
     if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
@@ -115,10 +73,8 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded them leaves resources nothing
-  # here knows, named NAME_PREFIX... The account is shared and a peer may be
-  # running this fixture, so only this run's own teardown deletes by name:
-  # before the run, a match is reported and stops it.
+  # The account is shared and a peer may run this fixture: delete by name only in this run's own
+  # teardown, never pre-run.
   LEFT_BY_NAME=""
   case "${NAME_PREFIX}" in
     cdkdvpclatticedefaultname-)
@@ -139,7 +95,6 @@ cleanup() {
       echo "WARN: teardown sweep refused: NAME_PREFIX='${NAME_PREFIX}' is not this fixture's" >&2
       ;;
   esac
-  # The state is the only record of what a failed `state destroy` left behind.
   if [ "${STATE_LEFT}" = "1" ]; then
     echo "WARN: state destroy failed: s3://${STATE_BUCKET:-}/${STATE_KEY} is kept, and resources of ${STACK} may remain" >&2
   fi
@@ -164,7 +119,7 @@ echo "==> Installing fixture deps"
 echo "==> Pre-run cleanup"
 PRE_RUN=1
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it.
+# Create after the pre-run cleanup, which removes it.
 WORK_DIR="$(mktemp -d)"
 PRE_RUN=0
 CLEANED_UP=0
@@ -178,7 +133,6 @@ tg_field() { # usage: tg_field <query>; strict, no fallback
 service_field() { # usage: service_field <query>; strict, no fallback
   aws vpc-lattice get-service --region "${REGION}" --service-identifier "${SERVICE_ARN}" --query "$1" --output text
 }
-# The Lattice creates and updates settle asynchronously.
 wait_active() { # $1 = label, $2 = field function
   local s=""
   for _ in $(seq 1 60); do
@@ -189,8 +143,6 @@ wait_active() { # $1 = label, $2 = field function
   echo "FAIL: $1 status '${s}', expected ACTIVE" >&2
   exit 1
 }
-# The schema's Name pattern (CloudFormation registry, 2026-12-11) and the
-# generated prefix; never the handler's `random-<uuid>`.
 assert_generated_name() { # $1 = label, $2 = name, $3 = the pattern's refused prefix, $4 = max length
   case "$2" in
     "${NAME_PREFIX}"*) ;;
@@ -201,7 +153,6 @@ assert_generated_name() { # $1 = label, $2 = name, $3 = the pattern's refused pr
 }
 assert_clean_diff() { # $1 = phase label; runs under the caller's CDKD_TEST_UPDATE
   node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${WORK_DIR}/diff.log" 2>&1
-  # cdkd's own line (src/cli/commands/diff.ts), naming this stack.
   if ! grep -qF "No changes detected for stack ${STACK}" "${WORK_DIR}/diff.log"; then
     echo "FAIL: diff $1 is not clean. Tail:" >&2
     tail -20 "${WORK_DIR}/diff.log" >&2
@@ -209,7 +160,6 @@ assert_clean_diff() { # $1 = phase label; runs under the caller's CDKD_TEST_UPDA
   fi
 }
 
-# --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy (a VPC, an IP target group and a service, neither named)"
 DEPLOY_RC=0
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${WORK_DIR}/deploy.log" 2>&1 || DEPLOY_RC=$?
@@ -245,12 +195,10 @@ TG_CREATED="$(tg_field createdAt)"
 SERVICE_CREATED="$(service_field createdAt)"
 echo "    target group ${TG_NAME} and service ${SERVICE_NAME} created under generated names via cc-api"
 
-# --- Phase 2: diff is clean -------------------------------------------------
 echo "==> Phase 2: diff (expect no changes)"
 CDKD_TEST_UPDATE= assert_clean_diff "after the create"
 echo "    diff reports no changes"
 
-# --- Phase 3: UPDATE in place -----------------------------------------------
 echo "==> Phase 3: update (health check path /healthz, service auth type AWS_IAM)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 wait_active "target group" tg_field
@@ -270,11 +218,10 @@ STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION
 CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "    both updated in place under their generated names; diff under the update mode is clean"
 
-# --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# Lattice deletes are asynchronous: wait out DELETE_IN_PROGRESS (bounded) before the strict probes.
+# Lattice deletes are asynchronous.
 for _ in $(seq 1 60); do
   if gone_probe aws vpc-lattice get-target-group --region "${REGION}" --target-group-identifier "${TG_ARN}" &&
     gone_probe aws vpc-lattice get-service --region "${REGION}" --service-identifier "${SERVICE_ARN}"; then
@@ -286,7 +233,7 @@ assert_gone "VPC Lattice target group ${TG_ARN} still exists after destroy" \
   aws vpc-lattice get-target-group --region "${REGION}" --target-group-identifier "${TG_ARN}"
 assert_gone "VPC Lattice service ${SERVICE_ARN} still exists after destroy" \
   aws vpc-lattice get-service --region "${REGION}" --service-identifier "${SERVICE_ARN}"
-# No target group of ANY name in the VPC: a handler-named remnant is not in state.
+# Check target groups of any name: a handler-named remnant is not in state.
 LEFT_IN_VPC="$(aws vpc-lattice list-target-groups --region "${REGION}" --vpc-identifier "${VPC_ID}" --query 'items[].name' --output text)"
 [ -z "${LEFT_IN_VPC}" ] || [ "${LEFT_IN_VPC}" = "None" ] ||
   { echo "FAIL: target groups left in ${VPC_ID} after destroy: ${LEFT_IN_VPC}" >&2; exit 1; }

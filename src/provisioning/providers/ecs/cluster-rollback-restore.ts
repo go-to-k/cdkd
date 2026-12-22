@@ -8,27 +8,8 @@ import { pascalToCamelCaseKeys } from '../agentcore-case-convert.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 
 /**
- * go-to-k/cdkd#7505 / #7507: what a rollback revert sends for a cluster
- * member the RESTORED record does not declare.
- *
- * A template that removes `ClusterSettings`, `Configuration` or
- * `ServiceConnectDefaults` sends nothing (CloudFormation keeps the live value),
- * so a record without the member says nothing about whether the cluster held
- * one before the failed deploy. The revert therefore reads the restored
- * record's `observedProperties` (`UpdateContext.restoredObservedProperties`,
- * what AWS held after that record's deploy):
- *
- * - the snapshot holds a usable value: send it back;
- * - the snapshot is there without the member: the cluster had none, so reset
- *   it (settings `[]`, namespace `''`, empty configuration members, which ECS
- *   reads back as the unconfigured cluster's behavior: measured, exec logging
- *   `DEFAULT` and no managed-storage key);
- * - no snapshot, or an unusable value: keep what the failed deploy applied and
- *   say so. A value holding cdkd's own redaction (`***`, a `{{resolve:...}}`
- *   expression) is unusable: sent, it would rewrite the live value to text
- *   that names nothing. `replayingState` alone never licenses removing a live value.
- *
- * `undefined` from each reader means "send nothing for this member".
+ * A value holding cdkd redaction (`***`, `{{resolve:...}}`) is unusable: sending it would
+ * overwrite the live value.
  */
 export interface ClusterRollbackRestore {
   readonly restoredObservedProperties: Readonly<Record<string, unknown>> | undefined;
@@ -50,7 +31,6 @@ const keepWarning = (replay: ClusterRollbackRestore, member: string): void => {
   );
 };
 
-/** The settings to send for a `ClusterSettings` the restored record lacks. */
 export function restoredClusterSettings(
   replay: ClusterRollbackRestore
 ): ClusterSetting[] | undefined {
@@ -77,7 +57,6 @@ export function restoredClusterSettings(
   }));
 }
 
-/** The namespace to send for a `ServiceConnectDefaults` the restored record lacks. */
 export function restoredServiceConnectDefaults(
   replay: ClusterRollbackRestore
 ): ClusterServiceConnectDefaultsRequest | undefined {
@@ -87,7 +66,7 @@ export function restoredServiceConnectDefaults(
     return undefined;
   }
   const observed = snapshot['ServiceConnectDefaults'];
-  // AWS's documented "clear the default namespace" sentinel.
+  // `namespace: ''` is AWS's sentinel to clear the default namespace.
   if (observed === undefined) return { namespace: '' };
   if (
     !isPlainObject(observed) ||
@@ -100,13 +79,6 @@ export function restoredServiceConnectDefaults(
   return { namespace: observed['Namespace'] };
 }
 
-/**
- * The configuration to send on a rollback revert, member by member: a member
- * the restored record declares is sent as declared; one it lacks while the
- * failed deploy's record held it is restored from the snapshot (reset when the
- * snapshot shows none, kept when there is no usable reading). An omitted
- * member keeps its live value, so a member neither side declares is left out.
- */
 export function restoredClusterConfiguration(
   desired: unknown,
   previous: unknown,

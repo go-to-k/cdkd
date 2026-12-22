@@ -27,9 +27,6 @@ import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { prepareRespell, putRespelledInlinePolicy, type PreparedRespell } from './respell.js';
 
-/**
- * Update an IAM inline policy
- */
 export async function update(
   this: IAMPolicyProvider,
   logicalId: string,
@@ -39,12 +36,9 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // Derive old policy name from physical ID (may contain ':roleName' suffix from old format)
   const oldPolicyName = physicalId.includes(':') ? physicalId.split(':')[0] : physicalId;
-  // Issue #2177 -- see `create()`. The recorded name is ALSO a needle when the
-  // PREVIOUS value it came from is secret-derived: after a rotated or
-  // re-pointed secret, that previous value is the `{{resolve:` reference state
-  // holds and the OLD plaintext is in no masker bag of this deploy.
+  // The recorded name is also a mask needle: after secret rotation the old plaintext is in no
+  // masker bag.
   const log = withDerivedNameMasks(
     this.logger,
     createMaskedLogSinks(this.logger, context?.maskSecrets),
@@ -56,9 +50,6 @@ export async function update(
   const derivedPolicyName =
     (properties['PolicyName'] as string | undefined) ||
     generatedNameFor('AWS::IAM::Policy', logicalId);
-  // go-to-k/cdkd#5064, #8263: a policy no template ever named keeps its
-  // recorded name, whatever produced it (a CloudFormation migration included),
-  // never a rename.
   const newPolicyName =
     oldPolicyName !== undefined &&
     recordedGeneratedNameKept({
@@ -69,10 +60,6 @@ export async function update(
     })
       ? oldPolicyName
       : derivedPolicyName;
-  // go-to-k/cdkd#6638: a rename puts the policy under the new name and removes
-  // the old one, a replacement of the policy; a revert refuses it before any
-  // call (a `{{resolve:...}}` PolicyName re-resolving to another value, or a
-  // case-only difference).
   if (isDriftRevert(context) && newPolicyName !== oldPolicyName) {
     throw revertReplacementRefusal(
       resourceType,
@@ -80,13 +67,8 @@ export async function update(
       'its PolicyName differs from the name the policy is recorded under'
     );
   }
-  // Every name the recorded principals may hold the policy under
-  // (go-to-k/cdkd#4152): the physical id's, and the recorded PolicyName when
-  // it is a usable name that differs. They differ on a rollback revert, which
-  // replays this method with the ATTEMPTED bag as the previous side while the
-  // physical id is still the old one: an interrupted rename left the NEW name
-  // on some principals, and only the recorded side names it. A value that is
-  // not an IAM policy name (a secret reference, the mask) is never sent.
+  // On rollback revert the recorded PolicyName can differ from the physical id's, and some
+  // principals hold the policy under it.
   const recordedPolicyName = previousProperties['PolicyName'];
   const oldPolicyNames = [
     ...new Set(
@@ -95,8 +77,6 @@ export async function update(
       )
     ),
   ];
-  // BOTH sides before any call: the previous side is the state record, and a
-  // rollback replays this method with a recorded bag as the DESIRED side.
   const newTargets = readPolicyTargetLists(properties);
   const oldTargets = readPolicyTargetLists(previousProperties);
   if ('malformed' in newTargets || 'malformed' in oldTargets) {
@@ -104,14 +84,6 @@ export async function update(
       ...('malformed' in newTargets ? newTargets.malformed.map((k) => `desired ${k}`) : []),
       ...('malformed' in oldTargets ? oldTargets.malformed.map((k) => `recorded ${k}`) : []),
     ];
-    // A RECORDED value is in cdkd state, which no template change reaches,
-    // so the message says how to repair it — and a secret-derived one is
-    // never repaired by writing the name into state (go-to-k/cdkd#3907).
-    // The DESIRED side is not always the template: a rollback revert and
-    // `drift --revert` replay this method with a recorded bag there, so the
-    // message says so rather than naming one source. (`drift --revert` does
-    // not reach this refusal today: `readCurrentState` reads a malformed
-    // recorded list as drift unknown, so the resource is never reverted.)
     throw new ProvisioningError(
       `${which.join(' / ')} of IAM policy ${logicalId} is not a list of IAM names — no ` +
         `inline policy was attached or detached` +
@@ -138,7 +110,6 @@ export async function update(
     );
   }
 
-  // At least one of Roles, Groups, or Users must be specified
   const hasTargets =
     (newRoles && newRoles.length > 0) ||
     (newGroups && newGroups.length > 0) ||
@@ -152,8 +123,6 @@ export async function update(
     );
   }
 
-  // A principal leaving the list must lose the policy, and nothing names it:
-  // refuse before any call rather than report a detach that never happened.
   if (oldPolicyNames.length === 0) {
     const leaving = (
       [
@@ -179,7 +148,6 @@ export async function update(
   }
 
   try {
-    // Serialize policy document
     const policyDoc =
       typeof policyDocument === 'string' ? policyDocument : JSON.stringify(policyDocument);
 
@@ -255,57 +223,13 @@ export async function update(
       },
     ] as const;
 
-    // go-to-k/cdkd#4152: a principal that stays listed across a RENAME holds
-    // the OLD-named policy too, and used to keep it, untracked and still
-    // granting. A principal that leaves the list loses every name it may
-    // hold; one that stays loses every name except the new one.
-    //
-    // A case-only rename is NOT a rename here: IAM inline policy names are
-    // case-insensitive on one principal (measured: put `MyPolicy`, then put
-    // `mypolicy`, and the role lists ONE policy, still spelled `MyPolicy`,
-    // which `get-role-policy mypolicy` reads), so a removal AFTER the put
-    // would delete the policy the put just wrote and strip the live grant.
-    // Its old spelling is deleted BEFORE the put instead (go-to-k/cdkd#6874,
-    // below).
-    //
-    // go-to-k/cdkd#4156: a name another resource of this deploy has ALREADY
-    // written onto the principal (a swap of two policies' names, a hand-off
-    // to a new policy or to the principal's own `Policies`) is not removed
-    // from it; `context.inlinePolicyClaimed` answers that live, from what
-    // the other resource recorded. One that has not written yet loses
-    // nothing to the removal: its later put restores the name. A rollback
-    // revert asks the same of the reverts that completed before it
-    // (go-to-k/cdkd#4225).
-    //
-    // Known limits (go-to-k/cdkd#4152, #4156):
-    //  - Two writers of one name with no dependency between them run
-    //    concurrently; a removal racing the other's put can still strip the
-    //    name (fail-closed: less privilege, restored by the next change or
-    //    `cdkd drift --revert`; go-to-k/cdkd#4227).
-    //  - A revert of a failed update removes the ATTEMPTED name from every
-    //    recorded principal, retained or leaving, so a hand-made inline
-    //    policy of that name on one of them goes too.
-    //  - With --no-rollback, a failed rename leaves the NEW name on the
-    //    principals it reached while the record keeps the old one; a later
-    //    deploy of the new template converges, but reverting the template to
-    //    the old name is not a rename to the record and leaves the new-named
-    //    policy there.
+    // Inline policy names ignore case: removing a case-only old name after the put would delete
+    // the new policy.
     const renamedAway = oldPolicyNames.filter(
       (name) => name.toLowerCase() !== newPolicyName.toLowerCase()
     );
-    // go-to-k/cdkd#6655: a principal LEAVING the lists loses the policy by
-    // name, so one that is a record of this stack with a recorded identity id
-    // is read first, before any write (one read each, at most five at a time;
-    // none for a principal outside the stack or without a usable id). A holder
-    // with another id is sent nothing and WARNED about, not refused: the one
-    // cdkd created is gone, its inline policy with it, so the update has
-    // nothing left to remove there. The record then holds the desired lists,
-    // which is what the policy is attached to, so the next deploy has nothing
-    // to repeat and no `effectiveProperties` narrowing is needed. A read that
-    // fails throws before any write; a principal already gone is skipped.
-    // The claim predicate is asked once per (principal, name), up front: a
-    // leaver another resource of this deploy claimed for every name it holds
-    // loses nothing, so it is neither read nor written.
+    // A leaver whose live identity id is not the recorded one gets a warning, not a refusal: the
+    // principal cdkd created is gone, and its inline policy with it.
     const claimAnswers = new Map<string, boolean>();
     const isClaimed = (kind: (typeof kinds)[number]['kind'], name: string, policyName: string) => {
       const key = injectiveKey(kind, name, policyName);
@@ -330,14 +254,6 @@ export async function update(
       physicalId,
       operation: 'update',
     });
-    // go-to-k/cdkd#6722: every principal the policy is put on is compared too
-    // (one read each for an in-stack principal with a recorded id that this
-    // deploy did not create or replace), and another holder of a name refuses
-    // the update before any write: a put to it would grant the policy to a
-    // stranger. A rollback replaying this method backwards (the recorded bag
-    // as the desired side) re-adds a principal the forward update left as a
-    // mismatch; its replay view keeps no pre-run records, so it is read and
-    // refused the same way.
     await assertInlinePolicyAttachTargets({
       client: this.iamClient,
       principals: kinds.flatMap(({ kind, desired }) =>
@@ -347,7 +263,6 @@ export async function update(
       physicalId,
     });
     const warned = new Set<string>();
-    /** `true` when nothing may be sent to this leaving principal. */
     const settledByVerdict = (kind: (typeof kinds)[number]['kind'], name: string): boolean => {
       const key = injectiveKey(kind, name);
       const verdict = verdicts.get(key);
@@ -365,17 +280,6 @@ export async function update(
       }
       return verdict?.kind === 'gone';
     };
-    // Per kind, puts before removals: a principal belongs to one kind, so a
-    // failing put never strips a still-listed principal of the policy, and
-    // an earlier kind's leaving principals are already revoked when a later
-    // kind fails. A re-run converges: every put is idempotent, and a
-    // removal of a name already gone is NoSuchEntity.
-    // go-to-k/cdkd#6874: CloudFormation renames a policy only in case by
-    // deleting the old spelling and then putting the new one on each
-    // principal (CloudTrail of a CFn A/B, us-east-1 2026-11-23: in place,
-    // `DeleteRolePolicy CasePol`, then `PutRolePolicy casepol`; back the same
-    // way), so the new spelling is listed. A put alone keeps IAM's first
-    // spelling. Each principal that held the old spelling (a recorded one)
     // gets that delete right before its put (`putRespelledInlinePolicy`).
     const respelled = oldPolicyNames.filter(
       (name) => name !== newPolicyName && name.toLowerCase() === newPolicyName.toLowerCase()
@@ -415,9 +319,8 @@ export async function update(
         });
         log.debug(`Attached inline policy ${v(newPolicyName)} to ${kind} ${v(name)}`);
       }
-      // Principal names are case-insensitive in IAM too: a recorded `MyRole`
-      // the template now spells `myrole` is the SAME role the put just
-      // wrote, so it stays, and must not lose the policy as a leaver.
+      // IAM principal names ignore case: a case-only respelling stays listed and must not be
+      // treated as a leaver.
       const stays = new Set([...desired].map((name) => name.toLowerCase()));
       for (const name of recorded) {
         for (const policyName of stays.has(name.toLowerCase()) ? renamedAway : oldPolicyNames) {
@@ -443,13 +346,10 @@ export async function update(
 
     log.debug(`Successfully updated IAM policy ${logicalId}`);
 
-    // go-to-k/cdkd#6638: a drift revert (which refused a rename above) keeps
-    // the recorded id, so a legacy `policyName:roleName` record is not read
-    // as a replacement by the revert's backstop. A deploy still moves it to
-    // the bare name.
+    // A revert keeps the recorded id so a legacy policyName:roleName record is not treated as a
+    // replacement.
     const newPhysicalId = isDriftRevert(context) ? physicalId : newPolicyName;
 
-    // A custom resource downstream waits for IAM to propagate this write.
     deferIamPropagationSettle(logicalId, resourceType, newPhysicalId);
     return {
       physicalId: newPhysicalId,
@@ -459,8 +359,6 @@ export async function update(
       },
     };
   } catch (error) {
-    // go-to-k/cdkd#6655: a principal read answering without its id, worded by
-    // cdkd (logical ids only) and marked.
     if (error instanceof RecordedIdentityError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(

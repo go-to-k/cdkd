@@ -10,41 +10,12 @@ import {
 
 await loadProviderClasses();
 
-/**
- * Fences for the lists on public docs pages that are DERIVED from source.
- *
- * A hand-written page carrying a list the code owns goes stale silently, and
- * every gate stays green while it does. Measured when these pages were
- * rewritten: `cli-drift.md` listed about 55 types with a drift read-back where
- * 129 have one, and named three types as "deferred" that had shipped a
- * read-back long before; `cli-export.md` listed twelve composite-id splitters
- * where sixteen are registered, so a reader would have concluded four
- * exportable types were not.
- *
- * These tests are what keeps them in step — the alternative is a generator
- * owning the whole page, which these pages cannot be, since they are prose
- * with the list embedded in it.
- *
- * The two comparisons differ on purpose. The drift table is set-EQUAL to the
- * source, so it is asserted both ways: a phantom row is the same staleness as
- * a missing one. `cli-export.md` legitimately names more types than it has
- * splitters (31 against 16), so that one only asserts nothing is missing.
- */
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const docs = (name: string): string => readFileSync(join(repoRoot, 'docs', name), 'utf8');
 
-/** Resource types named in a markdown page's `AWS::X::Y` occurrences. */
 const typesIn = (markdown: string): Set<string> =>
   new Set(markdown.match(/AWS::[A-Za-z0-9]+::[A-Za-z0-9]+/g) ?? []);
 
-/**
- * Every type `register-providers.ts` registers, mapped to its provider class.
- *
- * `registry.register('T', x)` binds a shared INSTANCE for the multi-type
- * providers (`ec2Provider`, `apigwProvider`, ...), so a naive
- * `register('T', new X)` match sees roughly half the tree. Resolve the
- * `const x = new X(...)` bindings first.
- */
 function registeredTypes(): Map<string, string> {
   const source = readFileSync(
     join(repoRoot, 'src', 'provisioning', 'register-providers.ts'),
@@ -65,12 +36,8 @@ function registeredTypes(): Map<string, string> {
 }
 
 /**
- * The types `cli-drift.md`'s coverage table names.
- *
- * The table groups by service to stay readable —
- * `` | `AWS::ApiGateway` | `Account`, `Authorizer`, ... | `` — so a plain
- * `AWS::X::Y` scan of the page finds 27 strings where the table holds 129
- * types. Reconstruct the full type from the two columns instead.
+ * The table splits service and resource into two columns, so a plain `AWS::X::Y` scan misses most
+ * types.
  */
 function driftTableTypes(): Set<string> {
   const out = new Set<string>();
@@ -88,13 +55,8 @@ function driftTableTypes(): Set<string> {
 }
 
 /**
- * Provider class names whose instances have a `readCurrentState`.
- *
- * Decided at RUNTIME from each registered provider, not by scanning source: a
- * split provider's method can live in its companion directory as a delegator
- * target or as a prototype-installed function (`ec2-provider.ts`,
- * `glue-provider.ts`), where a text scan of the provider file sees only
- * comments mentioning the name.
+ * Decided at runtime: split providers can define the method in companion files, which a source
+ * scan of the provider misses.
  */
 async function classesWithReadCurrentState(): Promise<Set<string>> {
   const registry = new ProviderRegistry();
@@ -108,23 +70,14 @@ async function classesWithReadCurrentState(): Promise<Set<string>> {
 }
 
 /**
- * Types whose provider HAS a `readCurrentState` that returns `undefined` for
- * the type by design, so drift reports them drift unknown (go-to-k/cdkd#6696)
- * and `cli-drift.md` lists them under "always drift unknown", not in the
- * read-back table. The test below CALLS each reader and requires `undefined`,
- * so an entry whose reader starts reading back fails here and moves to the
- * table.
+ * Types whose reader returns undefined by design; cli-drift.md lists them as always drift unknown,
+ * not in the read-back table.
  */
-// Empty since `AWS::IAM::UserToGroupAddition` gained its read-back
-// (go-to-k/cdkd#6769); kept so the next such type has its place.
 const READER_RETURNS_UNDEFINED_BY_DESIGN = new Set<string>();
 
 describe('docs lists derived from source', () => {
   it('cli-drift.md names exactly the types whose provider reads current state', async () => {
     const registered = registeredTypes();
-    // Anti-vacuity: a parse regression that stops resolving the shared-instance
-    // registrations halves this, and a set-equality check would then pass only
-    // if the page halved too. Fail loudly instead.
     expect(registered.size).toBeGreaterThanOrEqual(120);
 
     const implementing = await classesWithReadCurrentState();
@@ -137,9 +90,6 @@ describe('docs lists derived from source', () => {
     );
     expect(expected.size).toBeGreaterThanOrEqual(120);
 
-    // Set equality, not one-directional. The two sides are exactly equal today,
-    // so the stricter form is free — and without it a phantom row on the page
-    // passes green, which is the same staleness in the other direction.
     const page = driftTableTypes();
     const missing = [...expected].filter((t) => !page.has(t)).sort();
     expect(
@@ -177,10 +127,7 @@ describe('docs lists derived from source', () => {
     const start = source.indexOf('const COMPOSITE_ID_SPLITTERS');
     expect(start, 'COMPOSITE_ID_SPLITTERS moved or was renamed').toBeGreaterThanOrEqual(0);
     const table = source.slice(start, source.indexOf('\n};', start));
-    // KEYS only. A whole-slice type scan reads the block's comments too, so a
-    // type named only in a comment is counted as a splitter; when that type is
-    // also named elsewhere on the page, an assertion passes for the wrong reason
-    // and would fail with a message asserting something false.
+    // Match keys only: a type named in the block's comments must not count as a splitter.
     const splitters = new Set(
       [...table.matchAll(/^\s*'(AWS::[A-Za-z0-9]+::[A-Za-z0-9]+)':/gm)].map((m) => m[1]!)
     );

@@ -3,10 +3,8 @@ import { CdkdError } from '../utils/error-handler.js';
 import { UNMEASURED_PROTECTION_PATHS } from './unreviewed-safety.generated.js';
 
 /**
- * go-to-k/cdkd#8310: these paths have no verified AWS refusal or safe flip.
- * Keep them out of the --remove-protection table. Both a declared setting
- * and one in the last AWS read-back veto a delete, even under that flag.
- * Return only the schema path, never the value (it can be a secret).
+ * A declared or last-read setting vetoes delete even under --remove-protection. Return only the
+ * schema path: values can be secret.
  */
 export function unmeasuredProtectionPath(
   resourceType: string,
@@ -23,10 +21,8 @@ function activeAt(value: unknown, keys: readonly string[], index: number): boole
   if (value == null) return false;
   const key = keys[index];
   if (key === undefined) {
-    // Unknown enums, masked values and lock configurations are still set.
     if (typeof value === 'string') return !/^(false|disabled)$/i.test(value);
-    // Bedrock's block has a required status. Its threshold has a separate
-    // baseline row and is checked independently, even with the status off.
+    // Bedrock's threshold is checked independently, even when the block's status is off.
     if (
       keys.at(-1) === 'DeletionProtectionConfiguration' &&
       typeof value === 'object' &&
@@ -46,7 +42,6 @@ function activeAt(value: unknown, keys: readonly string[], index: number): boole
   );
 }
 
-/** No live read, and no inference that the service itself blocks deletion. */
 export function unmeasuredProtectionRefusal(
   resourceType: string,
   ...bags: readonly unknown[]

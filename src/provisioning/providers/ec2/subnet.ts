@@ -60,12 +60,8 @@ import {
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
-/** go-to-k/cdkd#5632: reads of a pool-allocated subnet for its IPv6 association (~20 s). */
 const SUBNET_POOL_ASSOCIATION_READS = 10;
 
-// ─── AWS::EC2::Subnet ─────────────────────────────────────────────
-
-/** The keys `prepareSubnetProperties` checks, and each one's refusal of `bag`. */
 const SUBNET_PREPARED_KEYS = [
   'MapPublicIpOnLaunch',
   'EnableDns64',
@@ -84,11 +80,6 @@ const subnetPreparedRefusal = (
       ? subnetPrivateDnsOptionsRefusal(bag[key])
       : configBooleanRefusal(bag, key, 'Subnet');
 
-/**
- * The call-free half of `prepareSubnetProperties`: refuses a malformed
- * template value, or on a state replay warns and drops it (`dropped`, for the
- * caller to restore from a baseline).
- */
 export function refuseSubnetProperties(
   this: EC2Provider,
   logicalId: string,
@@ -115,7 +106,6 @@ export function refuseSubnetProperties(
   return { prepared, dropped };
 }
 
-/** Refuse malformed template values; a state replay keeps the last usable value. */
 export async function prepareSubnetProperties(
   this: EC2Provider,
   logicalId: string,
@@ -135,8 +125,6 @@ export async function prepareSubnetProperties(
   for (const key of dropped) {
     const refusal = (bag: Record<string, unknown>) => subnetPreparedRefusal(bag, key);
     if (previousProperties?.[key] !== undefined) {
-      // An absent previous value stays absent. A corrupt recorded value
-      // needs the live baseline rather than a default on an existing subnet.
       const baseline =
         refusal(previousProperties) === undefined
           ? previousProperties
@@ -156,13 +144,7 @@ export async function prepareSubnetProperties(
   return prepared;
 }
 
-/**
- * `createSubnet`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it before deleting the old subnet
- * (`refuseCreate`, go-to-k/cdkd#7627). A create has no previous properties,
- * so `prepareSubnetProperties`'s baseline reads never run on it.
- */
+/** Must make no AWS call: a destroy-then-create replacement runs it before deleting the old subnet. */
 export function createSubnetPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -177,17 +159,12 @@ export function createSubnetPreflight(
   ipv6Native: boolean | undefined;
   inputs: SubnetCreateInputs;
 } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   const { prepared } = this.refuseSubnetProperties(logicalId, resourceType, properties, context);
 
   const vpcId = properties['VpcId'] as string;
   const cidrBlock = properties['CidrBlock'] as string | undefined;
-  // go-to-k/cdkd#5632: an IPv6-only subnet has no IPv4 block.
   const ipv6Native = coerceCfnBoolean(prepared['Ipv6Native']);
-  // go-to-k/cdkd#5632: the zone by id and the IPAM allocations. A malformed
-  // value is refused before any call, on a rollback replay too: dropping it
-  // would place or allocate the subnet somewhere the record never named.
   const read = readSubnetCreateInputs(properties, resourceType);
   if ('refusal' in read) {
     throw markNonRetryable(
@@ -220,9 +197,6 @@ export async function createSubnet(
   this.logger.debug(`Creating Subnet ${logicalId}`);
   const { desiredTags, prepared, vpcId, cidrBlock, ipv6Native, inputs } =
     this.createSubnetPreflight(logicalId, resourceType, properties, context);
-  // The orphan lookup's key: a CIDR cannot repeat in one VPC, IPv4 or IPv6.
-  // go-to-k/cdkd#5632: a pool-allocated subnet has no CIDR to match before
-  // the create, so it is matched on the pool's own allocations.
   const orphanCidr: SubnetOrphanMatch | undefined = cidrBlock
     ? { cidr: cidrBlock, family: 'ipv4' as const }
     : inputs.ipv4PoolId !== undefined
@@ -233,14 +207,9 @@ export async function createSubnet(
           ? { ipamPoolId: inputs.ipv6PoolId }
           : undefined;
 
-  // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
-  // delete the subnet this call created.
   let leftBehindId: string | undefined;
   try {
     const createClient = await this.getCreateClient();
-    // Issue #2080: after an earlier ambiguous attempt, name the subnet it
-    // may have made. The create below then fails with
-    // `InvalidSubnet.Conflict` if it did, and that error names no subnet.
     const orphanWindow = createSubnetLatch.take(logicalId);
     if (orphanWindow !== undefined && orphanCidr !== undefined) {
       await this.reportPossibleOrphanSubnets(
@@ -290,10 +259,8 @@ export async function createSubnet(
 
     const subnetId = response.Subnet!.SubnetId!;
     ec2IdsCreatedByThisProcess.add(subnetId);
-    // go-to-k/cdkd#5511: report before the replay lookup and wiring.
+    // Report before the replay lookup and wiring.
     reportCreatedResource(logicalId, resourceType, subnetId);
-    // Issue #4687: the SDK replayed this CreateSubnet inside its `send`, so
-    // an earlier attempt may have made one too. Detection only.
     const subnetReplayWindow = replayedSendWindow(response, attemptStartMs);
     if (subnetReplayWindow !== undefined && orphanCidr !== undefined) {
       await this.reportPossibleOrphanSubnets(
@@ -307,17 +274,9 @@ export async function createSubnet(
     }
     const availabilityZone = response.Subnet!.AvailabilityZone!;
 
-    // CreateSubnetCommand has succeeded — AWS has now committed the
-    // Subnet. If applyTags / ModifySubnetAttribute throws, the subnet
-    // exists on AWS but cdkd state will NOT, and the next redeploy
-    // would create a NEW subnet (subnets have no `EntityAlreadyExists`
-    // semantics — every CreateSubnet returns a fresh SubnetId) leaving
-    // the first orphaned. Wrap wiring in an inner try/catch that issues
-    // a best-effort `DeleteSubnetCommand` before re-throwing the
-    // original error. A freshly-created subnet has no ENIs / route
-    // associations attached, so a single DeleteSubnet suffices.
+    // Delete the subnet if wiring fails: state never records it, and every CreateSubnet returns a
+    // new id.
     try {
-      // Apply tags the create did not carry (go-to-k/cdkd#4971)
       if (!tagsApplied)
         await this.applyTags(
           subnetId,
@@ -326,16 +285,10 @@ export async function createSubnet(
           maskerOrIdentity(context?.maskSecrets)
         );
 
-      // The observed-state capture must not record an associating block as
-      // absent, and DNS64 wiring needs the IPv6 association ready (#5778).
-      // go-to-k/cdkd#5632: so does a block allocated from an IPv6 pool.
       if (prepared['Ipv6CidrBlock'] !== undefined || inputs.ipv6PoolId !== undefined) {
         let associationId = response.Subnet?.Ipv6CidrBlockAssociationSet?.[0]?.AssociationId;
-        // go-to-k/cdkd#5632: CreateSubnet's response names a pool-allocated
-        // IPv6 block's association, in state `associating`, for a
-        // dual-stack and an IPv6-only subnet alike (measured, us-east-1,
-        // 2026-11-07, #5945). The lookup stays as a fallback: a missing one
-        // is read for before the create is called failed.
+        // CreateSubnet's response names a pool-allocated IPv6 block's association (state
+        // associating); the lookup is only a fallback.
         for (
           let attempt = 1;
           !associationId &&
@@ -344,7 +297,6 @@ export async function createSubnet(
           attempt++
         ) {
           if (attempt > 1) await this.sleep(2000);
-          // A read this soon after the create can miss the subnet itself.
           const live = await this.ec2Client
             .send(new DescribeSubnetsCommand({ SubnetIds: [subnetId] }))
             .catch((error: unknown) => {
@@ -370,7 +322,6 @@ export async function createSubnet(
         );
       }
 
-      // Set MapPublicIpOnLaunch if specified (a new subnet holds false).
       if (coerceCfnBoolean(prepared['MapPublicIpOnLaunch']) === true) {
         await this.ec2Client.send(
           new ModifySubnetAttributeCommand({
@@ -378,10 +329,6 @@ export async function createSubnet(
             MapPublicIpOnLaunch: { Value: true },
           })
         );
-        // Issue #1299: don't return until the write is READABLE — the
-        // deploy engine's async observed-state capture races this modify
-        // and would otherwise persist the stale `false` as the drift
-        // baseline (phantom drift on every later `cdkd drift`).
         await this.waitForSubnetAttribute(subnetId, true);
       }
       const dns64 = coerceCfnBoolean(prepared['EnableDns64']);
@@ -394,9 +341,6 @@ export async function createSubnet(
         );
         await this.waitForSubnetAttribute(subnetId, dns64, 'EnableDns64');
       }
-      // go-to-k/cdkd#5632: sent only where it differs from what the new
-      // subnet holds — false on a dual-stack subnet, while an IPv6-only one
-      // may start with it on, so there an unreported value is not assumed.
       const assignIpv6 = coerceCfnBoolean(prepared['AssignIpv6AddressOnCreation']);
       const createdAssign =
         response.Subnet?.AssignIpv6AddressOnCreation ?? (ipv6Native === true ? undefined : false);
@@ -426,8 +370,6 @@ export async function createSubnet(
           `${cleanupHead}${this.warnFailureSentence(cleanupHead, cleanupError, maskerOrIdentity(context?.maskSecrets))} Manual deletion may be required before the next deploy: ${pasteableAwsCommand()`aws ec2 delete-subnet --subnet-id ${subnetId}`.render()}`
         );
       }
-      // The resource itself was created: an "already exists" from its wiring
-      // is an auxiliary object's, not this resource's name collision (#3826).
       throw markAuxiliaryFailure(innerError, logicalId);
     }
 
@@ -436,11 +378,6 @@ export async function createSubnet(
     return {
       physicalId: subnetId,
       ...(prepared !== properties && { effectiveProperties: prepared }),
-      // go-to-k/cdkd#5632: the create-only members `Fn::GetAtt` reads. An
-      // IPAM-allocated CIDR is known only from the CreateSubnet response, and
-      // the resolver's Subnet arm builds none of them from the subnet id. The
-      // response's CIDR is EC2's canonical form, which is what CloudFormation
-      // returns for a declared one too.
       attributes: definedAttributes({
         SubnetId: subnetId,
         AvailabilityZone: availabilityZone,
@@ -465,18 +402,15 @@ export async function createSubnet(
     );
     if (leftBehindId !== undefined) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, leftBehindId);
-      // go-to-k/cdkd#5632: terminal for a pool-allocated subnet, as for an
-      // IPAM VPC (#4945): no CIDR collides, so a retry makes another subnet.
+      // Non-retryable for a pool-allocated subnet: no CIDR collides, so a retry would make another
+      // one.
       if (orphanCidr !== undefined && 'ipamPoolId' in orphanCidr) markNonRetryable(thrown);
     }
     throw thrown;
   }
 }
 
-/**
- * The Subnet's create-only inputs as `update()` guards them (go-to-k/cdkd#8092):
- * `SUBNET_CREATE_ONLY_SENT`, then `Ipv6Native` (AWS default `false`), LAST.
- */
+/** Ipv6Native must stay last, after the `SUBNET_CREATE_ONLY_SENT` keys. */
 export const SUBNET_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
   ...SUBNET_CREATE_ONLY_SENT.map((key): ImmutableProperty => ({
     key,
@@ -498,7 +432,6 @@ export async function updateSubnet(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#8115: a drift --revert baseline omitting a create-only input.
   return warnImmutablesKeptOnRevert(
     SUBNET_IMMUTABLE_PROPERTIES,
     properties,
@@ -528,7 +461,6 @@ async function updateSubnetInPlace(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating Subnet ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   let prepared = await this.prepareSubnetProperties(
     logicalId,
@@ -540,14 +472,6 @@ async function updateSubnetInPlace(
   );
 
   try {
-    // VpcId / CidrBlock / AvailabilityZone and (go-to-k/cdkd#5632) the zone
-    // id and IPAM inputs are CREATE-only. The diff layer normally routes a
-    // change on them to replacement (hand rule in `replacement-rules.ts` +
-    // the registry-schema createOnly fallback), but `cdkd drift --revert`
-    // calls `update()` without that classification, so guard here too
-    // rather than silently no-op'ing. A template-path REMOVAL or addition
-    // moves the key too (go-to-k/cdkd#8092); a state-borne bag compares only
-    // when both sides carry the key: neither pool id has a readback.
     for (const spec of SUBNET_IMMUTABLE_PROPERTIES.slice(0, -1)) {
       const createOnly = spec.key;
       const moved = immutablePropertyChange(spec, properties, previousProperties, context);
@@ -559,8 +483,6 @@ async function updateSubnetInPlace(
         );
       }
     }
-    // go-to-k/cdkd#5632: compared as booleans, since CFn spells one either way.
-    // go-to-k/cdkd#8092: an absent key is AWS's default, `false`.
     const nextNative = coerceCfnBoolean(prepared['Ipv6Native']);
     const prevNative = coerceCfnBoolean(previousProperties['Ipv6Native']);
     if (
@@ -577,13 +499,8 @@ async function updateSubnetInPlace(
         'destroy + redeploy the Subnet (and the resources that depend on it). Ipv6Native is immutable in AWS'
       );
     }
-    // go-to-k/cdkd#5632: an IPv6-only subnet cannot move its IPv6 block in
-    // place. EC2 refuses the detach while auto-assign is on, and refuses
-    // turning auto-assign off on an IPv6-native subnet (both measured,
-    // us-east-1). The schema does not mark Ipv6CidrBlock create-only, so the
-    // diff reads this as an update: refuse it before any call. A state
-    // replay or a read-back revert cannot edit the template, so it keeps the
-    // live block and warns instead.
+    // The schema does not mark Ipv6CidrBlock create-only, but EC2 cannot swap it on an IPv6-native
+    // subnet.
     const canonicalBlock = (v: unknown): unknown =>
       typeof v === 'string' ? (canonicalizeIpv6Cidr(v) ?? v) : v;
     if (
@@ -607,17 +524,10 @@ async function updateSubnetInPlace(
       else prepared['Ipv6CidrBlock'] = previousProperties['Ipv6CidrBlock'];
     }
 
-    // MapPublicIpOnLaunch IS mutable via ModifySubnetAttribute (issue
-    // #1300). Compared as booleans (CFn spells one either way), so a no-op
-    // round-trip (`update(state, state)` from `cdkd drift --revert`) sends
-    // zero mutating calls. go-to-k/cdkd#6342: CloudFormation KEEPS the live
-    // value when the property is removed (measured A/B, us-east-1), so an
-    // absent desired value sends nothing, as for EnableDns64. A declared
-    // value over an absent previous one is sent: the live value is unknown.
+    // CloudFormation keeps the live value when MapPublicIpOnLaunch is removed, so an absent
+    // desired value sends nothing.
     const newMapPublicIp = coerceCfnBoolean(prepared['MapPublicIpOnLaunch']);
     const oldMapPublicIp = coerceCfnBoolean(previousProperties['MapPublicIpOnLaunch']);
-    // A rollback replay restoring a record without the property may keep a true
-    // the failed deploy turned on, so the restore is not silent about it.
     if (
       context?.replayingState === true &&
       newMapPublicIp === undefined &&
@@ -638,7 +548,6 @@ async function updateSubnetInPlace(
       await this.waitForSubnetAttribute(physicalId, newMapPublicIp);
     }
 
-    // CloudFormation preserves DNS64 when the property is removed (#5632).
     const dns64 = coerceCfnBoolean(prepared['EnableDns64']);
     const keptDns64 = prepared['EnableDns64'] !== properties['EnableDns64'];
     let previousDns64 = coerceCfnBoolean(previousProperties['EnableDns64']);
@@ -662,13 +571,8 @@ async function updateSubnetInPlace(
       );
       await this.waitForSubnetAttribute(physicalId, value, 'EnableDns64');
     };
-    // Disable first; enabling requires the new IPv6 association ready.
     if (changedDns64 && dns64 === false) await applyDns64(false);
 
-    // go-to-k/cdkd#5632: like DNS64, a removed property leaves the live
-    // value alone; a changed one is written (false before the IPv6 block
-    // changes, true after it). An unsettled earlier attempt re-sends the
-    // desired value, which converges whatever AWS holds.
     const assignIpv6 = coerceCfnBoolean(prepared['AssignIpv6AddressOnCreation']);
     const changedAssignIpv6 =
       prepared['AssignIpv6AddressOnCreation'] === properties['AssignIpv6AddressOnCreation'] &&
@@ -680,8 +584,6 @@ async function updateSubnetInPlace(
       await this.writeSubnetAttribute(physicalId, 'AssignIpv6AddressOnCreation', value);
     };
     if (changedAssignIpv6 && assignIpv6 === false) await applyAssignIpv6(false);
-    // A replay-retained block keeps its baseline without a write; its
-    // record disables also go before the IPv6 block change.
     const applyPrivateDns = async (pass: 'disable' | 'rest', skipAaaaOn = false): Promise<void> => {
       if (prepared['PrivateDnsNameOptionsOnLaunch'] !== properties['PrivateDnsNameOptionsOnLaunch'])
         return;
@@ -697,7 +599,6 @@ async function updateSubnetInPlace(
     };
     await applyPrivateDns('disable');
 
-    // A replay-skipped field retains its baseline without issuing a write.
     const keptIpv6 = prepared['Ipv6CidrBlock'] !== properties['Ipv6CidrBlock'];
     const attached = prepared['Ipv6CidrBlock'] !== undefined;
     const declaredAaaa = subnetPrivateDnsMemberValue(
@@ -726,10 +627,8 @@ async function updateSubnetInPlace(
         context?.markUnsettled
       );
       swapped = true;
-      // go-to-k/cdkd#5632: the detach turned off what blocks it. With a new
-      // block attached, restore each unless the template now says false (an
-      // undeclared value is left as it was, as on removal); with no block
-      // left they stay off.
+      // Restore cleared attributes only if a new block is attached and the template does not say
+      // false.
       for (const attribute of cleared) {
         if (attached && declaredDetachValue(attribute) !== false) {
           restore.add(attribute);
@@ -737,11 +636,6 @@ async function updateSubnetInPlace(
         }
       }
     }
-    // An earlier attempt interrupted after that clear left an undeclared
-    // value off. For these two only the clear marks an undeclared one
-    // unsettled (the AAAA record shares its key with the other private DNS
-    // members, so it is not covered): put it back once the block is
-    // attached, unless the record said false.
     for (const attribute of ['EnableDns64', 'AssignIpv6AddressOnCreation'] as const) {
       if (
         declaredDetachValue(attribute) === undefined &&
@@ -752,12 +646,6 @@ async function updateSubnetInPlace(
         restore.add(attribute);
       }
     }
-    // With no IPv6 block, EC2 refuses auto-assign, the AAAA record or DNS64
-    // on, so those true writes are skipped (every retry would fail the same
-    // way) and a warning says so. A template without Ipv6CidrBlock may still
-    // have a block from an AWS::EC2::SubnetCidrBlock resource, so only the
-    // live subnet decides; it is read only when one of the three is
-    // declared true.
     const declaredAssign = declaredDetachValue('AssignIpv6AddressOnCreation');
     let blockless = false;
     let liveSubnet: Subnet | undefined;
@@ -774,12 +662,8 @@ async function updateSubnetInPlace(
         (association) => association.Ipv6CidrBlockState?.State === 'associated'
       );
     }
-    // go-to-k/cdkd#5843: a declared true the live subnet holds off is sent
-    // again even when the record already says true. A record written before
-    // the narrowing below keeps true over a live false (the write was skipped
-    // while the block was missing), so the record alone never re-sends it.
-    // It also turns back on a value someone switched off out of band, which
-    // drift would otherwise report; such a re-send is logged at debug level.
+    // Resend a declared true that the live subnet holds off even if the record says true: a record
+    // can keep true over a skipped write.
     const keptAssign =
       prepared['AssignIpv6AddressOnCreation'] !== properties['AssignIpv6AddressOnCreation'];
     const keptDns =
@@ -802,14 +686,8 @@ async function updateSubnetInPlace(
           AAAA_MEMBER
         ) !== true ||
           context?.unsettledProperties?.has('PrivateDnsNameOptionsOnLaunch') === true));
-    // EC2 refuses each of the three on with no IPv6 block (InvalidParameterValue,
-    // measured), so a true write is skipped, announced, and RECORDED as the
-    // false AWS holds (go-to-k/cdkd#5843): the next deploy then diffs the
-    // template's true against it and sends the write once a block is there,
-    // e.g. one an AWS::EC2::SubnetCidrBlock attached after this update.
-    // CloudFormation fails the deploy instead; this gave way to converging.
-    // No canonicalizeDesiredProperties counterpart, on purpose: that resurfacing
-    // diff IS the retry, and all three are mutable, so it is an update.
+    // A true write with no IPv6 block is skipped and recorded as false, so the next diff retries
+    // it; do not add a canonicalizer for this.
     let recorded = prepared;
     const skipOn = (key: string, value: unknown, member: string): void => {
       this.logger.warn(
@@ -885,7 +763,6 @@ async function updateSubnetInPlace(
     }
     await applyPrivateDns('rest', blockless);
 
-    // Update tags (diff add/remove against previousProperties)
     await this.applyTagDiff(
       physicalId,
       resourceType,
@@ -897,10 +774,7 @@ async function updateSubnetInPlace(
 
     this.logger.debug(`Successfully updated Subnet ${logicalId}`);
 
-    // No `attributes` on purpose: an in-place update never invalidates the
-    // create-time attributes (SubnetId / AvailabilityZone), and returning a
-    // partial set here would REPLACE the stored ones (see the deploy
-    // engine's carriedAttributes note — the FSx attribute-wipe incident).
+    // No attributes: a partial set would REPLACE the stored ones.
     return {
       physicalId,
       wasReplaced: false,
@@ -924,7 +798,6 @@ async function updateSubnetInPlace(
   }
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const subnetMethods = {
   refuseSubnetProperties,
   prepareSubnetProperties,

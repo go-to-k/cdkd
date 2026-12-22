@@ -19,21 +19,17 @@ export async function deleteImpl(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting CloudTrail Trail ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#4946: set once a StopLogging may have landed, so a refused
-  // `DeleteTrail` is never read as a whole survivor. A trail its record says
-  // is not logging is what the record describes even once stopped.
+  // Once StopLogging may have landed, a refused DeleteTrail does not leave the trail intact,
+  // unless its record already says it is not logging.
   const recordedIsLogging = properties?.['IsLogging'];
-  const recordedStopped = coerceCfnBoolean(recordedIsLogging) === false; // any case (#8016)
+  const recordedStopped = coerceCfnBoolean(recordedIsLogging) === false;
   let stripped = false;
 
   try {
-    // Stop logging before deletion (ignore errors)
     try {
       stripped = !recordedStopped;
       await this.getClient().send(new StopLoggingCommand({ Name: physicalId }));
     } catch (stopError) {
-      // Ignore errors when stopping logging. A swallowed failure may still
-      // have landed, unless AWS refused it by name.
       if (isRefusedByName(stopError)) stripped = false;
     }
 
@@ -59,9 +55,8 @@ export async function deleteImpl(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFound` in a message as "already deleted": only the typed
-    // `TrailNotFoundException` above means this trail is gone (go-to-k/cdkd#2319).
+    // Only the typed TrailNotFoundException means gone; a `NotFound` in another failure's message
+    // must not read as deleted.
     const notGone =
       error instanceof Error && error.name.includes('NotFound') ? markNotGone(failure) : failure;
     throw stripped ? markDeleteStarted(notGone) : notGone;

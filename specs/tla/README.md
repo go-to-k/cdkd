@@ -2,7 +2,7 @@
 
 Models of the parts of cdkd where concurrency, crashes, interleavings or
 an operation order decide correctness, checked with TLC. Each model's header carries its code
-map (every action cites the `file:line` it models), its "Cited files" list and
+map (what each action models; code is cited as `file.ts#symbol`), its "Cited files" list and
 its modelling assumptions; this page is the index. How to work on the property
 tests, MBT and trace validation (files, harnesses, adding a test, running
 locally) is in [VERIFICATION.md](VERIFICATION.md).
@@ -32,6 +32,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `managed-stack-settle/CdkdManagedStackSettle.tla` | A Cloud Control create the handler reports successful while a CloudFormation stack the service owns behind the resource has not come up (Elastic Beanstalk's `awseb-<EnvironmentId>-stack`): the stack read after the create | #8173 (fixed: `confirmManagedStackAfterCreate` fails the create on a failed stack, modelled as `Confirm = TRUE`) |
 | `failed-create-recovery/CdkdFailedCreateRecovery.tla` | A Cloud Control create the handler reports FAILED with no identifier after the service acted (`AWS::CloudFormation::TypeActivation`: `ActivateType` succeeded, the handler's read of the new type raced the registry): the read by name after the failure | #8179 (fixed: `recoverFailedCreateIdentifier` adopts only this request's activation, modelled as `Recover = TRUE`) |
 | `topic-recreate/CdkdTopicRecreate.tla` | A user-named SNS topic deleted and created again under the same name in one deploy, then destroyed, with a subscription the stack records, against SNS keeping a deleted topic's subscriptions live | #8229 (fixed: the topic's delete unsubscribes every subscription first, on the SDK and Cloud Control routes, modelled as `Sweep`) |
+| `lost-child-readers/CdkdLostChildReaders.tla` | A child stored in a parent re-created under the same id (a Lambda version in its function), re-created and back under a new physical id, with a chain of two readers, on the planned (`--recreate-via-*`) and update-failure fallback routes | #8866 (fixed: a lost child the plan did not replace marks its readers for promotion once it is back under another id, modelled as `Mark`) |
 | `band-recreate/CdkdBandRecreate.tla` | An anomaly detector and an alarm on its metric's ANOMALY_DETECTION_BAND deleted in one pass with no recorded edge, against CloudWatch re-creating the model for a band alarm over no detector | #8608 (fixed: the per-resource delete edge `anomaly-band-alarm` deletes the band alarm first, modelled as `Order`) |
 | `failed-update-revert/CdkdFailedUpdateRevert.tla` | A Cloud Control update whose handler fails part-way (an SNS subscription attribute applied before the next call failed; an API Gateway method deleted before its put failed), against the automatic rollback, the settle's "deleted outside cdkd" split and its line about the kept op | #8642 (fixed: an accepted patch that did not succeed marks its keys unsettled, `MarkSent`; a revert that finds the resource its own update removed re-creates it, `RecreateOwn`; the settle line no longer claims the failed resource was restored, `TruthfulClaim`; the automatic rollback reads this run's marks and a later `--revert-failed` only a key the pre-deploy record did not name, `OwnMarksOnly`); #8662 (fixed: the journal carries the failed update's own marks, `ownUpdateMarked`, which a later `--revert-failed` reads first, `JournalOwnMarks`); #8707 (fixed: an instance the failed update stopped is started again, `RestartFailedStop`) |
 | `sibling-recapture/CdkdSiblingRecapture.tla` | One parent key the template never declares and one other writer of it (a sibling resource, or a service on its behalf): the create-time capture, re-captures after an update or a rollback revert, the writer's removal, and `drift --revert` | #8255 (fixed: an in-place re-capture names an undeclared key the earlier capture recorded unset and another writer set since, and drift skips it, modelled as `Name`; the baseline keeps the read) |
@@ -41,11 +42,12 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `rule-revert/CdkdRuleRevert.tla` | A state-borne update of an `AWS::ElasticLoadBalancingV2::ListenerRule` on AWS Emulator (`drift --revert`, a rollback replay) restoring its priority and an `authenticate-oidc` action whose client secret no read returns: `SetRulePriorities`, then `ModifyRule`, which the emulator accepts while leaving the secret empty (measured) | #8391 (fixed in review: an action without its secret is refused before any write, modelled as `Fix`); #8399, a listener's OIDC default action, as `OneCall` |
 | `run-task-creds-teardown/CdkdRunTaskCredsTeardown.tla` | `cdkd local run-task --profile`'s credentials file against a SIGINT / SIGTERM: the teardown's dispose and exit, interleaved with the body's credential resolution (`mkdtemp`, the write, `channels`) and its container start | #8421 review (fixed: no resolution starts once the teardown began, `Guard`; the dispose awaits a resolution in flight, `Await`; no container starts once the teardown began, checked with no await before the runner call, `SkipStart = "late"`) |
 | `secret-slot/CdkdSecretSlot.tla` | A renamed `AWS::SecretsManager::ResourcePolicy` or `AWS::SecretsManager::RotationSchedule` on AWS Emulator: one slot on a secret (its policy, its rotation), two records naming it, the new one created first, then the old one deleted by the deploy's cleanup or the new one by its rollback, each delete clearing the slot | #8351 (fixed with the providers: the delete writes the surviving record's value instead, and fails writing nothing when that record is unusable, modelled as `Fix`) |
-| `orphan-reader/CdkdOrphanReader.tla` | `cdkd rollback --orphan` over a copy the failed deploy made (a created resource, a replacement's new copy) and two readers moved onto it: the copy's removal step against each reader's revert, failure or `--orphan` | #8469 (fixed: an orphaned reader holds the copy from the replay's first step, across every journal segment, and a copy that cannot be kept is refused, modelled as `OrphanHolds`, `OrphanFromStart`, `AllSegments` and `RefuseUnkeepable`), a recurrence of #7736 |
+| `orphan-reader/CdkdOrphanReader.tla` | `cdkd rollback --orphan` over a copy the failed deploy made (a created resource, a replacement's new copy) and two readers moved onto it: the copy's removal step against each reader's revert, failure or `--orphan` | #8469 (fixed: an orphaned reader holds the copy from the replay's first step, across every journal segment, and a copy that cannot be kept is refused, modelled as `OrphanHolds`, `OrphanFromStart`, `AllSegments` and `RefuseUnkeepable`), a recurrence of #7736; #8832 (fixed: a reader holding a secret the copy minted, recorded only as `***`, cannot be reverted, so its revert is refused and the copy kept for it, modelled as `RefuseUnrestorable`) |
 | `wiring-lifetime/CdkdWiringLifetime.tla` | The AWS wiring's temp dirs (CA bundle, Java trust store, sidecar config) that a `cdkd local run-task` app container, forwarder and sidecar bind-mount, when the task outlives cdkd (`--detach`, a retained `--keep-running`): the hand-over to the task record or the printed notice, an unwritable `kept` marker, a record write that fails, a ^C during the health wait, the exit hook's dispose, `kill -9`, the stale sweep, and `local stop-task` removing app containers, then forwarders, then the dirs | #8401 (fixed: the dirs are handed over before the record is written, modelled as `Fix`; the stop-task order as `Order` and `FwdFirst`; the no-engine notice before the wait as `NoticeBeforeWait`; the `--keep-running` arm with no Docker engine id as `NoEngineKeep`) |
 | `arming-identity/CdkdArmingIdentity.tla` | `cdkd drift --revert` setting an instance volume's `DeleteOnTermination` back to `true` by device name, against a volume swapped or a root replaced from another AMI out of band before the drift read, during the confirmation prompt, or before a retried write | #8463 (fixed: the drift read records the volume at each device and the image; arming is planned only on the recorded image, and re-read immediately before each write attempt, modelled as `Revalidate`; the drift read the user confirmed is the proof and every later read must find the same volume, whatever its mappings, modelled as `Bind = "oldest"`); #8477 (fixed: on the Cloud Control route, whose handler writes every listed device's flag, every device the sent list sets true (re-sent whole on any change) is proved and re-read before each update attempt, and an unproven one's flag is left out of the list, modelled as `Route = "cc"`, `Gate = "everyTrue"`) |
 | `destroy-holdback/CdkdDestroyHoldback.tla` | `cdkd destroy`'s dependents-first walk keeping what a resource depends on when a later run retries its delete: a failed delete, or a custom resource whose Delete handler answered FAILED or could not be reached (its provider Lambda, role and policy) | #8756 (recurrence of #5670; fixed: a skip whose outcome carries `retryNeedsDependencies` blocks its transitive dependencies over cdkd's delete-order edges, recorded and implicit, as a failure does — at least what CloudFormation's DELETE_FAILED keeps; modelled as `HoldOnRetry`) |
 | `deadline-retry/CdkdDeadlineRetry.tla` | A retry loop wrapped by the per-resource deadline (`--resource-timeout`): once the deadline has fired and the timeout is reported, the loop starts no new attempt behind it, and inside the deadline it still retries; under `--remove-protection` the loop and the compensation agree on which attempt is final, so a stop never leaves a guard stripped. | #8836 (NoAttemptAfterTimeout, NoEarlyGiveUp, NoGuardLeftStripped); #8837: a provider's own poll or retry loop sends nothing behind the timeout, a cleanup under `continueAfterDeadline` still finishes, and a two-half change under `runSwap` is never left at its midpoint (NoPollAfterTimeout, NoCleanupAbandoned, NoChangeStranded) |
+| `superseded-entries/CdkdSupersededEntries.tla` | The old copies `supersededResources` lists for a later delete, over one `cdkd rollback` of several kept `--no-rollback` renames: an entry goes for good once a record holds its copy again or AWS reports the copy gone, and a newer copy whose delete fails is listed. | #8842 (recurrence of #6374; NoStaleSuperseded, NoForeignDelete, EveryCopyTracked) |
 
 ## Running
 
@@ -89,7 +91,7 @@ the model changed so that an invariant that held on main no longer does.
 | `dag/S9` | `FlushRechecks = TRUE` (main: once its segment is written, the flush checks again and adds what settled meanwhile) | NoLostLearnedResource | holds (CI) — #7528 fixed |
 | `dag/S9-prefix` | as S9 with `FlushRechecks = FALSE` (main before #7539) | NoLostLearnedResource | **violated: #7528**, pre-fix witness |
 | `dag/S10` | `SuccessTail = TRUE` (the success path's end step by step: a re-save, the flush's takeOver, a final save that may fail, a force-quit between any two), `GuardStateBehind = TRUE` (main) | NoLostLearnedResource, SaveMonotone | holds (CI) — #7700 fixed |
-| `dag/S10w` | as S10 with `Window = TRUE` (awaits between a create's record and `completedOperations.push`, create.ts:448, :458): the MBT dag sample's second config | NoLostLearnedResource, SaveMonotone | holds (CI) |
+| `dag/S10w` | as S10 with `Window = TRUE` (awaits between a create's record and `completedOperations.push`, create.ts#provisionCreate): the MBT dag sample's second config | NoLostLearnedResource, SaveMonotone | holds (CI) |
 | `dag/S10-prefix` | as S10 with `GuardStateBehind = FALSE` (main before #7700: takeOver at once, so a failed final save or a force-quit after it left a record a failed per-resource save dropped recorded nowhere) | NoLostLearnedResource | **violated: #7700**, pre-fix witness |
 | `dag/S7` | `Reports = FALSE` (a provider that breaks the sink contract) | NoLostResource | violated: assumption config — shows the provider contract (A3) is load-bearing |
 | `traits/R` | every trait combination; `RepointReaders = TRUE` (main: the replay re-points readers, #7723); `RbDelBudget = 3` (main: `deleteWithRollbackRetry`); `PreFlight = TRUE` (main: `refuseCreateBeforeDelete` before every destroy-then-create delete); `PreFlightReads = TRUE` (main: `refuseCreateAfterReadsBeforeDelete` after it); `RetryConflict = TRUE` (main: the provider re-sends a delete refused for a sibling's in-flight delete); a call-free refusal only (`RefuseRead = FALSE`) | P1, P2, P3rb, P3destroy, P4, RefusedReplacementKeepsOld, ReaderOnLiveCopy | holds (CI) — #7532, #7619 / #7627, #7653, #7723 fixed |
@@ -173,6 +175,8 @@ the model changed so that an invariant that held on main no longer does.
 | `cc-delete-settle/D-notfound-prefix` | as D with `ConfirmNotFound = FALSE` (main before #8713: a handler's NotFound for a resource a holder kept was taken as gone) | OkMeansGone | **violated: #8713**, pre-fix witness |
 | `topic-recreate/T` | `Sweep = TRUE` (main: the topic's delete unsubscribes first), `Recreates = 2` then a destroy | NoUntrackedSubscription | holds (CI) — #8229 fixed |
 | `topic-recreate/T-prefix` | as T with `Sweep = FALSE` (main before #8229: `DeleteTopic` alone) | NoUntrackedSubscription | **violated: #8229**, pre-fix witness |
+| `lost-child-readers/L` | `Mark = TRUE` (main) | ReaderOnLiveChild | holds (CI) — #8866 fixed |
+| `lost-child-readers/L-prefix` | as L with `Mark = FALSE` (main before #8866: only the planned route promoted the child's readers) | ReaderOnLiveChild | **violated: #8866**, pre-fix witness |
 | `band-recreate/B` | `Order = TRUE` (main: a band alarm is deleted before each detector deleted with it) | NoRegrownDetector | holds (CI) — #8608 fixed |
 | `band-recreate/B-prefix` | as B with `Order = FALSE` (main before #8608: the two deletes ran in parallel) | NoRegrownDetector | **violated: #8608**, pre-fix witness |
 | `failed-update-revert/FR` | `MarkSent`, `RecreateOwn`, `TruthfulClaim`, `OwnMarksOnly`, `JournalOwnMarks`, `RestartFailedStop` all TRUE (main) | RollbackTruthful, RevertsOwnFailure, KeepsOutsideDeletion, RunsAfterFailedUpdate | holds (CI) — #8642, #8707 fixed |
@@ -240,6 +244,10 @@ the model changed so that an invariant that held on main no longer does.
 | `deadline-retry/D-loops-prefix` | as D with `SleepStops = FALSE` (main before #8837: a provider's own sleep-then-send loop polls on behind the reported timeout) | NoPollAfterTimeout | **violated: #8837**, pre-fix witness |
 | `deadline-retry/D-cleanup-stopped` | as D with `KeepGoing = FALSE` (the shared stop applied to a cleanup too: a failed create's remnant delete is abandoned) | NoCleanupAbandoned | violated: why cleanups run under `continueAfterDeadline` |
 | `deadline-retry/D-restore-stopped` | as D with `RestoreKeepGoing = FALSE` (the second half of a two-half change stopped at the deadline: the change is stranded at its midpoint) | NoChangeStranded | violated: why a two-half change runs through `runSwap` |
+| `superseded-entries/E` | 3 kept renames to any free name, an earlier copy's included, old copies deleted by hand at any point before the rollback, a stopped run at any segment, another owner taking any free name; a re-created copy gets its own name back (`Fix = TRUE`, `RecordFailed = TRUE`, main) | TypeOK, NoStaleSuperseded, NoForeignDelete, EveryCopyTracked | holds (CI) — #8842 fixed |
+| `superseded-entries/E-minted` | as E with `Minted = TRUE`: AWS mints a new id for a re-created copy | as E | holds (CI) |
+| `superseded-entries/E-prefix` | as E with `Fix = FALSE` (main before #8842: an entry is only hidden while a record holds its id) | NoForeignDelete | **violated: #8842**, pre-fix witness |
+| `superseded-entries/E-unrecorded` | as E with `RecordFailed = FALSE` (the entries dropped, a failed delete of the newer copy after a re-create not recorded) | EveryCopyTracked | **violated**, first-cut witness |
 | `replacement-holder/H` | `Scoped = TRUE`. Only the replacing call can use its old record, and only if the old copy is still present, has the same type and is to be replaced | HolderScope | holds (CI) — #8236 fixed |
 | `replacement-holder/H-prefix` | `Scoped = FALSE`. The holder check sees only settled records | HolderScope | **violated: #8236**, pre-fix witness |
 | `esm-residue/E` | `Bound = 2`, `SgBudget = 6`, `WaitGone = TRUE`, `CleanStranded = TRUE`, `RoleWaitsEni = TRUE` (main) | NoSgFailure, NoStrandedEni, NoStrandedEniAnywhere | holds (CI) — #7934 and #7936 fixed |
@@ -367,7 +375,7 @@ tests and the check in `tla-models`, adding about 10 s.
 The first run corrected the model, not the code. CdkdJournal's `SaveState`
 wrote every op's record in one step (`st' = mem`). The per-resource save
 snapshots the records when it starts and lands later (`saveChain`,
-execute.ts:248-268), so an op that completed after the snapshot waits for the
+execute.ts#saveStateAfterResource), so an op that completed after the snapshot waits for the
 next save. `SaveState` now writes the ops completed up to some op `k` (each
 op carries its completion index `n`). The configs' verdicts are unchanged.
 
@@ -526,14 +534,14 @@ AWS tick, and a pre-flight that passes.
     refusal.
   - The sample is drawn from `dag/S10` (`Window = FALSE`) and `dag/S10w`
     (`Window = TRUE`). In S10w, every create's post-create window is the
-    harness's held `establishNoEchoEchoFidelity` (create.ts:454). A step that
+    harness's held `establishNoEchoEchoFidelity` (create.ts#provisionCreate). A step that
     completes the create releases that window, and a failure after its record
     rejects it.
   - Filters:
     - `same-turn` (code order): a dispatch or save start the code makes in the
       turn that enabled it.
     - `record-at-once` (code order, S10w): a returned create is recorded in
-      the same turn (create.ts:354-450).
+      the same turn (create.ts#provisionCreate).
     - `call-completes-at-once` (MODEL CONFIG, S10 only): completing in the
       call's turn is S10's `Window = FALSE`. The code's awaits there are
       S10w's.
@@ -604,4 +612,5 @@ any model cites (or a model) cannot merge until the `tla-sync` skill
 (`.claude/skills/tla-sync/SKILL.md`) reviews the change against the models and
 sets the marker. `.claude/hooks/tla-sync-gate.sh` enforces it;
 `tests/unit/scripts/tla-sync-scope.test.ts` keeps the gate's scope covering
-every cited file.
+every cited file, and each cited symbol present in a file its model lists. The
+models in that test's `LINE_CITED` still cite `file.ts:line`.

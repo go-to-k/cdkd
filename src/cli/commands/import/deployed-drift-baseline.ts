@@ -1,23 +1,9 @@
-/**
- * go-to-k/cdkd#8654: a `--migrate-from-cloudformation` record whose
- * `properties` come from the template CloudFormation last DEPLOYED keeps them
- * (go-to-k/cdkd#6840: CloudFormation leaves an out-of-band change alone on
- * its next update, so the next `cdkd deploy` does too). Its drift baseline is
- * the import's read of AWS with the deployed value at each leaf AWS holds
- * differently (`deployment/expected-baseline.ts`, go-to-k/cdkd#8661), so
- * `cdkd drift` reports it as CloudFormation's drift detection does. This
- * module names those resources to the user.
- */
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { getLogger } from '../../../utils/logger.js';
 import type { ExpectedBaseline } from '../../../deployment/expected-baseline.js';
 
-/**
- * One info line naming the migrated resources whose baseline now carries a
- * deployed value, and one warning per resource with a differing key drift
- * cannot report. Logical ids, types and keys only, never a value.
- */
+/** Log logical ids, types and keys only, never a value. */
 export function reportDeployedDifferences(
   logger: Pick<ReturnType<typeof getLogger>, 'info' | 'warn'>,
   stackLabel: string,

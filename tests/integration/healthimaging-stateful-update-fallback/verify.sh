@@ -1,56 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — the stateful guard on a create-only change whose schema lookup
-# FAILS, against real AWS (issues #2515, #8007).
-#
-# `AWS::HealthImaging::Datastore` is a stateful Cloud Control type with no
-# schema fixture in tests/fixtures/cfn-schemas/, and its registry schema lists
-# `Tags` as create-only. With the live schema a tag change is a REPLACEMENT up
-# front and the property-driven stateful guard refuses it.
-#
-# Until go-to-k/cdkd#8007 a FAILED create-only lookup (`cloudformation:
-# DescribeType` denied or throttled) fell back to a snapshot built only from
-# the schema fixtures, so this type read as "no create-only property": the tag
-# change was sent as an in-place Cloud Control UPDATE, Cloud Control refused it,
-# and the UPDATE-FAILURE fallback's guard (issue #2515) refused it instead. The
-# snapshot now holds every registry type, so a failed lookup classifies the
-# change exactly as the live one does — the property-driven guard refuses it,
-# and the forced deploy replaces it as a property-driven replacement. (The
-# update-failure arm keeps its unit coverage; this type can no longer reach it.)
-#
-# The lookup is made to fail by pointing `AWS_ENDPOINT_URL_CLOUDFORMATION` at
-# an address where nothing listens (as drift-revert-events-connection-basic
-# does): cdkd sends only DescribeType through that client, so the rest of the
-# deploy is untouched, and no IAM identity or AWS-side change is needed.
-#
-# Phases:
-#   1. Deploy the data store; capture its id, assert ACTIVE and tag
-#      phase=baseline.
-#   2. CONTROL, live lookup: the tag change is refused by the PROPERTY-DRIVEN
-#      guard (the live schema says Tags is create-only).
-#   3. Lookup failing, no flag: refused by the SAME property-driven guard.
-#      Asserts the lookup failed and fell back to cdkd's bundled snapshot (not
-#      the registry-only classification), the refusal is the property-driven
-#      one and not the update-failure one, and the data store is untouched
-#      (same id, ACTIVE, still phase=baseline).
-#   4. Lookup failing, --force-stateful-recreation: replaced up front as a
-#      property-driven replacement (no update-failure fallback) — a NEW id with
-#      phase=updated, the old id gone.
-#   5. Destroy; assert the data store and the state file are gone.
-#
-# Required env vars: STATE_BUCKET, AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -71,21 +22,17 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdHealthImagingStatefulUpdateFallbackExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# Must match `datastoreName` in lib/. An exact-match filter below, never a
-# prefix, so an empty value cannot widen a sweep.
+# Must match `datastoreName` in lib/. Filter by exact match, never a prefix, so a sweep cannot
+# widen.
 DS_NAME="cdkd-integ-healthimaging-stateful-fallback"
 TYPE="AWS::HealthImaging::Datastore"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The needles. ARM_MARKER is the update-failure refusal's own wording;
-# PROPERTY_MARKER is the property-driven refusal's; SHARED_MARKER is the phrase
-# both refusals carry, the sentinel telling a reword from a missing refusal.
 ARM_MARKER='cannot be updated in place by the provisioning layer it routes through'
 PROPERTY_MARKER='requires replacement (immutable property changed: Tags'
 SHARED_MARKER='but it is a stateful resource'
@@ -94,18 +41,13 @@ REGISTRY_ONLY_MARKER='Falling back to the registry-only replacement classificati
 SNAPSHOT_MARKER="Falling back to cdkd's bundled schema snapshot for this resource"
 REPLACING_MARKER="UPDATE not supported for Datastore (${TYPE}), replacing"
 
-# Nothing listens here: every DescribeType call cdkd sends fails at once.
 UNREACHABLE_CFN="http://127.0.0.1:9"
 
-# Run a command with its CloudFormation endpoint unreachable, in a subshell so
-# the caller's environment is untouched.
 as_lookup_failing() (
   export AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}"
   exec "$@"
 )
 
-# Prove DescribeType fails under the override before a phase leans on it: a
-# phase whose lookup succeeded would take the live schema and prove nothing.
 assert_lookup_failing() {
   local dt_out
   if dt_out="$(as_lookup_failing aws cloudformation describe-type --type RESOURCE \
@@ -115,7 +57,6 @@ assert_lookup_failing() {
   fi
 }
 
-# Ids of every data store carrying our name that is not already DELETED.
 live_ids() {
   aws medical-imaging list-datastores --region "${REGION}" \
     --query "datastoreSummaries[?datastoreName=='${DS_NAME}' && datastoreStatus!='DELETED'].datastoreId" \
@@ -132,7 +73,6 @@ ds_tag_phase() {
   aws medical-imaging list-tags-for-resource --region "${REGION}" --resource-arn "${arn}" \
     --query 'tags.phase' --output text
 }
-# Exactly one live data store with our name; prints its id.
 single_live_id() {
   local ids count
   ids="$(live_ids)" || { echo "FAIL: list-datastores failed" >&2; exit 1; }
@@ -143,8 +83,8 @@ single_live_id() {
   fi
   printf '%s' "${ids}" | tr -d '[:space:]'
 }
-# A deleted HealthImaging data store can stay readable with status DELETED, so
-# "gone" is not-found OR DELETED. Polls up to 10 minutes for DELETING to settle.
+# A deleted HealthImaging data store can stay readable as DELETED, so "gone" is not-found OR
+# DELETED.
 assert_datastore_gone() { # usage: assert_datastore_gone <id> <description>
   local id="$1" desc="$2" status deadline
   deadline=$(( $(date +%s) + 600 ))
@@ -161,8 +101,6 @@ assert_datastore_gone() { # usage: assert_datastore_gone <id> <description>
     sleep 15
   done
 }
-# Strict reads for assertions: a failed AWS read FAILs naming the read, rather
-# than reading as a wrong value.
 status_of() {
   local v
   v="$(ds_status "$1")" || { echo "FAIL: could not read the status of data store $1" >&2; exit 1; }
@@ -181,7 +119,6 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Exact-name match (see DS_NAME), so this cannot widen to other data stores.
   for dsid in $(aws medical-imaging list-datastores --region "${REGION}" \
       --query "datastoreSummaries[?datastoreName=='${DS_NAME}' && datastoreStatus!='DELETED' && datastoreStatus!='DELETING'].datastoreId" \
       --output text 2>/dev/null); do
@@ -211,11 +148,10 @@ if [ ! -d node_modules ]; then npm install; fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# cleanup only REQUESTS deletion. Wait for every earlier run's data store to
-# settle, or Phase 1 would count a still-DELETING one as a second live store.
+# cleanup only requests deletion; wait, or Phase 1 counts a still-DELETING store as a second live
+# one.
 PRE_IDS="$(live_ids)" || { echo "FAIL: list-datastores failed after pre-run cleanup" >&2; exit 1; }
-# One interrupted mid-CREATE is still CREATING, which refuses a delete: wait
-# for it to settle (10 minutes), then delete it again.
+# A data store still CREATING refuses delete: wait for it to settle, then delete again.
 for id in ${PRE_IDS}; do
   deadline=$(( $(date +%s) + 600 ))
   while :; do
@@ -234,7 +170,6 @@ for id in ${PRE_IDS}; do
   assert_datastore_gone "${id}" "a data store from an earlier run did not delete"
 done
 
-# --- Phase 1: deploy ----------------------------------------------------
 echo "==> Phase 1: deploy the data store (phase=baseline)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -248,7 +183,6 @@ if [ "$(tag_phase_of "${DS_ID_P1}")" != "baseline" ]; then
 fi
 echo "    created ${DS_ID_P1} (ACTIVE, phase=baseline)"
 
-# The data store must be exactly as Phase 1 left it.
 assert_untouched() { # usage: assert_untouched <phase label>
   local now
   now="$(single_live_id)"
@@ -263,7 +197,6 @@ assert_untouched() { # usage: assert_untouched <phase label>
   fi
 }
 
-# --- Phase 2: CONTROL — the caller's own identity takes the other guard -----
 echo "==> Phase 2: control — with the live lookup, the property-driven guard refuses"
 set +e
 CONTROL_OUT="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -290,7 +223,6 @@ fi
 assert_untouched "Phase 2"
 echo "    refused by the property-driven guard; data store untouched"
 
-# --- Phase 3: lookup failing, no flag — the same property-driven guard -------
 echo "==> Phase 3: DescribeType failing — the property-driven guard still refuses (#8007)"
 assert_lookup_failing
 set +e
@@ -303,8 +235,6 @@ if [ "${BLOCK_RC}" -eq 0 ]; then
   echo "FAIL: Phase 3 deploy SUCCEEDED without --force-stateful-recreation (no stateful guard fired)" >&2
   printf '%s\n' "${BLOCK_PLAIN}" >&2; exit 1
 fi
-# The premise: the lookup failed and fell back to the bundled snapshot, which
-# holds every registry type since #8007.
 if ! grep -qF "${LOOKUP_MARKER}" <<<"${BLOCK_PLAIN}"; then
   echo "FAIL: Phase 3 output does not show the failed create-only lookup ('${LOOKUP_MARKER}')" >&2
   printf '%s\n' "${BLOCK_PLAIN}" >&2; exit 1
@@ -328,7 +258,6 @@ fi
 assert_untouched "Phase 3"
 echo "    refused by the property-driven guard from the snapshot; data store untouched (${DS_ID_P1})"
 
-# --- Phase 4: lookup failing + flag — a property-driven replacement ----------
 echo "==> Phase 4: DescribeType failing + --force-stateful-recreation — replaced up front"
 assert_lookup_failing
 set +e
@@ -343,20 +272,15 @@ printf '%s\n' "${FORCE_PLAIN}"
 if [ "${FORCE_RC}" -ne 0 ]; then
   echo "FAIL: Phase 4 deploy failed (rc=${FORCE_RC})" >&2; exit 1
 fi
-# The run must have classified from the snapshot: the CLI probe above proves the
-# override for `aws`, and this proves it for cdkd's own client.
 if ! grep -qF "${LOOKUP_MARKER}" <<<"${FORCE_PLAIN}" || ! grep -qF "${SNAPSHOT_MARKER}" <<<"${FORCE_PLAIN}"; then
   echo "FAIL: Phase 4 output lacks the failed lookup's snapshot fallback — the live lookup answered, so this phase proves nothing" >&2
   exit 1
 fi
-# The replacement must be the property-driven one, decided before any update
-# was sent: only the update-failure fallback logs this line.
 if grep -qF "${REPLACING_MARKER}" <<<"${FORCE_PLAIN}"; then
   echo "FAIL: Phase 4 output has '${REPLACING_MARKER}' — the change was sent in place and replaced by the update-failure fallback" >&2
   exit 1
 fi
-# The old id first: a replacement that left it DELETING would otherwise count
-# as a second live data store below.
+# Check the old id first: left DELETING, it would count as a second live data store below.
 assert_datastore_gone "${DS_ID_P1}" "the OLD data store survived the forced replacement"
 DS_ID_P4="$(single_live_id)"
 if [ "${DS_ID_P4}" = "${DS_ID_P1}" ]; then
@@ -370,7 +294,6 @@ if [ "$(tag_phase_of "${DS_ID_P4}")" != "updated" ]; then
 fi
 echo "    replaced: ${DS_ID_P1} -> ${DS_ID_P4} (phase=updated), old gone"
 
-# --- Phase 5: destroy -----------------------------------------------------
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

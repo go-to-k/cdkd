@@ -10,10 +10,10 @@ unlisted: true
 
 Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#7001](https://github.com/go-to-k/cdkd/issues/7001)). A moving attribute needs its row in `src/analyzer/diff-calculator/shared.ts`, or a reader of it keeps the old value after the deploy.
 
-Source: `@aws-cdk/aws-service-spec` 0.1.241; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
+Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
 - SDK-provider types: **134**, pairs classified by hand: **398** (moving: **89**)
-- Cloud Control types: **1623**, pairs: **5821** — by rule: `no-in-place-update` 997, `creation-timestamp` 398, `own-identity` 657, `primary-identifier` 586, `arn-template` 125, `update-timestamp` 387, `creator` 26, `owner-account` 30, `identifier-arn-member` 90, `update-marker` 146, `parent-fixed` 2, `operational-status` 666; by hand: **94**; in the baseline: **1617**
+- Cloud Control types: **1631**, pairs: **5875** — by rule: `no-in-place-update` 1005, `creation-timestamp` 401, `own-identity` 658, `primary-identifier` 586, `arn-template` 125, `update-timestamp` 390, `creator` 26, `owner-account` 31, `identifier-arn-member` 91, `update-marker` 146, `parent-fixed` 2, `operational-status` 678; by hand: **120**; in the baseline: **1616**
 
 ## SDK-provider types (hand classification)
 
@@ -826,10 +826,27 @@ Source: `@aws-cdk/aws-service-spec` 0.1.241; create-only properties from the liv
 - `AWS::ApiGateway::DomainNameV2` `DomainNameArn`: never — `/domainnames/<create-only DomainName>+<id>`; CertificateArn and Policy are fields
 - `AWS::AppSync::Api` `Dns`: never — the api id hosts, fixed for the api life
 - `AWS::AppSync::DomainName` `AppSyncDomainName`: never — the CloudFront host for the create-only DomainName
+- `AWS::BackupExternal::Appliance` `ApplianceArn`: never — the primary identifier, kept by an update; ApplianceIamRoleArn is a field
+- `AWS::BackupExternal::Appliance` `ApplianceId`: never — the id segment of the primary-identifier ApplianceArn
+- `AWS::BackupExternal::Appliance` `ApplianceOperationMode`: any-update — an operational status; the stable value after an update can differ from the recorded one
+- `AWS::BackupExternal::Appliance` `PatchedAt`: never — stamped by a service software patch; an update of the appliance applies none
+- `AWS::BackupExternal::Appliance` `SoftwareVersion`: never — the appliance software level, moved by a service patch
+- `AWS::BackupExternal::ResourceProvider` `AgentVersionCurrent`: never — the installed backup agent level, moved by an agent upgrade
+- `AWS::BackupExternal::ResourceProvider` `AgentVersionLatest`: never — the newest backup agent AWS offers, a service catalog
+- `AWS::BackupExternal::ResourceProvider` `Arn`: never — the primary identifier, kept by an update; SecretConfigurationArn is a field
+- `AWS::BackupExternal::ResourceProvider` `LastSyncCompletedAt`: any-update — a discovery sync time; an update may start a sync
+- `AWS::BackupExternal::ResourceProvider` `LastSyncStartedAt`: any-update — a discovery sync time; an update may start a sync
+- `AWS::BackupExternal::ResourceTarget` `ExternalIdentifier`: never — the id in the external system the provider discovered it from
+- `AWS::BackupExternal::ResourceTarget` `ExternalName`: never — the name in the external system; only that system renames it
+- `AWS::BackupExternal::ResourceTarget` `LastSyncedAt`: any-update — a provider sync time; an update may re-sync the target
+- `AWS::BackupExternal::ResourceTarget` `ProviderArn`: never — the provider that discovered the create-only target
+- `AWS::BackupExternal::ResourceTarget` `ProviderType`: never — the type of the provider that discovered the target
+- `AWS::BackupExternal::ResourceTarget` `TargetType`: never — the kind of the discovered target
 - `AWS::Batch::JobDefinition` `JobDefinitionArn`: any-update — measured (hunt r230121477): a Cloud Control update registered `:4` over `:3`, and CloudFormation moved a twin `:1` -> `:3`
 - `AWS::Chatbot::MicrosoftTeamsChannelConfiguration` `Arn`: never — built from the create-only ConfigurationName; TeamsChannelName labels the channel
 - `AWS::Chime::ChannelFlow` `ChannelFlowId`: never — measured (cdkd-probe-7007-s4b): Name in place left it 1109d9cb...
 - `AWS::Chime::VoiceConnector` `VoiceConnectorId`: never — measured (cdkd-probe-7007-s4b): Name in place left it dv56tpxjyzqla7zpqp6swq
+- `AWS::CloudFormation::TypePolicy` `OrganizationId`: never — the organization of the type's owner; only PolicyDocument is in place
 - `AWS::CloudFront::StreamingDistribution` `DomainName`: never — the `d....cloudfront.net` host assigned at create
 - `AWS::CodeStarConnections::SyncConfiguration` `OwnerId`: moved by `RepositoryLinkId` — the owner of the repository the link points at
 - `AWS::CodeStarConnections::SyncConfiguration` `ProviderType`: moved by `RepositoryLinkId` — the provider of the repository the link points at
@@ -888,15 +905,24 @@ Source: `@aws-cdk/aws-service-spec` 0.1.241; create-only properties from the liv
 - `AWS::MemoryDB::Cluster` `ARN`: never — `cluster/<create-only ClusterName>`; the in-place names are a parameter group, ACL and snapshot
 - `AWS::ODB::CloudExadataInfrastructure` `DbServerVersion`: never — the database server software level, moved by Oracle maintenance
 - `AWS::ODB::CloudExadataInfrastructure` `StorageServerVersion`: never — the storage server software level, moved by Oracle maintenance
+- `AWS::ObservabilityAdmin::Connector` `Provider`: never — the cloud of the create-only ConnectorConfiguration
 - `AWS::OpenSearchServerless::Collection` `CollectionEndpoint`: never — `<collection id>.<region>.aoss.amazonaws.com`
 - `AWS::OpenSearchServerless::Collection` `DashboardEndpoint`: never — built from the collection id
 - `AWS::OpenSearchServerless::Collection` `FipsEndpoints`: never — built from the collection id
 - `AWS::PCS::Cluster` `Endpoints`: never — the cluster networking is create-only
 - `AWS::RDS::DBShardGroup` `Endpoint`: never — built from the create-only identifier; PubliclyAccessible is create-only
+- `AWS::RDS::Integration` `Statistics`: any-update — replication statistics; an in-place filter change re-scopes them
+- `AWS::RDS::Integration` `Statistics.ReplicationLagMilliseconds`: any-update — replication statistics; an in-place filter change re-scopes them
+- `AWS::RDS::Integration` `Statistics.TablesDropped`: any-update — replication statistics; an in-place filter change re-scopes them
+- `AWS::RDS::Integration` `Statistics.TablesErrored`: any-update — replication statistics; an in-place filter change re-scopes them
+- `AWS::RDS::Integration` `Statistics.TablesReplicating`: any-update — replication statistics; an in-place filter change re-scopes them
 - `AWS::Redshift::Snapshot` `ClusterVersion`: never — the source cluster version, captured when the snapshot was taken
 - `AWS::Redshift::Snapshot` `EngineFullVersion`: never — the source engine version, captured when the snapshot was taken
 - `AWS::RoboMaker::RobotApplication` `Arn`: never — `robot-application/<create-only name>/<creation time>`; CurrentRevisionId selects a revision
 - `AWS::RoboMaker::SimulationApplication` `Arn`: never — `simulation-application/<create-only name>/<creation time>`; CurrentRevisionId selects a revision
+- `AWS::RolesAnywhere::CRL` `AliasArn`: moved by `AliasName` — the alias ARN of AliasName
+- `AWS::RolesAnywhere::Profile` `AliasArn`: moved by `AliasName` — the alias ARN of AliasName
+- `AWS::RolesAnywhere::TrustAnchor` `AliasArn`: moved by `AliasName` — the alias ARN of AliasName
 - `AWS::Route53RecoveryReadiness::ReadinessCheck` `ReadinessCheckArn`: never — built from the create-only ReadinessCheckName; ResourceSetName names a set
 - `AWS::SageMaker::Space` `SpaceArn`: never — `space/<create-only domain>/<create-only SpaceName>`; SpaceDisplayName is a label
 - `AWS::SageMaker::Space` `Url`: never — built from the create-only domain and space name
@@ -971,6 +997,10 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::Backup::LegalHold` | `Status` |
 | `AWS::Backup::LogicallyAirGappedBackupVault` | `VaultState` |
 | `AWS::Backup::TieringConfiguration` | `LastUpdatedTime` |
+| `AWS::BackupExternal::Appliance` | `ApplianceManagementStatus`, `HealthStatus` |
+| `AWS::BackupExternal::ApplianceNode` | `HealthStatus`, `NodeManagementStatus` |
+| `AWS::BackupExternal::ResourceProvider` | `AgentComplianceStatus`, `AgentUpgradeStatus`, `AgentUpgradeStatusMessage`, `Status`, `StatusMessage`, `UpdatedAt` |
+| `AWS::BackupExternal::ResourceTarget` | `Status`, `StatusMessage`, `UpdatedAt` |
 | `AWS::Batch::ComputeEnvironment` | `EksConfiguration.AccessEntry.Status` |
 | `AWS::BcmPricingCalculator::BillEstimate` | `Status` |
 | `AWS::BcmPricingCalculator::BillScenario` | `FailureMessage`, `Status` |
@@ -1046,6 +1076,7 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::CloudExtensions::ProfileEntry` | `LatestVersion`, `ResolvedVersion` |
 | `AWS::CloudFormation::GeneratedTemplate` | `LastUpdatedTime`, `Progress`, `Status` |
 | `AWS::CloudFormation::Publisher` | `PublisherStatus` |
+| `AWS::CloudFormation::TypePolicy` | `UpdatedAt` |
 | `AWS::CloudFront::AnycastIpList` | `ETag` |
 | `AWS::CloudFront::CachePolicy` | `LastModifiedTime` |
 | `AWS::CloudFront::ConnectionFunction` | `ETag`, `LastModifiedTime`, `Status` |
@@ -1112,6 +1143,7 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::CustomerProfiles::RecommenderSchema` | `Status` |
 | `AWS::DRS::RecoveryPlan` | `Status`, `UpdatedAt` |
 | `AWS::DSQL::Cluster` | `PolicyVersion`, `Status` |
+| `AWS::DSQL::Stream` | `Status` |
 | `AWS::DataExchange::DataSet` | `UpdatedAt` |
 | `AWS::DataExchange::EventAction` | `UpdatedAt` |
 | `AWS::DataSync::Task` | `Status` |
@@ -1998,7 +2030,6 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::M2::Deployment` | 1 |
 | `AWS::MGN::Application` | 1 |
 | `AWS::MGN::LaunchConfigurationTemplate` | 1 |
-| `AWS::MGN::ReplicationConfigurationTemplate` | 1 |
 | `AWS::MGN::Wave` | 1 |
 | `AWS::MPA::ApprovalTeam` | 2 |
 | `AWS::MSK::Configuration` | 3 |

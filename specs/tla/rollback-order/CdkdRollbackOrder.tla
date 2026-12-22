@@ -26,33 +26,33 @@
    may depend only on lower-numbered ones, so every graph is acyclic.
      kind[r]   what the deploy does to r:
        "none"     unchanged
-       "inplace"  in-place UPDATE; reverted in place (classify.ts:590)
+       "inplace"  in-place UPDATE; reverted in place (classify.ts#classifyRollbackOp)
        "cfKeep"   create-first replacement, new physical id, the old copy's
                   delete deferred to the cleanup phase a failed deploy never
-                  reaches (delete-replaced.ts:117 'deferred'); reversed by
+                  reaches (delete-replaced.ts#deleteReplacedAfterCreate 'deferred'); reversed by
                   re-adopting the old copy and deleting the new one
-                  (replay-reverse-replacement.ts:284, replay-revert.ts:91;
+                  (replay-reverse-replacement.ts#replayReverseReplacement, replay-revert.ts#replayReadopt;
                   every revert here succeeds, so the #7724 guard that keeps
                   the new copy for a reader whose revert failed never fires)
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
-                  one -- a "renamed" reversal (plan.ts:147), which the replay
-                  may split into two steps (replay-completed.ts:732)
+                  one -- a "renamed" reversal (plan.ts#renamedReverseReplacement), which the replay
+                  may split into two steps (replay-completed.ts#replayRollbackUnbound)
        "cfKeepGone"  as "cfKeep", but the old copy is gone by the rollback
                   (deleted out of band): the replay reads AWS
-                  (replay-reverse-replacement.ts:202) and re-creates it
+                  (replay-reverse-replacement.ts#replayReverseReplacement) and re-creates it
                   instead of re-adopting it.  With Fix8632 the op splits
-                  like a renamed reversal (plan.ts:147, replay-order.ts:137):
+                  like a renamed reversal (plan.ts#renamedReverseReplacement, replay-order.ts#orderReplaySteps):
                   its first step re-creates a gone old copy ahead of the ops
                   naming it and postpones a survivor's re-adopt to its delete
-                  step (replay-completed.ts:732); without it, one step with
+                  step (replay-completed.ts#replayRollbackUnbound); without it, one step with
                   no write ordered after it
        "tcGone", "tcKeepGone"  as "cfGone" and "cfKeepGone", for a
                   replacement that kept its physical id: a TYPE change (two
                   name spaces) or an id another property places (#3892: a
                   permission on another function).  With Fix8674 the plan
                   tells its copies apart as classify.ts's replacement check
-                  does (plan.ts:147, `recordNamesOldCopy`)
+                  does (plan.ts#renamedReverseReplacement, `recordNamesOldCopy`)
                   and orders them as their "cf" twins;
                   without it, by id alone: "tcGone" is one step re-creating
                   the old copy and deleting the new one with no delete
@@ -69,9 +69,9 @@
                   "cfGone").  With Fix8001 the provider reports
                   `oldDeletedBeforeCreate` (run-state.ts noteInPlaceUpdate,
                   called by update-in-place.ts) and the op is journaled and
-                  reversed as "df" (replay-order.ts:137); without it, as
+                  reversed as "df" (replay-order.ts#orderReplaySteps); without it, as
                   "cfGone" (re-create the old copy, then delete the new one)
-       "create"   CREATE; the rollback deletes it (plan.ts:232)
+       "create"   CREATE; the rollback deletes it (plan.ts#sortRollbackCreates)
      edge[<<r, d>>] (d < r), the edge KINDS:
        "ref"     Ref / Fn::GetAtt in the old and the new template: recorded
                  in the record's `dependencies`, carries d's physical id (r at
@@ -79,7 +79,7 @@
        "refOld" / "refNew"   the same, in one template only (a property change)
        "dep"     DependsOn in both: recorded, orders only
        "depOld" / "depNew"   DependsOn in one template only (diffs NO_CHANGE
-                 when nothing else changed: record-shape.ts:93)
+                 when nothing else changed: record-shape.ts#withTemplateDependencies)
      needs[r]  GRANT edges (the permission kind): r's OLD configuration is
                refused by AWS unless d is at its OLD configuration too (an
                event invoke config's destination needs the role policy's
@@ -87,14 +87,14 @@
                OLD records' dependencies, possibly through unchanged records
                (#7377's mapping -> function -> policy); with Implicit = TRUE it
                may also be one only dag-builder's implicit edges order
-               (dag-builder.ts:263 role-policy edge: a custom resource's
+               (dag-builder.ts#buildGraph role-policy edge: a custom resource's
                handler role, or a pipe's role since #7652): the forward
-               DAG has it, no record does (record-shape.ts:77).
+               DAG has it, no record does (record-shape.ts#extractAllDependencies).
 
    FORWARD.  The deploy completes changed resources in any order the DAG
    allows: a node waits for the nearest changed resources behind its NEW
-   template dependencies, through unchanged ones (execute.ts:408,
-   dependencies.ts:44).  It may fail at any point; completed = any
+   template dependencies, through unchanged ones (execute.ts#executeDeploymentBody,
+   dependencies.ts#nearestMemberDependencies).  It may fail at any point; completed = any
    downward-closed set in any topological order.
 
    PLAN, Fix7556 = TRUE (the code on main, #7556): ONE order over every op
@@ -117,7 +117,7 @@
    PLAN, Fix7556 = FALSE (main before #7556; the `-prefix` configs).  Its
    citations below name that tree: `git show f51e8739d:<file>`.
      step 1  UPDATE ops in reverse completion order, then
-       orderDeleteFirstAfterDependencies (plan.ts:188, #6423)     Fix6423
+       orderDeleteFirstAfterDependencies (plan at f51e8739d, #6423)     Fix6423
        orderInPlaceRevertsAfterDependencies (in-place-order@f51e8739d:44,
          #7377 with walls through unchanged records, op-reach@f51e8739d:25)  Fix7377
          as a stable topological sort (#7535 / PR #7537)            Fix7537
@@ -175,7 +175,7 @@
    the new one held the shared key, and AWS refused it (recurrence of #4690,
    which fixed this for the replacements the ENGINE runs delete-first).
    ASSUMPTION CONFIG (not a finding): I3.cfg, Implicit = TRUE.  A grant only
-   dag-builder's implicit edge orders (dag-builder.ts:263) is in no record,
+   dag-builder's implicit edge orders (dag-builder.ts#buildGraph) is in no record,
    so the rollback never orders it.  CloudFormation has no such edge in
    either direction, so this is parity; the config shows the recorded-edge
    assumption is load-bearing.
@@ -194,8 +194,8 @@
          (#6591), no moved revision (#7292), no Retain, no orphan flag, no
          nested stack, no interrupt: their reorders are identities here.
      A3  A failed deploy journals no DELETE op: template removals run only in
-         the post-success cleanup pass (execute.ts:286), and a journaled one
-         classifies 'unrecoverable-delete' (classify.ts:410).
+         the post-success cleanup pass (execute.ts#executeDeploymentBody), and a journaled one
+         classifies 'unrecoverable-delete' (classify.ts#classifyRollbackOp).
      A4  `revertReferences` is walked in ascending id order (the code walks
          the old record's dependency list order).
      A5  A delete-first reversal's delete of the new resource is never refused
@@ -203,8 +203,8 @@
          (for "pdf" too: its type let the forward delete the old copy while
          the readers' old configurations still named it).
      A6  A completed op's record carries the NEW template's dependencies, any
-         other record its old ones (create.ts:410; a failed deploy refreshes
-         none, record-shape.ts:97). *)
+         other record its old ones (create.ts#provisionCreate; a failed deploy refreshes
+         none, record-shape.ts#withTemplateDependencies). *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS N, Kinds, EdgeKinds, Implicit, InUseRefusal, Fix6423, Fix7377, Fix7537, Fix7556, Fix8001, Fix8632, Fix8674, Skip
@@ -230,7 +230,7 @@ InsertAt(s, i, x) == SubSeq(s, 1, i - 1) \o <<x>> \o SubSeq(s, i, Len(s))
 RECURSIVE SeqAsc(_)
 SeqAsc(S) == IF S = {} THEN <<>> ELSE <<Min(S)>> \o SeqAsc(S \ {Min(S)})
 
-\* nearestMemberDependencies (dependencies.ts:44): the nearest members behind
+\* nearestMemberDependencies (dependencies.ts#nearestMemberDependencies): the nearest members behind
 \* id's dependencies, walking THROUGH non-members.  Df: [Res -> SUBSET Res].
 RECURSIVE Behind(_, _, _)
 Behind(d, Df, M) == IF d \in M THEN {d} ELSE UNION {Behind(e, Df, M) : e \in Df[d]}
@@ -277,7 +277,7 @@ FwdDeps(r) == Nearest(r, FwdDepsF, Changed)
 CurDeps(r) == IF r \in SetOf(done) THEN NewDeps(r)
               ELSE IF kind[r] = "create" THEN {} ELSE OldDeps(r)
 PrevDeps(r) == OldDeps(r)                         \* op.previousState.dependencies
-RevRefs(r) == PrevDeps(r) \cup CurDeps(r)        \* revertReferences, plan.ts:199
+RevRefs(r) == PrevDeps(r) \cup CurDeps(r)        \* plan.ts#revertReferences
 \* opReach (op-reach@f51e8739d:25): an op's deps are its old and current records', a
 \* non-op's its current record's.
 OpReach(S, r) ==
@@ -286,12 +286,12 @@ OpReach(S, r) ==
 WallReach(S, r) == IF Fix7377 THEN OpReach(S, r) ELSE RevRefs(r)
 \* Journaled with `oldDeletedBeforeCreate` (a "pdf" op only with Fix8001).
 JournaledDF(r) == kind[r] = "df" \/ (kind[r] = "pdf" /\ Fix8001)
-\* renamedReverseReplacement (plan.ts:147): no oldDeletedBeforeCreate, a
+\* renamedReverseReplacement (plan.ts#renamedReverseReplacement): no oldDeletedBeforeCreate, a
 \* different old id (read by the plan before #7556, which ran a deferred op as one step).
 Renamed == {r \in Res : kind[r] \in {"cfGone", "tcGone"} \/ (kind[r] = "pdf" /\ ~Fix8001)}
 
 \* ------------------------------------- orderDeleteFirstAfterDependencies
-\* plan.ts:188-236: latest-first, each delete-first reversal to just after its
+\* plan at f51e8739d: latest-first, each delete-first reversal to just after its
 \* last old-record dependency (renamed ones excluded), unless an op between
 \* reaches it.  Returns <<out, moved>>.
 DFOne(out, op, S) ==
@@ -420,7 +420,7 @@ RunActs(r) ==
     [] kind[r] = "pdf"     -> IF Fix8001 THEN <<Act("dfReverse", r)>>
                               ELSE <<Act("recreateOld", r), Act("delNew", r)>>
 
-\* recreateAhead (replay-completed.ts:732-719): a renamed reversal re-created
+\* recreateAhead (replay-completed at f51e8739d): a renamed reversal re-created
 \* before the first op naming it, unless its own old record names (or, since
 \* #7377, reaches) an op still to revert ahead of its slot that is not renamed.
 Eligible(t, st, so) ==
@@ -436,7 +436,7 @@ RA(refs, st, as, so) ==
        THEN LET inner == RA(SeqAsc(RevRefs(t)), st \cup {t}, as, so) IN
             RA(Tail(refs), inner[1], Append(inner[2], Act("recreateOld", t)), so)
        ELSE RA(Tail(refs), st, as, so)
-\* replay-completed.ts:693-732: each slot; a hoisted op's slot deletes its new copy.
+\* replay-completed at f51e8739d, the loop over stepOne: each slot; a hoisted op's slot deletes its new copy.
 RECURSIVE Exec(_, _, _, _)
 Exec(k, st, as, so) ==
   IF k > Len(so) THEN as
@@ -446,7 +446,7 @@ Exec(k, st, as, so) ==
           THEN Exec(k + 1, pre[1], Append(pre[2], Act("delNew", op)), so)
           ELSE Exec(k + 1, pre[1] \cup {op}, pre[2] \o RunActs(op), so)
 
-\* sortRollbackCreates (plan.ts:256-318 at f51e8739d; :232-307 at head):
+\* sortRollbackCreates (plan.ts#sortRollbackCreates, at f51e8739d and at head):
 \* levels of ops no remaining created op depends on (through other records),
 \* each level in completion order.
 \* The per-resource implicit delete edges it also reads (#8608) order types
@@ -464,9 +464,9 @@ PlanBefore7556 ==
   Exec(1, {}, <<>>, StepOne) \o [i \in 1..Len(cs) |-> Act("delete", cs[i])]
 
 \* ------------------------------------------- the one replay order (#7556)
-\* replay-order.ts:85 orderReplaySteps over plan.ts:98 replaySteps's base order;
-\* edges replay-order.ts:246 (1), :274 (3), :296 (4); RKahn replay-order.ts:356;
-\* executed by replay-completed.ts:693.
+\* replay-order.ts#orderReplaySteps over plan.ts#replaySteps's base order;
+\* edges replay-order.ts#orderReplaySteps (1), (3), (4); RKahn replay-order.ts#orderReplaySteps;
+\* executed by replay-completed.ts#replayRollbackUnbound.
 \* A deferred old delete (`oldResourceMaySurvive`): with Fix8632 a first
 \* step re-creating a gone old copy ("survivorAhead") and a delete step
 \* re-adopting a survivor or deleting the new copy ("survivorDel").

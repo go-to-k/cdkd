@@ -22,120 +22,35 @@ import {
 } from './websocket-mgmt-api.js';
 import type { DiscoveredWebSocketApi } from './websocket-route-discovery.js';
 import { parseSelectionExpressionPath } from './websocket-route-discovery.js';
-// Namespaced import so the B4 regression test (Issue #537 item 6) can
-// spy on `bufferToBody` and intercept every internal call. A direct
-// `import { bufferToBody }` would bind to a local reference the test
-// spy cannot reach.
+// Namespace import so tests can spy on `bufferToBody`.
 import * as websocketBody from './websocket-body.js';
-
-/**
- * Wire a WebSocket API into a long-lived `node:http`'s `upgrade`
- * pipeline. The same server already serves HTTP API v2 / REST v1 /
- * Function URL routes via the `request` listener; this module adds a
- * sibling `upgrade` listener that handles WebSocket handshakes.
- *
- * Architecture (mirrors design doc §2 / §8):
- *   - One {@link WebSocketServer} per cdkd local-start-api server.
- *   - `noServer: true` mode — cdkd owns the upgrade-event dispatch.
- *   - Per-connection lifecycle: handshake -> $connect Lambda ->
- *     (allow/deny) -> message loop -> close -> $disconnect Lambda.
- *   - Outbound `@connections/<id>` POST from a handler-side AWS SDK
- *     call routes to the WebSocket via the shared
- *     {@link ConnectionRegistry}.
- *
- * The container pool is the SAME instance the HTTP-side server uses for
- * REST/HTTP API/Function URL routes — WebSocket dispatch is just
- * another consumer; per-Lambda concurrency caps still apply.
- */
 
 const DEFAULT_INVOKE_TIMEOUT_MS = 60_000;
 
-/**
- * Configuration for one WebSocket API attached to the server.
- *
- * `apiPath` controls the upgrade URL the WebSocket listens on; defaults
- * to `/` so a single-API setup matches the SAM Local UX (`wscat -c
- * ws://host:port`). Multi-API setups use `/<stage>` to disambiguate
- * (mirrors AWS's deployed-URL shape `wss://<id>.execute-api.<region>.amazonaws.com/<stage>`).
- */
 export interface WebSocketApiConfig {
-  /** Discovered WebSocket API metadata. */
   api: DiscoveredWebSocketApi;
-  /**
-   * URL path that the upgrade request must match. `'/'` by default;
-   * `'/<stageName>'` when the server hosts multiple WebSocket APIs.
-   * `req.url`'s pathname is matched against this verbatim.
-   */
   apiPath: string;
 }
 
-/**
- * Handle returned by {@link attachWebSocketServer}. The CLI's shutdown
- * loop calls `close()` to gracefully tear down every active connection
- * (close frame 1001 going-away) before disposing the container pool.
- */
 export interface AttachedWebSocketServer {
-  /** Connection registry — exposed for the `@connections` HTTP handler. */
   registry: ConnectionRegistry;
-  /**
-   * Close every live WebSocket with code 1001 (going-away) and stop
-   * accepting new upgrades. Safe to call multiple times. Resolves once
-   * every socket has emitted its `close` event (which also fires the
-   * `$disconnect` Lambda per connection).
-   */
   close: () => Promise<void>;
-  /**
-   * The list of API paths this server now handles. The CLI uses this
-   * to print the WebSocket URL on the listening banner.
-   */
   apiPaths: readonly string[];
 }
 
-/**
- * Build a per-server connection registry plus a request pre-pass for
- * the `/@connections/<id>` endpoint. Mounted on the SAME node:http
- * server as the HTTP-side dispatcher via a `request`-listener pre-pass
- * (see {@link attachWebSocketServer.handleManagementRequest}).
- */
 export interface AttachOptions {
-  /** Node `http.Server` or `https.Server` to attach to. */
   httpServer: HttpServer;
-  /** Apis to wire into the upgrade pipeline. */
   apis: readonly WebSocketApiConfig[];
-  /** Container pool sourced from the parent CLI. */
   pool: ContainerPool;
-  /**
-   * RIE invoke timeout in ms. Defaults to {@link DEFAULT_INVOKE_TIMEOUT_MS};
-   * the CLI scales this with the function's `Properties.Timeout` * 2.
-   */
   rieTimeoutMs?: number;
 }
 
-/**
- * Attach a WebSocket server to the parent HTTP listener. Returns an
- * {@link AttachedWebSocketServer} the CLI uses for graceful shutdown +
- * to expose the connection registry to the management-API
- * pre-pass.
- *
- * Implementation:
- *   - One shared {@link ws.WebSocketServer} in `noServer` mode.
- *   - One `upgrade` listener that routes by `req.url`'s pathname; an
- *     unrecognized upgrade target is destroyed (RFC 6455 §4.3.2 —
- *     server SHOULD respond with HTTP 404 or 426).
- *   - Per-connection state held in a {@link ConnectionRegistry} the
- *     `@connections` HTTP handler reads to push messages back.
- *
- * Returns synchronously — the underlying ws server is fully bound by
- * the time this function returns.
- */
 export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketServer {
   const logger = getLogger().child('start-api/ws');
   const rieTimeoutMs = opts.rieTimeoutMs ?? DEFAULT_INVOKE_TIMEOUT_MS;
   const registry = new ConnectionRegistry();
   const wss = new WebSocketServer({ noServer: true });
 
-  // Per-API state lookup. The upgrade listener uses `req.url`'s
-  // pathname; the message dispatcher uses the per-connection entry.
   const apisByPath = new Map<string, WebSocketApiConfig>();
   const apiPaths: string[] = [];
   for (const cfg of opts.apis) {
@@ -143,24 +58,13 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
     apiPaths.push(cfg.apiPath);
   }
 
-  // Per-connection serialized dispatch chain (Issue #527 M1). AWS
-  // WebSocket APIs invoke handlers SERIALLY per connection — frame N+1
-  // never starts dispatching until frame N's handler returns. Without
-  // this chain, three rapid frames from one client race the warm-pool
-  // entry and produce out-of-order handler invocations, breaking
-  // ordering-dependent handlers (chat history, conversational state).
-  // Across-connection dispatch stays parallel via separate map entries.
+  // AWS invokes WebSocket handlers serially per connection; chain each connection's dispatches.
   const dispatchChainsByConnection = new Map<string, Promise<void>>();
   const enqueueDispatch = (connectionId: string, work: () => Promise<void>): Promise<void> => {
     const prev = dispatchChainsByConnection.get(connectionId) ?? Promise.resolve();
     const next = prev.then(work);
-    // Store `next` directly in the Map (NOT `next.finally(...)`): the
-    // `=== next` identity check below would never match if we stored
-    // the finally-wrapper, and the entry would leak permanently — the
-    // pre-fix bug surfaced in PR #539 review. Storing `next` keeps the
-    // chain semantics (the next enqueue picks up `next` as its `prev`
-    // and the finally-tap runs at the same logical time as `next`
-    // resolves) while making the cleanup branch reachable.
+    // Store `next` itself, not `next.finally(...)`, or the identity check never matches and the
+    // entry leaks.
     dispatchChainsByConnection.set(connectionId, next);
     void next.finally(() => {
       if (dispatchChainsByConnection.get(connectionId) === next) {
@@ -170,11 +74,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
     return next;
   };
 
-  // In-flight $disconnect dispatches tracked so close() can bound the
-  // graceful-shutdown drain (Issue #527 M3). A hung $disconnect handler
-  // pre-fix would leak its rieTimeoutMs (60s+) past close()'s 5s
-  // socket-close timeout — the Node process couldn't exit until SIGKILL
-  // or the verify.sh 120s grace.
   const inFlightDisconnects = new Set<Promise<void>>();
 
   const upgradeListener = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
@@ -182,9 +81,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
     const pathOnly = url.split('?', 1)[0]!;
     const cfg = apisByPath.get(pathOnly);
     if (!cfg) {
-      // Unknown upgrade target. RFC 6455 §4.3.2 — close with HTTP 404
-      // before the WebSocket handshake completes (no socket exposed to
-      // the client).
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -197,50 +93,15 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
         try {
           ws.close(1011, 'internal error');
         } catch {
-          /* socket may already be closed */
+          /** socket may already be closed */
         }
       });
     });
   };
   opts.httpServer.on('upgrade', upgradeListener);
 
-  // Maximum number of message frames buffered between handshake
-  // completion and the `$connect` verdict. Bounds the memory-allocation
-  // DoS surface against an unauthenticated client that spams frames
-  // during the brief await window: we store the raw Buffer ref only —
-  // no `bufferToBody` allocation work — and cap the buffer length at
-  // this number. Excess frames are dropped (a warn line names the
-  // overflow once per connection).
-  //
-  // Trade-off: 100 frames × ~4 KiB typical text frame ≈ ~400 KiB upper
-  // bound per connection (~40 MiB for the default 100-server total) —
-  // small enough that an attacker cannot exhaust memory by opening many
-  // connections, large enough that a legitimate burst client (e.g. a
-  // chat UI sending its initial state on connect) absorbs ~1s of
-  // pre-verdict traffic at typical 100 frame/s rates without dropping.
   const MAX_PRE_VERDICT_FRAMES = 100;
 
-  // Per-connection driver. The lifecycle is:
-  //   1. Attach a TINY pre-verdict listener that stores raw frame refs
-  //      only (no bufferToBody allocation work).
-  //   2. Invoke the `$connect` Lambda and await the verdict.
-  //   3a. On allow: detach pre-listener, register the connection,
-  //       attach the real `message` / `close` / `error` listeners, then
-  //       synchronously drain the pre-verdict buffer through the real
-  //       dispatcher.
-  //   3b. On deny: detach pre-listener, drop the buffer, close the
-  //       socket with policy-violation (1008). No registry entry, no
-  //       real listeners ever attached — defends against the DoS
-  //       surface where a denied client floods frames in the
-  //       close-handshake window.
-  //
-  // This is the structural fix for the pre-fix listener-leak bug:
-  // previously the `message` listener was attached BEFORE the await
-  // and called `bufferToBody` (allocating Buffers) on every incoming
-  // frame, only short-circuiting on the verdict AFTER the allocation
-  // ran. Even after `connectVerdict = 'denied'`, the listener stayed
-  // attached and kept doing allocation work until the socket fully
-  // closed.
   const onConnect = async (
     ws: WebSocket,
     req: IncomingMessage,
@@ -256,8 +117,7 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
       snapshot: handshakeSnapshot,
     });
 
-    // Pre-verdict frame buffer. Stores RAW refs only — no allocation
-    // work. Bounded by MAX_PRE_VERDICT_FRAMES to close the DoS surface.
+    // Store raw refs only, bounded: no allocation work for a client `$connect` has not admitted.
     const preVerdictFrames: Array<{ raw: Buffer | ArrayBuffer | Buffer[]; isBinary: boolean }> = [];
     let preVerdictOverflow = false;
     let preVerdictClosed = false;
@@ -277,15 +137,9 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
     };
     ws.on('message', preListener);
 
-    // `close` / `error` listeners are intentionally NOT attached during
-    // the await. A client disconnect during the $connect window
-    // emits 'close' to no listener (no $disconnect Lambda fires —
-    // matches AWS-deployed semantics where a connection that never
-    // completed $connect never fires $disconnect either).
+    // No `close` / `error` listeners during the await: a connection that never completed
+    // `$connect` must not fire `$disconnect`.
 
-    // Find the `$connect` route. AWS treats `$connect` as optional —
-    // when absent, the connection is admitted without invoking any
-    // Lambda. Match deployed behavior.
     const connectRoute = cfg.api.routes.find((r) => r.routeKey === '$connect');
     if (connectRoute) {
       const allowed = await invokeRouteAndDecideAuth(
@@ -295,17 +149,13 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
         rieTimeoutMs
       );
       if (!allowed) {
-        // Deny — close the upgrade with policy violation (1008) and
-        // do NOT register the connection. Detach the pre-listener
-        // immediately and drop every buffered frame so no further
-        // allocation work runs during the close-handshake window.
         preVerdictClosed = true;
         preVerdictFrames.length = 0;
         ws.off('message', preListener);
         try {
           ws.close(1008, 'Forbidden');
         } catch {
-          /* ignore */
+          /** ignore */
         }
         logger.debug(
           `WebSocket $connect denied for connection ${connectionId} on ${cfg.api.declaredAt}`
@@ -314,16 +164,9 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
       }
     }
 
-    // Verdict = allowed. Detach the pre-listener BEFORE checking
-    // readyState so a close that lands mid-this-function doesn't get
-    // recorded in the pre-buffer.
     preVerdictClosed = true;
     ws.off('message', preListener);
 
-    // Did the client disconnect during the $connect await? When yes,
-    // the close event already fired and was dropped (we hadn't
-    // attached `close` yet). Skip registration + skip $disconnect
-    // dispatch (matches AWS-deployed semantics).
     if (ws.readyState !== ws.OPEN) {
       preVerdictFrames.length = 0;
       logger.debug(
@@ -344,13 +187,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
       `WebSocket connected: ${connectionId} (${cfg.api.declaredAt}, stage=${cfg.api.stage})`
     );
 
-    // Attach the real listeners NOW. From this point forward, the
-    // standard dispatch path runs for every incoming frame.
-    //
-    // Per-connection dispatch is SERIALIZED via `enqueueDispatch` (Issue
-    // #527 M1). Each new frame chains onto the previous one's promise,
-    // so handler N+1 starts only after handler N returns — matching
-    // AWS-deployed semantics.
     ws.on('message', (raw, isBinary) => {
       const { body, isBase64Encoded } = websocketBody.bufferToBody(raw, isBinary);
       logger.debug(
@@ -371,7 +207,7 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
                 })
               );
             } catch {
-              /* socket may already be closed */
+              /** socket may already be closed */
             }
           }
         )
@@ -379,11 +215,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
     });
     ws.on('close', (code, reason) => {
       const reasonText = reason.toString('utf-8');
-      // $disconnect runs AFTER any in-flight message dispatch for this
-      // connection completes — same chain ensures the handler observes
-      // a consistent end-of-stream rather than racing the last frame.
-      // Track the promise so close()'s graceful-shutdown drain (Issue
-      // #527 M3) can bound how long it waits for a hung handler.
       const disconnectPromise = enqueueDispatch(connectionId, () =>
         onDisconnect(connectionId, cfg, handshakeSnapshot, code, reasonText).catch((err) => {
           logger.warn(
@@ -402,11 +233,8 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
       );
     });
 
-    // Drain any frames buffered pre-verdict via the same per-connection
-    // chain so they dispatch in arrival order ahead of any new frames
-    // that land while the drain is in flight. bufferToBody allocation
-    // runs here (post-admit, bounded count) not at frame-receive time
-    // (pre-admit, unbounded by attacker).
+    // Enqueue buffered frames synchronously so they dispatch ahead of frames that arrive during
+    // the drain.
     for (const frame of preVerdictFrames) {
       const { body, isBase64Encoded } = websocketBody.bufferToBody(frame.raw, frame.isBinary);
       void enqueueDispatch(connectionId, () =>
@@ -435,9 +263,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
     const routeKey = selectRouteKey(cfg.api, body);
     const route = cfg.api.routes.find((r) => r.routeKey === routeKey);
     if (!route) {
-      // Match AWS-deployed behavior: emit the error frame, keep socket
-      // open. The socket reaches this branch only when neither the
-      // selected key NOR `$default` matched.
       try {
         entry.socket.send(
           JSON.stringify({
@@ -447,7 +272,7 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
           })
         );
       } catch {
-        /* socket may have closed mid-error */
+        /** socket may have closed mid-error */
       }
       return;
     }
@@ -460,9 +285,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
       body,
       isBase64Encoded,
     });
-    // AWS-deployed WebSocket APIs invoke the handler then DISCARD the
-    // response; handler code MUST use `PostToConnection` to reply.
-    // Match that exactly — invoke for side-effects, ignore return.
     await invokeRoute(route.targetLambdaLogicalId, event, opts.pool, rieTimeoutMs);
   };
 
@@ -491,11 +313,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
     await invokeRoute(disconnectRoute.targetLambdaLogicalId, event, opts.pool, rieTimeoutMs);
   };
 
-  // Bounded total drain window for in-flight $disconnect dispatches
-  // during graceful shutdown (Issue #527 M3). 5s is long enough for a
-  // well-behaved handler to flush logs / close db connections, short
-  // enough that a hung handler can't hold the process open for
-  // rieTimeoutMs (60s+) waiting on SIGKILL or the verify.sh 120s grace.
   const SHUTDOWN_DRAIN_MS = 5_000;
 
   let closed = false;
@@ -506,9 +323,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
       if (closed) return;
       closed = true;
       opts.httpServer.off('upgrade', upgradeListener);
-      // Close every live socket. The `close` handler each socket
-      // installed will fire `$disconnect` per connection. Await every
-      // closure via the WebSocketServer's tracked clients.
       const clients: WebSocket[] = Array.from(wss.clients);
       const closes = clients.map(
         (ws) =>
@@ -520,7 +334,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
             } catch {
               resolve();
             }
-            // Defensive timeout so a stuck socket never hangs shutdown.
             setTimeout(() => {
               ws.off('close', onClose);
               resolve();
@@ -528,9 +341,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
           })
       );
       await Promise.all(closes);
-      // Drain in-flight $disconnect dispatches with a bounded ceiling.
-      // A handler that exceeds SHUTDOWN_DRAIN_MS keeps running in the
-      // background but no longer blocks the process exit.
       if (inFlightDisconnects.size > 0) {
         const drainStartCount = inFlightDisconnects.size;
         const drainComplete = Promise.allSettled(Array.from(inFlightDisconnects));
@@ -554,19 +364,6 @@ export function attachWebSocketServer(opts: AttachOptions): AttachedWebSocketSer
   };
 }
 
-/**
- * Pre-pass for the HTTP `request` listener: intercept `POST/GET/DELETE
- * /@connections/<id>` calls and route them to the connection registry.
- *
- * Returns `true` when the request was handled (caller short-circuits
- * the normal HTTP dispatch path), `false` when the URL didn't match.
- *
- * The CLI installs this BEFORE the existing http-server pipeline so a
- * Lambda inside a container can call
- * `apigatewaymanagementapi:PostToConnection` and have cdkd deliver the
- * message back to the open WebSocket without the request hitting the
- * route table.
- */
 export async function handleManagementRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -578,20 +375,6 @@ export async function handleManagementRequest(
   return true;
 }
 
-/**
- * Select the route the client message dispatches to.
- *
- * Algorithm (matches AWS docs §"Selection expressions"):
- *   1. Try to parse the body as JSON. Non-JSON → `$default`.
- *   2. Walk the selection-expression's JSON-path tokens against the
- *      parsed body. Missing intermediate keys → `$default`.
- *   3. The final value's `String()` representation is the route key.
- *   4. When that key has no matching route, fall back to `$default`.
- *
- * v1's selection-expression grammar is `$request.body.<key>` (with
- * optional nested dot access). Other shapes were rejected upstream at
- * discovery time.
- */
 function selectRouteKey(api: DiscoveredWebSocketApi, body: string): string {
   let parsed: unknown;
   try {
@@ -611,11 +394,6 @@ function selectRouteKey(api: DiscoveredWebSocketApi, body: string): string {
   return '$default';
 }
 
-/**
- * Invoke a route's Lambda for side effects only (MESSAGE / DISCONNECT
- * paths). The Lambda's response is intentionally discarded — AWS-deployed
- * WebSocket APIs do the same; handlers reply via `PostToConnection`.
- */
 async function invokeRoute(
   lambdaLogicalId: string,
   event: WebSocketLambdaEvent,
@@ -630,12 +408,6 @@ async function invokeRoute(
   }
 }
 
-/**
- * Invoke the `$connect` Lambda and decide whether to accept the
- * connection. AWS-deployed behavior: handler returns `{statusCode:
- * 200}` (or any 2xx) → allow; anything else (non-2xx, error envelope,
- * throw, timeout) → deny.
- */
 async function invokeRouteAndDecideAuth(
   lambdaLogicalId: string,
   event: WebSocketLambdaEvent,
@@ -653,8 +425,6 @@ async function invokeRouteAndDecideAuth(
   } catch {
     return false;
   }
-  // Lambda runtime error envelope. The Node Lambda runtime emits
-  // `{errorMessage, errorType, stackTrace}` for thrown handlers.
   if (result.payload && typeof result.payload === 'object') {
     const obj = result.payload as Record<string, unknown>;
     if (typeof obj['errorMessage'] === 'string' && typeof obj['statusCode'] !== 'number') {
@@ -665,17 +435,11 @@ async function invokeRouteAndDecideAuth(
       return status >= 200 && status < 300;
     }
   }
-  // No explicit statusCode → admit. Matches AWS-deployed lenience for
-  // handlers that simply return `null` / `undefined` on `$connect`.
+  // No explicit statusCode admits: AWS accepts a `$connect` handler that returns null or
+  // undefined.
   return true;
 }
 
-/**
- * Snapshot the upgrade-request data the event-builders need. We capture
- * this ONCE at `$connect` and reuse it for every event on the same
- * connection — `requestContext.identity.sourceIp` etc. must stay
- * consistent across CONNECT / MESSAGE / DISCONNECT (matches AWS).
- */
 function buildHandshakeSnapshot(req: IncomingMessage): WebSocketHandshakeSnapshot {
   const headers: Record<string, string[]> = {};
   for (const [name, value] of Object.entries(req.headers)) {
@@ -699,13 +463,6 @@ function buildHandshakeSnapshot(req: IncomingMessage): WebSocketHandshakeSnapsho
   };
 }
 
-/**
- * Parse a raw query string into single-value (last-wins per AWS) and
- * multi-value maps. Mirrors `route-discovery.ts:parseQueryStringSingular`'s
- * convention — duplicated locally rather than reaching across modules
- * because the WebSocket path is a thin slice that does not need the
- * full HTTP-API parser.
- */
 function parseQueryString(qs: string): {
   single: Record<string, string>;
   multi: Record<string, string[]>;
@@ -735,9 +492,4 @@ function safeDecode(s: string): string | null {
   }
 }
 
-// `bufferToBody` lives in `./websocket-body.ts` and is re-exported here
-// so existing callers (and the existing test surface) continue to read
-// from `websocket-server.js`. The internal callers below import via the
-// `* as websocketBody` namespace so the B4 regression test can spy on
-// the export and intercept every internal call — Issue #537 item 6.
 export { bufferToBody } from './websocket-body.js';

@@ -1,47 +1,8 @@
 #!/usr/bin/env bash
-#
-# Real-AWS validation for stack-lock renewal and conditional release
-# (issue #2168).
-#
-# Before this change the stack lock had a fixed 30-minute TTL and no renewal
-# anywhere, so an operation that ran longer than the TTL silently stopped being
-# mutually exclusive -- and then, because `releaseLock` was an owner-blind
-# unconditional DELETE, deleted the REPLACEMENT owner's lock on its way out,
-# freeing the stack for a third process.
-#
-# Two arms, because they prove different halves and neither substitutes for the
-# other:
-#
-#   A. `lock-probe.mjs` drives cdkd's own LockManager against the real,
-#      VERSIONED state bucket with a 12-second TTL. That is what settles the
-#      S3-side premises the unit suite has to mock away: that a PutObject ETag
-#      is accepted verbatim as an `If-Match`, and that `If-Match` on
-#      DeleteObject is evaluated against the current version of a versioned
-#      object. It also reproduces the cascade itself.
-#
-#   B. A real `cdkd deploy` whose custom resource sleeps past the 120s renewal
-#      cap, with the lock polled throughout. That is what settles the CLI-side
-#      premises no probe can: that the CLI's own LockManager renews during a
-#      deploy, that the heartbeat interval is unref'd so the process still
-#      EXITS (a missing `unref()` would hang every cdkd command forever, and
-#      nothing in the unit suite can observe process exit), and that the lock
-#      is gone afterwards.
-#
-# BSD/macOS-portable: no grep -P, no date -d.
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -62,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -77,8 +37,7 @@ CLI="node ${REPO_ROOT}/dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
 
-# The renewal cap in src/state/lock-manager/shared.ts. The deploy has to outlive it
-# for arm B to observe anything, and the sleep below is what guarantees that.
+# Must match the renewal cap in src/state/lock-manager/shared.ts; the deploy must outlive it.
 RENEWAL_CAP_SECONDS=120
 SLEEP_SECONDS="${CDKD_LOCK_RENEWAL_SLEEP_SECONDS:-150}"
 export CDKD_LOCK_RENEWAL_SLEEP_SECONDS="${SLEEP_SECONDS}"
@@ -105,9 +64,7 @@ fi
 
 POLL_PID=""
 
-# Deliberately does NOT exit: the EXIT trap preserves the original status on
-# its own, and an exiting cleanup would swallow the success-path version sweep
-# below -- the "trap-only sweep" failure the testing rules call out.
+# Must not `exit`: that would swallow the success-path version sweep.
 cleanup() {
   rc=$?
   set +eu
@@ -117,9 +74,7 @@ cleanup() {
   fi
   if [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) - attempting cleanup"
-    # The lock is removed FIRST: a probe arm that failed mid-way may have left
-    # one behind, and destroy would then sit through the whole retry ladder
-    # before giving up on a lock nothing is holding.
+    # Unlock first, or destroy sits through the whole retry ladder on a stale lock.
     ${CLI} force-unlock "${STACK}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --yes
     if aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" >/dev/null 2>&1; then
       echo "[verify] cleanup: cdkd destroy ${STACK}"
@@ -127,21 +82,14 @@ cleanup() {
     fi
     ${CLI} state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
   fi
-  # Lambda auto-creates a log group per function and nothing in the template
-  # owns it, so neither cdkd nor CloudFormation deletes it on destroy. Left
-  # alone it survives every run with the default never-expire retention. Not
-  # gated on rc: the success path calls this function too, and that is the
-  # path that leaks.
+  # Not gated on rc: Lambda's auto-created log groups survive a successful destroy too.
   for lg in $(aws logs describe-log-groups --region "${REGION}" \
     --log-group-name-prefix "/aws/lambda/${STACK}" \
     --query 'logGroups[].logGroupName' --output text 2>/dev/null); do
     aws logs delete-log-group --region "${REGION}" --log-group-name "${lg}" >/dev/null 2>&1
   done
 
-  # Renewal writes a new object VERSION every two minutes, so this fixture
-  # produces more lock.json versions than any other. NONCURRENT-only here:
-  # this also runs from the failure traps, where a live state.json may be the
-  # only record of resources still standing.
+  # `noncurrent` only: failure traps run this, and live state.json may be the only record.
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   set -eu
 }
@@ -149,7 +97,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# --- Arm A: LockManager semantics against real, versioned S3 ---------------
 echo "[verify] step 2 (arm A): lock semantics probe against real S3"
 PROBE_OUT="$(node "${TEST_DIR}/lock-probe.mjs" "${STATE_BUCKET}" "${REGION}" "${STACK}" 2>&1)" || {
   echo "${PROBE_OUT}"
@@ -157,9 +104,6 @@ PROBE_OUT="$(node "${TEST_DIR}/lock-probe.mjs" "${STATE_BUCKET}" "${REGION}" "${
   exit 1
 }
 echo "${PROBE_OUT}"
-# The probe prints one receipt per assertion. Requiring the COUNT is what stops
-# a probe that exited 0 without running (a bad import path, an early return)
-# from reading as a pass.
 PROBE_PASSES="$(printf '%s\n' "${PROBE_OUT}" | grep -c '^\[probe\] PASS ' || true)"
 if [ "${PROBE_PASSES}" -ne 8 ]; then
   echo "[verify] FAIL: expected 8 probe receipts, saw ${PROBE_PASSES}" >&2
@@ -167,22 +111,14 @@ if [ "${PROBE_PASSES}" -ne 8 ]; then
 fi
 echo "[verify] step 2 ok (${PROBE_PASSES} receipts)"
 
-# --- Arm B: renewal during a real cdkd deploy ------------------------------
 echo "[verify] step 3 (arm B): deploy that outlives the ${RENEWAL_CAP_SECONDS}s renewal cap"
 
 SAMPLES="$(mktemp)"
 LOCK_BODY="$(mktemp)"
 poll_lock() {
   while :; do
-    # An unreadable lock is RECORDED as `absent`, not skipped. Skipping makes
-    # the analyzer blind to the one failure this arm exists to catch: a lock
-    # that vanishes mid-deploy simply stops producing samples, and every
-    # surviving row still satisfies "not expired" and "advanced".
-    # Three outcomes, not two. A blind `else -> absent` reports a THROTTLE as a
-    # missing lock, failing the run with a message that accuses the fix; and
-    # skipping the sample instead is the original blindness. So: a confirmed
-    # not-found is `absent` (a real gap), anything else undetermined is
-    # `unknown` and is neither counted nor held against the run.
+    # Only a confirmed not-found is `absent`; other errors (e.g. throttles) are `unknown`, not a
+    # gap.
     if out="$(aws s3api get-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}" "${LOCK_BODY}" 2>&1)"; then
       printf '%s %s\n' "$(date -u +%s)" \
         "$(node -e 'const fs=require("fs");try{process.stdout.write(String(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).expiresAt))}catch{process.stdout.write("unparsable")}' "${LOCK_BODY}")" \
@@ -294,9 +230,6 @@ fi
 
 cleanup
 
-# Asserted AFTER cleanup, because the log groups are cleanup's job rather than
-# destroy's. Without this the sweep could quietly stop matching and the leak
-# would be invisible for exactly as long as nobody listed the account.
 LEFTOVER_LOGS="$(aws logs describe-log-groups --region "${REGION}" \
   --log-group-name-prefix "/aws/lambda/${STACK}" \
   --query "join(' ', sort(logGroups[].logGroupName))" --output text)"

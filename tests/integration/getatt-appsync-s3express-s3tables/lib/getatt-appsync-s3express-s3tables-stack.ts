@@ -5,13 +5,7 @@ import * as s3tables from 'aws-cdk-lib/aws-s3tables';
 import type { Construct } from 'constructs';
 
 /**
- * Issue #6242, measured against CloudFormation: each of these attributes
- * resolved to the physical id (the api id, the directory
- * bucket name, the table's composite id). `WarehouseLocation` is served by the
- * resolver's re-read through the provider's `import()`, so this fixture also
- * exercises that heal on a fresh deploy. `ApiKeyId` is covered by unit tests
- * only: its value is the API key itself, which an Output would persist to state.
- *
+ * Do not output ApiKeyId: its value is the API key, which an Output would persist to state.
  * covers: AWS::AppSync::GraphQLApi
  * covers: AWS::S3Express::DirectoryBucket
  * covers: AWS::S3Tables::TableBucket

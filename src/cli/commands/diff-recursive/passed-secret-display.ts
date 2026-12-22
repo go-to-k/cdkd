@@ -20,26 +20,14 @@ import { displayIdent, displaySafe } from '../../../utils/display-safe.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 
 /**
- * go-to-k/cdkd#7068: what `cdkd diff` must not print about a nested-stack
- * parameter that MIXES a secret dynamic reference with other text
- * (`q7/{{resolve:ssm-secure:/a}}`).
- *
- * The diff leaves secret references unresolved, so it never holds their
- * plaintext, and the value scan skips a needle under its length floor. The
- * text beside the reference can still BE a secret's plaintext (another
- * reference resolving to `q7`), and the deploy's child, which holds the
- * plaintext, masks the whole leaf it persists. So this is decided by
- * PROVENANCE, never by value: every displayed leaf whose template reads such a
- * parameter, through any intrinsic, is shown as `***` on every side. Display
- * only: the comparison and its verdicts already ran on the real values, so a
- * row stays the change it is.
+ * Mask mixed secret parameters by provenance, never by value: text beside a reference can itself
+ * be secret plaintext.
  */
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** A one-key `Ref` / `Fn::*` object: an intrinsic, not a bag of keys. */
 function isIntrinsic(value: Record<string, unknown>): boolean {
   const keys = Object.keys(value);
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
@@ -47,18 +35,11 @@ function isIntrinsic(value: Record<string, unknown>): boolean {
 
 const SIDES = ['oldValue', 'newValue', 'newValueTemplate'] as const;
 
-/** `value` when it is a plain object, else an empty record. */
 function recordOf(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
-/**
- * A string holding a dynamic reference that is not one whole token. A bare
- * `{{resolve:ssm:` counts: the diff resolves a public `String` / `StringList`
- * parameter (`skipDynamicReferences` looks each one up), so one still spelled
- * in a resolved value is a `SecureString`, or one the lookup could not answer,
- * where the mask is the safe side.
- */
+/** A bare `{{resolve:ssm:` left unresolved is a SecureString or a failed lookup, so it counts. */
 export function mixesDynamicReference(value: unknown): boolean {
   return (
     typeof value === 'string' &&
@@ -67,7 +48,6 @@ export function mixesDynamicReference(value: unknown): boolean {
   );
 }
 
-/** Does any string leaf or key under `value` mix a dynamic reference with other text? */
 function holdsMixedDynamicReference(value: unknown): boolean {
   const pending: unknown[] = [value];
   const seen = new Set<object>();
@@ -82,7 +62,6 @@ function holdsMixedDynamicReference(value: unknown): boolean {
   return false;
 }
 
-/** Does any string under `value` hold a `{{resolve:` token? */
 function holdsDynamicReference(value: unknown): boolean {
   const pending: unknown[] = [value];
   const seen = new Set<object>();
@@ -97,15 +76,8 @@ function holdsDynamicReference(value: unknown): boolean {
 }
 
 /**
- * Can a TEMPLATE value resolve to a dynamic reference composed with other
- * text? Decided WITHOUT modelling the intrinsics, so no composition shape is
- * missed: a literal string mixing one, and ANY intrinsic holding one anywhere
- * beneath it. The one exception is an `Fn::If`, which yields one branch as it
- * is, so it is judged branch by branch (a whole token in a branch passes the
- * reference through). Read before any resolution, so a bare
- * `{{resolve:ssm:` counts whatever its parameter's type: a `SecureString` (or
- * a lookup that fails) cannot be told from a public `String` here, and a
- * reader of the row's outputs masked over a public one is the safe side.
+ * Intrinsics are deliberately not modelled, so no composition is missed; only `Fn::If` is judged
+ * per branch.
  */
 export function templateMixesDynamicReference(value: unknown, depth = 0): boolean {
   if (typeof value === 'string') return mixesDynamicReference(value);
@@ -120,7 +92,6 @@ export function templateMixesDynamicReference(value: unknown, depth = 0): boolea
   return holdsDynamicReference(value);
 }
 
-/** Each entry of a nested row's `Parameters` / `Tags` (a `{Key, Value}` list or a map). */
 function rowEntries(rowProperties: Record<string, unknown>): Array<[unknown, unknown]> {
   const entries: Array<[unknown, unknown]> = Object.entries(recordOf(rowProperties['Parameters']));
   const tags = rowProperties['Tags'];
@@ -133,21 +104,13 @@ function rowEntries(rowProperties: Record<string, unknown>): Array<[unknown, unk
   return entries;
 }
 
-/** Stands for every tag key: a tainted tag whose key the template does not spell. */
 export const ANY_TAG_KEY = '*';
-/** Every tag KEY is tainted too: a key built from the secret. */
 export const TAG_KEYS_TAINTED = '*key*';
 
-/** A literal cross-stack read: an export by name, or a stack's output. */
 export type CrossStackSource =
   | { kind: 'export'; name: string }
   | { kind: 'output'; stackName: string; outputName: string; region?: string };
 
-/**
- * Every `Fn::ImportValue` / `Fn::GetStackOutput` under `node`; `undefined`
- * for one whose name, stack or output is not a literal string, which this
- * cannot match to a producer (go-to-k/cdkd#7090).
- */
 function crossStackSourcesOf(node: unknown): Array<CrossStackSource | undefined> {
   const sources: Array<CrossStackSource | undefined> = [];
   const pending: unknown[] = [node];
@@ -182,11 +145,7 @@ function crossStackSourcesOf(node: unknown): Array<CrossStackSource | undefined>
   return sources;
 }
 
-/**
- * The tainted name standing for a cross-stack read. Never a logical id or a
- * parameter name (those are alphanumeric); the region is left out, so a read
- * of the same name in another region is masked too (the safe side).
- */
+/** Cannot collide with a logical id or parameter name. Region is omitted on purpose, to over-mask. */
 function crossStackTaintKey(source: CrossStackSource | undefined): string {
   if (source === undefined) return 'Fn::ImportValue|Fn::GetStackOutput *';
   return source.kind === 'export'
@@ -194,12 +153,6 @@ function crossStackTaintKey(source: CrossStackSource | undefined): string {
     : `Fn::GetStackOutput ${JSON.stringify([source.stackName, source.outputName])}`;
 }
 
-/**
- * go-to-k/cdkd#7090: the tainted names a node's own template seeds from the
- * cross-stack reads it makes: each read `isTainted` answers true for (a
- * producer's output or export deriving from a secret, by provenance). A read
- * whose target is not a literal is asked as `undefined`.
- */
 export function crossStackTaintSeeds(
   template: CloudFormationTemplate,
   isTainted: (source: CrossStackSource | undefined) => boolean
@@ -211,29 +164,16 @@ export function crossStackTaintSeeds(
   return seeds;
 }
 
-/**
- * Does `node` read any of `tainted` (a parameter, a resource id, or a
- * cross-stack read {@link crossStackTaintSeeds} seeded), through any intrinsic?
- */
 export function readsTainted(node: unknown, tainted: ReadonlySet<string>): boolean {
   if (tainted.size === 0) return false;
   return (
     readsNoEchoSource(node, {
-      // A `Ref` / `${Name}` to a tainted parameter OR resource, and any
-      // `Fn::GetAtt` of a tainted resource. No condition verdicts, so an
-      // `Fn::If` counts both branches.
       parameters: tainted,
       attributeIsNoEcho: (logicalId) => tainted.has(logicalId),
     }) || crossStackSourcesOf(node).some((source) => tainted.has(crossStackTaintKey(source)))
   );
 }
 
-/**
- * The keys of a nested-stack row's `Parameters` whose value the child must
- * treat as a passed mixed secret: the value resolved for the child mixes a
- * dynamic reference with other text, or the row's template value reads a
- * tainted name of this node.
- */
 export function mixedSecretRowKeys(
   rowProperties: Record<string, unknown> | undefined,
   resolvedChildParameters: Record<string, unknown>,
@@ -249,15 +189,6 @@ export function mixedSecretRowKeys(
   return keys;
 }
 
-/**
- * Every name in `template` whose value derives from a passed mixed secret:
- * `passed` (the node's inherited mixed-secret parameters), each nested-stack
- * row whose `Parameters` / `Tags` compose a dynamic reference with other text
- * (its outputs and stack ARN are read back from a child holding the
- * plaintext), and each resource whose properties read one of those, to a
- * fixed point, so a `Ref` / `Fn::GetAtt` of such a resource taints its reader
- * too.
- */
 export function taintedNamesOf(
   template: CloudFormationTemplate,
   passed: Iterable<string> | undefined
@@ -287,16 +218,6 @@ export function taintedNamesOf(
   return tainted;
 }
 
-/**
- * The stack-tag KEYS a nested row hands its child whose value derives from a
- * passed mixed secret: the child merges its stack tags into every taggable
- * resource below it, so each such key is masked in the whole subtree. A tag
- * the row's template composes with a reference, or that reads a tainted name,
- * one whose resolved value mixes one, and every key `inherited` names. A
- * tainted tag whose key is not a literal stands for every key
- * ({@link ANY_TAG_KEY}), and a KEY built from the secret taints every key too
- * ({@link TAG_KEYS_TAINTED}).
- */
 export function mixedSecretTagKeys(
   rowProperties: Record<string, unknown> | undefined,
   resolvedTags: Readonly<Record<string, string>> | undefined,
@@ -311,7 +232,6 @@ export function mixedSecretTagKeys(
   const derived = (node: unknown): boolean =>
     templateMixesDynamicReference(node) || readsTainted(node, tainted);
   for (const [key, value] of pairs) {
-    // A KEY built from the secret: every key and value of the subtree's tags.
     if (typeof key === 'string' ? mixesDynamicReference(key) : derived(key)) {
       keys.add(ANY_TAG_KEY).add(TAG_KEYS_TAINTED);
     } else if (derived(value)) {
@@ -325,11 +245,6 @@ export function mixedSecretTagKeys(
   return keys;
 }
 
-/**
- * A tag-bearing side with the value of every tag `keys` names masked: a
- * `{Key, Value}` entry anywhere under it, or a key of a tag MAP (the side
- * itself, or a `Tags` member under it).
- */
 function maskTagValues(value: unknown, keys: ReadonlySet<string>, isMap: boolean): unknown {
   const named = (key: unknown): boolean =>
     keys.has(ANY_TAG_KEY) || (typeof key === 'string' && keys.has(key));
@@ -339,7 +254,6 @@ function maskTagValues(value: unknown, keys: ReadonlySet<string>, isMap: boolean
   }
   if (!isRecord(value)) return value;
   const isEntry = Object.hasOwn(value, 'Key') && Object.hasOwn(value, 'Value');
-  // A tag MAP whose keys may spell the secret: withheld whole.
   if (!isEntry && isMap && keys.has(TAG_KEYS_TAINTED)) return SECRET_MASK;
   let changed = false;
   const shown: Record<string, unknown> = {};
@@ -355,14 +269,12 @@ function maskTagValues(value: unknown, keys: ReadonlySet<string>, isMap: boolean
   return changed ? shown : value;
 }
 
-/** A property change with its tags `keys` names masked on every side. */
 function maskTagProperty(change: PropertyChange, keys: ReadonlySet<string>): PropertyChange {
   if (keys.size === 0 || !/tag/i.test(change.path)) return change;
   const next: PropertyChange = { ...change };
   let changed = false;
   for (const side of SIDES) {
     if (!Object.prototype.hasOwnProperty.call(change, side) || change[side] === undefined) continue;
-    // Any tag property's own record is a tag MAP (`Tags`, `UserPoolTags`).
     const shown = maskTagValues(change[side], keys, true);
     if (shown !== change[side]) {
       next[side] = shown;
@@ -372,19 +284,12 @@ function maskTagProperty(change: PropertyChange, keys: ReadonlySet<string>): Pro
   return changed ? next : change;
 }
 
-/**
- * `shown` labelled `maskedExpressionChanged` when the mask made its two sides
- * read alike while the real ones differ: `*** -> ***` reads as no change, so
- * the renderer's `[masked input or expression changed]` note says it is one.
- * Display only: the copy is never read by a decision.
- */
 function labelledWhenMaskedAlike(real: PropertyChange, shown: PropertyChange): PropertyChange {
   const alike = (change: PropertyChange): boolean =>
     JSON.stringify(change.oldValue) === JSON.stringify(change.newValue);
   return alike(shown) && !alike(real) ? { ...shown, maskedExpressionChanged: true } : shown;
 }
 
-/** `change` with every side it carries shown as the mask. */
 function maskedSides(change: PropertyChange): PropertyChange {
   const masked: PropertyChange = { ...change };
   if (masked.oldValue !== undefined) masked.oldValue = SECRET_MASK;
@@ -393,7 +298,6 @@ function maskedSides(change: PropertyChange): PropertyChange {
   return masked;
 }
 
-/** A `Parameters` side with the flagged keys masked. */
 function maskParameterKeys(
   side: Record<string, unknown>,
   flagged: ReadonlySet<string>
@@ -412,10 +316,8 @@ function maskParameterKeys(
 }
 
 /**
- * A nested-stack row's `Parameters` change with its mixed-secret keys masked
- * on EVERY side: a key is flagged when any side holds a mixed value there (a
- * legacy record's old side may hold the plaintext with no reference left)
- * or its template value reads a tainted name.
+ * Any mixed side flags the key: a legacy record's old side may hold plaintext with no reference
+ * left.
  */
 function maskRowParameters(
   change: PropertyChange,
@@ -425,8 +327,6 @@ function maskRowParameters(
   const present = SIDES.filter(
     (side) => Object.prototype.hasOwnProperty.call(change, side) && change[side] !== undefined
   );
-  // A `Parameters` that is itself an intrinsic over a tainted name, or a side
-  // that is no plain object and holds a mixed value: every side whole.
   if (
     ((!isRecord(templateValue) || isIntrinsic(templateValue)) &&
       readsTainted(templateValue, tainted)) ||
@@ -459,19 +359,10 @@ function maskRowParameters(
   return changed ? next : change;
 }
 
-/**
- * One node's resource changes as `cdkd diff` prints them under go-to-k/cdkd#7068:
- * a property whose template reads a tainted name is shown as `***` on every
- * side, and a nested-stack row's `Parameters` key holding (or reading) a mixed
- * secret is shown as `***`, also at the root and without `--recursive`, as is
- * the value of every inherited tainted stack tag. Returns `changes` itself when
- * nothing is masked; never mutates it.
- */
 export function maskPassedSecretChanges(
   changes: Map<string, ResourceChange>,
   template: CloudFormationTemplate,
   tainted: ReadonlySet<string>,
-  /** Stack-tag keys inherited from a row passing a mixed secret ({@link mixedSecretTagKeys}). */
   tagKeys: ReadonlySet<string> = new Set()
 ): Map<string, ResourceChange> {
   const resources = recordOf(template.Resources as unknown);
@@ -494,8 +385,6 @@ export function maskPassedSecretChanges(
         isNestedRow && propertyChange.path === 'Parameters'
           ? maskRowParameters(propertyChange, templateValue, tainted)
           : readsTainted(templateValue, tainted) ||
-              // Any other property of a nested row (its `Tags`, the stack
-              // tags it hands down): any side holding a mixed value, whole.
               (isNestedRow &&
                 SIDES.some((side) => holdsMixedDynamicReference(propertyChange[side])))
             ? maskedSides(propertyChange)
@@ -514,12 +403,6 @@ export function maskPassedSecretChanges(
   return anyChanged ? shown : changes;
 }
 
-/**
- * One node's Outputs changes under go-to-k/cdkd#7068: an output whose `Value`
- * reads a tainted name is shown as `***`, and so is every export alias row
- * when any such output exports (an alias row cannot name its output); an
- * `Export.Name` reading one withholds every export alias name.
- */
 export function maskPassedSecretOutputs(
   outputChanges: OutputChange[],
   template: CloudFormationTemplate,
@@ -558,14 +441,6 @@ export function maskPassedSecretOutputs(
   return anyChanged ? shown : outputChanges;
 }
 
-/**
- * `calculator` with its `--verbose` replacement line masked on both sides for
- * a property whose template reads a tainted name. The line's own masker is a
- * value scan, which cannot see a sub-floor fragment (an `Fn::Select` over an
- * `Fn::Split` of the mixed value); this decides by provenance, keyed by the
- * resource type and property the line names. Every other line, and every
- * method, is the calculator's own: it writes no instance state.
- */
 export function calculatorMaskingPassedSecretLines(
   calculator: DiffCalculator,
   template: CloudFormationTemplate,
@@ -597,12 +472,6 @@ export function calculatorMaskingPassedSecretLines(
   return wrapped;
 }
 
-/**
- * The physical ids and string attribute values the records of `tainted`
- * resources store, as one bag of log-only needles: a `Ref` / `Fn::GetAtt` of
- * such a record prints them on the resolver's own lines. The masker still
- * skips one under its length floor.
- */
 export function recordedValuesOf(
   resources: Readonly<Record<string, ResourceState>>,
   tainted: ReadonlySet<string>
@@ -626,22 +495,13 @@ export function recordedValuesOf(
   return needles;
 }
 
-/**
- * `securityDiff` with its rendered IAM / security-group table WITHHELD when a
- * changed resource of this node reads a tainted name: the table prints
- * resolved statement values, and its own mask is a value scan. Its verdict
- * (`broadening`) and whether it found anything (a non-empty `rendered`) are
- * kept, so `--fail-on` and the counts decide as before.
- */
+/** Keep the verdict and a non-empty `rendered`: `--fail-on` and the counts depend on them. */
 export function securityDiffWithPassedSecretWithheld(
   securityDiff: StackDiffResult['securityDiff'],
   changes: ReadonlyMap<string, ResourceChange>,
   template: CloudFormationTemplate,
   tainted: ReadonlySet<string>
 ): StackDiffResult['securityDiff'] {
-  // A changed IAM / security-group property (what the table formats) whose
-  // template reads a tainted name: a seeded nested row, or a reader of one
-  // the table never shows, withholds nothing.
   const resources = recordOf(template.Resources as unknown);
   const touched = [...changes.values()].some((change) => {
     if (change.changeType === 'NO_CHANGE' || !tainted.has(change.logicalId)) return false;
@@ -669,15 +529,6 @@ export const SECURITY_TABLE_WITHHELD =
   'IAM / security-group changes found; their table is withheld because this stack ' +
   'reads a parameter passed with a secret dynamic reference (go-to-k/cdkd#7068).';
 
-/**
- * A node's `blocking` reasons under go-to-k/cdkd#7068. Two of them print a
- * VALUE, not just an id or a key: the ServiceToken refusal names the desired
- * token, and an orphan-adoption refusal names the orphan's recorded physical
- * id. Each is masked when its resource is tainted and, for the token, when
- * the template's `ServiceToken` reads a tainted name; every other reason names
- * ids, types, keys and counts only and is kept as it is. Display only: the
- * count of reasons (exit 3) is unchanged.
- */
 export function maskPassedSecretReasons(
   reasons: string[],
   template: CloudFormationTemplate,
@@ -719,5 +570,5 @@ export function maskPassedSecretReasons(
   return changed ? shown : reasons;
 }
 
-/** Where the ServiceToken refusal's desired token ends (`custom-resource-service-token.ts`). */
+/** Must match the refusal text in `custom-resource-service-token.ts`. */
 const SERVICE_TOKEN_REASON_TAIL = ', away from the handler its record names.';

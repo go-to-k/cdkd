@@ -1,8 +1,3 @@
-/**
- * The cross-stack ownership scan a successful deploy runs before deleting a
- * proven journaled orphan (go-to-k/cdkd#4600). Split out of
- * `journaled-orphans.ts` (go-to-k/cdkd#5835), which re-exports it.
- */
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { StackState } from '../../../types/state.js';
 import { physicalIdKey } from '../../replacement-name-holder/name-keys.js';
@@ -12,30 +7,12 @@ import {
 } from '../../../state/malformed-resources-bag.js';
 import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
 
-/** What another stack's record says about a resource (`makeForeignHolderScan`). */
 export type ForeignHolding =
   | { kind: 'held'; by: string }
-  /**
-   * `retryable`: the check itself failed (go-to-k/cdkd#4705), so re-running
-   * once it can succeed may settle the answer.
-   */
   | { kind: 'unreadable'; what: string; retryable?: true }
   | undefined;
 
-/**
- * go-to-k/cdkd#4600: the ownership check a successful deploy runs before
- * deleting a proven orphan, over every resource record of another stack under
- * the same state prefix. A user who removed the orphan by hand may
- * have let ANOTHER stack (a sibling, a nested child of the same tree, or the
- * same stack in another region for a global name) create a resource under the
- * same name, and that stack's record is the only evidence. One `listStacks`
- * and a read of every record, as the exports-index rebuild does, made lazily
- * on the first question and shared by every stack the settle asks about.
- *
- * Reads each record's `resources` and rollback-orphan records; a record that
- * cannot be read, listed or located (a legacy key with no region) makes every
- * answer `unreadable` (fail closed: the entry is kept).
- */
+/** Fail closed: any record that cannot be read, listed or located makes every answer `unreadable`. */
 export function makeForeignHolderScan(
   stateBackend: Pick<S3StateBackend, 'listStacks' | 'getState'>
 ): (self: {
@@ -47,8 +24,6 @@ export function makeForeignHolderScan(
     unreadable?: string;
   };
   let scan: Promise<Scan> | undefined;
-  // Under the type's case rule (go-to-k/cdkd#4692): another stack's record
-  // spelling the id `mycluster` holds the cluster a journal names `MyCluster`.
   const key = (type: string, id: string): string => JSON.stringify([type, physicalIdKey(type, id)]);
   const run = async (): Promise<Scan> => {
     const holders: Scan['holders'] = new Map();
@@ -63,8 +38,6 @@ export function makeForeignHolderScan(
       refs.map(async (ref) => {
         const named = (why: string): string =>
           safeMsg`the state record of stack ${displayIdent(ref.stackName)} (${why})`;
-        // A legacy key whose body names no region: where its resources live
-        // is unknown, so it cannot vouch for anything (fail closed).
         if (ref.region === undefined) {
           unreadable ??= named('its region cannot be read');
           return;
@@ -86,8 +59,6 @@ export function makeForeignHolderScan(
           unreadable ??= named('its resources cannot be read');
           return;
         }
-        // Its rollback-orphan records hold resources too (go-to-k/cdkd#3379's
-        // container and row guards first).
         if (!hasReadableOrphans(state) || unreadableOrphanRecords(state).length > 0) {
           unreadable ??= named('its rollback-orphan records cannot be read');
           return;

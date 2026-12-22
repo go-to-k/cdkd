@@ -3,9 +3,6 @@ import * as zlib from 'node:zlib';
 import { type FunctionCode, type S3ObjectStorageMode } from '@aws-sdk/client-lambda';
 import { inlineCodeFileNameForRuntime } from './shared.js';
 
-/**
- * Build Lambda Code parameter from CDK properties
- */
 export function buildCode(
   this: LambdaFunctionProvider,
   code: Record<string, unknown>,
@@ -22,9 +19,6 @@ export function buildCode(
   if (code['S3ObjectVersion']) {
     result.S3ObjectVersion = code['S3ObjectVersion'] as string;
   }
-  // Both were never forwarded (issue #5300): a template's `REFERENCE`
-  // deployed as the Lambda default `COPY`, and a customer managed key for
-  // the deployment package fell back to the AWS owned key.
   if (code['S3ObjectStorageMode']) {
     result.S3ObjectStorageMode = code['S3ObjectStorageMode'] as S3ObjectStorageMode;
   }
@@ -32,9 +26,6 @@ export function buildCode(
     result.SourceKMSKeyArn = code['SourceKMSKeyArn'] as string;
   }
   if (code['ZipFile']) {
-    // Lambda SDK expects a zip binary, not raw text.
-    // CloudFormation's ZipFile property auto-zips inline code, but SDK does not.
-    // Create a minimal zip with the code as index.* file.
     result.ZipFile = this.createZipFromInlineCode(code['ZipFile'] as string, runtime);
   }
   if (code['ImageUri']) {
@@ -44,14 +35,6 @@ export function buildCode(
   return result;
 }
 
-/**
- * Create a zip file from inline code text.
- *
- * CloudFormation's ZipFile property automatically wraps inline code in a zip,
- * but the Lambda SDK expects actual zip binary. This creates a minimal zip
- * containing the code as index.* (extension derived from runtime — nodejs
- * runtimes use index.js, python runtimes use index.py; see CFn ZipFile docs).
- */
 export function createZipFromInlineCode(
   this: LambdaFunctionProvider,
   code: string,
@@ -68,22 +51,20 @@ export function createZipFromInlineCode(
   const modDate =
     (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xffff;
 
-  // Local file header
   const localHeader = Buffer.alloc(30 + fileName.length);
-  localHeader.writeUInt32LE(0x04034b50, 0); // signature
-  localHeader.writeUInt16LE(20, 4); // version needed
-  localHeader.writeUInt16LE(0, 6); // flags
-  localHeader.writeUInt16LE(8, 8); // compression: deflate
+  localHeader.writeUInt32LE(0x04034b50, 0);
+  localHeader.writeUInt16LE(20, 4);
+  localHeader.writeUInt16LE(0, 6);
+  localHeader.writeUInt16LE(8, 8);
   localHeader.writeUInt16LE(modTime, 10);
   localHeader.writeUInt16LE(modDate, 12);
   localHeader.writeUInt32LE(crc32, 14);
   localHeader.writeUInt32LE(compressedData.length, 18);
   localHeader.writeUInt32LE(fileData.length, 22);
   localHeader.writeUInt16LE(fileName.length, 26);
-  localHeader.writeUInt16LE(0, 28); // extra field length
+  localHeader.writeUInt16LE(0, 28);
   fileName.copy(localHeader, 30);
 
-  // Central directory
   const centralDir = Buffer.alloc(46 + fileName.length);
   centralDir.writeUInt32LE(0x02014b50, 0);
   centralDir.writeUInt16LE(20, 4);
@@ -96,16 +77,15 @@ export function createZipFromInlineCode(
   centralDir.writeUInt32LE(compressedData.length, 20);
   centralDir.writeUInt32LE(fileData.length, 24);
   centralDir.writeUInt16LE(fileName.length, 28);
-  centralDir.writeUInt32LE(0, 42); // offset to local header
+  centralDir.writeUInt32LE(0, 42);
   fileName.copy(centralDir, 46);
 
-  // End of central directory
   const endRecord = Buffer.alloc(22);
   const cdOffset = localHeader.length + compressedData.length;
   const cdSize = centralDir.length;
   endRecord.writeUInt32LE(0x06054b50, 0);
-  endRecord.writeUInt16LE(1, 8); // entries on disk
-  endRecord.writeUInt16LE(1, 10); // total entries
+  endRecord.writeUInt16LE(1, 8);
+  endRecord.writeUInt16LE(1, 10);
   endRecord.writeUInt32LE(cdSize, 12);
   endRecord.writeUInt32LE(cdOffset, 16);
 

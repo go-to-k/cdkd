@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd inline SecurityGroup ingress SourceSecurityGroupName (#5478).
-#
-# An inline `SecurityGroupIngress` rule may name its peer with
-# `SourceSecurityGroupName` (a default-VPC group). cdkd used to read only
-# `SourceSecurityGroupId`, so the rule went out with no peer. CloudFormation,
-# measured in a default VPC, creates the rule with the named group as its
-# peer; AWS then reports it in `UserIdGroupPairs` by GroupId.
-#
-# Phases:
-#   0. Resolve the region's default VPC. None: print a SKIP line and exit 0
-#      (a SKIP is not a PASS).
-#   1. Deploy: Main's ingress names PEER_A. Assert the live tcp/443 rule's
-#      UserIdGroupPairs GroupIds are exactly PEER_A's id.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (names PEER_B). Assert Main kept
-#      its id and the rule's GroupIds are now exactly PEER_B's id.
-#   2b. #8485: CcSg (CDKD_TEST_SG_TAG=a), re-created on Cloud Control
-#      (--recreate-via-cc-api), then a tags-only update (b, --pin-cc-api): the
-#      tag lands and the ingress rule keeps its id.
-#   3. Destroy; assert every group and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,15 +22,13 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdEc2SgSourceGroupNameExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# Literal names (lib/ec2-sg-source-group-name-stack.ts), so no sweep below can
-# widen to an empty filter.
+# Literal names (must match lib/), so no sweep can widen to an empty filter.
 PEER_A="cdkd-integ-sgname-peer-a"
 PEER_B="cdkd-integ-sgname-peer-b"
 MAIN="cdkd-integ-sgname-main"
@@ -73,7 +38,6 @@ DEPLOY_LOG="${TMPDIR:-/tmp}/cdkd-5478-deploy.$$.log"
 DEFAULT_VPC=""
 CLEANED_UP=0
 
-# The id of a group by its literal name in the default VPC ('' when absent).
 group_id() { # usage: group_id <group-name>
   aws ec2 describe-security-groups --region "${REGION}" \
     --filters "Name=vpc-id,Values=${DEFAULT_VPC}" "Name=group-name,Values=$1" \
@@ -91,11 +55,11 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  # Sweep the three groups by literal name, Main first (its rule references a
-  # peer). Scoped to a resolved default VPC id only.
+  # Delete referencing groups before the peers: CcSg, then Main, whose rule references a peer.
+  # Sweep only within a resolved default VPC id.
   case "${DEFAULT_VPC}" in
     vpc-?*)
-      # Phase 2b's unnamed CcSg (#8485) references PEER_B: by its tag, first.
+      # CcSg references PEER_B, so delete it first.
       for gid in $(aws ec2 describe-security-groups --region "${REGION}" \
           --filters "Name=vpc-id,Values=${DEFAULT_VPC}" "Name=tag-key,Values=cdkd-8485" \
           "Name=description,Values=cdkd #8485 ingress by peer name on Cloud Control" \
@@ -138,7 +102,6 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-# --- Phase 0: the default VPC -----------------------------------------
 DEFAULT_VPC=$(aws ec2 describe-vpcs --region "${REGION}" --filters "Name=is-default,Values=true" \
   --query 'Vpcs[0].VpcId' --output text)
 if [ "${DEFAULT_VPC}" = "None" ] || [ -z "${DEFAULT_VPC}" ]; then
@@ -157,14 +120,12 @@ echo "==> Pre-run cleanup"
 cleanup
 CLEANED_UP=0
 
-# Main's tcp/443 ingress peers as sorted, space-separated GroupIds.
 rule_peers() { # usage: rule_peers <main-group-id>
   aws ec2 describe-security-groups --region "${REGION}" --group-ids "$1" \
     --query 'SecurityGroups[0].IpPermissions[?FromPort==`443`].UserIdGroupPairs[].GroupId' \
     --output text | tr '\t' '\n' | sort | tr '\n' ' ' | sed 's/ $//'
 }
 
-# --- Phase 1: deploy, Main names PEER_A ------------------------------
 echo "==> Phase 1: deploy (Main's ingress names ${PEER_A})"
 set +e
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -194,7 +155,6 @@ if [ "${P1_PEERS}" != "${PEER_A_ID}" ]; then
 fi
 echo "    OK: ${MAIN}'s rule peers with ${PEER_A} (${PEER_A_ID})"
 
-# --- Phase 2: rename the peer to PEER_B ------------------------------
 echo "==> Phase 2: update (Main's ingress names ${PEER_B})"
 set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -222,10 +182,6 @@ if [ "${P2_PEERS}" != "${PEER_B_ID}" ]; then
 fi
 echo "    OK: the rule now peers with ${PEER_B} (${PEER_B_ID}) only, in place"
 
-# --- Phase 2b: a tags-only update on the Cloud Control route (#8485) -----
-# CcSg's rule names PEER_B by SourceSecurityGroupName, a write-only member.
-# Before the fix the update re-sent the unchanged ingress and the handler
-# revoked and re-authorized the rule, which mints a new rule id.
 echo "==> Phase 2b: CcSg on Cloud Control, then a tags-only update (#8485)"
 cc_state() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r "$1"; }
 ingress_rule_ids() { # usage: ingress_rule_ids <group-id>
@@ -238,8 +194,8 @@ CC_SG_SDK_ID="$(cc_state '.resources.CcSg.physicalId')"
 case "${CC_SG_SDK_ID}" in sg-?*) ;; ?*) CC_SG_SDK_ID="$(group_id "${CC_SG_SDK_ID}")" ;; esac
 CDKD_TEST_UPDATE=true CDKD_TEST_SG_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --recreate-via-cc-api CcSg
-# Cloud Control records a default-VPC group created without VpcId by its
-# NAME (as CloudFormation's Ref does); the EC2 calls below need its id.
+# Cloud Control records a default-VPC group created without VpcId by NAME; the EC2 calls need its
+# id.
 CC_SG_NAME="$(cc_state '.resources.CcSg.physicalId')"
 case "${CC_SG_NAME}" in
   sg-?*) CC_SG_ID="${CC_SG_NAME}" ;;
@@ -266,7 +222,6 @@ if [ "${RULES_AFTER}" != "${RULES_BEFORE}" ]; then
 fi
 echo "    OK: tag b landed; CcSg's ingress rule kept its id"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 set +e
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \

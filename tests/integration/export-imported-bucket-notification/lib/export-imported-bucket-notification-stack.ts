@@ -5,13 +5,6 @@ import * as s3n from 'aws-cdk-lib/aws-s3-notifications';
 import type { Construct } from 'constructs';
 
 /**
- * An S3 bucket created OUTSIDE the stack (by `verify.sh`), given an event
- * notification through `Bucket.fromBucketName(...).addEventNotification`:
- * CDK synthesizes an unmanaged `Custom::S3BucketNotifications`, whose handler
- * writes its rule next to whatever else the bucket holds, Id
- * `<StackId>-<hash>` (issue #7491). The function logs each object key it is
- * told about, so `verify.sh` can tell that a notification was delivered.
- *
  * covers: Custom::S3BucketNotifications
  * covers: AWS::Lambda::Function
  * covers: AWS::Lambda::Permission

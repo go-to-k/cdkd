@@ -9,10 +9,8 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 
 /**
- * The value each routing phase declares on every resource under test.
- * Consecutive deploys must differ: one the differ calls NO_CHANGE never
- * provisions a resource, so it could not flip. verify.sh runs its `cdkd diff`
- * with `pinned`, because `seed` and `flip` declare the same value.
+ * Consecutive deploys must declare different values: a NO_CHANGE resource is never provisioned, so
+ * cannot flip.
  */
 const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
   base: 'a',
@@ -22,19 +20,10 @@ const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
 };
 
 /**
- * physicalId-parity arm for issue 6454, batch 4: a resource of each of five
- * types, recorded `provisionedBy: 'cc-api'`, returns to its SDK provider
- * without churn.
- *
+ * Resources under test must stay unreferenced, so --recreate-via-cc-api replaces only them.
  * covers: AWS::Events::EventBus, AWS::ServiceDiscovery::PrivateDnsNamespace,
  * AWS::Glue::Workflow, AWS::Glue::Crawler,
  * AWS::ElasticLoadBalancingV2::LoadBalancer
- *
- * Every resource under test is a LEAF: nothing in the stack references it, so
- * verify.sh's `--recreate-via-cc-api` replaces only that resource and no
- * dependent's create-only property changes with it. Each one's logical id is
- * fixed so verify.sh can name it without reading the template. verify.sh holds
- * each type's identity witness and live readback.
  */
 export class CcToSdkRerouteCommonTypes4Stack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -51,8 +40,6 @@ export class CcToSdkRerouteCommonTypes4Stack extends cdk.Stack {
       'RerouteEventBus'
     );
 
-    // NOT under test: the VPC the private namespace and the load balancer sit
-    // in, and its two subnets.
     const hostVpc = new ec2.CfnVPC(this, 'HostVpc', {
       cidrBlock: '10.45.0.0/24',
       enableDnsHostnames: true,
@@ -81,8 +68,6 @@ export class CcToSdkRerouteCommonTypes4Stack extends cdk.Stack {
       'RerouteGlueWorkflow'
     );
 
-    // NOT under test: the crawler's role, database and target bucket. AWS
-    // validates that a crawler's S3 target exists, so the bucket is real.
     const crawlerBucket = new s3.CfnBucket(this, 'CrawlerBucket');
     crawlerBucket.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.DELETE;
     const crawlerRole = new iam.CfnRole(this, 'CrawlerRole', {

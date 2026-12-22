@@ -70,14 +70,11 @@ export async function updateDBCluster(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating DocDB DBCluster ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   const origin = {
     stateBorne: context?.replayingState === true || context?.desiredFromAwsReadback === true,
     physicalId,
   };
-  // go-to-k/cdkd#8510: drift reports a zone the cluster lost, which no call
-  // restores; refused before any write, as the membership below is.
   const zones = unrestorableZones(properties, previousProperties, context);
   if (zones.length > 0) {
     this.refuseBlock(logicalId, resourceType, physicalId, zonesRevertRefusal(zones));
@@ -101,8 +98,6 @@ export async function updateDBCluster(
     origin,
     context?.desiredFromAwsReadback === true
   );
-  // An absent list is a removal, which CloudFormation keeps (#2762 A/B); only
-  // a declared one is a delta. A malformed record only misses disables.
   const logExportConfig =
     logTypes === undefined
       ? undefined
@@ -111,7 +106,6 @@ export async function updateDBCluster(
           docdbStringList(previousProperties['EnableCloudwatchLogsExports']) ?? []
         );
 
-  // Set once this update detached the cluster, so a later failure says so.
   let detachedFrom: string | undefined;
   try {
     const credentials = await this.planMasterCredentials(
@@ -123,38 +117,14 @@ export async function updateDBCluster(
       context,
       origin
     );
-    // Class 2 — `VpcSecurityGroupIds: []` would CLEAR all SGs on the
-    // cluster. readCurrentState always-emits `[]` for clusters that
-    // legitimately have no VPC SGs; the round-trip must NOT translate
-    // that placeholder into a destructive SDK call.
+    // `VpcSecurityGroupIds: []` would CLEAR all SGs, and readCurrentState emits `[]` for none:
+    // don't send it.
     const vpcSgIds = properties['VpcSecurityGroupIds'] as string[] | undefined;
     const sendVpcSgIds = vpcSgIds !== undefined && vpcSgIds.length > 0;
 
-    // #1160 reset-on-removal — ModifyDBCluster has merge semantics (an
-    // absent input field means "no change"), so a property REMOVED from
-    // the template is sent as an explicit reset only where CloudFormation resets
-    // it; #5004 measured DeletionProtection / BackupRetentionPeriod
-    // (and IamAuthEnabled / AutoMinorVersionUpgrade on Neptune) as KEPT,
-    // so those are not reset. Deliberately NOT reset here:
-    //   * EngineVersion, DBClusterParameterGroupName,
-    //     PreferredBackupWindow, PreferredMaintenanceWindow — a real
-    //     CloudFormation A/B (#5543, `DOCDB_CLUSTER_KEPT_ON_REMOVAL`) showed
-    //     CloudFormation KEEPS all four on removal (the cluster stays on its
-    //     version, its custom parameter group and its windows), so an
-    //     absent value is passed through as absent.
-    //   * MasterUserPassword — a secret; removal cannot synthesize a
-    //     reset value.
-    //   * VpcSecurityGroupIds — a real CloudFormation A/B (issue #1160)
-    //     showed CloudFormation KEEPS a DocDB cluster's groups when the
-    //     property is removed, so a removal sends nothing. RDS and Neptune
-    //     differ: there CloudFormation moves the cluster to the VPC's
-    //     default security group.
-    // A removed Port IS reset, to 27017 (`clusterPortToSend`): a real
-    // CloudFormation A/B (#1160) read a removed `Port: 27018` back as 27017.
+    // A removed `Port` resets to 27017. CloudFormation keeps a removed engine version, parameter
+    // group, window or VpcSecurityGroupIds, so send nothing for those.
     const portToSend = clusterPortToSend(properties, previousProperties);
-    // A value the record does not hold compares with the live one: NetworkType
-    // and StorageType are real changes, AWS limits StorageType changes, and
-    // it reports no StorageType for `standard`.
     const unrecorded = (key: string): boolean =>
       properties[key] != null && previousProperties[key] == null;
     const live =
@@ -182,9 +152,7 @@ export async function updateDBCluster(
       scaling != null &&
       (scaling.MinCapacity !== previousScaling?.MinCapacity ||
         scaling.MaxCapacity !== previousScaling?.MaxCapacity);
-    // go-to-k/cdkd#5628: a removed GlobalClusterIdentifier detaches the
-    // cluster in place, as CloudFormation does, BEFORE the ModifyDBCluster:
-    // the detach leaves it `modifying` until it is out and `available` again.
+    // Detach must precede ModifyDBCluster: it leaves the cluster `modifying` until done.
     if (globalClusterPlan.kind === 'detach') {
       const detached = await this.detachFromGlobalCluster(
         logicalId,
@@ -202,23 +170,11 @@ export async function updateDBCluster(
       previousProperties,
       context
     );
-    // go-to-k/cdkd#5994: AWS refuses the modify while the cluster is in a
-    // status that ends on its own (`backing-up` right after create), and
-    // CloudFormation waits it out. The same input is resent only after such a
-    // refusal, so a rollback replay sends exactly what it computed; a terminal
-    // status fails at once. One exception to "same end state": when the SDK's
-    // own retry replays an ACCEPTED request whose response was lost and AWS
-    // refuses the replay as busy, a RotateMasterUserPassword request is sent
-    // again and the managed secret rotates twice (still a valid secret). The
-    // engine's transient retry re-running this whole update after an accepted
-    // modify (a later describe, wait or tag call failing) does the same, on any
-    // update keeping RotateMasterUserPassword true (#8775).
+    // Resend only after a busy-status refusal, so a rollback replay sends exactly what it
+    // computed.
     const modifyInput: ModifyDBClusterCommandInput = {
       DBClusterIdentifier: physicalId,
       EngineVersion: docdbEngineVersionToSend(properties, previousProperties, context),
-      // #5004: CloudFormation KEEPS the live value of a removed
-      // DeletionProtection / BackupRetentionPeriod, so an absent value
-      // is passed through as absent (no reset).
       DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
       BackupRetentionPeriod:
         properties['BackupRetentionPeriod'] != null
@@ -228,11 +184,9 @@ export async function updateDBCluster(
       PreferredMaintenanceWindow: properties['PreferredMaintenanceWindow'] as string | undefined,
       DBClusterParameterGroupName: properties['DBClusterParameterGroupName'] as string | undefined,
       ...(sendVpcSgIds && { VpcSecurityGroupIds: vpcSgIds }),
-      // #5153: only a changed password; any supplied one resets credentials.
       MasterUserPassword: credentials.password,
       Port: portToSend,
       CopyTagsToSnapshot: properties['CopyTagsToSnapshot'] as boolean | undefined,
-      // #2762, #8775: a request on every update that keeps it declared.
       ...(rotateMasterUserPassword(properties, context) && {
         RotateMasterUserPassword: true,
       }),
@@ -242,7 +196,6 @@ export async function updateDBCluster(
       ...(credentials.secretKmsKey !== undefined && {
         MasterUserSecretKmsKeyId: credentials.secretKmsKey,
       }),
-      // Each sent only on a change: re-sending asks AWS for one every update.
       ...(networkChange && { NetworkType: networkType }),
       ...(storageChange && { StorageType: storageType }),
       ...(scalingChange && { ServerlessV2ScalingConfiguration: scaling }),
@@ -263,8 +216,6 @@ export async function updateDBCluster(
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 
-    // go-to-k/cdkd#5498: what this call added, so a convergence after a later
-    // failure disables it, and nothing an out-of-band change enabled.
     const addedLogTypes = (logExportConfig?.EnableLogTypes ?? []).filter(
       (type) => !live?.EnabledCloudwatchLogsExports?.includes(type)
     );
@@ -274,13 +225,8 @@ export async function updateDBCluster(
 
     this.logger.debug(`Successfully updated DocDB DBCluster ${logicalId}`);
 
-    // A changed Port (declared, or the default on removal) applies
-    // asynchronously: the describe below could still read the old one, and a
-    // same-deploy `Fn::GetAtt <cluster>.Port` would get it. CloudFormation
-    // reports the update once it has settled, so wait for the new port first,
-    // then for the member instances it moved to `modifying` / `rebooting`, whose
-    // own Modify* in the same deploy would otherwise be refused. An unchanged
-    // port adds no call; `--no-wait` skips both.
+    // Port applies asynchronously: wait, or a same-deploy `Fn::GetAtt` reads the old one and
+    // member updates are refused.
     const noWait = process.env['CDKD_NO_WAIT'] === 'true';
     const portChanged =
       portToSend !== undefined && portToSend !== numberOrUndefined(previousProperties['Port']);
@@ -291,9 +237,6 @@ export async function updateDBCluster(
     const described = await this.describeDBCluster(physicalId);
 
     if (!noWait) {
-      // The observed baseline is captured after update(): an old value read
-      // here is a phantom drift later. The delta, not the whole list: a log
-      // type enabled out of band is not ours.
       const { EnableLogTypes: enabled = [], DisableLogTypes: disabled = [] } =
         logExportConfig ?? {};
       const applied = new Map<string, (cluster: DBCluster | undefined) => boolean>();
@@ -344,13 +287,8 @@ export async function updateDBCluster(
       }
     }
 
-    // A changed VpcSecurityGroupIds also moves every member instance to
-    // `modifying` within about a second, and a member's own Modify* in the
-    // same deploy is then refused ("Database instance is not in available
-    // state"). CloudFormation reports the update only once it has settled, so
-    // wait here, but ONLY when the sent list differs from the previous one:
-    // an unchanged list (re-sent on every update) adds no time. `--no-wait`
-    // skips it, exactly as create() skips waitForClusterAvailable.
+    // Changing SGs moves member instances to `modifying`, refusing their own updates; wait, but
+    // only when the sent list changed.
     if (
       process.env['CDKD_NO_WAIT'] !== 'true' &&
       securityGroupListChanged(
@@ -387,8 +325,6 @@ export async function updateDBCluster(
       );
     }
 
-    // #5543: after every call succeeded, so a failed or retried update
-    // never prints it.
     const keptWarning = keptOnRemovalWarning(
       DOCDB_CLUSTER_KEPT_ON_REMOVAL,
       properties,
@@ -413,8 +349,6 @@ export async function updateDBCluster(
     return {
       physicalId,
       wasReplaced: false,
-      // Under `--no-wait` the describe can still read the OLD port; record the
-      // one sent, or a `Fn::GetAtt <cluster>.Port` consumer stays stale.
       attributes: clusterAttributes(
         noWait && portChanged && described !== undefined
           ? { ...described, Port: portToSend }
@@ -431,10 +365,8 @@ export async function updateDBCluster(
       }),
     };
   } catch (error) {
-    // A refusal of ours names its own cause.
     if (error instanceof ProvisioningError) throw error;
     if (error instanceof GlobalClusterDetachError) {
-      // Already masked and waited through: a retry would only repeat it.
       throw markNonRetryable(
         new ProvisioningError(
           `Failed to update DocDB DBCluster ${logicalId}: ${error.message}`,
@@ -466,36 +398,8 @@ export async function updateDBCluster(
 }
 
 /**
- * go-to-k/cdkd#5628: what an update does about `GlobalClusterIdentifier`.
- * ModifyDBCluster has no member for it. A real CloudFormation A/B
- * (us-east-1, engine 5.0.0, 2026-11-02) measured the handler:
- *
- * - REMOVAL, or `""` (also measured), updates in place: the cluster is
- *   detached from its global cluster and stays `available`, standalone, under
- *   the same id. Here a template removal is `detach` (`detachFromGlobalCluster`,
- *   which does nothing when the live cluster is no longer listed).
- * - ADD or CHANGE fails ("Changing GlobalClusterIdentifier to a different
- *   global cluster is not supported unless the cluster is already part of
- *   the target global cluster"), measured from a non-member cluster and from
- *   a member, which stays in its global cluster. Here a template add / change
- *   is refused before any write, unless the live cluster is already part of
- *   the target (`none`, no call). A state-borne one (a rollback of a forward
- *   removal asks to re-join) cannot be applied either: it warns, and `keep`
- *   records the previous side, so the record never claims a re-join.
- * - A state-borne REMOVAL keeps a membership the live cluster shows. With add
- *   / change refused unless the cluster is already part of the target, a
- *   forward deploy can only have RECORDED a membership it found, never made
- *   one, so restoring the pre-deploy state means leaving the cluster where it
- *   is; a detach would be irreversible. One the live cluster does not show (a
- *   refused add the rollback restores) is `none`: the record drops the key.
- *
- * A `drift --revert` desired bag lacks the key only where neither the
- * baseline nor the live read holds one, so its ABSENCE there is no change:
- * `keep`, silently. Its previous side is the live read, which carries the
- * membership wherever the template declares one (go-to-k/cdkd#8510): a desired
- * membership it does not show (a detach or move out of band, which drift now
- * reports) is refused before any write, since keeping the previous side would
- * record the read's absence and hide the reported difference.
+ * Removal or `""` detaches; a template add/change fails unless already in the target. A
+ * state-borne removal keeps a live membership: detach is irreversible.
  */
 export async function planGlobalClusterUpdate(
   this: DocDBProvider,
@@ -526,16 +430,10 @@ export async function planGlobalClusterUpdate(
     }
     this.refuseBlock(logicalId, resourceType, physicalId, GLOBAL_CLUSTER_REVERT_REFUSED);
   }
-  // `""` reads as no global cluster, and detaches like a removal: the
-  // CloudFormation A/B measured `""` on a member detaching in place.
   if (readable && desiredId === undefined && previousId !== undefined) {
     if (origin.stateBorne) {
-      // Only a membership the live cluster SHOWS is kept. A record naming one
-      // it does not (a refused add, restored by --revert-failed with the
-      // attempted bag as previous) would otherwise disable the next deploy's
-      // refusal. An unreadable listing answers false: recording no membership
-      // is self-correcting (the next add re-reads live), recording a false one
-      // is not.
+      // Record only a membership the live cluster shows; a false one would disable the next
+      // deploy's refusal.
       const member = await this.liveGlobalClusterMatches(physicalId, previousId);
       if (member === undefined) {
         this.logger.warn(
@@ -564,12 +462,6 @@ export async function planGlobalClusterUpdate(
   return { kind: 'keep' };
 }
 
-/**
- * Whether the live cluster's global cluster is `desiredId` (`undefined`:
- * none). Every global cluster is listed, as a cluster can be in at most one.
- * A failed read answers `undefined` (unknown), which callers keep apart from
- * `false`: an add keeps its refusal on either.
- */
 export async function liveGlobalClusterMatches(
   this: DocDBProvider,
   physicalId: string,
@@ -588,13 +480,8 @@ export async function liveGlobalClusterMatches(
 }
 
 /**
- * The `EnableCloudwatchLogsExports` (`undefined` when absent) and
- * `ServerlessV2ScalingConfiguration` a create or update sends, malformed ones
- * refused before any call. A state-borne bag, which the template cannot fix,
- * downgrades to a warning and leaves the block out. One exception: a malformed
- * list on an UPDATE stays refused, since the list is read as a diff and read
- * as empty it would disable every log
- * (`.claude/rules/provider-aws-response-reads.md`, the list rule).
+ * A malformed log list on UPDATE stays refused even for state bags: read as empty it would disable
+ * every log.
  */
 export function readClusterBlocks(
   this: DocDBProvider,
@@ -641,21 +528,6 @@ export function readClusterBlocks(
   return { logTypes, scaling };
 }
 
-/**
- * go-to-k/cdkd#2762: what a cluster update sends for the master credentials.
- *
- * - The managed side is the record's flag. A record without one (never
- *   declared, or a deploy dropped it and the cluster stayed managed) reads
- *   `MasterUserSecret` when a password, the flag or a changed key is about to
- *   go out, and only then; its ARN is never kept.
- * - The flag goes out on a change, or beside a key change.
- * - Leaving managed mode sends the declared password whether it changed or
- *   not: AWS refuses `false` without one.
- * - `drift --revert` never changes the mode, either way: its bags hold no
- *   password or key. A rollback turning management off with no password to
- *   send sends nothing and records `true`, what AWS holds. Both leave a warning
- *   for after the update.
- */
 export async function planMasterCredentials(
   this: DocDBProvider,
   physicalId: string,
@@ -691,7 +563,6 @@ export async function planMasterCredentials(
   ) {
     const secret = (await this.describeDBCluster(physicalId))?.MasterUserSecret;
     managedSide = secret !== undefined;
-    // A live key is a uuid or ARN, which no declared alias can be compared with.
     if (recordedKey === undefined && secret?.KmsKeyId !== undefined && key != null) {
       keyChange = !sameKmsKey(key, secret.KmsKeyId) && !kmsKeyText(key).startsWith('alias/');
     }
@@ -722,11 +593,8 @@ export async function planMasterCredentials(
       effectiveProperties: { ...properties, ManageMasterUserPassword: true },
     };
   }
-  // The key rides only turning management on or a change while it stays on:
-  // AWS takes one only then, answers the second itself, and never beside false.
-  // A change while it stays on is refused by DocumentDB ("You can't change an
-  // existing master user secret KMS key", measured for go-to-k/cdkd#8510), so
-  // that send surfaces AWS's refusal; what CloudFormation does is unmeasured.
+  // Send the KMS key only when turning management on or when the key changes while it is on (AWS
+  // answers that change itself), never beside `false`.
   const sendKey =
     key != null && ((modeChange && managed === true) || (keyChange && (managed ?? managedSide)));
   return {

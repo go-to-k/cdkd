@@ -47,7 +47,6 @@ import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import { recordSetCreatePreflight } from './create-preflight.js';
 
-// ─── AWS::Route53::RecordSet ───────────────────────────────────────
 export async function createRecordSet(
   this: Route53Provider,
   logicalId: string,
@@ -59,11 +58,8 @@ export async function createRecordSet(
   this.logger.debug(`Creating Route 53 record set ${logicalId}`);
 
   recordSetCreatePreflight.call(this, logicalId, resourceType, properties, replayingState);
-  // Unambiguous, as CloudFormation: a name shared by a public and a private
-  // zone is refused ("specify HostedZoneId"), never guessed (#6540). NOT
-  // downgraded on a replay (`replayingState`), the stated exception to the
-  // replay rule: the only alternative is guessing which zone to write the
-  // record into, and a wrong guess leaves a live record no state tracks.
+  // A split-horizon name is refused even on replay: a wrong guess leaves a live record no state
+  // tracks.
   const hostedZoneId = await this.resolveHostedZoneId(
     properties,
     logicalId,
@@ -75,10 +71,7 @@ export async function createRecordSet(
   const recordName = properties['Name'] as string;
   const recordType = properties['Type'] as string;
 
-  // Built directly rather than through `packCompositeId`, which would refuse
-  // a record name carrying `|` (issue #3890): every reader of this id places
-  // the name between the first and the last separator and anchors it on the
-  // recorded `Name` / `Type` (`parseRecordSetCompositeId`).
+  // Not `packCompositeId`: it refuses a record name carrying `|`, which Route 53 allows.
   const compositeId = recordSetCompositeId(hostedZoneId, recordName, recordType);
 
   let changeId: string | undefined;
@@ -126,8 +119,6 @@ export async function createRecordSet(
     throw cnameConflict ? markNameCollision(wrapped) : wrapped;
   }
 
-  // go-to-k/cdkd#7132: under --full-wait, as CloudFormation does. Only a
-  // Ctrl-C throws here, and the record is live by then.
   try {
     await waitForRoute53ChangeInsync(
       this.getClient(),
@@ -166,9 +157,7 @@ export async function updateRecordSet(
     physicalId,
     stateBorne
   );
-  // A state-borne update (rollback replay, drift revert) of a cdkd id writes
-  // to the zone the id names: re-resolving a name there could only refuse
-  // (a split-horizon name, #6540) or guess, and neither restores the record.
+  // A state-borne update writes to the id's zone: re-resolving a name could only refuse or guess.
   const recordedComposite = parseRecordSetCompositeId(physicalId);
   const hostedZoneId =
     stateBorne &&
@@ -180,11 +169,8 @@ export async function updateRecordSet(
           requireUnambiguousZoneName: true,
         });
 
-  // go-to-k/cdkd#6537: a switch between `HostedZoneName` and `HostedZoneId`
-  // is not a replacement (CloudFormation updates it in place), so it reaches
-  // here; one naming ANOTHER zone would write the record there and leave the
-  // old one live and untracked. The recorded zone is the composite's, when
-  // the id is cdkd's (an imported CloudFormation id carries none).
+  // Switching HostedZoneName/HostedZoneId is not a replacement; another zone here would leave the
+  // old record live and untracked.
   if (zoneReferenceChanged(previousProperties, properties)) {
     const parsed = parseRecordSetCompositeId(physicalId);
     const recordedZone =
@@ -214,25 +200,10 @@ export async function updateRecordSet(
   const recordName = properties['Name'] as string;
   const recordType = properties['Type'] as string;
 
-  // Re-built from the new `Name` / `Type`, which the engine records beside
-  // it, so the id always anchors on its own record (issue #3890; see the
-  // create site).
   const compositeId = recordSetCompositeId(hostedZoneId, recordName, recordType);
 
-  // Issue #3741: Route 53 keys a record on name + type + SetIdentifier, so a
-  // change to any of the three is a DIFFERENT record, and the UPSERT below
-  // would create it beside the old one — which stayed live, untracked, and
-  // out of `cdkd destroy`'s reach. CloudFormation replaces the record (live
-  // A/B on the issue), so this deletes the old record and creates the new
-  // one in ONE atomic ChangeBatch rather than reporting a replacement to the
-  // engine: the engine's replacement creates first, which Route 53 refuses
-  // whenever the two records conflict (an A -> CNAME swap on one name, or a
-  // simple record becoming a weighted one), while a batch is applied all or
-  // nothing, so a refused CREATE leaves the old record serving.
-  //
-  // Never on `cdkd drift --revert` (`desiredFromAwsReadback`): it restores a
-  // record's VALUES, never its identity, and there the previous side is a
-  // readback whose identity is only as good as the lookup that produced it.
+  // A name/type/SetIdentifier change is a new record: DELETE+CREATE in one atomic batch
+  // (create-first can conflict). Never on `drift --revert`.
   const identityChanged =
     context?.desiredFromAwsReadback !== true &&
     recordIdentityChanged(previousProperties, properties);
@@ -248,12 +219,8 @@ export async function updateRecordSet(
 
     const comment = properties['Comment'] as string | undefined;
 
-    // The DELETE carries the LIVE record verbatim — Route 53 refuses a DELETE
-    // whose values differ from what it holds, and the recorded properties
-    // can lag the live record (an out-of-band edit, or an earlier binary's
-    // narrowing). No live old record (already removed, or a retry after a
-    // batch that committed before state was saved) leaves only the new
-    // record to write, which the UPSERT does idempotently.
+    // DELETE must carry the live record verbatim. With no live old record, the UPSERT alone is
+    // idempotent.
     const liveOldRecord = identityChanged
       ? await this.findLiveRecordSet(hostedZoneId, previousProperties)
       : undefined;
@@ -279,7 +246,6 @@ export async function updateRecordSet(
       })
     );
 
-    // go-to-k/cdkd#7132: under --full-wait, as CloudFormation does.
     await waitForRoute53ChangeInsync(
       this.getClient(),
       changeIdOf(updated),
@@ -290,14 +256,10 @@ export async function updateRecordSet(
     this.logger.debug(`Successfully updated record set ${logicalId}`);
 
     return {
-      // go-to-k/cdkd#6638: a revert UPSERTs the recorded record and never
-      // moves its identity, so it keeps the recorded id: a pre-#1658 scalar
-      // id (the record name) would otherwise read as a replacement to the
-      // revert's backstop. A deploy re-builds the composite as before.
+      // A revert keeps the recorded id: a scalar (record-name) id would otherwise read as a
+      // replacement.
       physicalId: context?.desiredFromAwsReadback === true ? physicalId : compositeId,
-      // A renamed record IS a new physical record, whatever the composite id
-      // (which omits SetIdentifier) says. For a SetIdentifier-only rename the
-      // id is unchanged, so the engine logs "replaced: X -> X".
+      // A SetIdentifier-only rename is a replacement although the composite id is unchanged.
       wasReplaced: identityChanged,
       attributes: {},
     };
@@ -318,11 +280,6 @@ export async function updateRecordSet(
   }
 }
 
-/**
- * The live record `properties` identify (name, type, SetIdentifier), exactly
- * as Route 53 holds it — what a DELETE must carry — or `undefined` when no
- * such record exists.
- */
 export async function findLiveRecordSet(
   this: Route53Provider,
   hostedZoneId: string,
@@ -335,7 +292,6 @@ export async function findLiveRecordSet(
   const resp = await this.getClient().send(
     new ListResourceRecordSetsCommand({
       HostedZoneId: hostedZoneId,
-      // Encoded start key: see `canonicalizeQueryName` and `readRecordSet`.
       StartRecordName: canonicalizeQueryName(name),
       StartRecordType: type as RRType,
       ...(setIdentifier !== undefined && { StartRecordIdentifier: setIdentifier }),
@@ -362,7 +318,6 @@ export async function deleteRecordSet(
 ): Promise<void | ResourceDeleteResult> {
   this.logger.debug(`Deleting Route 53 record set ${logicalId}: ${physicalId}`);
 
-  // We need the full record details for DELETE action
   if (!properties) {
     throw new ProvisioningError(
       `Properties required to delete record set ${logicalId}`,
@@ -372,12 +327,6 @@ export async function deleteRecordSet(
     );
   }
 
-  // go-to-k/cdkd#3952: a record-set DELETE must match the live record set
-  // EXACTLY, so every field `buildResourceRecordSet` sends is part of the
-  // address. A TXT value (or a HealthCheckId, a Weight) holding the mask of a
-  // NoEcho value used to read as "already deleted" and DROP the record over a
-  // live DNS record; a mismatch is now retried against the live record
-  // (#6549), and a value cdkd redacted is still never sent.
   const redactedSkip = redactedDeleteAddressSkip(
     this.logger,
     logicalId,
@@ -402,21 +351,8 @@ export async function deleteRecordSet(
   );
   if (redactedSkip) return redactedSkip;
 
-  // Parse composite ID: hostedZoneId|name|type. A physicalId that is NOT
-  // the composite is CloudFormation's own form (the record name alone —
-  // what `Ref` returns), written into state by `cdkd import` before issue
-  // #1658. Throwing there left every migrated stack undestroyable, so fall
-  // back to resolving the zone from the recorded properties — the delete
-  // only needs segment 1; `Name` / `Type` come from `properties` anyway.
-  // The parse is CROSS-CHECKED against the recorded properties (issue #1711):
-  // three non-empty segments is not proof of a composite, so a record NAME
-  // carrying two pipes — `a|b|c.example.com.`, the CloudFormation physicalId
-  // `--migrate-from-cloudformation` pre-populates — decoded to hosted zone
-  // `a`, and this delete then issued `ChangeResourceRecordSets` against a
-  // zone that does not exist, took the `NoSuchHostedZone` already-deleted arm
-  // and reported SUCCESS while the real record stayed live and billing. This
-  // is the site where that class actually costs something, which is why the
-  // check is applied at all three parse sites rather than only at `import`.
+  // A non-composite id is CloudFormation's record name, which can contain `|`; an unchecked parse
+  // hits a bogus zone and reports the delete done.
   const parsedComposite = parseRecordSetCompositeId(physicalId);
   const composite =
     parsedComposite && this.compositeAgreesWithTemplate(parsedComposite, properties)
@@ -426,8 +362,6 @@ export async function deleteRecordSet(
   if (composite) {
     hostedZoneId = composite.hostedZoneId;
   } else {
-    // The zone comes from the recorded properties only on this arm; a
-    // composite physicalId above already addresses it (#3952).
     const redactedZoneSkip = redactedDeleteAddressSkip(
       this.logger,
       logicalId,
@@ -445,16 +379,11 @@ export async function deleteRecordSet(
         resourceType,
         physicalId,
         {
-          // A DELETE resolved from a name must not guess between a public
-          // and a private zone of the same name — deleting from the wrong
-          // one is unrecoverable, and this fallback is what newly routes
-          // delete here.
           requireUnambiguousZoneName: true,
         }
       );
     } catch (error) {
       if (error instanceof HostedZoneNameNotFoundError) {
-        // The zone is gone, so its records are too. Delete is idempotent.
         const clientRegion = await this.getClient().config.region();
         assertRegionMatch(
           clientRegion,
@@ -463,8 +392,6 @@ export async function deleteRecordSet(
           logicalId,
           physicalId
         );
-        // WARN, not debug: this drops the state row, so if the diagnosis is
-        // ever wrong the record is silently orphaned in AWS.
         this.logger.warn(
           `Hosted zone "${String(properties?.['HostedZoneName'])}" for record set ${logicalId} ` +
             `(${physicalId}) no longer exists; treating the record as already deleted and ` +
@@ -498,16 +425,8 @@ export async function deleteRecordSet(
       try {
         changeId = changeIdOf(await sendDelete(recordSet));
       } catch (error) {
-        // While the zone's AcceleratedRecoveryStatus is transitioning
-        // (ENABLING / DISABLING / *_HOSTED_ZONE_LOCKED), Route 53 refuses
-        // EVERY mutation with "HostedZone <id> is marked disabled for
-        // mutation" (issue #1467). Record sets are deleted BEFORE the zone
-        // in the destroy DAG, so the zone-side pre-delete guard
-        // (`ensureAcceleratedRecoveryDisabledForDelete`) never runs first.
-        // Wait for the transition to settle (ENABLED is fine — mutations
-        // are allowed again; deliberately NOT disabling the feature here,
-        // since a record-only delete must not flip a zone-level setting),
-        // then retry the change once.
+        // Route 53 refuses all mutations during an AcceleratedRecovery transition; wait, retry
+        // once, and never change the zone setting from a record delete.
         if (!isZoneDisabledForMutationError(error)) throw error;
         this.logger.info(
           `Hosted zone ${hostedZoneId} is mid AcceleratedRecovery transition (marked disabled for mutation); waiting for it to settle before retrying delete of record set ${logicalId}`
@@ -527,11 +446,8 @@ export async function deleteRecordSet(
     try {
       await deleteRecord(resourceRecordSet);
     } catch (error) {
-      // The recorded values lag the live record (an out-of-band edit): delete
-      // what Route 53 holds at this record's name, type and SetIdentifier, as
-      // the update and RecordSetGroup paths do. Only on this refusal, so an
-      // ordinary delete costs no lookup (#6549). No live record keeps the
-      // refusal: the lookup cannot prove the record gone by itself.
+      // Recorded values can lag the live record, so retry with the live one; if none is found,
+      // rethrow since the lookup cannot prove it gone.
       if (!isRecordValuesMismatchRefusal(error)) throw error;
       const live = await this.findLiveRecordSet(hostedZoneId, properties);
       if (!live) throw error;
@@ -545,11 +461,8 @@ export async function deleteRecordSet(
 
     this.logger.debug(`Successfully deleted record set ${logicalId}`);
   } catch (error) {
-    // Treat "not found" errors as success for idempotency. Keyed on the
-    // message, not the bare `InvalidChangeBatch` name: Route 53 also answers
-    // that name for a record set under a resource record set protection
-    // ("... is protected and cannot be changed", measured 2026-11-18), and
-    // reading it as gone dropped the state record over a live record (#6549).
+    // Match the message, not `InvalidChangeBatch`: that name also covers protected records that
+    // still exist.
     if (error instanceof Error && error.message.includes('it was not found')) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
@@ -562,13 +475,6 @@ export async function deleteRecordSet(
       );
       return;
     }
-    // Preserve actionable ProvisioningError messages thrown by
-    // `waitForAcceleratedRecoveryMutable` (the `*_FAILED`
-    // operator-recovery prompt and the settle timeout) — re-wrapping them
-    // with the generic "Failed to delete record set" prefix would bury the
-    // actionable text in the `cause` chain and swap the error's physicalId
-    // from the zone id to the composite record id. Mirrors the same guard
-    // in `deleteHostedZone`.
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapDeleteError(
@@ -585,8 +491,6 @@ export async function deleteRecordSet(
     );
   }
 
-  // go-to-k/cdkd#7132: under --full-wait, as CloudFormation's delete does
-  // (~32 s measured for a TXT record, us-east-1).
   await waitForRoute53ChangeInsync(
     this.getClient(),
     changeId,
@@ -595,17 +499,6 @@ export async function deleteRecordSet(
   );
 }
 
-// ─── Helpers ───────────────────────────────────────────────────────
-
-/**
- * Build a ResourceRecordSet object from CDK properties.
- *
- * Handles conversion of CDK-style ResourceRecords (array of strings)
- * to SDK-style ResourceRecords (array of {Value}).
- * Also handles routing policy properties: Weight, Region, Failover,
- * MultiValueAnswer, GeoLocation, GeoProximityLocation, CidrRoutingConfig,
- * AZAffinity, SetIdentifier, and HealthCheckId.
- */
 export function buildResourceRecordSet(
   this: Route53Provider,
   properties: Record<string, unknown>
@@ -628,27 +521,21 @@ export function buildResourceRecordSet(
       EvaluateTargetHealth: (aliasTarget['EvaluateTargetHealth'] as boolean) ?? false,
     };
   } else {
-    // Standard record with TTL and ResourceRecords
     if (ttl !== undefined) {
       recordSet.TTL = Number(ttl);
     }
 
     if (resourceRecords) {
-      // CDK provides ResourceRecords as array of strings,
-      // SDK expects array of {Value: string}
       recordSet.ResourceRecords = resourceRecords.map((record) => {
         if (typeof record === 'string') {
           return { Value: record };
         }
-        // Already in {Value: string} format
         return record as { Value: string };
       });
     }
   }
 
-  // Routing policy properties — use `!== undefined` (not truthy) so a
-  // valid falsy value from observedProperties (e.g. weight=0) is not
-  // silently dropped on `cdkd drift --revert` round-trips.
+  // `!== undefined`, not truthiness: falsy values such as Weight=0 must be sent.
   const setIdentifier = properties['SetIdentifier'] as string | undefined;
   if (setIdentifier !== undefined) {
     recordSet.SetIdentifier = setIdentifier;
@@ -697,12 +584,6 @@ export function buildResourceRecordSet(
     };
   }
 
-  // Geoproximity routing — the CFn `GeoProximityLocation` object shares the
-  // SDK PascalCase shape (`AWSRegion` / `LocalZoneGroup` /
-  // `Coordinates: { Latitude, Longitude }` / `Bias`). Map each sub-field
-  // when present (omit-when-absent) so a falsy value (e.g. `Bias: 0`) is not
-  // dropped. AWS requires exactly one anchor (AWSRegion / LocalZoneGroup /
-  // Coordinates) per request; cdkd forwards whatever the template supplied.
   const geoProximityLocation = properties['GeoProximityLocation'] as
     | Record<string, unknown>
     | undefined;
@@ -727,13 +608,6 @@ export function buildResourceRecordSet(
     recordSet.GeoProximityLocation = gpl;
   }
 
-  // CIDR routing — the CFn `CidrRoutingConfig` object shares the SDK
-  // PascalCase shape (`CollectionId` / `LocationName`). Map each sub-field
-  // when present (omit-when-absent). CIDR routing is a routing policy, so a
-  // `CidrRoutingConfig` RecordSet REQUIRES a `SetIdentifier` and the named
-  // `CollectionId` must reference an existing `AWS::Route53::CidrCollection`
-  // (Cloud-Control-provisioned by cdkd); cdkd forwards whatever the template
-  // supplied and lets AWS validate.
   const cidrRoutingConfig = properties['CidrRoutingConfig'] as Record<string, unknown> | undefined;
   if (cidrRoutingConfig) {
     const crc: ResourceRecordSet['CidrRoutingConfig'] = {} as NonNullable<
@@ -748,11 +622,6 @@ export function buildResourceRecordSet(
     recordSet.CidrRoutingConfig = crc;
   }
 
-  // AZ-affinity routing — the CFn `AZAffinity` object shares the SDK
-  // PascalCase shape (`LocationType` / `LocationId`, both required by the
-  // schema). Like the other routing policies it needs a `SetIdentifier` and
-  // excludes every other routing element; cdkd forwards what the template
-  // supplied and lets AWS validate (#6719).
   const azAffinity = properties['AZAffinity'] as Record<string, unknown> | undefined;
   if (azAffinity) {
     const aza: NonNullable<ResourceRecordSet['AZAffinity']> = {};

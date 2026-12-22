@@ -29,13 +29,6 @@ import { lateLogDeliveryWindowEnd, mayHaveWindow } from '../../lambda-late-log-d
 import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
-/**
- * Delete a CloudWatch Logs log group.
- *
- * The compensation boundary (issue #2204): a `--remove-protection` flip whose
- * delete then fails terminally is undone here, so a destroy that did not
- * happen does not leave a live log group with its guard stripped.
- */
 export async function deleteImpl(
   this: LogsLogGroupProvider,
   logicalId: string,
@@ -75,15 +68,8 @@ export async function deleteOnce(
 ): Promise<void> {
   this.logger.debug(`Deleting log group ${logicalId}: ${physicalId}`);
 
-  // go-to-k/cdkd#6665: a record holding a `LogGroupIdentity` refuses a holder
-  // of the name created at another time, before any write (the protection
-  // flip included). One `DescribeLogGroups`, made only for such a record,
-  // whose listing the `--remove-protection` observe below reuses. Not listed:
-  // no holder to compare at read time, so the by-name delete goes on and only
-  // its typed not-found says gone (a listing that lags must not drop the
-  // record of a live group). A denied read refuses, non-retryably. No identity
-  // recorded (a record written before cdkd recorded one): no read, the by-name
-  // delete.
+  // An unlisted group may only be listing lag: still delete by name, and treat only the typed
+  // not-found as gone.
   let identityRead: LogGroupIdentityRead | undefined;
   if (recordedIdentityId(resourceType, context) !== undefined) {
     const read = async () => {
@@ -99,20 +85,15 @@ export async function deleteOnce(
           logicalId,
           physicalId,
           liveId: logGroupIdentityToken(first),
-          // A re-read that no longer lists it answers no id: refused, re-run.
           reread: async () => {
             const again = await read();
             return again === undefined ? undefined : logGroupIdentityToken(again);
           },
           context,
-          // The common benign holder: AWS services (Lambda, API Gateway, ECS,
-          // ...) create the group again under its fixed name when they write
-          // to it after it was deleted.
           recreatedBy: 'for example Lambda writing to its /aws/lambda/<function> group',
         });
       }
     } catch (error) {
-      // The identity refusals: already worded (no AWS text) and marked.
       if (error instanceof RecordedIdentityError) throw error;
       throw (
         deniedIdentityReadRefusal(error, {
@@ -127,12 +108,6 @@ export async function deleteOnce(
     }
   }
 
-  // `--remove-protection`: flip DeletionProtectionEnabled off before
-  // delete. Idempotent — AWS accepts the call when protection is
-  // already disabled. Non-fatal: log at debug if the flip-off itself
-  // errors (NotFound / similar) so the actual delete attempt still
-  // runs and surfaces its own error message. The pre-flip readback is what
-  // lets a terminal failure restore ONLY a guard this run turned off.
   if (context?.removeProtection === true) {
     try {
       await observeThenDisableProtection({
@@ -146,7 +121,6 @@ export async function deleteOnce(
           const resp = await this.logsClient.send(
             new DescribeLogGroupsCommand({ logGroupNamePrefix: physicalId })
           );
-          // A prefix match: only the EXACT name is this log group.
           const found = resp.logGroups?.find((g) => g.logGroupName === physicalId);
           return found?.deletionProtectionEnabled === true;
         },
@@ -173,9 +147,6 @@ export async function deleteOnce(
 
   try {
     await this.logsClient.send(new DeleteLogGroupCommand({ logGroupName: physicalId }));
-    // AWS took the delete. `DeleteLogGroup` has no wait after it today, but
-    // the latch is what keeps a future one from re-enabling the guard on a
-    // log group that is already going.
     flip.deleteAccepted = true;
     this.logger.debug(`Successfully deleted log group ${logicalId}`);
   } catch (error) {
@@ -192,14 +163,8 @@ export async function deleteOnce(
 }
 
 /**
- * go-to-k/cdkd#7272: a function cdkd invoked seconds ago (a custom resource's
- * Delete) may still deliver that invocation's logs, and Lambda creates this
- * group again to hold them. Inside that window, watch for the group to come
- * back and delete it again; outside it (every log group no invoked function
- * writes to), return at once. Only a group shaped like Lambda's own
- * re-creation (no retention, no KMS key) is deleted again: anything else is
- * another owner's, left alone with a warning. The group was already deleted,
- * so a failing watch only warns.
+ * Late invocation logs can make Lambda recreate the group. Delete it again only if it has no
+ * retention or KMS key; otherwise it is another owner's.
  */
 export async function deleteAgainIfLateLambdaLogsReturn(
   this: LogsLogGroupProvider,
@@ -225,7 +190,6 @@ export async function deleteAgainIfLateLambdaLogsReturn(
       const resp = await this.logsClient.send(
         new DescribeLogGroupsCommand({ logGroupNamePrefix: physicalId })
       );
-      // A prefix match: only the EXACT name is this log group.
       const back = resp.logGroups?.find((g) => g.logGroupName === physicalId);
       if (back === undefined) continue;
       if (back.retentionInDays !== undefined || back.kmsKeyId !== undefined) {
@@ -258,10 +222,8 @@ export async function deleteAgainIfLateLambdaLogsReturn(
 }
 
 /**
- * The delete's failure wrap, for `DeleteLogGroup` and (go-to-k/cdkd#6665) the
- * identity read before it. The wrap names an AWS failure by its CLASS, which
- * the delete classifiers read as "already deleted" on a `NotFound` needle:
- * only the typed not-found means this one is gone (go-to-k/cdkd#2319).
+ * Only the typed not-found means gone; the wrap's class name must not read as already deleted to
+ * the delete classifiers.
  */
 export function wrapDeleteError(
   this: LogsLogGroupProvider,
@@ -287,11 +249,6 @@ export function wrapDeleteError(
   return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
 }
 
-/**
- * The not-found arm of `delete`. A journaled failed-CREATE orphan already
- * gone settles with exit 0 (go-to-k/cdkd#4606), so it is said once at info;
- * the name is interpolated verbatim for the caller's printing bag to mask.
- */
 export function logGoneOnDelete(
   this: LogsLogGroupProvider,
   logicalId: string,

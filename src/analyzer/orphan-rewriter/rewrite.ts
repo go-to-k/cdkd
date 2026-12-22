@@ -2,6 +2,7 @@ import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import { stackInstanceIdCarriedFrom } from '../../types/state.js';
 import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
+import { dropHeldSuperseded } from '../../deployment/superseded-resources.js';
 import type {
   OrphanRewrite,
   OrphanRewriteOptions,
@@ -10,44 +11,6 @@ import type {
 } from './types.js';
 import { AttributeFetcher } from './attribute-fetcher.js';
 
-/**
- * Rewrite every reference to the orphan resources in the rest of the
- * stack state, returning a NEW `StackState` (the input is treated as
- * immutable so callers can take a pre-orphan snapshot before invoking
- * this).
- *
- * Behavior is the inverse of `IntrinsicFunctionResolver`: the resolver
- * substitutes intrinsic functions when *deploying* a template; the
- * orphan rewriter substitutes them in *already-deployed state* so cdkd
- * forgets the orphan exists without breaking sibling resources that
- * still reference it.
- *
- * The rewriter handles the four reference shapes that show up in
- * persisted state:
- *
- * 1. `{Ref: O}` → orphan.physicalId
- * 2. `{Fn::GetAtt: [O, attr]}` → the orphan's recorded `attributes[attr]`
- *    when servable (go-to-k/cdkd#4186), else live `provider.getAttribute(...)`
- * 3. `{Fn::GetAtt: "O.attr"}` (string form) → same as #2
- * 4. `Fn::Sub` template strings — `${O}` and `${O.attr}` placeholders
- *    are substituted in place; unrelated placeholders are preserved.
- *
- * Plus dependency-array entries equal to an orphan logicalId are
- * removed.
- *
- * If `options.force` is false (the default), any unresolvable
- * `Fn::GetAtt` (provider error, missing impl, undefined return) is
- * collected and returned via `unresolvable` instead of being fixed up;
- * the caller is expected to abort. With `--force`, unresolvable
- * fetches fall back to the orphan's cached `state.attributes` and emit
- * a warning per case; if the cache also lacks the attr, the original
- * intrinsic is left alone (NOT replaced with `undefined`/`null`).
- *
- * Multi-orphan circular references are handled by reading every
- * `Ref` / `GetAtt` from the *original* orphan snapshot rather than
- * the in-flight rewritten state, so orphan A's reference to orphan B
- * still resolves cleanly to B's pre-removal physicalId.
- */
 export async function rewriteResourceReferences(
   state: StackState,
   orphanLogicalIds: string[],
@@ -56,14 +19,8 @@ export async function rewriteResourceReferences(
 ): Promise<OrphanRewriteResult> {
   const orphanSet = new Set(orphanLogicalIds);
 
-  // Snapshot the orphan resources so multi-orphan circular refs (orphan A
-  // references orphan B and vice versa) resolve against original state,
-  // not against the in-flight rewrites.
-  //
-  // PRESENCE is `Object.hasOwn`, not truthiness: a `null` entry IS in the map,
-  // and `cdkd orphan` over it is the way out of it (go-to-k/cdkd#3350) — the
-  // falsy test threw this internal error instead. What the fetcher then does
-  // with a record it cannot read is `UNREADABLE_ORPHAN_RECORD_REASON`'s.
+  // Use hasOwn, not truthiness: a `null` entry is still present, and orphaning it is the way to
+  // remove it.
   const orphans: Record<string, ResourceState> = Object.create(null);
   for (const id of orphanLogicalIds) {
     if (!Object.hasOwn(state.resources, id)) {
@@ -76,7 +33,6 @@ export async function rewriteResourceReferences(
   const rewrites: OrphanRewrite[] = [];
   const unresolvable: UnresolvableReference[] = [];
 
-  // Build the new resources map, skipping the orphans themselves.
   const newResources: Record<string, ResourceState> = {};
   for (const [logicalId, resource] of Object.entries(state.resources ?? {})) {
     if (orphanSet.has(logicalId)) continue;
@@ -128,7 +84,6 @@ export async function rewriteResourceReferences(
     };
   }
 
-  // Outputs may also reference the orphan (e.g. CDK output { Value: { Ref: O } }).
   const newOutputs: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(state.outputs ?? {})) {
     newOutputs[name] = await rewriteValue(
@@ -142,22 +97,15 @@ export async function rewriteResourceReferences(
     );
   }
 
-  // `skippedOutputs` (issue #2740) is DROPPED rather than carried, as
-  // `cdkd import`, `cdkd drift --accept` and `cdkd rollback` drop it. This
-  // rewrite substitutes FETCHED values into `properties`, `attributes` and
-  // `outputs`, and a substitution alone can repair an output: an attribute
-  // holding `{ "Fn::GetAtt": ["O", "NameServers"] }` makes an enclosing
-  // `Fn::Select` fail, and replacing it with the fetched array makes that
-  // output resolve — with the output's own digest unmoved and no template
-  // resource change for the diff's change map to un-bind on. Carried, the
-  // record would preview a key as absent while the next deploy publishes it.
-  const { skippedOutputs: _droppedByOrphanRewrite, ...carriedState } = state;
+  // Drop `skippedOutputs`: substituting values can make a skipped output resolve. Also drop
+  // superseded copies a record took back, or the next deploy deletes them.
+  const carried = { ...state };
+  dropHeldSuperseded(carried, state.resources ?? {});
+  const { skippedOutputs: _droppedByOrphanRewrite, ...carriedState } = carried;
   return {
     state: {
       ...carriedState,
-      ...stackInstanceIdCarriedFrom(state),
-      // go-to-k/cdkd#5064 phase 2: an orphaned record left the stack, so a
-      // later create of its logical id asks for a name it never held.
+      ...stackInstanceIdCarriedFrom(carried),
       ...retiredNameGenerationsAfter(
         state,
         orphanLogicalIds
@@ -176,17 +124,6 @@ export async function rewriteResourceReferences(
   };
 }
 
-/**
- * Recursively walk a value (property tree, attribute tree, output value)
- * and replace every `Ref` / `Fn::GetAtt` / `Fn::Sub` reference to an
- * orphan with the orphan's resolved physical id / attribute value /
- * substituted template string respectively.
- *
- * Mirrors the recursion structure of `IntrinsicFunctionResolver` but
- * works in the inverse direction: only orphan references are substituted,
- * every other intrinsic is left intact (the deploy engine will resolve
- * those again on the next deploy).
- */
 export async function rewriteReferencesInValue(
   value: unknown,
   pathPrefix: string,
@@ -216,7 +153,6 @@ async function rewriteValue(
   rewrites: OrphanRewrite[],
   unresolvable: UnresolvableReference[]
 ): Promise<unknown> {
-  // Primitives: no references possible.
   if (typeof value !== 'object' || value === null) return value;
 
   if (Array.isArray(value)) {
@@ -239,17 +175,11 @@ async function rewriteValue(
 
   const obj = value as Record<string, unknown>;
 
-  // {Ref: orphanLogicalId} → physicalId.
-  // Only when the Ref target is in orphanSet — otherwise leave the
-  // intrinsic alone so the deploy engine resolves it on next deploy.
   if ('Ref' in obj && Object.keys(obj).length === 1 && typeof obj['Ref'] === 'string') {
     const target = obj['Ref'];
     if (orphanSet.has(target)) {
       const result = await fetcher.refValue(target);
       if (!result.ok) {
-        // Same shape as the `Fn::GetAtt` arm below: record the site and leave
-        // the original intrinsic in place. `attribute` is the literal `Ref`,
-        // which the `UnresolvableReference` doc already reserves for this form.
         unresolvable.push({
           logicalId: ownerLogicalId,
           path: pathPrefix,
@@ -272,7 +202,6 @@ async function rewriteValue(
     return value;
   }
 
-  // {Fn::GetAtt: [orphan, attr]} or {Fn::GetAtt: "orphan.attr"}.
   if ('Fn::GetAtt' in obj && Object.keys(obj).length === 1) {
     const arg = obj['Fn::GetAtt'];
     let target: string | undefined;
@@ -313,14 +242,11 @@ async function rewriteValue(
         attribute,
         reason: result.reason,
       });
-      // Leave original intrinsic in place when unresolvable.
       return value;
     }
     return value;
   }
 
-  // Fn::Sub: scan ${O} and ${O.attr} placeholders that target an orphan;
-  // splice in resolved values, preserve unrelated placeholders.
   if ('Fn::Sub' in obj && Object.keys(obj).length === 1) {
     const arg = obj['Fn::Sub'];
     let template: string | undefined;
@@ -351,10 +277,6 @@ async function rewriteValue(
       );
 
       if (didChange) {
-        // If the rewrite consumed every reference to an orphan, the result
-        // can collapse to a plain string. We keep the Fn::Sub wrapper if a
-        // non-orphan placeholder remains so the deploy engine can re-resolve
-        // it later.
         const stillHasIntrinsics = /\$\{[^}]+\}/.test(rewritten);
         if (varMap && stillHasIntrinsics) {
           return { 'Fn::Sub': [rewritten, varMap] };
@@ -364,15 +286,12 @@ async function rewriteValue(
         }
         return rewritten;
       }
-      // No change but unresolvable: leave the Fn::Sub block alone.
-      // (hasUnresolvable already pushed the failure into `unresolvable`.)
       void hasUnresolvable;
       return value;
     }
     return value;
   }
 
-  // Plain object: recurse into each key.
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
     out[k] = await rewriteValue(
@@ -388,13 +307,6 @@ async function rewriteValue(
   return out;
 }
 
-/**
- * Walk a single Fn::Sub template string and replace each `${X}` /
- * `${X.attr}` placeholder that points at an orphan. Unrelated
- * placeholders (refs to non-orphan resources, parameter / pseudo-parameter
- * placeholders) are preserved verbatim so the deploy engine can resolve
- * them on the next deploy.
- */
 async function rewriteSubTemplate(
   template: string,
   ownerLogicalId: string,
@@ -413,8 +325,6 @@ async function rewriteSubTemplate(
 
   let didChange = false;
   let hasUnresolvable = false;
-  // Build the rewritten string by scanning left to right; matchAll preserves
-  // index order so we can use match.index reliably.
   let cursor = 0;
   let out = '';
   for (const m of matches) {
@@ -423,23 +333,8 @@ async function rewriteSubTemplate(
     out += template.slice(cursor, start);
     cursor = start + m[0].length;
 
-    // Explicit Fn::Sub var map shadows resource references.
-    //
-    // `in` over the CALLER's plain object, so it answers for an INHERITED name
-    // too (`'constructor' in {}` is true). Wherever the writer binds own keys
-    // only, this reader therefore shadows one placeholder more than the writer
-    // substitutes. RETAINED as the conservative direction (issue #2767, the
-    // sweep that made the resolver's resource / parameter / condition / mapping
-    // reads own-keys): over-shadowing leaves the reference in the `Fn::Sub` for
-    // the deploy engine to re-resolve, while `Object.hasOwn` here would REWRITE
-    // a placeholder the writer may treat as bound, changing a live template.
-    //
-    // The disagreeing population is `constructor` / `toString` / `valueOf` /
-    // `hasOwnProperty` and their siblings -- names that are `in` an object
-    // without being own. It is NOT `__proto__`, which `JSON.parse` makes an own
-    // key and both spellings therefore agree on. `crossStackSourceKey` in
-    // `src/deployment/secret-redaction.ts` keeps the same wider test for the
-    // same reason; this is the second copy of that decision.
+    // Keep `in`, not hasOwn: over-shadowing (`constructor`, `toString`) is safe; rewriting a
+    // placeholder the writer binds alters a live template.
     if (varMap && inner in varMap) {
       out += m[0];
       continue;
@@ -447,13 +342,9 @@ async function rewriteSubTemplate(
 
     const dot = inner.indexOf('.');
     if (dot < 0) {
-      // ${X} — Ref form.
       if (orphanSet.has(inner)) {
         const result = await fetcher.refValue(inner);
         if (!result.ok) {
-          // Mirrors the `${X.attr}` arm below: preserve the placeholder and
-          // record the site, so a non-`--force` run aborts instead of splicing
-          // a value cdkd knows is wrong.
           unresolvable.push({
             logicalId: ownerLogicalId,
             path: pathPrefix,
@@ -479,7 +370,6 @@ async function rewriteSubTemplate(
         out += m[0];
       }
     } else {
-      // ${X.attr} — GetAtt form.
       const target = inner.slice(0, dot);
       const attribute = inner.slice(dot + 1);
       if (orphanSet.has(target)) {

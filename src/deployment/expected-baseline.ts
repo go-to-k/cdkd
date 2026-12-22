@@ -1,48 +1,6 @@
 /**
- * go-to-k/cdkd#8661 (recurrence of #8212, #8654): a drift baseline written
- * from a fresh read keeps every difference drift would have reported.
- *
- * `cdkd drift` compares AWS with the record's baseline: its
- * `observedProperties` when it holds one, else its `properties` (what cdkd
- * claims applied). A writer that installs a fresh read of AWS as that
- * baseline at a moment AWS already disagrees with it makes drift compare AWS
- * with itself: the difference is reported clean from then on, and `--revert`
- * has nothing to restore. That happened at the migration's import (#8654),
- * the deploy-start refresh of a record whose capture was missed (a failed
- * `--no-rollback` deploy, an interrupt, a failed read), an import's
- * re-capture of a record it kept, a plain import's key left at the
- * template's value, and a rollback's in-place revert that AWS reported
- * applied but never took.
- *
- * {@link baselineHoldingExpected} is the ONE remedy. It runs drift's own
- * comparison (`computeDriftChanges`) of the record's baseline against the
- * read, and answers the read with the EXPECTED value at each difference:
- *  - against a prior observed baseline (`'drift-baseline'`, the record holds
- *    one): the whole top-level key as that baseline held it, in AWS's own
- *    spelling, so drift's verdict is the one it gave before the write;
- *  - against `properties` (`'template'`, or a record with no baseline): only
- *    the differing LEAVES take the record's value, scalars in AWS's type, so
- *    a member AWS fills in that the record never sets stays as read; a leaf
- *    under a list AWS orders differently takes the record's whole list there;
- *    `Tags` merge (the record's tags at its values over AWS's, a tag only AWS
- *    holds kept).
- * `keys` limits the keys considered, and `proof` (template mode) seeds a key
- * only where that bag held the record's value under the same comparison: the
- * comparator reads this key's spelling for this resource.
- *
- * NOT SEEDED: a key holding a secret on either side (a dynamic reference, a
- * mask, a `NoEcho` or derived-secret coordinate), answered by name in
- * `unseeded`; a key the record keeps unsettled (drift compares it against
- * `properties` already, `unsettled-changes.ts`); a key a Cloud Control read
- * model is recorded to omit, which the read lacks; an accepted create-only
- * drop; a key the read lacks that an SDK route does not declare it reads
- * whenever set (`getDriftReadbackKeys`), so its absence is no removal. WHAT IS WRITTEN comes from the record itself, which state already
- * persists; the caller keeps its write going through the state redaction.
- *
- * NO AWS CALL: the comparison runs inside `withoutDriftLookups` (a
- * canonicalizer's lookup answers nothing, so the pair stays as read), the
- * schema paths come from what this run already looked up or the committed
- * snapshot, and no principal id is resolved. Never mutates its arguments.
+ * A baseline taken from a fresh read must keep every difference drift would report, else drift
+ * compares AWS with itself.
  */
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
 import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.js';
@@ -65,41 +23,27 @@ import { isDeepStrictEqual } from 'node:util';
 
 const TAGS = 'Tags';
 
-/** Why a differing key keeps AWS's read. */
 type UnseededReason = 'secret' | 'tags-shape';
 
-/** What {@link baselineHoldingExpected} answered. */
 export interface ExpectedBaseline {
-  /** The baseline to record: `read` itself when nothing was seeded. */
   baseline: Record<string, unknown>;
-  /** Top-level keys holding the expected value at a difference, sorted. */
   seeded: string[];
-  /** False when no comparison could be made (no route, or it failed): the read is AWS's. */
   compared: boolean;
-  /** Differing keys left at AWS's read, which drift therefore does not report. */
   unseeded: { key: string; reason: UnseededReason }[];
 }
 
 interface ExpectedBaselineArgs {
   logicalId: string;
-  /** The record the read becomes the baseline of, as drift would compare it. */
   record: ResourceState;
-  /** The fresh read about to be installed (already redacted where the caller redacts first). */
   read: Record<string, unknown>;
-  /** The record's route; none seeds nothing. */
   provider: ResourceProvider | undefined;
   readContext?: ReadCurrentStateContext;
-  /** What the record claims applied, where it is not yet its `properties` (the import's reconciled bag). */
   claimed?: Record<string, unknown>;
-  /** `'template'` compares `properties` even where the record holds a baseline. */
   against?: 'drift-baseline' | 'template';
-  /** Only these top-level keys are seeded. */
   keys?: ReadonlySet<string>;
-  /** Template mode: seed a key only where this bag held the record's value. */
   proof?: Record<string, unknown>;
 }
 
-/** The read with the expected value at each difference drift would report; see the header. */
 export async function baselineHoldingExpected(
   args: ExpectedBaselineArgs
 ): Promise<ExpectedBaseline> {
@@ -114,7 +58,6 @@ export async function baselineHoldingExpected(
   try {
     return await seedExpected({ ...args, provider: args.provider });
   } catch {
-    // No evidence either way: AWS's read, as before go-to-k/cdkd#8661.
     return none(false);
   }
 }
@@ -129,8 +72,6 @@ async function seedExpected(
   const changes = await compare(args, expected, prior === undefined);
   const byKey = groupByKey(changes, args.keys, expected, read);
   if (byKey.size > 0 && args.proof !== undefined && prior === undefined) {
-    // A key is proven when the proof bag holds the record's value there: the
-    // same seeding over it would change nothing.
     const proof = args.proof;
     const proofChanges = groupByKey(
       await compare(args, declared, true, proof),
@@ -166,8 +107,6 @@ async function seedExpected(
       if (hasOwnKey(prior, key)) setOwn(baseline, key, structuredClone(prior[key]));
       else delete baseline[key];
     } else {
-      // A key the read lacks is AWS's removal only where the route reads it
-      // whenever it is set (an SDK route's `getDriftReadbackKeys`).
       if (!hasOwnKey(read, key) && !readsKeyWhenSet(args.provider, record, key, read)) continue;
       const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
@@ -183,20 +122,17 @@ async function seedExpected(
   };
 }
 
-/** Whether `record`'s route reads `key` back whenever AWS holds it (go-to-k/cdkd#8234). */
 function readsKeyWhenSet(
   provider: ResourceProvider,
   record: ResourceState,
   key: string,
   read: Record<string, unknown>
 ): boolean {
-  // A Cloud Control model may never hold a key it was sent (#8171); without
-  // an own write's proof that is no evidence either.
+  // A Cloud Control model may never return a key it was sent, so it is no evidence here.
   if (record.provisionedBy === 'cc-api') return false;
   return readbackKeysOf(provider, record.resourceType, read)?.includes(key) === true;
 }
 
-/** The comparison's changes per top-level key, `keys` only when given. */
 function groupByKey(
   changes: readonly PropertyDrift[],
   keys: ReadonlySet<string> | undefined,
@@ -211,11 +147,6 @@ function groupByKey(
   return out;
 }
 
-/**
- * Seed `declared`'s value at `key` into `baseline` (a copy of `live`):
- * `'wrote'`, `'same'` when every difference is made of members only AWS holds
- * (nothing to seed), `'tags-shape'` for tags cdkd cannot merge.
- */
 function seedKey(
   baseline: Record<string, unknown>,
   live: Record<string, unknown>,
@@ -240,7 +171,6 @@ function seedKey(
   return wrote ? 'wrote' : 'same';
 }
 
-/** Drift's comparison of `baseline` against `aws` (the read unless given), with no AWS call. */
 function compare(
   args: ExpectedBaselineArgs & { provider: ResourceProvider },
   baseline: Record<string, unknown>,
@@ -251,7 +181,6 @@ function compare(
   const cloudControl = record.provisionedBy === 'cc-api';
   return withoutDriftLookups(() =>
     computeDriftChanges({
-      // Observed mode compares `baseline`, which is the record's own baseline.
       resource: record,
       logicalId,
       provider,
@@ -268,11 +197,6 @@ function compare(
   );
 }
 
-/**
- * Keys drift answers some other way, so a difference there is not seeded: one
- * the record keeps unsettled, an accepted create-only drop, and one a Cloud
- * Control read model is recorded to omit that the read lacks.
- */
 function keysNeverSeeded(record: ResourceState, read: Record<string, unknown>): Set<string> {
   const out = new Set<string>([
     ...unsettledPropertiesOf(record),
@@ -283,7 +207,6 @@ function keysNeverSeeded(record: ResourceState, read: Record<string, unknown>): 
   return out;
 }
 
-/** The top-level key a comparator path sits under, in either bag. */
 function topLevelKeyOf(path: string, ...bags: Record<string, unknown>[]): string | undefined {
   for (const bag of bags) {
     if (hasOwnKey(bag, path)) return path;
@@ -295,12 +218,6 @@ function topLevelKeyOf(path: string, ...bags: Record<string, unknown>[]): string
   return typeof head === 'string' ? head : undefined;
 }
 
-/**
- * Whether `key` carries anything secret on either side: a dynamic reference
- * or a mask in the record's value, a mask in the read, or a coordinate a
- * secret-tracking field of the record names under it. Shared with the
- * import's reconciliation (go-to-k/cdkd#8212).
- */
 export function secretBearingKey(
   resource: Pick<ResourceState, 'properties' | 'noEchoLeaves' | 'maskedPropertyFingerprints'> &
     Partial<
@@ -325,15 +242,7 @@ export function secretBearingKey(
   return inputs !== null && typeof inputs === 'object' && hasOwnKey(inputs, key);
 }
 
-/**
- * Write the record's value at one difference (`path`, a comparator path) into
- * `baseline` (a copy of `live`), merged over AWS's ({@link expectedOverLive}),
- * and answer whether anything changed: a difference made only of members the
- * record never sets is no difference. The path is resolved against the
- * record's own bag (a key holding a `.` included) down to its first list,
- * which is written whole: the comparator's list indexes are of its sorted
- * copy, not of the read.
- */
+/** The comparator's list indexes are of its sorted copy, not the read: write the first list whole. */
 function seedAt(
   baseline: Record<string, unknown>,
   live: Record<string, unknown>,
@@ -342,13 +251,9 @@ function seedAt(
   key: string,
   verbatim: boolean
 ): boolean {
-  // A document the read echoes verbatim (`drift-verbatim-paths.ts`): a member
-  // only AWS holds there is an out-of-band addition, never a default, so the
-  // record's document is written whole.
   if (verbatim) {
     const document = structuredClone(declared[key]);
-    // The `Version` a service writes into a document submitted without one
-    // (#6624) is no drift: it stays as read.
+    // A service adds `Version` to a document submitted without one; that is not drift.
     const held = isPlainRecord(live[key]) ? live[key] : undefined;
     if (
       isPlainRecord(document) &&
@@ -382,17 +287,10 @@ function writeMerged(
   const merged = expectedOverLive(expected, held);
   if (isDeepStrictEqual(merged, held)) return false;
   if (setLeaf(baseline, segments, merged)) return true;
-  // A shape the read does not share (a scalar where the record holds a
-  // struct): the record's whole value at the key, merged over AWS's.
   setOwn(baseline, segments[0]!, expectedOverLive(declared[segments[0]!], live[segments[0]!]));
   return true;
 }
 
-/**
- * The object keys of `bag` a comparator path walks before its first list
- * index, each the LONGEST own key the path continues with (a key may hold a
- * `.`); `undefined` when the path leaves `bag`.
- */
 function objectPathIn(path: string, bag: Record<string, unknown>): string[] | undefined {
   const out: string[] = [];
   let node: unknown = bag;
@@ -416,12 +314,6 @@ function objectPathIn(path: string, bag: Record<string, unknown>): string[] | un
   return out;
 }
 
-/**
- * `expected` over `live`: an object keeps each member only `live` holds; a
- * list takes, for each expected element, the live element holding it (in any
- * order), else the next unclaimed live element merged under it, else the
- * element as expected; a scalar takes AWS's type ({@link inAwsType}).
- */
 function expectedOverLive(expected: unknown, live: unknown): unknown {
   if (isPlainRecord(expected) && isPlainRecord(live)) {
     const out = structuredClone(live);
@@ -460,17 +352,11 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/**
- * `expected` in the scalar type AWS reports at that leaf, when the record
- * spells it otherwise (a `Number` parameter's `"60"` for AWS's `60`); any
- * other value as it is.
- */
 function inAwsType(expected: unknown, aws: unknown): unknown {
   if (typeof expected === 'string') {
     if (typeof aws === 'number' && expected.trim() !== '' && Number.isFinite(Number(expected))) {
       return Number(expected);
     }
-    // CloudFormation's boolean text, any case.
     if (typeof aws === 'boolean' && /^(?:true|false)$/i.test(expected)) {
       return /^true$/i.test(expected);
     }
@@ -491,7 +377,6 @@ function valueAt(bag: unknown, segments: readonly (string | number)[]): unknown 
   return node;
 }
 
-/** Write `value` at `segments` in `bag`, creating missing containers; false on a shape clash. */
 function setLeaf(
   bag: Record<string, unknown>,
   segments: readonly (string | number)[],
@@ -516,7 +401,6 @@ function setLeaf(
   return true;
 }
 
-/** Remove the leaf at `segments` (an object member); false where it cannot. */
 function deleteLeaf(bag: Record<string, unknown>, segments: readonly (string | number)[]): boolean {
   const parent = valueAt(bag, segments.slice(0, -1));
   const last = segments[segments.length - 1];
@@ -531,7 +415,6 @@ function isContainerFor(node: unknown, seg: string | number): boolean {
   return Array.isArray(node) === (typeof seg === 'number');
 }
 
-/** An own data property, safe for `__proto__`. */
 function setOwn(
   target: Record<string | number, unknown>,
   key: string | number,
@@ -545,10 +428,6 @@ function setOwn(
   });
 }
 
-/**
- * The tag map of a CloudFormation tag list or tag map, `undefined` for any
- * other shape; an absent value holds no tags.
- */
 export function tagMap(value: unknown): Map<string, unknown> | undefined {
   if (value === undefined || value === null) return new Map();
   if (Array.isArray(value)) {
@@ -565,12 +444,6 @@ export function tagMap(value: unknown): Map<string, unknown> | undefined {
   return undefined;
 }
 
-/**
- * AWS's tags with each tag the record declares at its value (one AWS lacks
- * added), in AWS's shape, or the record's when AWS reports none: a tag only
- * AWS holds stays, so drift never reports another tool's tag. `undefined`
- * for a shape cdkd cannot merge.
- */
 function expectedTagsOverLive(declared: unknown, live: unknown): unknown {
   const want = tagMap(declared);
   const have = tagMap(live);

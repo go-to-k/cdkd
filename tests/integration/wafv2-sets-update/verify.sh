@@ -1,19 +1,6 @@
 #!/usr/bin/env bash
-# WAFv2 IP sets, regex pattern sets and rule groups declared without a
-# Description update in place, and drift --revert restores an out-of-band
-# change (go-to-k/cdkd#7262).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -34,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 STACK="CdkdWafv2SetsUpdateExample"
@@ -68,7 +54,6 @@ deploy_phase() { # CDKD_TEST_UPDATE
   CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 }
-# One record's field by construct path, asserted unique.
 record_field() { # IpSet|RegexSet|RuleGroup, jq field
   local vals
   vals=$(state_json | jq -c --arg p "${STACK}/$1" --arg f "$2" \
@@ -76,10 +61,9 @@ record_field() { # IpSet|RegexSet|RuleGroup, jq field
   [ "$(jq 'length' <<<"${vals}")" = 1 ] || { echo "FAIL: expected one $1 record, got ${vals}" >&2; exit 1; }
   jq -r '.[0]' <<<"${vals}"
 }
-# The physical id is "<name>|<id>|<scope>".
+# Physical id format: "<name>|<id>|<scope>".
 name_of() { cut -d'|' -f1 <<<"$1"; }
 id_of() { cut -d'|' -f2 <<<"$1"; }
-# The live value each phase changes, as one sorted comma-joined line.
 live_value() { # IpSet|RegexSet|RuleGroup, physical id
   local name id
   name=$(name_of "$2")
@@ -102,8 +86,6 @@ expect_live() { # IpSet|RegexSet|RuleGroup, physical id, expected, label
   [ "${got}" = "$3" ] || { echo "FAIL: $4: live value is '${got}', expected '$3'" >&2; exit 1; }
   echo "    OK: $4 is '${got}'"
 }
-# cdkd drift --json for this stack; prints the drifted logical ids, sorted, and
-# the not-compared count.
 drifted_ids() {
   local report
   report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true
@@ -133,8 +115,6 @@ expect_live RegexSet "${REGEX_SET}" "^/admin" "regex set after the create"
 expect_live RuleGroup "${RULE_GROUP}" "KP" "rule group after the create"
 
 echo "==> Change one property of each (#7262)"
-# Before the fix each update failed: "Model validation failed
-# (#/Description: failed validation constraint for keyword [pattern])".
 deploy_phase true
 [ "$(record_field IpSet physicalId)" = "${IP_SET}" ] || { echo "FAIL: the IP set was replaced" >&2; exit 1; }
 [ "$(record_field RegexSet physicalId)" = "${REGEX_SET}" ] || { echo "FAIL: the regex set was replaced" >&2; exit 1; }

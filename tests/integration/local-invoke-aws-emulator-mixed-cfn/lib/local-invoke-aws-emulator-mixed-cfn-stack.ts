@@ -4,10 +4,7 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
-/**
- * Writes one item to TABLE_NAME and reads SECRET_ARN, then reports what it
- * saw. The secret's value itself never leaves the handler.
- */
+/** The secret's value must never leave the handler. */
 const HANDLER = `const { DynamoDBClient, PutItemCommand } = require('@aws-sdk/client-dynamodb');
 const { SecretsManagerClient, GetSecretValueCommand } = require('@aws-sdk/client-secrets-manager');
 exports.handler = async () => {
@@ -32,12 +29,8 @@ exports.handler = async () => {
 };`;
 
 /**
- * Deployed under ONE name to real AWS (the shared stack) and into AWS Emulator
- * (the test copy), each by `cdk deploy` or `cdkd deploy`: verify.sh runs the
- * four combinations go-to-k/cdkd#8374 supports. No assets and no bootstrap
- * (the emulator has no CDK bootstrap stack). Fixed logical IDs, so verify.sh
- * reads each copy's names by them.
- *
+ * No assets or bootstrap (the emulator has no CDK bootstrap stack). Logical IDs stay fixed:
+ * verify.sh reads names by them.
  * covers: AWS::DynamoDB::Table
  * covers: AWS::SecretsManager::Secret
  * covers: AWS::Lambda::Function
@@ -61,7 +54,6 @@ export class LocalInvokeAwsEmulatorMixedCfnStack extends cdk.Stack {
     fixed(secret, 'Secret');
     const handler = new lambda.Function(this, 'Handler', {
       runtime: lambda.Runtime.NODEJS_22_X,
-      // The host's architecture: the local container runs it natively.
       architecture: process.arch === 'arm64' ? lambda.Architecture.ARM_64 : lambda.Architecture.X86_64,
       handler: 'index.handler',
       code: lambda.Code.fromInline(HANDLER),

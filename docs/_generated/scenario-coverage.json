@@ -3652,6 +3652,11 @@
       ]
     },
     {
+      "name": "rollback-stacked-renames",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-type-change-same-id",
       "annotated": false,
       "scenarios": []
@@ -5516,6 +5521,7 @@
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
     "rollback-skip-delete-first",
+    "rollback-stacked-renames",
     "rollback-type-change-same-id",
     "route53resolver-rule",
     "s3-analytics-inventory",

@@ -1,10 +1,4 @@
-/**
- * #8040 batch 7, us-east-1. Each property was removed separately through
- * cdkd and a CloudFormation change set, with before/after service reads.
- * Additions to types measured in batches 3–6 live with their original rows.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts) */
 import { KEPT_13, RESET_13, kept8797, refused13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
@@ -15,9 +9,6 @@ const BATCH_7 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
 const RESET: CcRemovalMeasurement = { ...BATCH_7, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_7, verdict: 'kept-cfn-parity' };
 
-// #8242: Cloud Control reads back both branches of a Dimension, then
-// rejects its own model. SegmentGroups is create-only. CloudFormation
-// leaves these settings untouched even for segments without dimensions.
 const SEGMENT: CcRemovalMeasurement = {
   ...KEPT,
   omitRemoval: 'Cloud Control can reject the unchanged SegmentGroups dimensions during update',
@@ -168,8 +159,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::CustomerProfiles::Domain',
     {
-      // #8797: a Cloud Control remove drags the read-only Readiness / Status;
-      // CloudFormation keeps each block enabled.
       DataStore: kept8797('a Cloud Control remove drags the read-only Readiness'),
       DeadLetterQueueUrl: KEPT_13,
       DefaultEncryptionKey: KEPT_13,
@@ -299,9 +288,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
     {
       ForceEndpointErrorConfiguration: RESET_12,
       Description: RESET,
-      // #8040 batch 12: removal succeeds only with another nonempty
-      // manifest list. An empty sibling still fails with NUM_MANIFESTS_LOW,
-      // so neither HLS list is an unconditional reset.
       Segment: RESET,
       StartoverWindowSeconds: RESET,
       StreamNameOutputMode: refused(

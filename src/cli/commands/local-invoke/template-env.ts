@@ -19,13 +19,6 @@ import {
 import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
 import { type LocalInvokeOptions } from './types.js';
 
-/**
- * Returns true when any value in the function's template env map is a
- * CFn intrinsic (non-primitive). Used to gate the `sts:GetCallerIdentity`
- * call inside the `--from-state` flow: literal-only env maps don't need
- * the pseudo-parameter bag and shouldn't pay for an STS hop. Mirrors the
- * ECS `containerHasIntrinsicEnvOrSecret` gating in `ecs-task-resolver/needs.ts`.
- */
 export function envHasIntrinsicValue(templateEnv: Record<string, unknown> | undefined): boolean {
   if (!templateEnv) return false;
   for (const v of Object.values(templateEnv)) {
@@ -36,17 +29,6 @@ export function envHasIntrinsicValue(templateEnv: Record<string, unknown> | unde
   return false;
 }
 
-/**
- * Returns true when any value in the function's template env map carries
- * an `Fn::ImportValue` / `Fn::GetStackOutput` intrinsic, at any depth. Used
- * to gate the cross-stack resolver construction inside the `--from-state`
- * flow: literal + same-stack-intrinsic env maps shouldn't pay for the
- * extra S3 client / index-load cost (issue #454).
- *
- * A cross-stack intrinsic nested inside `Fn::Join` / `Fn::Sub` /
- * `Fn::Select` counts too: cdk-local's `substituteAgainstStateAsync`
- * resolves it (go-to-k/cdk-local#965), but only when the resolver was built.
- */
 export function envHasCrossStackIntrinsic(
   templateEnv: Record<string, unknown> | undefined
 ): boolean {
@@ -94,7 +76,6 @@ export async function resolvePseudoParametersForInvoke(
       stackRegion ??
       emulatorDefaultRegion()
   );
-  // Both state sources reach this resolver, so its warnings name the one in use.
   const sourceFlag = options.fromState ? '--from-state' : '--from-cfn-stack';
   if (!region) {
     logger.warn(
@@ -107,13 +88,10 @@ export async function resolvePseudoParametersForInvoke(
     const { STSClient, GetCallerIdentityCommand } = await import('@aws-sdk/client-sts');
     let sts: InstanceType<typeof STSClient>;
     if (!options.fromState) {
-      // `ignoreAssumedRole` -- `${AWS::AccountId}` follows WHERE THE STACK WAS READ
-      // (go-to-k/cdkd#5001): `--from-cfn-stack` reads it as the CALLER (#3240) and
-      // CloudFormation sees only the caller's own account, so the account is the
-      // caller's, never a `--role-arn` assumed for cdkd's own calls.
+      // The account follows the identity that read the stack: `--from-cfn-stack` reads as the
+      // caller, never the `--role-arn` role.
       const realAws = realAwsException('STS');
       sts = new STSClient({
-        // Mixed mode: the account lookup follows the STS route — the emulator unless `Parameters` excepts STS (#6150).
         ...awsClientDefaults({
           profile: options.profile,
           ignoreAssumedRole: true,
@@ -128,11 +106,8 @@ export async function resolvePseudoParametersForInvoke(
       // account, asked through `awsClientDefaults` as that role (go-to-k/cdkd#5001). Only the
       // account ID is taken; no credential reaches the emulated function.
       sts = new STSClient({
-        // Mixed mode: the account lookup follows the STS route — the emulator unless `Parameters` excepts STS (#6150).
         ...awsClientDefaults({ profile: options.profile, realAws: realAwsException('STS') }),
         ...(region && { region }),
-        // `--profile` is the identity both state sources read through when no
-        // role is published, so the account must be asked as it too.
         ...(options.profile && { profile: options.profile }),
       });
     }
@@ -167,11 +142,6 @@ export async function resolvePseudoParametersForInvoke(
   return Object.keys(bag).length === 0 ? undefined : bag;
 }
 
-/**
- * Pull the function's `Properties.Environment.Variables` map (when
- * present). Type-narrowed at the boundary so the env-resolver can stay
- * pure and accept `Record<string, unknown>`.
- */
 export function getTemplateEnv(resource: {
   Properties?: Record<string, unknown>;
 }): Record<string, unknown> | undefined {
@@ -183,19 +153,12 @@ export function getTemplateEnv(resource: {
   return vars as Record<string, unknown>;
 }
 
-/**
- * Read the `--env-vars` JSON file. Returns `undefined` when the flag
- * was not passed; throws on parse failure with a clear pointer at the
- * file. SAM's accepted shape is loose; we only require it to be an
- * object at the top level.
- */
 export function readEnvOverridesFile(filePath: string | undefined): EnvOverrideFile | undefined {
   if (!filePath) return undefined;
   let raw: string;
   try {
-    // Through cdk-local's reader: a pipe-backed path (`<(jq ...)`,
-    // `/dev/stdin`) is read once, so the mixed-mode "real-aws" scan and this
-    // read see the same text (go-to-k/cdkd#6150).
+    // cdk-local's reader reads a pipe-backed path once, so the "real-aws" scan and this read see
+    // the same text.
     raw = readEnvVarsFileText(filePath);
   } catch (err) {
     throw new Error(
@@ -206,9 +169,7 @@ export function readEnvOverridesFile(filePath: string | undefined): EnvOverrideF
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    // V8's `SyntaxError` quotes a window of the file, which holds env values
-    // (often secrets), so the message names only the failure's offset and
-    // size; V8's text goes to `debug` only (issue #5254).
+    // V8's `SyntaxError` quotes env values (often secrets), so its text goes to `debug` only.
     getLogger().debug(safeMsg`--env-vars file failed to parse: ${parseFailureDebugDetail(err)}`);
     throw new Error(
       `Failed to parse --env-vars file '${filePath}' as JSON: ${describeJsonParseFailure(err, utf8ByteLength(raw))}`

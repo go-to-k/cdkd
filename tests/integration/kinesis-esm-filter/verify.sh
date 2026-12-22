@@ -1,22 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda Kinesis ESM FilterCriteria integ.
-# Asserts the ESM FilterCriteria reaches AWS. UPDATE phase (issue #1160):
-# removes BisectBatchOnFunctionError from the template and asserts AWS resets
-# it to false, with the filter kept. Then destroys clean.
-# Confirmed-clean /hunt-bugs pattern; regression guard.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -37,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdKinesisEsmFilterExample"
@@ -45,9 +29,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 FN="${STACK}-fn"
 STREAM="${STACK}-stream"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -75,8 +56,6 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# Reads the ESM's BisectBatchOnFunctionError. Not silenced: a failed read
-# aborts under `set -e`.
 esm_bisect() {
   aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
     --query 'EventSourceMappings[0].BisectBatchOnFunctionError' --output text
@@ -85,10 +64,6 @@ esm_bisect() {
 echo "==> Deploy (base: bisectBatchOnError set)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# FilterCriteria.Filters[0].Pattern must be present AND carry the templated
-# filter content (the stack filters on data.type == "order"). Asserting the
-# content (not just non-empty) proves the FilterCriteria was not silently
-# dropped or replaced with a different/empty pattern.
 PATTERN=$(aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
   --query 'EventSourceMappings[0].FilterCriteria.Filters[0].Pattern' --output text 2>/dev/null)
 if [ -z "${PATTERN}" ] || [ "${PATTERN}" = "None" ]; then
@@ -108,8 +83,7 @@ if [ "${BISECT}" != "True" ]; then
 fi
 echo "    OK: base BisectBatchOnFunctionError == True on AWS"
 
-# cdkd does not wait on a mapping's State, and an update sent while the new
-# mapping is still Creating can be refused as in use. Let it settle first.
+# An update sent while the new mapping is still Creating can be refused as in use.
 ESM_STATE=""
 for _ in $(seq 1 30); do
   ESM_STATE=$(aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
@@ -122,7 +96,6 @@ done
 echo "==> Deploy (UPDATE: bisectBatchOnError removed from template)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# Removal must RESET it to false, as CloudFormation does.
 BISECT_AFTER=$(esm_bisect)
 if [ "${BISECT_AFTER}" != "False" ]; then
   echo "FAIL: after removal, BisectBatchOnFunctionError is '${BISECT_AFTER}', expected False — removal silently dropped (issue #1160)" >&2
@@ -130,7 +103,6 @@ if [ "${BISECT_AFTER}" != "False" ]; then
 fi
 echo "    OK: BisectBatchOnFunctionError RESET to False on AWS after removal"
 
-# The retained sibling: the filter is still declared, so it must survive.
 PATTERN_AFTER=$(aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
   --query 'EventSourceMappings[0].FilterCriteria.Filters[0].Pattern' --output text)
 if ! grep -q 'order' <<<"${PATTERN_AFTER}"; then
@@ -149,7 +121,6 @@ for _ in $(seq 1 18); do
 done
 [ -z "${GONE}" ] && { echo "FAIL: function ${FN} still exists after destroy" >&2; exit 1; }
 echo "    OK: function gone"
-# Kinesis DeleteStream is async (DELETING -> gone).
 SGONE=""
 for _ in $(seq 1 18); do
   if gone_probe aws kinesis describe-stream-summary --stream-name "${STREAM}" --region "${REGION}"; then SGONE=1; break; fi

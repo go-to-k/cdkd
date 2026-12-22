@@ -39,9 +39,6 @@ import {
 } from './shared.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
-/**
- * Delete an IAM inline policy
- */
 export async function deleteImpl(
   this: IAMPolicyProvider,
   logicalId: string,
@@ -52,51 +49,23 @@ export async function deleteImpl(
 ): Promise<void | ResourceDeleteResult> {
   this.logger.debug(`Deleting IAM policy ${logicalId}: ${physicalId}`);
 
-  // Physical ID is the policy name (new format) or "policyName:roleName" (old format)
   const policyNameFromPhysicalId = physicalId.includes(':') ? physicalId.split(':')[0] : physicalId;
 
-  // Issue #1770: every Delete*Policy call below is addressed by PolicyName,
-  // and an empty one (physicalId `''` or a leading `:`) leaves nothing to
-  // send. But the physicalId is not the only source — `PolicyName` is in
-  // `handledProperties`, and `create()` uses `properties['PolicyName']`
-  // verbatim as the real AWS name when the template sets it, so a record
-  // whose physicalId lost the name may still carry it. The physicalId stays
-  // FIRST (it is what was actually deployed, and it is the only source in the
-  // generated-name case where the template set no PolicyName); properties are
-  // the fallback. Skipping is expensive now — it preserves the record and
-  // exits non-zero — so both sources are exhausted before reporting one.
-  //
-  // The `typeof` check is load-bearing and the emptiness check is NOT: a
-  // non-string `PolicyName` (a number, an unresolved intrinsic object) would
-  // otherwise be handed to `DeleteRolePolicy` as-is, while an empty string is
-  // already falsy and falls through the `||` to the skip below.
-  // go-to-k/cdkd#3952: a redacted PolicyName names nothing; the physicalId
-  // stays the first source, and a redacted fallback is a named skip below.
+  // physicalId first (what was deployed), PolicyName as fallback; the typeof check keeps
+  // non-strings out of AWS calls.
   const recordedPolicyName = properties?.['PolicyName'];
   const policyNameRedacted = isRedactedRecordedValue(recordedPolicyName);
   const policyNameFromProperties =
     typeof recordedPolicyName === 'string' && !policyNameRedacted ? recordedPolicyName : undefined;
   const policyName = policyNameFromPhysicalId || policyNameFromProperties;
 
-  // Target lists, hoisted out of the try below so the no-target guard can see
-  // them. `legacyRoleFromPhysicalId` reproduces the legacy
-  // "<policyName>:<roleName>" branch's own condition exactly, so the two
-  // cannot drift.
-  // Read through the reader `cdkd export`'s pre-delete shares, so the two
-  // agree on which principals a record names (go-to-k/cdkd#3878). ABSENT
-  // (`undefined` / `null`) stays `undefined` here, keeping the truthiness
-  // tests below exactly as they were; a MALFORMED list is refused before any
-  // AWS call, after the name check below.
   const targets = readPolicyTargetLists(properties);
   const malformedKinds = 'malformed' in targets ? targets.malformed : [];
   const secretDerivedKinds = 'malformed' in targets ? targets.secretDerived : [];
   let { roles, groups, users } =
     'malformed' in targets ? { roles: undefined, groups: undefined, users: undefined } : targets;
-  // Masks every principal name a log line or error below prints. Identity
-  // unless the names were resolved from a secret (go-to-k/cdkd#4150).
   let mask: (text: string) => string = (text) => text;
   let maskError: <T>(error: T) => T = (error) => error;
-  // Whether a secret supplied this principal name (not a plain sibling).
   let fromSecret: (kind: string, name: string) => boolean = () => false;
   let resolvedFromSecret = false;
   let legacyRoleFromPhysicalId =
@@ -120,7 +89,6 @@ export async function deleteImpl(
         `ATTACHED to its roles / groups / users, UNLESS the role / group / user it is attached ` +
         `to is itself part of this stack (deleting that principal removes its inline policies, ` +
         `and then only the cdkd record is stale — clear it with ` +
-        // go-to-k/cdkd#4602: the whole-stack form only on a stack destroy.
         `${stateOrphanRecordRemedy(context, logicalId)}). ` +
         `Otherwise repair the physicalId in state.json and re-run, or delete the inline policy ` +
         `by hand. ${DEPLOY_SKIP_CAVEAT}`
@@ -128,13 +96,6 @@ export async function deleteImpl(
     return { outcome: 'skipped', reason: POLICY_NAME_SKIP_REASON };
   }
 
-  // go-to-k/cdkd#4150: a list that is malformed ONLY because it holds secret
-  // references is resolved, on a caller that opts in (a destroy; see
-  // `DeleteContext.resolveSecretDerivedPrincipals` for why a deploy must
-  // not), to the names the CURRENT secret value holds. Anything the helper
-  // cannot resolve keeps the skip below.
-  // A mask never resolves, so a list holding one is not attempted (and its
-  // skip does not say "fix that and re-run").
   const optIn = context?.resolveSecretDerivedPrincipals;
   const recordedLists: Record<string, unknown> = {
     Roles: properties?.['Roles'],
@@ -147,8 +108,6 @@ export async function deleteImpl(
     malformedKinds.every((k) => isResolvableSecretPrincipalList(recordedLists[k]));
   if (resolutionAttempted && 'malformed' in targets) {
     const values = Object.fromEntries(malformedKinds.map((k) => [k, recordedLists[k]]));
-    // A retry of this delete reuses the first attempt's resolution (and does
-    // not repeat its warning).
     const memo = optIn.retryMemo;
     const reused = memo?.resolved;
     const resolved =
@@ -171,8 +130,6 @@ export async function deleteImpl(
       maskError = resolved.maskError;
       fromSecret = (kind, name) => resolved.resolvedNames[kind]?.has(name) === true;
       resolvedFromSecret = true;
-      // The lists name the principals now; the legacy segment is only for
-      // a record with none.
       legacyRoleFromPhysicalId = undefined;
       const kinds = malformedKinds.join(' / ');
       if (reused === undefined) {
@@ -184,12 +141,6 @@ export async function deleteImpl(
   }
 
   if (malformedKinds.length > 0 && !resolvedFromSecret) {
-    // go-to-k/cdkd#3907: a secret-derived kind stays `{{resolve:...}}` (or
-    // `***`) in state by design, so "repair state.json" would have the user
-    // write the secret-derived name into it; it is named apart, with the way
-    // out that holds for it.
-    // With any kind secret-derived, a state.json repair of a PLAIN kind alone
-    // would still skip, so that repair is not offered beside it.
     const plainKinds = malformedKinds.filter((k) => !secretDerivedKinds.includes(k));
     const repair =
       secretDerivedKinds.length === 0
@@ -225,25 +176,8 @@ export async function deleteImpl(
     return { outcome: 'skipped', reason: POLICY_MALFORMED_TARGET_SKIP_REASON };
   }
 
-  // Issue #1770 review: an inline policy exists ONLY as an attachment, so a
-  // record that names no principal cannot be deleted. Without any target list
-  // and without the legacy role segment, every branch in the try below is
-  // skipped, delete() falls out having issued ZERO AWS calls, and returns
-  // `undefined` — i.e. DELETED — over a policy that may still be attached and
-  // still granting. That hole predates the PolicyName fallback above
-  // (`physicalId: 'MyPolicy'` with empty properties already reached it), but
-  // the fallback newly ROUTES formerly-skipped records into it, so it is
-  // closed here rather than left to be inherited.
-  //
-  // A PRESENT but empty list (`Roles: []`) is deliberately NOT a skip: an
-  // empty attachment set means nothing is attached, so there is genuinely
-  // nothing to remove — the same judgment as `Users: []` on
-  // AWS::IAM::UserToGroupAddition. An array is truthy, so `!roles` already
-  // distinguishes that from absence, and using the SAME truthiness test the
-  // legacy branch and the loops below use is what keeps the three in step:
-  // a `=== undefined` spelling would let a null-valued `Roles` (which a
-  // hand-edited or pre-v7 state file can carry) fall through the guard into
-  // the very zero-AWS-call path it exists to close.
+  // No principals means zero AWS calls: skip, never report DELETED. An empty list is fine; test
+  // truthiness so null counts as absent.
   if (!roles && !groups && !users && !legacyRoleFromPhysicalId) {
     this.logger.warn(
       `No Roles, Groups or Users in the state record for IAM policy ${logicalId} ` +
@@ -259,34 +193,16 @@ export async function deleteImpl(
     return { outcome: 'skipped', reason: POLICY_NO_TARGET_SKIP_REASON };
   }
 
-  // Each per-target loop swallows NoSuchEntityException as idempotent
-  // delete success. A region mismatch would otherwise let *every* such
-  // exception slip through silently and orphan the underlying inline
-  // policy attachments. Assert region once up front: IAM is global, but
-  // the client region is still meaningful when the destroy run is
-  // pointing at a different account/region than where the stack was
-  // deployed.
-  // go-to-k/cdkd#4150: a principal the secret's CURRENT value names that
-  // lacks the policy means the value may have rotated since the attachment,
-  // so the grant may still sit on a principal only the OLD value named.
-  // Reporting DELETED would drop the record, the last trace of that grant.
-  // An earlier attempt of THIS delete (the runner's retry) that detached it
-  // is not that: `detached` remembers those.
+  // A principal from a secret's current value lacking the policy may mean rotation: keep the
+  // record unless this delete detached it.
   let secretPrincipalLacksGrant = false;
   const detached = context?.resolveSecretDerivedPrincipals?.retryMemo?.detached;
-  // go-to-k/cdkd#4946: each removal is part of the delete itself, so a
-  // refusal after one leaves the policy on only some principals, never a
-  // whole survivor.
   let removedAny = false;
   const onDetached = (kind: string, name: string): void => {
     removedAny = true;
     if (fromSecret(kind, name)) detached?.add(injectiveKey(kind, name));
   };
-  // go-to-k/cdkd#4156: a principal another resource of this deploy already
-  // wrote this name onto keeps it (the deploy's DELETE phase runs after every
-  // create and update).
-  // Asked once per principal: the identity check below needs the answer
-  // before any removal, and the predicate is not asked twice for one name.
+  // Skip principals another resource of this deploy already wrote this name onto.
   const claimAnswers = new Map<string, boolean>();
   const isClaimed = (kind: InlinePolicyPrincipalKind, name: string): boolean => {
     const key = injectiveKey(kind, name);
@@ -327,14 +243,8 @@ export async function deleteImpl(
     }
   };
 
-  // go-to-k/cdkd#6655: the principals of this stack named by the policy are
-  // read and compared with their recorded identity id before any removal
-  // (concurrently, one read each; none for a principal outside the stack or
-  // without a recorded id). A different holder is sent nothing and refuses
-  // the delete once every other principal is done.
   const verdicts = new Map<string, PrincipalVerdict>();
   const mismatches: Array<Extract<PrincipalVerdict, { kind: 'mismatch' }>> = [];
-  /** `true` when nothing may be sent to this principal (gone or not ours). */
   const settledByVerdict = async (
     kind: InlinePolicyPrincipalKind,
     name: string,
@@ -370,9 +280,6 @@ export async function deleteImpl(
       verdicts.set(key, verdict);
     }
 
-    // If no properties available, try legacy format (physicalId = "policyName:roleName").
-    // The target lists and this role segment are computed above, so the
-    // no-target guard sees exactly what this branch does.
     if (
       legacyRoleFromPhysicalId &&
       !claimed('role', legacyRoleFromPhysicalId) &&
@@ -400,7 +307,6 @@ export async function deleteImpl(
       }
     }
 
-    // Delete from all roles
     if (roles) {
       for (const roleName of roles) {
         throwIfDeadlineExpired();
@@ -429,7 +335,6 @@ export async function deleteImpl(
       }
     }
 
-    // Delete from all groups
     if (groups) {
       for (const groupName of groups) {
         throwIfDeadlineExpired();
@@ -458,7 +363,6 @@ export async function deleteImpl(
       }
     }
 
-    // Delete from all users
     if (users) {
       for (const userName of users) {
         throwIfDeadlineExpired();
@@ -504,19 +408,10 @@ export async function deleteImpl(
     }
     this.logger.debug(`Successfully deleted IAM policy ${logicalId}`);
   } catch (error) {
-    // go-to-k/cdkd#6655: the identity refusals are worded by cdkd (no AWS
-    // text, logical ids only) and already marked.
     if (error instanceof RecordedIdentityError) {
       throw removedAny ? markDeleteStarted(error) : error;
     }
-    // go-to-k/cdkd#4150: the whole chain is masked, cause included — an SDK
-    // error body can quote a principal name resolved from a secret. The
-    // clone keeps each link's prototype, `$metadata` and markers, so the
-    // retry classifiers read it as before.
     const cause = error instanceof Error ? error : undefined;
-    // The marks survive `maskError`'s clone of the chain. An AWS-authored
-    // failure is named by its class (`wrapMaskedError`, issue #2319), its text
-    // logged at debug through the operation's masker as well as `mask`.
     const opMask = createMaskedLogSinks(this.logger, context?.maskSecrets).mask;
     const failure = this.wrapMaskedError(
       (text) => mask(opMask(text)),

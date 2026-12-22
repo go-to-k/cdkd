@@ -1,22 +1,3 @@
-/**
- * Which nested-stack rows must run their child's engine because the child's
- * effective stack tags changed (go-to-k/cdkd#6871).
- *
- * A nested child's resources carry the child's effective stack tags: the
- * parent's stack tags with the row's own `Tags` winning. CloudFormation
- * updates a nested stack when either changes, even with the child template
- * unchanged. In cdkd the row updates (and so runs the child engine) only when
- * its own properties diff; its own `Tags` are one of them since
- * go-to-k/cdkd#6893, the PARENT's stack tags are not, so the parent
- * records what each row's child was deployed with
- * (`StackState.nestedStackTags`) and a row whose tags differ is forced to
- * UPDATE. A record without the field reads every row as `{}`: a tagged row
- * runs once to catch up, an untagged one costs nothing.
- *
- * Shared by `cdkd deploy` and `cdkd diff`, so the preview shows the same
- * row UPDATE.
- */
-
 import {
   childStackTags,
   literalRowTags,
@@ -34,11 +15,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/**
- * Per nested-stack row of `template`, its child's effective stack tags, or
- * `undefined` when the row's `Tags` are not literal (an intrinsic): those are
- * known only once resolved, so such a row runs its child on every deploy.
- */
 export function expectedNestedStackTags(
   template: CloudFormationTemplate,
   stackTags: Readonly<Record<string, string>> | undefined
@@ -54,11 +30,6 @@ export function expectedNestedStackTags(
   return expected;
 }
 
-/**
- * The record's `nestedStackTags`, or `undefined` when it is malformed (no
- * verdict: every recorded row then runs once and the save rewrites it).
- * Absent is `{}`.
- */
 export function recordedNestedStackTagsOf(
   state: Pick<StackState, 'nestedStackTags'> | undefined
 ): Record<string, Record<string, string>> | undefined {
@@ -73,11 +44,6 @@ export function recordedNestedStackTagsOf(
   return field as Record<string, Record<string, string>>;
 }
 
-/**
- * The rows whose child must run for its tags: a row already recorded as a
- * nested stack (a new row is a CREATE, which runs the child anyway) whose
- * expected tags are unknowable or differ from the recorded ones.
- */
 export function nestedRowsNeedingTagRun(
   expected: ReadonlyMap<string, Record<string, string> | undefined>,
   state: Pick<StackState, 'nestedStackTags'> & { resources?: Record<string, ResourceState> }
@@ -99,10 +65,6 @@ export function nestedRowsNeedingTagRun(
   return rows;
 }
 
-/**
- * The `nestedStackTags` field a successful deploy writes: every row with
- * known, non-empty tags; `undefined` (no field) when there are none.
- */
 export function nestedStackTagsField(
   expected: ReadonlyMap<string, Record<string, string> | undefined>
 ): Record<string, Record<string, string>> | undefined {
@@ -120,12 +82,6 @@ export function nestedStackTagsField(
   return Object.keys(field).length > 0 ? field : undefined;
 }
 
-/**
- * Turn each of `rows` the diff left `NO_CHANGE` into an UPDATE with no
- * property change, and mark every one of them (an UPDATE included)
- * `nestedStackTagsChanged`, so the engine calls the provider and the child's
- * engine runs.
- */
 export function markStackTagChildRuns(
   changes: Map<string, ResourceChange>,
   rows: ReadonlySet<string>
@@ -141,15 +97,6 @@ export function markStackTagChildRuns(
   }
 }
 
-/**
- * The diff-time step both `cdkd deploy` and `cdkd diff` run once the
- * calculator is done: each row's expected child tags (a row whose `Tags` are
- * not literal resolved with the DIFF's resolver, which leaves a secret
- * reference as its expression, the spelling the provider hands the child),
- * the rows they force marked, and the expected map returned for the record
- * (deploy) and the child walk (diff). A row whose tags still cannot be read
- * stays unknowable: it runs every deploy and is not recorded.
- */
 export async function settleStackTagChildRuns(args: {
   changes: Map<string, ResourceChange>;
   template: CloudFormationTemplate;
@@ -157,12 +104,8 @@ export async function settleStackTagChildRuns(args: {
   state: Pick<StackState, 'nestedStackTags'> & { resources?: Record<string, ResourceState> };
   resolve: ((value: unknown) => Promise<unknown>) | undefined;
   /**
-   * The resolver's bag: a resolved value holding one of its secrets (a
-   * `NoEcho` parameter's value, which the diff resolver serves as plaintext)
-   * leaves the row unknowable, so no plaintext is ever recorded -- at any
-   * length, a 1-3 character one embedded in a longer value included
-   * (go-to-k/cdkd#6893: `holdsRecordedSecret` is floorless). Absent,
-   * no resolved row is recorded at all (fail closed).
+   * Never record plaintext: a resolved value holding a secret (any length) stays unknowable;
+   * without `secrets`, record no resolved row.
    */
   secrets: RecordedSecretValues | undefined;
 }): Promise<Map<string, Record<string, string> | undefined>> {
@@ -194,11 +137,6 @@ export async function settleStackTagChildRuns(args: {
   return expected;
 }
 
-/**
- * Write the `nestedStackTags` field a successful deploy saves onto `state`
- * (which carries the loaded record's): rows with no tags are left out, and
- * with none the field is removed, so a stale record cannot force runs forever.
- */
 export function recordNestedStackTags(
   state: Pick<StackState, 'nestedStackTags'>,
   expected: ReadonlyMap<string, Record<string, string> | undefined>

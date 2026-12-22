@@ -30,13 +30,6 @@ import {
 } from './shared.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 
-// ─── DBInstance ───────────────────────────────────────────────────
-/**
- * `createDBInstance()`'s pre-flight: every check it makes on the bag before
- * any AWS call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old instance
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function instanceCreatePreflight(
   this: DocDBProvider,
   logicalId: string,
@@ -44,7 +37,6 @@ export function instanceCreatePreflight(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): { tags: ReturnType<typeof refuseMalformedDesiredTags>; insights: boolean | undefined } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   const insights = this.readBooleanProperty(
     'EnablePerformanceInsights',
@@ -79,17 +71,13 @@ export async function createDBInstance(
     (properties['DBInstanceIdentifier'] as string | undefined) ||
     generatedNameFor('AWS::DocDB::DBInstance', logicalId);
 
-  // go-to-k/cdkd#4583: set once CreateDBInstance returned (no self-cleanup).
   let instanceCreated = false;
-  // go-to-k/cdkd#4606: the `DbiResourceId` CreateDBInstance returned,
-  // carried on the failure's mark as the orphan's identity.
   let createdResourceId: string | undefined;
   try {
     const response = await this.getCreateClient().send(
       new CreateDBInstanceCommand({
         DBInstanceIdentifier: dbInstanceIdentifier,
         DBInstanceClass: properties['DBInstanceClass'] as string,
-        // DocDB engine value is fixed: only `docdb` is accepted.
         Engine: 'docdb',
         DBClusterIdentifier: properties['DBClusterIdentifier'] as string,
         AvailabilityZone: properties['AvailabilityZone'] as string | undefined,
@@ -102,7 +90,6 @@ export async function createDBInstance(
     );
     instanceCreated = true;
     createdResourceId = response.DBInstance?.DbiResourceId;
-    // go-to-k/cdkd#5511: report before the availability wait.
     reportCreatedResource(logicalId, resourceType, dbInstanceIdentifier, createdResourceId);
 
     const instance = response.DBInstance;
@@ -114,11 +101,9 @@ export async function createDBInstance(
       `Successfully created DocDB DBInstance ${logicalId}: ${dbInstanceIdentifier}`
     );
 
-    // Wait for instance to become available (skip with --no-wait)
     if (process.env['CDKD_NO_WAIT'] !== 'true') {
       await this.waitForInstanceAvailable(logicalId, dbInstanceIdentifier);
     } else {
-      // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
       deferReadiness(logicalId, resourceType, dbInstanceIdentifier, (signal) =>
         this.waitForInstanceAvailable(logicalId, dbInstanceIdentifier, undefined, signal)
       );
@@ -146,8 +131,7 @@ export async function createDBInstance(
                 error instanceof Error ? error : undefined
               )
           );
-    // go-to-k/cdkd#4583: the instance exists and no state record will hold
-    // it; never before CreateDBInstance returned (another owner's name).
+    // Only after CreateDBInstance returned: otherwise the name may be another owner's.
     if (instanceCreated) {
       markCreatedBeforeFailure(
         thrown,
@@ -172,7 +156,6 @@ export async function updateDBInstance(
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating DocDB DBInstance ${logicalId}: ${physicalId}`);
   const mask = context?.maskSecrets;
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   const insights = this.readBooleanProperty(
     'EnablePerformanceInsights',
@@ -186,21 +169,8 @@ export async function updateDBInstance(
   );
 
   try {
-    // #1160 reset-on-removal — ModifyDBInstance has merge semantics, but
-    // every optional DocDB instance field is deliberately NOT reset:
-    //   * AutoMinorVersionUpgrade — inert on DocDB (ModifyDBInstanceMessage
-    //     doc: "This parameter does not apply to Amazon DocumentDB.
-    //     Amazon DocumentDB does not perform minor version upgrades
-    //     regardless of the value set"); synthesizing a reset would close
-    //     no behavioral divergence.
-    //   * PreferredMaintenanceWindow — a real CloudFormation A/B (#5543)
-    //     showed CloudFormation KEEPS a removed window (alone and beside
-    //     another instance change), so a removal sends nothing.
-    //   * CACertificateIdentifier, EnablePerformanceInsights — KEPT too
-    //     (#2762 A/B). Each goes out on a change only: re-sending either asks
-    //     AWS for a restart or a feature change on every update.
-    //     CertificateRotationRestart rides a certificate change, the one
-    //     call it applies to; CreateDBInstance has no such member.
+    // CloudFormation keeps removed instance fields. Send CA cert and Performance Insights only on
+    // change: resending triggers a restart or feature change.
     const certificate = properties['CACertificateIdentifier'] as string | undefined;
     const live =
       (certificate != null && previousProperties['CACertificateIdentifier'] == null) ||
@@ -223,8 +193,6 @@ export async function updateDBInstance(
       previousProperties,
       context
     );
-    // #5194: a cluster change in the same deploy can leave this member not
-    // `available` for a moment; only that refusal is waited out and resent.
     await modifyDbInstanceWhenAvailable({
       send: () =>
         this.getClient().send(
@@ -285,8 +253,6 @@ export async function updateDBInstance(
       );
     }
 
-    // #5543: after every call succeeded, so a failed or retried update
-    // never prints it.
     const keptWarning = keptOnRemovalWarning(
       DOCDB_INSTANCE_KEPT_ON_REMOVAL,
       properties,
@@ -328,12 +294,6 @@ export async function deleteDBInstance(
 ): Promise<void> {
   this.logger.debug(`Deleting DocDB DBInstance ${logicalId}: ${physicalId}`);
 
-  // DocDB DBInstance does NOT have its own DeletionProtection field
-  // (only the cluster does). `--remove-protection` is therefore a no-op
-  // here — the existing delete logic runs unchanged. The cluster-level
-  // bypass on DBCluster handles the "protect against accidental delete"
-  // intent for instances inside a protected cluster.
-
   try {
     await this.getClient().send(
       new DeleteDBInstanceCommand({
@@ -343,15 +303,12 @@ export async function deleteDBInstance(
 
     this.logger.debug(`Successfully initiated deletion of DocDB DBInstance ${logicalId}`);
 
-    // Wait for instance to be fully deleted
     await this.waitForInstanceDeleted(physicalId);
   } catch (error) {
     if (isDocDBNotFoundError(error, 'DBInstanceNotFoundFault')) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {
-        // go-to-k/cdkd#4606: a journaled orphan already gone settles with
-        // exit 0, so say so once. Masked by the caller's printing bag.
         this.logger.info(
           safeMsg`  DocDB DB instance ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );

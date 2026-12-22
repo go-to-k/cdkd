@@ -49,11 +49,6 @@ export async function importNamespaceResource(
     }
   }
 
-  // The `aws:cdk:path` tag leg of this walk is gone: AWS rejects
-  // `aws:`-prefixed tag writes, so that tag never exists on a real resource
-  // and the comparison could not match (issue #1134). The name leg below is
-  // reachable and is kept — without a desired `Name` there is nothing left
-  // to match on, so skip the listing entirely.
   const desiredName =
     typeof input.properties?.['Name'] === 'string' ? input.properties['Name'] : undefined;
   if (!desiredName) return null;
@@ -84,8 +79,6 @@ export async function importServiceResource(
       const resp = await this.getClient().send(
         new GetServiceCommand({ Id: input.knownPhysicalId })
       );
-      // Issue #3627: the same map `create()` records; the resolver's
-      // Service arm builds only `Arn` / `Id`, so `Name` resolved to the id.
       return {
         physicalId: input.knownPhysicalId,
         attributes: definedAttributes({
@@ -100,10 +93,5 @@ export async function importServiceResource(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // `DescribeStackResources` or the template's physical-name property; a
-  // service reaching here needs an explicit `--resource` override.
   return null;
 }

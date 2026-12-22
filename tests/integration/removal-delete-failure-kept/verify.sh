@@ -1,51 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — a removed resource whose delete AWS refuses keeps the deploy (issue #6969).
-#
-# CloudFormation deletes a removed resource in its cleanup phase: a refused
-# delete is DELETE_FAILED and the stack ends UPDATE_COMPLETE with the update
-# applied. cdkd used to fail the deploy and roll the update back. It now keeps
-# the record (exit 2), keeps what the failed resource depends on, and the next
-# deploy retries the delete.
-#
-# Issue #7209: a removed resource is deleted only after the deploy succeeded,
-# in its cleanup phase. A deploy that fails after its creates and updates
-# (an output `--strict-getatt` cannot resolve) has deleted none, and
-# `cdkd rollback` neither re-creates nor deletes them.
-#
-# Phases:
-#   1. Deploy: Main queue (VisibilityTimeout 30), Data bucket DependsOn Anchor
-#      queue, a Doomed queue, a Probe parameter. Put one object in the bucket.
-#   1b. Re-deploy CDKD_TEST_UPDATE=true CDKD_TEST_OUTPUT_FAIL=true with
-#      --strict-getatt (Main at 60; Data + Anchor + Doomed removed; an output
-#      fails): assert rc != 0 on the output, Main at 60, Doomed, the bucket
-#      (and its object) and Anchor still live and recorded under the same
-#      physical ids (a pre-#7209 run deleted Doomed before the outputs).
-#      Then `cdkd rollback`: Main back at 30, the three still live and
-#      recorded, the journal gone.
-#   2. Re-deploy CDKD_TEST_UPDATE=true (Main at 60; Data + Anchor + Doomed
-#      removed): assert rc 2, Main at 60, Doomed gone, the bucket and Anchor
-#      still live, and both records kept in state (a pre-fix run exits 1 with
-#      Main back at 30).
-#   3. Empty the bucket and re-deploy the same template: assert rc 0, the
-#      bucket and Anchor gone, and their records dropped.
-#   4. Destroy: assert Main and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -66,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -129,7 +84,6 @@ SCRATCH="$(mktemp -d)"
 fetch_state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${SCRATCH}/state.json" --quiet
 }
-# The logical id of the record whose id starts with $1 (CDK appends a hash).
 logical_id() {
   node -e 'const s=require(process.argv[1]); const k=Object.keys(s.resources).filter((id)=>id.startsWith(process.argv[2])); if(k.length!==1){process.exit(1)} console.log(k[0])' \
     "${SCRATCH}/state.json" "$1"
@@ -147,7 +101,6 @@ visibility() {
     --region "${REGION}" --query 'Attributes.VisibilityTimeout' --output text
 }
 
-# --- Phase 1 -----------------------------------------------------------------
 echo "==> Phase 1: deploy Main + Data (DependsOn Anchor) + Doomed"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -171,7 +124,6 @@ echo "keep" > "${SCRATCH}/o.txt"
 aws s3 cp "${SCRATCH}/o.txt" "s3://${BUCKET}/keep.txt" --region "${REGION}" --quiet
 echo "    Main at 30, ${DATA_ID} depends on ${ANCHOR_ID}, one object in the bucket"
 
-# The removed resources are alive in AWS and recorded under the ids phase 1 left.
 assert_removals_alive() { # usage: assert_removals_alive <phase>
   visibility "${DOOMED_URL}" >/dev/null || { echo "FAIL: $1: ${DOOMED_ID} is gone from AWS" >&2; exit 1; }
   visibility "${ANCHOR_URL}" >/dev/null || { echo "FAIL: $1: ${ANCHOR_ID} is gone from AWS" >&2; exit 1; }
@@ -183,7 +135,6 @@ assert_removals_alive() { # usage: assert_removals_alive <phase>
   [ "$(physical_id "${DATA_ID}")" = "${BUCKET}" ] || { echo "FAIL: $1: ${DATA_ID} record changed or dropped" >&2; exit 1; }
 }
 
-# --- Phase 1b (issue #7209) ----------------------------------------------------
 echo "==> Phase 1b: remove Data + Anchor + Doomed, update Main, and fail on an output"
 set +e
 CDKD_TEST_UPDATE=true CDKD_TEST_OUTPUT_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -193,7 +144,6 @@ set -e
 if [ "${RC}" -eq 0 ]; then
   echo "FAIL: Phase 1b deploy exited 0, expected the --strict-getatt output failure" >&2; exit 1
 fi
-# The output failure is what stopped it, not anything earlier.
 if ! grep -qF "Failed to resolve output BadOutput" "${SCRATCH}/phase1b.log"; then
   echo "FAIL: Phase 1b failed (rc ${RC}) without the output failure this phase injects" >&2; exit 1
 fi
@@ -213,7 +163,6 @@ assert_gone "rollback journal ${JOURNAL_KEY} still exists after the rollback" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 echo "    Main back at 30; Doomed, the bucket and Anchor live and recorded; journal gone"
 
-# --- Phase 2 -----------------------------------------------------------------
 echo "==> Phase 2: remove Data + Anchor + Doomed and update Main (the bucket's delete is refused)"
 set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -224,8 +173,6 @@ if [ "${RC}" -ne 2 ]; then
   echo "FAIL: Phase 2 deploy exited ${RC}, expected 2 (issue #6969: a refused removal delete rolled the deploy back)" >&2; exit 1
 fi
 sed 's/\x1b\[[0-9;]*m//g' "${SCRATCH}/phase2.log" > "${SCRATCH}/phase2.plain"
-# Sentinel: the bucket's own failure line is printed whatever the outcome, so
-# its presence without the marker means the marker's wording drifted.
 if ! grep -qF "${DATA_ID} (AWS::S3::Bucket) was removed from the template, but its delete failed" "${SCRATCH}/phase2.plain"; then
   if grep -qF "Failed to delete ${DATA_ID}:" "${SCRATCH}/phase2.plain"; then
     echo "FAIL: Phase 2 printed the bucket's failure but not the kept-record line this fixture parses — update the marker" >&2; exit 1
@@ -254,7 +201,6 @@ if has_record "${DOOMED_ID}"; then
 fi
 echo "    rc 2, Main at 60, Doomed deleted, bucket and Anchor live and still recorded"
 
-# --- Phase 3 -----------------------------------------------------------------
 echo "==> Phase 3: empty the bucket and re-deploy: the retried deletes succeed"
 aws s3 rm "s3://${BUCKET}" --recursive --region "${REGION}" --quiet
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -268,7 +214,6 @@ fi
 has_record "${MAIN_ID}" || { echo "FAIL: Phase 3 lost the ${MAIN_ID} record (the state read is not seeing resources)" >&2; exit 1; }
 echo "    bucket and Anchor deleted, records dropped"
 
-# --- Phase 4 -----------------------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "Main queue still exists after destroy" aws sqs get-queue-attributes --queue-url "${MAIN_URL}" --region "${REGION}"

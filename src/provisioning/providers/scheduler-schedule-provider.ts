@@ -49,46 +49,8 @@ export {
 } from './scheduler-schedule/shared.js';
 
 /**
- * SDK Provider for AWS::Scheduler::Schedule.
- *
- * Why an SDK provider instead of the Cloud Control fallback (issue #961):
- * the type's registry `primaryIdentifier` is `/properties/Name` ONLY, but
- * the AWS read/update/delete handlers resolve a bare Name against the
- * DEFAULT schedule group. A schedule created with `GroupName` set to a
- * custom group is therefore unaddressable via Cloud Control — no identifier
- * form works (bare name -> NotFound in the default group; `grp|name` ->
- * ValidationException; the ARN fails the name-pattern check; the schema has
- * no additionalIdentifiers). Empirically: CC UPDATE failed NotFound, and CC
- * DELETE landed FAILED/NotFound which the delete path swallowed as
- * idempotent success — silently orphaning a LIVE schedule that keeps firing
- * its target. CloudFormation is unaffected because its handler invocations
- * carry the full previous resource model (including GroupName); the
- * Scheduler SDK APIs all accept an explicit `GroupName` parameter, which
- * this provider threads from the resource properties.
- *
- * physicalId is the schedule NAME (matches CFn: `Ref` returns the Name, and
- * pre-existing Cloud-Control-provisioned state also stored the bare name, so
- * the physicalId is stable across the migration). Because pre-existing
- * records say `provisionedBy: 'cc-api'`, the type is ALSO exempted from the
- * sticky cc-api routing rule (see STICKY_CC_MIGRATION_EXEMPT in
- * provider-registry.ts) — without the exemption the broken CC path would
- * keep serving existing schedules. GroupName is recovered from `properties`
- * on update/delete/readCurrentState — the state record carries the resolved
- * properties.
- *
- * A GroupName change is rejected with `ResourceUpdateNotSupportedError`:
- * `UpdateSchedule` uses GroupName to ADDRESS the schedule (a different
- * group means "a different schedule"), so an in-place move between groups
- * is impossible at the API level. The deploy engine's `--replace` fallback
- * recreates the schedule in the new group.
- *
- * A secret-derived GroupName is recorded as its `{{resolve:...}}` reference
- * and reaches `update()` resolved, so the two never compare equal
- * (go-to-k/cdkd#4275). The schedule's identity is then the creation date
- * cdkd recorded for it ({@link RECORDED_CREATION_DATE_KEY}): the update goes
- * ahead only when the schedule the resolved group holds under this name has
- * that creation date, so a rotated secret naming another environment's
- * group is never written to.
+ * Not via Cloud Control: it resolves a bare Name in the default group only. physicalId is the
+ * Name; SDK calls must pass GroupName.
  */
 export class SchedulerScheduleProvider implements ResourceProvider {
   private client: SchedulerClient | undefined;
@@ -132,11 +94,6 @@ export class SchedulerScheduleProvider implements ResourceProvider {
     return this.client;
   }
 
-  /**
-   * Extract the GroupName a schedule lives in from its CFn properties.
-   * Absent GroupName means the default group — the SDK accepts an omitted
-   * GroupName with the same semantics, so `undefined` passes through.
-   */
   groupNameOf(properties: Record<string, unknown> | undefined): string | undefined {
     const group = properties?.['GroupName'];
     return typeof group === 'string' && group.length > 0 ? group : undefined;
@@ -177,12 +134,10 @@ export class SchedulerScheduleProvider implements ResourceProvider {
     return readIdentity.call(this, name, groupName);
   }
 
-  /** The one wait this provider makes (a read-back retry, a re-list). */
   sleep(ms: number): Promise<void> {
     return deadlineSleep(ms);
   }
 
-  /** Waits before each re-read of {@link creationDateBestEffort}; tests shorten them. */
   readBackDelaysMs: readonly number[] = [500, 1_000];
 
   creationDateBestEffort(
@@ -300,7 +255,6 @@ export class SchedulerScheduleProvider implements ResourceProvider {
     return getAttribute.call(this, physicalId, resourceType, attributeName, logicalId);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return SCHEDULE_READBACK_KEYS;
   }
@@ -318,7 +272,6 @@ export class SchedulerScheduleProvider implements ResourceProvider {
   }
 }
 
-/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
 const SCHEDULE_READBACK_KEYS = [
   'Description',
   'EndDate',

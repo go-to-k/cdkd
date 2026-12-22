@@ -2,12 +2,6 @@ import { type DeployEngine } from '../../deploy-engine.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
-/**
- * go-to-k/cdkd#7538: `UpdateContext.currentRecordObservedProperties`, the
- * pre-deploy reading of what an earlier failed update left unsettled. Only
- * when something is unsettled and the record holds a snapshot (a failed
- * update keeps the record's snapshot, so it predates the attempt).
- */
 export function unsettledObservedContext(
   unsettled: ReadonlySet<string>,
   currentResource: ResourceState
@@ -16,14 +10,6 @@ export function unsettledObservedContext(
   return { currentRecordObservedProperties: currentResource.observedProperties };
 }
 
-/**
- * The record-snapshot fields of an in-place update's `UpdateContext`:
- * go-to-k/cdkd#7538's `currentRecordObservedProperties` (above), plus
- * go-to-k/cdkd#8175's `observedBeforeUpdate` / `readModelOmittedKeys`, set
- * whatever is unsettled, on a `provisionedBy: 'cc-api'` record that holds a
- * snapshot, so Cloud Control can prove an update cleared a declared key the
- * template did not change.
- */
 export function recordObservedContext(
   unsettled: ReadonlySet<string>,
   currentResource: ResourceState
@@ -47,10 +33,6 @@ export function recordObservedContext(
   };
 }
 
-/**
- * The `UpdateContext.markUnsettled` / `markAttempted` sinks of an in-place
- * update (go-to-k/cdkd#5380, #5498), split out of `update-in-place.ts`.
- */
 export function unsettledMarkSinks(
   engine: DeployEngine,
   logicalId: string,
@@ -61,15 +43,11 @@ export function unsettledMarkSinks(
   markAttempted: (path: string, items: readonly string[]) => void;
 } {
   return {
-    // go-to-k/cdkd#5380: the sink lives on the engine, so a mark
-    // outlives this call's promise (deadline race, Ctrl-C, retry).
+    // The sink lives on the engine so a mark outlives this call (deadline race, Ctrl-C, retry).
     markUnsettled: (propertyName: string) => {
       if (typeof propertyName !== 'string' || propertyName === '') return;
-      // Only a top-level key this update sends or the record holds:
-      // anything else names no property this resource has, and the
-      // record must not carry it into every later deploy's diff. (A
-      // name the record already carries unsettled stays by the union
-      // at the failure save.)
+      // Record only top-level keys this update sends or the record holds; anything else would
+      // pollute every later diff.
       if (
         !Object.hasOwn(resolvedProps, propertyName) &&
         !Object.hasOwn(currentResource.properties ?? {}, propertyName)
@@ -86,7 +64,6 @@ export function unsettledMarkSinks(
       }
       marks.add(propertyName);
     },
-    // go-to-k/cdkd#5498: the items a resolved call added, per path.
     markAttempted: (path: string, items: readonly string[]) => {
       if (typeof path !== 'string' || path === '') return;
       let byPath = engine.unsettledItemMarks.get(logicalId);

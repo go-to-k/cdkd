@@ -1,56 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd RDS DB cluster point-in-time and snapshot restores
-# (go-to-k/cdkd#5639).
-#
-# `AWS::RDS::DBCluster` `SourceDBClusterIdentifier`, `RestoreToTime`,
-# `RestoreType`, `UseLatestRestorableTime`, `SourceDbClusterResourceId` and
-# `SnapshotIdentifier` on the SDK route. Before each was wired, cdkd routed such
-# a template to Cloud Control (the keys were SDK-unwired), so phase 3's
-# provisionedBy=sdk assertion is red on a binary without them.
-#
-# What CloudFormation's handler does (the archived
-# aws-cloudformation-resource-providers-rds source, `aws-rds-dbcluster`): a
-# source makes the create a RestoreDBClusterToPointInTime, then a ModifyDBCluster
-# once the cluster is available with the members the restore call has none for
-# (the parameter group, retention, windows, ...; the retention 1 when absent),
-# then EnableHttpEndpoint for a declared Data API. A restore never sets the
-# master user name.
-#
-# Phases:
-#   1. Deploy `Source` (retention 3). provisionedBy=sdk.
-#   2. Wait for the source's latest restorable time, and take a manual cluster
-#      snapshot of it (a template cannot make one), waited to `available`.
-#   3. CDKD_TEST_RESTORE=true + CDKD_TEST_RESTORE_TIME=<that time>:
-#      `PitrCluster` (latest time) and `TimeCluster` (RestoreToTime). Both hold
-#      the source's user name (so they were restored, not created) and the
-#      fixture's own parameter group; `PitrCluster` port 5434, retention 5, the
-#      declared backup window, CopyTagsToSnapshot and the Data API on;
-#      `TimeCluster` retention 1. Both provisionedBy=sdk, and the deploy warned
-#      that each keeps the source's MasterUsername. Likewise `IdCluster`
-#      (`SourceDbClusterResourceId`: the source's resource id, latest time)
-#      and `SnapCluster` (`SnapshotIdentifier`: the manual snapshot), each with
-#      its declared port, parameter group and retention.
-#   4. + CDKD_TEST_UPDATE=true: `PitrCluster` BackupRetentionPeriod 5 -> 6:
-#      the same cluster (resource id), retention 6.
-#   5. Destroy: every cluster, the parameter group, the subnet group, the VPC
-#      and the state are gone; then the manual snapshot (not cdkd's) is deleted.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -71,12 +22,10 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-# Shared S3 VERSION-sweep helpers (issue #2096): the template's literal master
-# password reaches the state records, and the state bucket is versioned.
-# Sourced before the `cd` below, so the first `cleanup` already has it.
+# The state bucket is versioned and state holds the master password. Source before `cd` so
+# `cleanup` has the helper.
 . "${REPO_ROOT}/tests/integration/s3-versions.sh"
 
 cd "$(dirname "$0")"
@@ -90,18 +39,15 @@ PITR_CLUSTER_ID="cdkd-integ-rds-pitr-latest-5639"
 TIME_CLUSTER_ID="cdkd-integ-rds-pitr-time-5639"
 ID_CLUSTER_ID="cdkd-integ-rds-pitr-id-5639"
 SNAP_CLUSTER_ID="cdkd-integ-rds-pitr-snap-5639"
-# The manual snapshot verify.sh takes of the source (fixed: the sweep finds it).
 SNAPSHOT_ID="cdkd-integ-rds-pitr-manual-5639"
 PARAM_GROUP="cdkd-integ-rds-pitr-5639"
 SUBNET_GROUP="cdkd-integ-rds-pitr-5639"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 KEPT_LINE="the restored cluster keeps its source's MasterUsername, not the template's"
-# Sentinel: the line's opening, independent of its wording.
 KEPT_SENTINEL=": the restored cluster"
 
-# Best-effort delete of one cluster, until it is gone. The delete is re-sent
-# each round: a cluster interrupted mid-restore (`creating`) refuses it until
-# it is `available`.
+# Re-send the delete each round: a cluster interrupted mid-restore (`creating`) refuses it until
+# `available`.
 sweep_cluster() { ( # usage: sweep_cluster <cluster id>
   set +eu
   for _ in $(seq 1 120); do
@@ -116,9 +62,6 @@ sweep_cluster() { ( # usage: sweep_cluster <cluster id>
   done
 ) }
 
-# Best-effort teardown of a partial destroy, by fixed name and by the CDK Name
-# tag: the restored clusters, the source, the parameter group, the subnet
-# group, then the VPC leaf-first.
 sweep() { (
   set +eu
   sweep_cluster "${PITR_CLUSTER_ID}"
@@ -126,9 +69,8 @@ sweep() { (
   sweep_cluster "${ID_CLUSTER_ID}"
   sweep_cluster "${SNAP_CLUSTER_ID}"
   sweep_cluster "${SOURCE_ID}"
-  # Not cdkd's: verify.sh made it, so verify.sh deletes it, re-sending the
-  # delete until it is gone (one still `creating` refuses it), so the next run's
-  # create of the same name does not meet it.
+  # The manual snapshot is not cdkd's; re-send the delete until gone, since one still `creating`
+  # refuses it.
   snap_gone=""
   for _ in $(seq 1 60); do
     out="$(aws rds describe-db-cluster-snapshots --db-cluster-snapshot-identifier "${SNAPSHOT_ID}" \
@@ -184,7 +126,7 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
-    # NONCURRENT only, per ../s3-versions.sh; the success path sweeps all.
+    # NONCURRENT only; the success path sweeps all versions.
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   fi
   set -eu
@@ -226,7 +168,6 @@ assert_cluster() { # usage: assert_cluster <phase> <cluster id> <query> <want>
   fi
 }
 
-# A record's field, read from `cdkd state show --json`.
 record_field() { # usage: record_field <logical id> <provisionedBy | properties.Key>
   node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --json \
@@ -245,7 +186,6 @@ assert_record() { # usage: assert_record <phase> <logical id> <field> <want>
   fi
 }
 
-# --- Phase 1: deploy the source --------------------------------------------
 echo "==> Phase 1: deploy the source cluster"
 env -u CDKD_TEST_RESTORE -u CDKD_TEST_UPDATE -u CDKD_TEST_RESTORE_TIME -u CDKD_TEST_SNAPSHOT_ID \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -253,7 +193,6 @@ assert_record "Phase 1" Source provisionedBy sdk
 assert_cluster "Phase 1" "${SOURCE_ID}" MasterUsername cdkdadmin
 assert_cluster "Phase 1" "${SOURCE_ID}" BackupRetentionPeriod 3
 
-# --- Phase 2: the source's latest restorable time ---------------------------
 echo "==> Phase 2: wait for ${SOURCE_ID}'s latest restorable time"
 LATEST=""
 for _ in $(seq 1 60); do
@@ -271,8 +210,8 @@ aws rds create-db-cluster-snapshot --db-cluster-identifier "${SOURCE_ID}" \
   --db-cluster-snapshot-identifier "${SNAPSHOT_ID}" --region "${REGION}" >/dev/null
 SNAP_STATUS=""
 for _ in $(seq 1 90); do
-  # Right after the create the read can answer not-found (eventual
-  # consistency): only that is waited out; any other failure is fatal.
+  # Right after the create the read can answer not-found (eventual consistency); only that is
+  # waited out.
   if ! SNAP_OUT="$(aws rds describe-db-cluster-snapshots --db-cluster-snapshot-identifier "${SNAPSHOT_ID}" \
     --region "${REGION}" --query 'DBClusterSnapshots[0].Status' --output text 2>&1)"; then
     case "${SNAP_OUT}" in
@@ -288,13 +227,10 @@ if [ "${SNAP_STATUS}" != "available" ]; then
   echo "FAIL: Phase 2: snapshot ${SNAPSHOT_ID} is '${SNAP_STATUS}' after 15 minutes, want available" >&2
   exit 1
 fi
-# What SnapCluster restores from, in every later step.
 export CDKD_TEST_SNAPSHOT_ID="${SNAPSHOT_ID}"
-# What TimeCluster restores to, in every later step (a mode-gated resource
-# leaves the template in any step without it).
+# Must stay set in every later step: a mode-gated resource otherwise leaves the template.
 export CDKD_TEST_RESTORE_TIME="${LATEST}"
 
-# --- Phase 3: both restores ---------------------------------------------------
 echo "==> Phase 3: restore PitrCluster (latest time), TimeCluster (${LATEST}), IdCluster (resource id) and SnapCluster (${SNAPSHOT_ID})"
 DEPLOY_LOG="$(mktemp)"
 set +e
@@ -309,10 +245,9 @@ if [ "${DEPLOY_RC}" -ne 0 ]; then
   exit 1
 fi
 for logical in PitrCluster TimeCluster IdCluster SnapCluster; do
-  # The discriminator: a pre-fix binary routes these to Cloud Control.
   assert_record "Phase 3" "${logical}" provisionedBy sdk
-  # Here-strings, not pipes: under pipefail an early `grep -q` exit can
-  # SIGPIPE the upstream grep and read as no match.
+  # Here-strings, not pipes: under pipefail an early `grep -q` exit can SIGPIPE upstream and read
+  # as no match.
   LINES="$(grep -F "${logical}" "${DEPLOY_LOG}" || true)"
   if ! grep -qF "${KEPT_LINE}" <<<"${LINES}"; then
     if grep -qF "${KEPT_SENTINEL}" <<<"${LINES}"; then
@@ -326,34 +261,20 @@ for logical in PitrCluster TimeCluster IdCluster SnapCluster; do
 done
 rm -f "${DEPLOY_LOG}"
 for id in "${PITR_CLUSTER_ID}" "${TIME_CLUSTER_ID}" "${ID_CLUSTER_ID}" "${SNAP_CLUSTER_ID}"; do
-  # The source's user name, not the template's: the cluster was restored.
   assert_cluster "Phase 3" "${id}" MasterUsername cdkdadmin
-  # The fixture's own group: a restore that skipped the follow-up holds the default.
   assert_cluster "Phase 3" "${id}" DBClusterParameterGroup "${PARAM_GROUP}"
   assert_cluster "Phase 3" "${id}" Status available
 done
-# On the restore call.
 assert_cluster "Phase 3" "${PITR_CLUSTER_ID}" Port 5434
 assert_cluster "Phase 3" "${PITR_CLUSTER_ID}" CopyTagsToSnapshot True
-# On the follow-up ModifyDBCluster, then EnableHttpEndpoint.
 assert_cluster "Phase 3" "${PITR_CLUSTER_ID}" BackupRetentionPeriod 5
 assert_cluster "Phase 3" "${PITR_CLUSTER_ID}" PreferredBackupWindow 05:00-05:30
 assert_cluster "Phase 3" "${PITR_CLUSTER_ID}" HttpEndpointEnabled True
-# None declared: the follow-up sends 1, as CloudFormation fills it (the source
-# holds 3). INFERRED, not measured: whether a restore without the follow-up
-# keeps the source's 3 is unknown, so this alone may not prove the follow-up
-# ran (the parameter group and PitrCluster's retention 5 do). The value is
-# printed into the run log either way.
 TIME_RETENTION="$(cluster_field "${TIME_CLUSTER_ID}" BackupRetentionPeriod)"
 echo "    TimeCluster BackupRetentionPeriod=${TIME_RETENTION} (source 3)"
 assert_cluster "Phase 3" "${TIME_CLUSTER_ID}" BackupRetentionPeriod 1
-# go-to-k/cdkd#5639: IdCluster, named by the source's resource id. Its port
-# rides the restore call, its retention the follow-up.
 assert_cluster "Phase 3" "${ID_CLUSTER_ID}" Port 5436
 assert_cluster "Phase 3" "${ID_CLUSTER_ID}" BackupRetentionPeriod 2
-# SnapCluster, from the manual snapshot: the port rides
-# RestoreDBClusterFromSnapshot alone; the retention and backup window only the
-# follow-up ModifyDBCluster (CopyTagsToSnapshot rides both).
 assert_cluster "Phase 3" "${SNAP_CLUSTER_ID}" Port 5435
 assert_cluster "Phase 3" "${SNAP_CLUSTER_ID}" CopyTagsToSnapshot True
 assert_cluster "Phase 3" "${SNAP_CLUSTER_ID}" BackupRetentionPeriod 4
@@ -361,7 +282,6 @@ assert_cluster "Phase 3" "${SNAP_CLUSTER_ID}" PreferredBackupWindow 06:00-06:30
 PITR_RESOURCE_ID="$(cluster_field "${PITR_CLUSTER_ID}" DbClusterResourceId)"
 echo "    all four restored (source user name, own parameter group, declared and default retention), provisionedBy=sdk"
 
-# --- Phase 4: an in-place update of a restored cluster ------------------------
 echo "==> Phase 4: PitrCluster BackupRetentionPeriod 5 -> 6"
 CDKD_TEST_RESTORE=true CDKD_TEST_UPDATE=true \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -370,13 +290,11 @@ assert_cluster "Phase 4" "${PITR_CLUSTER_ID}" BackupRetentionPeriod 6
 assert_record "Phase 4" PitrCluster provisionedBy sdk
 echo "    PitrCluster updated in place (same resource id, retention 6)"
 
-# --- Phase 5: destroy ---------------------------------------------------------
 echo "==> Phase 5: destroy"
 CDKD_TEST_RESTORE=true CDKD_TEST_UPDATE=true \
   node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 for id in "${PITR_CLUSTER_ID}" "${TIME_CLUSTER_ID}" "${ID_CLUSTER_ID}" "${SNAP_CLUSTER_ID}" "${SOURCE_ID}"; do
-  # cdkd's destroy returns once AWS took the delete; wait out `deleting`.
   for _ in $(seq 1 90); do
     gone_probe aws rds describe-db-clusters --db-cluster-identifier "${id}" --region "${REGION}" && break
     sleep 10
@@ -385,8 +303,6 @@ for id in "${PITR_CLUSTER_ID}" "${TIME_CLUSTER_ID}" "${ID_CLUSTER_ID}" "${SNAP_C
 done
 assert_gone "RDS parameter group ${PARAM_GROUP} still exists after destroy" aws rds describe-db-cluster-parameter-groups --db-cluster-parameter-group-name "${PARAM_GROUP}" --region "${REGION}"
 assert_gone "RDS subnet group ${SUBNET_GROUP} still exists after destroy" aws rds describe-db-subnet-groups --db-subnet-group-name "${SUBNET_GROUP}" --region "${REGION}"
-# A tag-filtered listing answers empty, not not-found: a strict capture, so a
-# failed read fails the run rather than reading as zero.
 VPC_LEFT="$(aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Values=${STACK}/Vpc" \
   --query 'Vpcs[].VpcId' --output text)"
 if [ -n "${VPC_LEFT}" ]; then
@@ -395,7 +311,6 @@ if [ -n "${VPC_LEFT}" ]; then
 fi
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    clusters, parameter group, subnet group, VPC and state all gone"
-# The manual snapshot outlives the source; verify.sh made it, so it deletes it.
 aws rds delete-db-cluster-snapshot --db-cluster-snapshot-identifier "${SNAPSHOT_ID}" \
   --region "${REGION}" >/dev/null
 for _ in $(seq 1 60); do

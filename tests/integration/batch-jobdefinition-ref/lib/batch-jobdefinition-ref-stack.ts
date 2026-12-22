@@ -6,22 +6,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
-/**
- * Issue #7285: `Ref` of a Batch job definition is its revision ARN, which
- * `aws-cdk-lib` exposes as `jobDefinitionArn` and splits for
- * `jobDefinitionName`. Cloud Control names the job definition by its name, so
- * cdkd used to resolve the `Ref` to the bare name: the ARN-scoped IAM
- * statement below failed with `MalformedPolicyDocumentException`.
- *
- * `CDKD_TEST_UPDATE=true` changes the container command, which registers a new
- * revision in place; the policy, the parameter and the output must move to it.
- *
- * `CDKD_TEST_FAIL=true` also declares a queue AWS rejects (retention out of
- * range), ordered after the readers, so the job definition and its readers
- * update first and the automatic rollback reverts them (issue #7292).
- *
- * covers: AWS::Batch::JobDefinition
- */
+/** covers: AWS::Batch::JobDefinition */
 export class BatchJobDefinitionRefStack extends cdk.Stack {
   public readonly jobDefinition: batch.EcsJobDefinition;
 
@@ -63,7 +48,8 @@ export class BatchJobDefinitionRefStack extends cdk.Stack {
         queueName: `${this.stackName}-failing-queue`,
         messageRetentionPeriod: 9999999,
       });
-      // The role's subtree includes its default policy, the policy reader.
+      // The role's subtree includes its default policy (a reader), so the failing queue is ordered
+      // after it.
       failing.node.addDependency(arnParam, submitter);
     }
 
@@ -73,10 +59,6 @@ export class BatchJobDefinitionRefStack extends cdk.Stack {
   }
 }
 
-/**
- * Imports the producer's `jobDefinitionArn` (CDK turns the reference into an
- * `Export` and an `Fn::ImportValue`), so the producer's export is in use.
- */
 export class BatchJobDefinitionRefConsumerStack extends cdk.Stack {
   constructor(scope: Construct, id: string, producer: BatchJobDefinitionRefStack, props?: cdk.StackProps) {
     super(scope, id, props);

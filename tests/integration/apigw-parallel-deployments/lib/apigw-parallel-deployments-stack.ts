@@ -2,23 +2,12 @@ import * as cdk from 'aws-cdk-lib';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import type { Construct } from 'constructs';
 
-/** How many deployments are created in parallel (verify.sh asserts the same count). */
+/** verify.sh asserts the same count. */
 export const DEPLOYMENT_COUNT = 5;
 
 /**
- * go-to-k/cdkd#7793: several `AWS::ApiGateway::Deployment`s of ONE REST API,
- * created in parallel. API Gateway runs one deployment per REST API at a time
- * and refuses a concurrent `CreateDeployment` with `ConflictException: Another
- * Deployment is in progress for rest api with id <id> . Please try again
- * later.`; CloudFormation creates such a stack fine, and cdkd now retries that
- * refusal. Each deployment depends only on the method, so the DAG releases all
- * five at once.
- *
- * A PROBABILISTIC regression net, not a deterministic one: API Gateway's
- * CreateDeployment rate limit and the SDK's own retries space the calls, so
- * on a binary without the retry about half the runs went red (measured 7/14
- * at one method; 0/9 with 40 or 80 methods, which only widened the spacing).
- *
+ * Probabilistic net for the concurrent CreateDeployment ConflictException; adding methods spaces
+ * the calls out and hides it.
  * covers: AWS::ApiGateway::RestApi
  * covers: AWS::ApiGateway::Method
  * covers: AWS::ApiGateway::Deployment

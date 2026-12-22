@@ -1,7 +1,3 @@
-/**
- * `cdkd drift`: `--revert`: the per-stack driver and its summary.
- * Split out of `../drift.ts`, which re-exports the public names.
- */
 import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
@@ -85,34 +81,10 @@ import {
   revertCommandLine,
 } from './plan.js';
 
-/**
- * `--revert`: AWS ← state.
- *
- * For each drifted resource that passes the checks, call `provider.update(logicalId, physicalId,
- * resourceType, properties /*new*\/, previousProperties /*old*\/)` with:
- *   - `properties` = `buildRevertNewProperties(...)` — the AWS-current
- *     snapshot with the drifted top-level subtrees overlaid by the
- *     state-recorded `observedProperties`. Non-drifted keys carry their
- *     AWS-current values, so a diff-based provider's update sees
- *     `newVal === oldVal` and produces no AWS-side mutation for them
- *     (load-bearing — see helper docstring for why "drifted-only
- *     partial" is not safe).
- *   - `previousProperties` = AWS-current properties (the previous-known
- *     truth, captured during the drift read so we don't re-issue it).
- *
- * Per-resource failures are collected and surface as `PartialFailureError`
- * (exit 2) at the end. The run records provider-reported narrowings
- * ({@link collectNarrowedTopLevelKeys}, #1644) and checks for remaining drift.
- *
- * The per-stack lock is acquired before any update so a concurrent
- * `cdkd deploy` cannot race the in-flight property changes.
- */
 export async function runRevert(
   reports: StackDriftReport[],
-  // go-to-k/cdkd#4283: each stack's WRITES go through its own region's clients
-  // and providers, as its detection reads do. Through the command's registry a
-  // stack in another region was updated in the wrong one, and an upsert there
-  // (`PutMetricAlarm`, `PutParameter`, `PutRule`) created an untracked twin.
+  // Writes must use the stack's own region: an upsert in the wrong region creates an untracked
+  // twin.
   regionScope: (region: string) => { clients: AwsClients; registry: ProviderRegistry },
   stateBackend: S3StateBackend,
   stateConfig: { bucket: string; prefix: string },
@@ -124,44 +96,22 @@ export async function runRevert(
     concurrency?: number;
     profile?: string | undefined;
   },
-  // go-to-k/cdkd#7025 step 6: re-runs the command's own detection on a stack,
-  // so the verification compares with the same pipeline `cdkd drift` does.
   redetect: RevertRedetect
 ): Promise<false | void> {
   const logger = getLogger();
-  // Issue #2230: see the note in `runAccept`.
   const out = humanTextSink(options.json);
-  // The recovery command a contention message suggests must resolve to the
-  // SAME lock object this command was working on — `cdkd force-unlock`
-  // re-resolves the bucket from the ambient profile otherwise (issue #2170).
   const lockRecovery: LockRecoveryContext = {
     profile: options.profile,
     stateBucket: stateConfig.bucket,
     statePrefix: stateConfig.prefix,
   };
 
-  // go-to-k/cdkd#6498: the write-only properties each Cloud Control routed
-  // update also sends, looked up ONCE so the plan (printed before the
-  // confirmation) and the update read the same names. One lookup per region
-  // and type, in that stack's own region scope, as the update's own is.
-  // go-to-k/cdkd#8610: changes under a key AWS was never seen taking leave the plan.
+  // Look up write-only names once, so the confirmed plan and the update read the same names.
   const unappliedRefusals = await refuseUnappliedMarkChanges(reports, regionScope);
   const writeOnlyResend = new Map<DriftedOutcome, readonly string[]>();
-  // go-to-k/cdkd#8427: the SDK-routed ones among them, filled on both sides.
   const writeOnlyFilled = new Set<DriftedOutcome>();
-  // go-to-k/cdkd#7240: Cloud Control routed outcomes whose lookup failed and
-  // whose type cdkd's committed registry snapshot does not carry (#7253). The
-  // update cannot be built without the names: the send bag is the readback,
-  // which holds no write-only value, so the update would either leave the
-  // template's out (a handler default applied, #6498; a model AWS refuses, as
-  // an EventBridge connection's `AuthParameters` without its password under a
-  // DescribeType throttle storm) or re-add a key readback-shaped. Refused
-  // before any update, in the plan and in the run.
   const writeOnlyUnknown = new Set<DriftedOutcome>();
   const siblingRefusals = new Map<DriftedOutcome, string>();
-  // go-to-k/cdkd#8506: a masked member with no value to send; refused in the plan and the run.
-  // Also an update Cloud Control refuses whatever the patch (#8754), which the
-  // run counts as update-not-supported (`ccUpdateRefused`).
   const maskedRefusals = new Map<DriftedOutcome, string>();
   const ccUpdateRefused = new Set<DriftedOutcome>();
   const typesByReport = new Map(reports.map((report) => [report, stackResourceTypes(report)]));
@@ -194,13 +144,6 @@ export async function runRevert(
           provisionedBy: record.provisionedBy,
         });
         if (provisionedBy !== 'cc-api') {
-          // go-to-k/cdkd#8427: an SDK provider's update is built from the
-          // read too; the keys whose template value it fills at a nested
-          // write-only position its provider declares unreadable, where
-          // neither side holds one (`write-only-gaps.ts`). From the settled
-          // paths (the committed snapshot until a lookup settles): no
-          // lookup. Not on AWS Emulator, whose OIDC refusal
-          // (go-to-k/cdkd#8399) stands as it is.
           if (awsEndpointOverrideActive()) return [];
           const names = sdkRevertWriteOnlyNames(
             record.properties,
@@ -212,19 +155,12 @@ export async function runRevert(
             ),
             record.observedProperties ?? record.properties ?? {}
           );
-          // Both sides take the same value, so the names are no write of their
-          // own: the sibling check reads the payload the update sends
-          // (`applyRevertUpdate`), not these names.
           if (names.length > 0) {
             writeOnlyResend.set(o, names);
             writeOnlyFilled.add(o);
           }
           return [];
         }
-        // go-to-k/cdkd#8754: an update Cloud Control refuses (a required
-        // write-only create-only key, or a go-to-k/cdkd#8140 row the record
-        // and the live values meet); refused in the plan and the run, as
-        // `maskedRefusals` are. No AWS call.
         const ccRefused = ccUpdateRefusedRevertReason(
           o.resourceType,
           record.properties ?? {},
@@ -242,22 +178,14 @@ export async function runRevert(
         }
         let lookup = byType.get(o.resourceType);
         if (!lookup) {
-          // go-to-k/cdkd#7240: a failed lookup is asked once more (a fresh
-          // throttle-retry budget), then answered from the snapshot. The live
-          // variant, so the retry and the warning below see the failure.
           lookup = runWithStackAwsClients(scope.clients, async () => {
             const first = await tryGetLiveTopLevelWriteOnlyProperties(o.resourceType);
             const names = first ?? (await tryGetLiveTopLevelWriteOnlyProperties(o.resourceType));
-            // An emulator registry miss is no failure: the update reads it as
-            // "none" too, and no permission would help (#6249).
             if (names === undefined && isWriteOnlyEmulatorRegistryMissType(o.resourceType)) {
               reportAwsEmulatorRegistryMiss(o.resourceType, 'the revert sends no write-only value');
               return new Set<string>();
             }
             if (names !== undefined) return names;
-            // go-to-k/cdkd#7253: the committed registry snapshot answers, as it
-            // does for the update's own lookup; a type it does not carry stays
-            // refused below.
             const snapshot = getSnapshotTopLevelWriteOnlyProperties(o.resourceType);
             if (snapshot !== undefined) {
               logger.warn(
@@ -282,10 +210,6 @@ export async function runRevert(
               writeOnlyNames,
               o
             );
-            // go-to-k/cdkd#8506: a declared member the read masks goes back from
-            // the template too; one cdkd has no value for refuses, in the plan.
-            // The keys are sent whole, so one holding a mask or an intrinsic
-            // anywhere has no value to send (the write-only names' own filter).
             const masked = maskedMemberPaths(o.resourceType);
             const maskedKeys = new Set(masked.map((path) => path[0]!));
             const sendable = revertWriteOnlyResendNames(
@@ -311,8 +235,6 @@ export async function runRevert(
     )
   );
 
-  // go-to-k/cdkd#8655: a revert sending the id of a resource this run found
-  // deleted; refused in the plan and before any update. No AWS call.
   const deletedRefRefusals = deletedReferenceRefusals(
     reports,
     (o, report) =>
@@ -327,12 +249,6 @@ export async function runRevert(
     (o) => writeOnlyUnknown.has(o) || siblingRefusals.has(o) || maskedRefusals.has(o)
   );
 
-  // go-to-k/cdkd#7989: Cloud Control routed outcomes whose revert would
-  // change a create-only property. Cloud Control refuses any patch touching
-  // one, so the update could never succeed; refused in the plan and before
-  // any update. An SDK provider decides its own create-only paths (IAM keeps
-  // the recorded name and reverts the rest; others refuse with the re-create
-  // remedy), so it is left to them.
   const createOnlyDrift = new Map<DriftedOutcome, readonly string[]>();
   await Promise.all(
     reports.flatMap((report) =>
@@ -346,7 +262,6 @@ export async function runRevert(
         )
           return [];
         const record = report.state.resources[o.logicalId];
-        // Refused before this arm in the plan and the run, so not looked up.
         if (!record || record.observedBaselineRefused === true) return [];
         const scope = regionScope(report.region);
         const { provisionedBy } = scope.registry.getProviderFor({
@@ -365,9 +280,6 @@ export async function runRevert(
     )
   );
 
-  // A drifted key unset at capture needs a known reset or an update
-  // that restores its alternate (#8266). Otherwise refuse the resource in
-  // the plan and before any update. No AWS call.
   const unsetKeys = new Map<DriftedOutcome, UnsetKeyRevert>();
   for (const report of reports) {
     for (const o of report.outcomes) {
@@ -386,7 +298,6 @@ export async function runRevert(
         resourceType: o.resourceType,
         provisionedBy: record.provisionedBy,
       });
-      // go-to-k/cdkd#8234: an SDK provider's read lists the keys it declares.
       const split = unsetKeyRevertSplit(
         o.resourceType,
         record,
@@ -456,18 +367,12 @@ export async function runRevert(
     totalSiblingRefused: 0,
     totalUnsupported: 0,
     totalSucceeded: 0,
-    // Issue #1914: apart from `totalFailed` ("AWS update failure"): these never
-    // reached `provider.update`.
     totalUnresolvable: 0,
     reverted: [],
   };
-  // go-to-k/cdkd#6824: stacks whose write-ahead state save failed. Counted
-  // apart from `totalFailed` (an AWS update failure): no update ran on them.
   const writeAheadFailedStacks: string[] = [];
 
   for (const report of reports) {
-    // Issue #2135: exhaustive for the same reason `--accept` is — and the
-    // stakes are higher here, since this is the arm that WRITES to AWS.
     const driftedOutcomes = report.outcomes.flatMap((o) =>
       matchOutcome<DriftedOutcome[]>(o, {
         drifted: (d) => {
@@ -475,7 +380,6 @@ export async function runRevert(
           const logError = (line: string): void => logger.error(line);
           if (!noteUnappliedRefusal({ outcome: d, refusal: refusal8610, blocked, tally, logError }))
             return [];
-          // No write-ahead attestation change for a refused resource.
           const masked = maskedRefusals.get(d);
           if (masked && ccUpdateRefused.has(d)) {
             tally.totalUnsupported++;
@@ -506,15 +410,10 @@ export async function runRevert(
           logger.warn(siblingRevertWarning(report, d, refusal));
           return [];
         },
-        // Only a drifted outcome has a state value to push back; a `notCompared`
-        // one has no known value to write (the #2108 defect).
         clean: () => [],
         notCompared: () => [],
         unsupported: () => [],
         skipped: () => [],
-        // Refused by name before this runs (`refuseDeletedForRemediation`,
-        // go-to-k/cdkd#4283): there is no AWS-current value for a resource
-        // AWS reports gone, and nothing here can recreate one.
         deleted: () => [],
       })
     );
@@ -523,8 +422,6 @@ export async function runRevert(
     }
     const scope = regionScope(report.region);
     await runWithStackAwsClients(scope.clients, async () => {
-      // Check the boolean (issue #2161): `acquireLock` returns `false` for a live
-      // foreign lock; throwing on `!acquired` aborts before any provider call.
       const acquired = await lockManager.acquireLock(
         report.stackName,
         report.region,
@@ -541,46 +438,20 @@ export async function runRevert(
           })
         );
       }
-      // Provider-reported narrowings, keyed by logical id (issue #1644).
-      // Collected inside the concurrent tasks and applied to state ONCE, under
-      // the same lock, after they all settle.
       const narrowedByLogicalId = new Map<string, Record<string, unknown>>();
-      // go-to-k/cdkd#4476: the identity half of each revert's answer — the
-      // physical id and the redacted `attributes` the record takes from
-      // `update()`'s result, keyed by logical id and present only where they
-      // differ from the record. Applied in the same single write as the
-      // narrowings above.
       const reRecordedByLogicalId = new Map<
         string,
         { physicalId: string; attributes: Record<string, unknown> | undefined }
       >();
-      // go-to-k/cdkd#5380: the reverted records whose `unsettledProperties`
-      // the same write clears.
       const settledByRevert = new Map<string, ResourceState>();
-      // Issue #1914: one resolver per stack, re-resolving the secret expressions
-      // the state baseline stores so the provider is handed the concrete value.
-      // Deliberately NOT the drift-detection run's map: that one is keyed
-      // plaintext -> expression (the redaction direction), and a revert needs the
-      // resolution direction, against AWS as it is NOW rather than as it was when
-      // the report was built.
-      //
-      // Issue [#2108](https://github.com/go-to-k/cdkd/issues/2108): a BAG of
-      // resolvers, one per region that must answer, because this is the arm that
-      // WRITES. `desiredProperties` goes straight to `provider.update`, so a
-      // reference re-resolved in the wrong region does not fail — it succeeds
-      // with a foreign credential and installs it on a live resource. Each
-      // reference is routed by `classifyReplaySecretRegion`, and a reference
-      // whose origin cannot be established is REFUSED before any update.
+      // Resolve each secret reference in its origin region: the wrong region can succeed and
+      // install a foreign credential on a live resource.
       try {
-        // go-to-k/cdkd#6824: before any send, so a revert killed after AWS
-        // took the current secret version leaves no record attesting another.
-        // A failed write reverts nothing on this stack and counts its drifted
-        // resources failed; under `--all` the other stacks still revert.
+        // Must run before any send, so a killed revert leaves no record attesting an outdated
+        // secret version.
         try {
           await writeAheadRevertAttestations(
             report,
-            // A resource refused for its failed write-only lookup is sent
-            // nothing, so its attestation stays (#7240).
             driftedOutcomes
               .filter(
                 (o) =>
@@ -601,12 +472,7 @@ export async function runRevert(
           return;
         }
         const revertSecretResolvers = new DriftSecretResolvers(report.region);
-        // The foreign-region evidence for this stack, as the detection site read
-        // it — a nested child's ancestors included (go-to-k/cdkd#4213).
         const revertProducerRegions = report.producerRegions;
-        // go-to-k/cdkd#3869: each revert runs under the resource's printing bag,
-        // so a name derived from a secret is masked on every line it logs: the
-        // provider's own, the retry lines and the failure line naming AWS's text.
         const tasks = driftedOutcomes.map(
           (outcome) => () =>
             withPrintingSecrets(
@@ -635,17 +501,6 @@ export async function runRevert(
 
         await runWithConcurrency(tasks, concurrency);
 
-        // Persist the provider-reported narrowings (issue #1644), still under
-        // the stack lock. Written to the SAME field the drift comparator uses as
-        // its baseline — `observedProperties` when the resource has one, else
-        // `properties` — exactly as `--accept` does, so the next `cdkd drift`
-        // compares AWS against what the provider said it delivered. `properties`
-        // is left alone when an observed capture exists: it is the user's
-        // last-deployed TEMPLATE intent, and a narrowing is an AWS-side fact,
-        // not a template edit.
-        //
-        // The same write carries each revert's returned identity
-        // (go-to-k/cdkd#4476), applied after the narrowing to the same record.
         if (
           narrowedByLogicalId.size > 0 ||
           reRecordedByLogicalId.size > 0 ||
@@ -656,8 +511,6 @@ export async function runRevert(
           for (const [logicalId, settled] of settledByRevert) {
             const existing = resources[logicalId];
             if (!existing) continue;
-            // go-to-k/cdkd#5498: a name the revert kept keeps its attempted
-            // items (`withUnprovenUnsettled` carried them onto `settled`).
             resources[logicalId] = {
               ...withUnsettledProperties(
                 withoutUnsettledProperties(existing),
@@ -668,8 +521,6 @@ export async function runRevert(
             settledCount++;
           }
           let recordedCount = 0;
-          // go-to-k/cdkd#7158: the live readback each reverted resource was
-          // compared against, to learn its secret values for the baseline mask.
           const liveByLogicalId = new Map<string, Record<string, unknown>>();
           for (const o of report.outcomes) {
             if (o.kind === 'drifted') liveByLogicalId.set(o.logicalId, o.awsProperties);
@@ -685,42 +536,23 @@ export async function runRevert(
             >;
             let changed = false;
             for (const [key, value] of Object.entries(delta)) {
-              // ONLY a key the baseline already declares may move. The bag sent
-              // to `update()` starts as the AWS-CURRENT snapshot, so it carries
-              // keys the baseline never had (an out-of-band tag, an AWS-computed
-              // field); a provider that echoes one back in a changed shape would
-              // otherwise INSERT it into state — `--revert` behaving like
-              // `--accept`, the thing the per-key delta exists to prevent.
+              // Only keys the baseline already declares may move; inserting an AWS echo would turn
+              // --revert into --accept.
               if (!hasOwnKey(newBaseline, key)) continue;
               if (value === undefined) {
                 delete newBaseline[key];
                 changed = true;
                 continue;
               }
-              // A VALUE is recorded only against an `observedProperties`
-              // baseline. Without one the baseline is the raw TEMPLATE, and
-              // `buildRevertNewProperties` ran in `preserveUntemplated` mode —
-              // so the value that was sent deliberately carries every AWS-
-              // authored path the template never declared. Writing it into
-              // `properties` would make the DESIRED baseline describe AWS-side
-              // values and silently disable the #1160 absent-field removal
-              // derivation, which reads that side (`.claude/rules/providers.md`:
-              // what you return is what you SENT, AWS-side defaults belong in
-              // `observedProperties`). A DROP is still safe there — it removes,
-              // never imports — so the loop this fix exists to break still
-              // closes for the shape that actually produces it.
+              // On a template-only baseline record drops only: sent values carry AWS-authored
+              // paths that would corrupt `properties`.
               if (!hasObserved) continue;
               defineOwnKey(newBaseline, key, value);
               changed = true;
             }
             if (!changed) continue;
             recordedCount++;
-            // go-to-k/cdkd#4043 Phase C: the delta carries the value the revert
-            // SENT at a marked coordinate (the live value kept there), which
-            // the value arm misses for a number or a value under 4 characters.
             const live = liveByLogicalId.get(logicalId);
-            // The live readback teaches the echo mask its values; the written
-            // bag stays `newBaseline`, masked further.
             const writtenBaseline = maskMarkedNoEchoBaseline(
               newBaseline,
               existing,
@@ -730,9 +562,6 @@ export async function runRevert(
             resources[logicalId] = hasObserved
               ? { ...existing, observedProperties: writtenBaseline }
               : { ...existing, properties: writtenBaseline };
-            // go-to-k/cdkd#7158: an echo of a secret under a key the template
-            // lacks, in what this writes, is masked and named, as every other
-            // readback writer does.
             if (hasObserved) {
               resources[logicalId] = withOffTemplateEchoesMasked(
                 resources[logicalId]!,
@@ -746,9 +575,6 @@ export async function runRevert(
             const existing = resources[logicalId];
             if (!existing) continue;
             reRecordedCount++;
-            // Absent rather than `undefined` when the answer dropped them —
-            // `recordAfterRollbackUpdate`'s shape for a replaced resource that
-            // reported none.
             const { attributes: _replaced, ...rest } = existing;
             resources[logicalId] = {
               ...rest,
@@ -758,8 +584,6 @@ export async function runRevert(
           }
 
           if (recordedCount === 0 && reRecordedCount === 0 && settledCount === 0) {
-            // Every reported narrowing was on a key state does not track, or was
-            // a value on a template-only baseline — nothing to persist.
             return;
           }
           const recordedParts: string[] = [];
@@ -780,18 +604,8 @@ export async function runRevert(
           }
           const recordedWhat = recordedParts.join(' and ');
 
-          // `skippedOutputs` (issue #2740) is dropped here for the same reason
-          // `--accept` drops it above: every writer that rebuilds state OUTSIDE
-          // a deploy drops it, without a per-writer argument about whether this
-          // one can repair an output. Three such arguments were written for this
-          // field; two were shown wrong, and whether a deletion here can make an
-          // output resolve (by exposing an attribute of the same name, or by
-          // removing a hit the lookup already falls through past) was not
-          // settled — so this arm drops on the rule, not on a verdict.
+          // Every writer that rebuilds state outside a deploy drops `skippedOutputs`.
           const { skippedOutputs: _droppedByRevert, ...carriedState } = report.state;
-          // go-to-k/cdkd#7292: a revert of a Batch job definition registers a
-          // new revision (an EC2 instance's stop / start gives it a new
-          // address); the recorded outputs follow it, as after a rollback.
           const moves = revisionMovesOfReRecords(report.state.resources, reRecordedByLogicalId);
           const newState: StackState = {
             ...carriedState,
@@ -806,23 +620,13 @@ export async function runRevert(
           if (report.migrationPending) {
             saveOptions.migrateLegacy = true;
           }
-          // BEST-EFFORT, unlike `--accept`'s write. There the state write IS the
-          // operation; here AWS has ALREADY been reverted and this is a secondary
-          // convergence step, so a failure must not abort the command — under
-          // `--all` a throw here would skip every later stack's revert entirely,
-          // which is a regression against the pre-#1644 behavior of not writing
-          // at all. The warn path costs two things: a narrowing re-surfaces on
-          // the next `cdkd drift` (the pre-#1644 state), and a returned identity
-          // (go-to-k/cdkd#4476) is lost, which a re-run cannot repair because
-          // the revert landed — the warning below says both.
+          // Best-effort: AWS is already reverted, and throwing here would skip later stacks under
+          // --all.
           try {
             await stateBackend.saveState(report.stackName, report.region, newState, saveOptions);
             logger.info(
               `✓ State updated for ${report.stackName} (${report.region}): recorded ${recordedWhat}.`
             );
-            // go-to-k/cdkd#7292: the moved value's readers are not drifted (AWS
-            // holds what their records say), so they are not reverted: a deploy
-            // re-resolves them against the value recorded here.
             const left = moves.size === 0 ? [] : readersLeftOnOldRevision(resources, moves);
             if (left.length > 0) {
               logger.warn(
@@ -830,9 +634,6 @@ export async function runRevert(
               );
             }
           } catch (err) {
-            // Same treatment as site 2, and the same gate. The untrusted value in
-            // this block is the STATE-WRITE error message -- the provider update
-            // already succeeded; this is `saveState` failing after it.
             const revertAgain = revertCommandLine(report.stackName, report.region);
             const unrecorded = [
               ...(recordedCount > 0 ? ['the value the provider actually applied'] : []),
@@ -844,9 +645,7 @@ export async function runRevert(
             logger.warn(
               `Reverted ${report.stackName} (${report.region}), but could not record ${unrecorded}: ` +
                 `${describeAwsFailure(err).detail}.` +
-                // Before the narrowing's tail, whose `Revert with:` line must
-                // print last. No re-run helps here: the revert landed, so the
-                // next drift reports no difference to revert.
+                // Keep this before the narrowing text, whose `Revert with:` line must print last.
                 (reRecordedCount > 0
                   ? ` The state record still holds the physical id and attributes from before ` +
                     `the revert, which a later 'Fn::GetAtt' and 'cdkd export' read. Re-running the ` +
@@ -874,9 +673,6 @@ export async function runRevert(
     });
   }
 
-  // go-to-k/cdkd#7025 step 6: AWS can accept an update without applying a
-  // value it was sent, so each stack with a reverted resource is re-read,
-  // after its lock is released, and compared again. Read-only.
   let totalNotApplied = 0;
   let totalWithheld = 0;
   let totalUnverified = 0;
@@ -907,27 +703,18 @@ export async function runRevert(
   );
 }
 
-/** The per-run counters {@link runRevert} prints its summary from. */
 export interface RevertTally {
   totalFailed: number;
   totalSiblingRefused: number;
   totalUnsupported: number;
   totalSucceeded: number;
   totalUnresolvable: number;
-  /** go-to-k/cdkd#8610: resources with a key refused for an unapplied-write mark. */
   totalUnappliedRefused?: number;
-  /** go-to-k/cdkd#8655: resources whose revert names a resource deleted outside cdkd. */
   totalDeletedRefRefused?: number;
-  /** go-to-k/cdkd#8807: resources whose feature status could not be read; no update was sent. */
   totalFeatureStatusUnread?: number;
-  /**
-   * go-to-k/cdkd#7025 step 6: every resource counted in `totalSucceeded`, with
-   * the drifted paths its revert sent, for the post-revert verification.
-   */
   reverted: RevertedResource[];
 }
 
-/** What one drifted resource's revert reads from {@link runRevert}'s scope. */
 export interface RevertDriftedOutcomeArgs {
   stackTypes: ReadonlySet<string>;
   logger: ConsoleLogger;
@@ -943,25 +730,8 @@ export interface RevertDriftedOutcomeArgs {
   >;
   settledByRevert: Map<string, ResourceState>;
   outcome: DriftedOutcome;
-  /**
-   * The write-only properties this update also sends (go-to-k/cdkd#6498),
-   * from the lookup the plan printed; `[]` off a Cloud Control route.
-   */
   writeOnlyResend: readonly string[];
-  /**
-   * The type's write-only lookup failed twice (go-to-k/cdkd#7240): the
-   * resource is refused before `provider.update`, as the plan said.
-   */
   writeOnlyLookupFailed: boolean;
-  /**
-   * The create-only paths this revert would change (go-to-k/cdkd#7989): the
-   * resource is refused before `provider.update`, as the plan said.
-   */
   createOnlyDrift: readonly string[];
-  /**
-   * The drifted keys that were unset at capture (go-to-k/cdkd#8224): a
-   * `refused` one refuses the resource before `provider.update`, as the plan
-   * said; `reset` ones are sent absent. Absent when there are none.
-   */
   unsetKeys: UnsetKeyRevert | undefined;
 }

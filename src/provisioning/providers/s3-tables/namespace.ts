@@ -16,12 +16,6 @@ import { compositeIdFormatMessage, packCompositeId } from '../../composite-id.js
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import { S3_TABLES_NAMESPACE_ID_FORMAT } from './shared.js';
 
-// ─── AWS::S3Tables::Namespace ─────────────────────────────────────
-
-/**
- * `createNamespace()`'s checks before any AWS call, shared with
- * `refuseCreate` (go-to-k/cdkd#7627).
- */
 export function createNamespacePreflight(
   this: S3TablesProvider,
   logicalId: string,
@@ -38,14 +32,6 @@ export function createNamespacePreflight(
     );
   }
 
-  // The CFn schema types `Namespace` as a STRING — live `DescribeType`,
-  // us-east-1, 2026-08-13: `definitions.Namespace = {"type": "string"}` —
-  // and CDK 2.x's `s3tables.CfnNamespace` matches it, accepting a plain
-  // `string` and emitting it as a string (not a singleton array). AWS's
-  // CreateNamespace API takes an array. An array IS still reachable in a
-  // template via `addPropertyOverride('Namespace', [...])`, so both wire
-  // shapes are accepted here (issue #1771 corrected the earlier claim that
-  // the schema itself typed this `List<String>`).
   const rawNs = properties['Namespace'];
   let namespaceName: string | undefined;
   if (Array.isArray(rawNs) && rawNs.length > 0 && typeof rawNs[0] === 'string') {
@@ -61,17 +47,6 @@ export function createNamespacePreflight(
     );
   }
 
-  // Refuse a `|` in either segment BEFORE `CreateNamespace` runs (issue
-  // #1672), so the refusal cannot orphan a namespace AWS already holds.
-  // Neither segment is realistically pipe-capable — a table-bucket ARN is
-  // structurally `|`-free, and S3 Tables constrains a namespace name to
-  // lowercase alphanumerics and underscores — so this is uniform
-  // defense-in-depth rather than a live hazard. The replay downgrade is
-  // wired anyway: `.claude/rules/providers.md` records a MISSING `context`
-  // parameter as its own failure mode (no type error, no warning, just a
-  // refusal that still fires on a replay — the `SNSTopicProvider` case), and
-  // three lines retire the burden of re-deriving the unreachability argument
-  // every time this file is read.
   const physicalId = packCompositeId(
     resourceType,
     logicalId,
@@ -80,10 +55,6 @@ export function createNamespacePreflight(
       { name: 'namespace', value: namespaceName },
     ],
     {
-      // Issue #2176: the refusal QUOTES the offending segment value, on the
-      // thrown arm (durable) and the warn arm (terminal) alike, so the masker
-      // goes through unconditionally -- it is absent on the paths that have no
-      // context, where it degrades to identity.
       maskSecrets: context?.maskSecrets,
       ...(context?.replayingState === true && {
         onRefusal: (message: string) => this.logger.warn(message),
@@ -187,13 +158,10 @@ export async function deleteNamespace(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFound` text as "already deleted"; only the typed not-found above
+    // means gone.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
-  // go-to-k/cdkd#6749: as after `DeleteTable` (`s3-tables/table.ts`), so the
-  // table bucket's delete never sees the stack's own namespace.
   await waitForGoneAfterDelete({
     what: safeMsg`S3 Tables Namespace ${physicalId}`,
     resourceType,
@@ -207,10 +175,6 @@ export async function deleteNamespace(
   this.logger.debug(`Successfully deleted S3 Tables Namespace ${logicalId}`);
 }
 
-/**
- * `'listed'` while the bucket's `ListNamespaces` still shows the namespace, or
- * `undefined` once it does not (a bucket gone answers NotFound: gone too).
- */
 async function namespaceStillListed(
   this: S3TablesProvider,
   tableBucketARN: string,

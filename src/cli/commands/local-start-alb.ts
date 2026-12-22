@@ -11,47 +11,14 @@ import {
 import { cdkdExtraStateProviders } from './local-state-source.js';
 import { adoptRegionFlag } from '../region-options.js';
 
-/**
- * Cdkd-specific extension of cdk-local's `EcsServiceEmulatorOptions` carrying
- * the `--from-state` / `--state-bucket` / `--state-prefix` fields (cdkd's
- * S3-backed state source). cdk-local's option type already declares
- * `[key: string]: unknown`, so these fields ride through the engine and reach
- * cdkd's `fromStateFactory` (registered via `cdkdExtraStateProviders`) when
- * the engine calls `createLocalStateProvider` internally. `--from-cfn-stack`
- * + `--stack-region` are inherited from `addCommonEcsServiceOptions`; the
- * ALB-specific flags (`--lb-port` / `--assume-host` / `--tls` / `--tls-cert` / `--tls-key` /
- * `--no-verify-auth` / `--bearer-token`) ride through via
- * `EcsServiceEmulatorOptions`'s upstream declarations + `addAlbSpecificOptions`.
- */
 export interface LocalStartAlbOptions extends EcsServiceEmulatorOptions {
-  /**
-   * `--from-state` — read cdkd's S3 state for the target stack and substitute
-   * `Ref` / `Fn::GetAtt` / `Fn::Sub` / `Fn::ImportValue` / `Fn::GetStackOutput`
-   * intrinsics in the resolved ECS service container images, environment
-   * variables, secrets, role ARNs, and volumes. Mutually exclusive with
-   * `--from-cfn-stack`. Reaches the ECS service targets and, since cdk-local
-   * 0.151.0 (go-to-k/cdk-local#699), a `TargetType: lambda` target group's
-   * container environment too ([#2602](https://github.com/go-to-k/cdkd/issues/2602)).
-   */
   fromState: boolean;
-  /** S3 bucket for `--from-state`. Falls back to CDKD_STATE_BUCKET / cdk.json. */
   stateBucket?: string;
-  /** S3 key prefix for `--from-state` (commander always supplies the default). */
   statePrefix: string;
 }
 
-/**
- * `cdkl start-alb <Stack/Alb>` — Issue #86 v1. Names an
- * `AWS::ElasticLoadBalancingV2::LoadBalancer`, discovers the ECS service(s)
- * behind its HTTP `forward` listeners, boots their replicas, and stands up a
- * local front-door on each listener port that round-robins across the replicas.
- * The symmetric ALB counterpart of `start-api`.
- */
 export function createLocalStartAlbCommand(): Command {
-  // cdkd's `createLocalCommand` (in local-invoke.ts) sets `CDKD_EMBED_CONFIG`
-  // once for the whole `cdkd local` command tree, so this factory must NOT
-  // call `setEmbedConfig` itself — doing so would clobber cdkd's branding
-  // back to cdk-local's `cdkl` defaults.
+  // Do not call `setEmbedConfig` here: it would reset cdkd's branding to `cdkl`.
   const cmd = new Command('start-alb')
     .description(
       'Run an Application Load Balancer locally: name the ALB, and cdk-local boots the ECS ' +
@@ -112,7 +79,5 @@ export function createLocalStartAlbCommand(): Command {
     );
 
   addAlbSpecificOptions(cmd);
-  // Last, so cdk-local's own `--region` has already been added and can be
-  // replaced by cdkd's deprecated twin + the entry fold (issue #2522).
   return adoptRegionFlag(addCommonEcsServiceOptions(cmd));
 }

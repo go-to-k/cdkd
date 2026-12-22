@@ -1,85 +1,5 @@
-# revert-identity.sh - prove `cdkd drift --revert` kept every resource it
-# touched: no replacement, no re-create.
-#
-# Source it from a verify.sh, after the `cd "$(dirname "$0")"` that puts the
-# shell in the fixture directory:
-#
-#     . ../revert-identity.sh
-#
-# A flat file, not a directory, for the same reason as `s3-versions.sh`: the
-# coverage-matrix generators treat every DIRECTORY under tests/integration/ as
-# a fixture.
-#
-# WHY THIS FILE EXISTS
-# --------------------
-# A drift revert updates a resource IN PLACE; it never replaces one
-# (go-to-k/cdkd#6638). A fixture that only re-reads the reverted PROPERTY
-# passes just as well when the provider deleted the resource and created a new
-# one carrying the template's value. Comparing cdkd's state physical id is not
-# enough either: cdkd names an unnamed resource `{stack}-{logicalId}` with no
-# random suffix, so a name-keyed replacement keeps the same physical id. Each
-# row therefore also carries an AWS-SIDE identity that a delete + create
-# changes (go-to-k/cdkd#6639).
-#
-# USAGE (around every `drift --revert` call)
-#
-#     revert_identity_snapshot "${WORK}/ids-before" "${STACK}" LidA LidB
-#     RC=0; cdkd drift ... --revert ... >"${LOG}" 2>&1 || RC=$?
-#     revert_identity_verify "${WORK}/ids-before" "${WORK}/ids-after" 2 "${LOG}"
-#     <only now the fixture's own rc / result assertions>
-#
-# revert_identity_verify runs before ANY other check on the revert, so a
-# replacing provider fails at the identity proof, whatever else it broke.
-#
-# The expected count is a LITERAL the caller writes, never derived from the
-# list it passes: an emptied list would otherwise compare 0 rows to 0 rows.
-#
-# revert_identity_snapshot <out-file> <stack> <logicalId>...
-#   Writes one tab-separated row per logical id:
-#     <logicalId> <resourceType> <state physicalId> <AWS identity>
-#   The AWS identity comes from the per-TYPE probe table in
-#   `_revert_identity_probe` below. Returns 1 (with a FAIL on stderr) when a
-#   logical id is missing from state, has no physical id, has a type with no
-#   probe, or its probe fails or reads empty. The state record is read with
-#   `cdkd state show --json`, resolving the invocation from ${CDKD}, ${CLI} or
-#   ${LOCAL_DIST} like `state-physical-id.sh`, and the bucket from
-#   ${STATE_BUCKET}. The region is ${REVERT_IDENTITY_REGION}, else ${REGION},
-#   else ${AWS_REGION} (set REVERT_IDENTITY_REGION for a stack in another
-#   region; it is passed as `--stack-region` and as the AWS probe's
-#   `--region`).
-#
-# revert_identity_assert_unchanged <before-file> <after-file> <expected-count>
-#   Returns 1 (FAIL on stderr) unless both files hold exactly <expected-count>
-#   (> 0) rows, no row has an empty field or a no-probe marker, and the two
-#   files are identical row for row.
-#
-# revert_output_assert_no_replacement <log-file> [expect-refusal] [ignore=<literal>]...
-#   Returns 1 when cdkd's revert output (ANSI stripped) reports a replacement:
-#   any line matching `replac|re-?creat` (case-insensitive), aws-cdk-lib's own
-#   synth WARNING lines and the IAM providers' "keeps its name" line aside.
-#   With expect-refusal (a fixture whose revert is REFUSED on purpose) the lines of cdkd's own refusal and remedy wording
-#   are allowed too, and at least one of them must be present: a refusal the
-#   fixture expects that carries none of that wording means the wording
-#   drifted, and the check fails rather than pass on nothing. The provider-
-#   REPLACED backstop line (src/cli/commands/drift/revert-apply.ts) FAILs in
-#   both modes.
-#   Each ignore=<literal> (a stack name, logical id or property name of the
-#   fixture's own that contains the needle) is removed from the output first,
-#   as is ${STATE_BUCKET} (a run-chosen name cdkd echoes) always.
-#   Re-check a fixture's names against the needle when wiring it.
-#
-# AWS IDENTITY CLASSES (the probe table)
-#   unique   an AWS-assigned value a delete + create always changes: an IAM
-#            unique id, a table id, a cluster resource id, a creation time.
-#   gen-id   the physical id itself is AWS-generated (sg-..., a subscription
-#            ARN's UUID, an event source mapping UUID), so the state compare
-#            already catches a replacement; the probe re-reads it from AWS so a
-#            row also proves the resource still exists.
-#   no-id    the type exposes no AWS-side value that distinguishes a re-create
-#            under the same name (no creation time, no unique id). The probe
-#            re-reads the ARN / name from AWS, which proves only existence; the
-#            row says `no-id:` so the gap is visible in the log. Each such type
-#            names why in the table.
+# Keep this a flat file: every dir under tests/integration/ counts as a fixture. Run
+# revert_identity_verify before other checks, with a literal row count.
 
 _revert_identity_cdkd_cmd() {
   if [ -n "${CDKD:-}" ]; then
@@ -97,15 +17,12 @@ _revert_identity_aws() {
   AWS_CLI_AUTO_PROMPT=off AWS_PAGER= aws "$@" --output text
 }
 
-# _revert_identity_probe <type> <physicalId> <region> <ctx>
-#   Prints the AWS identity for one resource, prefixed with its class. Returns
-#   2 for a type with no probe, 1 for a failed or empty read. <ctx> is the
-#   extra value the snapshot extracts for a few types ("-" for none).
+# Prints <class>:<identity>; returns 2 for a type with no probe, 1 for a failed or empty read. ctx
+# "-" means none.
 _revert_identity_probe() {
   local type="$1" pid="$2" region="$3" ctx="${4:--}" cls="" val="" rc=0
   [ "${ctx}" = "-" ] && ctx=""
   case "${type}" in
-    # --- unique -----------------------------------------------------------
     AWS::IAM::Role)
       cls=unique; val="$(_revert_identity_aws iam get-role --role-name "${pid}" --query 'Role.RoleId')" || rc=$? ;;
     AWS::IAM::InstanceProfile)
@@ -115,16 +32,12 @@ _revert_identity_probe() {
     AWS::IAM::Group)
       cls=unique; val="$(_revert_identity_aws iam get-group --group-name "${pid}" --query 'Group.GroupId')" || rc=$? ;;
     AWS::CloudFront::Function)
-      # physicalId is the function ARN (the Cloud Control identifier); a
-      # re-create under the same name gets a new CreatedTime.
       cls=unique; val="$(_revert_identity_aws cloudfront describe-function --name "${pid##*/}" --stage LIVE --query 'FunctionSummary.FunctionMetadata.CreatedTime')" || rc=$? ;;
     AWS::Events::EventBus)
       cls=unique; val="$(_revert_identity_aws events describe-event-bus --region "${region}" --name "${pid}" --query 'CreationTime')" || rc=$? ;;
     AWS::Route53::HostedZone)
-      # A re-created zone gets a new id and a new caller reference.
       cls=unique; val="$(_revert_identity_aws route53 get-hosted-zone --id "${pid}" --query 'HostedZone.CallerReference')" || rc=$? ;;
     AWS::AccessAnalyzer::Analyzer)
-      # physicalId is the analyzer ARN (the Cloud Control identifier), name-keyed.
       cls=unique; val="$(_revert_identity_aws accessanalyzer get-analyzer --region "${region}" --analyzer-name "${pid##*/}" --query 'analyzer.createdAt')" || rc=$? ;;
     AWS::KinesisFirehose::DeliveryStream)
       cls=unique; val="$(_revert_identity_aws firehose describe-delivery-stream --region "${region}" --delivery-stream-name "${pid}" --query 'DeliveryStreamDescription.CreateTimestamp')" || rc=$? ;;
@@ -133,9 +46,8 @@ _revert_identity_probe() {
     AWS::DynamoDB::Table)
       cls=unique; val="$(_revert_identity_aws dynamodb describe-table --region "${region}" --table-name "${pid}" --query 'Table.TableId')" || rc=$? ;;
     AWS::DynamoDB::GlobalTable)
-      # Every replica is its own table with its own TableId, and a revert can
-      # drop and re-add a replica while the primary stays: read the table in
-      # each region the record lists (ctx, comma-separated), primary included.
+      # Each replica has its own TableId and a revert can drop and re-add one, so read every
+      # recorded region.
       cls=unique; val="$(
         for r in $(printf '%s' "${ctx:-${region}}" | tr ',' ' '); do
           id="$(_revert_identity_aws dynamodb describe-table --region "${r}" --table-name "${pid}" --query 'Table.TableId')" || exit 1
@@ -144,18 +56,14 @@ _revert_identity_probe() {
         done
       )" || rc=$? ;;
     AWS::SecretsManager::Secret)
-      # CreatedDate: an update, a tag change and a delete-then-RestoreSecret
-      # keep it (RestoreSecret cancels the deletion of the SAME secret: same
-      # ARN), while a delete + create under the same name gets a new one and a
-      # new ARN suffix (measured, us-east-1, 2026-11-20). DescribeSecret never
-      # reads the value.
+      # CreatedDate survives delete + RestoreSecret (same secret) but not delete + create.
+      # DescribeSecret never reads the value.
       cls=unique; val="$(_revert_identity_aws secretsmanager describe-secret --region "${region}" --secret-id "${pid}" --query 'CreatedDate')" || rc=$? ;;
     AWS::ECR::Repository)
       cls=unique; val="$(_revert_identity_aws ecr describe-repositories --region "${region}" --repository-names "${pid}" --query 'repositories[0].createdAt')" || rc=$? ;;
     AWS::ApiGatewayV2::Api)
       cls=unique; val="$(_revert_identity_aws apigatewayv2 get-api --region "${region}" --api-id "${pid}" --query 'CreatedDate')" || rc=$? ;;
     AWS::ApiGatewayV2::Stage)
-      # physicalId is the bare stage name; ctx is the owning ApiId.
       cls=unique; val="$(_revert_identity_aws apigatewayv2 get-stage --region "${region}" --api-id "${ctx:?no ApiId}" --stage-name "${pid}" --query 'CreatedDate')" || rc=$? ;;
     AWS::Location::Tracker)
       cls=unique; val="$(_revert_identity_aws location describe-tracker --region "${region}" --tracker-name "${pid}" --query 'CreateTime')" || rc=$? ;;
@@ -164,8 +72,6 @@ _revert_identity_probe() {
     AWS::Glue::Job)
       cls=unique; val="$(_revert_identity_aws glue get-job --region "${region}" --job-name "${pid}" --query 'Job.CreatedOn')" || rc=$? ;;
     AWS::AppSync::GraphQLApi)
-      # The physicalId is the API id AWS mints, and GetGraphqlApi returns no
-      # creation time: only the id's presence (a re-created API has another id).
       cls=no-id; val="$(_revert_identity_aws appsync get-graphql-api --region "${region}" --api-id "${pid}" --query 'graphqlApi.apiId')" || rc=$? ;;
     AWS::Glue::Database)
       cls=unique; val="$(_revert_identity_aws glue get-database --region "${region}" --name "${pid}" --query 'Database.CreateTime')" || rc=$? ;;
@@ -190,8 +96,6 @@ _revert_identity_probe() {
     AWS::ImageBuilder::InfrastructureConfiguration)
       cls=unique; val="$(_revert_identity_aws imagebuilder get-infrastructure-configuration --region "${region}" --infrastructure-configuration-arn "${pid}" --query 'infrastructureConfiguration.dateCreated')" || rc=$? ;;
     AWS::KinesisVideo::Stream)
-      # physicalId is the stream name (a stream ARN is accepted too); a
-      # re-create under the same name gets a new CreationTime.
       case "${pid}" in
         arn:*) val="$(_revert_identity_aws kinesisvideo describe-stream --region "${region}" --stream-arn "${pid}" --query 'StreamInfo.CreationTime')" || rc=$? ;;
         *) val="$(_revert_identity_aws kinesisvideo describe-stream --region "${region}" --stream-name "${pid}" --query 'StreamInfo.CreationTime')" || rc=$? ;;
@@ -205,16 +109,10 @@ _revert_identity_probe() {
       cls=unique ;;
     AWS::Logs::LogGroup)
       cls=unique; val="$(_revert_identity_aws logs describe-log-groups --region "${region}" --log-group-name-prefix "${pid}" --query "logGroups[?logGroupName=='${pid}'].creationTime | [0]" | grep -vx None | head -n 1)" || rc=$? ;;
-    # --- gen-id -----------------------------------------------------------
     AWS::EMR::InstanceGroupConfig)
-      # physicalId is the AWS-generated group id (ig-...); ctx is the recorded
-      # JobFlowId, since EMR lists a group only through its cluster.
-      # This AWS CLI has no `list-instance-groups`; DescribeCluster lists the
-      # cluster's groups too.
+      # The AWS CLI has no `list-instance-groups`; DescribeCluster lists the groups.
       cls=gen-id; val="$(_revert_identity_aws emr describe-cluster --region "${region}" --cluster-id "${ctx:?no JobFlowId}" --query "Cluster.InstanceGroups[?Id=='${pid}'].Id | [0]" | grep -vx None)" || rc=$? ;;
     AWS::EMR::InstanceFleetConfig)
-      # physicalId is the AWS-generated fleet id (if-...); ctx is the recorded
-      # ClusterId, since EMR lists a fleet only through its cluster.
       cls=gen-id; val="$(_revert_identity_aws emr list-instance-fleets --region "${region}" --cluster-id "${ctx:?no ClusterId}" --query "InstanceFleets[?Id=='${pid}'].Id | [0]" | grep -vx None)" || rc=$? ;;
     AWS::SNS::Subscription)
       cls=gen-id; val="$(_revert_identity_aws sns get-subscription-attributes --region "${region}" --subscription-arn "${pid}" --query 'Attributes.SubscriptionArn')" || rc=$? ;;
@@ -231,8 +129,7 @@ _revert_identity_probe() {
     AWS::EC2::Volume)
       cls=gen-id; val="$(_revert_identity_aws ec2 describe-volumes --region "${region}" --volume-ids "${pid}" --query 'Volumes[0].VolumeId')" || rc=$? ;;
     AWS::Batch::ComputeEnvironment)
-      # physicalId is the ARN, whose name Cloud Control generates for an
-      # unnamed environment. A deleted one lists as DELETING / DELETED.
+      # A deleted compute environment still lists, as DELETING / DELETED.
       cls=gen-id; val="$(_revert_identity_aws batch describe-compute-environments --region "${region}" --compute-environments "${pid}" --query "computeEnvironments[?status!='DELETING' && status!='DELETED'].computeEnvironmentArn | [0]")" || rc=$? ;;
     AWS::GuardDuty::Detector)
       cls=gen-id; val="$(_revert_identity_aws guardduty get-detector --region "${region}" --detector-id "${pid}" --query 'CreatedAt')" || rc=$? ;;
@@ -243,15 +140,11 @@ _revert_identity_probe() {
     AWS::KMS::Key)
       cls=gen-id; val="$(_revert_identity_aws kms describe-key --region "${region}" --key-id "${pid}" --query 'KeyMetadata.KeyId')" || rc=$? ;;
     AWS::ApiGateway::Resource)
-      # physicalId is the generated resource id; ctx is the owning RestApiId.
       cls=gen-id; val="$(_revert_identity_aws apigateway get-resource --region "${region}" --rest-api-id "${ctx:?no RestApiId}" --resource-id "${pid}" --query 'id')" || rc=$? ;;
     AWS::ApiGateway::Method)
-      # physicalId is the composite <restApiId>|<resourceId>|<httpMethod>, which
-      # a re-create keeps; a method has no id of its own, so only its presence.
       cls=no-id; val="$(IFS='|' read -r _a _r _m <<<"${pid}"; _revert_identity_aws apigateway get-method --region "${region}" --rest-api-id "${_a}" --resource-id "${_r}" --http-method "${_m}" --query 'httpMethod')" || rc=$? ;;
     AWS::EC2::SecurityGroupIngress)
-      # physicalId is the composite <GroupId>|<proto>|<from>|<to>, which a
-      # re-create keeps; ctx is the recorded sgr- rule id, which it does not.
+      # The composite physicalId survives a re-create; the recorded sgr- rule id does not.
       cls=gen-id; val="$(_revert_identity_aws ec2 describe-security-group-rules --region "${region}" --security-group-rule-ids "${ctx:?no recorded rule Id}" --query 'SecurityGroupRules[0].SecurityGroupRuleId')" || rc=$? ;;
     AWS::EFS::MountTarget)
       cls=gen-id; val="$(_revert_identity_aws efs describe-mount-targets --region "${region}" --mount-target-id "${pid}" --query 'MountTargets[0].MountTargetId')" || rc=$? ;;
@@ -261,19 +154,14 @@ _revert_identity_probe() {
       cls=gen-id; val="$(_revert_identity_aws cloudfront get-cache-policy --id "${pid}" --query 'CachePolicy.Id')" || rc=$? ;;
     AWS::CloudFront::OriginRequestPolicy)
       cls=gen-id; val="$(_revert_identity_aws cloudfront get-origin-request-policy --id "${pid}" --query 'OriginRequestPolicy.Id')" || rc=$? ;;
-    # --- no-id --------------------------------------------------------------
     AWS::CloudWatch::AnomalyDetector)
-      # Addressed by its metric descriptor (the physicalId is cdkd's spelling
-      # of it), with no creation time or id DescribeAnomalyDetectors returns
-      # for it. ctx is `<Namespace>|<MetricName>|<Name>=<Value>,...` (a
-      # single-metric record only); the probe proves a detector on that metric
-      # with every recorded dimension still exists.
+      # ctx is `<Namespace>|<MetricName>|<Name>=<Value>,...` (single-metric records only).
       cls=no-id; val="$(
         [ -n "${ctx}" ] && [ "${ctx#*|}" != "${ctx}" ] || exit 1
         ns="${ctx%%|*}"; rest="${ctx#*|}"; metric="${rest%%|*}"; dims="${rest#*|}"
         [ "${dims}" = "${rest}" ] && dims=""
-        # Every recorded Name=Value dimension must be on the detector, so a
-        # detector on the same metric for another resource does not count.
+        # All recorded dimensions must match, or the detector of another resource on the same metric
+        # would count.
         cond=""
         for d in $(printf '%s' "${dims}" | tr ',' ' '); do
           cond="${cond:+${cond} && }SingleMetricAnomalyDetector.Dimensions[?Name=='${d%%=*}' && Value=='${d#*=}']"
@@ -283,31 +171,24 @@ _revert_identity_probe() {
         printf '%s' "${pid}"
       )" || rc=$? ;;
     AWS::S3::Bucket)
-      # No unique id, and ListBuckets documents that CreationDate "can change
-      # when making changes to your bucket, such as editing its bucket policy".
+      # S3 CreationDate can change on bucket edits (e.g. a bucket policy change), so it is no
+      # identity.
       cls=no-id; val="$(_revert_identity_aws s3api list-buckets --query "Buckets[?Name=='${pid}'].Name | [0]")" || rc=$? ;;
     AWS::S3::BucketPolicy)
-      # The physicalId is the bucket name; a policy has no id of its own and its
-      # document is what a revert rewrites, so only its PRESENCE is recorded.
+      # Presence only: a revert rewrites the policy document.
       cls=no-id; val="$(_revert_identity_aws s3api get-bucket-policy --bucket "${pid}" --query 'Policy' >/dev/null && printf 'policy-on:%s' "${pid}")" || rc=$? ;;
     AWS::Events::EventBusPolicy)
-      # The physicalId is `<EventBusName>|<StatementId>` (the Cloud Control
-      # identifier); a statement has no id beyond its Sid, so the probe proves
-      # it is still on the bus.
       cls=no-id; val="$(_revert_identity_aws events describe-event-bus --region "${region}" --name "${pid%%|*}" --query 'Policy' \
         | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const sid=process.argv[1].split("|").pop();const st=(JSON.parse(s).Statement||[]).find(x=>x.Sid===sid);if(st)process.stdout.write(st.Sid);});' "${pid}")" || rc=$? ;;
     AWS::IAM::Policy)
-      # An inline policy: physicalId is its PolicyName, ctx every principal it
-      # is recorded on (`role:A,user:B,group:C`). It has no id, and its
-      # document is what a revert rewrites, so the probe proves only that the
-      # named policy is still on AT LEAST ONE of them: a fixture may remove one
-      # copy out of band for the revert to restore, and that is not an identity
-      # change, while a policy gone from every principal is.
+      # One principal still holding the policy passes: a fixture may remove a copy out of band for
+      # the revert to restore.
       cls=no-id; val="$(
         held=0
         for principal in $(printf '%s' "${ctx}" | tr ',' ' '); do
           kind="${principal%%:*}"; name="${principal#*:}"
-          # No case statement: bash 3.2 misparses its pattern parenthesis in a command substitution.
+          # No case statement: bash 3.2 misparses its pattern parenthesis in a command
+          # substitution.
           [ "${kind}" = role ] || [ "${kind}" = user ] || [ "${kind}" = group ] || exit 1
           if _revert_identity_aws iam "get-${kind}-policy" "--${kind}-name" "${name}" --policy-name "${pid}" \
             --query 'PolicyName' >/dev/null 2>&1; then
@@ -318,9 +199,7 @@ _revert_identity_probe() {
         printf 'policy-on-a-principal:%s' "${pid}"
       )" || rc=$? ;;
     AWS::Route53::RecordSet)
-      # physicalId is `<zoneId>|<name>|<type>`; a record has no id or creation
-      # time. Route 53 answers a wildcard as `\052`, so both sides are compared
-      # with that escape and the trailing dot normalised.
+      # Route 53 returns a wildcard as `\052`; normalise that and the trailing dot on both sides.
       cls=no-id; val="$(
         z="${pid%%|*}"; rest="${pid#*|}"; n="${rest%|*}"; t="${rest##*|}"
         got="$(_revert_identity_aws route53 list-resource-record-sets --hosted-zone-id "${z}" \
@@ -332,67 +211,45 @@ _revert_identity_probe() {
         printf 'record:%s' "${pid}"
       )" || rc=$? ;;
     AWS::Route53::RecordSetGroup)
-      # physicalId is `<zoneId>|<groupName>`; a group is a set of records with
-      # no identity of its own (its members are their own rows where named).
       cls=no-id; val="$(_revert_identity_aws route53 get-hosted-zone --id "${pid%%|*}" --query 'HostedZone.Id')" || rc=$? ;;
     AWS::SNS::Topic)
-      # GetTopicAttributes carries no creation time or unique id.
       cls=no-id; val="$(_revert_identity_aws sns get-topic-attributes --region "${region}" --topic-arn "${pid}" --query 'Attributes.TopicArn')" || rc=$? ;;
     AWS::Lambda::Function)
-      # GetFunction carries no creation time; LastModified / RevisionId move on
-      # every in-place update too.
+      # LastModified / RevisionId move on every in-place update, so they are no identity.
       cls=no-id; val="$(_revert_identity_aws lambda get-function --region "${region}" --function-name "${pid}" --query 'Configuration.FunctionArn')" || rc=$? ;;
     AWS::Lambda::Permission)
-      # A policy statement has no creation time or id beyond its Sid (the
-      # physicalId; a CC-style `<fn>|<sid>` keeps the last segment). The probe
-      # proves the statement still exists on the function (ctx).
       cls=no-id; val="$(_revert_identity_aws lambda get-policy --region "${region}" --function-name "${ctx:?no FunctionName}" --query 'Policy' \
         | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const sid=process.argv[1].split("|").pop();const st=(JSON.parse(s).Statement||[]).find(x=>x.Sid===sid);if(st)process.stdout.write(st.Sid);});' "${pid}")" || rc=$? ;;
     AWS::ECS::Cluster)
-      # DescribeClusters carries no creation time, and an ACTIVE cluster's ARN
-      # is name-keyed. A deleted cluster lists as INACTIVE, so filter on status.
+      # A deleted cluster still lists, as INACTIVE.
       cls=no-id; val="$(_revert_identity_aws ecs describe-clusters --region "${region}" --clusters "${pid}" --query "clusters[?status=='ACTIVE'].clusterArn | [0]")" || rc=$? ;;
     AWS::Budgets::Budget)
-      # DescribeBudget carries no creation time or unique id.
       cls=no-id; val="$(_revert_identity_aws budgets describe-budget --account-id "$(_revert_identity_aws sts get-caller-identity --query Account)" --budget-name "${pid}" --query 'Budget.BudgetName')" || rc=$? ;;
     AWS::CloudTrail::Trail)
-      # GetTrail carries no creation time; the trail ARN is name-keyed.
       cls=no-id; val="$(_revert_identity_aws cloudtrail get-trail --region "${region}" --name "${pid}" --query 'Trail.TrailARN')" || rc=$? ;;
     AWS::CloudWatch::Alarm|AWS::CloudWatch::CompositeAlarm)
-      # DescribeAlarms carries no creation time (AlarmConfigurationUpdatedTimestamp
-      # moves on every in-place update).
+      # AlarmConfigurationUpdatedTimestamp moves on every in-place update, so it is no identity.
       cls=no-id; val="$(_revert_identity_aws cloudwatch describe-alarms --region "${region}" --alarm-names "${pid}" --alarm-types MetricAlarm CompositeAlarm --query 'MetricAlarms[0].AlarmArn || CompositeAlarms[0].AlarmArn')" || rc=$? ;;
     AWS::SSM::Parameter)
-      # DescribeParameters carries only LastModifiedDate, and Version moves on
-      # every write. DescribeParameters, not GetParameter: it never reads the value.
+      # Use DescribeParameters, not GetParameter: it never reads the value. Version and
+      # LastModifiedDate move on every write.
       cls=no-id; val="$(_revert_identity_aws ssm describe-parameters --region "${region}" --parameter-filters "Key=Name,Values=${pid}" --query 'Parameters[0].Name')" || rc=$? ;;
     AWS::SQS::Queue)
-      # physicalId is the queue URL; CreatedTimestamp is set at creation and
-      # no attribute write moves it.
       cls=unique; val="$(_revert_identity_aws sqs get-queue-attributes --region "${region}" --queue-url "${pid}" --attribute-names CreatedTimestamp --query 'Attributes.CreatedTimestamp')" || rc=$? ;;
     AWS::KMS::Alias)
-      # ctx is the recorded AliasName (the physicalId's spelling varies by
-      # route); ListAliases carries a CreationDate per alias.
-      # Narrowed to the alias's key first: --query runs per PAGE, so an
-      # unfiltered listing of >50 aliases would print one line per page.
+      # --query runs per page: narrow to the alias's key, or a listing of >50 aliases prints one
+      # line per page.
       cls=unique; val="$(
         kid="$(_revert_identity_aws kms describe-key --region "${region}" --key-id "${ctx:?no AliasName}" --query 'KeyMetadata.KeyId')" || exit 1
         _revert_identity_aws kms list-aliases --region "${region}" --key-id "${kid}" --query "Aliases[?AliasName=='${ctx}'].CreationDate | [0]" | grep -vx None | head -n 1
       )" || rc=$? ;;
     AWS::SQS::QueuePolicy)
-      # A policy is the Policy attribute of its queue (ctx, the first queue
-      # URL it names) and has no identity of its own: presence only.
       cls=no-id; val="$(_revert_identity_aws sqs get-queue-attributes --region "${region}" --queue-url "${ctx:?no Queues}" --attribute-names Policy --query 'Attributes.Policy' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{if(s.trim()&&s.trim()!=="None")process.stdout.write("policy-on-queue");});')" || rc=$? ;;
     AWS::SNS::TopicPolicy)
-      # The Policy attribute of its topic (ctx, the first topic ARN): presence only.
       cls=no-id; val="$(_revert_identity_aws sns get-topic-attributes --region "${region}" --topic-arn "${ctx:?no Topics}" --query 'Attributes.Policy' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{if(s.trim()&&s.trim()!=="None")process.stdout.write("policy-on-topic");});')" || rc=$? ;;
     AWS::SecretsManager::ResourcePolicy)
-      # The policy of its secret (ctx, the recorded SecretId): presence only
-      # (the secret's own row carries the CreatedDate).
       cls=no-id; val="$(_revert_identity_aws secretsmanager get-resource-policy --region "${region}" --secret-id "${ctx:?no SecretId}" --query 'ResourcePolicy' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{if(s.trim()&&s.trim()!=="None")process.stdout.write("policy-on-secret");});')" || rc=$? ;;
     AWS::IAM::RolePolicy | AWS::IAM::UserPolicy | AWS::IAM::GroupPolicy)
-      # ctx is `<PolicyName>|<principal name>` from the record; the policy has
-      # no id or creation time: presence only.
       cls=no-id; val="$(
         kind="$(printf '%s' "${type#AWS::IAM::}" | sed -e 's/Policy$//' | tr '[:upper:]' '[:lower:]')"
         [ -n "${ctx}" ] || exit 1
@@ -400,8 +257,6 @@ _revert_identity_probe() {
         printf 'inline-policy:%s' "${ctx}"
       )" || rc=$? ;;
     AWS::IAM::UserToGroupAddition)
-      # ctx is `<group name>|<user>,<user>...` from the record; a membership
-      # has no id: every recorded user must still be in the group.
       cls=no-id; val="$(
         g="${ctx%%|*}"
         [ -n "${ctx#*|}" ] && [ "${ctx#*|}" != "${ctx}" ] || exit 1
@@ -412,11 +267,8 @@ _revert_identity_probe() {
         printf 'members-of:%s' "${ctx}"
       )" || rc=$? ;;
     AWS::Glue::Trigger)
-      # GetTrigger returns no id or creation time: only the name's presence.
       cls=no-id; val="$(_revert_identity_aws glue get-trigger --region "${region}" --name "${pid}" --query 'Trigger.Name')" || rc=$? ;;
     AWS::SecretsManager::RotationSchedule)
-      # The schedule is a property of its secret (the physicalId is the secret
-      # ARN) and has no identity of its own.
       cls=no-id; val="$(_revert_identity_aws secretsmanager describe-secret --region "${region}" --secret-id "${pid}" --query 'ARN')" || rc=$? ;;
     *)
       return 2 ;;
@@ -439,9 +291,6 @@ revert_identity_snapshot() {
     return 1
   fi
   shift 2
-  # Fail by name, before any AWS call, when the snapshot cannot be written: a
-  # raw redirect error reads as a helper bug (a fixture's pre-run cleanup had
-  # removed the directory its mktemp -d made).
   if [ ! -d "$(dirname "${out}")" ]; then
     echo "FAIL: revert_identity_snapshot: the directory of '${out}' does not exist (did a cleanup remove it after it was created?)" >&2
     return 1
@@ -469,8 +318,6 @@ revert_identity_snapshot() {
     echo "FAIL: revert_identity_snapshot: 'state show ${stack}' failed (rc=${rc})${err:+: ${err}}" >&2
     return 1
   fi
-  # One `<logicalId>\t<type>\t<physicalId>` line per requested id, in the
-  # caller's order; a missing record or physical id fails here.
   rows="$(printf '%s' "${json}" | node -e '
 let s = "";
 process.stdin.on("data", (d) => { s += d; }).on("end", () => {
@@ -544,8 +391,7 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
   process.stdout.write(out.join("\n") + "\n");
 });
 ' "$@")" || return 1
-  # A header naming the stack and region, so revert_identity_verify can take
-  # the matching AFTER snapshot; the row count and checks skip it.
+  # revert_identity_verify reads this header to take the AFTER snapshot; row checks skip it.
   printf '#revert-identity\t%s\t%s\n' "${stack}" "${region}" >"${out}" \
     || { echo "FAIL: revert_identity_snapshot: cannot write '${out}'" >&2; return 1; }
   while IFS="$(printf '\t')" read -r lid type pid ctx; do
@@ -565,15 +411,7 @@ ${rows}
 EOF
 }
 
-# revert_identity_verify <before-file> <after-file> <expected-count> <log-file> [expect-refusal] [ignore=<literal>]...
-#   The ONE call a fixture makes right after `drift --revert` returns (its rc
-#   captured, nothing asserted yet). In this order:
-#     1. the AFTER snapshot, of the same stack, region and logical ids the
-#        BEFORE snapshot recorded (its `#revert-identity` header and rows);
-#     2. revert_identity_assert_unchanged against <expected-count>;
-#     3. revert_output_assert_no_replacement on <log-file> with the options.
-#   Identity is judged FIRST: a provider that replaced a resource is reported
-#   as a replacement, never hidden behind an output-wording failure.
+# Identity is judged first, so a replacement is never hidden behind an output-wording failure.
 revert_identity_verify() {
   local before="${1:-}" after="${2:-}" want="${3:-}" log="${4:-}" stack region lid _rest
   local -a lids=()
@@ -618,7 +456,6 @@ revert_identity_assert_unchanged() {
       echo "FAIL: revert_identity_assert_unchanged: ${f} holds ${n} row(s), want ${want}" >&2
       return 1
     fi
-    # Four non-empty tab-separated fields, and a real probe result.
     bad="$(awk -F '\t' '/^#/ {next} NF != 4 || $1 == "" || $2 == "" || $3 == "" || $4 == "" || $4 == "NO-PROBE" || $4 ~ /:$/' "${f}")"
     if [ -n "${bad}" ]; then
       echo "FAIL: revert_identity_assert_unchanged: ${f} has an empty or unprobed row:" >&2
@@ -634,25 +471,10 @@ revert_identity_assert_unchanged() {
   echo "    OK: drift --revert kept the identity of all ${want} resource(s) it touched"
 }
 
-# cdkd's own refusal / remedy wording that carries `replace` / `recreate`
-# without reporting one (allowed only with expect-refusal):
-#   - src/provisioning/revert-no-replace.ts and the IAM providers: "... a drift
-#     revert never replaces ..."
-#   - src/cli/commands/drift/revert.ts: "cannot be reverted in place, and a
-#     deploy does not re-create them ... re-create it by destroying and
-#     re-deploying the stack ..."
-#   - src/cli/commands/drift/command.ts: "... it cannot recreate one."
-#   - ResourceUpdateNotSupportedError (src/utils/error-handler/deploy-errors.ts):
-#     "<Type> (<id>) cannot be updated in place: use cdkd deploy with --replace ..."
-#   - the IAM policy attach refusal (src/provisioning/providers/iam-policy/
-#     principal-identity.ts): "... so cdkd sent the policy to no principal
-#     ... if you replaced it yourself, adopt the new one ..."
+# Must match cdkd's refusal and remedy wording in src/; allowed only with expect-refusal.
 _REVERT_IDENTITY_REFUSAL_RE='never replaces|cannot be (reverted|updated) in place|cannot recreate one|cdkd sent the policy to no principal'
-# The IAM providers' in-place proof line, allowed in BOTH modes: the revert
-# kept the live name rather than replace (src/provisioning/providers/iam-role/
-# update.ts, iam-managed-policy/update.ts): "IAM role X: RoleName is not
-# reverted — the role <name> keeps its name ..., since a drift revert never
-# replaces a role."
+# Allowed in both modes: the IAM providers' line saying the live name was kept. Must match their
+# wording.
 _REVERT_IDENTITY_KEEPS_NAME_RE='is not reverted — the (role|policy) .* keeps its name'
 
 revert_output_assert_no_replacement() {
@@ -671,11 +493,7 @@ revert_output_assert_no_replacement() {
     esac
   done
   plain="$(sed $'s/\x1b\\[[0-9;]*m//g' "${log}")" || return 1
-  # A fixture's own identifier that carries the needle (a stack name such as
-  # `CdkdRecreate...`, a property such as `ReplaceUnhealthy`) is cut out
-  # literally before matching, so only cdkd's wording is judged.
-  # The state bucket name is a run's own choice and is echoed in cdkd's
-  # summary lines, so it is always ignored.
+  # The state bucket name is chosen per run and echoed in summary lines, so it is always ignored.
   [ -n "${STATE_BUCKET:-}" ] && ignores+=("${STATE_BUCKET}")
   if [ "${#ignores[@]}" -gt 0 ]; then
     for lit in "${ignores[@]}"; do
@@ -688,7 +506,6 @@ revert_output_assert_no_replacement() {
     printf '%s\n' "${backstop}" >&2
     return 1
   fi
-  # aws-cdk-lib's synth-time deprecation / validation lines are not cdkd's.
   hits="$(grep -iE 'replac|re-?creat' <<<"${plain}" | grep -vE '\[WARNING\] aws-cdk-lib|aws-cdk-lib\.' \
     | grep -vE "${_REVERT_IDENTITY_KEEPS_NAME_RE}" || true)"
   if [ "${mode}" = "expect-refusal" ]; then

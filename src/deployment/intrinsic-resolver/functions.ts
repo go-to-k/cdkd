@@ -1,8 +1,3 @@
-/**
- * The resolver's condition, mapping, encoding, AZ, pseudo-parameter and Cidr
- * functions. Each family's body lives in `./functions/` (issue #5835); this
- * module re-exports them so every importer keeps importing from here.
- */
 export {
   resolveIf,
   resolveEquals,

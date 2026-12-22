@@ -1,13 +1,5 @@
 import type { JsonPatchOp } from './json-patch-generator.js';
 
-/**
- * Pure helpers over a Cloud Control update: a patch's JSON pointers, the
- * request model Cloud Control builds (the patch applied to its read model), and
- * a member guard over the type's registry schema. Shared by the empty-member
- * pass and retry (`cc-model-validation-empty-key-retry.ts`, go-to-k/cdkd#8078)
- * and the named-member retry (`cc-named-member-retry.ts`, go-to-k/cdkd#8165).
- */
-
 export type Json = Record<string, unknown>;
 
 export function isPlainObject(value: unknown): value is Json {
@@ -27,12 +19,6 @@ export function toPointer(tokens: readonly string[]): string {
   return tokens.map((t) => `/${t.replace(/~/g, '~0').replace(/\//g, '~1')}`).join('');
 }
 
-/**
- * The model Cloud Control validated: `patch` applied to a copy of `live`.
- * Supports `add` / `replace` / `remove` on object members and array indices;
- * `undefined` when an op's parent is missing or an index is out of range (the
- * refusal is then not explainable from the request, so nothing is retried).
- */
 export function appliedModel(live: Json, patch: readonly JsonPatchOp[]): Json | undefined {
   const root = structuredClone(live);
   for (const op of patch) {
@@ -55,9 +41,8 @@ export function appliedModel(live: Json, patch: readonly JsonPatchOp[]): Json | 
       else if (op.op === 'replace') parent[index] = value;
       else parent.splice(index, 1);
     } else if (isPlainObject(parent)) {
-      // A member op is applied even where the read model lacks the member:
-      // Cloud Control got as far as validating the request, so its model
-      // held what it needed; only the refused member's value is decided on.
+      // A member op applies even where the read model lacks the member: Cloud Control already
+      // validated the request.
       if (op.op === 'remove') delete parent[last];
       else parent[last] = value;
     } else {
@@ -70,11 +55,7 @@ export function appliedModel(live: Json, patch: readonly JsonPatchOp[]): Json | 
 export const isPrefix = (a: readonly string[], b: readonly string[]): boolean =>
   a.length <= b.length && a.every((t, i) => t === b[i]);
 
-/**
- * The value at `tokens` in `root`, through object members AND array indices;
- * `undefined` when the path does not exist, `null` when an ancestor is a
- * scalar (something is declared there, just not this shape).
- */
+/** Returns null when an ancestor is a scalar, undefined when the path is absent. */
 export function valueAtIndexed(root: unknown, tokens: readonly string[]): unknown {
   let node = root;
   for (const token of tokens) {
@@ -90,7 +71,6 @@ export function valueAtIndexed(root: unknown, tokens: readonly string[]): unknow
   return node;
 }
 
-/** A schema path (`*` = any array index) and a model path, one a prefix of the other. */
 export function schemaPathOverlaps(schema: readonly string[], at: readonly string[]): boolean {
   const n = Math.min(schema.length, at.length);
   for (let i = 0; i < n; i++) {
@@ -100,19 +80,6 @@ export function schemaPathOverlaps(schema: readonly string[], at: readonly strin
   return true;
 }
 
-/**
- * A member guard over a registry schema: whether the member at a model path
- * (array indices as digits) is one the schema NAMES as an optional member:
- *
- * - every step resolves through `properties` (and `$ref` / `items`): a member
- *   of a MAP (`patternProperties` / `additionalProperties`) is a user's entry,
- *   and a path the schema does not spell (a combinator, an unknown key) is
- *   left alone; an array element is never a member;
- * - its parent does not list it as `required`;
- * - with `leafTypes`, its schema type is one of them;
- * - it is not at, above or below a `createOnlyProperties` /
- *   `readOnlyProperties` pointer (`*` for any index), nor one of `immutable`.
- */
 export function schemaMemberGuard(
   schema: unknown,
   immutable: ReadonlyArray<readonly string[]> = [],
@@ -147,7 +114,7 @@ export function schemaMemberGuard(
       const token = tokens[i]!;
       if (!isPlainObject(node)) return false;
       if (/^\d+$/.test(token) && isType(node, 'array')) {
-        if (i === tokens.length - 1) return false; // an element, never a member
+        if (i === tokens.length - 1) return false;
         node = resolve(node['items']);
         continue;
       }

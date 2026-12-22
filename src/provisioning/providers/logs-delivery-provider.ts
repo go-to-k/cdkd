@@ -43,7 +43,6 @@ import {
 
 const WHAT = 'CloudWatch Logs delivery';
 
-/** The members `UpdateDeliveryConfiguration` changes in place. */
 const CONFIG_KEYS = [
   'RecordFields',
   'FieldDelimiter',
@@ -51,23 +50,7 @@ const CONFIG_KEYS = [
   'S3EnableHiveCompatiblePath',
 ] as const;
 
-/**
- * CloudWatch Logs Delivery Provider
- *
- * Implements `AWS::Logs::Delivery` (the link between a delivery source and a
- * delivery destination) with `CreateDelivery` / `GetDelivery` /
- * `UpdateDeliveryConfiguration` / `DeleteDelivery`. Synchronous calls, so no
- * Cloud Control polling; also the route that works against the AWS Emulator.
- *
- * **Physical id is the AWS-generated delivery id** (`DeliveryId`, the
- * schema's primaryIdentifier and what `Ref` returns). `DeliverySourceName` and
- * `DeliveryDestinationArn` are create-only, so a change is a replacement.
- *
- * **Update** sends `RecordFields`, `FieldDelimiter` and the S3 options through
- * `UpdateDeliveryConfiguration`. That call cannot clear a value: a member the
- * template removes keeps its live value, and the update warns about it. Tags go
- * through `TagResource` / `UntagResource` on the delivery ARN.
- */
+/** UpdateDeliveryConfiguration cannot clear a value: a removed member keeps its live value. */
 export class LogsDeliveryProvider implements ResourceProvider {
   private client: CloudWatchLogsClient;
   private logger = getLogger().child('LogsDeliveryProvider');
@@ -102,7 +85,6 @@ export class LogsDeliveryProvider implements ResourceProvider {
     ],
   ]);
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -112,11 +94,6 @@ export class LogsDeliveryProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * `create()`'s pre-flight: every check it makes on the bag before any AWS
-   * call. It makes no call, so a destroy-then-create replacement runs it
-   * before deleting the old delivery (`refuseCreate`, go-to-k/cdkd#7627).
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -274,12 +251,6 @@ export class LogsDeliveryProvider implements ResourceProvider {
     return deliveryAttributes(resp.delivery)[attributeName];
   }
 
-  /**
-   * Adopt an existing delivery: the `--resource` override (a delivery id),
-   * verified with `GetDelivery`, else the delivery linking the template's
-   * `DeliverySourceName` to its `DeliveryDestinationArn` (AWS allows one per
-   * pair), found with `DescribeDeliveries`.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (input.knownPhysicalId) {
       try {
@@ -314,7 +285,6 @@ export class LogsDeliveryProvider implements ResourceProvider {
     return null;
   }
 
-  /** go-to-k/cdkd#7977: whether the delivery with the AWS-minted id `physicalId` is gone (`GetDelivery`). */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -333,7 +303,6 @@ export class LogsDeliveryProvider implements ResourceProvider {
     );
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(): string[] {
     return [
       'DeliveryDestinationArn',
@@ -346,7 +315,6 @@ export class LogsDeliveryProvider implements ResourceProvider {
     ];
   }
 
-  /** Read the live delivery for `cdkd drift`, in the CFn shape. */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -385,9 +353,6 @@ export class LogsDeliveryProvider implements ResourceProvider {
     return result;
   }
 
-  // -- helpers -------------------------------------------------------------
-
-  /** A failed operation as the `ProvisioningError` it throws ({@link wrapLogsError}). */
   private wrapError(
     operation: string,
     logicalId: string,
@@ -418,7 +383,6 @@ export class LogsDeliveryProvider implements ResourceProvider {
   }
 }
 
-/** The configuration members as the `CreateDelivery` / `UpdateDeliveryConfiguration` request spells them. */
 function readConfig(reader: PropertyReader): {
   recordFields?: string[];
   fieldDelimiter?: string;

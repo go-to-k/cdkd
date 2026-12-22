@@ -7,7 +7,7 @@
 #   1. create a KMS key + alias and a fresh state bucket (`cdkd bootstrap
 #      --no-assets`, SSE-S3), deploy the stack -> state.json is AES256
 #   2. a wrong key is refused before any bucket write (bucket stays AES256)
-#   3. `cdkd bootstrap --state-kms-key <alias>` on the EXISTING bucket, no
+#   3. `cdkd bootstrap --state-kms-key-id <alias>` on the EXISTING bucket, no
 #      --force -> default is aws:kms with the resolved KEY ARN (not the alias);
 #      the old state.json object is still AES256 and still readable
 #   4. UPDATE deploy -> it reads the old record and writes a new state.json
@@ -20,16 +20,6 @@
 # schedules the key's deletion (7 days, the AWS minimum).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +40,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -161,7 +150,7 @@ VALUE="$(aws ssm get-parameter --name "${PARAM_NAME}" --query Parameter.Value --
 
 echo "==> Phase 2: a key that does not exist is refused before any bucket write"
 if OUT="$(node "${LOCAL_DIST}" bootstrap --state-bucket "${BUCKET}" --region "${REGION}" --no-assets \
-  --state-kms-key "alias/${STACK}-missing-${RUN_ID}" 2>&1)"; then
+  --state-kms-key-id "alias/${STACK}-missing-${RUN_ID}" 2>&1)"; then
   printf '%s\n' "${OUT}"
   fail "bootstrap accepted a missing KMS key"
 fi
@@ -169,10 +158,10 @@ grep -q 'was not found in' <<<"${OUT}" || { printf '%s\n' "${OUT}"; fail "refusa
 SSE="$(bucket_sse "${BUCKET}")"
 [ "$(printf '%s' "${SSE}" | awk '{print $1}')" = "AES256" ] || fail "refused run changed the default to '${SSE}'"
 
-echo "==> Phase 3: --state-kms-key on the bucket that already holds state (no --force)"
-node "${LOCAL_DIST}" bootstrap --state-bucket "${BUCKET}" --region "${REGION}" --no-assets --state-kms-key "${KEY_ALIAS}"
+echo "==> Phase 3: --state-kms-key-id on the bucket that already holds state (no --force)"
+node "${LOCAL_DIST}" bootstrap --state-bucket "${BUCKET}" --region "${REGION}" --no-assets --state-kms-key-id "${KEY_ALIAS}"
 SSE="$(bucket_sse "${BUCKET}")"
-[ "${SSE}" = "$(printf 'aws:kms\t%s' "${KEY_ARN}")" ] || fail "default after --state-kms-key is '${SSE}', want aws:kms ${KEY_ARN} (the alias resolved to the key ARN)"
+[ "${SSE}" = "$(printf 'aws:kms\t%s' "${KEY_ARN}")" ] || fail "default after --state-kms-key-id is '${SSE}', want aws:kms ${KEY_ARN} (the alias resolved to the key ARN)"
 OBJ="$(object_sse "${BUCKET}" "${STATE_KEY}")"
 [ "$(printf '%s' "${OBJ}" | awk '{print $1}')" = "AES256" ] || fail "the existing state.json changed encryption without a write: '${OBJ}'"
 LIST="$(node "${LOCAL_DIST}" state list --state-bucket "${BUCKET}" 2>&1)"
@@ -217,12 +206,12 @@ fi
 grep -q 'does not use a KMS key' <<<"${OUT}" || { printf '%s\n' "${OUT}"; fail "migrate refusal did not name the destination's encryption"; }
 assert_gone "refused migrate copied ${STATE_KEY}" aws s3api head-object --bucket "${EXISTING_BUCKET}" --key "${STATE_KEY}"
 
-echo "==> Phase 6c: --state-kms-key on a DSSE-KMS bucket keeps DSSE-KMS; migrate then copies"
+echo "==> Phase 6c: --state-kms-key-id on a DSSE-KMS bucket keeps DSSE-KMS; migrate then copies"
 aws s3api put-bucket-encryption --bucket "${EXISTING_BUCKET}" --server-side-encryption-configuration \
   '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"aws:kms:dsse"}}]}'
-node "${LOCAL_DIST}" bootstrap --state-bucket "${EXISTING_BUCKET}" --region "${REGION}" --no-assets --state-kms-key "${KEY_ALIAS}"
+node "${LOCAL_DIST}" bootstrap --state-bucket "${EXISTING_BUCKET}" --region "${REGION}" --no-assets --state-kms-key-id "${KEY_ALIAS}"
 SSE="$(bucket_sse "${EXISTING_BUCKET}")"
-[ "${SSE}" = "$(printf 'aws:kms:dsse\t%s' "${KEY_ARN}")" ] || fail "DSSE bucket after --state-kms-key is '${SSE}', want aws:kms:dsse ${KEY_ARN}"
+[ "${SSE}" = "$(printf 'aws:kms:dsse\t%s' "${KEY_ARN}")" ] || fail "DSSE bucket after --state-kms-key-id is '${SSE}', want aws:kms:dsse ${KEY_ARN}"
 node "${LOCAL_DIST}" state migrate --legacy-bucket "${BUCKET}" --new-bucket "${EXISTING_BUCKET}" --region "${REGION}" --yes
 OBJ="$(object_sse "${EXISTING_BUCKET}" "${STATE_KEY}")"
 [ "${OBJ}" = "$(printf 'aws:kms:dsse\t%s' "${KEY_ARN}")" ] || fail "state.json in the DSSE destination is '${OBJ}'"

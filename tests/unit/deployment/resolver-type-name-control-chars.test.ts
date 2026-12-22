@@ -1,31 +1,3 @@
-/**
- * A template-supplied TYPE name, and a malformed string-form `Fn::GetAtt`
- * operand, cannot put a terminal-rewriting sequence on a resolver message
- * (issue [#3441](https://github.com/go-to-k/cdkd/issues/3441)).
- *
- * go-to-k/cdkd#3435 closed this class for template-supplied IDENTIFIERS
- * (`resolver-logical-id-control-chars.test.ts`) and recorded the TYPE names as
- * the remainder: each such render carried an exclusion note answering the
- * SECRET question ("a TYPE name ..., not a value") while the live question was
- * CONTROL CHARACTERS. A `Resources.X.Type` or a `Parameters.X.Type` is
- * arbitrary JSON to cdkd, and `cdkd import --migrate-from-cloudformation` reads
- * a hand-written template.
- *
- * A type name is NOT the same value class as a logical id: at some sites it is
- * compared against a literal before the render runs. So each site was judged,
- * and this file has two groups that fail differently:
- *
- *  1. SANITIZED sites — the render is reachable with an arbitrary type. Each
- *     case drives a hostile type to exactly that render and reads the emitted
- *     BYTES, with a CONTROL showing an ordinary type still renders verbatim
- *     (so a builder that ate the whole name, or a case that stopped reaching
- *     its arm, cannot pass).
- *  2. CONSTRAINED sites — the render is reached only after an exact equality
- *     against cdkd literals, so raw and sanitized are the same bytes. That is a
- *     claim about CONTROL FLOW, so it is driven: a NEAR-MISS spelling of the
- *     gated literal must NOT reach that render, and each case pins which arm it
- *     lands on instead.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 import {
@@ -49,7 +21,6 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => fns };
 });
 
-/** STS answer, switchable per case: `{}` is the fabricated-account arm. */
 const stsState: { response: Record<string, unknown> } = { response: { Account: '123456789012' } };
 const mockSSMSend = vi.fn();
 
@@ -62,14 +33,11 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 const ESC = String.fromCharCode(0x1b);
 const CR = String.fromCharCode(0x0d);
-/** U+2028: the character that tells `displaySafe` apart from a bare `stripControlChars`. */
+/** U+2028: `displaySafe` handles it, a bare `stripControlChars` does not. */
 const LS = ' ';
-/** U+202E: the Trojan-Source right-to-left override. */
 const RLO = '‮';
 
-/** The payload `resolver-logical-id-control-chars.test.ts` uses, and why, is documented there. */
 const EVIL = `Prod${ESC}[2K${CR}Ev${LS}il${RLO}X`;
-/** A hostile resource TYPE no routing table matches. */
 const EVIL_TYPE = `AWS::${EVIL}`;
 
 const FORBIDDEN: ReadonlyArray<readonly [string, string]> = [
@@ -87,13 +55,10 @@ function expectClean(text: string, what: string): void {
 
 function expectSanitized(text: string, what: string): void {
   expectClean(text, what);
-  // Pin the surviving skeleton too: a render that dropped the type entirely
-  // would satisfy every negative above.
   expect(text, `${what} lost the type's printable head`).toContain('Prod');
   expect(text, `${what} lost the type's printable tail`).toContain('ilX');
 }
 
-/** How many times the sanitized payload's tail appears — one per render of it. */
 function renders(text: string): number {
   return text.split('ilX').length - 1;
 }
@@ -130,7 +95,6 @@ function record(over: Partial<ResourceRecord> & { resourceType: string }): Resou
   return { physicalId: 'p', properties: {}, dependencies: [], ...over };
 }
 
-/** Drive `Fn::GetAtt [Thing, attribute]` against a record of `resourceType`. */
 async function getAtt(
   resourceType: string,
   attribute: string,
@@ -164,16 +128,12 @@ beforeEach(() => {
 
 describe('a hostile resource TYPE is sanitized where an arbitrary type reaches the render (#3441)', () => {
   it("sanitizes guardedPhysicalIdFallback's ARN-shape refusal AND its unenriched remedy", async () => {
-    // Both renders sit in ONE message — `for <type>:` and the remedy's
-    // `enrich <type>.<attr>` — so the count pins that NEITHER was dropped and
-    // the forbidden-byte scan goes red when EITHER is reverted.
     const got = await getAtt(EVIL_TYPE, 'SomethingArn');
     expect(got.error, `did not reach the arm: ${JSON.stringify(got)}`).toContain('is not an ARN');
     expect(got.error).toContain('so cdkd can enrich');
     expectSanitized(got.error ?? '', 'the ARN-shape refusal');
     expect(renders(got.error ?? '')).toBe(2);
 
-    // CONTROL: an ordinary type renders verbatim at both places.
     const control = await getAtt('AWS::SQS::Queue', 'SomethingArn');
     expect(control.error).toContain('for AWS::SQS::Queue: ');
     expect(control.error).toContain('so cdkd can enrich AWS::SQS::Queue.SomethingArn.');
@@ -193,15 +153,15 @@ describe('a hostile resource TYPE is sanitized where an arbitrary type reaches t
   });
 
   it("sanitizes guardedPhysicalIdFallback's stale-record WARN, which prints at default verbosity", async () => {
-    // A heal that found no resource behind the physical id is what makes the
-    // record "may be stale" rather than "not enriched".
+    // A `not-found` heal is what makes the warn say the record may be stale rather than not
+    // enriched.
     const healer = { attributeHealer: async () => ({ kind: 'not-found' as const }) };
     const got = await getAtt(EVIL_TYPE, 'Whatever', { context: healer });
     const warn = got.lines.find((l) => l.startsWith('The state record for Thing ('));
     expect(warn, `no stale-record warn: ${JSON.stringify(got)}`).toBeDefined();
     expectSanitized(warn ?? '', 'the stale-record warn');
 
-    // A control type with no committed schema: a schema's type refuses the name (go-to-k/cdkd#8706).
+    // The control type must have no committed schema: a schema's type refuses the name.
     const control = await getAtt('AWS::Example::Widget', 'Whatever', { context: healer });
     expect(control.lines.some((l) => l.startsWith('The state record for Thing (AWS::Example::Widget) holds no'))).toBe(true);
   });
@@ -219,11 +179,8 @@ describe('a hostile resource TYPE is sanitized where an arbitrary type reaches t
   });
 
   it('an unknown type no longer reaches the unknown-account refusal (issue #1730)', async () => {
-    // The guard used to match the PLACEHOLDER DIGITS, so a type no arm matched
-    // was refused whenever its physical id carried `123456789012`, and the
-    // template's own type string reached the render. It now matches a stand-in
-    // no physical id can carry, so only a type with a construction arm (a
-    // literal) can be refused, and a hostile type cannot reach that render.
+    // The physical id carries `123456789012` on purpose: those digits must not trigger the
+    // unknown-account guard.
     stsState.response = {};
     const got = await getAtt(EVIL_TYPE, 'Whatever', {
       over: { physicalId: 'thing-123456789012' },
@@ -239,11 +196,6 @@ describe('a hostile resource TYPE is sanitized where an arbitrary type reaches t
   });
 
   it("sanitizes refuseUnservedAttribute's own render, independent of what its callers gate on", async () => {
-    // Every CURRENT caller sits behind a `resourceType === '<literal>'` test,
-    // so no template reaches this helper with a hostile type today. The helper
-    // itself gates on nothing, though, so its safety would otherwise be a
-    // property of each future caller. Driven directly for that reason — the
-    // public entry points cannot hand it a type its callers did not match.
     const resolver = new IntrinsicFunctionResolver('us-east-1', { cfnFallback: false });
     const call = (resourceType: string): Promise<Captured> =>
       capture(() =>
@@ -278,7 +230,7 @@ describe('a malformed string-form Fn::GetAtt operand is sanitized (#3441)', () =
         resolver.resolve({ 'Fn::GetAtt': operand }, { template, resources: {} } as ResolverContext)
       );
 
-    // `EVIL` carries no dot, so the string form cannot be split.
+    // `EVIL` has no dot, so the string form cannot be split.
     const got = await drive(EVIL);
     expect(got.error, `did not reach the arm: ${JSON.stringify(got)}`).toContain(
       'Invalid Fn::GetAtt format: '
@@ -290,9 +242,8 @@ describe('a malformed string-form Fn::GetAtt operand is sanitized (#3441)', () =
   });
 
   it("sanitizes Fn::GetStackOutput's non-literal RoleArn echo, the same pre-resolution note one intrinsic over", async () => {
-    // `JSON.stringify` escapes ESC and CR on its own, so those two could never
-    // fail here; what it passes through as written is `U+2028` and the bidi
-    // override, which is what this case discriminates on.
+    // `JSON.stringify` already escapes ESC and CR; only U+2028 and the bidi override discriminate
+    // here.
     const resolver = new IntrinsicFunctionResolver('us-east-1', { cfnFallback: false });
     const template = { Resources: {} } as unknown as CloudFormationTemplate;
     const drive = (roleArn: unknown): Promise<Captured> =>
@@ -315,9 +266,6 @@ describe('a malformed string-form Fn::GetAtt operand is sanitized (#3441)', () =
 });
 
 describe('a hostile PARAMETER type cannot reach the nested-stack secret-coercion refusal (#3441, go-to-k/cdkd#3950)', () => {
-  // Same exclusion note, one declaration over: `Parameters.X.Type`. The arm is
-  // reached by any type `coerceParameterValue` SPLITS, and `isListParameterType`
-  // accepts every `List<...>` spelling, so the inner text is arbitrary.
   const JSON_SECRET = '{"user":"root","pass":"hunter2"}';
   const JSON_EXPR = '{{resolve:secretsmanager:prod/db:SecretString:::}}';
 
@@ -339,13 +287,10 @@ describe('a hostile PARAMETER type cannot reach the nested-stack secret-coercion
     expect(got.error, `did not reach the arm: ${JSON.stringify(got)}`).toContain(
       'but the parent stack resolved a SECRET dynamic reference into it'
     );
-    // Described at both places rather than quoted by hand (go-to-k/cdkd#3950):
-    // the render keeps `'`, which would close cdkd's quote.
     expectClean(got.error ?? '', 'the coercion refusal');
     expect(got.error).toContain('is declared with a Type that is not a plain identifier, but the');
     expect(got.error).toContain('coercing this value to that Type destroys');
     expect(renders(got.error ?? '')).toBe(0);
-    // The refusal must still never quote the secret itself.
     expect(got.error).not.toContain('hunter2');
 
     const control = await refuse('CommaDelimitedList');
@@ -356,13 +301,6 @@ describe('a hostile PARAMETER type cannot reach the nested-stack secret-coercion
 
 describe('a hostile SSM-reported Type cannot reach the unrecognized-Type WARN (#3441, go-to-k/cdkd#3950)', () => {
   it('keeps a hostile reported type out of the warn, and it cannot reach the String/StringList refusal', async () => {
-    // TWO sites in one drive. The warn names whatever `Type` the response
-    // carried, which cdkd does not control; since go-to-k/cdkd#3950 a Type
-    // that is not a plain identifier is described there rather than quoted,
-    // so this case pins its ABSENCE, not how it would be sanitized. The ssm-secure refusal beside it
-    // renders `param.type` raw, and that one is CONSTRAINED: `secure` is false
-    // only for the exact strings `String` / `StringList`, so a near-miss
-    // spelling is classified secret and never reaches that throw.
     mockSSMSend.mockResolvedValue({
       Parameter: { Value: 'unclassified-value', Type: `String${EVIL}` },
     });
@@ -377,13 +315,9 @@ describe('a hostile SSM-reported Type cannot reach the unrecognized-Type WARN (#
     expect(got.error, `the near-miss type reached a refusal: ${JSON.stringify(got)}`).toBeUndefined();
     const warn = got.lines.find((l) => l.includes('reported an unrecognized Type'));
     expect(warn, `no unrecognized-Type warn: ${JSON.stringify(got)}`).toBeDefined();
-    // Described rather than quoted by hand since go-to-k/cdkd#3950.
     expectClean(warn ?? '', 'the unrecognized-Type warn');
     expect(warn).toContain('unrecognized Type (not shown: it is not a plain identifier) — treating');
 
-    // CONTROL for both: a real public type DOES reach the constrained refusal
-    // and renders there verbatim; a plain unknown type renders verbatim in the
-    // warn.
     mockSSMSend.mockResolvedValue({ Parameter: { Value: 'v', Type: 'StringList' } });
     const refused = await capture(() =>
       resolveDynamicReferences(new IntrinsicFunctionResolver(),
@@ -410,23 +344,15 @@ describe('a CONSTRAINED type render is reached only by an exact literal — driv
   it('the pre-#1681 placeholder-ARN refusal: a near-miss type misses the map and never reaches it', async () => {
     const placeholder = { attributes: { DataSourceArn: 'arn:aws:appsync:*:*:apis/x/datasources/y' } };
 
-    // CONTROL: the exact type reaches the refusal and renders verbatim there.
     const exact = await getAtt('AWS::AppSync::DataSource', 'DataSourceArn', { over: placeholder });
     expect(exact.error).toContain('for AWS::AppSync::DataSource: the recorded value');
 
-    // The near miss: `REF_RETURNS_ARN_FROM_STATE` is a `Map` keyed by whole
-    // type strings, so the hostile spelling is not a key and the refusal is
-    // never raised.
     const near = await getAtt(`AWS::AppSync::DataSource${EVIL}`, 'DataSourceArn', {
       over: placeholder,
     });
     expect(near.error ?? '', `a near-miss type reached the placeholder refusal`).not.toContain(
       'is a placeholder'
     );
-    // BOUND WHERE IT LANDED (review): the near miss serves the recorded value
-    // and renders no type at all. Without this, a case that stopped reaching
-    // the map lookup (an earlier, unrelated throw) would pass the negative
-    // above for the wrong reason.
     expect(near.error, `the near miss threw: ${JSON.stringify(near)}`).toBeUndefined();
     expect(
       near.lines.some((l) => l.startsWith('Resolved Fn::GetAtt from attributes: Thing.DataSourceArn')),
@@ -445,7 +371,6 @@ describe('a CONSTRAINED type render is reached only by an exact literal — driv
     expect(emitted, 'a near-miss type reached the DBProxy refusal').not.toContain(
       'the state record holds no VpcId'
     );
-    // It reached the shared fallback's warn, which this change sanitizes.
     const warn = near.lines.find((l) => l.startsWith('Unknown attribute VpcId for resource type '));
     expect(warn, `did not land on the fallback: ${JSON.stringify(near)}`).toBeDefined();
     expectSanitized(warn ?? '', 'the fallback warn a near-miss DBProxy type lands on');

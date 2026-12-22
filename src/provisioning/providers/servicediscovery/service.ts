@@ -57,20 +57,11 @@ import {
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
-// ─── AWS::ServiceDiscovery::Service ───────────────────────────────
-
-/**
- * `createService`'s pre-flight: every check it makes on the bag before any
- * AWS call, returning the tags it sends. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old service
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function serviceCreatePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>
 ): Tag[] {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   return refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 }
 
@@ -85,8 +76,6 @@ export async function createService(
   const tags = serviceCreatePreflight(logicalId, resourceType, properties);
   const client = this.getClient();
 
-  // go-to-k/cdkd#5348: the name is optional, as in CloudFormation, which
-  // generates one; so does cdkd, through the shared rule.
   const name =
     (properties['Name'] as string | undefined) ||
     generatedNameFor('AWS::ServiceDiscovery::Service', logicalId);
@@ -101,22 +90,8 @@ export async function createService(
 
   let leftBehindServiceId: string | undefined;
   try {
-    // Issue #5113: right after its namespace's create operation reports
-    // SUCCESS, Cloud Map can still answer `NamespaceNotFound` (a
-    // read-after-write lag, observed live on the servicediscovery fixture:
-    // one of four parallel creates against a fresh namespace). Retry THAT
-    // error only, for ~27.5s of backoff; every other error surfaces at once.
-    //
-    // A retry cannot duplicate the service: `NamespaceNotFound` is a
-    // synchronous client-fault rejection, so no service exists after it,
-    // and only that error is retried. Each attempt carries its own
-    // `CreatorRequestId` — cdkd sends none, and the SDK mints a fresh
-    // idempotency token per `send` — so a retry is never matched against
-    // the rejected attempt's token.
-    //
-    // Interruptible (issue #2053), and through the masked sink (issue
-    // #2050): `withRetry` prints AWS's message, which quotes the RESOLVED
-    // `NamespaceId` back.
+    // Cloud Map can answer NamespaceNotFound just after namespace creation; retrying only that
+    // error cannot duplicate the service.
     const watch = startInterruptWatch(`Cloud Map service ${logicalId}`);
     let response: CreateServiceCommandOutput;
     try {
@@ -157,24 +132,16 @@ export async function createService(
       throw new Error('CreateService did not return Service ID');
     }
     const serviceId = service.Id;
-    // go-to-k/cdkd#4583: AWS holds this service; cleared once the cleanup deletes it.
     leftBehindServiceId = serviceId;
     reportCreatedResource(logicalId, resourceType, serviceId);
 
     this.logger.debug(`Successfully created service discovery service ${logicalId}: ${serviceId}`);
 
-    // ServiceAttributes is NOT accepted by CreateService — it rides on a
-    // separate post-create `UpdateServiceAttributes` control-plane call.
-    // CreateService has already committed the service on AWS, so a failure
-    // here would strand a half-configured service that the next deploy plans
-    // CREATE for (and AWS then rejects with a name collision). Wrap the
-    // attributes call in an inner try/catch that issues a best-effort
-    // `DeleteService` before re-throwing (atomicity), mirroring the ELBv2
-    // Listener create path (PR #879).
+    // CreateService does not accept ServiceAttributes; if that follow-up call fails, delete the
+    // service.
     try {
       const attrs = this.normalizeServiceAttributes(properties['ServiceAttributes']);
       if (Object.keys(attrs).length > 0) {
-        // Interruptible (issue #2053).
         const watch = startInterruptWatch(`Cloud Map service ${logicalId} attributes`);
         try {
           await withRetry(
@@ -183,10 +150,6 @@ export async function createService(
                 new UpdateServiceAttributesCommand({ ServiceId: serviceId, Attributes: attrs })
               ),
             logicalId,
-            // NOT `this.logger` (issue #2050): `attrs` is
-            // `properties['ServiceAttributes']`, already RESOLVED, and an AWS
-            // rejection quotes the offending value back into the message
-            // `withRetry` interpolates.
             {
               stopAtResourceDeadline: true,
               logger: this.maskedRetryLogger(maskSecrets),
@@ -202,25 +165,9 @@ export async function createService(
         );
       }
     } catch (innerError) {
-      // An interrupt takes the SAME cleanup as any other attributes-wiring
-      // failure — see the twin arm in `elbv2-provider.ts` for the full
-      // argument. In short: `create()` is throwing, so nothing in cdkd state
-      // ever holds this service id (only a FAILED cleanup marks it for the
-      // rollback journal, go-to-k/cdkd#4583), and the choice is "delete vs
-      // orphan" rather than "delete vs preserve".
-      //
-      // The Cloud Map case is the WORSE of the two, which is why the note is
-      // not simply a cross-reference: an orphaned service also blocks
-      // `DeleteServiceDiscoveryNamespace` with `ResourceInUse`, so the
-      // untracked leftover makes the enclosing NAMESPACE undestroyable too.
-      //
-      // The handle is printed BEFORE the delete is attempted, at default
-      // verbosity, so a process that dies mid-cleanup still leaves the user
-      // something to act on.
+      // An orphaned service blocks namespace deletion, so print its id before attempting the
+      // cleanup.
       if (isInterruptedWaitError(innerError)) {
-        // Masked for the same reason as the sibling `warn` below, which
-        // states it: an unmasked line sitting beside masked ones is what a
-        // later author copies.
         this.logger.warn(
           maskerOrIdentity(maskSecrets)(
             `Interrupted after creating ServiceDiscovery Service ${logicalId} (${serviceId}) ` +
@@ -243,9 +190,6 @@ export async function createService(
           );
         });
       } catch (cleanupError) {
-        // An AWS failure is named by its class at warn, AWS's text at debug
-        // under the same head (go-to-k/cdkd#2319): a denied `DeleteService`
-        // names the caller. A cdkd-authored error keeps its text at warn.
         const cleanupFailure = describeAwsFailure(cleanupError);
         const cleanupHead =
           `Failed to clean up partially-created ServiceDiscovery Service ${logicalId} ` +
@@ -256,11 +200,6 @@ export async function createService(
           );
         }
         this.logger.warn(
-          // Masked for uniformity with the sibling lines in this same `try`
-          // (issue #2050). The cleanup call carries only a physical id, so a
-          // resolved property value reaching here would be surprising — but
-          // "surprising" is not "impossible", and an unmasked line sitting
-          // beside masked ones is what a later author copies.
           `${cleanupHead}` +
             `${cleanupFailure.redacted ? `${maskerOrIdentity(maskSecrets)(cleanupFailure.summary)} ` : `${this.maskErrorMessage(cleanupError, maskSecrets)}. `}Outside a rollback's re-create, the failed deploy's rollback ` +
             `journal records it for ${proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')}; otherwise delete it yourself ` +
@@ -268,8 +207,7 @@ export async function createService(
             `${pasteableAwsCommand(maskSecrets)`aws servicediscovery delete-service --id ${serviceId}`.render()}`
         );
       }
-      // The service itself was created: an "already exists" from its
-      // attributes wiring is not this service's name collision (#3826).
+      // Mark as auxiliary: an "already exists" here is not the service's name collision.
       throw markAuxiliaryFailure(innerError, logicalId);
     }
 
@@ -282,14 +220,8 @@ export async function createService(
       }),
     };
   } catch (error) {
-    // `cause` carries the ORIGINAL error untouched (issue #2050): the
-    // classifier walks it for `$metadata`, so only the human-readable
-    // message is masked.
     const cause = error instanceof Error ? error : undefined;
-    // Issue #5113: the retry above gives up silently at default verbosity
-    // (its custom classifier feeds none of `withRetry`'s give-up counters),
-    // so the wrap says the wait happened. Worded with no not-found phrase,
-    // which the substring classifiers would read.
+    // Word without any not-found phrase: substring classifiers would read it.
     const retriedNote =
       error instanceof NamespaceNotFound
         ? ` (Cloud Map still rejected the namespace after ${CREATE_SERVICE_NAMESPACE_LAG_BACKOFF_SECONDS}s of retries)`
@@ -314,24 +246,8 @@ export async function createService(
 }
 
 /**
- * Update a service discovery service.
- *
- * Per AWS docs, `UpdateService` accepts a `ServiceChange` body with
- * `Description`, `DnsConfig.DnsRecords` (TTLs etc. — `DnsConfig.NamespaceId`
- * / `RoutingPolicy` are not part of the change shape: a change to either is
- * not applied, as in CloudFormation, and is named in a warning; see
- * {@link unappliedDnsConfigMembers}), and `HealthCheckConfig`. `Name` /
- * `NamespaceId` /
- * `HealthCheckCustomConfig` are immutable on UpdateService — the
- * replacement-detection layer routes those through DELETE+CREATE.
- *
- * The `ServiceChange` body REPLACES rather than merges: an omitted
- * `Description` or `HealthCheckConfig` is cleared, and an omitted
- * `DnsConfig` is refused on a DNS service (`Service dns config cannot be
- * null`). WHEN to send it, and with what, follows CloudFormation
- * ({@link planServiceChange}, go-to-k/cdkd#8559). `cdkd drift --revert` passes
- * the full AWS-current snapshot as both bags with the drifted keys
- * overlaid, so only a drifted field reads as a change.
+ * UpdateService's ServiceChange replaces: omitted Description/HealthCheckConfig is cleared, and an
+ * omitted DnsConfig is refused on a DNS service.
  */
 export async function updateService(
   this: ServiceDiscoveryProvider,
@@ -345,8 +261,6 @@ export async function updateService(
   unsettledProperties?: ReadonlySet<string>
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating service discovery service ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#3994: `Tags` used to be ignored on update; a malformed
-  // desired one is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   const client = this.getClient();
 
@@ -364,13 +278,6 @@ export async function updateService(
   const servicePlan = this.planServiceChange(properties, previousProperties, changedProperties);
   const serviceChange = servicePlan ?? {};
 
-  // ServiceAttributes is NOT part of the `ServiceChange` body — it is
-  // mutated via its own `UpdateServiceAttributes` (upsert) /
-  // `DeleteServiceAttributes` (remove keys) APIs. Diff old vs new: keys
-  // whose value changed or are new go in the upsert map; keys present only
-  // in the old set are removed. These calls THROW on AWS failure (NOT
-  // warn-swallow) so cdkd state is never written as-if-applied — see memory
-  // feedback_tags_on_update_must_throw; the next deploy retries naturally.
   const newAttrs = this.normalizeServiceAttributes(properties['ServiceAttributes']);
   const oldAttrs = this.normalizeServiceAttributes(previousProperties['ServiceAttributes']);
   const upsertAttrs: Record<string, string> = {};
@@ -383,17 +290,11 @@ export async function updateService(
   const hasAttrUpsert = Object.keys(upsertAttrs).length > 0;
   const hasAttrRemove = removedAttrKeys.length > 0;
 
-  // Tags ride their own TagResource / UntagResource calls, keyed by the
-  // service ARN (go-to-k/cdkd#3994).
   const tagPlan = planTagDiff(previousProperties['Tags'], properties['Tags']);
   const hasTagChange = tagPlan.set.size > 0 || tagPlan.remove.length > 0;
-  // Warned whatever else the update does: a record cdkd cannot read, or keys
-  // it cannot name, matter even when the plan has nothing to send.
   const tagWarning = tagPlanWarning(tagPlan, resourceType, logicalId);
   if (tagWarning !== undefined) this.logger.warn(tagWarning);
 
-  // go-to-k/cdkd#5373: named once the update has succeeded (or had nothing
-  // to send), never before a call that could still fail.
   const unapplied = unappliedDnsConfigMembers(properties, previousProperties, changedProperties);
 
   if (!hasServiceChange && !hasAttrUpsert && !hasAttrRemove && !hasTagChange) {
@@ -402,11 +303,7 @@ export async function updateService(
     return { physicalId, wasReplaced: false };
   }
 
-  // go-to-k/cdkd#6484: set when AWS refused the ServiceChange because the
-  // service is in an HTTP (API-only) namespace.
   let serviceChangeRefused = false;
-  // What AWS reports for the ServiceChange keys after that refusal, or
-  // `undefined` when it could not be read.
   let liveAfterRefusal: Record<string, unknown> | undefined;
   try {
     if (hasServiceChange) {
@@ -420,9 +317,6 @@ export async function updateService(
         );
       } catch (error) {
         if (!isApiOnlyNamespaceRefusal(error)) throw error;
-        // AWS never updates such a service, and CloudFormation reports the
-        // update as applied while changing nothing. cdkd matches the outcome
-        // (the deploy goes on), says so, and records what AWS still holds.
         serviceChangeRefused = true;
         liveAfterRefusal = await readServiceChangeFields(client, physicalId);
         this.logger.warn(
@@ -435,22 +329,10 @@ export async function updateService(
 
       const operationId = response.OperationId;
       if (operationId) {
-        // Threaded (issue #2063): the `UpdateService` body carries the
-        // resolved `Description` / `DnsConfig` / `HealthCheckConfig`, and
-        // this arm's catch re-throws a `ProvisioningError` untouched — so
-        // the operation's `ErrorMessage` escapes unless `pollOperation`
-        // masks it itself. Issue #2050 threaded the two `withRetry` calls
-        // below but left this one, which was the hole.
         await this.pollOperation(operationId, logicalId, resourceType, maskSecrets);
       }
     }
 
-    // ONE watch for both attribute calls (issue #2053): they run back to back
-    // on the same resource, so a single Ctrl-C has to abort whichever of them
-    // is currently in its backoff.
-    // Entered only when an attribute call actually runs (issue #2053 review):
-    // the common update touches no ServiceAttributes at all, and a watch taken
-    // for it is a `Set` entry added and removed for a path that never waits.
     if (hasAttrUpsert || hasAttrRemove) {
       const attrWatch = startInterruptWatch(`Cloud Map service ${logicalId} attributes`);
       try {
@@ -464,8 +346,6 @@ export async function updateService(
                 })
               ),
             logicalId,
-            // Masked for the same reason as the create path (issue #2050) — the
-            // upsert map is built from `properties`, already RESOLVED.
             {
               stopAtResourceDeadline: true,
               logger: this.maskedRetryLogger(maskSecrets),
@@ -488,9 +368,7 @@ export async function updateService(
                 })
               ),
             logicalId,
-            // Masked too (issue #2050). The payload is attribute KEYS from
-            // `previousProperties`, not values — but a key can itself be a
-            // resolved secret, and AWS quotes the rejected key back.
+            // Mask: an attribute key can itself be a resolved secret.
             {
               stopAtResourceDeadline: true,
               logger: this.maskedRetryLogger(maskSecrets),
@@ -548,8 +426,6 @@ export async function updateService(
     return { physicalId, wasReplaced: false };
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
-    // `cause` carries the ORIGINAL error untouched (issue #2050) — see the
-    // create path above.
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
       maskerOrIdentity(maskSecrets),
@@ -567,20 +443,8 @@ export async function updateService(
 }
 
 /**
- * Decide whether `UpdateService` is sent and what it carries, following
- * CloudFormation's handler as AWS fixed it on 2026-12-10 (go-to-k/cdkd#8559,
- * re-measured live in us-east-1; the #1160 A/Bs recorded the bug): a change
- * to `Description`, `HealthCheckConfig` or `DnsConfig.DnsRecords`, a removal
- * included, sends the declared model, so a removed `Description` /
- * `HealthCheckConfig` is CLEARED, on its own or beside another change.
- * Nothing of the three changing (a change only to `ServiceAttributes` /
- * `Tags`) sends no `UpdateService`.
- *
- * AWS refuses a DNS service without its `DnsConfig`;
- * {@link removedDnsRecordsRefusal} refuses that removal before this plan is
- * sent.
- *
- * Returns `undefined` when no `UpdateService` is due.
+ * As CloudFormation: a change or removal of Description, HealthCheckConfig or DnsRecords sends the
+ * declared model; otherwise no UpdateService.
  */
 export function planServiceChange(
   this: ServiceDiscoveryProvider,
@@ -588,9 +452,8 @@ export function planServiceChange(
   previousProperties: Record<string, unknown>,
   changedProperties: ReadonlySet<string> | undefined
 ): ServiceChange | undefined {
-  // go-to-k/cdkd#5112: the engine's template-to-template answer when it gave
-  // one; otherwise (a rollback revert, `drift --revert`, a direct call) the
-  // two bags compared here, a recorded stand-in counting as changed.
+  // `changedProperties` is absent on rollback, drift revert and direct calls; compare the bags
+  // then.
   const changed = (key: string): boolean =>
     changedProperties !== undefined
       ? changedProperties.has(key)
@@ -611,9 +474,6 @@ export function planServiceChange(
   }
 
   if (changed('Description') || changed('HealthCheckConfig')) return change;
-  // `DnsConfig` unchanged as written leaves its records unchanged; changed,
-  // the records themselves are compared (its other members cannot be
-  // updated; go-to-k/cdkd#5373).
   if (
     (changedProperties === undefined || changedProperties.has('DnsConfig')) &&
     !sameAsRecorded(desiredRecords, previousRecords)
@@ -623,15 +483,6 @@ export function planServiceChange(
   return undefined;
 }
 
-/**
- * The refusal for an update that takes `DnsConfig.DnsRecords` away from a
- * service that has them (a removed `DnsConfig`, say), or `undefined`. The
- * `ServiceChange` body replaces, and AWS refuses a DNS service without its
- * DNS config (`Service dns config cannot be null`) whichever route sends it
- * (go-to-k/cdkd#8559, measured), so cdkd stops before any call and names the
- * way out. The Cloud Control route refuses it at plan time
- * (`cc-top-level-removals-batch-9.ts`).
- */
 export function removedDnsRecordsRefusal(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
@@ -648,15 +499,7 @@ export function removedDnsRecordsRefusal(
   );
 }
 
-/**
- * Name each `DnsConfig` member {@link unappliedDnsConfigMembers} found, in
- * one warning (go-to-k/cdkd#5373), once the live service confirms it still
- * differs. The state records the declared value, never applied, so a
- * template-to-state difference alone also fires on a rollback revert, on a
- * template reverted to what AWS holds, and on a member added at the value
- * AWS already has. A failed read keeps the warning: it cannot be confirmed
- * either way, and the update itself has already succeeded.
- */
+/** Check the live service first: state records declared values that were never applied. */
 export async function warnUnappliedDnsConfigMembers(
   this: ServiceDiscoveryProvider,
   logicalId: string,
@@ -704,10 +547,6 @@ export async function deleteService(
   this.logger.debug(`Deleting service discovery service ${logicalId}: ${physicalId}`);
   const client = this.getClient();
 
-  // go-to-k/cdkd#7538: an ECS service of this stack that kept this registry as
-  // a removed reference is detached first (service-removal-keep.ts). Its tasks
-  // stay registered until the deployment the detach starts replaces them, so
-  // a refusal for registered instances then waits for them to drain.
   const detached = await detachKeptServiceHolders(
     { kind: 'registry', id: physicalId },
     client,
@@ -752,11 +591,6 @@ export async function deleteService(
   }
 }
 
-/**
- * Cloud Map's refusal to delete a service with registered instances
- * (measured us-east-1: `ResourceInUse: Service contains registered instances;
- * delete the instances before deleting the service`).
- */
 function isRegisteredInstancesRefusal(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -765,16 +599,9 @@ function isRegisteredInstancesRefusal(error: unknown): boolean {
   );
 }
 
-/** How long a detached registry's ECS tasks get to deregister: a rolling deployment's span. */
 export const INSTANCE_DRAIN_BUDGET_MS = 10 * 60 * 1000;
 export const INSTANCE_DRAIN_POLL_MS = 5000;
 
-/**
- * Wait until `serviceId` holds no registered instance, after its ECS service
- * was detached (go-to-k/cdkd#7538); past {@link INSTANCE_DRAIN_BUDGET_MS} the
- * retried delete reports the refusal. Ctrl-C ends the wait. The Cloud Control
- * delete route waits with it too (go-to-k/cdkd#8649).
- */
 export async function waitForInstancesDrained(
   client: { send(command: ListInstancesCommand): Promise<{ Instances?: unknown[] }> },
   serviceId: string,
@@ -803,12 +630,6 @@ export async function waitForInstancesDrained(
   }
 }
 
-/**
- * AWS's refusal of `UpdateService` for a service in an HTTP (API-only)
- * namespace (measured us-east-1: `InvalidInput: Service in API-only namespace
- * cannot be updated.`). Keyed on the wording, so a reworded refusal falls
- * through to the plain failure (go-to-k/cdkd#6484).
- */
 function isApiOnlyNamespaceRefusal(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -817,19 +638,11 @@ function isApiOnlyNamespaceRefusal(error: unknown): boolean {
   );
 }
 
-/** The keys a `ServiceChange` carries; the rest of an update applies either way. */
 const SERVICE_CHANGE_KEYS = ['Description', 'DnsConfig', 'HealthCheckConfig'] as const;
 
 /**
- * The desired bag with every `ServiceChange` key put back to the RECORDED
- * value, for an update AWS refused: the call never ran, so state must keep
- * saying what AWS holds. A recorded value is kept only where AWS is SEEN to
- * hold it: a record Cloud Control wrote can carry a value it reported applied
- * and never sent (go-to-k/cdkd#6454 batch 5 review), and the live value itself
- * is never copied in, since it can be a resolved secret the record's
- * redaction cannot match. So a key is dropped when the record lacks it, when
- * the live value differs or could not be read, and when it is UNSETTLED (its
- * previous value is itself a readback; go-to-k/cdkd#6484 review).
+ * Keep a recorded value only where AWS is seen to hold it; never copy the live value in, as it can
+ * be a resolved secret.
  */
 function withServiceChangeKeysKept(
   properties: Record<string, unknown>,
@@ -850,11 +663,6 @@ function withServiceChangeKeysKept(
   return kept;
 }
 
-/**
- * The `ServiceChange` keys as AWS reports them, in the CFn spelling the
- * record uses (`GetService` returns the same member names), or `undefined`
- * when the read fails: an unread value is never treated as held.
- */
 async function readServiceChangeFields(
   client: ReturnType<ServiceDiscoveryProvider['getClient']>,
   serviceId: string

@@ -30,37 +30,18 @@ import {
 } from './instance-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
-// go-to-k/cdkd#5630: `AWS::EC2::Instance SsmAssociations`. CloudFormation
-// (measured us-east-1) launches the instance, then calls the instance-id form
-// of `CreateAssociation { Name, InstanceId, Parameters }`, and reads it back
-// through `ListAssociations(InstanceId)` + `DescribeAssociation`. It reports
-// the create complete while the association is still Pending, so nothing here
-// waits for an execution. CloudTrail withholds the parameters as sensitive,
-// so no line here ever names a parameter VALUE, and every AWS error text goes
-// through the operation's masker.
+// Parameters are sensitive: never log a parameter value, and mask every AWS error text.
 
-/** What Systems Manager answers while it does not yet see the instance's IAM role. */
 const IAM_ROLE_NOT_YET_SEEN = 'must associate an IAM role';
 
-/** DeleteAssociation's answer for an association that is already gone. */
 const ASSOCIATION_GONE_NAMES: ReadonlySet<string> = new Set(['AssociationDoesNotExist']);
-/** `DescribeDocument`'s answer for a name this account cannot resolve (measured). */
 const INVALID_DOCUMENT_NAMES: ReadonlySet<string> = new Set(['InvalidDocument']);
 
-/** One instance-id association Systems Manager lists for an instance. */
 export interface ListedSsmAssociation {
   AssociationId: string;
   Name: string;
 }
 
-/**
- * Create `entry` on `instanceId` and return its association id. The "must
- * associate an IAM role" refusal is retried: the profile cdkd just associated
- * can take a moment to reach Systems Manager. The retry ends at whichever
- * comes first, the resource deadline or {@link SSM_ASSOCIATION_ROLE_WAIT_CAP_MS},
- * and on Ctrl-C with an `InterruptedWaitError`; any other failure is thrown
- * as is.
- */
 export async function createInstanceSsmAssociation(
   this: EC2Provider,
   logicalId: string,
@@ -107,24 +88,8 @@ export async function createInstanceSsmAssociation(
 }
 
 /**
- * The instance-id associations of `instanceId` (`ListAssociations`, every
- * page), narrowed to the documents named in `documentNames`. An
- * association that targets the instance some other way (an
- * `AWS::SSM::Association` with `Targets`) carries no `InstanceId` and is left
- * out: it is not this property's.
- *
- * go-to-k/cdkd#6866: a live association is one of `documentNames` only when
- * {@link sameSsmDocument} says so (an ARN never matches a bare name).
- * `forDelete` (the update's and the delete's lookups only, never the drift
- * readback) adds one fallback: an ARN-declared document with no exact live
- * match takes the live association whose bare name is the ARN's document
- * name, once a `DescribeDocument` of that bare name proves this account has
- * no document (own or AWS) by it, which is the only case the bare name can be
- * the shared document reported by name. That return form is undocumented and
- * cannot be measured with one account; the fallback keeps a delete from
- * leaving the association behind if SSM uses it. Anything but
- * `InvalidDocument` from the check keeps the association, with a warning
- * naming the instance and the association ids.
+ * The ARN-to-bare-name fallback is for delete/update lookups only, never drift, and only if
+ * DescribeDocument finds no document by that name.
  */
 export async function listInstanceSsmAssociations(
   this: EC2Provider,
@@ -155,16 +120,13 @@ export async function listInstanceSsmAssociations(
     const bare = ssmDocumentName(declared);
     const byName = all.filter((a) => a.Name === bare && !out.includes(a));
     if (byName.length === 0) continue;
-    // Two or more under one bare name cannot be told apart (two accounts'
-    // same-named shared documents): none is deleted, and no call is made.
     const owner = byName.length > 1 ? 'ambiguous' : await this.ssmDocumentNameOwner(bare);
     if (owner === 'none') {
       out.push(...byName);
       continue;
     }
-    // Kept: name the instance and the association ids (not secret), never the
-    // document name (it can be secret-derived, and this lookup has no masker)
-    // nor AWS's text; the error's class is cdkd-safe.
+    // Name only instance and association ids: the document name may be secret-derived and there is
+    // no masker here.
     const ids = byName.map((a) => a.AssociationId).join(', ');
     const why =
       owner === 'exists'
@@ -172,7 +134,6 @@ export async function listInstanceSsmAssociations(
         : owner === 'ambiguous'
           ? 'more than one association carries that name, so cdkd cannot tell which'
           : `DescribeDocument failed (${owner.failed}), so cdkd cannot tell`;
-    // Never the operator's default region (staleSsmAssociationRemedy's rule).
     const region = (await this.ssmRemedyRegion(undefined)) ?? "<the stack's region>";
     this.logger.warn(
       safeMsg`An SSM association that the record declares by a shared document's ARN was not found on ${instanceId} under that ARN; association(s) ${ids} carry the document's bare name, but ${why}. cdkd leaves it in place. If it is the shared document's, delete it: aws ssm delete-association --association-id <id> --region ${region}.`
@@ -181,13 +142,6 @@ export async function listInstanceSsmAssociations(
   return out;
 }
 
-/**
- * go-to-k/cdkd#6866: whether this account has an SSM document (its own or an
- * AWS one) named `name`. `DescribeDocument` answers `InvalidDocument` for a
- * name it cannot resolve (measured us-east-1, 2026-11-23): `'none'`. Needs
- * `ssm:DescribeDocument`; any other failure, a refusal included, is "cannot
- * tell", carrying the error's class, so nothing is deleted on a guess.
- */
 export async function ssmDocumentNameOwner(
   this: EC2Provider,
   name: string
@@ -201,7 +155,6 @@ export async function ssmDocumentNameOwner(
   }
 }
 
-/** DeleteAssociation by id; an association already gone is deleted. */
 export async function deleteSsmAssociationById(
   this: EC2Provider,
   associationId: string
@@ -214,16 +167,6 @@ export async function deleteSsmAssociationById(
   }
 }
 
-/**
- * Apply a planned `SsmAssociations` change in place: delete the instance's
- * recorded association (by id), then create the desired one.
- *
- * CloudFormation's own handler fails every in-place change but "absent ->
- * one entry" (measured: it deletes the association, then fails the update),
- * so this is a deliberate deviation: cdkd completes the change it was asked
- * for. When the create fails after the delete, the error says plainly that
- * the instance is left with NO association.
- */
 export async function applyInstanceSsmAssociationChange(
   this: EC2Provider,
   logicalId: string,
@@ -259,13 +202,9 @@ export async function applyInstanceSsmAssociationChange(
     if (deleted.length === 0 && !plan.recordUnreadable) throw error;
     const cause = error instanceof Error ? error : undefined;
     const failure = describeAwsFailure(error);
-    // Stamped as wrapCaughtError stamps its wrap: an AWS-authored text is
-    // withheld, and a cdkd-authored one is stamped when the mask changed it,
-    // so the retry classifiers read the original text on the cause chain.
+    // Stamp as wrapCaughtError does when text is withheld or masked, so retry classifiers read the
+    // original on the cause chain.
     const stamp = failure.redacted || mask(failure.detail) !== failure.detail;
-    // AWS-authored text is named by its class here (its own words go to
-    // debug, masked), as the other EC2 wraps do; the rest of the message is
-    // cdkd's.
     const head =
       deleted.length > 0
         ? `Failed to update EC2 Instance ${logicalId}: cdkd deleted its SSM association (document ${deleted.join(', ')}) and then could not create the new one, so the instance ${physicalId} now has NO SSM association. Fix the cause and deploy again to create it: `
@@ -281,14 +220,6 @@ export async function applyInstanceSsmAssociationChange(
   }
 }
 
-/**
- * Delete the terminated instance's associations of the recorded documents,
- * best effort. CloudFormation never deletes them (they stay "Associated" on
- * the terminated instance, measured); cdkd does, so a destroy leaves nothing
- * of the stack behind. An association of another document is not this
- * resource's and is left alone. A failure is a warning: it never blocks the
- * delete.
- */
 export async function deleteInstanceSsmAssociationsBestEffort(
   this: EC2Provider,
   logicalId: string,
@@ -315,14 +246,8 @@ export async function deleteInstanceSsmAssociationsBestEffort(
 }
 
 /**
- * The drift readback of `SsmAssociations`: each instance-id association of
- * a declared document (another document's is not this resource's), its
- * `DescribeAssociation` parameters in the CloudFormation shape, the
- * declared parameter order kept (keys the template does not declare follow,
- * sorted) so the comparison and the secret masking line up with the
- * template. Throws when Systems Manager could not be read (issue #6759), so
- * the drift run reports the instance not compared instead of never comparing
- * the key; an association deleted between the list and its read is skipped.
+ * Keep the declared parameter order so the comparison and secret masking line up with the
+ * template.
  */
 export async function readInstanceSsmAssociations(
   this: EC2Provider,
@@ -341,14 +266,11 @@ export async function readInstanceSsmAssociations(
         new DescribeAssociationCommand({ AssociationId: a.AssociationId })
       );
     } catch (error) {
-      // Deleted between the list and this read: it is not there.
       if (isNamedError(error, ASSOCIATION_GONE_NAMES)) continue;
       throw error;
     }
     const description = resp.AssociationDescription;
     const name = description?.Name ?? a.Name;
-    // The listing's name decided the match (go-to-k/cdkd#6866), so the entry
-    // is paired by it, whatever spelling DescribeAssociation answers.
     const match = declared.find((d) => sameSsmDocument(d.DocumentName, a.Name));
     const params = description?.Parameters ?? {};
     const order = match?.parameterKeys ?? [];
@@ -359,7 +281,6 @@ export async function readInstanceSsmAssociations(
         .sort(),
     ];
     const entry: Record<string, unknown> = {
-      // The declared spelling (a name or an ARN) when it names this document.
       DocumentName: match?.DocumentName ?? name,
     };
     if (keys.length > 0 || match?.declaresParameters === true) {
@@ -370,11 +291,6 @@ export async function readInstanceSsmAssociations(
   return out;
 }
 
-/**
- * The region a pasted SSM command names: the state's, else the client's own,
- * so it never falls back to the operator's default region (as the instance
- * delete resolves its commands' region). `undefined` when neither is known.
- */
 export async function ssmRemedyRegion(
   this: EC2Provider,
   expectedRegion: string | undefined
@@ -388,7 +304,6 @@ export async function ssmRemedyRegion(
   }
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const instanceSsmMethods = {
   ssmRemedyRegion,
   createInstanceSsmAssociation,

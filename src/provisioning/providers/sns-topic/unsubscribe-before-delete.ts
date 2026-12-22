@@ -15,39 +15,8 @@ import type { DeleteContext } from '../../region-check.js';
 import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
- * go-to-k/cdkd#8229: unsubscribe every subscription of a topic BEFORE its
- * `DeleteTopic`, on both delete routes (the SDK provider and Cloud Control)
- * and in the SDK create's failed-wiring cleanup.
- *
- * `DeleteTopic` does not remove a topic's subscriptions at once, whatever the
- * SNS API reference says ("deletes a topic and all its subscriptions").
- * Measured on real AWS (SDK and Cloud Control route alike): after the delete,
- * `ListSubscriptionsByTopic` refuses the gone topic, but the account-wide
- * `ListSubscriptions` still lists each subscription for over five minutes,
- * `GetSubscriptionAttributes` still reads it, and `Unsubscribe` still removes
- * it. When the same name is created again in that window (a
- * `--recreate-via-*` re-create, the update-failure fallback, `--replace`), the
- * old subscription delivers to the new topic beside the one cdkd re-creates,
- * and no later delete of the topic removes it. Unsubscribing first leaves
- * nothing behind (measured). The topic's own delete would end every one of
- * them, out-of-stack and other accounts' included, so the sweep removes no
- * more than the delete was documented to.
- *
- * - A pending-confirmation subscription is left: SNS refuses to unsubscribe
- *   it, it delivers nothing, and it expires on its own.
- * - The listing is read again after the unsubscribes, a few times with a short
- *   delay, and anything still listed (one first listed there included: the
- *   topic's delete would end it too) is unsubscribed again; one still listed
- *   at the end refuses the delete, so a retry sweeps it.
- * - A listing or unsubscribe the caller is not granted (the CloudFormation
- *   handler needs only `sns:DeleteTopic`) warns and lets the delete go ahead
- *   on a destroy ({@link sweepIsStrict}); on any other delete it refuses,
- *   since the old subscription would deliver to the topic created next.
- * - The sweep and the delete are two steps. Any failure after a subscription
- *   was removed is marked `markDeleteStarted`, so a replacement never
- *   re-adopts the stripped topic as intact; every refusal is `markNotGone`.
- *
- * Only a topic delete calls this: an ordinary deploy makes no call.
+ * DeleteTopic does not remove subscriptions at once; one left over delivers to a re-created
+ * same-name topic, so unsubscribe first.
  */
 export async function unsubscribeTopicSubscriptions(input: {
   client: SNSClient;
@@ -56,12 +25,10 @@ export async function unsubscribeTopicSubscriptions(input: {
   resourceType: string;
   warn: (message: string) => void;
   mask: (text: string) => string;
-  /** Refuse, rather than warn, when the sweep is not granted. */
   strict: boolean;
 }): Promise<number> {
   let removed = 0;
   try {
-    // Pending, or (on a lenient delete) not granted: left on purpose.
     const leftInPlace = new Set<string>();
     for (let pass = 0; ; pass++) {
       const listed = await listConfirmed(input);
@@ -78,8 +45,8 @@ export async function unsubscribeTopicSubscriptions(input: {
       if (pass > 0) await sleep(VERIFY_DELAY_MS * pass);
       for (let i = 0; i < todo.length; i += UNSUBSCRIBE_CONCURRENCY) {
         throwIfDeadlineExpired();
-        // Settled, not `Promise.all`: a failure must not hide a sibling's
-        // removal (the delete-started mark counts it) nor leave it running.
+        // allSettled, not all: a failure must not hide a sibling's removal (delete-started counts
+        // it) nor leave it running.
         const outcomes = await Promise.allSettled(
           todo.slice(i, i + UNSUBSCRIBE_CONCURRENCY).map((arn) => unsubscribeOne(input, arn))
         );
@@ -98,23 +65,16 @@ export async function unsubscribeTopicSubscriptions(input: {
 }
 
 /**
- * Only a destroy (`stackDestroy`, set by `cdkd destroy` / `cdkd state
- * destroy` alone) may let an ungranted sweep warn and go ahead. Every other
- * delete refuses it: a replacement, a `--recreate-via-*` re-create, the
- * update-failure fallback and a rollback create the name again at once (and
- * they carry a `deletionPolicy` too, from `replacementDeleteContext`, so its
- * presence says nothing), and a template removal can be followed by a deploy
- * adding the topic back while the old subscriptions are still live.
+ * Only stackDestroy may let an ungranted sweep warn; other deletes may re-create the name
+ * (deletionPolicy presence says nothing).
  */
 export function sweepIsStrict(context: DeleteContext | undefined): boolean {
   return context?.stackDestroy !== true;
 }
 
 /**
- * Does the recorded topic declare an archive policy? SNS refuses
- * `DeleteTopic` on such a topic (`InvalidState: Cannot delete a topic with an
- * ArchivePolicy`, measured), as CloudFormation's delete does, so the sweep
- * would strip the subscriptions of a topic that then stays.
+ * SNS refuses DeleteTopic on a topic with an ArchivePolicy, so sweeping it would strip
+ * subscriptions from a topic that stays.
  */
 export function declaresArchivePolicy(properties: Record<string, unknown> | undefined): boolean {
   const value = properties?.['ArchivePolicy'];
@@ -170,12 +130,6 @@ async function unsubscribeOne(
   }
 }
 
-/**
- * The topic's subscription ARNs a delete can remove (pending-confirmation
- * entries, whose ARN SNS lists as `PendingConfirmation`, left out), or
- * `undefined` when the topic is gone or (on a lenient delete) the listing is
- * not granted.
- */
 async function listConfirmed(
   input: Parameters<typeof unsubscribeTopicSubscriptions>[0]
 ): Promise<string[] | undefined> {
@@ -221,10 +175,7 @@ async function listConfirmed(
   return arns;
 }
 
-/**
- * The delete's refusal, naming the topic. `markNotGone`: its text names a
- * template logical id, which the already-deleted classifiers must not read.
- */
+/** markNotGone: the text names a logical id, which the already-deleted classifiers must not read. */
 function wrapSweepError(
   input: Parameters<typeof unsubscribeTopicSubscriptions>[0],
   reason: string,
@@ -240,12 +191,10 @@ function wrapSweepError(
   );
 }
 
-/** SNS's typed not-found (the SDK names its `NotFound` code `NotFoundException`). */
 function isNotFound(error: unknown): boolean {
   return (error as { name?: unknown } | null)?.name === 'NotFoundException';
 }
 
-/** SNS refuses `Unsubscribe` on a subscription still pending confirmation. */
 function isPendingConfirmationError(error: unknown): boolean {
   return (
     error instanceof InvalidParameterException &&

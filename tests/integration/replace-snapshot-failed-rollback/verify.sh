@@ -1,53 +1,6 @@
 #!/usr/bin/env bash
-#
-# go-to-k/cdkd#6445 case 3: a create-first replacement under
-# `UpdateReplacePolicy: Snapshot` waits for the deploy's cleanup phase to
-# delete the old RDS instance, and that deferred delete takes the final
-# snapshot. A deploy that fails after the replacement never reaches the
-# cleanup phase: its rollback re-adopts the old instance whole, and no final
-# snapshot is taken.
-#
-# Phases:
-#   1. Baseline deploy: `Db` = RDS instance `cdkd-rsfr-db-a`. Asserted: it is
-#      available, state names it on the SDK route (the atomic final snapshot's
-#      route), and it has no manual snapshot.
-#   2. `DB_SUFFIX=b BREAK=true` deploys with `--force-stateful-recreation` and
-#      the automatic rollback: `cdkd-rsfr-db-b` is created, the old instance's
-#      delete waits for the cleanup phase, and `BadQueue` fails the deploy.
-#      Asserted, AWS first: `cdkd-rsfr-db-a` is still available (not deleting)
-#      with its step-1 `DbiResourceId`, `cdkd-rsfr-db-b` is gone, `db-a` has no
-#      manual snapshot, and `db-b` has exactly one, which the rollback's delete
-#      of the new copy took under its `UpdateReplacePolicy: Snapshot` (deleted
-#      as a test artifact); the deploy said
-#      the old instance's delete waits for the rest of the deploy, never deleted
-#      it inline, and the rollback re-adopted it; state names it with no
-#      superseded entry, and the journal keeps only the failed `BadQueue`.
-#   3. Positive control, `DB_SUFFIX=b` without `BREAK`: the deploy succeeds,
-#      and its cleanup phase deletes `cdkd-rsfr-db-a` with a final snapshot.
-#      Asserted: `cdkd-rsfr-db-a` is gone, exactly one manual snapshot of it
-#      exists and is available, the cleanup ran after the deploy's other
-#      changes, and state names `cdkd-rsfr-db-b`. The snapshot is then deleted.
-#   4. `cdkd destroy` (`DeletionPolicy: Delete`): both instances, the subnet
-#      group, the state file and the journal are gone, no manual snapshot of
-#      either instance is left, and the state prefix's object versions are
-#      swept.
-#
-# Cost: one db.t3.micro instance at a time (two during the replacing deploys),
-# for roughly 40-60 minutes in all, plus one small manual snapshot deleted in
-# step 3. On any failure, cleanup deletes both instances without a final
-# snapshot, every manual snapshot of them, the subnet group and the stack.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -68,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -78,7 +30,6 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/replace-snapshot-failed-rollback"
 CLI="node ${REPO_ROOT}/dist/cli.js"
 
-# Shared S3 VERSION-sweep helpers (issue #2096).
 . "${REPO_ROOT}/tests/integration/s3-versions.sh"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -87,28 +38,24 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
-# The names the stack derives (lib/replace-snapshot-failed-rollback-stack.ts).
+# Must match the names in the fixture stack.
 DB_A="cdkd-rsfr-db-a"
 DB_B="cdkd-rsfr-db-b"
 ALL_DBS=("${DB_A}" "${DB_B}")
 SUBNET_GROUP="cdkd-rsfr-subnets"
 
-# Set once the preconditions below pass: before that, the instances or the
-# stack may belong to a concurrent or earlier run.
+# Armed only after preconditions pass, so cleanup never deletes another run's instances or stack.
 CLEANUP_ARMED=""
 LOG_DIR="$(mktemp -d)"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The manual snapshots of instance "$1", one identifier per line.
 manual_snapshots() { # usage: manual_snapshots <db-instance-id>  (fails on a failed listing)
   local out
   out="$(aws rds describe-db-snapshots --db-instance-identifier "$1" --snapshot-type manual \
     --query 'DBSnapshots[].DBSnapshotIdentifier' --output text)" || return 1
   printf '%s\n' "${out}" | tr '\t' '\n' | grep -v '^None$' | grep -v '^$' || true
 }
-# The instance's status, or `gone` when RDS reports it not found; fails on any
-# other read failure.
 db_status() { # usage: db_status <db-instance-id>
   local out
   if out="$(aws rds describe-db-instances --db-instance-identifier "$1" \
@@ -123,7 +70,6 @@ db_status() { # usage: db_status <db-instance-id>
   echo "[verify] FAIL: could not read RDS instance $1: ${out}" >&2
   return 1
 }
-# Wait (up to ~30 min) until instance "$1" reads gone.
 wait_db_gone() { # usage: wait_db_gone <db-instance-id>  (0 = gone)
   local status
   for _ in $(seq 1 120); do
@@ -133,8 +79,6 @@ wait_db_gone() { # usage: wait_db_gone <db-instance-id>  (0 = gone)
   done
   return 1
 }
-# Wait (up to ~5 min) until manual snapshot "$1" reads gone; a snapshot reads
-# `deleting` for a while after its delete.
 wait_snapshot_gone() { # usage: wait_snapshot_gone <snapshot-id>  (0 = gone)
   for _ in $(seq 1 30); do
     if gone_probe aws rds describe-db-snapshots --db-snapshot-identifier "$1"; then return 0; fi
@@ -162,9 +106,7 @@ cleanup() {
   rm -rf "${LOG_DIR}"
   if [ "${rc}" -ne 0 ] && [ -n "${CLEANUP_ARMED}" ]; then
     echo "[verify] FAIL (exit ${rc}) -- attempting cleanup"
-    # The instances first, by name and without a snapshot: a record may not
-    # hold the one a failed rollback left. The destroy below then deletes what
-    # the records hold, the VPC among them, and the journal.
+    # Delete instances first, by name: state may not record the one a failed rollback left.
     for d in "${ALL_DBS[@]}"; do delete_db "${d}"; done
     for d in "${ALL_DBS[@]}"; do wait_db_gone "${d}" >/dev/null 2>&1; done
     (cd "${TEST_DIR}" && env -u DB_SUFFIX -u BREAK ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
@@ -178,22 +120,19 @@ cleanup() {
     ( set +eu; aws rds delete-db-subnet-group --db-subnet-group-name "${SUBNET_GROUP}" >/dev/null 2>&1; true )
     ( gone_probe aws rds describe-db-subnet-groups --db-subnet-group-name "${SUBNET_GROUP}" ) \
       || echo "[verify] WARN: DB subnet group ${SUBNET_GROUP} could not be confirmed deleted; delete it by hand" >&2
-    # A destroy that failed leaves the state record, and with it the VPC.
     ( gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" ) \
       || echo "[verify] WARN: ${STATE_KEY} still exists, so the stack's VPC and subnets may remain; run cdkd destroy ${STACK} again" >&2
   elif [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) before the preconditions passed -- nothing of this run to clean up"
   fi
-  # NONCURRENT only, per ../s3-versions.sh: on a failure a live state.json may
-  # be the only record of what is still standing. The success path sweeps all.
+  # NONCURRENT only: after a failure a live state.json may be the only record of what still
+  # stands.
   if [ -n "${CLEANUP_ARMED}" ]; then
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   fi
   exit "${rc}"
 }
 trap cleanup EXIT
-# Drop the EXIT trap first: the signal handler's own `exit` would otherwise
-# run the cleanup a second time.
 trap 'trap - EXIT; (exit 130); cleanup; exit 130' INT
 trap 'trap - EXIT; (exit 143); cleanup; exit 143' TERM
 
@@ -205,8 +144,6 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# A record, journal, instance or snapshot left by an earlier, interrupted run
-# would be blamed on the steps below.
 for key in "${STATE_KEY}" "${JOURNAL_KEY}"; do
   assert_gone "precondition: ${key} already exists (left by an earlier run); destroy the stack first" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"
@@ -227,8 +164,6 @@ CLEANUP_ARMED=1
 echo "[verify] step 1: baseline deploy (Db = ${DB_A})"
 env -u DB_SUFFIX -u BREAK ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}"
 STATUS_1="$(db_status "${DB_A}")"
-# AWS's own identity of the instance: a re-created copy under the same name
-# would read a different one.
 DBI_1="$(aws rds describe-db-instances --db-instance-identifier "${DB_A}" \
   --query 'DBInstances[0].DbiResourceId' --output text)"
 case "${DBI_1}" in
@@ -244,7 +179,6 @@ if [ "$(printf '%s' "${STATE_1}" | jq -r '.resources.Db.physicalId // "<absent>"
   echo "[verify] FAIL: state's Db is not ${DB_A} after step 1" >&2
   exit 1
 fi
-# The atomic final snapshot is the SDK route's; Cloud Control would refuse it.
 if [ "$(printf '%s' "${STATE_1}" | jq -r '.resources.Db.provisionedBy // "<absent>"')" != "sdk" ]; then
   echo "[verify] FAIL: precondition -- state's Db is not on the SDK route after step 1, so its replacement cannot take an atomic final snapshot" >&2
   exit 1
@@ -266,16 +200,12 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
   exit 1
 fi
 DEPLOY_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/deploy.log" | tr '\n' ' ' | tr -s ' ')"
-# The premise: the replacement ran, then BadQueue failed the deploy.
-# Both on ONE line of the log. Captured first: a `grep | grep -q` pipe can
-# SIGPIPE under pipefail.
+# Capture first: a `grep | grep -q` pipe can SIGPIPE under pipefail.
 FAIL_LINES="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/deploy.log" | grep -F "Failed to create" || true)"
 if ! grep -qF "BadQueue" <<<"${FAIL_LINES}"; then
   echo "[verify] FAIL: precondition -- the deploy did not fail on BadQueue's create (output above)" >&2
   exit 1
 fi
-# AWS first: the old instance was never sent its delete, and no snapshot of it
-# was taken; the rollback deleted the new one.
 STATUS_2="$(db_status "${DB_A}")"
 if [ "${STATUS_2}" != "available" ]; then
   echo "[verify] FAIL: ${DB_A} is '${STATUS_2}' after step 2 (expected available: its delete must wait for the cleanup phase, which a failed deploy never reaches) -- go-to-k/cdkd#6445 (output above)" >&2
@@ -296,10 +226,6 @@ if [ -n "${LEFT_SNAPS_A}" ]; then
   echo "[verify] FAIL: a final snapshot of ${DB_A} was taken although the rollback re-adopted it: ${LEFT_SNAPS_A}" >&2
   exit 1
 fi
-# The rollback deletes the NEW copy under its own UpdateReplacePolicy (not its
-# DeletionPolicy, as CloudFormation does: rollbackFinalSnapshotId,
-# src/deployment/rollback-executor/messages.ts), so it takes exactly one final
-# snapshot of db-b, which may hold writes. A test artifact: deleted here.
 SNAPS_B="$(manual_snapshots "${DB_B}")"
 if [ "$(printf '%s\n' "${SNAPS_B}" | grep -c .)" != "1" ]; then
   echo "[verify] FAIL: expected exactly one final snapshot of the rolled-back ${DB_B}, found: '${SNAPS_B}'" >&2
@@ -310,8 +236,6 @@ if ! wait_snapshot_gone "${SNAPS_B}"; then
   echo "[verify] FAIL: the final snapshot ${SNAPS_B} of ${DB_B} still exists after its delete" >&2
   exit 1
 fi
-# The route. Sentinel: the inline delete's own announcement names the
-# regression outright.
 if grep -qF "Deleting old Db (${DB_A})..." <<<"${DEPLOY_FLAT}"; then
   echo "[verify] FAIL: the deploy deleted the old Db (${DB_A}) inline, right after the create -- go-to-k/cdkd#6445: UpdateReplacePolicy: Snapshot must defer the delete to the cleanup phase (output above)" >&2
   exit 1
@@ -341,10 +265,6 @@ if [ "$(printf '%s' "${STATE_2}" | jq '.resources | has("BadQueue")')" != "false
   echo "[verify] FAIL: state records BadQueue after the rollback" >&2
   exit 1
 fi
-# The clean rollback keeps a failed-only segment for the failed CREATE
-# (settleJournalAfterCleanRollback, src/deployment/deploy-engine/rollback/
-# settle.ts, kept for `cdkd rollback --revert-failed`): no completed operation
-# is left to replay, and the failed one is BadQueue.
 JOURNAL_LEFT="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)" \
   || { echo "[verify] FAIL: could not read the journal ${JOURNAL_KEY} after the rollback" >&2; exit 1; }
 JOURNAL_SHAPE="$(printf '%s' "${JOURNAL_LEFT}" | jq -c '[([.segments[]?.operations[]?] | length), [.segments[]?.failedOperations[]?.logicalId]]')"
@@ -375,7 +295,6 @@ if [ "${SNAP_STATUS}" != "available" ]; then
   echo "[verify] FAIL: the final snapshot ${SNAPS_3} of ${DB_A} is '${SNAP_STATUS}' (expected available)" >&2
   exit 1
 fi
-# The delete ran in the cleanup phase: its pass line, after the deferral line.
 DEFER_LINE="$(grep -nF "Old Db (${DB_A}) is deleted after the rest of the deploy succeeds" <<<"${OK_PLAIN}" | head -1 | cut -d: -f1 || true)"
 CLEANUP_LINE="$(grep -nF "Deleting the old resource of 1 replaced resource(s)" <<<"${OK_PLAIN}" | head -1 | cut -d: -f1 || true)"
 if [ -z "${DEFER_LINE}" ] || [ -z "${CLEANUP_LINE}" ] || [ "${CLEANUP_LINE}" -le "${DEFER_LINE}" ]; then

@@ -1,21 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — WaitCondition signalled from EC2 user data (issue #6694).
-# Phases: deploy (the instance signals the handle URL twice, cfn-signal + curl;
-# the WaitCondition with Count 2 completes; Data reaches the output) ->
-# destroy (the handle's signal object versions are removed with it).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -36,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdWaitConditionEc2Signal"
@@ -44,7 +29,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Every version of one key, delete markers included, counted as rows.
 signal_versions() { # usage: signal_versions <key>
   local out
   out=$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "$1" \
@@ -75,9 +59,8 @@ trap '(exit 143); cleanup; exit 143' TERM
 echo "==> Pre-run cleanup"; cleanup
 
 echo "==> Phase 1: Deploy (user data signals the handle; WaitCondition Count 2; --concurrency 1)"
-# --concurrency 1 (issue #6704): the template has no DependsOn from the wait to
-# the instance, so only the implicit signaller edge stops the wait from taking
-# the one slot first and timing out.
+# --concurrency 1: with no DependsOn, only the implicit signaller edge stops the wait taking the
+# one slot first and timing out.
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --concurrency 1 --yes
 
 STATE_JSON=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
@@ -121,7 +104,6 @@ VERSIONS=$(signal_versions "${SIGNAL_KEY}")
 [ "${VERSIONS}" = "2" ] || { echo "FAIL: expected 2 signal versions, found ${VERSIONS}" >&2; exit 1; }
 echo "    OK: two signal versions stored under the handle key"
 
-# The signature must not appear in cdkd's own state display.
 SHOWN=$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)
 grep -q 'wait-condition-signals/Handle-' <<<"${SHOWN}" \
   || { echo "FAIL: state show does not list the handle URL (sentinel)" >&2; exit 1; }
@@ -134,8 +116,7 @@ grep -qE 'wait-condition-signals/Handle-[^ ]*\.json\?\*\*\*\*' <<<"${SHOWN}" \
 echo "    OK: state show masks the handle URL's signature"
 
 echo "==> Phase 2: a pre-#6694 handle (placeholder id) a wait condition waits on is re-issued (#6704)"
-# Seed what an earlier cdkd left: the handle under a placeholder id, no signal
-# object, and no WaitCondition record (an earlier cdkd refused that type).
+# Seeds a legacy handle: placeholder id, no signal object, no WaitCondition record.
 OLD_INSTANCE_ID=$(read_state 'Object.values(s.resources).find((r) => r.resourceType === "AWS::EC2::Instance").physicalId')
 VERS_JSON=$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${SIGNAL_KEY}" \
   --region "${REGION}" --output json)
@@ -165,8 +146,6 @@ aws s3 cp "${STATE_TMP}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}
 rm -f "${STATE_TMP}"
 echo "    seeded a placeholder handle and dropped the WaitCondition record"
 
-# The instance gets a new construct id, so it is re-created and runs its user
-# data against the re-issued URL; the WaitCondition is a CREATE waiting on it.
 CDKD_TEST_NEW_INSTANCE=true \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --concurrency 1 --yes
 

@@ -2,11 +2,6 @@ import { getLogger } from '../../../utils/logger.js';
 import { readMtlsMaterialsFromDisk, type MtlsServerConfig } from '../../../local/http-server.js';
 import type { LocalStartApiOptions } from './types.js';
 
-/**
- * Parse / clamp the `--per-lambda-concurrency` flag. Above-cap values
- * are clamped to 4 with a warn line (per the spec doc's risk-mitigation
- * row).
- */
 export function parsePerLambdaConcurrency(raw: string): number {
   const parsed = parseInt(raw, 10);
   if (!Number.isFinite(parsed) || parsed < 1) {
@@ -21,7 +16,6 @@ export function parsePerLambdaConcurrency(raw: string): number {
   return parsed;
 }
 
-/** Validate `--debug-port-base`. */
 export function parseDebugPort(raw: string): number {
   const parsed = parseInt(raw, 10);
   if (!Number.isFinite(parsed) || parsed < 1 || parsed > 65535) {
@@ -30,15 +24,6 @@ export function parseDebugPort(raw: string): number {
   return parsed;
 }
 
-/**
- * Resolve the mTLS configuration from CLI options. Returns `undefined`
- * when none of the three `--mtls-*` flags is set (the server stays
- * plain-HTTP). When any of the three is set, ALL THREE must be set —
- * partial configurations are rejected at parse time so the server
- * never boots in a half-configured state.
- *
- * Exported for unit testing.
- */
 export function resolveMtlsConfig(
   options: Pick<LocalStartApiOptions, 'mtlsTruststore' | 'mtlsCert' | 'mtlsKey'>
 ): MtlsServerConfig | undefined {
@@ -67,9 +52,6 @@ export function resolveMtlsConfig(
         'or all three left unset for plain HTTP.'
     );
   }
-  // All three set — read the PEM materials from disk. Failures surface
-  // a clear error naming the offending flag + path before the server
-  // starts.
   return readMtlsMaterialsFromDisk({
     truststorePath: options.mtlsTruststore!,
     certPath: options.mtlsCert!,

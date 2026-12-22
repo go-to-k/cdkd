@@ -3,12 +3,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import type { Construct } from 'constructs';
 
 /**
- * Replacing a link AWS allows only one of (go-to-k/cdkd#6958): a VPC gateway
- * attachment (one internet gateway per VPC) and a subnet route table
- * association (one per subnet). cdkd replaces both delete-first, as
- * CloudFormation does; create-first is refused with
- * `Resource.AlreadyAssociated`.
- *
+ * verify.sh resolves both AMI ids once per run, so a mid-run AMI release replaces nothing.
  * covers: AWS::EC2::VPCGatewayAttachment
  * covers: AWS::EC2::SubnetRouteTableAssociation
  * covers: AWS::EC2::InternetGateway
@@ -16,29 +11,6 @@ import type { Construct } from 'constructs';
  * covers: AWS::EC2::Subnet
  * covers: AWS::EC2::VPC
  * covers: AWS::EC2::Route
- *
- * Two arms, each gated on a token of the comma-separated CDKD_TEST_UPDATE:
- *
- * - `move` (L1): the gateway attachment `Att` moves from `VpcA` to `VpcB`, and
- *   `RtAssoc` moves the subnet from `RtA` to `RtB`.
- * - `cidr` (L2): the `ec2.Vpc` `Net` changes its CIDR, so the VPC, its public
- *   subnet, route table, association, default route and gateway attachment
- *   are all replaced; the attachment's `VpcId` names the new VPC.
- * - `failatt` / `failassoc`: replacements AWS refuses after the old link was
- *   deleted first, so the automatic rollback must re-create it
- *   (`recreate-failed-replaced-deleted`). `failatt` moves `Att` to `VpcC`,
- *   which already holds its own gateway `IgwC` (a VPC holds one);
- *   `failassoc` moves `RtAssoc` to `RtC`, a route table of ANOTHER VPC.
- *   `VpcC`, `IgwC`, `AttC` and `RtC` are part of every version.
- * - `eip` (go-to-k/cdkd#6990): the instance `Inst` in `VpcC` gets another
- *   AMI, which replaces it under the same logical id (create-first, the old
- *   instance deleted in the cleanup phase), as a new AMI does to a CDK
- *   `ec2.Instance`; so the Elastic IP association `EipAssoc` is replaced too.
- *   AWS allows one association per Elastic IP, so cdkd deletes the old one
- *   first. The two AMI ids come from `CDKD_TEST_AMI_A` / `CDKD_TEST_AMI_B`,
- *   which verify.sh resolves once per run, so a new AMI release mid-run
- *   replaces nothing.
- *
  * covers: AWS::EC2::EIPAssociation
  * covers: AWS::EC2::EIP
  * covers: AWS::EC2::Instance
@@ -54,7 +26,6 @@ export class Ec2AssociationReplaceStack extends cdk.Stack {
     const failAssoc = modes.has('failassoc');
     const eip = modes.has('eip');
 
-    // --- L1 arm --------------------------------------------------------------
     const vpcA = new ec2.CfnVPC(this, 'VpcA', { cidrBlock: '10.60.0.0/16' });
     vpcA.overrideLogicalId('VpcA');
     const vpcB = new ec2.CfnVPC(this, 'VpcB', { cidrBlock: '10.61.0.0/16' });
@@ -95,9 +66,7 @@ export class Ec2AssociationReplaceStack extends cdk.Stack {
     });
     assoc.overrideLogicalId('RtAssoc');
 
-    // --- Elastic IP arm (#6990) -----------------------------------------------
-    // VpcC holds an internet gateway in every version, which an Elastic IP
-    // association needs.
+    // VpcC holds an internet gateway in every version, which an Elastic IP association needs.
     const subnetC = new ec2.CfnSubnet(this, 'SubnetC', {
       vpcId: vpcC.ref,
       cidrBlock: '10.64.0.0/24',
@@ -123,7 +92,6 @@ export class Ec2AssociationReplaceStack extends cdk.Stack {
     });
     eipAssoc.overrideLogicalId('EipAssoc');
 
-    // --- L2 arm --------------------------------------------------------------
     const net = new ec2.Vpc(this, 'Net', {
       ipAddresses: ec2.IpAddresses.cidr(cidr ? '10.63.0.0/16' : '10.62.0.0/16'),
       maxAzs: 1,

@@ -7,8 +7,7 @@ import {
 
 const mockSend = vi.fn();
 
-// CreateBucket goes through its own S3Client (issue #4639); forward it to the
-// shared double below.
+// CreateBucket uses its own S3Client; forward it to the shared double.
 vi.mock('@aws-sdk/client-s3', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aws-sdk/client-s3')>()),
   ...(await import('./s3-create-client-forward.js')).forwardedS3Client(),
@@ -45,10 +44,8 @@ import { getLogger } from '../../../src/utils/logger.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 /**
- * Every send answers `{}`, except the us-east-1 create pre-flight's
- * `GetBucketLocation`, which finds no bucket: a bucket the pre-flight finds
- * under an explicit `BucketName` is refused as already held
- * (go-to-k/cdkd#4684).
+ * GetBucketLocation must find no bucket: an explicit BucketName found there is refused as already
+ * held.
  */
 function sendAnsweringNoBucket(cmd: unknown): Promise<unknown> {
   if ((cmd as { constructor: { name: string } }).constructor.name === 'GetBucketLocationCommand') {
@@ -68,41 +65,11 @@ const childLogger = (
 
 const BUCKET_NAME = 'my-bucket';
 
-/**
- * Issue #1605: the FIELD-level S3 reads that were still hard refusals on the
- * replay-reachable paths.
- *
- * `.claude/rules/providers.md` records the rule these close: an UPDATE-path or
- * replay-reachable refusal must DOWNGRADE, because `rollback-executor/replay-revert.ts`'s
- * revert arm and `cdkd drift --revert` both call
- * `update(..., previousState.properties, ...)` and the reverse-replacement arm
- * calls `create(..., previousState.properties, REPLAYING_STATE_CREATE_CONTEXT)`
- * — so the DESIRED bag can be a historical cdkd STATE record with no
- * template-side remedy.
- *
- * #1595 applied that to the four per-ITEM reads, whose skip unit is obvious
- * from the API. These three were split out because the skip UNIT is the whole
- * question, and each answers it differently:
- *
- *   - versioning `Status`     -> SKIP the Put (the DEFAULT is the dangerous
- *                                direction here: #1471 measured it turning
- *                                versioning OFF on a live bucket)
- *   - logging destination     -> SKIP the Put (the default CLEARS access
- *                                logging, losing an audit trail silently)
- *   - inventory `ScheduleFrequency` -> FALL THROUGH to `Schedule.Frequency`,
- *                                and only skip the ITEM when that is unusable
- *                                too — a third downgrade shape neither #1581
- *                                nor #1595 needed
- *
- * Every case below asserts BOTH halves: the call that must NOT go out, and the
- * warning that makes the skip announced rather than silent.
- */
 describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () => {
   let provider: S3BucketProvider;
 
   beforeEach(() => {
-    // `mockReset` over `clearAllMocks` per the repo convention: the latter
-    // leaves any `mockResolvedValueOnce` queue intact across tests.
+    // mockReset, not just clearAllMocks, which leaves queued mockResolvedValueOnce values.
     mockSend.mockReset();
     vi.clearAllMocks();
     mockSend.mockImplementation(sendAnsweringNoBucket);
@@ -120,10 +87,7 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
   }
 
   const base = { BucketName: BUCKET_NAME };
-  // A rollback revert replaying a record — the caller this file is about. The
-  // versioning / logging warn-and-skip arms are reached only by the
-  // state-borne callers since issue #3728; `templateUpdate` below is the
-  // template path, which refuses the same values before any call.
+  // replayingState is required: the template path refuses these values instead of warning.
   const update = (next: Record<string, unknown>, prev: Record<string, unknown>) =>
     provider.update('L', BUCKET_NAME, 'AWS::S3::Bucket', next, prev, { replayingState: true });
   const templateUpdate = (
@@ -141,8 +105,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
   const templateCreate = (props: Record<string, unknown>) =>
     provider.create('L', 'AWS::S3::Bucket', { BucketName: BUCKET_NAME, ...props });
-
-  // ---------------- the template-path split (issue #3728) ----------------
 
   describe('a TEMPLATE-path update refuses before any call; the state-borne callers warn', () => {
     const enabled = { ...base, VersioningConfiguration: { Status: 'Enabled' } };
@@ -163,8 +125,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
         /^AWS::S3::Bucket VersioningConfiguration must be an object/
       );
       expect((error as Error).message).toContain('Nothing was applied to bucket');
-      // Before the region probe and every applier, not merely before the
-      // versioning Put: a throw at the arm itself would be mid-update.
       expect(mockSend).not.toHaveBeenCalled();
     });
 
@@ -211,8 +171,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('does NOT refuse an UNCHANGED malformed value — nothing is pending for it', async () => {
-      // The arms' own gate: an unchanged block is never applied, so refusing it
-      // would fail a deploy that sends nothing for this property.
       const malformed = {
         ...base,
         VersioningConfiguration: 42 as never,
@@ -223,9 +181,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
       expect(callsOf(PutBucketLoggingCommand)).toHaveLength(0);
     });
 
-    // The refusal must share the applier's FALLBACKS, not only its keys: a
-    // blank prefix is legitimate ("no prefix") and an unrecognized Status
-    // still goes to AWS to be refused there by name.
     it('does NOT refuse a BLANK LogFilePrefix on the template path', async () => {
       await templateUpdate(
         { ...base, LoggingConfiguration: { DestinationBucketName: 'logs', LogFilePrefix: '' } },
@@ -275,18 +230,8 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
   });
 
-  // ---------------- VersioningConfiguration.Status ----------------
-
   describe('versioning Status', () => {
     it('a REPLAY create warns and issues no PutBucketVersioning instead of throwing', async () => {
-      // The reverse-replacement create revives the OLD bucket from its state
-      // record. Before this change a record carrying a malformed
-      // VersioningConfiguration made that bucket unrestorable, with a hand-edit
-      // of state.json as the only remedy.
-      //
-      // The warning is asserted on its CREATE-path half: there is no live
-      // bucket here, so the consequence is an unversioned restored bucket
-      // rather than an unchanged live one (PR review).
       await replayCreate({ VersioningConfiguration: 'Enabled' as never });
       expect(callsOf(PutBucketVersioningCommand)).toHaveLength(0);
       expect(warnings()).toMatch(/VersioningConfiguration must be an object/);
@@ -294,9 +239,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('names the Suspended default as the thing it is REFUSING to apply', async () => {
-      // The wording is load-bearing: the skip has a real cost (a rollback of a
-      // versioning change is not reverted), so the message has to say what was
-      // avoided, not just that something was skipped.
       await replayCreate({ VersioningConfiguration: { Status: null } as never });
       expect(warnings()).toMatch(/would turn object versioning OFF/);
     });
@@ -309,11 +251,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('an UPDATE skips BOTH arms, so a malformed record cannot reach the SUSPEND branch', async () => {
-      // The trap this closes: `readConfigString`'s fallback is 'Suspended', so
-      // a warn-and-DEFAULT downgrade would route a malformed record straight
-      // into the suspend arm and disable versioning on a live bucket — the
-      // exact outcome #1471 exists to prevent, re-introduced by the fix for a
-      // different issue.
       await update({ ...base, VersioningConfiguration: 42 as never }, {
         ...base,
         VersioningConfiguration: { Status: 'Enabled' },
@@ -323,16 +260,12 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('a WELL-FORMED value is unaffected on both paths', async () => {
-      // The guard must not cost the ordinary case an API call.
       await replayCreate({ VersioningConfiguration: { Status: 'Enabled' } });
       expect(callsOf(PutBucketVersioningCommand)).toHaveLength(1);
       expect(warnings()).not.toMatch(/VersioningConfiguration/);
     });
 
     it('an UNRECOGNIZED status still reaches AWS rather than being skipped', async () => {
-      // The enable arm keeps its `!== 'Suspended'` test rather than becoming
-      // `=== 'Enabled'`: a status cdkd does not recognize is AWS's to reject by
-      // name, and silently swallowing it would be a new silent drop.
       await update({ ...base, VersioningConfiguration: { Status: 'Enabling' } }, base);
       const calls = callsOf(PutBucketVersioningCommand);
       expect(calls).toHaveLength(1);
@@ -342,16 +275,8 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
   });
 
-  // ---------------- LoggingConfiguration ----------------
-
   describe('logging destination + prefix', () => {
     it('a REPLAY create warns and skips the block instead of throwing', async () => {
-      // The GATE refuses here, not the applier — it reads the same field to
-      // decide whether to call at all, so it had to take the downgrade too or
-      // it would throw before the applier's skip could run. Its wording is
-      // deliberately the create-side one ("skipping the block") rather than
-      // the applier's "leaving the LIVE configuration unchanged": on a create
-      // there is no live configuration yet to preserve.
       await replayCreate({ LoggingConfiguration: 'my-log-bucket' as never });
       expect(callsOf(PutBucketLoggingCommand)).toHaveLength(0);
       expect(warnings()).toMatch(/LoggingConfiguration must be an object/);
@@ -359,11 +284,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('does NOT take the CLEARING branch, which is what the default would do', async () => {
-      // The load-bearing half. The destination's fallback is '', which the
-      // clearing branch reads as "no logging" and turns access logging OFF —
-      // so a warn-and-default downgrade would silently destroy an audit trail.
-      // Asserting "no Put at all" is what distinguishes the skip from it: a
-      // cleared configuration is ALSO a PutBucketLogging call.
       await update(
         { ...base, LoggingConfiguration: { DestinationBucketName: 7 } as never },
         { ...base, LoggingConfiguration: { DestinationBucketName: 'logs' } }
@@ -373,10 +293,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('refuses a malformed LogFilePrefix too, not only the destination', async () => {
-      // `LogFilePrefix` has a BLANK fallback, so the blank-with-blank-default
-      // relaxation accepts '' — but a NON-string still refuses, and the Put
-      // replaces the whole logging status, so a partially-applied block would
-      // send a destination with a defaulted prefix.
       await update(
         {
           ...base,
@@ -406,11 +322,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('a REPLAY create refuses a malformed LogFilePrefix INSIDE the applier', async () => {
-      // The create-path GATE probes only `DestinationBucketName`, so this shape
-      // passes it and must be caught by the applier's own probe. Without the
-      // `onUnusable` argument threaded to that call the replay create throws
-      // again — and no other test notices, because every other logging case is
-      // stopped by the gate or runs through `update()` (PR review gap 2).
       await replayCreate({
         LoggingConfiguration: { DestinationBucketName: 'logs', LogFilePrefix: 7 } as never,
       });
@@ -419,9 +330,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('a REPLAY create with a WELL-FORMED config still issues its Put', async () => {
-      // The fence for the gate's `if (refusal) … else { … }` restructure: a
-      // regression that dropped the apply on the replay branch would otherwise
-      // only be caught by the template-create path (PR review gap 3).
       await replayCreate({
         LoggingConfiguration: { DestinationBucketName: 'logs', LogFilePrefix: 'access/' },
       });
@@ -440,11 +348,7 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
   });
 
-  // ---------------- InventoryConfigurations schedule ----------------
-
-  // On a state replay: since issue #3740 the inventory arm's warnings are the
-  // state-borne callers' only (a template-path update refuses the same values
-  // before any call), so the warn rows use the `replayingState` update.
+  // Warn rows need replayingState: the template path refuses these values before any call.
   describe('inventory ScheduleFrequency / Schedule.Frequency', () => {
     const inventoryItem = (extra: Record<string, unknown>) => ({
       Id: 'inv1',
@@ -455,8 +359,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('falls through to Schedule.Frequency when the FIRST source is malformed', async () => {
-      // The third downgrade shape. The second source is a value the template
-      // also declares, so it is a real answer — unlike inventing a cadence.
       await update(
         {
           ...base,
@@ -475,29 +377,16 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('SKIPS the item when the second source is ABSENT — the shape real records have', async () => {
-      // The PR-review blocker, and the case that decides whether this downgrade
-      // does anything at all: `ScheduleFrequency` is the ONLY spelling the CFn
-      // schema declares (tests/fixtures/cfn-schemas/AWS-S3-Bucket.json has no
-      // `Schedule` member), so a record with a broken `ScheduleFrequency`
-      // almost never carries a `Schedule` to fall through to. Treating the
-      // absent container as "usable" let the fall-through land on
-      // `readConfigString`'s own Weekly default and silently re-cadence a live
-      // inventory report — the substitution the guard exists to refuse.
       await update(
         { ...base, InventoryConfigurations: [inventoryItem({ ScheduleFrequency: {} })] },
         base
       );
       expect(callsOf(PutBucketInventoryConfigurationCommand)).toHaveLength(0);
       expect(warnings()).toMatch(/no Schedule\.Frequency to fall back to/);
-      // And it must NOT claim a fall-through that did not happen.
       expect(warnings()).not.toMatch(/Falling back to Schedule\.Frequency/);
     });
 
     it('SKIPS the item when BOTH sources are unusable, rather than inventing Weekly', async () => {
-      // `Weekly` is the fallback, and applying it would silently re-cadence a
-      // LIVE inventory report. The skip unit is one configuration item,
-      // matching the `IncludedObjectVersions` guard in the same applier (the
-      // Put is per-Id).
       await update(
         {
           ...base,
@@ -520,8 +409,6 @@ describe('S3 FIELD-level reads downgrade on a state replay (issue #1605)', () =>
     });
 
     it('a well-formed ScheduleFrequency still WINS over Schedule.Frequency', async () => {
-      // The precedence is preserved, not merely the fall-through: a correct
-      // first source must not start losing to the second one.
       await templateUpdate(
         {
           ...base,

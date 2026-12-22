@@ -9,28 +9,7 @@ import { supersededResourcesOf } from '../superseded-resources.js';
 import { inRunStackKey } from '../export-change-guard.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 
-/**
- * go-to-k/cdkd#7017: a superseded entry held for a `cdkd deploy` run's
- * consumers (go-to-k/cdkd#7012) is kept by a LATER deploy while a stack
- * importing this stack's outputs still names it. After a failed run the
- * rolled-back consumer's records hold the old copy's URL or ARN, and a deploy
- * of the producer alone has no consumer in its run to wait for, so its
- * cleanup phase would delete what the consumer uses. CloudFormation never
- * gets here: it refuses the producer update while the export is imported.
- *
- * Only an entry carrying `heldForConsumers` is checked, so a deploy carrying
- * no such entry reads nothing. The check reads every other stack's record
- * (one `listStacks` plus a GET each, as the in-use export scan does) and
- * leans to keeping: a record it cannot read keeps every checked entry.
- */
-
-/**
- * Marks every superseded entry of `host` as held for consumers, before the
- * producer's state save persists them (go-to-k/cdkd#7012's hold). In place:
- * the cleanup pass, `run.supersededEntries` and the carried list hold these
- * same objects, and a removal matches by identity. Answers whether an entry
- * changed.
- */
+/** Mutates in place: other holders share these objects and removal matches by identity. */
 export function markHeldForConsumers(host: Pick<StackState, 'supersededResources'>): boolean {
   let changed = false;
   for (const entry of supersededResourcesOf(host)) {
@@ -41,16 +20,10 @@ export function markHeldForConsumers(host: Pick<StackState, 'supersededResources
   return changed;
 }
 
-/**
- * The carried entries a deploy of `stackName` may delete now: all of them but
- * those held for consumers that a stack importing this stack's outputs still
- * names. Each kept one gets one line naming the stacks that name it.
- */
 export async function carriedNotHeldByConsumers(
   engine: DeployEngine,
   stackName: string,
   carried: readonly SupersededResourceRecord[],
-  /** This stack's live records: a value one of them still carries is no needle. */
   live: Record<string, ResourceState>
 ): Promise<SupersededResourceRecord[]> {
   const checked = carried.filter((entry) => entry.heldForConsumers === true);
@@ -58,7 +31,6 @@ export async function carriedNotHeldByConsumers(
   const { named, unread } = await consumersNaming(engine, stackName, checked, live);
   const kept = new Set<SupersededResourceRecord>();
   for (const entry of checked) {
-    // A record it cannot read keeps every checked entry.
     const names = [...(named.get(entry) ?? []), ...unread];
     if (names.length === 0) continue;
     kept.add(entry);
@@ -72,29 +44,11 @@ export async function carriedNotHeldByConsumers(
   return carried.filter((entry) => !kept.has(entry));
 }
 
-/** What reads the other stacks' records: a `DeployEngine`, or `cdkd diff`'s backend. */
 export interface ConsumerRecordsReader {
   readonly stateBackend: Pick<S3StateBackend, 'listStacks' | 'getState'>;
-  /** The producer's region. */
   readonly stackRegion: string;
 }
 
-/**
- * go-to-k/cdkd#8666: the superseded entries of `state` that a deploy of the
- * stacks `inRun` (`inRunStackKey` keys; `stackName` itself always counts)
- * keeps for a consumer, each to the stacks that hold it: the preview of
- * {@link carriedNotHeldByConsumers}, which `cdkd diff`, the change summary and
- * `--require-approval` read so they count only what the deploy deletes.
- *
- * Only a stack OUTSIDE the run holds an entry: a stack of the run either
- * imports this stack's outputs, so the held cleanup runs after it deployed
- * and moved off the old copy (go-to-k/cdkd#7012), or its records' moment of
- * reading is unordered against the cleanup; either way the deploy may delete
- * the entry, so it counts as deleted. A record it cannot read keeps nothing
- * here, though the deploy's cleanup keeps every entry then: that cleanup
- * reads again and may delete it, so the preview and the gate lean to listing
- * it. Reads nothing when no entry is held for consumers.
- */
 export async function oldCopiesKeptForConsumers(
   reader: ConsumerRecordsReader,
   stackName: string,
@@ -113,7 +67,6 @@ export async function oldCopiesKeptForConsumers(
   return new Map([...named].filter(([, names]) => names.length > 0));
 }
 
-/** go-to-k/cdkd#8666: {@link oldCopiesKeptForConsumers} for `engine`'s deploy run. */
 export function oldCopiesKeptByThisDeploy(
   engine: DeployEngine,
   stackName: string,
@@ -122,11 +75,6 @@ export function oldCopiesKeptByThisDeploy(
   return oldCopiesKeptForConsumers(engine, stackName, state, engine.options.inRunStacks);
 }
 
-/**
- * Entry to the display names of the consumer stacks whose records name it;
- * `unread` the stacks whose record could not be read (or the listing), which
- * may name any entry. `skip` leaves a stack unread (the preview's run).
- */
 async function consumersNaming(
   reader: ConsumerRecordsReader,
   stackName: string,
@@ -144,9 +92,6 @@ async function consumersNaming(
     unread.push('a stack cdkd could not list');
     return { named, unread };
   }
-  // A value a live record still carries (the VPC id an old security group
-  // shared with the new one, a region-wide hosted zone id) names no OLD copy:
-  // a consumer that moved still spells it.
   const shared = new Set(Object.values(live ?? {}).flatMap((record) => needlesOf(record)));
   const needles = new Map(
     entries.map(
@@ -174,7 +119,6 @@ async function consumersNaming(
       }
     }
   };
-  // At most READ_CONCURRENCY reads at once over a large bucket.
   for (let at = 0; at < refs.length; at += READ_CONCURRENCY) {
     await Promise.all(refs.slice(at, at + READ_CONCURRENCY).map(readOne));
   }
@@ -183,15 +127,8 @@ async function consumersNaming(
 
 const READ_CONCURRENCY = 16;
 
-/** A plain stack name, as CloudFormation allows; anything else was redacted at persist. */
 const PLAIN_STACK_NAME = /^[A-Za-z][A-Za-z0-9-]*$/;
 
-/**
- * Whether `state` imports (or reads with `Fn::GetStackOutput`) the producer's
- * outputs. An output read's `sourceStack` is template-derived and may be
- * redacted at persist (`***`, a dynamic reference): one that is no plain stack
- * name may read this producer, so it counts.
- */
 function readsFrom(state: StackState, producer: string, region: string): boolean {
   const named = (ref: { sourceStack?: unknown; sourceRegion?: unknown }): boolean =>
     ref.sourceStack === producer &&
@@ -211,11 +148,6 @@ function readsFrom(state: StackState, producer: string, region: string): boolean
   );
 }
 
-/**
- * What a consumer holding the old copy would spell: its physical id and its
- * recorded string attributes (an ARN, a name), each long enough not to match
- * by chance.
- */
 function needlesOf(record: ResourceState): string[] {
   const out = new Set<string>([record.physicalId]);
   for (const value of Object.values(record.attributes ?? {})) {
@@ -240,7 +172,6 @@ function leafStrings(resources: Record<string, ResourceState>): string[] {
   return out;
 }
 
-/** `leaf` is `needle`, or holds it as a whole token (`arn:...:q1/*`, never `q10`). */
 function names(leaf: string, needle: string): boolean {
   for (let at = leaf.indexOf(needle); at !== -1; at = leaf.indexOf(needle, at + 1)) {
     const before = at === 0 ? '' : leaf[at - 1]!;

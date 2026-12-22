@@ -6,24 +6,6 @@ import type { ProviderRegistry } from '../../../src/provisioning/provider-regist
 import type { ExportIndexStore } from '../../../src/state/export-index-store.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
 
-// PARENT-side tests for the nested-stack outcomes of issues #1752 / #1777.
-//
-// SCOPE — read this before adding to the file. These tests do NOT fence
-// `NestedStackProvider`'s decision to throw: the provider is not exercised here
-// (a fake provider stands in for it), so every case below passes identically
-// against pre-#1777 code and neither of that fix's mutation probes turns them
-// red. The fix's own fence is the provider-level rows in
-// tests/unit/provisioning/nested-stack-provider.test.ts.
-//
-// What IS fenced here is what the throw BUYS, which the provider's return value
-// cannot show: that `runDestroyForStack` responds to a failing / skipped
-// nested-stack row by KEEPING the row, the `state.json` and the exports-index
-// entries, and that the remedy it prints names the CHILD's state file. Pre-#1777
-// the parent's own `errorCount` stayed 0, so `preserveState` was FALSE and the
-// parent deleted its state.json AND the exports index while exiting 0 — leaving
-// the child's preserved state.json describing live resources with nothing naming
-// it (recovery meant knowing the `<parent>~<child>` key layout by hand).
-
 const infoSpy = vi.hoisted(() => vi.fn());
 const warnSpy = vi.hoisted(() => vi.fn());
 
@@ -43,8 +25,6 @@ vi.mock('../../../src/utils/logger.js', () => ({
   }),
 }));
 
-// Keep the import graph light: the runner only touches these on the
-// cross-region path, which these tests never exercise.
 vi.mock('../../../src/provisioning/register-providers.js', () => ({
   loadProviderClasses: vi.fn(async () => ({})),
   registerAllProviders: vi.fn(),
@@ -70,14 +50,8 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 }));
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
-// The REAL message builder the provider throws with — imported rather than
-// hand-copied, because the runner's catch classifies a delete failure by
-// MESSAGE: an already-deleted-shaped phrase (`not found` / `does not exist` /
-// …) is read as idempotent success and DROPS the state row. A stale literal
-// here would keep passing while the production wording drifted into that shape.
-// Imported from the LEAF module rather than from the provider: the provider
-// pulls in destroy-runner -> register-providers -> every provider, which both
-// closes an import cycle and drags the whole registry into this unit test.
+// Import the real builder, as the runner classifies by message; use the leaf module, since the
+// provider closes an import cycle.
 import { nestedStackChildFailureMessage } from '../../../src/provisioning/nested-stack-messages.js';
 import {
   getCurrentNestedStackContext,
@@ -85,7 +59,6 @@ import {
   type NestedStackProviderContext,
 } from '../../../src/provisioning/nested-stack-context.js';
 
-/** The context `cdkd destroy` wraps the runner in; only its presence matters here. */
 function nestedCtx(): NestedStackProviderContext {
   return {} as NestedStackProviderContext;
 }
@@ -93,7 +66,6 @@ function nestedCtx(): NestedStackProviderContext {
 const REGION = 'us-east-1';
 const NESTED_TYPE = 'AWS::CloudFormation::Stack';
 
-/** Exactly what `NestedStackProvider.delete` throws for a 2-error child. */
 const CHILD_FAILURE_MESSAGE = nestedStackChildFailureMessage('TestStack~Child', 2, 0, false, "cdkd state show 'TestStack~Child'");
 
 function res(extra: Partial<ResourceState> = {}): ResourceState {
@@ -114,12 +86,8 @@ function nestedRes(): ResourceState {
   });
 }
 
-// The under-lock re-read (#5220) needs to see the record each case actually
-// destroys. Every case builds that record through `makeState`, evaluated as
-// an ARGUMENT to `runDestroyForStack` immediately before `makeCtx()` runs
-// (left-to-right argument evaluation), so tracking the last call here is the
-// one place `makeCtx`'s default `getState` (below) needs to echo it back
-// from, instead of every one of this file's call sites doing so.
+// makeState must run before makeCtx() (earlier argument): the default getState echoes it for the
+// under-lock re-read.
 let lastMadeState: StackState | undefined;
 
 function makeState(resources: Record<string, ResourceState>): StackState {
@@ -145,7 +113,6 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
     return {
       stateBackend: {
         saveState: mockSaveState,
-        // go-to-k/cdkd#7710: no create-token ledger.
         loadCreateTokenLedger: vi.fn(async () => null),
         deleteState: mockDeleteState,
         getState: vi.fn(async () =>
@@ -161,11 +128,8 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
         getProviderFor: () => ({
           provider: {
             delete: mockProviderDelete,
-            // The REAL NestedStackProvider sets this (its child engine has its
-            // own retry / rollback machinery), and the runner honors it by
-            // running the delete exactly once. Without it the fake would run
-            // the runner's `maxAttempts = 3` loop — a different code path from
-            // production, and the reason this file used to need 30s timeouts.
+            // Mirrors the real NestedStackProvider; without it the runner retries the delete up to
+            // 3 times, unlike production.
             disableOuterRetry: true,
           },
         }),
@@ -180,13 +144,10 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
     };
   }
 
-  /** Full state object recorded in the LAST saveState call. */
   function lastSavedState(): StackState {
     return mockSaveState.mock.calls.at(-1)![2] as StackState;
   }
 
-  // Counts + hints in the summary are ANSI-colorized, so assertions read the
-  // stripped text — what a user sees in a non-TTY CI log.
   // eslint-disable-next-line no-control-regex
   const stripAnsi = (s: string): string => s.replace(/\u001b\[[0-9;]*m/g, '');
   const allWarn = (): string =>
@@ -210,29 +171,20 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
       makeCtx()
     );
 
-    // A failed child delete is an ERROR, not a skip and not a success.
     expect(result.errorCount).toBe(1);
     expect(result.deletedCount).toBe(0);
     expect(result.skippedCount).toBe(0);
 
-    // The three things the pre-fix path destroyed.
     expect(mockDeleteState).not.toHaveBeenCalled();
     expect(mockRemoveStack).not.toHaveBeenCalled();
     expect(Object.keys(lastSavedState().resources)).toEqual(['Child']);
-    // The pointer itself must survive intact — the synthesized ARN is what
-    // names the child's `<parent>~<childLogicalId>` state key.
     expect(lastSavedState().resources['Child']!.physicalId).toBe(
       'arn:cdkd-local:us-east-1:123456789012:nested-stack/TestStack/Child'
     );
-    // Production runs a nested-stack delete exactly once (`disableOuterRetry`);
-    // a retry would re-enter the child's whole destroy.
     expect(mockProviderDelete).toHaveBeenCalledTimes(1);
   });
 
   it('the failure message is not mistaken for an already-deleted resource', async () => {
-    // The runner's catch reads "not found" / "does not exist" as idempotent
-    // success and DROPS the row. Driven by the REAL builder, so this is a live
-    // check of the shipped wording rather than of a literal in this file.
     mockProviderDelete.mockRejectedValue(new Error(CHILD_FAILURE_MESSAGE));
 
     const result = await runDestroyForStack(
@@ -246,11 +198,6 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
   });
 
   it('the last-resort orphan hint names the CHILD state file, never the parent', async () => {
-    // Issue #1777: following `cdkd state orphan TestStack` would DROP the
-    // `Child` row — the exact pointer the throw preserves. The failing resource
-    // lives in the child's state file, so that is what the remedy must name.
-    // This arm is newly reachable BECAUSE of this PR: before it, a nested-stack
-    // row could not land in the error arm at all.
     mockProviderDelete.mockRejectedValue(new Error(CHILD_FAILURE_MESSAGE));
 
     await runDestroyForStack('TestStack', makeState({ Child: nestedRes() }), makeCtx());
@@ -261,10 +208,6 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
   });
 
   it("control: an ordinary failing resource still names THIS stack's file", async () => {
-    // Inverted control for the hint above: without it, a target builder that
-    // treated EVERY failure as a nested stack (emitting `TestStack~Bucket`)
-    // passes the previous test while sending the user to a state file that does
-    // not exist.
     mockProviderDelete.mockRejectedValue(new Error('AccessDenied on delete'));
 
     await runDestroyForStack('TestStack', makeState({ Bucket: res() }), makeCtx());
@@ -293,11 +236,6 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
   });
 
   it('a run with BOTH an error and a skip keeps #1752 guidance for the skipped row', async () => {
-    // The error arm owns the both-kinds case (the skip-only arm is unreachable
-    // once errorCount > 0), so naming only the failed target would print
-    // `, 1 skipped` in the counters and then silently drop the skipped row's
-    // remedy — which is different IN KIND: a skip is not retryable, it needs
-    // the state record repaired first.
     mockProviderDelete.mockImplementation((logicalId: string) =>
       logicalId === 'Child'
         ? Promise.reject(new Error(CHILD_FAILURE_MESSAGE))
@@ -315,10 +253,8 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
 
     const warn = allWarn();
     expect(warn).toContain('were SKIPPED');
-    // The COMPLETE trailing sequence for the mixed case: the failure's own
-    // orphan hint naming the child, then the skip's pair naming ITS target.
-    // Asserting the three individually leaves the skipped orphan hint
-    // droppable (proxy round 13 on go-to-k/cdkd#3436).
+    // Assert the whole trailing sequence: checking lines one by one leaves the skipped orphan hint
+    // droppable.
     expect(warn.split('\n').slice(-3)).toEqual([
       "Drop the record with: cdkd state orphan 'TestStack~Child' --stack-region us-east-1 --state-bucket test-bucket",
       'Inspect it with: cdkd state show TestStack --stack-region us-east-1 --state-bucket test-bucket',
@@ -327,23 +263,16 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
   });
 
   it('control: an error-only run prints no skipped guidance', async () => {
-    // Inverted control for the clause above: an unconditional clause would
-    // tell every failed destroy that resources were skipped when none were.
     mockProviderDelete.mockRejectedValue(new Error(CHILD_FAILURE_MESSAGE));
 
     await runDestroyForStack('TestStack', makeState({ Child: nestedRes() }), makeCtx());
 
     const warn = allWarn();
     expect(warn).not.toContain('were SKIPPED');
-    // Keyed on the shape the builder emits NOW (go-to-k/cdkd#3436): the old
-    // prose-quoted spelling is never printed, so matching it passes vacuously.
     expect(warn).not.toMatch(/cdkd state show /);
   });
 
   it('a SKIPPED nested-stack delete (interrupt / child skip) preserves the same three things', async () => {
-    // The #1752 / #1774 half, asserted at the same layer so both arms of the
-    // issue are covered by a state-level assertion rather than by the
-    // provider's return value alone.
     mockProviderDelete.mockResolvedValue({
       outcome: 'skipped',
       reason: 'nested stack TestStack~Child was interrupted',
@@ -364,8 +293,6 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
   });
 
   it('control: a CLEAN nested-stack delete still drops the row and deletes state + index', async () => {
-    // The inverted control. Without it, "never delete anything" passes every
-    // assertion above while breaking every ordinary nested-stack destroy.
     mockProviderDelete.mockResolvedValue(undefined);
 
     const result = await runDestroyForStack(
@@ -381,10 +308,6 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
     expect(mockRemoveStack).toHaveBeenCalledWith('TestStack', REGION);
   });
 
-  // go-to-k/cdkd#4738: a child whose only skips are journaled orphans deleted
-  // its own state, so the provider reports the row deleted and the orphans
-  // through the #1989 slot. The parent drops the row and its own state in
-  // ONE run, and still counts the orphans as skips (exit 2).
   it('drops the row and the state when the child left only journaled orphans, still counting them', async () => {
     mockProviderDelete.mockImplementation(async (logicalId: string) => {
       if (logicalId !== 'Child') return undefined;
@@ -404,8 +327,6 @@ describe('runDestroyForStack: a nested-stack child that did not go away (issues 
       })
     );
 
-    // The durable trace of the skips RUN_FINISHED counts: the row's success,
-    // then a RESOURCE_SKIPPED naming what the child left.
     const childEvents = record.mock.calls
       .map((c) => c[0] as Record<string, unknown>)
       .filter((e) => e['logicalId'] === 'Child' && e['eventType'] !== 'RESOURCE_STARTED');

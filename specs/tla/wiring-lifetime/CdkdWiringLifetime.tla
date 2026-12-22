@@ -18,24 +18,24 @@
 
    Code map:
      Retain       the run keeps its containers.  `--detach`:
-                  command.ts:679-692, then the health wait (command.ts:698);
+                  command.ts#runTask, then the health wait (command.ts#runTask);
                   `--keep-running`: the `retainTask` callback,
-                  command.ts:248-272, no wait.  With Fix, a Docker client
+                  command.ts#retainTask, no wait.  With Fix, a Docker client
                   (`identity` set) calls `recordTaskKeepingWiring`
-                  (detached-wiring.ts:30): `keepWiringTempDirs()` hands the
+                  (detached-wiring.ts#recordTaskKeepingWiring): `keepWiringTempDirs()` hands the
                   dirs over (cdk-local's `keepTempFiles`: writes the `kept`
                   marker, drops `owner.pid`, takes them off the dispose
                   list), a dir whose marker could not be written
                   (`markerFails`) is warned about and left out of the record
-                  (detached-wiring.ts:39), and `recordTask` lists the rest
-                  (detached-record.ts:119).  A record that cannot be written
+                  (detached-wiring.ts#recordTaskKeepingWiring), and `recordTask` lists the rest
+                  (detached-record.ts#recordTask).  A record that cannot be written
                   (`recordFails`) releases the recorded dirs at once
-                  (detached-wiring.ts:48) and the run removes its containers
+                  (detached-wiring.ts#recordTaskKeepingWiring) and the run removes its containers
                   (`doomed`).  A client with no engine id (`identity` unset)
                   keeps the dirs and names them: under `--detach` at
-                  command.ts:679 and :689, BEFORE the wait when
+                  command.ts#runTask, BEFORE the wait when
                   `NoticeBeforeWait` (else after it, the pre-review order);
-                  under `--keep-running` at command.ts:254 when
+                  under `--keep-running` at command.ts#retainTask when
                   `NoEngineKeep` (else the fix's first version: nothing
                   kept).  Without Fix, nothing is handed over.
      WaitEnd      the `--detach` health wait ends; a notice still pending is
@@ -52,13 +52,13 @@
                   a dir with a dead owner pid and no `kept` marker.
      Stop/Restart a retained app container stops, or restarts.
      StopTask     `cdkd local stop-task`, `removeTaskResources`
-                  (detached-tasks.ts:173): the app containers first, each of
-                  which may fail; only if all are gone (detached-tasks.ts:185;
+                  (detached-tasks.ts#removeTaskResources): the app containers first, each of
+                  which may fail; only if all are gone (detached-tasks.ts#removeTaskResources;
                   `Order`, else the dirs go anyway) the forwarders and the
-                  sidecar (detached-tasks.ts:187-188), each of which may
-                  fail; and only if those are gone too (detached-tasks.ts:191;
+                  sidecar (detached-tasks.ts#removeTaskResources), each of which may
+                  fail; and only if those are gone too (detached-tasks.ts#removeTaskResources;
                   `FwdFirst`, else the pre-review order: the dirs before the
-                  forwarders) `removeWiringDirs` (detached-record.ts:219)
+                  forwarders) `removeWiringDirs` (detached-record.ts#removeWiringDirs)
                   removes the recorded dirs.  Any failure keeps the record
                   for a retry.
 
@@ -71,7 +71,7 @@
        wiring does, outside this model.
      - A dir whose `kept` marker could not be written still loses its
        `owner.pid` (`keepTempFiles` runs both steps), so the sweep skips it.
-     - A recorded dir already gone counts as removed (detached-record.ts:219),
+     - A recorded dir already gone counts as removed (detached-record.ts#removeWiringDirs),
        a value-level rule left to the unit tests. *)
 CONSTANTS Fix, Order, NoEngineKeep, FwdFirst, NoticeBeforeWait
 

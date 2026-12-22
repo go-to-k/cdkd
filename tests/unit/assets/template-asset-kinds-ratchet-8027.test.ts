@@ -1,27 +1,9 @@
-/**
- * Population check for go-to-k/cdkd#8027: every `.template.json` file name the
- * installed aws-cdk-lib writes is classified as a template cdkd deploys ITSELF
- * (never published) or one to PUBLISH, and `isTemplateCdkdDeploysItself` must
- * agree on generated source paths of each kind.
- *
- * The exclusion was once `endsWith('.template.json')`, which dropped the
- * Service Catalog product template Service Catalog reads from S3 — a
- * recurrence of the `.json` exclusion PR #884 replaced (it dropped a Step
- * Functions ASL asset). A new kind aws-cdk-lib starts writing fails here as UNCLASSIFIED
- * instead of being decided silently.
- */
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { isTemplateCdkdDeploysItself } from '../../../src/assets/asset-manifest-loader.js';
 
-/**
- * Each kind by the static suffix after its file name's last `${...}`:
- * - `stack`: the stack's own template, beside `<artifactId>.assets.json`.
- * - `nested`: a NestedStack template, which NestedStackProvider deploys.
- * - `publish`: read from S3 by another service (Service Catalog).
- */
 const KINDS: Record<string, 'stack' | 'nested' | 'publish'> = {
   '.template.json': 'stack',
   '.nested.template.json': 'nested',
@@ -53,8 +35,6 @@ function templateNameSites(): { sites: Site[]; unparsed: string[] } {
     const mentions = src.split('.template.json').length - 1;
     if (mentions === 0) continue;
     const literals = [...src.matchAll(/`([^`]*\.template\.json)`/g)].map((m) => m[1]!);
-    // Fail closed per OCCURRENCE: a second name spelled another way (a quoted
-    // string, a concatenation) beside a parsed literal must not slip by.
     if (literals.length !== mentions) {
       unparsed.push(`${file}: ${mentions} mention(s), ${literals.length} parsed`);
     }
@@ -63,12 +43,10 @@ function templateNameSites(): { sites: Site[]; unparsed: string[] } {
   return { sites, unparsed };
 }
 
-/** The first template literal in `<cdkLibRoot>/<rel>` that `re` matches. */
 function literalIn(rel: string, re: RegExp): string | undefined {
   return readFileSync(join(cdkLibRoot, rel), 'utf8').match(re)?.[0];
 }
 
-/** Sample values for each `${...}`: CDK artifact ids may contain `.`. */
 const SAMPLE_IDS = ['MyStack', 'My.Stack', 'devStageApi6B226F7F', 'a.b.c'];
 
 function instantiate(literal: string, id: string): string {
@@ -85,7 +63,6 @@ describe('every .template.json kind aws-cdk-lib writes is classified (#8027)', (
 
   it('parses a file-name literal out of every .template.json mention in aws-cdk-lib', () => {
     expect(unparsed).toEqual([]);
-    // Floor: the stack, nested and product (incl. ProductStackHistory) sites.
     expect(sites.length).toBeGreaterThanOrEqual(5);
   });
 
@@ -98,9 +75,6 @@ describe('every .template.json kind aws-cdk-lib writes is classified (#8027)', (
   });
 
   it('names the asset manifest and the stack template after the same artifact id', () => {
-    // `stackTemplateFileBeside` derives the stack template from the manifest
-    // name; if aws-cdk-lib stopped pairing them, every stack template would
-    // become publishable (an extra upload on every deploy) with no failure.
     expect(
       literalIn(
         'core/lib/stack-synthesizers/asset-manifest-builder.js',
@@ -120,8 +94,6 @@ describe('every .template.json kind aws-cdk-lib writes is classified (#8027)', (
         const sourcePath = instantiate(literal, id);
         for (const manifestId of [id, 'Other', 'Other.Parent']) {
           const manifestPath = `/out/assembly-S/${manifestId}.assets.json`;
-          // A stack template is cdkd's ONLY when it is the stack's own: the
-          // one beside the manifest holding it.
           const expected =
             kind === 'nested' || (kind === 'stack' && sourcePath === `${manifestId}.template.json`);
           if (isTemplateCdkdDeploysItself(sourcePath, manifestPath) !== expected) {

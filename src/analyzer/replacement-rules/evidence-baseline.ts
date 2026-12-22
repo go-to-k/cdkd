@@ -1,82 +1,29 @@
-/**
- * The spec-replacement candidates (go-to-k/cdkd#7070) with no single verdict:
- * `@aws-cdk/aws-service-spec` calls each a replacement while the registry
- * schema leaves it mutable, and neither a `REPLACEMENT_EVIDENCE` row nor a
- * hand rule decides it. Each keeps today's in-place update, which fails loudly
- * where AWS refuses the change and loses no data.
- *
- * Every row here was measured (go-to-k/cdkd#7083, #7821), and its comment says
- * why neither `replace` nor `update` describes the whole property. The spec is not
- * trusted on its own: on #7070, 12 of 14 probed rows updated in place. A new
- * candidate (after a spec update) is measured and recorded in
- * `REPLACEMENT_EVIDENCE` as `replace` or `update`, or lands here with such a
- * note. `tests/unit/analyzer/replacement-evidence.test.ts` fails on a
- * candidate with no verdict and no line here, and on a line that is no longer
- * an unsettled candidate. Read by that test and the generator only.
- */
 export const UNMEASURED_SPEC_REPLACEMENT_CANDIDATES: ReadonlySet<string> = new Set([
-  // Measured on #7821 (CloudFormation): the registry schema's enum for this
-  // member holds ONE value (CUSTOM), so no change of it can be deployed.
-  // CUSTOM -> RULE_BASED was refused at change-set validation ("RULE_BASED is
-  // not a valid enum value. Supported values: [CUSTOM]"), with the product id
-  // unchanged (czgjt3h1zn). There is no replace or update to record; the
-  // spec's other value (RULE_BASED) is not yet accepted by the service.
+  // The schema enum holds only CUSTOM, so no change can be deployed yet.
   'AWS::APIPortal::Product#ApiSelectionConfiguration.ApiSelectionMode',
-  // Measured on #7083 (Cloud Control): a member change applies in place
-  // (SMB MountOptions Version AUTOMATIC -> SMB3), while DataSync refuses an
-  // NFS -> SMB switch ("Cannot switch protocol from NFS to SMB"), and only
-  // NFS3 is accepted under NFS. Neither verdict describes the whole property.
+  // Member changes apply in place, but a protocol switch is refused; neither verdict fits.
   'AWS::DataSync::LocationFSxONTAP#Protocol',
-  // Measured on #7083: its mutable member, ElasticLoadBalancing, applies in
-  // place with Auto Mode, and IpFamily / ServiceIpv4Cidr already replace
-  // through the schema's nested create-only paths. Neither `replace` nor
-  // `update` describes the whole property, so it stays here. A lone
-  // ElasticLoadBalancing toggle is left unapplied by CloudFormation too
-  // (UPDATE_COMPLETE on the same cluster), and cdkd refuses it (#7099).
+  // ElasticLoadBalancing applies in place while IpFamily / ServiceIpv4Cidr replace; neither
+  // verdict fits.
   'AWS::EKS::Cluster#KubernetesNetworkConfig',
-  // Members of NodeGroupConfiguration, whose own row is a CloudFormation-
-  // measured `replace` (#7100): replacing on it already covers each of them,
-  // and a member cannot be compared per element.
+  // The parent `NodeGroupConfiguration` replace row covers these; members cannot be compared per
+  // element.
   'AWS::ElastiCache::ReplicationGroup#NodeGroupConfiguration.*.NodeGroupId',
   'AWS::ElastiCache::ReplicationGroup#NodeGroupConfiguration.*.PrimaryAvailabilityZone',
   'AWS::ElastiCache::ReplicationGroup#NodeGroupConfiguration.*.ReplicaAvailabilityZones',
   'AWS::ElastiCache::ReplicationGroup#NodeGroupConfiguration.*.ReplicaCount',
   'AWS::ElastiCache::ReplicationGroup#NodeGroupConfiguration.*.Slots',
-  // Measured on #7083 (CloudFormation A/B): its KmsKeyId member replaces
-  // (#7130) and its Enabled member applies in place, so neither verdict
-  // describes the whole property.
+  // KmsKeyId replaces but Enabled applies in place; neither verdict fits.
   'AWS::Elasticsearch::Domain#EncryptionAtRestOptions',
-  // Measured on #7083: CloudFormation replaced the channel (new id); Cloud
-  // Control refuses CREATE for the type, so cdkd cannot deploy it and no
-  // fixture can carry a `replace` row. An element member cannot be compared
-  // per element either.
+  // CloudFormation replaces, but Cloud Control cannot create the type and elements can't be
+  // compared.
   'AWS::MediaLive::Channel#InputAttachments.*.InputId',
-  // Measured on #7083 (CloudFormation A/B): the handler refuses either change
-  // unless the rule's Name changes too ("requires changing the safety rule
-  // name"). A RuleConfig change with a new Name applied under a NEW rule ARN
-  // (the ControlPanelArn + Name pair was not run). Neither verdict describes
-  // that, and Cloud Control's update was not measured.
+  // Refused unless the rule's Name changes too; neither verdict fits.
   'AWS::Route53RecoveryControl::SafetyRule#ControlPanelArn',
   'AWS::Route53RecoveryControl::SafetyRule#RuleConfig',
-  // Measured on #7083: TtlDuration applies in place under CloudFormation, and
-  // a StorageType change replaces through the schema's nested create-only
-  // paths (CloudFormation: "requires replacing"). As for EKS
-  // KubernetesNetworkConfig, neither verdict describes the whole property.
+  // TtlDuration applies in place but StorageType replaces; neither verdict fits.
   'AWS::SageMaker::FeatureGroup#OnlineStoreConfig',
 ]);
 
-/**
- * The candidates only the CloudFormation reference names (go-to-k/cdkd#8047):
- * documented as "Update requires: Updates are not supported" while the
- * registry schema leaves them mutable and the spec does not call them a
- * replacement, and not yet measured. Each keeps today's in-place update, which
- * Cloud Control may refuse (NotUpdatable) or, for a removal, apply as a
- * no-op. The reference alone is not evidence: the category covers both
- * properties CloudFormation replaces on (a KeyValueStore's `ImportSource`)
- * and ones it ignores or refuses. Every candidate named when #8047 added this
- * set was measured on go-to-k/cdkd#8058 (`./evidence-docs-not-supported.ts`),
- * so it is empty until a reference refresh adds one. A measurement moves a
- * line to `REPLACEMENT_EVIDENCE`; the evidence test fails on a line that is no
- * longer such a candidate.
- */
+/** The CloudFormation reference's "Updates are not supported" alone is not evidence of replacement. */
 export const UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES: ReadonlySet<string> = new Set<string>([]);

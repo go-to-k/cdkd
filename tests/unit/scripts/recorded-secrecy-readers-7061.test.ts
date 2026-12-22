@@ -1102,6 +1102,30 @@ function recordFieldTextReadsIn(
 const BOTH = 'reads the provenance field already, and the text narrows it to the positions that still hold the mask; `masked` from the field alone would change the verdict';
 const INVERSE = 'skips what already IS the mask and masks the rest: a wider `masked` would mask LESS';
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/create-only-credential-reads.ts#producerHoldsOnlyMask#holdsMaskLeaf(recorded)': {
+    count: 1,
+    why: "go-to-k/cdkd#8832: an AccessKey's own SecretAccessKey attribute, which cdkd records only as the mask; a mask (or no value) means the credential cannot be served, so a hit only REFUSES the reader (fails closed)",
+  },
+  'src/deployment/create-only-credential-reads.ts#readerUpdateLeavesUnsent#holdsMaskLeaf(recorded)': {
+    count: 1,
+    why: 'go-to-k/cdkd#8832: the reader property must hold the mask AND both masked-property fingerprints to be proven unchanged; a missing mask only refuses the update (fails closed)',
+  },
+  "src/deployment/rollback-executor/replay-noecho.ts#substituteMarkedNoEchoLeaves#holdsMaskLeaf(valueAtCoordinate(live.properties, ['SecretString']))": {
+    count: 1,
+    why: 'go-to-k/cdkd#8832: a SecretString masked on both sides of an in-place revert was never sent; only an exact mask-to-mask match skips the readback, anything else reads AWS as before',
+  },
+  'src/deployment/rollback-executor/unrestorable-credential.ts#unrestorableCredentialProducers#holdsMaskLeaf(valueAtCoordinate(baseline.properties, coordinate))': {
+    count: 1,
+    why: 'go-to-k/cdkd#8832: a reader baseline holding the mask at a noEchoLeaves coordinate cannot be restored once its producer copy is discarded; a hit only REFUSES the revert (fails closed)',
+  },
+  'src/deployment/rollback-executor/unrestorable-credential.ts#unrestorableCredentialProducers#holdsMaskLeaf(baseline.properties)': {
+    count: 1,
+    why: 'go-to-k/cdkd#8832: a reader baseline holding the mask anywhere (an attribute a parameter names records no coordinate) cannot be restored once its producer copy is discarded; a hit only REFUSES the revert (fails closed)',
+  },
+  'src/deployment/secret-redaction/create-only-credential-copies.ts#walk#holdsMaskLeaf(attr)': {
+    count: 1,
+    why: 'go-to-k/cdkd#8832: collects a create-only credential still held in plaintext (a legacy record) as a needle to mask; an already-masked attribute is no needle',
+  },
   'src/cli/commands/drift/revert-sibling.ts#holdsRedaction#holdsMaskLeaf(value)': {
     count: 1,
     why: "go-to-k/cdkd#8605: another stack's writer record as the sibling map carries it (no provenance fields in hand); any mask or reference counts as possibly naming the resource, so a hit only REFUSES the revert (fails closed)",

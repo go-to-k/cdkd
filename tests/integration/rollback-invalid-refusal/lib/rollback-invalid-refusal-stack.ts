@@ -5,25 +5,10 @@ import * as kms from 'aws-cdk-lib/aws-kms';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 /**
- * Fixture for issue #8470: a failed deploy adds a column to an Amazon
- * Keyspaces table, and the rollback's revert asks Keyspaces to drop it, which
- * it refuses for good ("Drop column is not supported", a Cloud Control
- * `InvalidRequest`). The rollback names the ways out (`cdkd deploy`,
- * `--orphan`) instead of only "re-run the rollback".
- *
  * covers: AWS::Cassandra::Keyspace
  * covers: AWS::Cassandra::Table
  * covers: AWS::KMS::Key
  * covers: AWS::SQS::Queue
- *
- *   - `Ks` / `Tbl`: a keyspace and a table. Baseline: regular columns `name`
- *     and `score`, AWS-owned encryption.
- *   - `CDKD_TEST_UPDATE=fail`:
- *     - `Key`, a new KMS key (the created resource);
- *     - `Tbl` updated in place: a new column `tags`, and encryption with Key
- *       (a `Fn::GetAtt`, so Tbl's record depends on Key);
- *     - `Failing`, a queue whose `MessageRetentionPeriod` is out of range,
- *       created after Tbl's update, so the deploy fails once Tbl uses Key.
  */
 export class RollbackInvalidRefusalStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -98,11 +83,9 @@ export class RollbackInvalidRefusalStack extends cdk.Stack {
 
     if (fail) {
       const failing = new sqs.CfnQueue(this, 'Failing', {
-        // Out of range (60..1209600): SQS refuses the create.
         messageRetentionPeriod: 1,
       });
       failing.overrideLogicalId('Failing');
-      // Created after Tbl moved onto Key.
       failing.addDependency(tbl);
     }
   }

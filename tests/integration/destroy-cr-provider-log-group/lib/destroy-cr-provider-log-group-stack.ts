@@ -5,16 +5,8 @@ import * as cr from 'aws-cdk-lib/custom-resources';
 import type { Construct } from 'constructs';
 
 /**
- * go-to-k/cdkd#7272: a CDK `cr.Provider` custom resource whose framework
- * function and user `onEvent` handler each log to a log group declared by
- * name (the `logGroup` props). The destroy's Delete invokes the framework,
- * which invokes the handler, and both log groups are deleted seconds later:
- * Lambda's late delivery of those invocations' logs must not leave either
- * group behind.
- *
- * Both functions keep CDK's default execution role, whose
- * `logs:CreateLogGroup` is what lets the late delivery re-create a group.
- *
+ * Keep CDK's default role: its logs:CreateLogGroup is what lets late log delivery re-create a
+ * group.
  * covers: AWS::Lambda::Function
  * covers: AWS::Logs::LogGroup
  * covers: AWS::CloudFormation::CustomResource

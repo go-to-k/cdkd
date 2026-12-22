@@ -13,22 +13,10 @@ export async function deleteImpl(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void> {
-  // There is NO standalone "delete instance fleet" API in EMR. An instance
-  // fleet's only lifecycle end is cluster termination — the parent
-  // AWS::EMR::Cluster's delete (TerminateJobFlows) releases every fleet and
-  // its EC2 instances. In the normal destroy this delete therefore just
-  // drops cdkd state and leaves zero orphans.
-  //
-  // Best effort for the "delete only the fleet, keep the cluster" case: a
-  // TASK fleet is scaled to 0 target capacity to release its instances
-  // (MASTER/CORE cannot be scaled to 0). Warn-and-continue — never block the
-  // destroy.
+  // EMR has no delete-fleet API: scale a TASK fleet to 0 best-effort, and never block the destroy.
   const fleetType = properties?.['InstanceFleetType'] as string | undefined;
   const clusterId = properties?.['ClusterId'] as string | undefined;
 
-  // go-to-k/cdkd#3952: a redacted ClusterId names no cluster. The scale-to-0
-  // is best-effort either way (there is no delete API; the instances go when
-  // the cluster terminates), so it is not attempted, and said so.
   if (fleetType === 'TASK' && clusterId && isRedactedRecordedValue(clusterId)) {
     this.logger.warn(
       safeMsg`EMR instance fleet ${logicalId}: ClusterId is redacted in state, so the ` +
@@ -52,10 +40,6 @@ export async function deleteImpl(
       );
     } catch (error) {
       if (error instanceof InvalidRequestException) {
-        // The cluster / fleet id is not valid in this region — either the
-        // cluster is already terminating/gone, or the client points at the
-        // wrong region. Guard with the state region before treating it as
-        // already-cleaned-up.
         const clientRegion = await this.getClient().config.region();
         assertRegionMatch(
           clientRegion,

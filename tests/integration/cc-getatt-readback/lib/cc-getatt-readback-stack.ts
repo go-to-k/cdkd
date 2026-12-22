@@ -6,30 +6,11 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as pipes from 'aws-cdk-lib/aws-pipes';
 import * as rg from 'aws-cdk-lib/aws-resourcegroups';
 
-/**
- * Regression fixture for issue #1103: types then routed through Cloud Control whose async CREATE
- * ResourceModel is sparse ended up with empty state `attributes`, so
- * `Fn::GetAtt` fell through the resolver's constructAttribute default to the
- * bare physicalId (the resource NAME) instead of the documented attribute
- * value. Three daily-use instances, all exercised here via CfnOutput:
- *
- *   - AWS::Pipes::Pipe            `Arn`           (was: the pipe name)
- *   - AWS::S3::AccessPoint        `Arn` + `Alias` (was: the access point name)
- *   - AWS::ResourceGroups::Group  `Arn`           (was: the group name)
- *
- * The fix overlays the readOnly attributes from a CC GetResource read-back
- * (`enrichResourceAttributes` in src/provisioning/cloud-control-provider.ts),
- * generalizing the Backup-scoped read-back shipped for issue #984.
- *
- * The pipe has had an SDK provider since issue #4423, which records the same
- * GetAtt set from DescribePipe, so its outputs now cover that provider; the
- * access point and the group still go through Cloud Control.
- */
+// covers: AWS::Pipes::Pipe
 export class CcGetattReadbackStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // --- S3 AccessPoint (CC-routed; physicalId = access point name) ---
     const bucket = new s3.Bucket(this, 'Bucket', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
@@ -38,7 +19,6 @@ export class CcGetattReadbackStack extends cdk.Stack {
       name: 'cdkd-ccgar-ap',
     });
 
-    // --- Pipes::Pipe (SDK provider since #4423; physicalId = pipe name), SQS -> SQS ---
     const src = new sqs.Queue(this, 'Src');
     const tgt = new sqs.Queue(this, 'Tgt');
     const pipeRole = new iam.Role(this, 'PipeRole', {
@@ -53,7 +33,6 @@ export class CcGetattReadbackStack extends cdk.Stack {
       target: tgt.queueArn,
     });
 
-    // --- ResourceGroups::Group (CC-routed; physicalId = group name) ---
     const group = new rg.CfnGroup(this, 'Rg', {
       name: 'cdkd-ccgar-rg',
       resourceQuery: {

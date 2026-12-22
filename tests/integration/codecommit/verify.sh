@@ -1,50 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd CodeCommit Repository SDK provider integ (issue #1045).
-#
-# This verifies the AWS::CodeCommit::Repository SDK provider end to end.
-#
-# Phases:
-#   1. Deploy a repository with description + Tags env=dev, team=platform, a
-#      `Code` seed (the seed/ dir committed to the initial commit on main), and
-#      a `Triggers` entry notifying an SNS topic. Assert AWS reports the repo,
-#      its description, both tags, the seeded file (GetFile), the trigger
-#      (GetRepositoryTriggers), and that the stack outputs carry the repository
-#      ID (Ref parity — a GUID, not the name) + ARN + clone URL.
-#   2. Re-deploy (CDKD_TEST_UPDATE=true) with the repository RENAMED (CFn
-#      marks RepositoryName "Update requires: No interruption" — must be an
-#      in-place UpdateRepositoryName, NOT delete+create: the repository ID
-#      must survive), the description changed, env changed to prod, team
-#      REMOVED (the ECR #981 untag regression class), and a second trigger
-#      ADDED (PutRepositoryTriggers must carry the whole set, issue #3989).
-#      An SSM parameter reading the clone URL must hold the RENAMED repo's
-#      URL after this deploy (issue #7001: a reader of an attribute the
-#      in-place rename moves is promoted and re-resolved).
-#   2b. (issue #4157) Replace the repository out of band with a FOREIGN one
-#      under the same name. A description-only update must be refused with
-#      nothing written; destroy must refuse to delete it and keep the record;
-#      the remedy (`cdkd orphan`, then a RepositoryName no repository holds)
-#      must create a new repository and leave the foreign one alone.
-#   3. Destroy + assert the repo is gone and the cdkd state file is removed;
-#      the foreign repository survives it (then the script removes it).
-#
-# NOTE: CodeCommit returned to GA on 2025-11-24. If Phase 1's CreateRepository
-# fails with a new-customer access error, the account has not been re-enabled
-# for CodeCommit — report the error and stop (do not merge).
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -65,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCodeCommitExample"
@@ -127,7 +83,6 @@ tag_value() {
     --query "tags.\"${key}\"" --output text
 }
 
-# --- Phase 1: create ----------------------------------------------------
 echo "==> Phase 1: deploy CodeCommit repository"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -146,8 +101,6 @@ echo "    tags (Phase 1): env=${ENVTAG1} team=${TEAMTAG1}"
 [ "${TEAMTAG1}" = "platform" ] || { echo "FAIL: expected team=platform on create, got '${TEAMTAG1}'" >&2; exit 1; }
 echo "    description + both tags reached AWS on create"
 
-# Ref parity: the stack output RepositoryId must be the GUID repository ID,
-# not the repository name.
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)"
 OUT_ID="$(echo "${STATE_JSON}" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{console.log(JSON.parse(d).outputs.RepositoryId??'')})")"
 echo "    output RepositoryId: ${OUT_ID}"
@@ -162,7 +115,6 @@ CLONE_URL1="$(repo_field "${REPO}" cloneUrlHttp)"
 echo "    clone-URL reader (Phase 1): ${PARAM_URL1}"
 [ "${PARAM_URL1}" = "${CLONE_URL1}" ] || { echo "FAIL: premise: the SSM reader holds '${PARAM_URL1}', expected the clone URL '${CLONE_URL1}'" >&2; exit 1; }
 
-# Code seed: the seed/ directory's README.md must be in the initial commit.
 echo "==> Phase 1: assert the Code seed committed README.md (GetFile)"
 if ! aws codecommit get-file --repository-name "${REPO}" --file-path README.md \
   --region "${REGION}" >/dev/null 2>&1; then
@@ -170,7 +122,6 @@ if ! aws codecommit get-file --repository-name "${REPO}" --file-path README.md \
 fi
 echo "    Code seed committed README.md on the initial commit"
 
-# Triggers: the SNS-backed trigger must be present via GetRepositoryTriggers.
 echo "==> Phase 1: assert the Triggers entry applied (GetRepositoryTriggers)"
 TRIGGER_NAME="$(aws codecommit get-repository-triggers --repository-name "${REPO}" \
   --region "${REGION}" --query 'triggers[0].name' --output text)"
@@ -178,13 +129,6 @@ echo "    trigger name: ${TRIGGER_NAME}"
 [ "${TRIGGER_NAME}" = "commit-notify" ] || { echo "FAIL: expected trigger 'commit-notify', got '${TRIGGER_NAME}'" >&2; exit 1; }
 echo "    Triggers entry applied via PutRepositoryTriggers"
 
-# --- Phase 1b: drift detection (readCurrentState) ----------------------
-# The provider's readCurrentState maps GetRepository + ListTagsForResource
-# back to the flat CFn RepositoryDescription / KmsKeyId / Tags cdkd stores.
-# Triggers are read too (GetRepositoryTriggers, #6854).
-# A freshly-deployed repo must report ZERO drift; a direct AWS-side mutation
-# must be detected as drift (exit 1). Revert afterwards so Phase 2's
-# template-vs-state UPDATE assertions stay consistent.
 echo "==> Phase 1b: drift is clean right after deploy (exit 0 expected)"
 drift_rc=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || drift_rc=$?
@@ -207,8 +151,6 @@ node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region 
 [ "${drift_rc}" -eq 0 ] || { echo "FAIL: expected zero drift after reverting the description, drift exited ${drift_rc}" >&2; exit 1; }
 echo "    drift clean again after revert"
 
-# go-to-k/cdkd#6854: Triggers are read back and compared. Narrow the trigger's
-# events out of band, expect drift naming Triggers, then put the set back.
 echo "==> Phase 1b: change the trigger's events on AWS, expect Triggers drift (#6854)"
 ORIG_TRIGGERS="$(aws codecommit get-repository-triggers --repository-name "${REPO}" \
   --region "${REGION}" --query 'triggers' --output json)"
@@ -229,13 +171,10 @@ node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region 
 [ "${drift_rc}" -eq 0 ] || { echo "FAIL: expected zero drift after restoring the triggers, drift exited ${drift_rc}" >&2; exit 1; }
 echo "    drift clean again after restoring the triggers"
 
-# --- Phase 2: UPDATE (rename + description + tags) ----------------------
 echo "==> Phase 2: re-deploy with rename + description change + tag change/removal (UPDATE)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# The OLD name must be gone; the NEW name must exist with the SAME repository
-# ID (in-place rename via UpdateRepositoryName, not delete+create).
 assert_gone "old repository name ${REPO} still exists after rename" aws codecommit get-repository --repository-name "${REPO}" --region "${REGION}"
 REPO_ID2="$(repo_field "${REPO_RENAMED}" repositoryId)"
 echo "    repositoryId (Phase 2): ${REPO_ID2}"
@@ -253,17 +192,12 @@ echo "    tags (Phase 2): env=${ENVTAG2} team=${TEAMTAG2}"
 [ "${TEAMTAG2}" = "None" ] || { echo "FAIL: expected team tag to be UNTAGGED after update, still present as '${TEAMTAG2}'" >&2; exit 1; }
 echo "    removed tag untagged + changed tag updated on AWS"
 
-# Triggers (issue #3989): the update's PutRepositoryTriggers is a full-set
-# replace, so BOTH the kept and the added trigger must be on the renamed repo.
 TRIGGERS2="$(aws codecommit get-repository-triggers --repository-name "${REPO_RENAMED}" \
   --region "${REGION}" --query 'sort(triggers[].name)' --output json | tr -d ' \n')"
 echo "    triggers (Phase 2): ${TRIGGERS2}"
 [ "${TRIGGERS2}" = '["branch-notify","commit-notify"]' ] || { echo "FAIL: expected triggers [branch-notify, commit-notify] after update, got ${TRIGGERS2}" >&2; exit 1; }
 echo "    added trigger applied, kept trigger preserved (full-set PutRepositoryTriggers)"
 
-# Issue #7001: the rename moved CloneUrlHttp, which is no template property.
-# The SSM parameter reading it must carry the renamed repository's URL now,
-# not the Phase 1 URL the diff resolved it against.
 PARAM_URL2="$(aws ssm get-parameter --name "${CLONE_URL_PARAM}" --region "${REGION}" --query Parameter.Value --output text)"
 CLONE_URL2="$(repo_field "${REPO_RENAMED}" cloneUrlHttp)"
 echo "    clone-URL reader (Phase 2): ${PARAM_URL2}"
@@ -271,11 +205,6 @@ echo "    clone-URL reader (Phase 2): ${PARAM_URL2}"
 [ "${PARAM_URL2}" = "${CLONE_URL2}" ] || { echo "FAIL: the SSM reader of CloneUrlHttp kept '${PARAM_URL2}' after the in-place rename, expected '${CLONE_URL2}' (#7001)" >&2; exit 1; }
 echo "    the clone-URL reader followed the in-place rename (#7001)"
 
-# --- Phase 2b: a foreign repository under the recorded name (issue #4157) ---
-# The recorded repository is deleted out of band and ANOTHER is created under
-# the same name. A non-rename update must refuse it with nothing written, and
-# destroy must refuse to delete it and keep the record. The refusal's remedy
-# (`cdkd orphan`, then a RepositoryName no repository holds) must work.
 echo "==> Phase 2b: replace ${REPO_RENAMED} out of band with a foreign repository"
 aws codecommit delete-repository --repository-name "${REPO_RENAMED}" --region "${REGION}" >/dev/null
 FOREIGN_ID="$(aws codecommit create-repository --repository-name "${REPO_RENAMED}" \
@@ -316,7 +245,6 @@ REPO_ID3="$(repo_field "${REPO_FRESH}" repositoryId)"
 [ "$(repo_field "${REPO_RENAMED}" repositoryId)" = "${FOREIGN_ID}" ] || { echo "FAIL: the remedy's deploy touched the foreign repository" >&2; exit 1; }
 echo "    orphan + a free RepositoryName created a new repository; the foreign one untouched"
 
-# --- Phase 3: destroy ----------------------------------------------------
 echo "==> Phase 3: destroy"
 CDKD_TEST_UPDATE=true CDKD_TEST_FRESH_NAME=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

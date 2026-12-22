@@ -10,7 +10,11 @@ import {
   renderStatefulReason,
   STATEFUL_REPLACE_LEFTOVERS,
 } from '../../../provisioning/stateful-types.js';
-import { type ResourceChange, type ResourceState } from '../../../types/state.js';
+import {
+  type PropertyChange,
+  type ResourceChange,
+  type ResourceState,
+} from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   SPEC_REPLACEMENT_CFN_KEEPS_NAME,
@@ -21,12 +25,6 @@ import { keptDeclaredName, replaceFreesKeptName } from './declared-name.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 
-/**
- * The CloudFormation-measured replacement paths (`SPEC_REPLACEMENT_CFN_MEASURED`)
- * at or under the top-level property of `pc`: the property itself, or each
- * nested member whose value differs between the change's old and new values
- * (both resolved, as the diff compared them; `128` and `"128"` are equal).
- */
 function measuredPathsChanged(
   resourceType: string,
   pc: { path: string; oldValue?: unknown; newValue?: unknown }
@@ -51,7 +49,6 @@ function measuredPathsChanged(
     .sort();
 }
 
-/** Structural equality reading a number and its string spelling as one value. */
 function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a === undefined || b === undefined || a === null || b === null) return false;
@@ -78,11 +75,6 @@ function sameValue(a: unknown, b: unknown): boolean {
   return String(a) === String(b);
 }
 
-/**
- * `updateByReplacement`'s pre-flight refusals (`update-replace.ts`), split out
- * of it (go-to-k/cdkd#5835): the stateful guard and the `--recreate-via-cc-api`
- * route checks, run before anything is created or deleted.
- */
 export function refuseUnsafeReplacement(
   engine: DeployEngine,
   {
@@ -111,25 +103,7 @@ export function refuseUnsafeReplacement(
     updateReplacePolicy: 'Delete' | 'Retain' | 'Snapshot' | undefined;
   }
 ): void {
-  // Stateful guard for PROPERTY-DRIVEN replacement (an immutable /
-  // createOnly property changed in the template). DELETE+CREATEing a
-  // stateful type (RDS / EFS / Secret / SSM Parameter / Kinesis / etc.)
-  // loses all of its data, so — mirroring the `--replace` and
-  // `--recreate-via-*` paths — require `--force-stateful-recreation` to
-  // confirm the data loss. Only the property-driven case is gated here:
-  // the `--recreate-via-*` flags run their own pre-flight stateful probe
-  // (`probeStatefulRecreateTargetsAsync`) before the deploy, so a
-  // recreate-flagged target has already been validated. Uses the
-  // conservative mid-deploy variant (treats a non-probed S3 bucket, and
-  // a log group whose recorded retention does not already settle it, as
-  // stateful) since the diff loop has no chance to run the async
-  // emptiness probes. A `Retain` UpdateReplacePolicy is exempt: the
-  // old resource + its data survive the replacement (orphaned, not
-  // deleted), so there is no data loss to confirm. `Snapshot` is NOT
-  // exempt: cdkd DOES take a final snapshot on the replacement delete
-  // (issue #1354), but a snapshot is a point-in-time copy, not a
-  // surviving resource — the live resource is still destroyed and
-  // recreated, so the consent flag is still the right gate.
+  // Retain is exempt (no data loss); Snapshot is not, since the live resource is still destroyed.
   if (propertyDrivenReplacement && !recreateFlagged && updateReplacePolicy !== 'Retain') {
     refuseStatefulPropertyReplacement(
       {
@@ -148,17 +122,11 @@ export function refuseUnsafeReplacement(
       }
     );
   } else if (updateReplacePolicy !== 'Retain') {
-    // A forced recreate does not go through the property-driven guard.
     refuseProtectedReplacement(logicalId, oldResourceType, currentProps, currentResource);
   }
 
-  // Issue #3899: `--recreate-via-cc-api` deletes the old resource FIRST
-  // and then creates through Cloud Control, pinned by `forceCcApi`
-  // below, which the registry honours before it consults whether Cloud
-  // Control can create the type at all. `validateRecreateTargets`
-  // refuses such a type pre-flight (#3887); this is the same verdict
-  // at the delete, so a caller that skips the validator cannot delete
-  // a resource that is then never recreated.
+  // --recreate-via-cc-api deletes first and forceCcApi bypasses the creatability check, so verify
+  // it here before the delete.
   if (recreateViaCcApi) {
     const noCcRoute = engine.providerRegistry.ccRouteUnavailableReason(resourceType);
     if (noCcRoute !== undefined) {
@@ -173,8 +141,6 @@ export function refuseUnsafeReplacement(
         )
       );
     }
-    // Issue #4119: routing ignores the flag for this type, so the
-    // recreate would delete and recreate it on the SDK route.
     const ccBroken = ccBrokenReason(resourceType);
     if (ccBroken !== undefined) {
       throw markRefusedBeforeApplying(
@@ -191,7 +157,6 @@ export function refuseUnsafeReplacement(
   }
 }
 
-// #8310: refuse before a create-first replacement can strand a second copy.
 function refuseProtectedReplacement(
   logicalId: string,
   type: string,
@@ -211,24 +176,39 @@ function refuseProtectedReplacement(
   }
 }
 
-/**
- * The stateful guard of a property-driven replacement (an immutable property
- * or the `Type` changed in the template): refuses to DELETE + CREATE a
- * resource holding data unless `--force-stateful-recreation` confirms the loss.
- * `refuseUnsafeReplacement` runs it at the resource; `refuseUnsafePlan` runs it
- * over every certain replacement of the plan before any provider call, and
- * `cdkd diff` previews it as a warning (go-to-k/cdkd#7963), so all three
- * read one verdict and one message. Reads only the state record: no AWS call.
- */
+function keptNamesOf(
+  change: ResourceChange,
+  oldResourceType: string,
+  resourceType: string,
+  replace: boolean,
+  pending?: ReadonlySet<PropertyChange>
+): {
+  keptNames: { path: string; name: string }[];
+  keptNameList: string;
+  declaredName: string | undefined;
+} {
+  const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
+  const keptNames = replacing.flatMap((pc) => {
+    const name = SPEC_REPLACEMENT_CFN_KEEPS_NAME.get([oldResourceType, pc.path].join('#'));
+    return name === undefined ||
+      pending?.has(pc) === true ||
+      replacing.some((other) => other.path === name)
+      ? []
+      : [{ path: pc.path, name }];
+  });
+  return {
+    keptNames,
+    keptNameList: [...new Set(keptNames.map((k) => k.name))].join(' / '),
+    declaredName:
+      (replace && replaceFreesKeptName(resourceType)) || keptNames.length > 0
+        ? undefined
+        : keptDeclaredName(change, oldResourceType, resourceType),
+  };
+}
+
 export function refuseStatefulPropertyReplacement(
   deps: {
     forceStatefulRecreation: boolean;
-    /**
-     * `--replace` is set: the replacement deletes the old resource first, so
-     * a declared name it keeps is freed before the create. Required
-     * (go-to-k/cdkd#8125): every caller passes the run's own flag, so the
-     * plan's refusal and the resource's word the named arm alike.
-     */
     replace: boolean;
     stackRegion: string;
   },
@@ -238,6 +218,7 @@ export function refuseStatefulPropertyReplacement(
     currentResource,
     logicalId,
     oldResourceType,
+    pending,
     resourceType,
     typeChanged,
   }: {
@@ -246,23 +227,15 @@ export function refuseStatefulPropertyReplacement(
     currentResource: ResourceState;
     logicalId: string;
     oldResourceType: string;
+    /** Replacing rows that may still resolve to the recorded value. */
+    pending?: ReadonlySet<PropertyChange>;
     resourceType: string;
     typeChanged: boolean;
   }
 ): void {
   refuseProtectedReplacement(logicalId, oldResourceType, currentProps, currentResource);
-  // Three arguments, not two (issue [#2521]): the guard's log-group arm
-  // reads a positive `RetentionInDays` out of EITHER recorded bag, so
-  // the observed one -- where an out-of-band `put-retention-policy`, or
-  // an import whose template never declared the property, puts it -- has
-  // to travel with the recorded one. `currentProps` stays the recorded
-  // bag exactly as before; `currentResource` is this UPDATE branch's
-  // state record, the only place the observed bag exists.
-  // The OLD type (issue #2668): the guard asks what the resource being
-  // destroyed HOLDS, and that resource is the state record's. Keyed
-  // on the template's type, a stateful-to-non-stateful Type change
-  // escaped the guard entirely, and the reverse refused a deploy that
-  // destroys nothing stateful.
+  // Pass the record too: its observed properties can hold a RetentionInDays set out of band. Use
+  // the OLD type: it is what gets destroyed.
   const statefulReason = isStatefulRecreateTargetForReplace(
     oldResourceType,
     currentProps,
@@ -271,56 +244,43 @@ export function refuseStatefulPropertyReplacement(
   if (statefulReason && !deps.forceStatefulRecreation) {
     const immutableProps =
       change.propertyChanges
-        ?.filter((pc) => pc.requiresReplacement)
+        ?.filter((pc) => pc.requiresReplacement && pending?.has(pc) !== true)
         .map((pc) => pc.path)
         .join(', ') || 'Type';
-    // go-to-k/cdkd#7100: a property the registry schema calls mutable that a
-    // CloudFormation execution was measured replacing on. Say so, since the
-    // user may expect the in-place update the schema suggests; only a
-    // measured row may claim it.
-    // A nested measured row (go-to-k/cdkd#7083, an FSx file system's
-    // `LustreConfiguration.ImportPath`) names the member that changed: its
-    // property change is keyed by the top-level property.
     const measuredReplaced = (change.propertyChanges ?? [])
-      .filter((pc) => pc.requiresReplacement)
+      .filter((pc) => pc.requiresReplacement && pending?.has(pc) !== true)
       .flatMap((pc) => measuredPathsChanged(oldResourceType, pc));
-    // go-to-k/cdkd#7126: measured replacing, but CloudFormation's
-    // replacement then fails on the name it keeps, so no data is lost there.
-    const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
-    // Not when the same deploy changes that name: CloudFormation's
-    // replacement then succeeds, and loses the data like any other.
-    const keptNames = replacing.flatMap((pc) => {
-      const name = SPEC_REPLACEMENT_CFN_KEEPS_NAME.get([oldResourceType, pc.path].join('#'));
-      return name === undefined || replacing.some((other) => other.path === name)
-        ? []
-        : [{ path: pc.path, name }];
-    });
-    const keptNameList = [...new Set(keptNames.map((k) => k.name))].join(' / ');
-    // go-to-k/cdkd#8122: the template declares the physical name and this
-    // deploy keeps it, so the create-first replacement the flag confirms
-    // collides on it (`NAMED_REPLACEMENT_COLLISION`) and the advised re-run
-    // fails a second time. Not under `--replace` where its delete-first
-    // retry can free the name (the holder proof knows the type's name), nor
-    // beside a measured kept name, whose sentence already says so.
-    const declaredName =
-      (deps.replace === true && replaceFreesKeptName(resourceType)) || keptNames.length > 0
+    const { keptNames, keptNameList, declaredName } = keptNamesOf(
+      change,
+      oldResourceType,
+      resourceType,
+      deps.replace,
+      pending
+    );
+    const ifPendingKept =
+      pending === undefined ||
+      pending.size === 0 ||
+      keptNames.length > 0 ||
+      declaredName !== undefined ||
+      (deps.replace && replaceFreesKeptName(resourceType))
         ? undefined
-        : keptDeclaredName(change, oldResourceType, resourceType);
+        : keptNamesOf(
+            {
+              ...change,
+              propertyChanges: (change.propertyChanges ?? []).filter((pc) => !pending.has(pc)),
+            },
+            oldResourceType,
+            resourceType,
+            deps.replace
+          );
+    const keptIfUnmoved = ifPendingKept?.keptNameList || ifPendingKept?.declaredName;
+    // Not a pending scope of the name (a CodeArtifact domain): the name itself is known then.
+    const pendingName = [...(pending ?? [])].some((pc) => pc.path === keptIfUnmoved?.split('.')[0])
+      ? keptIfUnmoved
+      : undefined;
     const leftovers = STATEFUL_REPLACE_LEFTOVERS.get(oldResourceType);
-    // `markNonRetryable`: the verdict is computed from a CLI flag and
-    // a state-recorded property bag, neither of which a retry can
-    // change — and the message interpolates a template-controlled
-    // logical id into text the SUBSTRING-matching retry classifiers
-    // read. The twin marker sits on the update-failure fallback's
-    // guard below; both are declarations, not fixes for an observed
-    // retry (the throws are outside `withRetry` today, but a nested
-    // stack's child engine re-throws into the parent's).
-    // `markRefusedBeforeApplying` (#6118): this runs before any delete or
-    // create, so the journal keeps no failed-op bag and no `--revert-failed`
-    // remedy is printed. The `RECREATE_TARGETS_INVALID` throws below match.
-    // Issue #2610 site 9: the advised flag cannot remove a resource AWS
-    // protects, since the replacement's delete never carries
-    // `removeProtection`. Read off the OLD resource's record, like the guard.
+    // markNonRetryable: the message embeds a template-controlled logical id that
+    // substring-matching retry classifiers read.
     const protection = recordedProtectionEvidence(
       oldResourceType,
       currentProps,
@@ -338,7 +298,10 @@ export function refuseStatefulPropertyReplacement(
             (keptNames.length > 0
               ? safeMsg`CloudFormation was measured replacing it on a ${keptNames.map((k) => k.path).join(' / ')} change, and failing that replacement on the ${keptNameList} it keeps: it replaces only when the name changes too. `
               : '') +
-            // go-to-k/cdkd#7126: what the replacement's delete leaves behind.
+            (pendingName
+              ? safeMsg`cdkd cannot tell yet whether ${pendingName} changes: if it stays the same, ` +
+                safeMsg`the replacement collides with the old resource, so change ${pendingName} as well. `
+              : '') +
             (leftovers !== undefined ? safeMsg`On a replacement, ${leftovers}. ` : '') +
             (protection
               ? safeMsg`${recordedProtectionNote(protection, '--force-stateful-recreation')} ` +
@@ -348,8 +311,7 @@ export function refuseStatefulPropertyReplacement(
                   : '') +
                 `Or change the resource's definition to avoid the immutable-property change.`
               : declaredName !== undefined
-                ? // go-to-k/cdkd#8122: the flag alone meets the name collision.
-                  safeMsg`--force-stateful-recreation alone cannot replace it: the template ` +
+                ? safeMsg`--force-stateful-recreation alone cannot replace it: the template ` +
                   safeMsg`declares ${declaredName}, and the replacement, created before the old ` +
                   safeMsg`resource is deleted, would ask for the same ${declaredName} and collide ` +
                   `with the old one, the same shape CloudFormation stops at for a ` +
@@ -357,9 +319,7 @@ export function refuseStatefulPropertyReplacement(
                   `--force-stateful-recreation to confirm the data loss, or change the ` +
                   `resource definition to avoid the immutable-property change.`
                 : keptNames.length > 0
-                  ? // The flag alone cannot replace it: the create-first
-                    // replacement collides on the kept name, as CloudFormation's does.
-                    safeMsg`--force-stateful-recreation alone cannot replace it: the new resource ` +
+                  ? safeMsg`--force-stateful-recreation alone cannot replace it: the new resource ` +
                     safeMsg`would keep the same ${keptNameList} and ` +
                     `collide with the old one (AlreadyExists). Change ` +
                     safeMsg`${keptNameList} as well and re-run ` +

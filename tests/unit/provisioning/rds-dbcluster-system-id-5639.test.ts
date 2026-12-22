@@ -1,9 +1,3 @@
-// go-to-k/cdkd#5639: `DBSystemId` on AWS::RDS::DBCluster is unhandled by
-// design and stays SDK-unwired, so a template declaring it keeps its Cloud
-// Control route: the CloudFormation schema documents it as "Reserved for
-// future use." (create-only; DescribeType, us-east-1, 2026-11-07), so there is
-// no behaviour to wire. (`WithExpressConfiguration`, its sibling here until
-// go-to-k/cdkd#5984, is wired: rds-dbcluster-express-writer-5984.test.ts.)
 import { describe, it, expect } from 'vite-plus/test';
 
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';

@@ -7,26 +7,13 @@ import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
 import { isCrossRegionRedirect, assertAssetBucketRegion } from './bucket-region.js';
 import { type BootstrapMarker, quotedIfPlain, isPlainName } from './marker.js';
 
-/**
- * Verify that the asset bucket + ECR repo named by a marker actually exist.
- *
- * Called when a marker is present: the user opted the region in, so missing
- * resources (user deleted them) are a hard error naming the missing resource
- * and the `cdkd bootstrap` fix — never a silent fallback to CDK bootstrap
- * storage (design §4.1).
- *
- * Every S3 call passes `ExpectedBucketOwner` so a marker pointing at a
- * since-recreated foreign bucket can never leak assets cross-account
- * (bucket-squatting defense, design §5).
- */
 export async function verifyAssetStorageExists(
   marker: BootstrapMarker,
   accountId: string,
   region: string,
   opts: { profile?: string } = {}
 ): Promise<void> {
-  // Appended LAST by each of the three refusals below, so its command stays the
-  // final line of whatever message carries it (go-to-k/cdkd#3436).
+  // The command must stay the final line of each refusal message.
   const rebootstrap = pasteableCommand('cdkd bootstrap', [
     { flag: '--region', value: region, hole: 'region' },
   ]);
@@ -34,18 +21,10 @@ export async function verifyAssetStorageExists(
     `cdkd never silently falls back to CDK bootstrap asset storage once a region is opted in.` +
     `\nRecreate it with: ${rebootstrap.command}`;
 
-  // `--profile` must reach these probes: with the default chain resolving a
-  // DIFFERENT account, the asset bucket's own deny-external-account policy
-  // turns HeadBucket into a 403 and the error below misreports a foreign
-  // bucket.
+  // `--profile` must reach these probes, or another account's 403 misreports a foreign bucket.
   const clientOpts = { region, ...(opts.profile && { profile: opts.profile }) };
-  // `awsClientDefaults()` is called ONCE PER CLIENT rather than folded into
-  // `clientOpts`. Sharing the bag would share the `requestHandler` it carries,
-  // and therefore the routing agent inside it -- and `NodeHttpHandler.destroy()`
-  // forwards into an agent whose `destroy()` kills ACTIVE sockets, so the
-  // `finally` below destroying one client would tear down the other's. The two
-  // destroys are adjacent today, but the sharing is the hazard the per-client
-  // agent rule exists to prevent, and it is invisible at the call site.
+  // Call awsClientDefaults() once per client: a shared requestHandler lets destroying one client
+  // kill the other's sockets.
   const s3Client = new S3Client({
     ...awsClientDefaults({ profile: opts.profile }),
     ...s3ClientDefaults(),
@@ -78,9 +57,6 @@ export async function verifyAssetStorageExists(
         );
       }
       if (isCrossRegionRedirect(error)) {
-        // The bucket lives in another region. Without this arm the caller got
-        // the SDK's bare synthetic `UnknownError` with no context at all —
-        // this path does not even reach `normalizeAwsError` (issue #2240).
         await assertAssetBucketRegion(
           s3Client,
           marker.assetBucket,
@@ -88,14 +64,6 @@ export async function verifyAssetStorageExists(
           accountId,
           error as Error
         );
-        // Unreachable in practice (a redirect means the regions differ), but if
-        // the guard ever returns, do not leak the SDK's synthetic `UnknownError`
-        // the way this path used to. NOTE this is the ONE site whose
-        // non-redirect fall-through is a raw `throw error` rather than
-        // `normalizeAwsError`, so unlike its two siblings the widening below
-        // can change WHICH object is thrown here -- only for a synthetic
-        // `Unknown`, since `normalizeAwsError` returns a real-named error
-        // untouched.
         throw normalizeAwsError(error, { bucket: marker.assetBucket, operation: 'HeadBucket' });
       }
       throw error;

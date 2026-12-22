@@ -144,7 +144,7 @@ const SITES: Record<string, Site> = {
     via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
     count: 1,
   },
-  [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:3435be4db7>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
+  [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:41526ccfc9>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
   ['src/deployment/cc-pending-requests.ts#settlePending#<callback:c9c6248da5>']: { kind: 'carry', why: CC_SETTLE, count: 1 },
   // go-to-k/cdkd#8662: copies an op already journaled (and redacted) with one boolean flag set or cleared.
   [`${ENGINE}/execute/own-update-marks.ts#journalOwnUpdateMarks#<callback:876f6cdfb3>`]: {
@@ -305,9 +305,9 @@ const SITES: Record<string, Site> = {
   },
 
   // The exports index: each export's value.
-  [`${ENGINE}/deploy-flow/success-settle.ts#settleSuccessfulDeploy#importableOutputs({ ...newState, outputs: redactOutputs(engine.maskingDeps(), newState.outputs), })`]:
+  [`${ENGINE}/deploy-flow/success-settle.ts#settleSuccessfulDeploy#importableOutputs( maskCreateOnlyCredentialCopies(newState.resources, { ...newState, outputs: redactOutputs(engine.maskingDeps(), newState.outputs), }) )`]:
     { kind: 'redacted', by: 'redactOutputs', count: 1 },
-  [`${ENGINE}/deploy-flow/no-change.ts#deployWithoutChanges#importableOutputs({ ...refreshedState, outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs), })`]:
+  [`${ENGINE}/deploy-flow/no-change.ts#deployWithoutChanges#importableOutputs( maskCreateOnlyCredentialCopies(refreshedState.resources, { ...refreshedState, outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs), }) )`]:
     { kind: 'redacted', by: 'redactOutputs', count: 1 },
   ['src/deployment/nested-child-journal.ts#revertNestedChildFromJournal#importableOutputs(nextState())']: {
     kind: 'carry',
@@ -460,8 +460,8 @@ describe('every state writer goes through the redaction choke point (go-to-k/cdk
     );
     expect(text).not.toBe(real(rel));
     expect(violations({ [rel]: text })).toEqual([
-      `unclassified writer: ${rel}#settleSuccessfulDeploy#importableOutputs({ ...newState, outputs: newState.outputs, })`,
-      `classified writer gone: ${rel}#settleSuccessfulDeploy#importableOutputs({ ...newState, outputs: redactOutputs(engine.maskingDeps(), newState.outputs), })`,
+      `unclassified writer: ${rel}#settleSuccessfulDeploy#importableOutputs( maskCreateOnlyCredentialCopies(newState.resources, { ...newState, outputs: newState.outputs, }) )`,
+      `classified writer gone: ${rel}#settleSuccessfulDeploy#importableOutputs( maskCreateOnlyCredentialCopies(newState.resources, { ...newState, outputs: redactOutputs(engine.maskingDeps(), newState.outputs), }) )`,
     ]);
   });
 

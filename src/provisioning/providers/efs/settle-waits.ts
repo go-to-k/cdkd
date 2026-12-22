@@ -17,46 +17,17 @@ import {
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 /**
- * The waits after the two asynchronous EFS writes cdkd sends without one
- * (go-to-k/cdkd#7132): `CreateAccessPoint` answers `LifeCycleState: creating`
- * and `PutBackupPolicy` answers `ENABLING` / `DISABLING`. CloudFormation's
- * create and update complete only once the change has landed (measured
- * us-east-1: an access point's `CREATE_COMPLETE` after 4.7 s, reading
- * `available` right after, where cdkd's first read was `creating` 3/3; a
- * backup-policy update's `UPDATE_COMPLETE` after 5 s, reading the terminal
- * status, where cdkd's first read was the transitional one 2/2). Returning
- * earlier froze the drift baseline on the transitional value, and an access
- * point that ends `error` was never reported.
- *
- * Performance gave way to CloudFormation parity here, as for the batch-1
- * waits (maintainer decision on PR #7157): the default deploy spends the
- * 1-2 s CloudFormation spends. `--no-wait` (`CDKD_NO_WAIT=true`) skips both
- * waits and keeps the old early return.
- *
- * Each wait is bounded by its poll cap and by the enclosing per-resource
- * deadline (`--resource-timeout`), and is Ctrl-C-aware. Running out of
- * either throws: the change is not confirmed, never reported as applied. A
- * throttled or 5xx read counts as one more pending poll, since the change
- * itself was accepted; any other read failure ends the wait, unchanged. Every
- * failure the wait itself decides (a terminal status, the cap, the deadline)
- * is non-retryable: a retry would send the write again. Neither read carries
- * an AWS failure reason, so no AWS-authored text reaches a thrown message.
+ * Failures the wait itself decides (terminal status, poll cap, deadline) are non-retryable: a
+ * retry would send the write again.
  */
 
 export interface EfsSettleWaitOptions {
-  /** Overrides for tests. */
   readonly pollMs?: number;
   readonly maxPolls?: number;
 }
 
-/** `DescribeAccessPoints` / `DescribeBackupPolicy` every second, for up to 5 minutes. */
 export const EFS_SETTLE_POLL_MS = 1000;
 export const EFS_SETTLE_POLLS = 300;
-/**
- * Reads right after the call that may still show the state from before it
- * (a backup policy's old status, an access point not yet visible) before the
- * wait reads that state as the result.
- */
 export const EFS_STALE_READ_GRACE_POLLS = 5;
 
 async function pollUntilSettled<T>(
@@ -64,7 +35,6 @@ async function pollUntilSettled<T>(
   log: MaskedLogSinks,
   opts: EfsSettleWaitOptions,
   read: (poll: number) => Promise<T>,
-  /** `'settled'`, `'pending'`, or a failure message to throw. */
   judge: (value: T, poll: number) => 'settled' | 'pending' | Error,
   describeLast: (value: T | undefined) => string
 ): Promise<void> {
@@ -79,8 +49,6 @@ async function pollUntilSettled<T>(
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      // The engine's deadline does not cancel this call chain, so a wait that
-      // outlived it would keep polling with nobody waiting on it.
       if (enclosingDeadlineRemainingMs() <= 0) {
         throw markNonRetryable(
           new Error(
@@ -119,12 +87,6 @@ async function pollUntilSettled<T>(
   );
 }
 
-/**
- * After `CreateAccessPoint`: wait until the access point reads `available`.
- * `creating` / `updating` are pending; `error`, `deleting`, `deleted` or any
- * state EFS adds later fail. An `AccessPointNotFound` is read as an access
- * point not yet visible for {@link EFS_STALE_READ_GRACE_POLLS} polls.
- */
 export async function waitForAccessPointAvailable(
   client: EFSClient,
   logicalId: string,
@@ -166,14 +128,6 @@ export async function waitForAccessPointAvailable(
   );
 }
 
-/**
- * After `PutBackupPolicy`: wait until the policy reads the `requested`
- * status (`ENABLED` / `DISABLED`). `ENABLING` / `DISABLING` are pending. EFS
- * has no failure status for a backup policy, so only the opposite settled
- * status fails, and only after {@link EFS_STALE_READ_GRACE_POLLS} polls when
- * `PutBackupPolicy` answered a transitional status (before that it can be the
- * status from before the call); otherwise the wait times out.
- */
 export async function waitForBackupPolicySettled(
   client: EFSClient,
   fileSystemId: string,
@@ -183,7 +137,6 @@ export async function waitForBackupPolicySettled(
   opts: EfsSettleWaitOptions = {}
 ): Promise<void> {
   const transitional = (s: string | undefined): boolean => s === 'ENABLING' || s === 'DISABLING';
-  // A settled read counts at once only when the call itself answered settled.
   let seenSettling = !transitional(answeredStatus);
   await pollUntilSettled(
     `the BackupPolicy on EFS FileSystem ${fileSystemId} to read ${requested}`,

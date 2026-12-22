@@ -3,17 +3,8 @@ import { Construct } from 'constructs';
 import * as location from 'aws-cdk-lib/aws-location';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
-/** go-to-k/cdkd#7007: the export a consumer stack imports. */
 export const UPDATE_TIME_EXPORT = 'CdkdIntegDriftRoTrackerUt';
 
-/**
- * Integ probe for go-to-k/cdkd#6485: both types are Cloud Control routed, and
- * their Cloud Control model carries the read-only `UpdateTime`, which AWS
- * changes on every update. Before the fix an out-of-band `Description` edit
- * also reported `UpdateTime` as drift, and `cdkd drift --revert` failed with
- * `readOnlyProperties [/properties/UpdateTime] cannot be updated`, leaving the
- * real drift in place.
- */
 export class DriftCcReadOnlyPropsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -42,7 +33,6 @@ export class DriftCcReadOnlyPropsStack extends cdk.Stack {
   }
 }
 
-/** go-to-k/cdkd#7007: imports the Tracker's UpdateTime export. */
 export class DriftCcReadOnlyPropsConsumerStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

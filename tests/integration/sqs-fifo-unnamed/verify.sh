@@ -1,42 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd un-named FIFO SQS queue (and SNS topic) integ (issue #6100).
-#
-# `new sqs.Queue(this, 'Q', { fifo: true })` synthesizes `FifoQueue: true` and
-# no `QueueName`, so cdkd generates the name. SQS refuses a FIFO queue whose
-# name does not end with `.fifo` (1-80 characters), and cdkd used to send the
-# standard generated name, so the deploy failed with InvalidParameterValue.
-#
-# Phases:
-#   1. Deploy three un-named queues: FifoQueue (`fifo: true`), FifoStringQueue
-#      (`FifoQueue: 'TRUE'`, an upper-case string CloudFormation coerces) and StandardQueue
-#      (the negative control). Assert each FIFO queue's name ends with `.fifo`,
-#      is at most 80 characters, starts with `<stack>-<logicalId>-`, matches the
-#      recorded QueueName attribute, resolves by name through get-queue-url to
-#      the recorded URL, and reads FifoQueue=true. The standard queue's name has
-#      no suffix and no FifoQueue attribute. FifoTopic (an L1 CfnTopic with
-#      FifoTopic: true, no TopicName) is named `<stack>-FifoTopic-<suffix>.fifo`
-#      (SNS refuses a FIFO topic without the suffix too) and reads FifoTopic=true.
-#   2. CDKD_TEST_UPDATE=true redeploy changes FifoQueue's VisibilityTimeout
-#      (30 -> 45). Assert it reached AWS IN PLACE: the same URL in state and an
-#      unchanged CreatedTimestamp.
-#   3. Destroy, assert all three queues, the topic and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -67,15 +31,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
 QUEUE_IDS="FifoQueue FifoStringQueue StandardQueue"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The queue names are generated (a stack-instance suffix), so the cleanup reads
-# the URLs from the state record, then sweeps by the stack-name prefix for a
-# queue a crashed run created but never recorded. ListQueues is eventually
-# consistent, so the sweep is best effort; the assertions never use it.
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
@@ -139,7 +96,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# The recorded field `<field>` of logical id `<id>` (empty when absent).
 state_field() { # usage: state_field <logicalId> <jq path under the record>
   local state
   state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || return 1
@@ -151,7 +107,6 @@ queue_attr() { # usage: queue_attr <url> <attribute>
     --query "Attributes.$2" --output text
 }
 
-# --- Phase 1: deploy -----------------------------------------------------
 echo "==> Phase 1: deploy (un-named FIFO, FIFO-as-string and standard queues)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -180,15 +135,14 @@ for id in ${QUEUE_IDS}; do
     echo "FAIL: ${id}'s recorded QueueName '${RECORDED_NAME}' is not its URL's name '${NAME}'" >&2
     exit 1
   fi
-  # Resolve by NAME (exact, never the eventually consistent ListQueues).
+  # Resolve by exact name, never ListQueues, which is eventually consistent.
   BY_NAME="$(aws sqs get-queue-url --queue-name "${NAME}" --region "${REGION}" --query 'QueueUrl' --output text)"
   if [ "${BY_NAME##*/}" != "${NAME}" ]; then
     echo "FAIL: get-queue-url --queue-name ${NAME} returned '${BY_NAME}'" >&2
     exit 1
   fi
   if [ "${id}" = "StandardQueue" ]; then
-    # SQS refuses `--attribute-names FifoQueue` on a standard queue
-    # (InvalidAttributeName), so read every attribute and look for the key.
+    # SQS rejects `--attribute-names FifoQueue` on a standard queue, so read All.
     FIFO_ATTR="$(aws sqs get-queue-attributes --queue-url "${URL}" --attribute-names All \
       --region "${REGION}" --query 'Attributes.FifoQueue' --output text)"
     case "${NAME}" in
@@ -236,7 +190,6 @@ if [ "${TOPIC_FIFO}" != "true" ]; then
 fi
 echo "    OK: the un-named FIFO topic is named <stack>-FifoTopic-<suffix>.fifo and is FIFO"
 
-# --- Phase 2: in-place update of the FIFO queue -----------------------------
 FIFO_URL="$(state_field FifoQueue '.physicalId')"
 BASE_VT="$(queue_attr "${FIFO_URL}" VisibilityTimeout)"
 if [ "${BASE_VT}" != "30" ]; then
@@ -254,7 +207,7 @@ if [ "${UPDATED_URL}" != "${FIFO_URL}" ]; then
   echo "FAIL: FifoQueue's recorded URL changed (${FIFO_URL} -> ${UPDATED_URL}) — replaced, not updated in place" >&2
   exit 1
 fi
-# SetQueueAttributes documents up to 60s propagation, so poll bounded.
+# SetQueueAttributes can take up to 60s to propagate.
 VT_AFTER=""
 for i in $(seq 1 6); do
   VT_AFTER="$(queue_attr "${FIFO_URL}" VisibilityTimeout)"
@@ -275,7 +228,6 @@ if [ "${CREATED_AFTER}" != "${BASE_CREATED}" ]; then
 fi
 echo "    OK: VisibilityTimeout updated in place (same URL, CreatedTimestamp unchanged)"
 
-# --- Phase 3: destroy -------------------------------------------------------
 NAMES=""
 for id in ${QUEUE_IDS}; do
   URL="$(state_field "${id}" '.physicalId')"

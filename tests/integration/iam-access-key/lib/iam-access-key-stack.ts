@@ -11,14 +11,14 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * The documented CDK pattern for CI credentials: an IAM user, an access key,
  * and the key's create-time-only SecretAccessKey piped into a Secrets Manager
  * secret via `Fn::GetAtt` — the attribute IAM returns ONLY from
- * CreateAccessKey, so this exercises the provider's cached-attribute
+ * CreateAccessKey, so this exercises the provider's create-time attribute
  * resolution end to end.
  *
  * CREATE: user + key (Active) + secret holding the SecretAccessKey.
  * UPDATE (CDKD_TEST_UPDATE=true): flips the key Status to Inactive — the only
  * in-place-mutable property per the registry schema (UserName / Serial are
- * createOnly). The cached SecretAccessKey must SURVIVE the update (the
- * provider omits attributes on update so the create-time secret is not wiped).
+ * createOnly). The secret's value must SURVIVE the update, and state keeps
+ * holding the mask (go-to-k/cdkd#8832).
  * The same update moves the user and a group to another `Path`, which is
  * mutable in place (#3723: cdkd used to drop it on update).
  *
@@ -37,15 +37,29 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * CDKD_TEST_REMOVAL drops the member while keeping the profile; IAM must still
  * read true (CloudFormation keeps it; pre-fix cdkd sent false).
  *
- * go-to-k/cdkd#7388 (diff only, never deployed): CDKD_TEST_ROTATE=true bumps
- * the key's Serial (a rotation, the old secret on the diff's old side), and
- * CDKD_TEST_SECRET_SUFFIX=true appends `-x` to the secret's value (the new
- * side resolved from the recorded attribute). Neither may print the key.
+ * go-to-k/cdkd#7388: CDKD_TEST_ROTATE=true bumps the key's Serial to 2 (a
+ * rotation), and CDKD_TEST_SECRET_SUFFIX=true (diff only, never deployed)
+ * appends `-x` to the secret's value. Neither diff may print the key.
+ *
+ * go-to-k/cdkd#8832: state holds the SecretAccessKey only as `***`, like a
+ * NoEcho custom-resource response, so a reader is resolved only in the deploy
+ * that creates the key. CDKD_TEST_ROTATE=true is also deployed (the Serial bump
+ * creates a new key in the same deploy, the readers take its secret, the old
+ * key is deleted); a numeric CDKD_TEST_ROTATE sets the Serial to that number,
+ * for a second rotation. CDKD_TEST_LATE_READER=true adds a NEW parameter
+ * reading the existing key's secret, which the plan must refuse before any
+ * AWS write. CDKD_TEST_SECRET_DESCRIPTION=true changes only the secret's
+ * Description: its SecretString is exactly the key's secret, so the update
+ * goes ahead without sending it. CDKD_TEST_SECRET_JSON=true embeds the key in
+ * a JSON SecretString (Fn::Join), a change to the secret-bearing property the
+ * plan must refuse. The CDKD_TEST_PATH_ROLLBACK queue waits for the secret, so
+ * a rotation in the same deploy lands before the queue fails.
  *
  * go-to-k/cdkd#7409: a credential leaving its stack through an Output stays
- * masked. A nested child holds a second key on the same user; the parent reads
- * its SecretAccessKey through the child's Output into an SSM parameter. The
- * first key's SecretAccessKey is exported, and `CdkdIamAccessKeyConsumer`
+ * masked. A nested child holds a second key, on its own user (IAM allows two
+ * keys per user, and a rotation needs room for a second key on the parent's
+ * user); the parent reads its SecretAccessKey through the child's Output
+ * into an SSM parameter. The first key's SecretAccessKey is exported, and `CdkdIamAccessKeyConsumer`
  * imports it into another SSM parameter. CDKD_TEST_CONSUMER_SUFFIX=true (diff
  * only, never deployed) appends `-x` to both parameters' values.
  *
@@ -61,13 +75,15 @@ const consumerSuffix = (value: string): string =>
 class NestedKeyChild extends cdk.NestedStack {
   public readonly secretAccessKey: string;
 
-  constructor(scope: Construct, id: string, props: cdk.NestedStackProps & { userName: string }) {
+  constructor(scope: Construct, id: string, props?: cdk.NestedStackProps) {
     super(scope, id, props);
     // A fixed child state key: `cdkd/<parent>~NestedKeyChild/<region>/`.
     (this.nestedStackResource as cdk.CfnResource).overrideLogicalId('NestedKeyChild');
-    const key = new iam.AccessKey(this, 'NestedKey', {
-      user: iam.User.fromUserName(this, 'KeyUser', props.userName),
+    const user = new iam.User(this, 'NestedKeyUser', {
+      userName: 'cdkd-iam-access-key-nested-user',
     });
+    const key = new iam.AccessKey(this, 'NestedKey', { user });
+    (key.node.defaultChild as cdk.CfnResource).overrideLogicalId('NestedKey');
     this.secretAccessKey = key.secretAccessKey.unsafeUnwrap();
   }
 }
@@ -150,31 +166,56 @@ export class IamAccessKeyStack extends cdk.Stack {
         },
       ]);
     }
-    if (pathRollback) {
-      // Created after both moves and refused by SQS (the minimum retention
-      // is 60 s), so the deploy rolls both moves back.
-      const doomed = new sqs.CfnQueue(this, 'DoomedQueue', { messageRetentionPeriod: 10 });
-      doomed.node.addDependency(user, group);
-    }
-
+    // go-to-k/cdkd#8832: `true` is the first rotation (Serial 2), a number
+    // any later one.
+    const rotate = process.env.CDKD_TEST_ROTATE ?? '';
+    const serial = rotate === 'true' ? 2 : /^[0-9]+$/.test(rotate) ? Number(rotate) : undefined;
     const key = new iam.AccessKey(this, 'CiKey', {
       user,
       status: isUpdate ? iam.AccessKeyStatus.INACTIVE : iam.AccessKeyStatus.ACTIVE,
-      ...(process.env.CDKD_TEST_ROTATE === 'true' && { serial: 2 }),
+      ...(serial !== undefined && { serial }),
     });
+    (key.node.defaultChild as cdk.CfnResource).overrideLogicalId('CiKey');
 
+    const secretString =
+      process.env.CDKD_TEST_SECRET_SUFFIX === 'true'
+        ? cdk.SecretValue.unsafePlainText(cdk.Fn.join('', [key.secretAccessKey.unsafeUnwrap(), '-x']))
+        : process.env.CDKD_TEST_SECRET_JSON === 'true'
+          ? cdk.SecretValue.unsafePlainText(
+              cdk.Fn.join('', ['{"secretAccessKey":"', key.secretAccessKey.unsafeUnwrap(), '"}'])
+            )
+          : key.secretAccessKey;
     const secret = new secretsmanager.Secret(this, 'CiSecret', {
       secretName: 'cdkd-iam-access-key-secret',
-      secretStringValue:
-        process.env.CDKD_TEST_SECRET_SUFFIX === 'true'
-          ? cdk.SecretValue.unsafePlainText(cdk.Fn.join('', [key.secretAccessKey.unsafeUnwrap(), '-x']))
-          : key.secretAccessKey,
+      secretStringValue: secretString,
+      ...(process.env.CDKD_TEST_SECRET_DESCRIPTION === 'true' && {
+        description: 'cdkd-8832 description-only update',
+      }),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
+    (secret.node.defaultChild as cdk.CfnResource).overrideLogicalId('CiSecret');
+
+    if (pathRollback) {
+      // Created after both moves and refused by SQS (the minimum retention
+      // is 60 s), so the deploy rolls both moves back. It also waits for the
+      // secret, so a key rotated in the same deploy (and the secret's update
+      // to it) completes before the failure (go-to-k/cdkd#8832).
+      const doomed = new sqs.CfnQueue(this, 'DoomedQueue', { messageRetentionPeriod: 10 });
+      doomed.node.addDependency(user, group, secret);
+    }
+
+    if (process.env.CDKD_TEST_LATE_READER === 'true') {
+      // go-to-k/cdkd#8832: a reader added after the key's create deploy.
+      const late = new ssm.StringParameter(this, 'LateReaderParam', {
+        parameterName: '/cdkd-iam-access-key/late-reader-8832',
+        stringValue: key.secretAccessKey.unsafeUnwrap(),
+      });
+      (late.node.defaultChild as cdk.CfnResource).overrideLogicalId('LateReaderParam');
+    }
 
     // go-to-k/cdkd#7409: the second key, in a nested child, read up through
     // the child's Output; and the first key exported for the consumer stack.
-    const child = new NestedKeyChild(this, 'NestedKeyChild', { userName: user.userName });
+    const child = new NestedKeyChild(this, 'NestedKeyChild');
     const nestedParam = new ssm.StringParameter(this, 'NestedKeyParam', {
       parameterName: '/cdkd-iam-access-key/nested-key-7409',
       stringValue: consumerSuffix(child.secretAccessKey),

@@ -1,41 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd `--replace` flag integ (immutable Glue SecurityConfiguration).
-#
-# `AWS::Glue::SecurityConfiguration` is immutable on AWS (no
-# UpdateSecurityConfiguration API), so cdkd's provider update() throws a typed
-# ResourceUpdateNotSupportedError. cdkd has no replacement rule for the type, so
-# an EncryptionConfiguration change is classified as an in-place UPDATE. This
-# fixture proves the new `--replace` flag:
-#   - WITHOUT --replace, re-deploying the immutable change FAILS (the provider
-#     rejects the update) — the flag is load-bearing.
-#   - WITH --replace, the engine falls back to DELETE + CREATE and the live
-#     config reflects the new mode. The type is NOT stateful, so no
-#     --force-stateful-recreation is needed.
-#
-# Phases:
-#   1. Deploy with S3EncryptionMode=SSE-S3. Assert the live config shows SSE-S3.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (mode=DISABLED) WITHOUT --replace.
-#      Assert the deploy FAILS and the live config is UNCHANGED (still SSE-S3).
-#   3. Re-deploy the same change WITH --replace. Assert the deploy SUCCEEDS and
-#      the live config now shows DISABLED (the replacement happened).
-#   4. Destroy + assert the config is gone and the cdkd state file is removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -56,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -65,9 +30,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 SEC_CONFIG="cdkd-replace-test-secconfig"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -112,7 +74,6 @@ sec_config_mode() {
     --output text
 }
 
-# --- Phase 1: deploy baseline (SSE-S3) --------------------------------
 echo "==> Phase 1: deploy SecurityConfiguration (S3EncryptionMode=SSE-S3)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -124,7 +85,6 @@ if [ "${MODE_P1}" != "SSE-S3" ]; then
 fi
 echo "    live config S3EncryptionMode=SSE-S3"
 
-# --- Phase 2: immutable change WITHOUT --replace must FAIL -------------
 echo "==> Phase 2: re-deploy (mode=DISABLED) WITHOUT --replace (must fail)"
 if CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes; then
@@ -133,7 +93,6 @@ if CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
 fi
 echo "    deploy without --replace failed as expected"
 
-# The live config must be UNCHANGED (the failed update touched nothing).
 MODE_AFTER_FAIL="$(sec_config_mode)"
 if [ "${MODE_AFTER_FAIL}" != "SSE-S3" ]; then
   echo "FAIL: live config changed after a FAILED no-replace deploy (got '${MODE_AFTER_FAIL}')" >&2
@@ -141,7 +100,6 @@ if [ "${MODE_AFTER_FAIL}" != "SSE-S3" ]; then
 fi
 echo "    live config unchanged after the failed deploy (still SSE-S3)"
 
-# --- Phase 3: same change WITH --replace must SUCCEED -----------------
 echo "==> Phase 3: re-deploy (mode=DISABLED) WITH --replace (must succeed)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --replace --yes
@@ -153,7 +111,6 @@ if [ "${MODE_P3}" != "DISABLED" ]; then
 fi
 echo "    live config S3EncryptionMode=DISABLED — replacement (DELETE + CREATE) applied"
 
-# --- Phase 4: destroy --------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

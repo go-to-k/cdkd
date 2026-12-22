@@ -9,18 +9,9 @@ import { describeAwsFailure, verboseAwareText } from '../../../utils/aws-failure
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
-/**
- * `GetChange` every 2 seconds, for up to 15 minutes. Measured us-east-1: a
- * zone or record change reaches `INSYNC` after ~25-37 s, a VPC association
- * after ~80 s.
- */
 export const CHANGE_INSYNC_POLL_MS = 2000;
 export const CHANGE_INSYNC_POLLS = 450;
 
-/**
- * The `ChangeInfo.Id` a Route 53 write answered. Tolerates an absent response
- * (a mocked client answers `undefined`), which waits on nothing.
- */
 export function changeIdOf(
   output: { readonly ChangeInfo?: { readonly Id?: string | undefined } | undefined } | undefined
 ): string | undefined {
@@ -28,31 +19,13 @@ export function changeIdOf(
 }
 
 export interface ChangeInsyncOptions {
-  /** Overrides for tests. */
   readonly pollMs?: number;
   readonly maxPolls?: number;
 }
 
 /**
- * Under `--full-wait` only, wait until the Route 53 change `changeId` (the
- * `ChangeInfo.Id` a `CreateHostedZone`, `ChangeResourceRecordSets`,
- * `AssociateVPCWithHostedZone`, `DisassociateVPCFromHostedZone` or
- * `DeleteHostedZone` answered `PENDING`) reads `INSYNC` (go-to-k/cdkd#7132).
- *
- * CloudFormation waits for it (measured us-east-1: a HostedZone create
- * ~42 s, a RecordSet create ~43 s, a HostedZone `VPCs` update ~103 s), but
- * nothing in cdkd reads `INSYNC` (drift reads `ListResourceRecordSets`, which
- * already shows a `PENDING` change) and a change cannot fail once accepted
- * (the API has only `PENDING` / `INSYNC`). So by maintainer decision the
- * default deploy and `--no-wait` return at once with no extra call, and
- * `--full-wait` ("everything CloudFormation waits for") waits, as for the
- * CloudFront Distribution's `Deployed`.
- *
- * Running out of the poll cap or the enclosing per-resource deadline WARNS
- * and returns, as the CloudFront wait does: propagation finishes in the
- * background, and failing would hand rollback a healthy resource. A
- * throttled or 5xx read is one more pending poll; any other read failure
- * warns and returns. Ctrl-C throws `InterruptedWaitError`.
+ * Running out of polls or deadline warns and returns: failing would make rollback delete a healthy
+ * resource.
  */
 export async function waitForRoute53ChangeInsync(
   client: Route53Client,

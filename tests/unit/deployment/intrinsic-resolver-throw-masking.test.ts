@@ -1,60 +1,3 @@
-/**
- * Issues [#2827](https://github.com/go-to-k/cdkd/issues/2827) (mask at the
- * THROW) and [#2759](https://github.com/go-to-k/cdkd/issues/2759) (a value
- * TRANSFORMED during resolution is invisible to a literal needle).
- *
- * `IntrinsicFunctionResolver` masked a resolved value when it LOGGED it and
- * left it bare when it THREW. The throw is the copy that travels: it crosses
- * into every caller, and a caller that masks at its own boundary can only mask
- * against ITS bag — which is why three separate issues each fixed one boundary
- * (#2728 `handleOutputResolutionFailure` (`deploy-engine/outputs/failure.ts`), #2803 `cdkd import`,
- * #2748 `evaluateConditions`) and the class kept recurring. This file pins the
- * PRODUCER end, site by site.
- *
- * WHY THE REAL RESOLVER OVER A FAKED SDK. The exposure depends on what the
- * resolver ECHOES, so a fake that throws a message already containing a
- * plaintext would be manufacturing the thing under test. Every case below
- * drives the real resolver over a shape it ASSEMBLES itself: an `Fn::Sub`
- * whose variable resolves the secret's key, so the resolved PLAINTEXT lands in
- * the position the throw names.
- *
- * FOUR fakes DO echo an input back, and each echoes it the way the real service
- * does — an earlier draft of this paragraph claimed there was one, and a
- * reviewer's grep refuted it: EC2 `DescribeAvailabilityZones` (the region it
- * was called with), Secrets Manager's AccessDenied (the resource it refused),
- * CloudFormation's AccessDenied (the `StackName` it was asked about), and the
- * exports-index parse failure (the INDEX key, deliberately NOT the export name
- * — see that case). Echoing an INPUT is not manufacturing a leak.
- *
- * ONE fake goes further, and it is named here rather than only at its case:
- * `DescribeVpcs` returns a test-supplied plaintext as the VPC's IPv6 CIDR (see
- * `vpcBehaviour`). That is a plaintext hard-coded into a fake's DATA, which the
- * paragraph above used to say nothing does. It is legitimate and it is not a
- * fence for a reachable leak: the case it drives is labelled DEFENCE IN DEPTH,
- * and what it pins is the ENCODING ORDER at that site, not that a secret can
- * arrive there. A fake's message is a different matter — none manufactures one.
- *
- * THREE THINGS EVERY SITE GETS, per the issues' verification plans:
- *
- * 1. the masked assertion — the plaintext is absent, `***` is present, and the
- *    surrounding diagnosis SURVIVES (so a mask-everything regression is not
- *    what makes the case pass);
- * 2. a CONTROL in the same position with an UNRECORDED value, which must come
- *    through verbatim — the mask is a needle set, not a blanket;
- * 3. for the two TRUNCATING sites (`Fn::GetAZs`, `Fn::GetStackOutput`'s region
- *    gate) a LONG-needle arm, > 64 characters. A short-needle fixture there
- *    passes against a mask applied AFTER `stripControlChars().slice(0, 64)`
- *    and proves nothing; the long one fails unless the mask runs FIRST.
- *
- * WHAT IS DELIBERATELY NOT CLOSED, and is asserted as a residual rather than
- * described: a sub-`MIN_NEEDLE_LENGTH` plaintext sitting INSIDE a longer
- * segment (`key-${Pw}`). The raw value is then a SUPERSTRING of the needle, so
- * the mask falls to the substring arm where the floor drops it — at the throw
- * and at every boundary alike (#2827 comment 4). That case lives in
- * `tests/unit/cli/import-resolver-error-masking.test.ts` beside its
- * now-CLOSED whole-segment twin.
- */
-
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -62,47 +5,21 @@ import type { ResolverContext } from '../../../src/deployment/intrinsic-function
 
 const SECRET_ID = 'cdkd-throw-mask-probe';
 
-/** The ordinary needle: long enough for the substring arm, mixed case. */
 const PASSWORD = 'Zk7pQw2mVx';
 
-/**
- * 80 characters, the length the `Fn::GetAZs` measurement in #2827's comment 1
- * used. Two properties are load-bearing: it is longer than the 64-character
- * truncation, so an after-truncation mask cannot match it; and it FAILS
- * `isClientSafeRegion` (`/^[a-z0-9][a-z0-9-]{0,30}$/`) on length, so the
- * region gates it is fed to actually throw.
- */
+/** Must exceed the 64-char truncation and fail `isClientSafeRegion`. */
 const LONG_PASSWORD = 'zk7pqw2mvxabcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz012345ab';
 
-/**
- * REGION-SHAPED, so it clears `isClientSafeRegion` and reaches the two
- * `Fn::GetAZs` throws BEYOND the gate. That gate is only
- * `/^[a-z0-9][a-z0-9-]{0,30}$/`, which a real plaintext can satisfy — which is
- * why those two throws are in the class at all.
- */
+/** Region-shaped on purpose: passes `isClientSafeRegion` to reach the throws past that gate. */
 const REGION_PASSWORD = 'ap-southeast-9zz';
 
-/**
- * Carries a `"` and a `\`, the two characters `JSON.stringify` ESCAPES. This
- * is the #2759 shape: after encoding, the plaintext no longer OCCURS in the
- * text, so a mask over the encoded string matches nothing however long the
- * needle is.
- */
+/** Carries `"` and `\`, which `JSON.stringify` escapes, so a mask applied after encoding misses it. */
 const QUOTED_PASSWORD = 'pa"ss\\word12';
 
-/**
- * A needle SPLIT by an invisible. `stripControlChars` DELETES rather than
- * replaces, so masking BEFORE it misses this (the split copy is not the needle)
- * and the strip then RECONSTITUTES the plaintext contiguous — the reason the
- * two truncating gates mask in BOTH string spaces. Long enough that the
- * stripped form is still over the 64-char truncation, so the case cannot be
- * satisfied by truncation alone.
- */
+/** The invisible splits the needle; the value must still exceed 64 chars once stripped. */
 const SPLIT_PASSWORD = `zk7pqw2mvx\u200eabcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz012345ab`;
-/** What `stripControlChars` turns `SPLIT_PASSWORD` into — the contiguous secret. */
 const SPLIT_PASSWORD_STRIPPED = SPLIT_PASSWORD.replace('\u200e', '');
 
-/** Never recorded — the CONTROL value every site is also driven with. */
 const UNRECORDED = 'plain-unrecorded-marker';
 
 const logSpies = vi.hoisted(() => ({
@@ -124,23 +41,11 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 const ec2Behaviour = vi.hoisted(() => ({ mode: 'ok' as 'ok' | 'empty' | 'throw' }));
-/**
- * What `DescribeVpcs` reports as the VPC's associated IPv6 CIDR. `undefined`
- * means the command is never expected, and the fake says so rather than
- * answering a shape the caller would misread.
- */
 const vpcBehaviour = vi.hoisted(() => ({ ipv6Block: undefined as string | undefined }));
 const ssmBehaviour = vi.hoisted(() => ({ value: undefined as string | undefined }));
-/** Every `SecretId` a `GetSecretValue` carried, so a case can say which lookups ran. */
 const secretIdsSent = vi.hoisted(() => [] as string[]);
 
-/**
- * The cross-stack cases fall through to the CloudFormation fallback (on by
- * default), which builds its OWN `CloudFormationClient` — a mock of
- * `src/utils/aws-clients.js` does not reach it, and the suite's AWS fence
- * catches the escape. The fallback answers EMPTY so the resolver reaches the
- * not-found throws these cases are about.
- */
+/** The CloudFormation fallback builds its own client, which the `aws-clients` mock does not reach. */
 const cfnBehaviour = vi.hoisted(() => ({ mode: 'empty' as 'empty' | 'throw' }));
 vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@aws-sdk/client-cloudformation')>();
@@ -153,9 +58,6 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
           input?: { StackName?: string };
         }) => {
           if (cfnBehaviour.mode === 'throw') {
-            // AWS's own AccessDenied wording, which quotes the RESOURCE it was
-            // asked about — so an assembled name is in the message because the
-            // resource name is, not because the fake put it there.
             const denied = new Error(
               `User: arn:aws:iam::123456789012:user/cdkd is not authorized to perform: ` +
                 `cloudformation:DescribeStacks on resource: ${command.input?.StackName ?? 'exports'}`
@@ -198,9 +100,6 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
             ],
           };
         }
-        // The region the CALL carried, echoed the way EC2 echoes it in a real
-        // rejection. Not a manufactured leak: the region IS the input, and an
-        // assembled one is the plaintext by construction.
         const region = command.input.Filters?.[0]?.Values?.[0] ?? '?';
         if (ec2Behaviour.mode === 'throw') {
           throw new Error(`The region '${region}' is not subscribed on this account`);
@@ -231,15 +130,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
             }),
           };
         }
-        // An id ASSEMBLED from a plaintext resolves to a real secret that
-        // carries only a BINARY value, which is what reaches the resolver's
-        // `secret '<id>' does not contain a SecretString value` throw. Without
-        // this arm the lookup takes `ResourceNotFoundException` and that throw
-        // is never reached.
+        // A binary-only secret is what reaches the "does not contain a SecretString value" throw.
         if (id === PASSWORD) return { SecretBinary: new Uint8Array([1, 2, 3]) };
-        // ...and one that is NOT valid JSON, for the third secretsmanager
-        // throw. Keyed on the CONTROL value so the JSON-parse case can be
-        // driven with a recorded plaintext id too (below).
         if (id === `${PASSWORD}-notjson` || id === `${UNRECORDED}-notjson`) {
           return { SecretString: 'not-json-at-all' };
         }
@@ -269,18 +161,11 @@ type Resolver = InstanceType<typeof IntrinsicFunctionResolver>;
 const ref = (jsonKey: string): string =>
   `{{resolve:secretsmanager:${SECRET_ID}:SecretString:${jsonKey}}}`;
 
-/**
- * An `Fn::Sub` that resolves to the PLAINTEXT of `jsonKey` while recording it
- * as a needle — the assembly every case uses to put a decrypted value in the
- * position a throw names. Built FRESH per call: `resolveSub` resolves the
- * variable map IN PLACE, so a shared literal would carry an already-resolved
- * value into the next case.
- */
+/** Build fresh per call: `resolveSub` resolves the variable map in place. */
 const assembled = (jsonKey: string): unknown => ({
   'Fn::Sub': ['${Pw}', { Pw: ref(jsonKey) }],
 });
 
-/** The CONTROL twin of `assembled`: the same shape, nothing recorded. */
 const literal = (value: string): unknown => value;
 
 interface Harness {
@@ -315,15 +200,8 @@ function makeHarness(
 }
 
 /**
- * The message of whatever `resolve` rejected with — the sink under test.
- *
- * THE SENTINEL IS A DISTINCT TYPE, and that is the whole point. This used to
- * build an `Error` on the SUCCESS path and then assert `toBeInstanceOf(Error)`,
- * which that very sentinel satisfied — so the "must actually throw" guard could
- * never fire, and a case whose input RESOLVED instead of throwing ran all its
- * assertions against the harness's own string. One did: the `Fn::Cidr` case,
- * where `resolveCidr` coerces a non-CIDR `ipBlock` to `0.0.0.0` and RETURNS.
- * Found in review round 2.
+ * The sentinel must not be an `Error`, or a resolve that succeeds would pass
+ * `toBeInstanceOf(Error)`.
  */
 const RESOLVED_INSTEAD = Symbol('resolved instead of throwing');
 
@@ -343,13 +221,8 @@ async function messageOf(h: Harness, value: unknown): Promise<string> {
 }
 
 /**
- * The secretsmanager throws that run AFTER a lookup, reached on the PERSISTED
- * route. On the template route a `secretsmanager` token assembled from a
- * secret is refused before its lookup (issue #4266), so none of those throws
- * is reachable there any more. The public `resolveDynamicReferences` (`cdkd
- * drift`, the rollback replay) is exempt from that refusal and still looks the
- * token up, with the plaintext inside it, and the bag that holds the needle is
- * the one `assembled` recorded it into first.
+ * Template-route assembly is refused before lookup; the public `resolveDynamicReferences` is
+ * exempt and still looks up.
  */
 async function persistedMessageOf(h: Harness, token: string): Promise<string> {
   expect(
@@ -370,14 +243,12 @@ async function persistedMessageOf(h: Harness, token: string): Promise<string> {
   return (thrown as Error).message;
 }
 
-/** Every line the resolver logged, at any level. */
 function loggedText(): string {
   return [logSpies.debug, logSpies.info, logSpies.warn, logSpies.error]
     .flatMap((spy) => spy.mock.calls.map((c) => String(c[0])))
     .join('\n');
 }
 
-/** cdkd state backend double: no stacks, so every cross-stack read misses. */
 function emptyBackend(): S3StateBackend {
   return {
     listStacks: vi.fn(async () => []),
@@ -396,10 +267,6 @@ beforeEach(() => {
 });
 
 describe('#2827 — dynamic-reference throws mask the RAW value they interpolate', () => {
-  // The three secretsmanager throws below run AFTER a lookup, so they are
-  // driven through `persistedMessageOf` (see its doc): the template-route
-  // `Fn::Sub` assembly these cases used is refused before the lookup since
-  // issue #4266. Each asserts the lookup it depends on was made.
   it('the JSON-KEY position is masked, and the diagnosis around it survives', async () => {
     const h = makeHarness();
     const message = await persistedMessageOf(
@@ -409,8 +276,6 @@ describe('#2827 — dynamic-reference throws mask the RAW value they interpolate
 
     expect(message).not.toContain(PASSWORD);
     expect(message).toContain("key '***' not found");
-    // The CONTROL inside the masked span: the secret ID is not a needle here
-    // and must come through, so a mask-everything regression reds.
     expect(message).toContain(`not found in secret '${SECRET_ID}'`);
     expect(secretIdsSent, 'the variable, then the persisted token: the throw follows a lookup').toEqual(
       [SECRET_ID, SECRET_ID]
@@ -481,7 +346,6 @@ describe('#2827 — cross-stack throws mask the resolved names they interpolate'
 
     expect(message).not.toContain(PASSWORD);
     expect(message).toContain("export '***' not found in any stack");
-    // The rest of the diagnosis, which is not a needle.
     expect(message).toContain('Make sure the exporting stack has been deployed');
   });
 
@@ -535,15 +399,10 @@ describe('#2827 — cross-stack throws mask the resolved names they interpolate'
 
     expect(message).not.toContain(PASSWORD);
     expect(message).toContain("output \"***\" not found in stack \"***\"");
-    // The available-output list is a CONTROL: those names are not needles.
     expect(message).toContain('PublicOne');
   });
 
   it("Fn::GetStackOutput's REGION is masked past the gate, in every throw that names it", async () => {
-    // ROUND-1 REVIEW FINDING. Every other case here used `us-east-1`, so
-    // `loggedRegion` and its five consumers were unwatched: a region-shaped
-    // plaintext CLEARS `isClientSafeRegion` (`/^[a-z0-9][a-z0-9-]{0,30}$/`)
-    // and then flows into the state key, the client, and three throws.
     const h = makeHarness({ Resources: {} }, emptyBackend());
     const message = await messageOf(h, {
       'Fn::GetStackOutput': {
@@ -558,7 +417,6 @@ describe('#2827 — cross-stack throws mask the resolved names they interpolate'
     );
     expect(message).not.toContain(REGION_PASSWORD);
     expect(message).toContain("not found in region \"***\"");
-    // The CONTROL inside the same message: the stack name is not a needle.
     expect(message).toContain('stack Producer ');
   });
 
@@ -582,8 +440,6 @@ describe('#2827 — cross-stack throws mask the resolved names they interpolate'
   });
 
   it("Fn::GetStackOutput's own-stack refusal masks the stack name it echoes", async () => {
-    // Fires BEFORE the masked names further down are bound, so this site had
-    // to mask its own raw values.
     const h = makeHarness({ Resources: {} }, emptyBackend());
     h.context.stackName = PASSWORD;
     const message = await messageOf(h, {
@@ -596,23 +452,12 @@ describe('#2827 — cross-stack throws mask the resolved names they interpolate'
 });
 
 describe('#2827 — the warn sites mask the CAUGHT message, not only the identifier', () => {
-  /** Only the `warn` channel — these four print at DEFAULT verbosity. */
   function warnedText(): string {
     return logSpies.warn.mock.calls.map((c) => String(c[0])).join('\n');
   }
 
   it('the exports-index lookup failure masks the export NAME — its caught-message half is unreachable', async () => {
-    // CORRECTED IN REVIEW ROUND 2. The first version of this case had the fake
-    // throw `AccessDenied reading cdkd/exports/<name>/index.json`, a key shape
-    // production cannot emit: the real key is
-    // `<prefix>/_index/<region>/exports.json` and `ExportIndexStore.lookup`'s
-    // only two throws name that key or the index version — never the export
-    // name. So the case manufactured the very thing it claimed to catch, and
-    // presented an unreachable mask as a closed leak.
-    //
-    // The fake now throws the message production ACTUALLY produces. What the
-    // case pins is the half that IS reachable and IS a closed leak: the export
-    // name beside it. Same disposition as the `ListExports` twin below.
+    // The fake must not name the export: real lookup errors name only the index key or version.
     const h = makeHarness({ Resources: {} }, emptyBackend());
     (h.context as { exportIndex?: unknown }).exportIndex = {
       lookup: vi.fn(async () => {
@@ -635,7 +480,6 @@ describe('#2827 — the warn sites mask the CAUGHT message, not only the identif
   });
 
   it('the state-scan failure masks BOTH the stack name and the error text', async () => {
-    // The one warn of the four that masked NEITHER operand.
     const backend = {
       listStacks: vi.fn(async () => [{ stackName: PASSWORD, region: 'us-east-1' }]),
       getState: vi.fn(async (stackName: string) => {
@@ -643,8 +487,6 @@ describe('#2827 — the warn sites mask the CAUGHT message, not only the identif
       }),
     } as unknown as S3StateBackend;
     const h = makeHarness({ Resources: {} }, backend);
-    // Record the needle first — the export name itself is a plain literal
-    // here, since the SCAN is what must be reached.
     await h.resolver.resolve(assembled('password'), h.context as never);
     await messageOf(h, { 'Fn::ImportValue': 'SomeExport' });
 
@@ -656,17 +498,6 @@ describe('#2827 — the warn sites mask the CAUGHT message, not only the identif
   });
 
   it('the ListExports fallback failure masks the export NAME — its caught-message half is unreachable', async () => {
-    // MEASURED, and the measurement is the point of the wording. A mutation
-    // probe removing the caught-message mask at this ONE site reds nothing,
-    // because `ListExportsCommand` carries only a `NextToken`: no
-    // template-derived value is in the request, so AWS has nothing to quote
-    // back and the caught text cannot hold a plaintext. Its `DescribeStacks`
-    // twin below IS reachable and its probe reds.
-    //
-    // What this case therefore pins is the EXPORT NAME's mask, which does
-    // discriminate (removing it reds this case and the not-found throw). Said
-    // out loud rather than left as an assertion that looks like it covers the
-    // caught message too.
     cfnBehaviour.mode = 'throw';
     const h = makeHarness({ Resources: {} }, emptyBackend());
     await messageOf(h, { 'Fn::ImportValue': assembled('password') });
@@ -754,12 +585,6 @@ describe('#2827 — Fn::FindInMap masks all three of its resolved keys', () => {
 
 describe('#2827 — the two TRUNCATING region gates mask BEFORE they truncate', () => {
   it('Fn::GetAZs: an 80-character needle does not print its first 64 characters', async () => {
-    // THE LONG-NEEDLE ARM. `stripControlChars(...).slice(0, 64)` rewrites the
-    // text a literal needle has to match, so a mask applied to the FINISHED
-    // message cannot match an 80-character secret at all — it would print 64
-    // characters of decrypted plaintext at default verbosity, which is the
-    // measurement in #2827's comment 1. A short-needle fixture here passes
-    // either way and proves nothing.
     const h = makeHarness();
     const message = await messageOf(h, { 'Fn::GetAZs': assembled('longpw') });
 
@@ -786,18 +611,6 @@ describe('#2827 — the two TRUNCATING region gates mask BEFORE they truncate', 
   });
 
   it('a needle carrying an invisible is masked BEFORE the strip destroys it', async () => {
-    // ROUND-1 REVIEW FINDING. `stripControlChars` DELETES rather than
-    // replaces, so the ORDER of mask and strip decides whether a plaintext
-    // carrying a control character is caught: the resolver records the value
-    // it resolved, invisible included, so the needle IS the split form and a
-    // mask that runs AFTER the strip has nothing left to match.
-    //
-    // WHAT THIS CASE PROVES, exactly: deleting the FIRST mask (leaving
-    // `mask(strip(v))`) reds it. Deleting the SECOND leaves it green —
-    // measured — and that is stated at `maskThenStripThenMask` rather than
-    // papered over: the second mask covers a bag/value disagreement this
-    // resolver cannot produce, so it is defence in depth with no case behind
-    // it, not a fenced guarantee.
     const h = makeHarness();
     const message = await messageOf(h, { 'Fn::GetAZs': assembled('splitpw') });
 
@@ -829,10 +642,6 @@ describe('#2827 — the two TRUNCATING region gates mask BEFORE they truncate', 
 
 describe('#2827 — the Fn::GetAZs throws BEYOND the region gate', () => {
   it('a describe failure masks the region AND the AWS message that echoes it', async () => {
-    // `region` here has CLEARED `isClientSafeRegion`, which is only
-    // `/^[a-z0-9][a-z0-9-]{0,30}$/` — a real plaintext passes it. AWS quotes
-    // the region back, so masking the interpolated variable alone would leave
-    // the plaintext one interpolation over.
     ec2Behaviour.mode = 'throw';
     const h = makeHarness();
     const message = await messageOf(h, { 'Fn::GetAZs': assembled('regionpw') });
@@ -866,30 +675,15 @@ describe('#2827 — the Fn::GetAZs throws BEYOND the region gate', () => {
 });
 
 describe('#2827 review — the SUCCESS-path log lines beside every masked throw', () => {
-  // ROUND-1 REVIEW FINDING (two independent reviewers). The original sweep
-  // stopped at `throw`, so the resolver masked a refusal and then printed the
-  // same resolved value at `--verbose` one line away. The population was
-  // re-derived from the CODE — every `logger.*` statement interpolating a
-  // binding that came back from `resolveValue` — rather than from the four
-  // sites the reviewers happened to name.
   function loggedLines(): string[] {
     return loggedText().split('\n');
   }
 
-  // A CONTROL, and titled as one since review round 4: it asserts that the
-  // NON-needle keys and the NON-needle mapped value come through verbatim, which
-  // is what makes the masking cases below non-vacuous. It contains no masking
-  // assertion and passes with `maskSecretsForLog` neutered — an earlier title
-  // said "AND the mapped value masked", which is exactly the looks-covered
-  // reading this file exists to prevent. The mapped value's own mask is fenced
-  // by the `Fn::FindInMap` case in the leaf-mask block further down.
   it('CONTROL: Fn::FindInMap logs its three resolved keys and mapped value verbatim', async () => {
     const h = makeHarness({
       Resources: {},
       Mappings: { RealMap: { RealTop: { RealSecond: 'plain-mapped-value' } } },
     });
-    // The mapping is REAL here, so the lookup SUCCEEDS — this drives the
-    // success path, which is what the throws' siblings print on.
     const recorded = await h.resolver.resolve(assembled('password'), h.context as never);
     expect(recorded, 'the needle must be recorded first').toBe(PASSWORD);
     await h.resolver.resolve(
@@ -906,9 +700,6 @@ describe('#2827 review — the SUCCESS-path log lines beside every masked throw'
   });
 
   it('...and masks a key that IS a needle', async () => {
-    // `Fn::FindInMap` resolves its arguments, so an assembled key reaches the
-    // log line as the plaintext. Driven against a mapping keyed BY that
-    // plaintext so the lookup succeeds and the SUCCESS line is what prints.
     const h = makeHarness({
       Resources: {},
       Mappings: { RealMap: { [PASSWORD]: { RealSecond: 'plain-mapped-value' } } },
@@ -927,8 +718,7 @@ describe('#2827 review — the SUCCESS-path log lines beside every masked throw'
   it('Fn::GetAZs logs the resolved region masked, on the success path and on the cache hit', async () => {
     const h = makeHarness();
     await h.resolver.resolve({ 'Fn::GetAZs': assembled('regionpw') }, h.context as never);
-    // A SECOND resolve takes the module-global cache arm, which has its own
-    // line — the two are separate interpolations and both were bare.
+    // The second resolve takes the cache arm, which logs on its own line.
     await h.resolver.resolve({ 'Fn::GetAZs': assembled('regionpw') }, h.context as never);
 
     const lines = loggedLines().filter((l) => l.includes('Resolved Fn::GetAZs'));
@@ -939,13 +729,7 @@ describe('#2827 review — the SUCCESS-path log lines beside every masked throw'
   });
 
   it('Fn::Cidr logs its resolved ipBlock masked, on the path that RESOLVES', async () => {
-    // REWRITTEN IN REVIEW ROUND 2. This used to go through `messageOf` on the
-    // premise that a non-CIDR `ipBlock` throws. It does not: `resolveCidr`
-    // coerces each octet with a `Number()` that yields `NaN` -> 0 and RETURNS
-    // `["0.0.0.0/24", ...]`. So the case asserted on the harness's own sentinel
-    // string and fenced nothing — invisible until the sentinel was made a
-    // distinct type. The log line IS emitted on this path, before the return,
-    // so that is what the case now drives.
+    // A non-CIDR `ipBlock` does not throw: `resolveCidr` coerces it and returns.
     const h = makeHarness();
     const resolved = await h.resolver.resolve(
       { 'Fn::Cidr': [assembled('password'), 2, 8] },
@@ -963,9 +747,6 @@ describe('#2827 review — the SUCCESS-path log lines beside every masked throw'
   });
 
   it("Fn::Cidr's ipBlock TYPE refusal masks the value it echoes", async () => {
-    // The other Fn::Cidr site, and the one that does throw: a NON-STRING
-    // `ipBlock` reaches the refusal, which renders it through
-    // `maskValueLeaves`. Reached with an `Fn::Split`, whose result is an array.
     const h = makeHarness();
     const message = await messageOf(h, {
       'Fn::Cidr': [{ 'Fn::Split': [',', assembled('quotepw')] }, 2, 8],
@@ -981,18 +762,6 @@ describe('#2827 review — the SUCCESS-path log lines beside every masked throw'
   });
 
   it('Fn::GetAtt logs a resolved ATTRIBUTE NAME masked', async () => {
-    // `Fn::GetAtt`'s attribute name goes through `resolveValue`, so an
-    // assembled one is a needle in every line naming it — including the
-    // success line, which prints at `--verbose` on an ordinary deploy.
-    //
-    // WHICH OF THE FOUR `Fn::GetAtt` log lines this fences: the
-    // ATTRIBUTES-BAG one (`Resolved Fn::GetAtt from attributes`), which is the
-    // branch this fixture takes — probed, red. The other three (the legacy
-    // NameServers normalisation, the nested-attributes walk, and the
-    // CONSTRUCTED-attribute line) take the identical one-line edit and are
-    // covered by inspection only; a probe on the constructed line came back
-    // green precisely because this case does not reach it, which is a fact
-    // about the fixture and is recorded rather than left as a false claim.
     const h = makeHarness({
       Resources: { Target: { Type: 'AWS::SQS::Queue', Properties: {} } },
     });
@@ -1012,23 +781,6 @@ describe('#2827 review — the SUCCESS-path log lines beside every masked throw'
   });
 
   it('the secretsmanager echo masks the VERSION fields too, not only id and key', async () => {
-    // REGRESSION GUARD. Before issue #2827 this line was masked as a whole
-    // MESSAGE, which covered `versionStage` / `versionId` incidentally; the
-    // per-value rewrite covered `secretId` / `jsonKey` and left those two
-    // bare. They come from the same assembled reference text, so an `Fn::Sub`
-    // can put a plaintext in either.
-    //
-    // ALSO REWRITTEN IN ROUND 2, and by the same fence: this went through
-    // `messageOf` too, and the reference RESOLVES (the fake ignores
-    // `VersionStage`, as a real lookup would for a valid stage). The echo is
-    // emitted before the lookup either way, so the case drives the resolve and
-    // reads the log, which is where the regression would show.
-    //
-    // ON THE PERSISTED ROUTE since issue #4266. On the template route the
-    // `Fn::Sub` assembly this case used is refused before its lookup, and so
-    // before this echo, which is no longer printed there at all. The public
-    // `resolveDynamicReferences` is exempt from that refusal (and from issue
-    // #4166's after the lookup), so it still echoes the token and resolves it.
     const h = makeHarness();
     expect(
       await h.resolver.resolve(assembled('password'), h.context as never),
@@ -1041,8 +793,7 @@ describe('#2827 review — the SUCCESS-path log lines beside every masked throw'
     expect(resolved, 'the premise: the persisted token is looked up and RESOLVES').toBe(PASSWORD);
     expect(secretIdsSent).toEqual([SECRET_ID, SECRET_ID]);
 
-    // The persisted token's echo, not the variable's (whose version stage
-    // defaults, so its line reads `...:password:AWSCURRENT:`).
+    // Exclude the variable's own echo, whose version stage defaults to `AWSCURRENT`.
     const prefix = `Resolving dynamic reference: secretsmanager:${SECRET_ID}:SecretString:password:`;
     const echoes = loggedLines().filter(
       (l) => l.includes(prefix) && !l.includes(`${prefix}AWSCURRENT:`)
@@ -1092,12 +843,7 @@ describe("#2827 review — the throws the first sweeps missed, and BL1's ~40-sit
   });
 
   it('guardedPhysicalIdFallback masks the attribute name in its DEFAULT-VERBOSITY warn', async () => {
-    // THE MOST REACHABLE INTERPOLATION IN THE FILE, and missed by two sweeps:
-    // this helper is the `default:` arm of 38 `Fn::GetAtt` call sites, and this
-    // warn — unlike its two sibling throws, which need a shape mismatch or
-    // `--strict-getatt` — fires on every unenriched attribute.
-    // A type with no committed schema: a schema's type refuses the name
-    // (go-to-k/cdkd#8706; its refusal is masked in the test below).
+    // Needs a type with no committed schema: a schema'd type refuses the attribute name instead.
     const h = makeHarness({
       Resources: { Target: { Type: 'AWS::Example::Widget', Properties: {} } },
     });
@@ -1124,7 +870,6 @@ describe("#2827 review — the throws the first sweeps missed, and BL1's ~40-sit
       Target: { physicalId: PASSWORD, resourceType: 'AWS::SQS::Queue' },
     } as never;
     const strict = new IntrinsicFunctionResolver('us-east-1', { strictGetAtt: true });
-    // Record the needle on the SAME bag the strict resolver will mask against.
     await strict.resolve(assembled('password'), h.context as never);
     const thrown = await strict
       .resolve({ 'Fn::GetAtt': ['Target', 'SomeUnenrichedAttr'] }, h.context as never)
@@ -1143,9 +888,6 @@ describe("#2827 review — the throws the first sweeps missed, and BL1's ~40-sit
 
 describe('#2827 review — guardedPhysicalIdFallback arm 1, the shape refusal', () => {
   it('masks both operands in the *Arn/*Url shape refusal', async () => {
-    // The third of the helper's three arms, and the one with no test until
-    // review round 3. It needs an attribute whose name ends `Arn` over a
-    // physical id that is not ARN-shaped.
     const h = makeHarness({
       Resources: { Target: { Type: 'AWS::SQS::Queue', Properties: {} } },
     });
@@ -1162,19 +904,8 @@ describe('#2827 review — guardedPhysicalIdFallback arm 1, the shape refusal', 
 });
 
 /**
- * `maskValueLeaves` is PRIVATE, and rounds 1-3 all reached it through a caller.
- * Every such route runs `resolveValue` first, and `resolveValue` REBUILDS the
- * structure — so the two properties that only a shared object reference can
- * exhibit (the memo's DAG arm and its CYCLE arm) were unreachable from every
- * test in this file. Measured in round 3: reverting the memo to the round-1
- * visited-`Set` left this file 52/52 green, and replacing the memo HIT with a
- * `throw` left all 21,171 unit tests green.
- *
- * The walk is a plain function of `masking-display.ts` taking the resolver as
- * its masker, so it is callable from here with this harness's resolver and
- * context. Nothing else in this file needs it — the caller-driven cases below
- * are the right instrument for what a caller can produce; this is the only
- * instrument for what it cannot.
+ * Call directly: `resolveValue` rebuilds structures, so no caller can pass shared or cyclic
+ * references through.
  */
 function maskValueLeavesDirectly(h: Harness, value: unknown): unknown {
   expect(typeof maskValueLeaves, 'the premise: the walk is reachable under this name').toBe(
@@ -1184,11 +915,6 @@ function maskValueLeavesDirectly(h: Harness, value: unknown): unknown {
 }
 
 describe('#2827 review — maskValueLeaves, directly', () => {
-  // NO DIRECT TEST until review round 2. Everything below was reachable only
-  // through a caller, so the round-1 visited-SET regression (a repeated
-  // non-cyclic sub-object rendering as `null`) had nothing watching it.
-  // `maskValueLeaves` is private, so these drive it through the one call site
-  // whose rendering is a pure function of it: `Fn::Split`'s debug line.
   function splitRender(h: Harness): string {
     const line = loggedText()
       .split('\n')
@@ -1197,13 +923,8 @@ describe('#2827 review — maskValueLeaves, directly', () => {
     return line[0] ?? '';
   }
 
-  // Every case below drives an OBJECT through `maskValueLeaves`, via the
-  // `Fn::Cidr` ipBlock TYPE refusal — the one site that renders a non-string
-  // resolved value. The two cases these replace routed through `Fn::Split`,
-  // whose result is a `string[]`: `walk` returns at the string arm, so the
-  // object branch, the key mask, the memo and the cycle guard were ALL
-  // unexecuted, and deleting the key mask reddened nothing. Found in review
-  // round 3.
+  // Use the `Fn::Cidr` type refusal: `Fn::Split` yields `string[]`, which never reaches the object
+  // branch.
   async function cidrRefusal(h: Harness, ipBlock: unknown): Promise<string> {
     return await messageOf(h, { 'Fn::Cidr': [ipBlock, 2, 8] });
   }
@@ -1221,12 +942,6 @@ describe('#2827 review — maskValueLeaves, directly', () => {
   });
 
   it('renders a repeated NON-cyclic sub-object twice, not as null', async () => {
-    // THE ROUND-1 REGRESSION, pinned at last. A visited-`Set` cannot tell a DAG
-    // from a cycle, so the second occurrence became `null`. Two references to
-    // ONE object are required, and THREE rounds failed to supply them the same
-    // way: the round-1 case used two equal STRINGS (which never touch the memo),
-    // and rounds 2-3 routed one object through an intrinsic, where `resolveValue`
-    // rebuilds it into two. The call has to be direct.
     const h = makeHarness();
     const recorded = await h.resolver.resolve(assembled('password'), h.context as never);
     expect(recorded, 'the premise: the needle is recorded on this bag').toBe(PASSWORD);
@@ -1234,19 +949,11 @@ describe('#2827 review — maskValueLeaves, directly', () => {
     const shared = { k: PASSWORD };
     const masked = maskValueLeavesDirectly(h, { a: shared, b: shared }) as Record<string, unknown>;
 
-    // Under the visited-`Set` this reads `{"a":{"k":"***"},"b":null}` — the
-    // whole point of the round-1 fix, and the leaf mask in the same breath.
     expect(JSON.stringify(masked)).toBe('{"a":{"k":"***"},"b":{"k":"***"}}');
-    // ...and the rendering alone cannot tell a memo HIT from a second WALK, which
-    // is why the round-3 `throw`-at-the-hit probe stayed green everywhere. One
-    // shared input must yield one shared replacement.
     expect(masked['b'], 'one shared input, one shared replacement').toBe(masked['a']);
   });
 
   it('terminates on a CYCLE, closing it on the replacement', async () => {
-    // The memo's OTHER arm, disclosed as untested in round 3 and reachable here
-    // for the same reason the DAG case now is. Without the memo this recurses
-    // until the stack dies, so the case fails LOUDLY rather than subtly.
     const h = makeHarness();
     const recorded = await h.resolver.resolve(assembled('password'), h.context as never);
     expect(recorded, 'the premise: the needle is recorded on this bag').toBe(PASSWORD);
@@ -1260,10 +967,6 @@ describe('#2827 review — maskValueLeaves, directly', () => {
   });
 
   it('memoizes inside an ARRAY too — a repeat and a self-reference', async () => {
-    // The array arm registers its replacement BEFORE walking its items, and that
-    // ordering is what makes a self-referential array terminate. Nothing reached
-    // it either: an array arriving through `resolveValue` is rebuilt element by
-    // element.
     const h = makeHarness();
     const shared = { k: 'v' };
     const cyclic: unknown[] = [shared, shared];
@@ -1277,10 +980,6 @@ describe('#2827 review — maskValueLeaves, directly', () => {
   });
 
   it('keeps an own `__proto__` key instead of writing through the prototype', async () => {
-    // The `Object.assign(out, { [key]: v })` bug (review round 3). `Object.assign`
-    // invokes `Object.prototype.__proto__`'s SETTER, so this field left no own
-    // key and `JSON.stringify` rendered `{}` — the value silently absent from the
-    // diagnostic. `Object.create(null)` has no such setter to reach.
     const h = makeHarness();
     const withProto = JSON.parse('{"__proto__": {"k":"v"}, "sibling": "s"}') as Record<
       string,
@@ -1305,38 +1004,10 @@ describe('#2827 review — maskValueLeaves, directly', () => {
 });
 
 /**
- * ONE CASE PER `maskValueLeaves` CALL SITE THAT NOTHING ELSE WATCHED.
- *
- * Review round 4 mutated four of the thirteen call sites — stripping the walk
- * and leaving the raw value — and found that none of them reddened anything.
- * RE-RUNNING THAT MUTATION OVER THE WHOLE POPULATION found three more: the
- * placeholder-ARN refusal, `Fn::Cidr`'s ipBlock debug line, and — the tell that
- * the four were an enumeration and not a sweep — the SECOND operand of
- * `Fn::Equals`, whose first operand was already fenced one expression away.
- * Measured against `tests/unit/deployment` + `tests/unit/cli`, 6,144 cases,
- * all green under each strip.
- *
- * Twelve of the thirteen now red under it. The thirteenth is `Fn::Cidr`'s RESULT
- * line and it is a CONTROL below rather than a fence, for a reason recorded at
- * the site: no input can separate its leaf mask from the outer one.
- *
- * THE DISCRIMINATOR IS THE SECRET'S BYTES, not its length. Where the site keeps
- * an OUTER `maskSecretsForLog` over the finished JSON, an ordinary alphanumeric
- * plaintext is masked by that outer call whether or not the leaf walk ran — so
- * such a case passes under the mutation and proves nothing. `QUOTED_PASSWORD`
- * carries a `"` and a `\`, which `JSON.stringify` ESCAPES, so after encoding the
- * plaintext no longer OCCURS and only the leaf walk can have masked it. That is
- * issue #2759's shape, one layer in.
+ * Where an outer mask covers the JSON, only an escaped needle (`QUOTED_PASSWORD`) detects a
+ * missing leaf mask.
  */
 describe('#2827 review round 4 — the leaf-mask call sites nothing fenced', () => {
-  /**
-   * THE PREMISE EVERY OUTER-MASKED CASE BELOW RESTS ON, asserted per case rather
-   * than once. Review measured the cost of sharing it: with the premise living
-   * in ONE case, swapping `QUOTED_PASSWORD` for a plain alphanumeric left the
-   * VPC case GREEN under its own strip mutation — vacuous — while only the case
-   * holding the premise reddened. A premise that guards a sibling has to be
-   * asserted in the sibling.
-   */
   function requireEncodingHidesIt(secret: string): void {
     expect(
       JSON.stringify(secret),
@@ -1344,7 +1015,6 @@ describe('#2827 review round 4 — the leaf-mask call sites nothing fenced', () 
     ).not.toContain(secret);
   }
 
-  /** The escaped body of `secret`, which must not survive either. */
   const escapedForm = (secret: string): string => JSON.stringify(secret).slice(1, -1);
 
   function lineContaining(needle: string): string {
@@ -1356,9 +1026,6 @@ describe('#2827 review round 4 — the leaf-mask call sites nothing fenced', () 
   }
 
   it('Fn::Select masks the ELEMENT it picked — the only mask on that line', async () => {
-    // THE HIGH ONE. This debug line has NO outer `maskSecretsForLog`, so with
-    // the leaf walk stripped it prints the plaintext verbatim and nothing in the
-    // suite reddened. An ordinary needle is enough here for exactly that reason.
     const h = makeHarness();
     const picked = await h.resolver.resolve(
       { 'Fn::Select': [1, ['public-a', assembled('password')]] },
@@ -1373,10 +1040,7 @@ describe('#2827 review round 4 — the leaf-mask call sites nothing fenced', () 
   });
 
   it('CONTROL: Fn::Select prints an UNRECORDED element verbatim, with a LIVE needle bag', async () => {
-    // The bag is deliberately NON-empty. With nothing recorded, `not.toContain
-    // ('***')` is satisfied by a masker that has no needles to match rather than
-    // by one that correctly declined — the control would then pass against a
-    // blanket mask that simply had nothing to work with.
+    // The bag must be non-empty, or this control passes with no needles to match.
     const h = makeHarness();
     const recorded = await h.resolver.resolve(assembled('password'), h.context as never);
     expect(recorded, 'the premise: a needle IS recorded, so declining is a decision').toBe(
@@ -1391,10 +1055,6 @@ describe('#2827 review round 4 — the leaf-mask call sites nothing fenced', () 
   });
 
   it('Fn::FindInMap masks the MAPPED VALUE, before the encoding', async () => {
-    // The three KEYS are masked by the outer calls beside them and are fenced
-    // above. The mapped VALUE is leaf-masked, and that call was unwatched: with
-    // an alphanumeric needle the surviving outer mask covers for it, so the case
-    // has to be driven with a plaintext `JSON.stringify` rewrites.
     const h = makeHarness({
       Resources: {},
       Mappings: { RealMap: { RealTop: { RealSecond: QUOTED_PASSWORD } } },
@@ -1419,15 +1079,6 @@ describe('#2827 review round 4 — the leaf-mask call sites nothing fenced', () 
   });
 
   it("the VPC Ipv6CidrBlocks line masks each block before the encoding", async () => {
-    // DEFENCE IN DEPTH, like the `Fn::FindInMap` case above and on the same
-    // terms — an `Ipv6CidrBlockAssociationSet` entry is AWS-assigned, and
-    // `Fn::FindInMap`'s mapped value is read verbatim out of the template, so
-    // neither is reachable by a resolved secret today. Both are labelled so
-    // rather than one of them, because the asymmetry read as a claim that the
-    // other one WAS reachable. What each case pins is the ENCODING ORDER at its
-    // site — mask the leaves, then `JSON.stringify` — which the surviving outer
-    // mask cannot supply and which reverted silently under review round 4's
-    // mutation.
     const h = makeHarness({
       Resources: { Vpc: { Type: 'AWS::EC2::VPC', Properties: {} } },
     });
@@ -1454,12 +1105,6 @@ describe('#2827 review round 4 — the leaf-mask call sites nothing fenced', () 
   });
 
   it('Fn::Equals masks its SECOND operand, not only its first', async () => {
-    // FOUND BY RE-RUNNING THE MUTATION OVER THE WHOLE POPULATION rather than
-    // over the four sites review named. `resolved1` is fenced elsewhere and
-    // `resolved2` — the other half of the SAME statement — was not: stripping
-    // its walk left all 6,144 cases in `tests/unit/deployment` +
-    // `tests/unit/cli` green. This line has NO outer mask either, so that was a
-    // plain leak.
     const h = makeHarness();
     const equal = await h.resolver.resolve(
       { 'Fn::Equals': ['public-left', assembled('password')] },
@@ -1474,9 +1119,6 @@ describe('#2827 review round 4 — the leaf-mask call sites nothing fenced', () 
   });
 
   it('the Fn::Cidr ipBlock DEBUG line masks before the encoding', async () => {
-    // The sibling one line below `Fn::Cidr`'s ipBlock REFUSAL, which is fenced.
-    // The refusal fires on a non-string; this line prints the STRING case, which
-    // is the reachable one, and its walk was unwatched.
     const h = makeHarness();
     const recorded = await h.resolver.resolve(assembled('quotepw'), h.context as never);
     expect(recorded, 'the premise: the quoted needle is recorded').toBe(QUOTED_PASSWORD);
@@ -1496,11 +1138,6 @@ describe('#2827 review round 4 — the leaf-mask call sites nothing fenced', () 
   });
 
   it('the placeholder-ARN refusal masks the recorded value it quotes', async () => {
-    // `rejectPlaceholderArnAttribute` reads the value off the STATE record and
-    // quotes it with no outer mask, so stripping its walk prints it verbatim —
-    // green across the whole deployment + cli suite before this case. A
-    // placeholder ARN is an unlikely needle, and the fence is cheap; what it
-    // pins is that the one mask on this line stays.
     const placeholder = 'arn:aws:appsync:*:*:apis/abc/datasources/Ds';
     const h = makeHarness({
       Resources: { Ds: { Type: 'AWS::AppSync::DataSource', Properties: {} } },
@@ -1522,16 +1159,6 @@ describe('#2827 review round 4 — the leaf-mask call sites nothing fenced', () 
   });
 
   it('CONTROL: the Fn::Cidr result line masks a recorded subnet — by one of two mutually redundant masks', async () => {
-    // NOT A FENCE FOR EITHER MASK ON THAT LINE, and labelled so rather than
-    // shipped as one. Review round 4 measured BOTH directions: stripping the
-    // leaf walk reds nothing, stripping the outer `maskSecretsForLog` reds
-    // nothing, only removing both reds. `resolveCidr` COMPUTES its results —
-    // dotted-decimal or colon-hex strings, minimum length 9, never a byte
-    // `JSON.stringify` rewrites — so every needle either mask could match also
-    // occurs verbatim in the other's string space, and no input separates them.
-    // Both stay as defence in depth against a change to what `results` holds;
-    // this case pins the OBSERVABLE, which is that a recorded subnet does not
-    // print.
     const h = makeHarness();
     const secret = '10.0.1.0/24';
     h.secrets.set(secret, `{{resolve:secretsmanager:${SECRET_ID}:SecretString:cidr}}`);
@@ -1576,14 +1203,10 @@ describe('#2759 — a value TRANSFORMED during resolution gets a derived needle'
     const h = makeHarness();
     const encoded = await h.resolver.resolve({ 'Fn::Base64': assembled('password') }, h.context as never);
 
-    // THE PREMISE, measured rather than assumed: the encoding really does
-    // carry the secret, and the raw needle really does not match it.
     expect(typeof encoded).toBe('string');
     expect(Buffer.from(encoded as string, 'base64').toString()).toBe(PASSWORD);
     expect(encoded as string).not.toContain(PASSWORD);
 
-    // The bug: `redactSecretsForState` scans with the same literal needles, so
-    // before the derived needle the encoded secret was persisted verbatim.
     const persisted = redactSecretsForState({ UserData: encoded }, h.secrets) as {
       UserData: string;
     };
@@ -1608,9 +1231,6 @@ describe('#2759 — a value TRANSFORMED during resolution gets a derived needle'
   });
 
   it('an ASSEMBLED input counts too: base64 of a string that CONTAINS a secret', async () => {
-    // The ordinary CloudFormation spelling — an `Fn::Sub` building a UserData
-    // script around a reference. The whole encoding decodes back to a document
-    // holding the plaintext, so the whole encoding is the needle.
     const h = makeHarness();
     const encoded = (await h.resolver.resolve(
       { 'Fn::Base64': { 'Fn::Sub': ['#!/bin/bash\nPW=${Pw}\n', { Pw: ref('password') }] } },
@@ -1625,9 +1245,6 @@ describe('#2759 — a value TRANSFORMED during resolution gets a derived needle'
   });
 
   it('CONTROL: base64 of a value nothing recorded is persisted as itself', async () => {
-    // The other end of the property. Registering the OUTPUT unconditionally
-    // would mask every `Fn::Base64` result in the stack — a `UserData` script
-    // with no secret in it would come back `***` and never be recoverable.
     const h = makeHarness();
     const encoded = (await h.resolver.resolve(
       { 'Fn::Base64': literal('#!/bin/bash\necho hello\n') },
@@ -1642,10 +1259,6 @@ describe('#2759 — a value TRANSFORMED during resolution gets a derived needle'
   });
 
   it('a JSON-ESCAPED echo is masked, because the LEAVES are masked before encoding', async () => {
-    // The other half of #2759's transform class. `Fn::Split` yields an ARRAY,
-    // which `Fn::GetAtt`'s attribute-name refusal renders with
-    // `stringifyValue` — and the plaintext carries `"` and `\`, so after
-    // encoding it does not OCCUR in the text and no needle can match it.
     const h = makeHarness({
       Resources: { Target: { Type: 'AWS::SQS::Queue', Properties: {} } },
     });
@@ -1675,9 +1288,6 @@ describe('#2759 — a value TRANSFORMED during resolution gets a derived needle'
   });
 
   it('the Fn::Split debug line keeps its JSON rendering while masking the leaf', async () => {
-    // The RENDERING is part of the contract: masking the leaves must not turn
-    // a JSON array into a bare string, which is how the first cut of this fix
-    // broke a `cdkd scrub` assertion.
     const h = makeHarness();
     await h.resolver.resolve({ 'Fn::Split': [',', assembled('quotepw')] }, h.context as never);
 

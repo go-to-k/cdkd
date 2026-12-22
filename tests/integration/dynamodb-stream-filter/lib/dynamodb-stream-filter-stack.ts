@@ -7,24 +7,7 @@ import { DynamoEventSource, SqsDlq } from 'aws-cdk-lib/aws-lambda-event-sources'
 import { StartingPosition, FilterCriteria, FilterRule } from 'aws-cdk-lib/aws-lambda';
 
 /**
- * cdkd DynamoDB stream -> Lambda event source with FilterCriteria integ.
- *
- * A daily CDK pattern: `fn.addEventSource(new DynamoEventSource(table, {
- * filters, bisectBatchOnError, reportBatchItemFailures }))`. The synthesized
- * AWS::Lambda::EventSourceMapping carries a FilterCriteria.Filters array (each
- * filter a JSON-encoded Pattern), BisectBatchOnFunctionError, and
- * FunctionResponseTypes — the under-tested ESM properties cdkd must forward to
- * CreateEventSourceMapping.
- *
- * verify.sh reads the ESM back via get-event-source-mapping and asserts the
- * filter pattern, bisect flag and response types all reached AWS.
- *
- * Issue #6777: the first deploy also declares an on-failure destination
- * (`onFailure: new SqsDlq(dlq)`); the UPDATE phase (`CDKD_TEST_UPDATE=true`)
- * removes it, which must clear the destination on AWS as CloudFormation does.
- * The queue itself stays in both phases, so only the mapping's
- * DestinationConfig changes.
- *
+ * The queue stays in both phases, so only the mapping's DestinationConfig changes.
  * covers: AWS::Lambda::EventSourceMapping
  * covers: AWS::DynamoDB::Table
  */

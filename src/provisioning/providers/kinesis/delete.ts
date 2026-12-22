@@ -9,9 +9,6 @@ import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 import { KINESIS_DELETE_POLL_INTERVAL_MS, KINESIS_DELETE_MAX_WAIT_MS } from './shared.js';
 
-/**
- * Delete a Kinesis stream
- */
 export async function deleteImpl(
   this: KinesisStreamProvider,
   logicalId: string,
@@ -34,8 +31,6 @@ export async function deleteImpl(
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {
-        // go-to-k/cdkd#4606: a journaled orphan already gone settles with
-        // exit 0, so say so once. Masked by the caller's printing bag.
         this.logger.info(
           safeMsg`  Kinesis stream ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );
@@ -57,17 +52,12 @@ export async function deleteImpl(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this stream is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFoundException` in a message as already deleted; only the typed
+    // not-found means gone.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 
-  // Issue #3872: the stream keeps its NAME while it is DELETING, and a
-  // CreateStream of that name is refused with the same `already exists`
-  // text a live stream gets, so the delete is complete only once the stream
-  // is gone. Outside the try: with no `failedStatus` passed, the wait never
-  // throws.
+  // A DELETING stream still holds its name, so delete must wait until it is gone.
   await waitForGoneAfterDelete({
     what: `Kinesis stream ${physicalId}`,
     resourceType,
