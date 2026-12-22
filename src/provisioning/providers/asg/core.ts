@@ -146,6 +146,64 @@ export function buildLaunchTemplate(
   return out;
 }
 
+/**
+ * DescribeAutoScalingGroups returns a launch template's id and name together, which
+ * UpdateAutoScalingGroup refuses: keep the id. A desired bag merged from a template names a changed
+ * launch template beside the live id: keep that name.
+ */
+export function mixedInstancesPolicyFromReadback(policy: unknown, live?: unknown): unknown {
+  if (!isRecord(policy) || !isRecord(policy['LaunchTemplate'])) return policy;
+  const liveTemplate = isRecord(live) ? live['LaunchTemplate'] : undefined;
+  const liveOverrides = overridesOf(liveTemplate);
+  const template = withOneTemplateKey(policy['LaunchTemplate'], liveTemplate);
+  const overrides = template['Overrides'];
+  return {
+    ...policy,
+    LaunchTemplate: {
+      ...template,
+      ...(Array.isArray(overrides) && {
+        Overrides: overrides.map((o: unknown, i) =>
+          isRecord(o) ? withOneTemplateKey(o, liveOverrides[i]) : o
+        ),
+      }),
+    },
+  };
+}
+
+function overridesOf(template: unknown): unknown[] {
+  const overrides = isRecord(template) ? template['Overrides'] : undefined;
+  return Array.isArray(overrides) ? overrides : [];
+}
+
+/** Beside the id AWS holds at the same place, another name is the template's own. */
+function withOneTemplateKey(
+  holder: Record<string, unknown>,
+  liveHolder: unknown
+): Record<string, unknown> {
+  const spec = holder['LaunchTemplateSpecification'];
+  if (!isRecord(spec) || spec['LaunchTemplateId'] == null || spec['LaunchTemplateName'] == null) {
+    return holder;
+  }
+  const { LaunchTemplateId: id, LaunchTemplateName: templateName, ...rest } = spec;
+  const live = isRecord(liveHolder) ? liveHolder['LaunchTemplateSpecification'] : undefined;
+  const named =
+    isRecord(live) &&
+    live['LaunchTemplateId'] === id &&
+    live['LaunchTemplateName'] != null &&
+    live['LaunchTemplateName'] !== templateName;
+  return {
+    ...holder,
+    LaunchTemplateSpecification: {
+      ...(named ? { LaunchTemplateName: templateName } : { LaunchTemplateId: id }),
+      ...rest,
+    },
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function buildTags(
   this: ASGProvider,
   groupName: string,
