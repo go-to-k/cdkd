@@ -421,6 +421,31 @@ OOB_INDEX_BUCKET=""
 NAMELESS_NAME="$(bucket_name_of "$(nameless_record .physicalId)")"
 echo "    OK: the Cloud Control bucket and its out-of-stack index were deleted on the re-create (#8667)"
 
+echo "==> Phase 1.99: a vector bucket made by hand under the recorded name survives the destroy (issue #8925)"
+RECORDED_TIME="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.VectorBucket.attributes.CreationTime // empty')"
+[ -n "${RECORDED_TIME}" ] || { echo "FAIL [#8925] premise: the state records no CreationTime for VectorBucket" >&2; exit 1; }
+aws s3vectors delete-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}"
+RECREATED=""
+for _ in $(seq 1 12); do
+  aws s3vectors create-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}" >/dev/null && { RECREATED=1; break; }
+  sleep 10
+done
+[ -n "${RECREATED}" ] || { echo "FAIL [#8925] premise: could not re-create ${BUCKET_NAME} by hand" >&2; exit 1; }
+HAND_LOG="$(mktemp)"
+HAND_RC=0
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" destroy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${HAND_LOG}" 2>&1 || HAND_RC=$?
+[ "${HAND_RC}" -ne 0 ] || { tail -40 "${HAND_LOG}" >&2; echo "FAIL [#8925]: the destroy succeeded, expected a refusal" >&2; exit 1; }
+grep -q "its CreationTime differs from the recorded one" "${HAND_LOG}" \
+  || { tail -40 "${HAND_LOG}" >&2; echo "FAIL [#8925]: the destroy failed without naming the CreationTime" >&2; exit 1; }
+aws s3vectors get-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}" >/dev/null \
+  || { echo "FAIL [#8925]: the hand-made bucket ${BUCKET_NAME} did not survive the destroy" >&2; exit 1; }
+[ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.VectorBucket.attributes.CreationTime // empty')" = "${RECORDED_TIME}" ] \
+  || { echo "FAIL [#8925]: the refused destroy did not keep the VectorBucket record" >&2; exit 1; }
+echo "    OK: the hand-made vector bucket and the record are kept"
+# The destroy below finds the recorded bucket gone.
+aws s3vectors delete-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}"
+
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
