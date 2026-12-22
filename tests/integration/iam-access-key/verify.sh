@@ -390,16 +390,29 @@ NO_MODES=(env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_PATH_ROLLBAC
   -u CDKD_TEST_SECRET_DESCRIPTION -u CDKD_TEST_SECRET_JSON)
 
 # --verbose (issue #7831): the consumer's Fn::Join over the imported key prints
-# a `Resolved Fn::Join` line, which run_guarded checks holds no key. The parsed
-# marker is `***` after the prefix; the sentinel is the prefix itself, so a
-# reworded or absent line fails rather than passing vacuously.
-assert_join_masked() { # usage: assert_join_masked <label>
-  grep -qF 'prefix-7831-' "${CMD_SHOWN}" ||
-    { echo "FAIL: $1 printed no line with the Fn::Join prefix (sentinel)" >&2; exit 1; }
-  if grep -vqF 'prefix-7831-***' <<<"$(grep -F 'prefix-7831-' "${CMD_SHOWN}")"; then
-    echo "FAIL: a line of $1 prints the Fn::Join prefix without the masked key" >&2
+# a `Resolved Fn::Join` line, which run_guarded checks holds no key. Two shapes:
+# `prefix` reads the key from the exports index's credential marker and masks
+# only the key (`prefix-7831-***`); `whole` is the run that creates the key,
+# where the consumer recovers the masked output in memory (go-to-k/cdkd#8832)
+# and the whole joined value is a needle (`Resolved Fn::Join: ***`). The
+# sentinel is the `Resolved Fn::Join` line itself, so a reworded or absent line
+# fails rather than passing vacuously; a prefixed line must always be masked.
+assert_join_masked() { # usage: assert_join_masked <prefix|whole> <label>
+  grep -qF 'Resolved Fn::Join' "${CMD_SHOWN}" ||
+    { echo "FAIL: $2 printed no Resolved Fn::Join line (sentinel)" >&2; exit 1; }
+  if grep -F 'prefix-7831-' "${CMD_SHOWN}" | grep -vqF 'prefix-7831-***'; then
+    echo "FAIL: a line of $2 prints the Fn::Join prefix without the masked key" >&2
     exit 1
   fi
+  case "$1" in
+    prefix)
+      grep -qF 'prefix-7831-***' "${CMD_SHOWN}" ||
+        { echo "FAIL: $2 printed no prefix-7831-*** line" >&2; exit 1; } ;;
+    whole)
+      grep -qE 'Resolved Fn::Join: (prefix-7831-)?\*\*\*$' "${CMD_SHOWN}" ||
+        { echo "FAIL: $2 printed no masked Fn::Join line" >&2; exit 1; } ;;
+    *) echo "FAIL: assert_join_masked: unknown shape $1" >&2; exit 1 ;;
+  esac
 }
 
 # --- Phase 1: create -------------------------------------------------------
@@ -413,7 +426,7 @@ run_guarded "Phase 1 deploy --all" "${NO_MODES[@]}" node "${LOCAL_DIST}" deploy 
   --region "${REGION}" \
   --yes --verbose
 # The consumer's create, in the same run as the producer's.
-assert_join_masked "the consumer's create deploy (--all --verbose)"
+assert_join_masked whole "the consumer's create deploy (--all --verbose)"
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${CONSUMER}/${REGION}/state.json" >/dev/null ||
   { echo "FAIL: Phase 1: --all did not deploy ${CONSUMER} (no state at cdkd/${CONSUMER}/${REGION}/state.json)" >&2; exit 1; }
 
@@ -545,7 +558,7 @@ fi
 # which reads no producer state: the index marker alone masks the line.
 run_guarded "Phase 1d consumer no-change deploy" "${NO_MODES[@]}" \
   node "${LOCAL_DIST}" deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
-assert_join_masked "the consumer's no-change deploy --verbose"
+assert_join_masked prefix "the consumer's no-change deploy --verbose"
 IMPORTED_SECRET=$(aws ssm get-parameter --name "${IMPORTED_PARAM}" --region "${REGION}" \
   --query 'Parameter.Value' --output text)
 if [ "${IMPORTED_SECRET}" != "${SECRET_VALUE_1}" ]; then

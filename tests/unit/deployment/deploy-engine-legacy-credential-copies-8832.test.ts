@@ -331,7 +331,7 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
     expect(stateSaves()).toHaveLength(1);
     // A new process: no needle carried over. The migration masked each copy
     // WHOLE; with the key now masked, the positional NoEcho arms record their
-    // own form (`noEchoLeaves`, an inline `x=***` output) once, then settle.
+    // own form (`noEchoLeaves`) once, then settle.
     resetCreateOnlyCredentialNeedles();
     await engine().deploy(STACK, template());
     expect(stateSaves().length).toBeLessThanOrEqual(2);
@@ -340,6 +340,11 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
     await engine().deploy(STACK, template());
     expect(stateSaves()).toHaveLength(settled);
     expect(leaks(OLD)).toEqual([]);
+    // An output joining the key persists `***` whole, never `x=***`: a later
+    // consumer reading `x=***` would send it to AWS as a value.
+    for (const save of stateSaves()) {
+      expect((JSON.parse(save.body) as StackState).outputs).toEqual({ K: '***', J: '***' });
+    }
     // The masked leaves never reach AWS as a value.
     expect(provider.create).not.toHaveBeenCalled();
     expect(provider.update).not.toHaveBeenCalled();

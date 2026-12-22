@@ -1,13 +1,18 @@
-import { describe, it, expect, vi } from 'vite-plus/test';
+import { afterEach, describe, it, expect, vi } from 'vite-plus/test';
 import {
   findCreateOnlyCredentialReads,
   findMaskedCrossStackReads,
   recordUnsentCredentialUpdates,
   renderCreateOnlyCredentialReads,
   renderCredentialIdentityReads,
+  renderMaskedCrossStackReads,
   unsentCredentialKeysOf,
   type CreateOnlyCredentialFindings,
 } from '../../../src/deployment/create-only-credential-reads.js';
+import {
+  noteCreateOnlyCredentials,
+  resetCreateOnlyCredentialNeedles,
+} from '../../../src/deployment/secret-redaction/create-only-credential-copies.js';
 import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints.js';
 import type { RedactedAttributeRead } from '../../../src/deployment/intrinsic-resolver/context/refusals.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -475,6 +480,38 @@ describe('findMaskedCrossStackReads (go-to-k/cdkd#8832)', () => {
     expect(
       await crossStack(importNode, { changeType: 'NO_CHANGE', recreateTargets: new Set(['Param']) })
     ).toBe(1);
+  });
+});
+
+describe('findMaskedCrossStackReads: a credential this run serves feeding a create-only property (go-to-k/cdkd#8832)', () => {
+  const SERVED = 'served-secret-for-identity-check-0001';
+  const SECRET_TYPE = 'AWS::SecretsManager::Secret';
+  afterEach(() => resetCreateOnlyCredentialNeedles());
+  async function identity(property: string, createOnly: string[][]): Promise<unknown[]> {
+    noteCreateOnlyCredentials({
+      Key: { physicalId: 'AKIA', resourceType: KEY_TYPE, properties: {}, attributes: { SecretAccessKey: SERVED } },
+    });
+    return findMaskedCrossStackReads({
+      changes: new Map([['Secret', change('Secret', SECRET_TYPE, 'CREATE')]]),
+      template: {
+        Resources: {
+          Secret: {
+            Type: SECRET_TYPE,
+            Properties: { [property]: { 'Fn::Join': ['-', ['p', { 'Fn::ImportValue': 'exp' }]] } },
+          },
+        },
+      },
+      resolve: () => Promise.resolve(`p-${SERVED}`),
+      createOnlyPaths: () => Promise.resolve(createOnly),
+    });
+  }
+  it('refuses the value under a create-only property', async () => {
+    const found = await identity('Name', [['Name']]);
+    expect(found).toEqual([expect.objectContaining({ consumer: 'Secret', identity: true, display: 'Name' })]);
+    expect(renderMaskedCrossStackReads(found as never)).toContain('Do not name a resource from the secret');
+  });
+  it('leaves it alone under any other property', async () => {
+    expect(await identity('SecretString', [['Name']])).toEqual([]);
   });
 });
 

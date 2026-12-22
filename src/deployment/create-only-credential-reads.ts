@@ -12,6 +12,7 @@ import {
   maskedPropertyInputFingerprintsOf,
 } from './masked-property-fingerprints.js';
 import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
+import { containsCreateOnlyCredential } from './secret-redaction/create-only-credential-copies.js';
 import type { RedactedAttributeRead } from './intrinsic-resolver/context/refusals.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 
@@ -569,6 +570,10 @@ export interface MaskedCrossStackRead {
   consumer: string;
   /** The read's masked description, as the provision's refusal renders it. */
   display: string;
+  /** The nested stack row whose `Outputs.<Key>` it reads, for that read. */
+  nestedRow?: string;
+  /** A credential this run serves feeding a create-only property (`display` is its path). */
+  identity?: true;
 }
 
 /**
@@ -588,9 +593,12 @@ export async function findMaskedCrossStackReads(input: {
   resolve: (node: unknown, reads: RedactedAttributeRead[]) => Promise<unknown>;
   conditions?: Readonly<Record<string, boolean>> | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
+  /** Create-only paths of a type (default: cache or committed snapshot, else a lookup). */
+  createOnlyPaths?: (resourceType: string) => Promise<ReadonlyArray<readonly string[]>>;
 }): Promise<MaskedCrossStackRead[]> {
   const found: MaskedCrossStackRead[] = [];
   const definitions = input.template.Resources ?? {};
+  const pathsOf = input.createOnlyPaths ?? defaultCreateOnlyPaths;
   for (const [consumer, change] of input.changes) {
     if (
       change.changeType !== 'CREATE' &&
@@ -601,10 +609,11 @@ export async function findMaskedCrossStackReads(input: {
     }
     const definition = Object.hasOwn(definitions, consumer) ? definitions[consumer] : undefined;
     if (definition === undefined) continue;
-    for (const node of crossStackReadNodes(definition.Properties, input.conditions)) {
+    for (const { node, path } of crossStackReadNodes(definition.Properties, input.conditions)) {
       const reads: RedactedAttributeRead[] = [];
+      let value: unknown;
       try {
-        await input.resolve(node, reads);
+        value = await input.resolve(node, reads);
       } catch {
         // Any other failure is the provision's to report.
         continue;
@@ -612,13 +621,138 @@ export async function findMaskedCrossStackReads(input: {
       for (const read of reads) {
         if (read.kind === 'cross-stack') found.push({ consumer, display: read.display });
       }
+      // The run that creates the key serves the value (recovered in memory):
+      // feeding a create-only property it would name the resource from the
+      // secret, as a same-stack read is refused for (`identity`). Known by
+      // this process's needles, which the producer's save just noted.
+      if (
+        reads.length === 0 &&
+        containsCreateOnlyCredential(JSON.stringify(value) ?? '') &&
+        (await pathsOf(change.resourceType)).some((createOnly) => pathsOverlap(createOnly, path))
+      ) {
+        found.push({ consumer, display: path.join('.'), identity: true });
+      }
+    }
+    // A nested stack's `Outputs.<Key>` its row records only as `***`, read by
+    // a resource this plan creates while the row itself is left alone: the
+    // child does not run, so nothing produces the value again. Only a CREATE
+    // (or a re-created target): an UPDATE of such a reader may be a
+    // speculative promotion its provision skips unchanged (#3631), so the
+    // provision's refusal stays its judge.
+    if (change.changeType !== 'CREATE' && !(input.recreateTargets?.has(consumer) === true)) {
+      continue;
+    }
+    for (const node of nestedOutputReadNodes(definition.Properties, input.conditions, (id) =>
+      isUntouchedNestedRow(id, definitions, input.changes)
+    )) {
+      const reads: RedactedAttributeRead[] = [];
+      try {
+        await input.resolve(node, reads);
+      } catch {
+        continue;
+      }
+      for (const read of reads) {
+        if (read.kind === 'attribute' && read.logicalId !== undefined) {
+          found.push({ consumer, display: read.display, nestedRow: read.logicalId });
+        }
+      }
     }
   }
   return found;
 }
 
+function isUntouchedNestedRow(
+  id: string,
+  definitions: NonNullable<CloudFormationTemplate['Resources']>,
+  changes: ReadonlyMap<string, ResourceChange>
+): boolean {
+  const definition = Object.hasOwn(definitions, id) ? definitions[id] : undefined;
+  if (definition?.Type !== 'AWS::CloudFormation::Stack') return false;
+  const change = changes.get(id);
+  return change === undefined || change.changeType === 'NO_CHANGE';
+}
+
+/** Every `Fn::GetAtt` of a nested row's `Outputs.<Key>` (`isRow`), on the evaluated `Fn::If` branch. */
+function nestedOutputReadNodes(
+  node: unknown,
+  conditions: Readonly<Record<string, boolean>> | undefined,
+  isRow: (logicalId: string) => boolean
+): unknown[] {
+  const out: unknown[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (value === null || typeof value !== 'object') return;
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 1) {
+      const [name, operand] = entries[0]!;
+      if (name === 'Fn::If') {
+        walkIf(operand, conditions, walk);
+        return;
+      }
+      if (name === 'Fn::GetAtt') {
+        const [target, attribute] =
+          typeof operand === 'string'
+            ? [operand.split('.')[0], operand.split('.').slice(1).join('.')]
+            : Array.isArray(operand)
+              ? [operand[0], operand[1]]
+              : [undefined, undefined];
+        if (
+          typeof target === 'string' &&
+          typeof attribute === 'string' &&
+          attribute.startsWith('Outputs.') &&
+          isRow(target)
+        ) {
+          out.push(value);
+        }
+        return;
+      }
+    }
+    for (const [, child] of entries) walk(child);
+  };
+  walk(node);
+  return out;
+}
+
 /** The refusal text for {@link findMaskedCrossStackReads}'s findings. */
 export function renderMaskedCrossStackReads(reads: readonly MaskedCrossStackRead[]): string {
+  const nested = reads.filter((read) => read.nestedRow !== undefined);
+  const identity = reads.filter((read) => read.identity === true);
+  const crossStack = reads.filter((read) => read.nestedRow === undefined && read.identity !== true);
+  return [
+    ...(identity.length > 0 ? [renderCrossStackIdentityReads(identity)] : []),
+    ...(crossStack.length > 0 ? [renderCrossStackReads(crossStack)] : []),
+    ...(nested.length > 0 ? [renderNestedOutputReads(nested)] : []),
+  ].join('\n');
+}
+
+function renderCrossStackIdentityReads(reads: readonly MaskedCrossStackRead[]): string {
+  const lines = reads.map((read) => `  - ${displayIdent(read.consumer)}.${read.display}`);
+  return (
+    `Cannot name a resource from a credential another stack produces in this run:\n` +
+    `${lines.join('\n')}\n` +
+    `The value is a credential AWS returns only when it is created (an AWS::IAM::AccessKey's ` +
+    `SecretAccessKey), and a create-only property puts it into the resource's physical id or ` +
+    `ARN, where cdkd cannot keep it out of state. Do not name a resource from the secret.`
+  );
+}
+
+function renderNestedOutputReads(reads: readonly MaskedCrossStackRead[]): string {
+  const lines = reads.map((read) => `  - ${displayIdent(read.consumer)} reads ${read.display}`);
+  return (
+    `Cannot create a resource that reads a nested stack output its row holds only as ***:\n` +
+    `${lines.join('\n')}\n` +
+    `The nested stack keeps the value out of state (a credential AWS returns only when it is ` +
+    `created, such as an AWS::IAM::AccessKey's SecretAccessKey, or a NoEcho value), and this ` +
+    `deploy does not run the nested stack, so nothing produces it again. Produce it again in ` +
+    `the same deploy: for an access key, change its Serial property inside the nested stack. ` +
+    `The old key is then deleted, so everything that uses it must switch to the new one.`
+  );
+}
+
+function renderCrossStackReads(reads: readonly MaskedCrossStackRead[]): string {
   const lines = reads.map((read) => `  - ${displayIdent(read.consumer)} reads ${read.display}`);
   return (
     `Cannot create or update a resource that reads a value another stack's state holds ` +
@@ -639,11 +773,12 @@ export function renderMaskedCrossStackReads(reads: readonly MaskedCrossStackRead
 function crossStackReadNodes(
   node: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined
-): unknown[] {
-  const out: unknown[] = [];
-  const walk = (value: unknown): void => {
+): Array<{ node: unknown; path: string[] }> {
+  const out: Array<{ node: unknown; path: string[] }> = [];
+  // `frozen`: inside an intrinsic, whose operands are not property paths.
+  const walk = (value: unknown, path: string[], frozen = false): void => {
     if (Array.isArray(value)) {
-      for (const item of value) walk(item);
+      value.forEach((item, index) => walk(item, frozen ? path : [...path, String(index)], frozen));
       return;
     }
     if (value === null || typeof value !== 'object') return;
@@ -651,16 +786,21 @@ function crossStackReadNodes(
     if (entries.length === 1) {
       const [name, operand] = entries[0]!;
       if (name === 'Fn::If') {
-        walkIf(operand, conditions, walk);
+        walkIf(operand, conditions, (branch) => walk(branch, path, frozen));
         return;
       }
       if (name === 'Fn::ImportValue' || name === 'Fn::GetStackOutput') {
-        out.push(value);
+        out.push({ node: value, path });
+        return;
+      }
+      if (name.startsWith('Fn::')) {
+        // Inside an intrinsic the property path stays the leaf's.
+        walk(operand, path, true);
         return;
       }
     }
-    for (const [, child] of entries) walk(child);
+    for (const [key, child] of entries) walk(child, frozen ? path : [...path, key], frozen);
   };
-  walk(node);
+  walk(node, []);
   return out;
 }

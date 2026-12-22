@@ -174,13 +174,18 @@ describe('needle spellings (go-to-k/cdkd#8832)', () => {
     }
   );
 
-  it('never masks a physicalId, at any depth', () => {
+  it("never masks a record's physicalId, at any depth", () => {
     noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
     const node = {
       resources: {
         Legacy: { physicalId: EMBED, resourceType: 'AWS::SSM::Parameter', properties: { V: EMBED } },
       },
-      orphans: [{ logicalId: 'O', state: { physicalId: SECRET, properties: { V: SECRET } } }],
+      orphans: [
+        {
+          logicalId: 'O',
+          state: { physicalId: SECRET, resourceType: 'AWS::SSM::Parameter', properties: { V: SECRET } },
+        },
+      ],
     };
     const { value, masked } = maskCreateOnlyCredentialCopiesCounted(node);
     expect(masked).toBe(2);
@@ -188,6 +193,37 @@ describe('needle spellings (go-to-k/cdkd#8832)', () => {
     expect(value.resources.Legacy.properties.V).toBe('***');
     expect(value.orphans[0]!.state.physicalId).toBe(SECRET);
     expect(value.orphans[0]!.state.properties.V).toBe('***');
+  });
+
+  it('masks a physicalId key inside a value bag (an output, a property): only a record is spared', () => {
+    noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
+    const node = {
+      outputs: { physicalId: EMBED },
+      resources: { R: { physicalId: 'p', resourceType: 'X::Y::Z', properties: { physicalId: EMBED } } },
+    };
+    const { value } = maskCreateOnlyCredentialCopiesCounted(node);
+    expect(value.outputs.physicalId).toBe('***');
+    expect(value.resources.R.properties.physicalId).toBe('***');
+    expect(value.resources.R.physicalId).toBe('p');
+  });
+
+  it('takes no needle from an object shaped like a key record inside a value bag', () => {
+    const lookalike = 'public-value-not-a-secret-0123';
+    noteCreateOnlyCredentials({
+      resources: {
+        // A real key opens the fast-path gate, so the walk does reach the bags.
+        Key: keyRecord(SECRET),
+        Custom: {
+          physicalId: 'c',
+          resourceType: 'Custom::Thing',
+          properties: { Data: { resourceType: 'AWS::IAM::AccessKey', attributes: { SecretAccessKey: lookalike } } },
+          attributes: { Nested: { resourceType: 'AWS::IAM::AccessKey', attributes: { SecretAccessKey: lookalike } } },
+        },
+      },
+      outputs: { O: { resourceType: 'AWS::IAM::AccessKey', attributes: { SecretAccessKey: lookalike } } },
+    });
+    expect(containsCreateOnlyCredential(SECRET)).toBe(true);
+    expect(containsCreateOnlyCredential(lookalike)).toBe(false);
   });
 
   it('counts each masked leaf and returns the same object when none matched', () => {
@@ -241,9 +277,9 @@ describe('maskCreateOnlyCredentialText (go-to-k/cdkd#8832)', () => {
     );
   });
 
-  it('keeps a JSON body whose needle sits only in a physicalId byte for byte', () => {
+  it("keeps a JSON body whose needle sits only in a record's physicalId byte for byte", () => {
     noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
-    const body = JSON.stringify({ physicalId: EMBED });
+    const body = JSON.stringify({ physicalId: EMBED, resourceType: 'AWS::SSM::Parameter' });
     expect(maskCreateOnlyCredentialText(body)).toBe(body);
   });
 });

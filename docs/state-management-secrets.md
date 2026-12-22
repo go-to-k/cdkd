@@ -421,15 +421,17 @@ After the deploy that created the key, cdkd cannot supply the value again.
 
 | Change to a resource that reads the secret | What cdkd does |
 | --- | --- |
-| Created after the key exists, in this or another stack | Refused before any AWS write |
-| Replaced | Refused before any AWS write |
-| The property holding the secret changes | Refused before any AWS write |
-| An `AWS::SecretsManager::Secret` whose `SecretString` is the secret alone, other properties change | Updated; `SecretString` is not sent |
-| Any other reader, other properties change | Refused before any AWS write |
+| Created after the key exists, in this or another stack | Refused before any resource is created or changed |
+| Replaced | Refused before any resource is created or changed |
+| The property holding the secret changes | Refused before any resource is created or changed |
+| An `AWS::SecretsManager::Secret` in the key's stack whose `SecretString` is the secret alone, other properties change | Updated; `SecretString` is not sent |
+| Any other reader, or such a secret in another stack, other properties change | Refused before any resource is created or changed |
+| Created to read a nested stack's output holding the secret, while the nested stack does not change | Refused before any resource is created or changed |
 | A property that names the resource (create-only) reads the secret | Refused, even on the key's first deploy |
 
 `cdkd diff` prints the same message for each refusal. To proceed, create a new
-key in the same deploy by changing the key's `Serial` property: its readers
+key in the same deploy by changing the key's `Serial` property (inside the
+nested stack when the key lives there). Its readers
 take the new secret and the old key is deleted, so everything using the old
 secret must switch to the new one. A reader in another stack gets the new
 value only when both stacks deploy in one run (`cdkd deploy --all`).

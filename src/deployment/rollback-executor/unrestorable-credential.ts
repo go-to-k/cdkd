@@ -81,9 +81,16 @@ export function unrestorableCredentialProducers(
   if (producers.size === 0 || op.changeType !== 'UPDATE' || isReplacementOp(op)) return [];
   const baseline = op.previousState;
   if (baseline === undefined) return [];
-  const maskedMarked = (noEchoLeavesOf(baseline) ?? []).some((coordinate) =>
-    holdsMaskLeaf(valueAtCoordinate(baseline.properties, coordinate))
-  );
+  // Any mask in the baseline, not only at a `noEchoLeaves` coordinate: a
+  // read whose attribute name a parameter chooses is masked with no
+  // coordinate recorded, and a mask-to-mask match there would pass the revert
+  // and leave the reader on a key the rollback deletes. Fails closed: a
+  // reader holding an unrelated mask beside a discarded producer is refused
+  // too.
+  const maskedMarked =
+    (noEchoLeavesOf(baseline) ?? []).some((coordinate) =>
+      holdsMaskLeaf(valueAtCoordinate(baseline.properties, coordinate))
+    ) || holdsMaskLeaf(baseline.properties);
   if (!maskedMarked) return [];
   return [...revertReferences(op, stateResources)]
     .filter((id) => id !== op.logicalId && producers.has(id))

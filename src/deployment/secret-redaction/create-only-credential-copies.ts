@@ -43,6 +43,8 @@ export function resetCreateOnlyCredentialNeedles(): void {
  */
 const CREDENTIAL_NEEDLE_FLOOR = Math.max(MIN_NEEDLE_LENGTH, 16);
 
+const RECORD_PHYSICAL_ID = 'physicalId';
+
 const CREDENTIAL_TYPES: readonly string[] = Object.keys(CREATE_ONLY_CREDENTIAL_ATTRIBUTES);
 
 /**
@@ -96,6 +98,18 @@ function mayHoldCreateOnlyCredential(node: unknown): boolean {
   );
 }
 
+/** Keys whose value is a value bag, not a container of records. */
+const VALUE_CONTAINER_KEYS: ReadonlySet<string> = new Set([
+  'properties',
+  'observedProperties',
+  'attributes',
+  'attemptedProperties',
+  'forwardUnsettledValues',
+  'outputs',
+  'previousOutputs',
+  'metadata',
+]);
+
 /** The plaintext create-only credentials held in records under `node`. */
 function plaintextCredentialsIn(node: unknown): Set<string> {
   const found = new Set<string>();
@@ -124,7 +138,12 @@ function plaintextCredentialsIn(node: unknown): Set<string> {
         }
       }
     }
-    for (const child of Object.values(value as Record<string, unknown>)) walk(child);
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      // A VALUE bag is never a record: an object shaped like a key record
+      // inside a property, an attribute or an output (a custom resource's
+      // `Data`) must not register its strings as process-wide needles.
+      if (!VALUE_CONTAINER_KEYS.has(key)) walk(child);
+    }
   };
   walk(node);
   return found;
@@ -205,7 +224,7 @@ export function maskCreateOnlyCredentialCopiesCounted<T>(node: T): { value: T; m
   let masked = 0;
   const walk = (value: unknown, key: string | undefined): unknown => {
     if (typeof value === 'string') {
-      if (key === 'physicalId' || !containsCreateOnlyCredential(value)) return value;
+      if (key === RECORD_PHYSICAL_ID || !containsCreateOnlyCredential(value)) return value;
       masked += 1;
       return SECRET_MASK;
     }
@@ -215,8 +234,11 @@ export function maskCreateOnlyCredentialCopiesCounted<T>(node: T): { value: T; m
     }
     if (value !== null && typeof value === 'object') {
       let out: Record<string, unknown> | undefined;
+      // Only a RECORD's own `physicalId` is spared; the same key in a value
+      // bag (an output, a property) is masked like any other leaf.
+      const isRecord = typeof (value as { resourceType?: unknown }).resourceType === 'string';
       for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
-        const next = walk(child, childKey);
+        const next = walk(child, isRecord ? childKey : undefined);
         if (next !== child) {
           out ??= { ...(value as Record<string, unknown>) };
           out[childKey] = next;
