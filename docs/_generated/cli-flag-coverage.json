@@ -2571,7 +2571,6 @@
         "rds-fix-forward-orphan",
         "remove-protection",
         "resource-timeout-stops-retries",
-        "rollback-skip-delete-first",
         "schema-v14-to-v15-migration",
         "stream-delete-redeploy",
         "verified-access-endpoint-policy"
