@@ -448,6 +448,55 @@ describe('findStatefulTemplateReplacementRefusals - population (go-to-k/cdkd#796
   }
 });
 
+// go-to-k/cdkd#8844: two rows on one resource. One row the plan can settle is
+// enough, whatever the other is; a prefix rename yields to an unreadable row.
+describe('findStatefulTemplateReplacementRefusals - pairs of rows (go-to-k/cdkd#8844)', () => {
+  const UNREADABLE: ReadonlySet<Shape> = new Set([
+    'legacy-spelling',
+    'masked-old',
+    'masked-span-new',
+    'reference-new',
+    'intrinsic-new',
+  ]);
+  for (const first of SHAPES) {
+    for (const second of SHAPES) {
+      it(`${first} + ${second}`, () => {
+        for (const resourceType of STATEFUL_TYPES) {
+          const a = changeOf(first, resourceType);
+          const b = changeOf(second, resourceType);
+          const change: ResourceChange = {
+            ...a,
+            ...b,
+            resourceType: first === 'type-change' ? a.resourceType : b.resourceType,
+            currentProperties: { Name: 'a', Other: 'a' },
+            propertyChanges: [
+              ...(a.propertyChanges ?? []),
+              ...(b.propertyChanges ?? []).map((pc) => ({ ...pc, path: 'Other' })),
+            ],
+          };
+          const record = rec('r-old', resourceType, { Name: 'a', Other: 'a' }, []);
+          const pair = [first, second];
+          const certain =
+            pair.includes('type-change') ||
+            pair.includes('certain') ||
+            (pair.includes('prefix-rename') && !pair.some((shape) => UNREADABLE.has(shape)));
+          const found = findStatefulTemplateReplacementRefusals({
+            changes: new Map([['R', change]]),
+            state: { resources: { R: record } },
+            template: { Resources: { R: { Type: change.resourceType } } },
+            stackRegion: REGION,
+            replace: false,
+          });
+          expect({ resourceType, refused: found.length > 0 }).toEqual({
+            resourceType,
+            refused: certain && guardRefuses(change, record),
+          });
+        }
+      });
+    }
+  }
+});
+
 describe('findStatefulTemplateReplacementRefusals - accepted create-only drops (#2790)', () => {
   const find = (record: ResourceState) =>
     findStatefulTemplateReplacementRefusals({

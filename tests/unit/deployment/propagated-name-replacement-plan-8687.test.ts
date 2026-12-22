@@ -611,7 +611,7 @@ describe('isNameDerivedPropagatedReplacement - reader shapes (go-to-k/cdkd#8687)
     expect(certainOf({ Ref: 'P' }, readerRow({}, value))).toEqual({ certain: true, refused: true });
   });
 
-  it('keeps the whole resource to the deploy when another replacing row cannot settle', () => {
+  it('refuses a proven reader row beside a replacing row that cannot settle', () => {
     const reader: ResourceChange = {
       logicalId: 'R',
       changeType: 'UPDATE',
@@ -636,13 +636,13 @@ describe('isNameDerivedPropagatedReplacement - reader shapes (go-to-k/cdkd#8687)
       template: {
         Resources: {
           R: { Type: READER_TYPE, Properties: { SourceArn: { Ref: 'P' } } },
-          P: { Type: BUS_TYPE, Properties: {} },
+          P: { Type: BUS_TYPE, Properties: { Name: 'new-name' } },
         },
       },
       stackRegion: REGION,
       replace: false,
     });
-    expect(found).toEqual([]);
+    expect(found).toEqual([expect.stringMatching(/^R \(.*requires replacement/)]);
   });
 });
 

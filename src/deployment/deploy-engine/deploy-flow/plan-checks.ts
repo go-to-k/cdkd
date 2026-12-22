@@ -426,26 +426,15 @@ export function findStatefulTemplateReplacementRefusals(input: {
     if (acceptedCreateOnlyDropsOf(record).size > 0) continue;
     const typeChanged = record.resourceType !== change.resourceType;
     const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
-    // go-to-k/cdkd#8687: a reference to a resource renamed by a literal
-    // create-only change, through a read that embeds the name, moves for
-    // certain, though its new value is still the reading intrinsic.
-    const nameDerived = new Set(
-      replacing.filter((pc) => isNameDerivedPropagatedReplacement(pc, logicalId, input))
+    // One settled row is enough: the resource's guard refuses whatever the others resolve to.
+    const settled = replacing.some(
+      (pc) =>
+        isNameDerivedPropagatedReplacement(pc, logicalId, input) ||
+        (isCertainReplacement(pc) && !planCannotSettle(pc))
     );
-    const certain =
-      typeChanged ||
-      change.prefixRename !== undefined ||
-      replacing.some(isCertainReplacement) ||
-      nameDerived.size > 0;
-    if (!certain) continue;
-    // A replacing value the plan cannot read is settled at the resource:
-    // a masked or `NoEcho` value by a readback or its fingerprints and MACs
-    // (go-to-k/cdkd#7050), a stored reference by the legacy-spelling repair
-    // (go-to-k/cdkd#7037), an intrinsic once it resolves. The guard there
-    // still refuses whatever stays a replacement.
-    if (!typeChanged && replacing.some((pc) => !nameDerived.has(pc) && planCannotSettle(pc))) {
-      continue;
-    }
+    // The deploy may still settle an unreadable value as unchanged, with no replacement at all.
+    const renamed = change.prefixRename !== undefined && !replacing.some(planCannotSettle);
+    if (!typeChanged && !settled && !renamed) continue;
     try {
       refuseStatefulPropertyReplacement(
         {

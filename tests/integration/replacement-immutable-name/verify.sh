@@ -175,7 +175,7 @@ echo "==> Pre-run cleanup"
 cleanup
 
 # --- Phase 1: deploy v1 -----------------------------------------------
-echo "==> Phase 1: deploy v1 (6 resources)"
+echo "==> Phase 1: deploy v1"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -226,6 +226,41 @@ alarm_exists "${STACK}-alarm-v2" && { echo "FAIL: alarm-v2 exists after the refu
 stream_live  "${STACK}-stream-v1" || { echo "FAIL: stream-v1 gone after the refused Phase 1b" >&2; exit 1; }
 sm_live      "${STACK}-sm-v1"     || { echo "FAIL: sm-v1 gone after the refused Phase 1b" >&2; exit 1; }
 echo "    refused at the plan: no create, no rollback, v1 intact"
+
+# --- Phase 1c: a certain row beside one the plan cannot read (#8844) ----
+# Only the state machine version is refused: its literal Description changes, and
+# its StateMachineRevisionId is a GetAtt of the state machine updated beside it.
+# Before #8844 the unread row left the refusal to the resource, after that update.
+echo "==> Phase 1c: a literal and an unresolved replacing change together refuse at the plan"
+sm_revision() {
+  aws stepfunctions describe-state-machine --region "${REGION}" --state-machine-arn "$1" \
+    --query '[revisionId, definition]' --output json
+}
+SM_ARN="$(aws stepfunctions list-state-machines --region "${REGION}" \
+  --query "stateMachines[?name=='${STACK}-sm-v1'].stateMachineArn | [0]" --output text)"
+SM_BEFORE="$(sm_revision "${SM_ARN}")"
+MIXED_LOG="$(mktemp)"
+CDKD_TEST_MIXED=true node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${MIXED_LOG}" 2>&1 \
+  || { echo "FAIL: cdkd diff exited non-zero in Phase 1c" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
+grep -q 'cdkd deploy refuses this stateful replacement at its plan, before any change' "${MIXED_LOG}" \
+  || { echo "FAIL: Phase 1c diff did not warn about the stateful refusal" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
+if CDKD_TEST_MIXED=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${MIXED_LOG}" 2>&1; then
+  echo "FAIL: Phase 1c deploy without --force-stateful-recreation succeeded" >&2; cat "${MIXED_LOG}" >&2; exit 1
+fi
+grep -q 'SMVersion (AWS::StepFunctions::StateMachineVersion) requires replacement (immutable property changed' "${MIXED_LOG}" \
+  || { echo "FAIL: Phase 1c deploy did not refuse the version" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
+if grep -qE 'updated|Creating new|Rolling back' "${MIXED_LOG}"; then
+  echo "FAIL: Phase 1c deploy touched resources before refusing (refusal was not at the plan)" >&2
+  cat "${MIXED_LOG}" >&2; exit 1
+fi
+rm -f "${MIXED_LOG}"
+# An update and its rollback leave another revision id behind.
+SM_AFTER="$(sm_revision "${SM_ARN}")"
+[ "${SM_AFTER}" = "${SM_BEFORE}" ] \
+  || { echo "FAIL: Phase 1c the refused deploy changed the state machine: ${SM_BEFORE} -> ${SM_AFTER}" >&2; exit 1; }
+echo "    refused at the plan: the state machine was not touched"
 
 # --- Phase 2: rename -> v2 (must REPLACE) -----------------------------
 # stream (Kinesis), secret (SecretsManager) and param (SSM) are stateful types,
