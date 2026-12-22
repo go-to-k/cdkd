@@ -23,9 +23,9 @@
    Code map:
      Send     delete.ts:724 the DeleteResource of each attempt
      GiveUp   the handler's FAILED NotStabilized verdict
-              (isUnsettledDeleteFailure, handler-settle.ts:59)
+              (isUnsettledDeleteFailure, handler-settle.ts:60)
      Resend   delete.ts:890 re-sent while resends < Budget
-              (UNSETTLED_DELETE_RESENDS, handler-settle.ts:63), after the
+              (UNSETTLED_DELETE_RESENDS, handler-settle.ts:64), after the
               wait at delete.ts:904
      FalseNotFound  the handler's NotFound while a holder keeps the resource
               (`held`).  ConfirmNotFound (main): delete.ts:808 ->
@@ -34,7 +34,7 @@
               nfResends < NfBudget (FALSE_NOT_FOUND_RESENDS), else refused
               (:37).  Before #8713 the NotFound was taken as gone.
      Gone     a SUCCESS, or a re-send answered NotFound (the gone arm)
-     Budget is per RESOURCE (takeUnsettledDeleteResend, handler-settle.ts:73):
+     Budget is per RESOURCE (takeUnsettledDeleteResend, handler-settle.ts:74):
      every caller that retries delete() shares it, so one run is this model.
      Not modelled: the 15 min window (UNSETTLED_DELETE_WINDOW_MS) that also
      ends the re-sends, and the --remove-protection latch a re-send keeps

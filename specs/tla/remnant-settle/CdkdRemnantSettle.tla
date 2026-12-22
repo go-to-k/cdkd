@@ -21,13 +21,13 @@
               (#8375). The same name can now belong to another canary.
      Send     create.ts:571 deleteRemnantOnceSettled: one delete per attempt
      Refused  create.ts:579 a handler refusal with a settling code
-              (isSettlingDeleteRefusal, handler-settle.ts:51) other than
+              (isSettlingDeleteRefusal, handler-settle.ts:52) other than
               not-found is re-sent after the next
               REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:593 (Budget =
               its length, 4); a Ctrl-C during that wait ends it
      Not re-sent here: a NotStabilized refusal (create.ts:582):
               delete() spends the resource's shared re-send budget on it, so
-              the two schedules never nest (handler-settle.ts:73).
+              the two schedules never nest (handler-settle.ts:74).
      Missing  create.ts:482-504 only CodeDeploy naming the missing group
               itself permits a retry after a message-only miss (#1252).
               No such message confirms a delete for a companion sweep.
