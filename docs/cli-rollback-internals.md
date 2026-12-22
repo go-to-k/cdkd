@@ -157,8 +157,8 @@ a later `cdkd rollback` refuses it.
 
 Before re-adopting an old resource AWS still reports, the rollback compares
 the AWS-assigned id its old record carries, where its type has one (an IAM
-role's `RoleId`, a managed policy's `PolicyId`, a DynamoDB table's `TableId`,
-an RDS instance's `DbiResourceId` or cluster's `DBClusterResourceId`), or,
+role's `RoleId`, a managed policy's `PolicyId`, a DynamoDB table's or
+global table's `TableId`, an RDS instance's `DbiResourceId` or cluster's `DBClusterResourceId`), or,
 for a log group, Step Functions state machine or ECR repository, the creation
 time cdkd records for it: a different value is refused, since another resource
 took the name. A resource whose physical id AWS assigns to it alone (a

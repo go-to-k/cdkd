@@ -76,6 +76,8 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
 }));
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { replayStackRecordsView, withStackRecords } from '../../../src/deployment/stack-records-scope.js';
+import type { ResourceState } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::EC2::Instance';
 type Bag = Record<string, unknown>;
@@ -171,6 +173,23 @@ describe('Cloud Control instance updates: undeclared volumes kept (#8705), a fai
     expect(patches()[0]).toEqual([
       { op: 'add', path: '/Volumes', value: [outside, ROOT, { Device: '/dev/sdf', VolumeId: 'vol-new' }] },
     ]);
+  });
+
+  it.each([
+    ['i-1', [SDF, ROOT]],
+    ['i-other', [ROOT]],
+  ])('#8920: a dropped volume a surviving VolumeAttachment to %s names', async (InstanceId, sent) => {
+    const attachment = {
+      resourceType: 'AWS::EC2::VolumeAttachment',
+      physicalId: 'vol-f|i-1',
+      properties: { InstanceId, VolumeId: 'vol-f', Device: '/dev/sdf' },
+      attributes: {},
+      dependencies: [],
+    } as unknown as ResourceState;
+    await withStackRecords(replayStackRecordsView({ Att: attachment }), () =>
+      deploy({ ...base }, { ...base, Volumes: [SDF] })
+    );
+    expect(patches()[0]).toEqual([{ op: 'add', path: '/Volumes', value: sent }]);
   });
 
   it('#8705: a read that fails refuses before anything is sent', async () => {
