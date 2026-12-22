@@ -33,7 +33,7 @@ function globToRegExp(glob: string): RegExp {
 const LISTED = /(?<![\w./-])((?:src|docs|tests)\/[\w./-]+\.(?:ts(?![\w#])|md(?!\w)))/g;
 const CITATION = /(?<![\w./#-])([\w./-]+\.ts)?#([A-Za-z_$][\w$]*)/g;
 const MALFORMED_CITATION = /\.ts#(?![A-Za-z_$])|(?<![\w])#[A-Za-z_$][\w$]*\.+\w+|\.ts#[\w$]+\.+\w+/g;
-const LINE_CITATION = /\.(?:ts|md):\d|#\w+:\d|(?<=[\s(`]):\d+|, (?!20\d\d-\d\d\b)\d{2,}-\d{2,}/g;
+const LINE_CITATION = /\.(?:ts|md):\d|#\w+:\d|(?<=[\s(]):\d+|, (?!20\d\d-\d\d\b)\d{2,}-\d{2,}/g;
 
 // Still cited by line: convert a model when it is next edited, and drop it here.
 const LINE_CITED: ReadonlySet<string> = new Set([
@@ -167,7 +167,6 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
     'dag-executor.ts#dispatch, 209-213',
     'dag-executor.ts#dispatch:209',
     'dag-executor.ts#dispatch and :7',
-    '`:40`',
     'docs/provider-rules.md:412',
     'dag-executor.ts# dispatch',
     'dag-executor.ts#noSuchName',
@@ -181,8 +180,8 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
     expect(badCitations(`(${cite})`, ['src/deployment/dag-executor.ts'])).not.toEqual([]);
   });
 
-  it('accepts a symbol, a repeated file and a date', () => {
-    const text = '(dag-executor.ts#dispatch, #halted, 2026-12-18, #8750)';
+  it('accepts a symbol, a repeated file, a date and a version', () => {
+    const text = '(dag-executor.ts#dispatch, #halted, 2026-12-18, #8750, `:2`)';
     expect(badCitations(text, ['src/deployment/dag-executor.ts'])).toEqual([]);
   });
 
