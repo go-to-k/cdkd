@@ -1559,6 +1559,7 @@
     "AWS::ResilienceHub::App": [["Name"]],
     "AWS::ResilienceHub::ResiliencyPolicy": [],
     "AWS::ResilienceHubV2::Policy": [["KmsKeyId"],["Name"]],
+    "AWS::ResilienceHubV2::ScoringConfiguration": [],
     "AWS::ResilienceHubV2::Service": [["KmsKeyId"],["Name"],["Regions"]],
     "AWS::ResilienceHubV2::ServiceFunction": [["ServiceArn"]],
     "AWS::ResilienceHubV2::System": [["KmsKeyId"],["Name"]],

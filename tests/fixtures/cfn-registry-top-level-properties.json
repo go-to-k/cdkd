@@ -1559,6 +1559,7 @@
     "AWS::ResilienceHub::App": [["AppArn"],["AppAssessmentSchedule"],["AppTemplateBody"],["Description"],["DriftStatus"],["EventSubscriptions"],["Name"],["PermissionModel"],["ResiliencyPolicyArn"],["ResourceMappings"],["Tags"]],
     "AWS::ResilienceHub::ResiliencyPolicy": [["DataLocationConstraint"],["Policy"],["PolicyArn"],["PolicyDescription"],["PolicyName"],["Tags"],["Tier"]],
     "AWS::ResilienceHubV2::Policy": [["AssociatedServiceCount"],["AvailabilitySlo"],["CreatedAt"],["DataRecovery"],["Description"],["KmsKeyId"],["MultiAz"],["MultiRegion"],["Name"],["PolicyArn"],["SharingEnabled"],["Tags"],["UpdatedAt"]],
+    "AWS::ResilienceHubV2::ScoringConfiguration": [["AccountId"],["Scope"],["ScoreThresholds"],["Signals"],["Source"],["Status"],["UpdatedAt"]],
     "AWS::ResilienceHubV2::Service": [["Assertions"],["AssociatedSystems"],["CreatedAt"],["DependencyDiscovery"],["Description"],["DevOpsAgentConfiguration"],["EffectivePolicyValues"],["InputSources"],["KmsKeyId"],["Name"],["PermissionModel"],["PolicyArn"],["Regions"],["ReportConfiguration"],["ServiceArn"],["Tags"],["UpdatedAt"]],
     "AWS::ResilienceHubV2::ServiceFunction": [["CreatedAt"],["Criticality"],["Description"],["Name"],["ResourceCount"],["ServiceArn"],["ServiceFunctionId"],["Source"],["UpdatedAt"]],
     "AWS::ResilienceHubV2::System": [["CreatedAt"],["Description"],["KmsKeyId"],["Name"],["SharingEnabled"],["SystemArn"],["SystemId"],["Tags"],["UpdatedAt"]],

@@ -1559,6 +1559,7 @@
     "AWS::ResilienceHub::App": {"combinator":{},"orphan":{}},
     "AWS::ResilienceHub::ResiliencyPolicy": {"combinator":{},"orphan":{}},
     "AWS::ResilienceHubV2::Policy": {"combinator":{},"orphan":{}},
+    "AWS::ResilienceHubV2::ScoringConfiguration": {"combinator":{},"orphan":{}},
     "AWS::ResilienceHubV2::Service": {"combinator":{},"orphan":{}},
     "AWS::ResilienceHubV2::ServiceFunction": {"combinator":{},"orphan":{}},
     "AWS::ResilienceHubV2::System": {"combinator":{},"orphan":{}},

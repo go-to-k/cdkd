@@ -2164,6 +2164,7 @@ export const TOP_LEVEL_REQUIRED: ReadonlyMap<string, readonly string[]> = new Ma
   ['AWS::ResilienceHub::App', ['AppTemplateBody', 'Name', 'ResourceMappings']],
   ['AWS::ResilienceHub::ResiliencyPolicy', ['Policy', 'PolicyName', 'Tier']],
   ['AWS::ResilienceHubV2::Policy', ['Name']],
+  ['AWS::ResilienceHubV2::ScoringConfiguration', ['ScoreThresholds', 'Signals']],
   ['AWS::ResilienceHubV2::Service', ['Name', 'Regions']],
   ['AWS::ResilienceHubV2::ServiceFunction', ['Criticality', 'Name', 'ServiceArn']],
   ['AWS::ResilienceHubV2::System', ['Name']],
@@ -24273,6 +24274,10 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'Tags',
       'UpdatedAt',
     ],
+  ],
+  [
+    'AWS::ResilienceHubV2::ScoringConfiguration',
+    ['AccountId', 'Scope', 'ScoreThresholds', 'Signals', 'Source', 'Status', 'UpdatedAt'],
   ],
   [
     'AWS::ResilienceHubV2::Service',

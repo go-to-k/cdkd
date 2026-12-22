@@ -1559,6 +1559,7 @@
     "AWS::ResilienceHub::App": [["AppArn"],["DriftStatus"]],
     "AWS::ResilienceHub::ResiliencyPolicy": [["PolicyArn"]],
     "AWS::ResilienceHubV2::Policy": [["AssociatedServiceCount"],["CreatedAt"],["PolicyArn"],["UpdatedAt"]],
+    "AWS::ResilienceHubV2::ScoringConfiguration": [["AccountId"],["Source"],["Status"],["UpdatedAt"]],
     "AWS::ResilienceHubV2::Service": [["CreatedAt"],["EffectivePolicyValues"],["ServiceArn"],["UpdatedAt"]],
     "AWS::ResilienceHubV2::ServiceFunction": [["CreatedAt"],["ResourceCount"],["ServiceFunctionId"],["Source"],["UpdatedAt"]],
     "AWS::ResilienceHubV2::System": [["CreatedAt"],["SystemArn"],["SystemId"],["UpdatedAt"]],

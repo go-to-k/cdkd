@@ -6034,6 +6034,10 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     [['AssociatedServiceCount'], ['CreatedAt'], ['PolicyArn'], ['UpdatedAt']],
   ],
   [
+    'AWS::ResilienceHubV2::ScoringConfiguration',
+    [['AccountId'], ['Source'], ['Status'], ['UpdatedAt']],
+  ],
+  [
     'AWS::ResilienceHubV2::Service',
     [['CreatedAt'], ['EffectivePolicyValues'], ['ServiceArn'], ['UpdatedAt']],
   ],
