@@ -244,6 +244,9 @@ describe('a mixed update of an environment, whose generated prefix decides the o
       const result = await provider.update('R', arn, type, desired, previous, {
         replayingState: true,
         unsettledProperties: new Set(unsettled),
+        // The restored record's snapshot showed them, so a missing one is not held.
+        restoredReadModelKeys: new Set(unsettled),
+        restoredObservedProperties: desired,
       });
       expect(undone).toBe(true);
       expect(note).not.toHaveBeenCalled();
@@ -275,7 +278,10 @@ describe('a mixed update of an environment, whose generated prefix decides the o
     expect(model['Tags']).toEqual([foreign, ...env('old', '1').Tags]);
   });
 
-  it('a revert of another property beside the tags is sent through Cloud Control again, never the tag step', async () => {
+  it.each([
+    ['another property', { Description: undefined }],
+    ['the tags', { Tags: [{ Key: 'P', Value: '2' }] }],
+  ])('a revert of both, of which %s is undone late, is sent through Cloud Control again', async (_, late) => {
     environment('bd1276f7-9d97-47a7-bba3-d9a1dfcb99f5');
     const failed = { EnvironmentName: 'n', Tags: [{ Key: 'P', Value: '2' }] };
     delete model['Description'];
@@ -284,10 +290,7 @@ describe('a mixed update of an environment, whose generated prefix decides the o
       env('old', '1'),
       failed,
       ['Description', 'Tags'],
-      () => {
-        delete model['Description'];
-        model['Tags'] = failed.Tags;
-      }
+      () => Object.assign(model, late)
     );
     expect(result.leftUnsettled).toBeUndefined();
     expect(updates()).toHaveLength(2);
