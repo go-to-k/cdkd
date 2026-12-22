@@ -13,10 +13,8 @@ import {
   type OwnUnsettled,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
-import {
-  CLASSIC_ELB_RESOURCE_TYPE,
-  takePreWriteAttachments,
-} from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
+import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
+import { takePreWriteAttachments } from '../../provisioning/cloud-control/elb-classic-pre-write.js';
 import {
   attachedOnlyPorts,
   ownedForwardSide,

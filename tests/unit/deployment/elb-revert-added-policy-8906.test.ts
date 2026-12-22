@@ -12,9 +12,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import {
   holdsDesiredAttachments,
-  notePreWriteAttachments,
   planClassicElbDetaches,
-  takePreWriteAttachments,
   prepareClassicElbUpdate,
   stickinessPoliciesToDelete,
   type ClassicElbAttachments,
@@ -24,6 +22,10 @@ import {
   attachedOnlyPorts,
   ownedForwardSide,
 } from '../../../src/provisioning/cloud-control/elb-classic-ownership.js';
+import {
+  notePreWriteAttachments,
+  takePreWriteAttachments,
+} from '../../../src/provisioning/cloud-control/elb-classic-pre-write.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
 

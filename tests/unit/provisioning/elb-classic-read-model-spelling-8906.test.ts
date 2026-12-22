@@ -34,7 +34,7 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { classicElbListenersShown } from '../../../src/provisioning/cloud-control/elb-classic-ownership.js';
-import { takePreWriteAttachments } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { takePreWriteAttachments } from '../../../src/provisioning/cloud-control/elb-classic-pre-write.js';
 import {
   classicElbPoliciesHeld,
   confirmLateApplyRevert,

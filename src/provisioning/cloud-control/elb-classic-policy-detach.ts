@@ -8,6 +8,7 @@ import {
   continueAfterDeadline,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
+import { notePreWriteAttachments } from './elb-classic-pre-write.js';
 
 /**
  * ELB refuses deleting an attached policy and Cloud Control cannot detach (read model shows
@@ -320,12 +321,7 @@ function changedPolicies(before: Map<string, Bag>, after: Map<string, Bag>): Set
   return changed;
 }
 
-/** Only a policy AWS holds as a failed update defined it is that update's, not an out-of-band twin. */
-function unheldAsDefined(name: string, policy: Bag, live: ClassicElbAttachments): boolean {
-  return live.stickinessDefinitions?.get(name) !== spellingOf(policy);
-}
-
-/** Stickiness names only a failed update's side declared that AWS holds with another definition. */
+/** Side-only stickiness names AWS holds with another definition: an out-of-band twin, not the update's. */
 function sideOnlyTwins(
   previous: Bag,
   desired: Bag,
@@ -337,7 +333,7 @@ function sideOnlyTwins(
   for (const side of sides ?? []) {
     for (const [name, policy] of declaredPolicies(side)) {
       if (known.has(name) || !STICKINESS_TYPES.has(String(policy['PolicyType']))) continue;
-      if (unheldAsDefined(name, policy, live)) out.add(name);
+      if (live.stickinessDefinitions?.get(name) !== spellingOf(policy)) out.add(name);
     }
   }
   return out;
@@ -370,7 +366,8 @@ export function stickinessPoliciesToDelete(
         if (!before.has(name)) before.set(name, kept);
         continue;
       }
-      if (before.has(name) || unheldAsDefined(name, policy, live)) continue;
+      if (before.has(name) || live.stickinessDefinitions?.get(name) !== spellingOf(policy))
+        continue;
       before.set(name, policy);
     }
   }
@@ -821,28 +818,6 @@ export interface ClassicElbUpdateFinish {
   reattach(): Promise<void>;
   restoreDetached(): Promise<void>;
   destroy(): void;
-}
-
-/** What ELB attached just before a forward update wrote, for its automatic rollback in this process. */
-const preWriteAttachments = new Map<string, ClassicElbAttachments>();
-
-export function notePreWriteAttachments(
-  region: string | undefined,
-  name: string,
-  live: ClassicElbAttachments
-): void {
-  preWriteAttachments.set(`${region ?? ''}\u0000${name}`, live);
-}
-
-/** Read once: a later update of the same load balancer records its own. */
-export function takePreWriteAttachments(
-  region: string | undefined,
-  name: string
-): ClassicElbAttachments | undefined {
-  const key = `${region ?? ''}\u0000${name}`;
-  const live = preWriteAttachments.get(key);
-  preWriteAttachments.delete(key);
-  return live;
 }
 
 export async function prepareClassicElbUpdate(
