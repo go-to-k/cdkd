@@ -29,11 +29,15 @@ export async function carriedNotHeldByConsumers(
   host?: Pick<StackState, 'supersededResources'>
 ): Promise<SupersededResourceRecord[]> {
   const checked = carried.filter((entry) => entry.heldForConsumers === true);
-  const [credentialHeld, consumers] = await Promise.all([
+  const [{ kept: credentialHeld, released }, consumers] = await Promise.all([
     credentialHeldCopies(engine, carried, live, host),
     checked.length === 0 ? undefined : consumersNaming(engine, stackName, checked, live),
   ]);
-  if (consumers === undefined) return carried.filter((entry) => !credentialHeld.has(entry));
+  const current = (entry: SupersededResourceRecord): SupersededResourceRecord =>
+    released.get(entry) ?? entry;
+  if (consumers === undefined) {
+    return carried.filter((entry) => !credentialHeld.has(entry)).map(current);
+  }
   const { named, unread } = consumers;
   const kept = new Set<SupersededResourceRecord>();
   for (const entry of checked) {
@@ -47,7 +51,7 @@ export async function carriedNotHeldByConsumers(
       )
     );
   }
-  return carried.filter((entry) => !kept.has(entry) && !credentialHeld.has(entry));
+  return carried.filter((entry) => !kept.has(entry) && !credentialHeld.has(entry)).map(current);
 }
 
 export interface ConsumerRecordsReader {

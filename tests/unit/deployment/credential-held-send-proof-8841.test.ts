@@ -80,12 +80,15 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
     resourceType: 'AWS::SSM::Parameter',
     physicalId: '/app/k',
     attribute: 'SecretAccessKey',
+    // Positioned: a write proves only a holder whose sent leaf can be checked (here absent).
+    path: ['Description'],
     properties: ['Description'],
   };
 
   async function deploy(
     holders: NonNullable<Holder>['holders'] = [PARAM_HOLDER],
-    description: string | null = 'b',
+    // Undefined drops Description, so the sent leaf is absent and needs no MAC.
+    description: string | null | undefined = undefined,
     carried?: StackState
   ): Promise<void> {
     const param = { Name: '/app/k', Type: 'String', Value: 'v', Description: 'a' };
@@ -110,7 +113,15 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
       Resources:
         description === null
           ? { Other: { Type: 'AWS::SQS::Queue', Properties: {} } }
-          : { Param: { Type: 'AWS::SSM::Parameter', Properties: { ...param, Description: description } } },
+          : {
+              Param: {
+                Type: 'AWS::SSM::Parameter',
+                Properties:
+                  description === undefined
+                    ? { Name: param.Name, Type: param.Type, Value: param.Value }
+                    : { ...param, Description: description },
+              },
+            },
     };
     await new DeployEngine(
       stateBackend as never,
@@ -145,6 +156,13 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
     await deploy();
     expect(provider.update).toHaveBeenCalled();
     expect(deletedHeld()).toBe(true);
+  });
+
+  it('keeps the held copy when the value sent at the position cannot be checked against the MAC', async () => {
+    // The hold carries no MAC here, so a sent string answers unknown; only an absent leaf proves.
+    await deploy(undefined, 'b');
+    expect(provider.update).toHaveBeenCalled();
+    expect(deletedHeld()).toBe(false);
   });
 
   it.each([

@@ -18,6 +18,8 @@ export class ReplacementRunState {
   replacedDeleteSkips = new Map<string, string>();
   /** Per logical id, what a completed in-place update declared written; only with a held copy. */
   completedSends: Map<string, CompletedSend> | undefined = undefined;
+  heldEntriesCache: { rows: unknown; held: readonly SupersededResourceRecord[] } | undefined =
+    undefined;
   deferredReplacedDeletes: Map<string, DeferredReplacedDelete> | undefined = undefined;
   supersededHost:
     | (Pick<StackState, 'supersededResources'> & Partial<Pick<StackState, 'resources' | 'orphans'>>)

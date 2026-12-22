@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { carriedNotHeldByConsumers } from '../../../src/deployment/deploy-engine/consumer-held-superseded.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import {
   replayFailedOperations,
@@ -739,8 +740,8 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
         entries
           ?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE')
           ?.heldForCredentialReaders?.holders.map((h) => h.logicalId);
-      // Recorded at the re-create, before Later's replay settled it; the delete step adds it.
-      expect(holdersIn(firstRecorded[0])).toEqual(['Param']);
+      // The first save already holds Later, whose revert had not run: a force quit there keeps it.
+      expect(holdersIn(firstRecorded[0])).toEqual(['Later', 'Param']);
       expect(holdersIn(host.supersededResources)).toEqual(['Later', 'Param']);
       // What a kill after the keep leaves in S3: the last save carries every holder.
       expect(holdersIn(persisted.at(-1))).toEqual(['Later', 'Param']);
@@ -748,6 +749,27 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(kept).toContain('no longer reads the key');
       expect(kept).toContain('delete the kept key in IAM');
       expect(kept).not.toContain('retries the delete');
+    });
+
+    it('a force quit right after the first save: the next deploy still keeps the copy for Later', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await oldKeyGone(ops);
+      laterReader(ops, state);
+      const { host, firstRecorded } = snapshottingHost();
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        ...segmentCleanupOptions(true, host),
+      });
+      // Only the first save reached S3; Param then moved off the key, Later cannot be read.
+      const restored = { supersededResources: structuredClone(firstRecorded[0]) };
+      const entry = restored.supersededResources!.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE')!;
+      live['/app/k'] = OLD;
+      provider['delete']!.mockClear();
+      const toDelete = await carriedNotHeldByConsumers(engineRef!, STACK, [entry], state, restored);
+      expect(toDelete).toEqual([]);
+      expect(deletedNewKey()).toBe(false);
+      const left = restored.supersededResources!.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
+      expect(left?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual(['Later']);
     });
 
     /** A completed in-place update of a reader of the new key whose revert AWS refuses. */

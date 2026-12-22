@@ -1887,16 +1887,21 @@ does not change it.
 
 At each later deploy's cleanup (only when such an entry exists), each holder is
 proven off the copy, concurrently, by the first of: an in-place update this
-deploy completed on the same physical id whose provider declared it wrote the
-value whole at the holder's position, or at every recorded key (no read; an
-undeclared write, a removed key or a nested stack row proves nothing); a
-verbatim read whose MAC differs twice; AWS reporting the holder gone on two
-reads of its recorded route. A `mayStillApply` holder is proven only by a
-write or by being gone. A proven holder is removed from the saved entry. Only when every holder
-is proven is the copy deleted. Otherwise, a copy AWS reports gone on two reads
+deploy completed on the same physical id and type whose provider declared it
+wrote the value whole at the holder's position, and whose sent value there
+MACs unequal to the credential or is absent (one KMS call per such write; an
+undeclared write, a Cloud Control `remove`, a holder with no position or a
+nested stack row proves nothing); a verbatim read whose MAC differs twice;
+AWS reporting the holder gone on two reads of its recorded route (a mix of
+the two answers proves nothing). A `mayStillApply` holder is proven only by a
+write or by being gone. A proven holder is removed from the saved entry, and
+an entry whose every holder is proven loses its hold before the delete, so a
+failed delete keeps the proofs. Only when every holder is proven is the copy
+deleted. Otherwise, a copy AWS reports gone on two reads
 is dropped from state without a delete (a read can miss a live key), and any
 other answer keeps it and warns with the logical ids. Any malformed holder
-field keeps the copy. `cdkd destroy` deletes it like any superseded entry.
+field (an unknown route, an empty id, a position outside its recorded keys)
+keeps the copy. `cdkd destroy` deletes it like any superseded entry.
 
 A bump, because the field is a protection flag: an older binary ignores it and
 deletes the copy a reader still uses. Conditional like 17 and 18, and with no

@@ -20,6 +20,7 @@ import {
   withNestedCleanupQueue,
 } from '../../../src/deployment/nested-cleanup-scope.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
+import { setCredentialRereadDelayMs } from '../../../src/deployment/credential-holder-read.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
@@ -656,6 +657,56 @@ describe('a nested child cleanup phase runs at the root (go-to-k/cdkd#6398)', ()
     expect(kept!.state.physicalId).toBe('vol-old');
     expect(kept).not.toHaveProperty('finalSnapshotIdentifier');
     expect(kept!.updateReplacePolicy).toBe('Snapshot');
+  });
+
+  // go-to-k/cdkd#8841: a queued pass saves what its credential-hold check proved, narrowed or released.
+  describe('a held credential copy in a queued child pass', () => {
+    const holderAt = (logicalId: string, physicalId: string) => ({
+      logicalId,
+      resourceType: 'AWS::SSM::Parameter',
+      physicalId,
+      provisionedBy: 'sdk' as const,
+      attribute: 'SecretAccessKey',
+      path: ['Value'],
+    });
+    const heldEntry = (holders: object[]) => ({
+      logicalId: 'Key',
+      supersededAt: 1,
+      state: record('AKIAHELD', 'AWS::IAM::AccessKey', {}),
+      heldForCredentialReaders: { macs: {}, holders },
+    });
+
+    async function runPass(holders: object[]): Promise<StackState> {
+      setCredentialRereadDelayMs(0);
+      const child = childEngine();
+      const queue = new NestedCleanupQueue();
+      live.add('AKIAHELD');
+      live.add('unread-1');
+      await withNestedCleanupQueue(queue, () =>
+        deployStack(child, CHILD, 'C', { superseded: [heldEntry(holders) as never] })
+      );
+      const savesBefore = saves.length;
+      await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() });
+      const written = saves.slice(savesBefore);
+      expect(written).toHaveLength(1);
+      return written[0]!.state;
+    }
+
+    it('saves the holder it proved gone, keeping the copy for the one it could not check', async () => {
+      const state = await runPass([holderAt('Gone', 'gone-1'), holderAt('Unread', 'unread-1')]);
+      expect(deletesOf('AKIAHELD')).toBe(0);
+      const [kept] = supersededResourcesOf(state);
+      expect(kept!.heldForCredentialReaders!.holders.map((h) => h.logicalId)).toEqual(['Unread']);
+    });
+
+    it('saves the released hold when every holder is proven and the delete then fails', async () => {
+      refuse.add('AKIAHELD');
+      const state = await runPass([holderAt('Gone', 'gone-1')]);
+      expect(deletesOf('AKIAHELD')).toBeGreaterThanOrEqual(1);
+      const [kept] = supersededResourcesOf(state);
+      expect(kept!.state.physicalId).toBe('AKIAHELD');
+      expect(kept).not.toHaveProperty('heldForCredentialReaders');
+    });
   });
 
   it('an entry no longer listed in the persisted child state is not deleted', async () => {

@@ -21,21 +21,31 @@ const UNCHECKABLE_HOLDER_REMEDY =
   'cdkd keeps it in state and cannot check that reader. Once nothing reads the key, delete the ' +
   'kept key in IAM yourself, and the next deploy drops it';
 
-const isStrings = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string');
+const isNames = (value: unknown): value is string[] =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every((item) => typeof item === 'string' && item !== '');
+const isOptionalId = (value: unknown): boolean =>
+  value === undefined || (typeof value === 'string' && value !== '');
 
 /** A holder this check can read: anything malformed or partial is left to keep the copy. */
 function wellFormed(holder: unknown): holder is HeldCredentialHolder {
   if (holder === null || typeof holder !== 'object') return false;
-  const { logicalId, attribute, path, properties, mayStillApply } = holder as Record<
-    string,
-    unknown
-  >;
+  const { logicalId, attribute, path, properties, mayStillApply, physicalId, resourceType } =
+    holder as Record<string, unknown>;
+  const provisionedBy = (holder as Record<string, unknown>)['provisionedBy'];
   return (
     typeof logicalId === 'string' &&
+    logicalId !== '' &&
     typeof attribute === 'string' &&
-    (path === undefined || isStrings(path)) &&
-    (properties === undefined || isStrings(properties)) &&
+    attribute !== '' &&
+    isOptionalId(physicalId) &&
+    isOptionalId(resourceType) &&
+    (provisionedBy === undefined || provisionedBy === 'sdk' || provisionedBy === 'cc-api') &&
+    (path === undefined || isNames(path)) &&
+    (properties === undefined || isNames(properties)) &&
+    // A position outside its recorded keys contradicts itself.
+    (path === undefined || properties === undefined || properties.includes(path[0]!)) &&
     (mayStillApply === undefined || mayStillApply === true)
   );
 }
@@ -61,9 +71,10 @@ async function holding(
     provisionedBy: holder.provisionedBy,
     properties: handed,
   };
-  // A value this deploy wrote whole over the holder's position is never the copy's credential; a
-  // completed write also settles an earlier update that might still have landed.
-  if (sentOver(engine, { ...holder, physicalId })) return 'not-held';
+  // A completed write whose value at the holder's position MACs unequal also settles an earlier
+  // update that might still have landed.
+  const identity = { logicalId: holder.logicalId, physicalId, resourceType: holder.resourceType };
+  if (await sentOver(engine, holder, identity)) return 'not-held';
   // A failed update still landing can write the credential after any read.
   if (holder.mayStillApply === true) {
     return (await resourceGone(target, engine)) ? 'not-held' : 'unknown';
@@ -102,6 +113,27 @@ function narrowHolders(
   );
 }
 
+export interface HeldCopies {
+  kept: Set<SupersededResourceRecord>;
+  /** Each entry whose every holder was proven off, mapped to the row now in `host` without its hold. */
+  released: Map<SupersededResourceRecord, SupersededResourceRecord>;
+}
+
+function releaseHold(
+  host: Pick<StackState, 'supersededResources'>,
+  entry: SupersededResourceRecord
+): SupersededResourceRecord {
+  if (!Array.isArray(host.supersededResources) || !host.supersededResources.includes(entry)) {
+    return entry;
+  }
+  const { heldForCredentialReaders: _proven, ...rest } = entry;
+  const released: SupersededResourceRecord = rest;
+  host.supersededResources = host.supersededResources.map((row) =>
+    row === entry ? released : row
+  );
+  return released;
+}
+
 // Kept unless every holder is proven off the copy; a copy AWS reports gone twice leaves `host`
 // without a delete, since an eventually consistent read can miss a live key.
 export async function credentialHeldCopies(
@@ -109,10 +141,11 @@ export async function credentialHeldCopies(
   carried: readonly SupersededResourceRecord[],
   live: Record<string, ResourceState>,
   host?: Pick<StackState, 'supersededResources'>
-): Promise<Set<SupersededResourceRecord>> {
+): Promise<HeldCopies> {
   const held = carried.filter((entry) => entry.heldForCredentialReaders !== undefined);
   const kept = new Set<SupersededResourceRecord>();
-  if (held.length === 0) return kept;
+  const released = new Map<SupersededResourceRecord, SupersededResourceRecord>();
+  if (held.length === 0) return { kept, released };
   await Promise.all(
     held.map(async (entry) => {
       const field = entry.heldForCredentialReaders as { holders?: unknown } | null;
@@ -120,7 +153,11 @@ export async function credentialHeldCopies(
       const verdicts = await Promise.all(
         holders.map((holder) => holding(engine, holder, entry, live))
       );
-      if (holders.length > 0 && verdicts.every((verdict) => verdict === 'not-held')) return;
+      if (holders.length > 0 && verdicts.every((verdict) => verdict === 'not-held')) {
+        // Saved even if the delete then fails: a later deploy cannot prove an unreadable holder again.
+        if (host !== undefined) released.set(entry, releaseHold(host, entry));
+        return;
+      }
       kept.add(entry);
       const copyGone = await resourceGone(
         {
@@ -155,5 +192,5 @@ export async function credentialHeldCopies(
       );
     })
   );
-  return kept;
+  return { kept, released };
 }

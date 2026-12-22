@@ -111,12 +111,14 @@
    FALSE` lets the next deploy delete a kept copy its credential readers still
    hold (the `O-held-prefix` witness), `SaveDeferred = FALSE` saves only
    the first holders (the `O-save-prefix` witness), and `DeclaredOnly = FALSE`
-   takes an undeclared write as a proof (the `O-send-prefix` witness), both
-   found in review. *)
+   takes an undeclared write as a proof (the `O-send-prefix` witness), and
+   `SentMacCheck = FALSE` takes a declared write that re-sent the credential
+   (a dynamic reference to another holder, a Cloud Control `remove` AWS kept)
+   as a proof (the `O-recarry-prefix` witness), all found in review. *)
 EXTENDS FiniteSets
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
-          MacCheck, HoldCheck, SaveDeferred, DeclaredOnly
+          MacCheck, HoldCheck, SaveDeferred, DeclaredOnly, SentMacCheck
 
 Readers == {"R1", "R2"}
 
@@ -216,14 +218,17 @@ NextDeploy ==
 \* A later deploy completes a write of the reader.  Only a write the provider
 \* declared carried the holding value whole moves the reader off and proves it
 \* (`declared`); an undeclared one (a skipped `SecretString`) leaves the value.
-\* `DeclaredOnly = FALSE` counts an undeclared write as a proof too.
-MoveOffWrite(r, declared) ==
+\* `DeclaredOnly = FALSE` counts an undeclared write as a proof too.  A declared
+\* write can re-send the credential itself (`carries`); only the sent leaf's MAC
+\* tells it apart (`SentMacCheck`).
+MoveOffWrite(r, declared, carries) ==
   /\ copy = "kept"
   \* A later deploy: the rollback has finished.
   /\ ran = Readers
   /\ on[r] = "copy"
-  /\ on' = IF declared THEN [on EXCEPT ![r] = "moved"] ELSE on
-  /\ sent' = IF declared \/ ~DeclaredOnly THEN sent \cup {r} ELSE sent
+  /\ on' = IF declared /\ ~carries THEN [on EXCEPT ![r] = "moved"] ELSE on
+  /\ sent' = IF (declared \/ ~DeclaredOnly) /\ (~carries \/ ~SentMacCheck)
+            THEN sent \cup {r} ELSE sent
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
                  fwdFailed, landed, unreadable, held, late, saved, cleared>>
 
@@ -246,7 +251,8 @@ DeleteInIam ==
 
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
-Next == (\E r \in Readers, d \in BOOLEAN : Revert(r) \/ MoveOffWrite(r, d) \/ MoveOffUnproven(r))
+Next == (\E r \in Readers, d, c \in BOOLEAN :
+            Revert(r) \/ MoveOffWrite(r, d, c) \/ MoveOffUnproven(r))
           \/ Remove \/ NextDeploy \/ DeleteInIam \/ Done
 
 Spec == Init /\ [][Next]_vars

@@ -1,6 +1,6 @@
 /**
  * go-to-k/cdkd#8841: Cloud Control's update declares the paths its sent PatchDocument wrote whole:
- * an add / replace at its path, a remove only of a whole top-level property. A patch on
+ * an add / replace at its path, never a remove. A patch on
  * `/Variables/T` never declares all of `Variables`.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
@@ -114,6 +114,14 @@ describe('Cloud Control update declares what its patch wrote whole (#8841)', () 
     expect(result.wroteWholeValuesAt).toBeUndefined();
   });
 
+  it('a template dropping the whole held property sends a remove, which declares nothing', async () => {
+    live = { ...before };
+    const { Variables: _dropped, ...without } = before;
+    const result = await new CloudControlProvider().update('H', ID, TYPE, without, before);
+    expect(sentPatches().at(-1)).toContainEqual({ op: 'remove', path: '/Variables' });
+    expect(result.wroteWholeValuesAt ?? []).not.toContainEqual(['Variables']);
+  });
+
   it('a Description-only change never declares Variables', async () => {
     live = { ...before };
     const result = await new CloudControlProvider().update('H', ID, TYPE, { ...before, Description: 'b' }, before);
@@ -123,7 +131,8 @@ describe('Cloud Control update declares what its patch wrote whole (#8841)', () 
 });
 
 describe('patchWrittenValuePaths', () => {
-  it('an add / replace declares its path; a remove only a whole top-level property', () => {
+  // A remove proves nothing: Cloud Control can report it applied while AWS keeps the value.
+  it('an add / replace declares its path; a remove never does', () => {
     expect(
       patchWrittenValuePaths([
         { op: 'replace', path: '/Variables/T' },
@@ -134,6 +143,6 @@ describe('patchWrittenValuePaths', () => {
         { op: 'replace', path: '' },
         { op: 'replace', path: '/Variables//T' },
       ])
-    ).toEqual([['Variables', 'T'], ['A/B', 'x~y'], ['Description']]);
+    ).toEqual([['Variables', 'T'], ['A/B', 'x~y']]);
   });
 });

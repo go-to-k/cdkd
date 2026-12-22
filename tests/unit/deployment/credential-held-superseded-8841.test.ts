@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { carriedNotHeldByConsumers } from '../../../src/deployment/deploy-engine/consumer-held-superseded.js';
+import { recordCompletedSend } from '../../../src/deployment/deploy-engine/credential-sends.js';
 import { setCredentialRereadDelayMs } from '../../../src/deployment/credential-holder-read.js';
 import {
   settleRotatedCredentialMacs,
@@ -81,7 +82,14 @@ describe('a held credential copy at a later deploy (#8841)', () => {
   let warn: ReturnType<typeof vi.fn>;
   let listStacks: ReturnType<typeof vi.fn>;
   let held: Pick<HeldCredentialReaders, 'macs' | 'binding'>;
-  let sends: Map<string, { physicalId: string; paths: string[][] }>;
+  let sends: Map<string, unknown>;
+  // The ledger shape recordCompletedSend builds: each proven holder maps to its sent leaf's verdict.
+  const sendOf = (physicalId: string, paths: string[][], proven: object[] = [], verdict = 'differs') => ({
+    physicalId,
+    resourceType: 'AWS::SSM::Parameter',
+    paths,
+    sentLeaves: new Map(proven.map((h) => [h, Promise.resolve(verdict)])),
+  });
 
   beforeEach(async () => {
     setCredentialRereadDelayMs(0);
@@ -213,24 +221,44 @@ describe('a held credential copy at a later deploy (#8841)', () => {
   describe('a write this deploy completed proves its holder off', () => {
     const pathless = { ...param, path: undefined, properties: ['Value'] };
 
-    it('a completed send of every holding property releases the copy with no read', async () => {
-      sends.set('Param', { physicalId: '/app/k', paths: [['Value'], ['Tier']] });
-      const held1 = entry([pathless]);
+    // A pathless holder is no longer proven by a write: a whole value can still embed the key.
+    it('a completed send of every holding property never releases a pathless holder', async () => {
+      sends.set('Param', sendOf('/app/k', [['Value'], ['Tier']]));
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([pathless])], {})).toEqual([]);
+    });
+
+    it('a positioned holder whose sent value MACs unequal is released with no read', async () => {
+      const held1 = entry([param]);
+      sends.set('Param', sendOf('/app/k', [['Value']], [param]));
       expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([held1]);
       expect(reads).not.toHaveBeenCalled();
-      expect(kms.calls).toBe(0);
+    });
+
+    it.each([['equal'], ['unknown']])(
+      'a positioned holder whose sent value MACs %s is not released by the send',
+      async (verdict) => {
+        live['/app/k'] = NEW;
+        sends.set('Param', sendOf('/app/k', [['Value']], [param], verdict));
+        expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([param])], {})).toEqual([]);
+      }
+    );
+
+    it('a send to a resource of another type proves nothing', async () => {
+      live['/app/k'] = NEW;
+      sends.set('Param', { ...sendOf('/app/k', [['Value']], [param]), resourceType: 'AWS::Other::Type' });
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([param])], {})).toEqual([]);
     });
 
     it.each([
-      ['another physical id', { physicalId: '/app/other', paths: [['Value']] }],
-      ['a holding property left unsent', { physicalId: '/app/k', paths: [['Tier']] }],
+      ['another physical id', sendOf('/app/other', [['Value']], [pathless])],
+      ['a holding property left unsent', sendOf('/app/k', [['Tier']])],
     ])('a send to %s proves nothing', async (_label, send) => {
       sends.set('Param', send);
       expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([pathless])], {})).toEqual([]);
     });
 
     it('a holder without properties (a nested Output reader) is never proven by a send', async () => {
-      sends.set('Param', { physicalId: '/app/k', paths: [['Value']] });
+      sends.set('Param', sendOf('/app/k', [['Value']]));
       const held1 = entry([{ ...param, path: undefined, properties: undefined } as never]);
       expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([]);
     });
@@ -259,6 +287,33 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     expect(String(warn.mock.calls[0]?.[0])).toContain('a reader cdkd could not name');
   });
 
+  it.each([
+    ['gone, then another value', [RESOURCE_NOT_FOUND, OTHER]],
+    ['another value, then gone', [OTHER, RESOURCE_NOT_FOUND]],
+  ])('a mix of answers (%s) proves nothing', async (_label, answers) => {
+    let n = 0;
+    reads.mockImplementation(async (physicalId: string) => {
+      // Alternating: no single answer ever comes twice in a row.
+      const value = answers[n++ % answers.length];
+      return value === RESOURCE_NOT_FOUND ? RESOURCE_NOT_FOUND : { Name: physicalId, Type: 'String', Value: value };
+    });
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([param])], {})).toEqual([]);
+  });
+
+  it.each([
+    ['an unknown route', { provisionedBy: 'bogus' }],
+    ['an empty physical id', { physicalId: '' }],
+    ['an empty logical id', { logicalId: '' }],
+    ['an empty attribute', { attribute: '' }],
+    ['an empty position', { path: [] }],
+    ['a position outside its recorded keys', { properties: ['Tier'] }],
+  ])('a holder with %s is unknown and keeps the copy', async (_label, over) => {
+    live['/app/k'] = RESOURCE_NOT_FOUND;
+    const odd = { ...param, ...over };
+    sends.set('Param', sendOf('/app/k', [['Value']], [odd]));
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([odd] as never)], {})).toEqual([]);
+  });
+
   it('a renamed producer (`cdkd refactor`) still checks under the id the MAC was taken with', async () => {
     const renamed = { ...entry([param]), logicalId: 'NewKey' };
     expect(await carriedNotHeldByConsumers(engine(), 'S', [renamed], {})).toEqual([]);
@@ -272,9 +327,10 @@ describe('a held credential copy at a later deploy (#8841)', () => {
   });
 
   it('a malformed properties list makes its holder unknown, never filtered down to a proof', async () => {
-    sends.set('Param', { physicalId: '/app/k', paths: [['Value']] });
     // The position alone would prove it: only the malformed list must keep it.
-    const held1 = entry([{ ...param, properties: ['Value', null] } as never]);
+    const malformed = { ...param, properties: ['Value', null] };
+    sends.set('Param', sendOf('/app/k', [['Value']], [malformed]));
+    const held1 = entry([malformed] as never);
     expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([]);
   });
 
@@ -289,7 +345,7 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     });
 
     it('is released by a later completed write declared over its value', async () => {
-      sends.set('Param', { physicalId: '/app/k', paths: [['Value']] });
+      sends.set('Param', sendOf('/app/k', [['Value']], [landing]));
       const held1 = entry([landing]);
       expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([held1]);
     });
@@ -367,5 +423,69 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     expect(
       stateSchemaVersionFor({ resources: { R: attested }, supersededResources: [entry([param])] })
     ).toBe(19);
+  });
+  describe('a declared write that re-sends the held key (a dynamic reference to a holder)', () => {
+    const fn = {
+      logicalId: 'Fn',
+      resourceType: 'AWS::Lambda::Function',
+      physicalId: 'fn',
+      provisionedBy: 'sdk' as const,
+      attribute: 'SecretAccessKey',
+      path: ['Environment', 'Variables', 'K'],
+      properties: ['Environment'],
+    };
+    const secret = {
+      logicalId: 'Secret',
+      resourceType: 'AWS::SecretsManager::Secret',
+      physicalId: 'arn:secret',
+      provisionedBy: 'sdk' as const,
+      attribute: 'SecretAccessKey',
+      path: ['SecretString'],
+      properties: ['SecretString'],
+    };
+    const deployOf = (host: { supersededResources?: SupersededResourceRecord[] }) => {
+      const base = engine() as unknown as Record<string, unknown>;
+      return {
+        ...base,
+        replacementRun: { completedSends: undefined, heldEntriesCache: undefined, supersededHost: host },
+        noEchoRun: { noEchoMacKept: new Map() },
+      } as never;
+    };
+    const holdersIn = (host: { supersededResources?: SupersededResourceRecord[] }) =>
+      host.supersededResources?.[0]?.heldForCredentialReaders?.holders.map((h) => h.logicalId);
+
+    it('keeps the holder, so the next deploy that moves the Secret off still keeps the copy', async () => {
+      const held1 = entry([fn, secret]);
+      const host = { supersededResources: [held1] };
+      // Fn now reads {{resolve:secretsmanager:Secret}}, which still answers the held key.
+      const first = deployOf(host);
+      recordCompletedSend(first, 'S', 'Fn', fn.resourceType, 'fn', { wroteWholeValuesAt: [['Environment']] }, {
+        Environment: { Variables: { K: NEW, MODE: 'b' } },
+      });
+      expect(await carriedNotHeldByConsumers(first, 'S', [held1], {}, host)).toEqual([]);
+      expect(holdersIn(host)).toEqual(['Fn', 'Secret']);
+      const second = deployOf(host);
+      const carried = host.supersededResources[0]!;
+      recordCompletedSend(second, 'S', 'Secret', secret.resourceType, 'arn:secret', {
+        wroteWholeValuesAt: [['SecretString']],
+      }, { SecretString: OTHER });
+      expect(await carriedNotHeldByConsumers(second, 'S', [carried], {}, host)).toEqual([]);
+      expect(holdersIn(host)).toEqual(['Fn']);
+    });
+
+    it('releases the holder once its write sends another value', async () => {
+      const held1 = entry([fn]);
+      const host = { supersededResources: [held1] };
+      const run = deployOf(host);
+      recordCompletedSend(run, 'S', 'Fn', fn.resourceType, 'fn', { wroteWholeValuesAt: [['Environment']] }, {
+        Environment: { Variables: { K: OTHER } },
+      });
+      const deleted = await carriedNotHeldByConsumers(run, 'S', [held1], {}, host);
+      expect(deleted.map((e) => e.logicalId)).toEqual(['Key']);
+      // The hold is dropped before the delete, so a failed delete keeps the proof.
+      expect(deleted[0]!.heldForCredentialReaders).toBeUndefined();
+      expect(host.supersededResources).toEqual([deleted[0]]);
+      expect(kms.calls).toBeGreaterThan(0);
+    });
   });
 });

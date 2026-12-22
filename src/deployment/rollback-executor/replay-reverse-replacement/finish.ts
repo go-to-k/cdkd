@@ -266,9 +266,10 @@ export async function finishReverseReplacement(
   const canKeep =
     deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
   const recordSuperseded = canKeep && verifiable;
-  // On the entry from its first save; ops replay one at a time, so only a deferred keep, after
-  // other ops settled, can add holders.
-  holdFor(s.readersOnNewCopy?.(true)?.credentialHold?.());
+  // On the entry from its first save, with every reader whose revert has not run yet: a force
+  // quit before the deferred keep must still hold them.
+  const firstReaders = s.readersOnNewCopy?.(true);
+  holdFor(firstReaders?.credentialHold?.(firstReaders.unreverted));
   if (recordSuperseded) hooks?.onSuperseded?.(superseded);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);

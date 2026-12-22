@@ -458,6 +458,24 @@ function sameRecord(
 
 export const PERSIST_DROPPED_ATTEMPTS = 4;
 
+/**
+ * The saved row's hold after this cleanup's proofs: only ever narrowed, to the holders the cleanup
+ * left, or dropped when it proved every one off; any other row's hold is left as saved.
+ */
+function narrowedHold(
+  saved: SupersededResourceRecord['heldForCredentialReaders'],
+  cleaned: SupersededResourceRecord
+): SupersededResourceRecord['heldForCredentialReaders'] {
+  if (saved === undefined || !Array.isArray(saved.holders)) return saved;
+  const left = cleaned.heldForCredentialReaders;
+  if (left === undefined) return undefined;
+  if (!Array.isArray(left.holders) || left.holders.length >= saved.holders.length) return saved;
+  const key = (holder: unknown): string => JSON.stringify(holder);
+  const savedKeys = new Set(saved.holders.map(key));
+  if (!left.holders.every((holder) => savedKeys.has(key(holder)))) return saved;
+  return { ...saved, holders: left.holders };
+}
+
 async function persistDropped(
   engine: DeployEngine,
   stackName: string,
@@ -483,16 +501,23 @@ async function persistDropped(
           .map((row) => {
             if (!isSupersededResourceRecord(row)) return row;
             const replacement = replaced.find((entry) => sameSuperseded(row, entry));
+            if (replacement === undefined) return row;
+            let next = row;
             if (
-              replacement === undefined ||
-              replacement.finalSnapshotIdentifier !== undefined ||
-              row.finalSnapshotIdentifier === undefined
+              replacement.finalSnapshotIdentifier === undefined &&
+              row.finalSnapshotIdentifier !== undefined
             ) {
-              return row;
+              const { finalSnapshotIdentifier: _taken, ...rest } = next;
+              next = rest;
             }
-            changed = true;
-            const { finalSnapshotIdentifier: _taken, ...rest } = row;
-            return rest;
+            const narrowed = narrowedHold(row.heldForCredentialReaders, replacement);
+            if (narrowed !== row.heldForCredentialReaders) {
+              const { heldForCredentialReaders: _was, ...rest } = next;
+              next =
+                narrowed === undefined ? rest : { ...rest, heldForCredentialReaders: narrowed };
+            }
+            if (next !== row) changed = true;
+            return next;
           });
     const leaving = removed.filter(({ logicalId, record }) =>
       sameRecord(current.state.resources, logicalId, record)

@@ -41,7 +41,18 @@ export class SchemaV18ToV19MigrationStack extends cdk.Stack {
     });
     const cfnSecret = secret.node.defaultChild as secretsmanager.CfnSecret;
     cfnSecret.overrideLogicalId('Secret');
+    // Per-run names, so the teardown deletes only this run's function and role.
+    const role = new iam.Role(this, 'FnRole', {
+      roleName: `${userName}-fn-role`,
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole'),
+      ],
+    });
+    (role.node.defaultChild as cdk.CfnResource).overrideLogicalId('FnRole');
     const fn = new lambda.Function(this, 'Fn', {
+      functionName: `${userName}-fn`,
+      role,
       runtime: lambda.Runtime.NODEJS_20_X,
       handler: 'index.handler',
       code: lambda.Code.fromInline('exports.handler = async () => ({});'),

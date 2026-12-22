@@ -101,8 +101,8 @@ STATE_FILE=""
 DEPLOY_LOG=""
 JSON_OUT=""
 SECRET_ARN=""
-FN_NAME=""
-ROLE_NAME=""
+FN_NAME="${USER_NAME}-fn"
+ROLE_NAME="${USER_NAME}-fn-role"
 
 cleanup() {
   rc=$?
@@ -133,8 +133,19 @@ cleanup() {
       echo "WARN: teardown sweep refused -- USER_NAME='${USER_NAME}' is outside this fixture's scope" >&2
       ;;
   esac
-  [ -n "${FN_NAME}" ] && aws lambda delete-function --function-name "${FN_NAME}" \
-    --region "${REGION}" >/dev/null 2>&1
+  case "${FN_NAME}" in
+    cdkd-schema-v18-v19-[0-9]*-[0-9]*-fn)
+      aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1
+      ;;
+    *) echo "WARN: teardown sweep refused -- FN_NAME='${FN_NAME}' is outside this fixture's scope" >&2 ;;
+  esac
+  case "${ROLE_NAME}" in
+    cdkd-schema-v18-v19-[0-9]*-[0-9]*-fn-role) ;;
+    *)
+      echo "WARN: teardown sweep refused -- ROLE_NAME='${ROLE_NAME}' is outside this fixture's scope" >&2
+      ROLE_NAME=""
+      ;;
+  esac
   if [ -n "${ROLE_NAME}" ]; then
     for arn in $(aws iam list-attached-role-policies --role-name "${ROLE_NAME}" \
       --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null); do
@@ -349,9 +360,10 @@ fetch_state "released deploy"
 SECRET_ARN="$(state_field '.resources.Secret.physicalId')"
 [ -n "${SECRET_ARN}" ] && [ "${SECRET_ARN}" != "null" ] || fail "no secret recorded"
 KEY_1="$(state_field '.resources.Key.physicalId')"
-FN_NAME="$(state_field '.resources.Fn.physicalId')"
-ROLE_NAME="$(state_field '[.resources[] | select(.resourceType == "AWS::IAM::Role")][0].physicalId // ""')"
-[ -n "${FN_NAME}" ] && [ "${FN_NAME}" != "null" ] && [ -n "${ROLE_NAME}" ] || fail "no function or role recorded"
+[ "$(state_field '.resources.Fn.physicalId // ""')" = "${FN_NAME}" ] ||
+  fail "state does not record Fn as this run's function"
+[ "$(state_field '.resources.FnRole.physicalId // ""')" = "${ROLE_NAME}" ] ||
+  fail "state does not record FnRole as this run's role"
 pass "released deploy: the function and its role are recorded"
 assert_version "released deploy" "16"
 assert_eq "released deploy: the user holds the one recorded key" "$(user_keys)" "${KEY_1}"

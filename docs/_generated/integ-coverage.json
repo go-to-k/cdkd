@@ -8959,6 +8959,7 @@
         "s3-subconfig-removal",
         "sagemaker-domain-vpc",
         "scheduler-custom-group",
+        "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
         "secret-derived-immutable-names",
         "secrets-array-nested",
@@ -9532,6 +9533,9 @@
           "literal"
         ],
         "scheduler-custom-group": [
+          "l2"
+        ],
+        "schema-v18-to-v19-migration": [
           "l2"
         ],
         "sdk-ccapi-crossref": [

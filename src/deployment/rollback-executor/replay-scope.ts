@@ -60,6 +60,8 @@ export interface NewCopyReaders {
   /** Failed readers that may hold the new copy's credential: nothing ruled it out. */
   readonly settledUnconfirmed?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
+  /** Completed ops not yet reverted whose records still name the copy. */
+  readonly unreverted?: readonly string[] | undefined;
   /** What a kept credential copy's entry must carry; absent for anything else. */
   readonly credentialHold?:
     | ((extra?: readonly string[]) => HeldCredentialReaders | undefined)

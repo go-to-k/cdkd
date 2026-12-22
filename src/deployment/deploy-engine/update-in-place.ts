@@ -376,7 +376,8 @@ export async function updateInPlace(
         logicalId,
         resourceType,
         currentResource.physicalId,
-        result
+        result,
+        removal.properties
       );
     }
     engine.unsettledMarks.delete(logicalId);

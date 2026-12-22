@@ -170,7 +170,8 @@ things are outside its reach:
   off it: that deploy completed an update whose provider reports it wrote the
   reader's value whole where the secret sits (an SSM parameter's `Value`, a
   Secrets Manager secret's `SecretString` when it is sent, a Lambda function's
-  `Environment`, or the paths a Cloud Control patch replaced), a verbatim read
+  `Environment`, or the paths a Cloud Control patch replaced) and the value it
+  sent there is not the key (checked against the keyed MAC), a verbatim read
   shows another value twice, or AWS reports the reader gone on two reads. A
   reader proven off is dropped from the copy's record, so readers can move off
   in separate deploys. A reader whose failed update may still be landing is

@@ -384,6 +384,14 @@ export async function replayRollbackUnbound(
       settledLanded: landedReadersOf(target, 'landed'),
       settledUnconfirmed: landedReadersOf(target, 'unconfirmed'),
       recordSuperseded: options.onSuperseded,
+      unreverted: operations
+        .filter(
+          (other) =>
+            other !== target &&
+            !reversalRan.has(other.logicalId) &&
+            revertReferences(other, stateResources).has(target.logicalId)
+        )
+        .map((other) => other.logicalId),
       // A blocking reader's revert may never run: it holds the copy like a settled one.
       credentialHold: (extra = []) =>
         credentialHoldFor(

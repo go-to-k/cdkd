@@ -140,7 +140,11 @@ async function readLiveLeaf(
         )
       );
       // Another route's reader can answer NotFound for an id it does not own.
-      if (live === RESOURCE_NOT_FOUND) return holder.provisionedBy === undefined ? undefined : GONE;
+      if (live === RESOURCE_NOT_FOUND) {
+        return holder.provisionedBy === 'sdk' || holder.provisionedBy === 'cc-api'
+          ? GONE
+          : undefined;
+      }
       if (live === null || typeof live !== 'object' || !read.verbatim(live)) return undefined;
       value = valueAtCoordinate(live, [...holder.path]);
     }
@@ -177,17 +181,14 @@ export async function credentialHolding(
       () => 'unknown' as const
     );
   };
-  let result = await match();
-  // A read right after a failed write may still be stale: a difference or a miss must hold twice.
-  if (result === 'differs' || result === 'gone') {
-    await new Promise((resolve) => setTimeout(resolve, rereadDelayMs));
-    result = await match();
-  }
-  return result === 'equal'
-    ? 'holds'
-    : result === 'differs' || result === 'gone'
-      ? 'not-held'
-      : 'unknown';
+  const first = await match();
+  if (first === 'equal') return 'holds';
+  if (first !== 'differs' && first !== 'gone') return 'unknown';
+  // A read right after a failed write may still be stale: the same answer must come twice.
+  await new Promise((resolve) => setTimeout(resolve, rereadDelayMs));
+  const second = await match();
+  if (second === 'equal') return 'holds';
+  return second === first ? 'not-held' : 'unknown';
 }
 
 /**
@@ -205,7 +206,7 @@ export async function resourceGone(
   scope: Pick<CredentialHolderScope, 'providerRegistry'>
 ): Promise<boolean> {
   // Another route's reader can answer NotFound for an id it does not own.
-  if (resource.provisionedBy === undefined) return false;
+  if (resource.provisionedBy !== 'sdk' && resource.provisionedBy !== 'cc-api') return false;
   try {
     const { provider } = scope.providerRegistry.getProviderFor({
       resourceType: resource.resourceType,
