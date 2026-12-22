@@ -308,7 +308,7 @@ describe('removing a connection private endpoint (#8874)', () => {
       resetInterruptWatchLatch();
     });
     const pending = provider.update('Conn', 'c', TYPE, base, previous).catch((e: unknown) => e);
-    for (let second = 0; second < 60 && calls('UpdateConnectionCommand').length === 0; second++) {
+    for (let second = 0; second < 60 && calls('DescribeConnectionCommand').length < 2; second++) {
       await vi.advanceTimersByTimeAsync(100);
       await new Promise((next) => yieldToEventLoop(next));
     }
