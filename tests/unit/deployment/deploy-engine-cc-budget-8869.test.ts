@@ -154,10 +154,10 @@ async function deploy(
   const nested = new NestedStackProvider() as unknown as ResourceProvider;
   const providerRegistry = {
     getProvider: vi.fn((type: string) => (type === ROW ? nested : leaf)),
-    getProviderFor: vi.fn((input: { resourceType: string }) =>
+    getProviderFor: vi.fn((input: { resourceType: string; provisionedBy?: string }) =>
       input.resourceType === ROW
         ? { provider: nested, provisionedBy: 'sdk' }
-        : { provider: leaf, provisionedBy: input.resourceType === TOPIC ? 'sdk' : 'cc-api' }
+        : { provider: leaf, provisionedBy: input.provisionedBy ?? (input.resourceType === TOPIC ? 'sdk' : 'cc-api') }
     ),
     getRegisteredTypes: vi.fn().mockReturnValue([]),
     validateResourceTypes: vi.fn(),
