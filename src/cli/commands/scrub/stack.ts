@@ -64,7 +64,6 @@ import { type ScrubStackResult, exportNameDisplayOver } from './stack-result.js'
 import { scrubStackResolvePass } from './stack-resolve.js';
 import { scrubStackRewritePass } from './stack-rewrite.js';
 import { copiesOfParentRow } from './noecho.js';
-import { bindGetAttAttributeNames } from '../../../analyzer/getatt-attribute-names.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 
 export async function scrubStack(
@@ -357,13 +356,8 @@ export async function scrubStack(
       );
     }
 
-    const boundTemplate = bindGetAttAttributeNames(
-      stack.template,
-      parameters,
-      new Set(nestedInput?.noEchoParameters ?? [])
-    );
-    const templateResources = boundTemplate.Resources ?? {};
-    const templateOutputs = boundTemplate.Outputs ?? {};
+    const templateResources = stack.template.Resources ?? {};
+    const templateOutputs = stack.template.Outputs ?? {};
     const declaredOutputNames = collectDeclaredOutputNames(templateOutputs);
     const accountedOutputKeys = new Set<string>(declaredOutputNames);
     const ambiguousKeys = new Set<string>();

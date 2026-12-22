@@ -5,6 +5,15 @@ import { valueMentionsDynamicReference } from '../deployment/secret-redaction/re
 
 type AttributeName = { readonly logicalId: string; readonly name: unknown };
 
+const writtenForms = new WeakMap<object, object>();
+
+/** The template's own form of a bound read. State fingerprints hash it, so they must not move. */
+export function getAttAsWritten<T>(value: T): T {
+  return value !== null && typeof value === 'object'
+    ? ((writtenForms.get(value) as T | undefined) ?? value)
+    : value;
+}
+
 /** Calls `visit` on every array-form `Fn::GetAtt`; returns `value` itself when nothing changed. */
 function mapGetAtts(value: unknown, visit: (read: AttributeName) => unknown): unknown {
   if (value === null || typeof value !== 'object') return value;
@@ -23,7 +32,10 @@ function mapGetAtts(value: unknown, visit: (read: AttributeName) => unknown): un
   if (Array.isArray(operand) && operand.length === 2 && typeof operand[0] === 'string') {
     if (typeof operand[1] === 'string') return value;
     const name = visit({ logicalId: operand[0], name: operand[1] });
-    return name === operand[1] ? value : { ...source, 'Fn::GetAtt': [operand[0], name] };
+    if (name === operand[1]) return value;
+    const bound = { ...source, 'Fn::GetAtt': [operand[0], name] };
+    writtenForms.set(bound, value);
+    return bound;
   }
   let out = source;
   for (const [key, item] of Object.entries(source)) {

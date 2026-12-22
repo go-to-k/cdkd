@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { getAttAsWritten } from '../../analyzer/getatt-attribute-names.js';
 import {
   MIN_NEEDLE_LENGTH,
   printingCorpusOf,
@@ -12,7 +13,7 @@ export function canonicalJson(value: unknown): string {
   if (value === undefined) return 'null';
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   if (value !== null && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
+    const record = getAttAsWritten(value) as Record<string, unknown>;
     const keys = Object.keys(record)
       .filter((key) => record[key] !== undefined)
       .sort();
