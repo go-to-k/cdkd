@@ -91,17 +91,18 @@ const isUnset = (value: unknown): boolean => value === undefined || value === nu
 /** Not Attachments: whether AWS compares them, or keeps removed ones, was not measured. */
 const VERSION_METADATA = ['DocumentFormat', 'TargetType', 'VersionName'] as const;
 
-/** The changed keys name nothing the live version lacks; a removed one stays there. */
+/** Only version metadata changed, and the live version has every declared value of it. */
 function holdsVersionChanges(
   live: DocumentDescription,
   changes: readonly string[],
   properties: Record<string, unknown>
 ): boolean {
-  return changes.every((change) => {
-    const key = VERSION_METADATA.find((known) => known === change);
-    if (key === undefined) return false;
-    return isUnset(properties[key]) || live[key] === String(properties[key]);
-  });
+  return (
+    changes.every((change) => VERSION_METADATA.some((known) => known === change)) &&
+    VERSION_METADATA.every(
+      (key) => isUnset(properties[key]) || live[key] === String(properties[key])
+    )
+  );
 }
 
 function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
@@ -113,6 +114,9 @@ function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommand
     latest.Hash === hash &&
     // An omitted TargetType keeps the previous one, so compare only a sent one.
     (input.TargetType === undefined || latest.TargetType === input.TargetType) &&
+    (input.DocumentFormat === undefined ||
+      latest.DocumentFormat === undefined ||
+      latest.DocumentFormat === input.DocumentFormat) &&
     latest.VersionName === input.VersionName
   );
 }
@@ -641,7 +645,7 @@ export class SSMDocumentProvider implements ResourceProvider {
 
   /**
    * DuplicateDocumentContent compares with $LATEST: if it is not the default, an earlier attempt
-   * failed to promote it, so take it up. 'unchanged': the default version has every changed value,
+   * failed to promote it, so take it up. 'unchanged': the default version has every declared value,
    * or only a removal is missing, which CloudFormation completes with the values kept
    * (cfn-verdict: ssm-document-new-version-removal).
    */

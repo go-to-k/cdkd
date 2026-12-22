@@ -481,8 +481,9 @@ describe('SSMDocumentProvider', () => {
       ['another content', { Hash: 'f'.repeat(64) }],
       ['another VersionName', { VersionName: 'vn9' }],
       ['another TargetType', { TargetType: '/AWS::Other' }],
+      ['another DocumentFormat', { DocumentFormat: 'YAML' }],
     ])('keeps the refusal when $LATEST holds %s than was sent', async (_label, diff) => {
-      const sent = { ...desired, TargetType: '/AWS::EC2::Instance' };
+      const sent = { ...desired, TargetType: '/AWS::EC2::Instance', DocumentFormat: 'JSON' };
       mockSend
         .mockRejectedValueOnce(duplicate())
         .mockResolvedValueOnce({ Document: { ...SENT, TargetType: '/AWS::EC2::Instance', ...diff } });
@@ -499,7 +500,12 @@ describe('SSMDocumentProvider', () => {
         TargetType: '/AWS::EC2::Instance',
         DocumentFormat: 'JSON',
       };
-      const live = { ...SENT, DocumentVersion: '1', TargetType: '/AWS::EC2::Instance' };
+      const live = {
+        ...SENT,
+        DocumentVersion: '1',
+        TargetType: '/AWS::EC2::Instance',
+        DocumentFormat: 'JSON',
+      };
       const refuse = (document: object = live): void => {
         mockSend.mockRejectedValueOnce(duplicate()).mockResolvedValueOnce({ Document: document });
       };
@@ -553,6 +559,14 @@ describe('SSMDocumentProvider', () => {
       it('completes the rollback of one removal after an earlier one kept its value', async () => {
         refuse();
         await provider.update('Doc', 'my-doc', TYPE, without('VersionName'), without('VersionName', 'TargetType'));
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it('keeps the refusal when the live document lacks a value the change did not touch', async () => {
+        refuse({ ...live, VersionName: 'changed-outside' });
+        await expect(
+          provider.update('Doc', 'my-doc', TYPE, without('TargetType'), all)
+        ).rejects.toThrow(/Failed to update SSM document Doc/);
         expect(warn).not.toHaveBeenCalled();
       });
 
