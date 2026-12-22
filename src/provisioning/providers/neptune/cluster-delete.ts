@@ -10,7 +10,10 @@ import {
   DescribeDBClusterSnapshotsCommand,
   ModifyDBClusterCommand,
 } from '@aws-sdk/client-neptune';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import {
   isModifyNotAvailableRefusal,
   modifyDbInstanceWhenAvailable,
@@ -165,6 +168,7 @@ export async function deleteDBClusterOnce(
     // A final snapshot needs `available`, which the protection flip briefly takes away.
     const sendDelete = async () => {
       if (flip.flippedOffByThisRun || waited) await confirmIdentity();
+      throwIfDeadlineExpired();
       return this.getClient().send(
         new DeleteDBClusterCommand({
           DBClusterIdentifier: physicalId,

@@ -244,10 +244,8 @@ export async function deleteDBClusterOnce(
     // A final snapshot needs `available`, which the protection flip briefly removes; never wait
     // once AWS accepted the delete.
     const sendDelete = async () => {
-      if (flip.flippedOffByThisRun || waited) {
-        await confirmIdentity();
-        throwIfDeadlineExpired();
-      }
+      if (flip.flippedOffByThisRun || waited) await confirmIdentity();
+      throwIfDeadlineExpired();
       return this.getClient().send(
         new DeleteDBClusterCommand({
           DBClusterIdentifier: physicalId,

@@ -40,6 +40,7 @@ import {
   replaceDeadIdentity,
 } from '../../../src/deployment/recorded-identity-attributes.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { EXPRESS_WRITER_RESOURCE_ID_KEY } from '../../../src/provisioning/providers/rds/express-writer.js';
 import { SDK_PHYSICAL_ID_CLASSES } from '../../../src/deployment/physical-id-classes.js';
 import {
   RecordedIdentityError,
@@ -420,20 +421,73 @@ it('a timeout during the compare after the flip sends no express writer delete',
     }),
   };
   answer(c, [c.mine]);
+  await runPastDeadline(c, c.read, 2, { DBClusterResourceId: c.mine }, { removeProtection: true });
+  expect(sent.filter((name) => name.startsWith('Delete'))).toEqual([]);
+});
+
+/** Run the delete under a 3 s deadline while the `nth` answer to `read` takes 4 s. */
+async function runPastDeadline(
+  c: Case,
+  read: string,
+  nth: number,
+  recorded: Record<string, unknown> | undefined,
+  extra: { removeProtection?: boolean } = {}
+): Promise<void> {
   const send = vi.mocked(c.client.prototype.send as (command: object) => Promise<unknown>);
   const respond = send.getMockImplementation()!;
   let reads = 0;
   send.mockImplementation(async (command: object) => {
-    if (command.constructor.name === c.read && ++reads === 2) await new Promise((resolve) => setTimeout(resolve, 4_000));
+    if (command.constructor.name === read && ++reads === nth) await new Promise((resolve) => setTimeout(resolve, 4_000));
     return respond.call(undefined as never, command);
   });
   let done = false;
   void withResourceDeadline(
-    () => run(c, { DBClusterResourceId: c.mine }, { removeProtection: true }).finally(() => (done = true)),
+    () => run(c, recorded, extra).finally(() => (done = true)),
     { warnAfterMs: 1_000, timeoutMs: 3_000, onTimeout: () => new Error('timed out') }
   ).catch(() => undefined);
   while (!done) await vi.advanceTimersByTimeAsync(100);
+  expect(reads).toBeGreaterThanOrEqual(nth);
+}
+
+it('a timeout during the express writer read sends no delete', async () => {
+  const c: Case = {
+    ...RDS_CLUSTER,
+    properties: { WithExpressConfiguration: true },
+    answer: (id) => ({
+      DBClusters: [
+        { DBClusterIdentifier: 'c1', DbClusterResourceId: id, DBClusterMembers: [{ DBInstanceIdentifier: 'c1-instance-1' }] },
+      ],
+    }),
+  };
+  answer(c, [c.mine]);
+  answerOthers(c, () => ({
+    DBInstances: [{ DBInstanceIdentifier: 'c1-instance-1', DBClusterIdentifier: 'c1', DbiResourceId: 'db-WRITER' }],
+  }));
+  await runPastDeadline(c, 'DescribeDBInstancesCommand', 1, {
+    DBClusterResourceId: c.mine,
+    [EXPRESS_WRITER_RESOURCE_ID_KEY]: 'db-WRITER',
+  });
   expect(sent.filter((name) => name.startsWith('Delete'))).toEqual([]);
+});
+
+const unprotected = (c: Case): Case => ({
+  ...c,
+  answer: (id) => ({
+    DBClusters: [{ DBClusterIdentifier: 'c1', DbClusterResourceId: id, DeletionProtection: false, Status: 'available' }],
+    DBInstances: [{ DBInstanceIdentifier: 'c1', DbiResourceId: id, DeletionProtection: false, DBInstanceStatus: 'available' }],
+  }),
+});
+it.each(
+  [
+    CASES.find((c) => c.type === 'AWS::DocDB::DBCluster')!,
+    CASES.find((c) => c.type === 'AWS::Neptune::DBCluster')!,
+    RDS_CLUSTER,
+    RDS_INSTANCE,
+  ].map(unprotected)
+)('a timeout during the protection read of a record without an identity sends no delete ($type)', async (c) => {
+  answer(c, [c.mine]);
+  await runPastDeadline(c, c.read, 1, undefined, { removeProtection: true });
+  expect(sent).not.toContain(c.del);
 });
 
 it.each([

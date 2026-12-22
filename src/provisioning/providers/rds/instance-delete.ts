@@ -200,10 +200,8 @@ export async function deleteDBInstanceOnce(
       );
     }
     const sendDelete = async () => {
-      if (flip.flippedOffByThisRun || waited) {
-        await confirmIdentity();
-        throwIfDeadlineExpired();
-      }
+      if (flip.flippedOffByThisRun || waited) await confirmIdentity();
+      throwIfDeadlineExpired();
       return this.getClient().send(
         new DeleteDBInstanceCommand({
           DBInstanceIdentifier: physicalId,
