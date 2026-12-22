@@ -161,6 +161,36 @@ describe('CloudControlProvider.update on a Classic ELB listing its policies (go-
     expect(ST_ATTR.Policies).toHaveLength(2);
   });
 
+  it('keeps the default SSL policy in the patch only when the previous Policies is the read-back', async () => {
+    const readBack = {
+      ...V1,
+      Policies: [{ ...ssl('A'), LoadBalancerPorts: [], InstancePorts: [] }, DEFAULT_RM],
+    };
+    const sentPolicies = (): string[] =>
+      (
+        (patchSent as { path: string; value?: { PolicyName: string }[] }[]).find(
+          (op) => op.path === '/Policies'
+        )?.value ?? []
+      ).map((entry) => entry.PolicyName);
+    await provider().update('Lb', LB, T, ST_ATTR, readBack);
+    expect(sentPolicies()).not.toContain(DEFAULT_RM.PolicyName);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const p = provider();
+      vi.spyOn(p, 'sleep').mockImplementation(async (ms: number) => {
+        vi.setSystemTime(Date.now() + ms);
+      });
+      await p
+        .update('Lb', LB, T, ST_ATTR, readBack, {
+          unsettledProperties: new Set(['Policies']),
+        } as never)
+        .catch(() => undefined);
+      expect(sentPolicies()).toContain(DEFAULT_RM.PolicyName);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a failed update re-attaches nothing', async () => {
     mockCcSend.mockImplementation(async (command: { constructor: { name: string } }) => {
       const name = command.constructor.name;

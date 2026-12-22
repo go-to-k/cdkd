@@ -337,10 +337,18 @@ export function planClassicElbDetaches(
   previous: Bag,
   desired: Bag,
   live: ClassicElbAttachments,
-  options: { desiredFromAwsReadback?: boolean | undefined } = {}
+  options: {
+    desiredFromAwsReadback?: boolean | undefined;
+    previousPoliciesReadBack?: boolean | undefined;
+  } = {}
 ): ClassicElbDetach[] {
   const readback = options.desiredFromAwsReadback === true;
-  const managed = new Set([...previouslyManagedNames(previous, desired), ...managedNames(desired)]);
+  const managed = new Set([
+    ...(options.previousPoliciesReadBack === true
+      ? previouslyManagedNames(previous, desired)
+      : managedNames(previous)),
+    ...managedNames(desired),
+  ]);
   const wanted = desiredAttachments(desired);
   const after = declaredPolicies(desired);
   const recreated = recreatedPolicies(previous, desired, {
@@ -411,7 +419,7 @@ export function keepUndeclaredLivePolicies(
   previous: Bag,
   desired: Bag,
   liveModel: Bag,
-  options: { readback?: boolean } = {}
+  options: { readback?: boolean; previousPoliciesReadBack?: boolean } = {}
 ): { patch: PatchOp[]; kept: string[] } | undefined {
   const out = [...patch];
   const kept: string[] = [];
@@ -425,9 +433,13 @@ export function keepUndeclaredLivePolicies(
     }
   } else {
     // A read-back previous side lists ELB's default SSL policy; it stays, as on a deploy.
+    const managedBefore =
+      options.previousPoliciesReadBack === true
+        ? previouslyManagedNames(previous, desired)
+        : undefined;
     const declared = new Set([
-      ...[...declaredPolicies(previous).keys()].filter((name) =>
-        previouslyManagedNames(previous, desired).has(name)
+      ...[...declaredPolicies(previous).keys()].filter(
+        (name) => managedBefore === undefined || managedBefore.has(name)
       ),
       ...declaredPolicies(desired).keys(),
     ]);
@@ -697,6 +709,8 @@ export interface ClassicElbDetachInput {
   properties: Bag;
   previousProperties: Bag;
   desiredFromAwsReadback?: boolean | undefined;
+  /** The previous `Policies` is AWS's read-back (an unsettled `Policies`), so it lists ELB's default SSL policy. */
+  previousPoliciesReadBack?: boolean | undefined;
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
@@ -737,6 +751,7 @@ export async function prepareClassicElbUpdate(
         ? undefined
         : keepUndeclaredLivePolicies(patch, previousProperties, properties, model, {
             readback: input.desiredFromAwsReadback === true,
+            previousPoliciesReadBack: input.previousPoliciesReadBack === true,
           });
     if (rewritten === undefined) {
       markPolicyListsRestated(patch);
@@ -798,7 +813,10 @@ export async function prepareClassicElbUpdate(
   try {
     const live = await client.describe(physicalId);
     if (live === undefined) return finish;
-    const options = { desiredFromAwsReadback: input.desiredFromAwsReadback };
+    const options = {
+      desiredFromAwsReadback: input.desiredFromAwsReadback,
+      previousPoliciesReadBack: input.previousPoliciesReadBack,
+    };
     finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
     const deleted = stickinessPoliciesToDelete(previousProperties, properties, live, options);
     // Check the deadline only before the first write: stopping between detaches would leave them

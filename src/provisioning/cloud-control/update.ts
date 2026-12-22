@@ -575,6 +575,7 @@ export async function applyUpdateInIdLogScope(
         properties: cleanProperties,
         previousProperties: cleanPreviousProperties,
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
+        previousPoliciesReadBack: context?.unsettledProperties?.has('Policies') === true,
         log: idLog,
         patch,
         live,

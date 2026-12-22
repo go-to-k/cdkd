@@ -656,13 +656,37 @@ describe('a revert whose previous side is the HTTPS read-back keeps the default 
   };
 
   it('plans no detach of it', () => {
-    const plan = planClassicElbDetaches(previous, httpsDesired, live);
+    const plan = planClassicElbDetaches(previous, httpsDesired, live, { previousPoliciesReadBack: true });
     expect(plan.flatMap((step) => step.drop)).not.toContain(DEFAULT_SSL);
   });
 
   it('keeps it in the patch, so the handler does not delete it', () => {
     const patch = [{ op: 'replace', path: '/Policies', value: httpsDesired.Policies }];
-    const kept = keepUndeclaredLivePolicies(patch, previous, httpsDesired, httpsReadModel);
+    const kept = keepUndeclaredLivePolicies(patch, previous, httpsDesired, httpsReadModel, {
+      previousPoliciesReadBack: true,
+    });
     expect(kept?.kept).toContain(DEFAULT_SSL);
+  });
+});
+
+describe('a deploy whose previous side is the record still removes a policy it declared', () => {
+  const own = {
+    PolicyName: TLS12,
+    PolicyType: 'SSLNegotiationPolicyType',
+    Attributes: [{ Name: 'Reference-Security-Policy', Value: TLS12 }],
+    LoadBalancerPorts: ['443'],
+  };
+  const previous = { Policies: [own] };
+  const desired = { Policies: [] };
+  const live: ClassicElbAttachments = { backend: new Map(), listener: new Map([['443', [TLS12]]]) };
+
+  it('detaches it', () => {
+    expect(planClassicElbDetaches(previous, desired, live).flatMap((step) => step.drop)).toContain(TLS12);
+  });
+
+  it('leaves it out of the patch, so the handler deletes it', () => {
+    const patch = [{ op: 'replace', path: '/Policies', value: [] }];
+    const liveModel = { Policies: [{ ...own, LoadBalancerPorts: [] }] };
+    expect(keepUndeclaredLivePolicies(patch, previous, desired, liveModel)?.kept ?? []).not.toContain(TLS12);
   });
 });
