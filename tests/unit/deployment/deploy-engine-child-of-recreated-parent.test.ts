@@ -424,6 +424,89 @@ describe('DeployEngine - a child stored inside a parent recreated under the same
     expect(warned.some((line) => line.includes('Policy went with Topic') && line.includes('recorded on Cloud Control'))).toBe(true);
   });
 
+  describe('a layer version, deleted with its recreated layer', () => {
+    const LAYER_TYPE = 'AWS::Lambda::Layer';
+    const VERSION_TYPE = 'AWS::Lambda::LayerVersion';
+    const layerArn = 'arn:aws:lambda:us-east-1:123:layer:my-layer';
+    const otherArn = 'arn:aws:lambda:us-east-1:123:layer:other-layer';
+    const readerProps = { FunctionName: 'reader', Runtime: 'nodejs22.x' };
+
+    function layerDeploy(versionOf: 'Layer' | 'Other'): {
+      state: StackState;
+      t: CloudFormationTemplate;
+    } {
+      const versionLayer = versionOf === 'Layer' ? layerArn : otherArn;
+      const state: StackState = {
+        ...priorState(),
+        resources: {
+          Layer: record(layerArn, LAYER_TYPE, { LayerName: 'my-layer' }),
+          Other: record(otherArn, LAYER_TYPE, { LayerName: 'other-layer' }),
+          Version: record(`${versionLayer}:1`, VERSION_TYPE, { LayerName: versionLayer }, [versionOf]),
+          Reader: record(
+            'reader',
+            FN_TYPE,
+            { ...readerProps, Layers: [`${versionLayer}:1`] },
+            ['Version']
+          ),
+        },
+      };
+      const t: CloudFormationTemplate = {
+        Resources: {
+          Layer: { Type: LAYER_TYPE, Properties: { LayerName: 'my-layer' } },
+          Other: { Type: LAYER_TYPE, Properties: { LayerName: 'other-layer' } },
+          Version: { Type: VERSION_TYPE, Properties: { LayerName: { Ref: versionOf } } },
+          Reader: { Type: FN_TYPE, Properties: { ...readerProps, Layers: [{ Ref: 'Version' }] } },
+        },
+      };
+      return { state, t };
+    }
+
+    beforeEach(() => {
+      cc.create.mockResolvedValue({ physicalId: layerArn, attributes: {} });
+      sdk.create.mockImplementation((logicalId: string) =>
+        Promise.resolve({
+          physicalId: logicalId === 'Version' ? `${layerArn}:2` : `${logicalId}-new`,
+          attributes: {},
+        })
+      );
+    });
+
+    it('re-creates the version and moves its reader to the new version ARN', async () => {
+      const { state, t } = layerDeploy('Layer');
+      stateBackend.getState.mockResolvedValue({ state, etag: 'etag-old' });
+      await makeEngine('Layer').deploy(STACK, t);
+
+      expect(callsFor(cc.create, 'Layer')).toHaveLength(1);
+      expect(saved('Layer')?.physicalId).toBe(layerArn);
+
+      const created = callsFor(sdk.create, 'Version');
+      expect(created).toHaveLength(1);
+      expect((created[0]![2] as Record<string, unknown>)['LayerName']).toBe(layerArn);
+      for (const p of [sdk, cc]) expect(callsFor(p.delete, 'Version')).toHaveLength(0);
+      expect(saved('Version')?.physicalId).toBe(`${layerArn}:2`);
+
+      const updated = callsFor(sdk.update, 'Reader');
+      expect(updated).toHaveLength(1);
+      expect((updated[0]![3] as Record<string, unknown>)['Layers']).toEqual([`${layerArn}:2`]);
+      expect(saved('Reader')?.properties['Layers']).toEqual([`${layerArn}:2`]);
+    });
+
+    it('leaves alone a version of a layer the deploy does not recreate', async () => {
+      const { state, t } = layerDeploy('Other');
+      stateBackend.getState.mockResolvedValue({ state, etag: 'etag-old' });
+      await makeEngine('Layer').deploy(STACK, t);
+
+      expect(callsFor(cc.create, 'Layer')).toHaveLength(1);
+      for (const p of [sdk, cc]) {
+        for (const fn of [p.create, p.update, p.delete]) {
+          expect(callsFor(fn, 'Version')).toHaveLength(0);
+          expect(callsFor(fn, 'Reader')).toHaveLength(0);
+        }
+      }
+      expect(saved('Version')?.physicalId).toBe(`${otherArn}:1`);
+    });
+  });
+
   it('a permission the same deploy RE-POINTS from a surviving function to the recreated one takes the ordinary replacement, deleting its old statement', async () => {
     const state = priorState();
     state.resources['FnB'] = record('fn-b', FN_TYPE, { FunctionName: 'fn-b' });
