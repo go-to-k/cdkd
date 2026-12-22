@@ -5,7 +5,10 @@
  * `S3StateBackend` class keeps one `f.call(this, ...)` delegator per moved method.
  */
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
-import { noteAndMaskCreateOnlyCredentials, noteCreateOnlyCredentials } from '../../deployment/secret-redaction/create-only-credential-copies.js';
+import {
+  noteAndMaskCreateOnlyCredentials,
+  noteCreateOnlyCredentials,
+} from '../../deployment/secret-redaction/create-only-credential-copies.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
 import { timePhase, timePhaseSync } from '../../utils/phase-timings.js';
 import {

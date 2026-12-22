@@ -121,8 +121,8 @@ export async function settleSuccessfulDeploy(
           // Output name, and an index fed the whole bag served those to
           // `Fn::ImportValue` — a same-named plain Output in an unrelated
           // stack could shadow a real export.
+          // go-to-k/cdkd#8832: no create-only credential copy, as the save.
           importableOutputs(
-            // go-to-k/cdkd#8832: no create-only credential copy, as the save.
             maskCreateOnlyCredentialCopies(newState.resources, {
               ...newState,
               outputs: redactOutputs(engine.maskingDeps(), newState.outputs),

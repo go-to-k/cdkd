@@ -573,8 +573,8 @@ export async function deployWithoutChanges(
               // `absorbOutputsPassSecrets`.) A needle arriving between
               // the save and this call leaves the index more redacted
               // than state, never less.
+              // go-to-k/cdkd#8832: no create-only credential copy, as the save.
               importableOutputs(
-                // go-to-k/cdkd#8832: no create-only credential copy, as the save.
                 maskCreateOnlyCredentialCopies(refreshedState.resources, {
                   ...refreshedState,
                   outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs),

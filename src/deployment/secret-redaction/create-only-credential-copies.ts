@@ -51,7 +51,11 @@ function plaintextCredentialsIn(node: unknown): Set<string> {
     ) {
       for (const name of createOnlyCredentialAttributesOf(record.resourceType)) {
         const attr = Object.hasOwn(record.attributes, name) ? record.attributes[name] : undefined;
-        if (typeof attr === 'string' && attr.length >= MIN_NEEDLE_LENGTH && !carriesSecretMask(attr)) {
+        if (
+          typeof attr === 'string' &&
+          attr.length >= MIN_NEEDLE_LENGTH &&
+          !carriesSecretMask(attr)
+        ) {
           found.add(attr);
         }
       }
