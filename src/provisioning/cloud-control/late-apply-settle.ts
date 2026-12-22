@@ -14,6 +14,7 @@ import { isRefusedBeforeSend } from './update-live-read.js';
 import { sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES } from './service-tag-types.js';
+import { liveToConfirm } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
@@ -119,7 +120,8 @@ function showsSent(
   name: string,
   sent: unknown,
   live: Record<string, unknown>,
-  context: UpdateContext | undefined
+  context: UpdateContext | undefined,
+  previous: Readonly<Record<string, unknown>> | undefined
 ): boolean {
   // Removed-shape check precedes the snapshot branch, else a snapshot at that shape confirms a
   // re-add of another shape.
@@ -137,7 +139,7 @@ function showsSent(
       return true;
     }
   }
-  return showsDesired(sent, live[name]);
+  return showsDesired(sent, liveToConfirm(resourceType, name, sent, live, previous, context));
 }
 
 function withRemovalsToResend(
@@ -205,7 +207,7 @@ export async function confirmLateApplyRevert(
                 )
               : removals.has(name)
                 ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsSent(input.resourceType, name, desired[name], live, context)
+                : !showsSent(input.resourceType, name, desired[name], live, context, input.previous)
           );
     const t = now();
     if (off.length === 0) {
