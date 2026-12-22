@@ -163,7 +163,7 @@ import {
 import { ReusedAssetLedger } from '../../../src/assets/reused-assets.js';
 
 const seed = process.env['CDKD_PBT_SEED'] ? Number(process.env['CDKD_PBT_SEED']) : undefined;
-const numRuns = process.env['CDKD_PBT_RUNS'] ? Number(process.env['CDKD_PBT_RUNS']) : 300;
+const numRuns = process.env['CDKD_PBT_RUNS'] ? Number(process.env['CDKD_PBT_RUNS']) : 3000;
 
 const stateBody = (namesB: boolean, saves: number) =>
   JSON.stringify({
