@@ -30,7 +30,7 @@ The flags are listed under [`cdkd bootstrap`](cli-bootstrap.md#options).
    cannot parse counts as a reference. `--force` overrides these checks.
 3. It prints the deletion plan and asks for confirmation (`y/N`, default no).
 4. It marks the region's deletion window `running` in the state bucket, the
-   same marker [`cdkd gc`](cli-gc.md#deploys-that-reuse-an-asset) writes, and
+   same marker [`cdkd gc`](cli-gc.md#deploys-that-use-the-storage) writes, and
    refuses with `GC_CONCURRENT_RUN` while another run holds it. It then lists
    the state bucket again: a deploy or rollback that started or finished while
    the prompt waited refuses the run (`GC_LOCKED` or `GC_STATE_CHANGED`).
@@ -56,10 +56,9 @@ If you override the check with `--force`, Lambda functions that are already
 running keep working after the storage is deleted. A later deploy or rollback
 of those stacks would break, because the assets they reference are gone.
 
-A deploy that found an asset already in the storage and skipped its upload
-reads the deletion window after taking its stack lock. It waits while the
-teardown runs, then checks its assets again and refuses before provisioning
-when one is gone.
+A deploy that uses the storage reads the deletion window after taking its
+stack lock. It waits while the teardown runs, then checks its assets again and
+refuses before provisioning when one is gone.
 
 ## Edge cases
 

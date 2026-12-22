@@ -101,9 +101,9 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
   stack's state and its journal while gc reads them. Run gc again.
 - **Another gc or a deploy ran during the prompt.** After the confirmation and
   before deleting, gc marks the region's deletion window `running` in the state
-  bucket (see [Deploys that reuse an asset](#deploys-that-reuse-an-asset)). A
+  bucket (see [Deploys that use the storage](#deploys-that-use-the-storage)). A
   second gc or [`cdkd bootstrap --destroy`](cli-bootstrap-teardown.md) whose
-  marker is still fresh refuses the run (`GC_CONCURRENT_RUN`). gc then lists the
+  marker was renewed recently refuses the run (`GC_CONCURRENT_RUN`). gc then lists the
   state bucket again and compares it with the scan's listing, so a deploy that
   started or finished while the prompt waited aborts the run, as above. Last,
   gc lists its candidates again and keeps any one uploaded again since the plan.
@@ -132,25 +132,35 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
 - **A region with no asset storage.** The lock check runs before gc reads the
   region's bootstrap marker, so it applies in such a region too.
 
-### Deploys that reuse an asset
+### Deploys that use the storage
 
-A deploy that finds an asset already in the storage does not upload it again,
-and it takes its stack lock only after publishing every asset. gc can scan in
-between, see the asset as unreferenced and delete it. The deletion window
-closes that gap:
+A deploy uploads its assets, or finds them already in the storage, and takes
+its stack lock only after publishing every asset. gc can scan in between, see
+an asset as unreferenced and delete it, even one the deploy just uploaded when
+`--older-than` is short. The deletion window closes that gap:
 
 | Step | gc | The deploy |
 | --- | --- | --- |
 | Before deleting | Writes `_cdkd-gc/<region>.json` in the state bucket as `running`, refusing a second live run. | — |
-| While deleting | Renews the marker's heartbeat between delete batches. | Waits while the marker is `running` and its heartbeat is fresh. |
-| After deleting | Writes the marker `done`, also when the run fails. | Checks again that each asset it did not upload still exists. |
+| While deleting | Renews the marker between delete batches, and stops deleting before the marker could look abandoned. | Waits while the marker is `running` and was renewed recently. |
+| After deleting | Writes the marker `done`, also when the run fails, and removes its earlier versions. | Checks again that each asset it uses still exists. |
 
-The deploy reads the marker with one request beside its state read, and only
-when it skipped an upload or ran with `--skip-assets`. A deploy that uploaded
-every asset makes no extra call. When a checked asset is gone, the deploy
-refuses before it provisions anything (`ASSET_DELETED_BY_GC`). Running the
-deploy again uploads the asset. A marker left `running` by a run that died
-stops counting after 5 minutes without a heartbeat.
+Every deploy that uses the region's cdkd asset storage reads the marker with
+one request beside its state read. A deploy with no asset there makes no
+extra call. The deploy compares the marker's times with S3's own clock, so a
+skewed local clock cannot shorten the wait.
+
+- **An asset is gone.** The deploy refuses before it provisions anything
+  (`ASSET_DELETED_BY_GC`). Running the deploy again uploads the asset.
+- **The marker cannot be read.** The deploy keeps waiting while a run it saw
+  is still deleting. Otherwise it reads the marker again a few times, then
+  refuses (`ASSET_STORAGE_GC_MARKER_UNREADABLE`). It never proceeds without
+  an answer. An access denial refuses at once: grant `s3:GetObject` on
+  [`_cdkd-gc/*`](state-management-backup-and-security.md#a-policy-scoped-to-one-state-prefix).
+- **A run died.** A marker left `running` and not renewed for 5 minutes
+  counts as ended, and the deploy checks its assets.
+- **Ctrl-C while waiting.** The deploy stops within a second and releases its
+  stack lock.
 
 ## Which region is collected
 

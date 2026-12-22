@@ -13,7 +13,7 @@ cannot write to it.
 On this page:
 
 - ["Asset publishing failed"](#asset-publishing-failed)
-- ["were deleted by a 'cdkd gc'"](#were-deleted-by-a-cdkd-gc)
+- ["were deleted by a gc"](#were-deleted-by-a-gc)
 
 ## "Asset publishing failed"
 
@@ -192,21 +192,20 @@ cannot be sure the host is ECR, so it refuses to publish.
   (`aws sts get-caller-identity`), or from `accountId` when you call cdkd as a
   library, and must be the 12-digit id.
 
-## "were deleted by a 'cdkd gc'"
+## "were deleted by a gc"
 
 ```text
-1 asset(s) this deploy found already in cdkd asset storage, and so did not upload, were
-deleted by a 'cdkd gc' or 'cdkd bootstrap --destroy' that ran meanwhile. Nothing was
-provisioned. Re-run the deploy: it uploads them again.
+1 asset(s) this deploy uses in cdkd asset storage were deleted by a gc or asset storage
+teardown that ran meanwhile. Nothing was provisioned. Re-run the deploy: it uploads them again.
   - s3://cdkd-assets-123456789012-us-east-1/<hash>.zip
 ```
 
-A deploy does not upload an asset that is already in the asset storage. It
-takes its stack lock only after publishing, so a [`cdkd gc`](cli-gc.md) that
-ran in between could see the asset as unreferenced and delete it. After taking
-its lock, the deploy reads the region's gc marker. When a gc deleted assets
-since the deploy looked its own up, the deploy checks them again and refuses
-with `ASSET_DELETED_BY_GC` before it provisions anything.
+A deploy publishes its assets, or finds them already in the asset storage, and
+takes its stack lock only after publishing. A [`cdkd gc`](cli-gc.md) that ran
+in between could see an asset as unreferenced and delete it. After taking its
+lock, the deploy reads the region's gc marker. When a gc deleted assets since
+the deploy started, the deploy checks its own again and refuses with
+`ASSET_DELETED_BY_GC` before it provisions anything.
 
 Run the deploy again. It finds the asset missing and uploads it. A run with
 `--skip-assets` publishes nothing, so drop the flag for that run:
@@ -216,8 +215,10 @@ cdkd deploy MyStack
 ```
 
 While a gc is still deleting, the deploy waits for it and prints
-`Waiting for a running cdkd gc`. It refuses with `ASSET_STORAGE_GC_RUNNING`
-after 30 minutes.
+`Waiting for a gc deleting from the asset storage`. It refuses with
+`ASSET_STORAGE_GC_RUNNING` after 30 minutes, and with
+`ASSET_STORAGE_GC_MARKER_UNREADABLE` when it cannot read the marker; see
+[`cdkd gc`](cli-gc.md#deploys-that-use-the-storage).
 
 ## Related
 
