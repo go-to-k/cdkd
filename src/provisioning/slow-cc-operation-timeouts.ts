@@ -1,6 +1,7 @@
 /**
  * Single source for both the Cloud Control poll cap and the outer deadline; keep them in step.
  */
+import { raiseDefaultDeadline } from '../deployment/optional-resource-deadline.js';
 import { HANDLER_TIMEOUT_MINUTES } from './handler-timeouts.generated.js';
 import { resolvedResourceTimeoutMs } from './resource-timeout-registry.js';
 
@@ -163,34 +164,45 @@ export function ccPollCapMs(
 }
 
 /**
- * The per-resource deadline when the type has no `TYPE=DURATION` value. `explicitMs` is a bare
- * `--resource-timeout`; it replaces the default, never a floor. Undefined is no deadline: a nested
- * stack's row encloses a whole deploy, whose every resource has its own.
+ * Give the enclosing row the default budget of the Cloud Control operation it is about to run.
+ * Called by `CloudControlProvider` itself, so no caller has to guess the route.
+ */
+export function enterCcOperation(resourceType: string, operation: ResourceOperation): void {
+  raiseDefaultDeadline(
+    resolvedResourceTimeoutMs(resourceType) ?? ccOperationBudget(resourceType, operation).deadlineMs
+  );
+}
+
+/** No default deadline is longer, so nothing sized by it is cut short by one. */
+export const LONGEST_DEFAULT_DEADLINE_MS =
+  Math.max(
+    CC_TIMEOUT_CEILING_MINUTES * MINUTE_MS,
+    ...Object.keys(SLOW_CC_OPERATION_TIMEOUTS).flatMap((type) =>
+      (['CREATE', 'UPDATE', 'DELETE'] as const).map((op) =>
+        slowCcOperationTimeoutMs(type, op, 'deadline')
+      )
+    )
+  ) + CC_DEADLINE_HEADROOM_MS;
+
+/**
+ * The per-resource deadline a row starts with when the type has no `TYPE=DURATION` value.
+ * `explicitMs` is a bare `--resource-timeout`; it replaces the default, never a floor. A Cloud
+ * Control operation raises the default ({@link enterCcOperation}). Undefined is no deadline: a
+ * nested stack's row encloses a whole deploy, whose every resource has its own.
  */
 export function defaultOrBareDeadlineMs(input: {
   resourceType: string;
   operation: ResourceOperation;
-  viaCloudControl: boolean;
-  /** The recorded type an UPDATE deletes through Cloud Control, when it is not `resourceType`. */
-  replacedCcType?: string | undefined;
   explicitMs: number | undefined;
   defaultMs: number;
   providerMinMs: number;
 }): number | undefined {
-  const { resourceType, operation, viaCloudControl, explicitMs, defaultMs, providerMinMs } = input;
+  const { resourceType, operation, explicitMs, defaultMs, providerMinMs } = input;
   if (resourceType === 'AWS::CloudFormation::Stack' && explicitMs === undefined) return undefined;
   return Math.max(
     providerMinMs,
     slowCcOperationTimeoutMs(resourceType, operation, 'deadline'),
-    explicitMs ?? defaultMs,
-    ...(viaCloudControl && explicitMs === undefined
-      ? [
-          ccOperationBudget(resourceType, operation).deadlineMs,
-          input.replacedCcType === undefined
-            ? 0
-            : ccOperationBudget(input.replacedCcType, 'DELETE').deadlineMs,
-        ]
-      : [])
+    explicitMs ?? defaultMs
   );
 }
 

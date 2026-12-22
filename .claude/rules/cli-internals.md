@@ -75,7 +75,10 @@ reaches stdout, so the payload is the LAST stdout line. Contract in
   The default is 30m on the SDK route, `ccOperationBudget` (#8869) on the CC
   route and NO deadline for a nested stack row (`optional-resource-deadline.ts`). That function in
   `src/provisioning/slow-cc-operation-timeouts.ts` yields the CC poll cap AND
-  the deadline above it: size neither anywhere else.
+  the deadline above it: size neither anywhere else. `CloudControlProvider`'s own
+  entry points raise the row's DEFAULT deadline (`enterCcOperation`), so callers
+  never guess the route. A window that must outlast an attempt derives from
+  `LONGEST_DEFAULT_DEADLINE_MS`.
   The warn timer mutates the live renderer's task label in place; the hard timer
   throws `ResourceTimeoutError`, wrapped as `ProvisioningError` like any other
   provider failure, so rollback and state preservation are

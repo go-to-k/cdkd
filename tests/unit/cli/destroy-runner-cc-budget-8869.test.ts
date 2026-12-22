@@ -32,6 +32,7 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
 import { validateResourceTimeouts } from '../../../src/cli/options/resource-timeout.js';
 import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
+import { enterCcOperation } from '../../../src/provisioning/slow-cc-operation-timeouts.js';
 import { enclosingDeadlineRemainingMs } from '../../../src/deployment/resource-deadline.js';
 import {
   clearResolvedResourceTimeouts,
@@ -63,6 +64,7 @@ async function destroy(
 ) {
   const provider = {
     delete: vi.fn(() => {
+      if (provisionedBy === 'cc-api') enterCcOperation(resourceType, 'DELETE');
       left = enclosingDeadlineRemainingMs() / MIN;
       return new Promise((resolve) => setTimeout(resolve, minutes * MIN));
     }),

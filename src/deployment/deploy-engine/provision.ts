@@ -52,7 +52,6 @@ import { secretNamesStoredIn } from '../secret-name-needles.js';
 import { type ReportedDeleteGuard, collectDeleteGuards } from '../delete-guard-scope.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { deriveLabelRouting } from '../label-routing.js';
 import { peekRoutingForLabel, recreateDirectionFor } from './routing.js';
 import { orphanedNameCollisionAdvice } from './name-collision.js';
 import { provisionDelete } from './delete.js';
@@ -112,16 +111,10 @@ export async function provisionResource(
         ? 'DELETE'
         : 'UPDATE';
 
-  const recorded = stateResources[logicalId];
-  const { warnAfterMs, timeoutMs } = resourceDeadlineBudget(
+  const { warnAfterMs, timeoutMs, isDefault } = resourceDeadlineBudget(
     engine,
     resourceType,
-    operationKind,
-    mayRunThroughCloudControl(engine, change, recorded, labelRouting),
-    // A type changed under one logical id: the replacement deletes the old type's resource.
-    recorded?.provisionedBy === 'cc-api' && recorded.resourceType !== resourceType
-      ? recorded.resourceType
-      : undefined
+    operationKind
   );
 
   const eventOp: DeploymentResourceOperation = operationKind;
@@ -230,6 +223,7 @@ export async function provisionResource(
         {
           warnAfterMs,
           timeoutMs,
+          isDefault,
           onWarn: (elapsedMs) => {
             const elapsed = formatWarnElapsed(elapsedMs);
             const warnSuffix = ` [taking longer than expected, ${elapsed}+]`;
@@ -242,14 +236,14 @@ export async function provisionResource(
               );
             });
           },
-          onTimeout: (elapsedMs) =>
+          onTimeout: (elapsedMs, limitMs) =>
             new ResourceTimeoutError(
               logicalId,
               resourceType,
               engine.stackRegion,
               elapsedMs,
               operationKind,
-              timeoutMs ?? elapsedMs
+              limitMs
             ),
         }
       )
@@ -378,39 +372,6 @@ export async function provisionResource(
   } finally {
     renderer.removeTask(logicalId);
   }
-}
-
-/**
- * The deadline starts before the route is final: an UPDATE may delete a record Cloud Control made,
- * or create a replacement through it.
- */
-function mayRunThroughCloudControl(
-  engine: DeployEngine,
-  change: ResourceChange,
-  recorded: ResourceState | undefined,
-  labelRouting: 'sdk' | 'cc-api' | undefined
-): boolean {
-  if (change.changeType === 'DELETE') {
-    // Asks the registry: a type in STICKY_CC_MIGRATION_EXEMPT goes back to its SDK provider.
-    try {
-      return (
-        engine.providerRegistry.getProviderFor({
-          resourceType: change.resourceType,
-          provisionedBy: recorded?.provisionedBy,
-          quiet: true,
-        }).provisionedBy === 'cc-api'
-      );
-    } catch {
-      return false;
-    }
-  }
-  if (labelRouting === 'cc-api' || recorded?.provisionedBy === 'cc-api') return true;
-  if (change.changeType === 'CREATE') return false;
-  // Routed as a new resource, which is also the route of a record that names none.
-  return (
-    deriveLabelRouting({ ...change, changeType: 'CREATE' }, undefined, engine.providerRegistry) ===
-    'cc-api'
-  );
 }
 
 function trackInFlightBody<T>(

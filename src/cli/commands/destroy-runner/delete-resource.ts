@@ -278,7 +278,7 @@ export async function deleteStackResource(
       }
     }
 
-    const { provider, provisionedBy: deleteRoute } = destroyProviderRegistry.getProviderFor({
+    const { provider } = destroyProviderRegistry.getProviderFor({
       resourceType: resource.resourceType,
       provisionedBy: resource.provisionedBy,
     });
@@ -312,14 +312,16 @@ export async function deleteStackResource(
       ctx.resourceWarnAfterMs ??
       resolvedResourceWarnAfterMs(resource.resourceType) ??
       DEFAULT_RESOURCE_WARN_AFTER_MS;
-    const timeoutMs =
+    const perTypeMs =
       ctx.resourceTimeoutByType?.[resource.resourceType] ??
-      resolvedPerTypeResourceTimeoutMs(resource.resourceType) ??
+      resolvedPerTypeResourceTimeoutMs(resource.resourceType);
+    const explicitMs = ctx.resourceTimeoutMs ?? resolvedResourceTimeoutMs(resource.resourceType);
+    const timeoutMs =
+      perTypeMs ??
       defaultOrBareDeadlineMs({
         resourceType: resource.resourceType,
         operation: 'DELETE',
-        viaCloudControl: deleteRoute === 'cc-api',
-        explicitMs: ctx.resourceTimeoutMs ?? resolvedResourceTimeoutMs(resource.resourceType),
+        explicitMs,
         defaultMs: DEFAULT_RESOURCE_TIMEOUT_MS,
         providerMinMs: providerMinTimeoutMs,
       });
@@ -460,14 +462,15 @@ export async function deleteStackResource(
             );
           });
         },
-        onTimeout: (elapsedMs) =>
+        isDefault: perTypeMs === undefined && explicitMs === undefined,
+        onTimeout: (elapsedMs, limitMs) =>
           new ResourceTimeoutError(
             logicalId,
             resource.resourceType,
             stackRegion,
             elapsedMs,
             'DELETE',
-            timeoutMs ?? elapsedMs
+            limitMs
           ),
       }
     );

@@ -20,9 +20,17 @@ import {
   clearResolvedResourceTimeouts,
   setResolvedResourceTimeouts,
 } from '../../../src/provisioning/resource-timeout-registry.js';
-import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
+import {
+  loadProviderClasses,
+  registerAllProviders,
+} from '../../../src/provisioning/register-providers.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import { enterCcOperation } from '../../../src/provisioning/slow-cc-operation-timeouts.js';
 import { enclosingDeadlineRemainingMs } from '../../../src/deployment/resource-deadline.js';
-import { withOptionalResourceDeadline } from '../../../src/deployment/optional-resource-deadline.js';
+import {
+  raiseDefaultDeadline,
+  withOptionalResourceDeadline,
+} from '../../../src/deployment/optional-resource-deadline.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { getLogger } from '../../../src/utils/logger.js';
@@ -71,7 +79,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 // Loaded up front: a nested destroy builds a registry.
-await loadProviderClasses();
+const providerClasses = await loadProviderClasses();
 
 const MIN = 60_000;
 const REGION = 'us-east-1';
@@ -86,7 +94,6 @@ let dir: string;
 let states: Map<string, StackState>;
 /** Minutes the enclosing deadline left each operation as it started. */
 let left: Record<string, number>;
-let leftAtCreate: number;
 
 beforeEach(() => {
   // Real `setImmediate`: the engine's real file reads and lazy imports settle between steps.
@@ -110,7 +117,6 @@ const slow = (id: string, type: string): Promise<void> => {
 };
 const leaf = {
   create: vi.fn(async (id: string, type: string) => {
-    leftAtCreate = enclosingDeadlineRemainingMs() / MIN;
     await slow(id, type);
     return { physicalId: `${id}-id`, attributes: {} };
   }),
@@ -124,6 +130,23 @@ const leaf = {
   getAttribute: vi.fn(),
   readCurrentState: async () => undefined,
 } as unknown as ResourceProvider;
+
+/** The Cloud Control provider: the leaf behind the entry the real one calls (`enterCcOperation`). */
+const ccLeaf = {
+  ...leaf,
+  create: (...args: Parameters<ResourceProvider['create']>) => {
+    enterCcOperation(args[1], 'CREATE');
+    return leaf.create(...args);
+  },
+  update: (...args: Parameters<ResourceProvider['update']>) => {
+    enterCcOperation(args[2], 'UPDATE');
+    return leaf.update(...args);
+  },
+  delete: (...args: Parameters<ResourceProvider['delete']>) => {
+    enterCcOperation(args[2], 'DELETE');
+    return leaf.delete(...args);
+  },
+} as ResourceProvider;
 
 /** A chain: each resource depends on the one before it. */
 const chain = (...types: string[]): CloudFormationTemplate => ({
@@ -153,16 +176,23 @@ async function deploy(
   template: CloudFormationTemplate,
   flags?: Flags,
   nestedTemplates: Record<string, string> = {},
-  extraOptions: Record<string, unknown> = {}
+  extraOptions: Record<string, unknown> = {},
+  routes?: ProviderRegistry
 ): Promise<Error | undefined> {
   setResolvedResourceTimeouts(flags);
   const nested = new NestedStackProvider() as unknown as ResourceProvider;
   const providerRegistry = {
     getProvider: vi.fn((type: string) => (type === ROW ? nested : leaf)),
-    getProviderFor: vi.fn((input: { resourceType: string; provisionedBy?: string }) =>
-      input.resourceType === ROW
-        ? { provider: nested, provisionedBy: 'sdk' }
-        : { provider: leaf, provisionedBy: input.resourceType === EXEMPT ? 'sdk' : input.provisionedBy ?? (input.resourceType === TOPIC ? 'sdk' : 'cc-api') }
+    getProviderFor: vi.fn(
+      (input: { resourceType: string; provisionedBy?: 'sdk' | 'cc-api' }) => {
+        if (input.resourceType === ROW) return { provider: nested, provisionedBy: 'sdk' };
+        const provisionedBy =
+          routes?.getProviderFor(input).provisionedBy ??
+          (input.resourceType === EXEMPT
+            ? 'sdk'
+            : (input.provisionedBy ?? (input.resourceType === TOPIC ? 'sdk' : 'cc-api')));
+        return { provider: provisionedBy === 'cc-api' ? ccLeaf : leaf, provisionedBy };
+      }
     ),
     getRegisteredTypes: vi.fn().mockReturnValue([]),
     validateResourceTypes: vi.fn(),
@@ -268,6 +298,26 @@ const chainText = (error: Error | undefined): string => {
   return parts.join(' | ');
 };
 
+function seed(type: string, provisionedBy: 'sdk' | 'cc-api' | undefined): void {
+  states.set('P', {
+    version: 7,
+    region: REGION,
+    stackName: 'P',
+    resources: {
+      R0: {
+        physicalId: 'r0',
+        resourceType: type,
+        properties: {},
+        attributes: {},
+        dependencies: [],
+        ...(provisionedBy && { provisionedBy }),
+      },
+    },
+    outputs: {},
+    lastModified: 0,
+  });
+}
+
 describe('a slow Cloud Control create at the top level (#8869)', () => {
   it('finishes at default settings past both the 15- and the 30-minute limit', async () => {
     expect(await deploy(chain(MSK))).toBeUndefined();
@@ -287,9 +337,9 @@ describe('a slow Cloud Control create at the top level (#8869)', () => {
   });
 });
 
-describe('an UPDATE, whose replacement may take another route (#8869)', () => {
+describe('an UPDATE gets the budget of the route it takes (#8869)', () => {
   it.each([
-    ['an SDK record whose create would run through Cloud Control', MWAA, 'sdk', 135],
+    ['an SDK record whose create would run through Cloud Control', MWAA, 'sdk', 30],
     ['a Cloud Control record', MWAA, 'cc-api', 135],
     ['a Cloud Control record of a type now created through the SDK', TOPIC, 'cc-api', 135],
     ['an SDK record that stays on the SDK route', TOPIC, 'sdk', 30],
@@ -326,24 +376,6 @@ describe('an UPDATE, whose replacement may take another route (#8869)', () => {
 });
 
 describe('what a removal or a changed type deletes (#8869)', () => {
-  const seed = (type: string, provisionedBy: 'sdk' | 'cc-api') =>
-    states.set('P', {
-      version: 7,
-      region: REGION,
-      stackName: 'P',
-      resources: {
-        R0: {
-          physicalId: 'r0',
-          resourceType: type,
-          properties: {},
-          attributes: {},
-          dependencies: [],
-          provisionedBy,
-        },
-      },
-      outputs: {},
-      lastModified: 0,
-    });
 
   it.each([
     ['an SDK record of a type now created through Cloud Control', MWAA, 'sdk', 30],
@@ -378,25 +410,112 @@ describe('what a removal or a changed type deletes (#8869)', () => {
       MINUTES[TOPIC] = 47;
     }
   });
+});
 
-  // The row's deadline as the new resource's create starts: it must cover the old type's delete.
+describe('a route the deploy only learns inside the row, by the real registry (#8869)', () => {
+  const real = (): ProviderRegistry => {
+    const registry = new ProviderRegistry();
+    registerAllProviders(registry, providerClasses);
+    return registry;
+  };
+
   it.each([
-    ['a Cloud Control record', MWAA, 'cc-api', undefined, 135],
-    ['an SDK record', TOPIC, 'sdk', undefined, 30],
-    ['a Cloud Control record, under an explicit value', MWAA, 'cc-api', { globalMs: 20 * MIN }, 20],
-  ] as const)('a type changed under one logical id: %s', async (_what, type, by, flags, minutes) => {
-    const next = 'AWS::Cognito::UserPoolGroup';
-    Object.assign(MINUTES, { [type]: 0.1, [next]: 0.1 });
+    ['Yes', 135],
+    ['No', 30],
+  ])('a property behind Fn::If (%s) that only Cloud Control can write', async (on, minutes) => {
+    const ZONE = 'AWS::Route53::HostedZone';
+    MINUTES[ZONE] = 1;
+    const template: CloudFormationTemplate = {
+      Parameters: { On: { Type: 'String', Default: on } },
+      Conditions: { C: { 'Fn::Equals': [{ Ref: 'On' }, 'Yes'] } },
+      Resources: {
+        R0: {
+          Type: ZONE,
+          Properties: {
+            Name: 'example.com.',
+            HostedZoneFeatures: {
+              'Fn::If': ['C', { EnablePublicDNSFallback: true }, { Ref: 'AWS::NoValue' }],
+            },
+          },
+        },
+      },
+    };
+    expect(await deploy(template, undefined, {}, {}, real())).toBeUndefined();
+    expect(left['R0']).toBe(minutes);
+  });
+
+  // An inline policy's replacement deletes the old one inside the row, not after the deploy.
+  it.each([
+    ['at default settings', undefined, 135],
+    ['under an explicit value', { globalMs: 20 * MIN }, 20],
+    ['under a value of the new type, which the row keeps', { perTypeMs: { [TOPIC]: 20 * MIN } }, 20],
+  ] as const)('the old type of a record that names no route, %s', async (_what, flags, minutes) => {
+    const POLICY = 'AWS::IAM::RolePolicy';
+    Object.assign(MINUTES, { [POLICY]: 0.1, [TOPIC]: 0.1 });
     try {
-      seed(type, by);
+      seed(POLICY, undefined);
+      expect(real().getProviderFor({ resourceType: POLICY }).provisionedBy).toBe('cc-api');
       expect(
-        await deploy(chain(next), flags, {}, { forceStatefulRecreation: true })
+        await deploy(chain(TOPIC), flags, {}, { forceStatefulRecreation: true }, real())
       ).toBeUndefined();
-      expect(vi.mocked(leaf.create)).toHaveBeenCalledTimes(1);
-      expect(leftAtCreate).toBe(minutes);
+      expect(vi.mocked(leaf.delete)).toHaveBeenCalledTimes(1);
+      expect(left['R0']).toBeGreaterThan(minutes - 1);
+      expect(left['R0']).toBeLessThanOrEqual(minutes);
     } finally {
-      Object.assign(MINUTES, { [MWAA]: 38, [TOPIC]: 47 });
+      MINUTES[TOPIC] = 47;
     }
+  });
+});
+
+describe('raiseDefaultDeadline (#8869)', () => {
+  const run = async (
+    raises: number[],
+    opts: { timeoutMs?: number; isDefault?: boolean; minutes: number }
+  ): Promise<unknown> => {
+    const done = withOptionalResourceDeadline(
+      async () => {
+        for (const ms of raises) raiseDefaultDeadline(ms * MIN);
+        await new Promise((resolve) => setTimeout(resolve, opts.minutes * MIN));
+        return 'ok';
+      },
+      {
+        warnAfterMs: 5 * MIN,
+        timeoutMs: opts.timeoutMs ?? 30 * MIN,
+        isDefault: opts.isDefault ?? true,
+        onTimeout: (elapsedMs, limitMs) => new Error(`${elapsedMs / MIN} of ${limitMs / MIN}`),
+      }
+    ).catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(300 * MIN);
+    return done;
+  };
+
+  it('ends the operation at the raised limit, and never lowers one', async () => {
+    expect(await run([120], { minutes: 100 })).toBe('ok');
+    expect(await run([120, 60], { minutes: 200 })).toBe('120 of 120');
+    expect(await run([10], { minutes: 200 })).toBe('30 of 30');
+  });
+
+  it('leaves a value the user set', async () => {
+    expect(await run([120], { minutes: 200, isDefault: false })).toBe('30 of 30');
+  });
+
+  it('reaches only its own row, not the nested stack around it', async () => {
+    const inner = (): Promise<unknown> =>
+      withOptionalResourceDeadline(
+        async () => {
+          raiseDefaultDeadline(120 * MIN);
+          await new Promise((resolve) => setTimeout(resolve, 100 * MIN));
+        },
+        { warnAfterMs: MIN, timeoutMs: 30 * MIN, isDefault: true, onTimeout: () => new Error('in') }
+      );
+    const outer = withOptionalResourceDeadline(inner, {
+      warnAfterMs: MIN,
+      timeoutMs: 60 * MIN,
+      isDefault: true,
+      onTimeout: () => new Error('out'),
+    }).catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(300 * MIN);
+    expect(await outer).toBe('out');
   });
 });
 
@@ -407,6 +526,7 @@ describe('withOptionalResourceDeadline without a deadline (#8869)', () => {
     await withOptionalResourceDeadline(async () => 'ok', {
       warnAfterMs: 5 * MIN,
       timeoutMs: undefined,
+      isDefault: true,
       onWarn,
       onTimeout,
     });

@@ -16,6 +16,8 @@ import type { MaskerFn } from './masked-retry-logger.js';
 import type { DeleteContext, RegionCheckPhase } from './region-check.js';
 import type { CcProtectionEntry } from './cc-protection-properties.js';
 import { isNonProvisionable } from './unsupported-types.js';
+import { enterCcOperation } from './slow-cc-operation-timeouts.js';
+import type { InterruptWatch } from './interrupt-watch.js';
 import type { Logger } from '../types/config.js';
 import type {
   CreateContext,
@@ -204,6 +206,7 @@ export class CloudControlProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
+    enterCcOperation(resourceType, 'CREATE');
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
@@ -284,6 +287,7 @@ export class CloudControlProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
+    enterCcOperation(resourceType, 'UPDATE');
     return updateWithConflictResend.call(
       this,
       logicalId,
@@ -366,6 +370,7 @@ export class CloudControlProvider implements ResourceProvider {
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
+    enterCcOperation(resourceType, 'DELETE');
     return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
   }
 
@@ -602,7 +607,8 @@ export class CloudControlProvider implements ResourceProvider {
     operation: 'CREATE' | 'UPDATE' | 'DELETE',
     resourceType: string,
     transientGraceMs: number = this.POLL_TRANSIENT_GRACE_MS,
-    abandonBeforeDeadline = false
+    abandonBeforeDeadline = false,
+    watch?: InterruptWatch
   ): Promise<ProgressEvent> {
     return waitForOperation.call(
       this,
@@ -611,7 +617,8 @@ export class CloudControlProvider implements ResourceProvider {
       operation,
       resourceType,
       transientGraceMs,
-      abandonBeforeDeadline
+      abandonBeforeDeadline,
+      watch
     );
   }
 

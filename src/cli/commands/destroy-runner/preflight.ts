@@ -130,7 +130,7 @@ export async function refuseMalformedRecordAndLoadJournaledOrphans({
         ...stackLockBase,
         onFirstSignal: () => {
           process.stderr.write(
-            `\nInterrupt received - finishing the Cloud Control request check for ` +
+            `\nInterrupt received - stopping the Cloud Control request check for ` +
               `${displayStackName(stackName)} (press Ctrl-C again to force-quit)\n`
           );
         },

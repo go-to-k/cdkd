@@ -14,9 +14,13 @@ import {
   SLOW_CC_OPERATION_TYPES,
   ccOperationBudget,
   ccPollCapMs,
+  LONGEST_DEFAULT_DEADLINE_MS,
   defaultOrBareDeadlineMs,
+  enterCcOperation,
   slowCcOperationTimeoutMs,
 } from '../../../src/provisioning/slow-cc-operation-timeouts.js';
+import { withOptionalResourceDeadline } from '../../../src/deployment/optional-resource-deadline.js';
+import { enclosingDeadlineRemainingMs } from '../../../src/deployment/resource-deadline.js';
 import { resourceDeadlineBudget } from '../../../src/deployment/deploy-engine/resource-budget.js';
 import {
   clearResolvedResourceTimeouts,
@@ -47,15 +51,16 @@ describe('the default Cloud Control budget over every registry type (#8869)', ()
       for (const op of OPS) {
         const cap = ccPollCapMs(type, op, OWN_CAP);
         const minutes = stated(type, op);
+        const expected = Math.max(
+          Math.max(15, Math.min(minutes ?? 120, 120)) * MIN,
+          slowCcOperationTimeoutMs(type, op)
+        );
+        expect(cap, `${type} ${op}`).toBe(expected);
+        if (minutes === undefined) atDefault++;
         if (cap <= OWN_CAP && !(minutes !== undefined && minutes <= 15)) flat.push(`${type} ${op}`);
-        if (minutes === undefined) {
-          expect(cap, `${type} ${op}`).toBe(120 * MIN);
-          atDefault++;
-        } else {
-          expect(cap, `${type} ${op}`).toBeGreaterThanOrEqual(Math.min(minutes, 120) * MIN);
-          expect(cap, `${type} ${op}`).toBeLessThanOrEqual(120 * MIN);
-        }
-        expect(cap).toBeGreaterThanOrEqual(slowCcOperationTimeoutMs(type, op));
+        expect(LONGEST_DEFAULT_DEADLINE_MS).toBeGreaterThanOrEqual(
+          ccOperationBudget(type, op).deadlineMs
+        );
       }
     }
     expect(flat).toEqual([]);
@@ -136,13 +141,13 @@ describe('the default Cloud Control budget over every registry type (#8869)', ()
 const registry = new ProviderRegistry();
 registry.register('AWS::CloudFormation::Stack', {} as never);
 
-/** Both limits a CREATE gets on a deploy under `flags`, in minutes. */
-function limits(
+/** Both limits an operation gets on a deploy under `flags`, in minutes. */
+async function limits(
   type: string,
   flags: { bare?: number; perType?: number },
   viaCloudControl = true,
   op: ResourceOperation = 'CREATE'
-): [poll: number, deadline: number | undefined] {
+): Promise<[poll: number, deadline: number | undefined]> {
   const perType = flags.perType === undefined ? undefined : { [type]: flags.perType * MIN };
   const globalMs = flags.bare === undefined ? undefined : flags.bare * MIN;
   setResolvedResourceTimeouts(
@@ -150,7 +155,7 @@ function limits(
       ? undefined
       : { ...(globalMs !== undefined && { globalMs }), ...(perType && { perTypeMs: perType }) }
   );
-  const { timeoutMs } = resourceDeadlineBudget(
+  const budget = resourceDeadlineBudget(
     {
       providerRegistry: registry,
       options: {
@@ -160,14 +165,21 @@ function limits(
       },
     },
     type,
-    op,
-    viaCloudControl
+    op
+  );
+  const deadlineMs = await withOptionalResourceDeadline(
+    async () => {
+      if (viaCloudControl) enterCcOperation(type, op);
+      return enclosingDeadlineRemainingMs();
+    },
+    { ...budget, warnAfterMs: 1, onTimeout: () => new Error('unused') }
   );
   return [
     ccPollCapMs(type, op, OWN_CAP) / MIN,
-    timeoutMs === undefined ? undefined : timeoutMs / MIN,
+    Number.isFinite(deadlineMs) ? Math.round(deadlineMs / MIN) : undefined,
   ];
 }
+
 
 const TABLE_TYPE = 'AWS::OpenSearchService::Domain'; // 60 min table floor
 const MSK = 'AWS::MSK::Cluster';
@@ -191,8 +203,8 @@ describe('--resource-timeout precedence (#8869)', () => {
     [ORDINARY, { bare: 30 }, 30, 30],
     [ORDINARY, { bare: 60 }, 60, 60],
     [ORDINARY, { perType: 20 }, 20, 20],
-  ])('%s under %j: poll %d min, deadline %d min', (type, flags, poll, deadline) => {
-    expect(limits(type, flags)).toEqual([poll, deadline]);
+  ])('%s under %j: poll %d min, deadline %d min', async (type, flags, poll, deadline) => {
+    expect(await limits(type, flags)).toEqual([poll, deadline]);
   });
 
   it('a value for another type leaves the default budget', () => {
@@ -200,25 +212,24 @@ describe('--resource-timeout precedence (#8869)', () => {
     expect(ccPollCapMs(MSK, 'CREATE', OWN_CAP)).toBe(120 * MIN);
   });
 
-  it('an SDK provider keeps the 30-minute default and the table floors', () => {
-    expect(limits('AWS::S3::Bucket', {}, false)[1]).toBe(30);
-    expect(limits('AWS::RDS::DBCluster', {}, false, 'UPDATE')[1]).toBe(90);
-    expect(limits('AWS::EFS::FileSystem', {}, false)[1]).toBe(45);
+  it('an SDK provider keeps the 30-minute default and the table floors', async () => {
+    expect((await limits('AWS::S3::Bucket', {}, false))[1]).toBe(30);
+    expect((await limits('AWS::RDS::DBCluster', {}, false, 'UPDATE'))[1]).toBe(90);
+    expect((await limits('AWS::EFS::FileSystem', {}, false))[1]).toBe(45);
   });
 
-  it('a nested stack row has no default deadline, and an explicit value gives it one', () => {
+  it('a nested stack row has no default deadline, and an explicit value gives it one', async () => {
     const row = 'AWS::CloudFormation::Stack';
     for (const op of OPS) {
-      expect(limits(row, {}, false, op)[1]).toBeUndefined();
-      expect(limits(row, { bare: 30 }, false, op)[1]).toBe(30);
-      expect(limits(row, { bare: 10 }, false, op)[1]).toBe(10);
-      expect(limits(row, { perType: 90 }, false, op)[1]).toBe(90);
+      expect((await limits(row, {}, false, op))[1]).toBeUndefined();
+      expect((await limits(row, { bare: 30 }, false, op))[1]).toBe(30);
+      expect((await limits(row, { bare: 10 }, false, op))[1]).toBe(10);
+      expect((await limits(row, { perType: 90 }, false, op))[1]).toBe(90);
     }
     expect(
       defaultOrBareDeadlineMs({
         resourceType: row,
         operation: 'DELETE',
-        viaCloudControl: false,
         explicitMs: undefined,
         defaultMs: 30 * MIN,
         providerMinMs: 0,

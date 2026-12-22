@@ -253,7 +253,7 @@ shift and without running the hooks, where CloudFormation's rollback would
 run the deployment: a rollback that cannot read the alias, and one whose
 deployment configuration does not fit the resource timeout (the same check
 as a deploy's). `cdkd rollback` takes no `--resource-timeout`, so it always
-uses the 30-minute default, and a configuration that does not fit it is
+uses the default of 2 hours 15 minutes, and a configuration that does not fit it is
 switched directly there.
 A rollback that meets a deployment the failed deploy started and left running
 (its wait was cut short) stops it first; any other running deployment fails

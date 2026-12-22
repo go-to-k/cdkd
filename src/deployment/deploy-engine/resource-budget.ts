@@ -6,10 +6,8 @@ import { DEFAULT_RESOURCE_TIMEOUT_MS, DEFAULT_RESOURCE_WARN_AFTER_MS } from './o
 export function resourceDeadlineBudget(
   engine: Pick<DeployEngine, 'providerRegistry' | 'options'>,
   resourceType: string,
-  operationKind: 'CREATE' | 'UPDATE' | 'DELETE',
-  viaCloudControl = false,
-  replacedCcType?: string
-): { warnAfterMs: number; timeoutMs: number | undefined } {
+  operationKind: 'CREATE' | 'UPDATE' | 'DELETE'
+): { warnAfterMs: number; timeoutMs: number | undefined; isDefault: boolean } {
   const provider = engine.providerRegistry.getProvider(resourceType);
   const providerMinTimeoutMs = provider.getMinResourceTimeoutMs?.() ?? 0;
   const warnAfterMs =
@@ -23,16 +21,19 @@ export function resourceDeadlineBudget(
     optionMs !== undefined && optionMs !== DEFAULT_RESOURCE_TIMEOUT_MS
       ? optionMs
       : resolvedResourceTimeoutMs(resourceType);
+  const perTypeMs = engine.options.resourceTimeoutByType?.[resourceType];
   const timeoutMs =
-    engine.options.resourceTimeoutByType?.[resourceType] ??
+    perTypeMs ??
     defaultOrBareDeadlineMs({
       resourceType,
       operation: operationKind,
-      viaCloudControl,
-      replacedCcType,
       explicitMs,
       defaultMs: DEFAULT_RESOURCE_TIMEOUT_MS,
       providerMinMs: providerMinTimeoutMs,
     });
-  return { warnAfterMs, timeoutMs };
+  return {
+    warnAfterMs,
+    timeoutMs,
+    isDefault: perTypeMs === undefined && explicitMs === undefined,
+  };
 }

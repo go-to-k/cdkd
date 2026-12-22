@@ -9,6 +9,7 @@ import {
   clearResolvedResourceTimeouts,
   setResolvedResourceTimeouts,
 } from '../../../src/provisioning/resource-timeout-registry.js';
+import { ccOperationBudget } from '../../../src/provisioning/slow-cc-operation-timeouts.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { abandonedRequestOf } from '../../../src/provisioning/wait-abandoned.js';
 
@@ -29,6 +30,10 @@ function setBare(resourceTimeoutMs: number | undefined): void {
   setResolvedResourceTimeouts(resourceTimeoutMs === undefined ? undefined : { globalMs: resourceTimeoutMs });
 }
 
+/** The row's deadline once the Cloud Control provider raised a default one (`enterCcOperation`). */
+const rowDeadlineMs = (startMs: number, type: string, outer: 'CREATE' | 'UPDATE', explicit?: number): number =>
+  explicit === undefined ? Math.max(startMs, ccOperationBudget(type, outer).deadlineMs) : startMs;
+
 async function observeAbandonment(setupMs: number, resourceTimeoutMs?: number, outer: 'CREATE' | 'UPDATE' = 'CREATE') {
   vi.useFakeTimers();
   try {
@@ -36,8 +41,8 @@ async function observeAbandonment(setupMs: number, resourceTimeoutMs?: number, o
     setBare(resourceTimeoutMs);
     const provider = new CloudControlProvider();
     send.mockReset().mockResolvedValue({ ProgressEvent: { OperationStatus: 'IN_PROGRESS' } });
-    const budget = resourceDeadlineBudget({ providerRegistry: new ProviderRegistry(), options: { resourceTimeoutMs } }, type, outer, true);
-    const timeoutMs = budget.timeoutMs!;
+    const budget = resourceDeadlineBudget({ providerRegistry: new ProviderRegistry(), options: { resourceTimeoutMs } }, type, outer);
+    const timeoutMs = rowDeadlineMs(budget.timeoutMs!, type, outer, resourceTimeoutMs);
     const result = withResourceDeadline(async () => {
       await new Promise((resolve) => setTimeout(resolve, setupMs));
       return provider.waitForOperation('pending-efs', 'Source', 'CREATE', type);
@@ -60,12 +65,12 @@ async function observeCreate(readyMs: number, setupMs: number, resourceTimeoutMs
   const type = 'AWS::EFS::FileSystem';
   setBare(resourceTimeoutMs);
   const provider = new CloudControlProvider();
-  const { timeoutMs } = resourceDeadlineBudget(
+  const budget = resourceDeadlineBudget(
     { providerRegistry: new ProviderRegistry(), options: { resourceTimeoutMs } },
     type,
-    outer,
-    true
+    outer
   );
+  const timeoutMs = rowDeadlineMs(budget.timeoutMs!, type, outer, resourceTimeoutMs);
   let elapsed = 0;
   const clock = vi.spyOn(Date, 'now').mockImplementation(() => elapsed);
   vi.spyOn(provider, 'sleep').mockImplementation(async (ms) => {
@@ -84,7 +89,7 @@ async function observeCreate(readyMs: number, setupMs: number, resourceTimeoutMs
     const event = await provider.waitForOperation('replication', 'Source', 'CREATE', type);
     expect(event.Identifier).toBe('fs-source');
     expect(elapsed).toBeGreaterThanOrEqual(readyMs);
-    expect(setupMs + elapsed).toBeLessThan(timeoutMs!);
+    expect(setupMs + elapsed).toBeLessThan(timeoutMs);
   } finally {
     clock.mockRestore();
   }

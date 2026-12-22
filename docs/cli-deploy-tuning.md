@@ -211,7 +211,7 @@ one lets the operation finish.
   resource it made first, unless its `DeletionPolicy` keeps it.
   If cdkd still cannot tell how the create ended, the rollback journal keeps
   the request, and the next `cdkd deploy`, `cdkd destroy` or `cdkd rollback`
-  checks it again.
+  checks it again. One Ctrl-C stops that check and keeps the request.
 
 ### Waits with a limit of their own
 

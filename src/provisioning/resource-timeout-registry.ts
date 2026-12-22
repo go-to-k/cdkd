@@ -37,6 +37,11 @@ export function resolvedResourceTimeoutMs(resourceType: string): number | undefi
   return resolved.perTypeMs?.[resourceType] ?? resolved.globalMs;
 }
 
+/** 0 when the user set none. */
+export function longestExplicitResourceTimeoutMs(): number {
+  return Math.max(0, resolved?.globalMs ?? 0, ...Object.values(resolved?.perTypeMs ?? {}));
+}
+
 export function resolvedPerTypeResourceTimeoutMs(resourceType: string): number | undefined {
   return resolved?.perTypeMs?.[resourceType];
 }
