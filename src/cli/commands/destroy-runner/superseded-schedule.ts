@@ -82,12 +82,14 @@ export function scheduleSupersededDeletes(
         if (typeof dep === 'string' && dep !== row.logicalId && retained.has(dep)) after.add(dep);
       }
     }
-    const rowKey = '\u0000row';
-    for (const user of literalUsersOfAccessKeyRecord(
-      { ...resources, [rowKey]: row.state },
-      rowKey
-    )) {
-      after.add(user);
+    if (row.state.resourceType === 'AWS::IAM::AccessKey') {
+      const rowKey = '\u0000row';
+      for (const user of literalUsersOfAccessKeyRecord(
+        { ...resources, [rowKey]: row.state },
+        rowKey
+      )) {
+        after.add(user);
+      }
     }
     const mustFollow = mustDeleteBefore(row.state.resourceType);
     const rowVpcNames = lambdaVpcNames(row.state);

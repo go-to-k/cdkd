@@ -201,9 +201,14 @@ things are outside its reach:
   lists the user's keys in full first; a user that still has any key is not
   deleted, as CloudFormation fails such a delete with `DeleteConflict`: cdkd
   warns with each key's `aws iam delete-access-key` command, keeps the record
-  and exits 2. A stack's own key that names its user by a literal `UserName`
-  is ordered like a `Ref`, so a deploy, rollback or destroy deletes the key
-  before the user. A key kept for readers is refused by every delete but that
+  and exits 2. When a stack deletes its own key and a same-stack user in one
+  operation, the key goes first whenever its recorded `UserName` is that
+  user's name: a `Ref`, a literal, or any expression (`Ref` to a parameter,
+  `Fn::Sub`, `Fn::Join`) that resolved to it. A create is ordered after the
+  user only for a `Ref`, `Fn::GetAtt` or literal, as in CloudFormation. Any
+  key the operation does not delete first refuses the user delete: another
+  stack's (an `Fn::ImportValue` included), one made outside cdkd, one kept
+  for readers. A key kept for readers is refused by every delete but that
   stack's explicit destroy, and no delete outside a stack's deploy, rollback
   or destroy removes a key.
 

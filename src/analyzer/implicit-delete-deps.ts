@@ -757,7 +757,7 @@ function computeAlarmRuleEdges(
   return adder.edges;
 }
 
-/** A key naming a same-stack user by a literal `UserName` is deleted before that user. */
+/** A key whose recorded (resolved) `UserName` names a same-stack user is deleted before it. */
 function computeAccessKeyUserEdges(
   resources: Record<string, DeleteOrderingResource>,
   context: Record<string, DeleteOrderingResource>,

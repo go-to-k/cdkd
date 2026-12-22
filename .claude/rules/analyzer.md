@@ -54,8 +54,8 @@ graphlib graph. On top:
 - **Per-resource delete edges** — `IMPLICIT_DELETE_EDGE_KINDS` (a composite
   alarm before the alarms its `AlarmRule` names, a VPC Lambda before its
   `VpcConfig` subnets / SGs, a band alarm before each anomaly detector,
-  #8608; an access key before the user its literal `UserName` names, #8902,
-  also a create edge in `dag-builder.ts` and a recorded dependency), each
+  #8608; an access key before the user its RECORDED (resolved) `UserName` names, #8902;
+  a literal one is also a create edge in `dag-builder.ts` and a recorded dependency), each
   cycle-safe.
 - **CDK-defensive `DependsOn` relaxation, default ON**
   (`cdk-defensive-deps.ts`) — an allowlist of type pairs CDK adds defensively

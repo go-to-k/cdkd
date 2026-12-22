@@ -91,10 +91,10 @@
                  the kept copy (`UserCascade`), by the owning stack's deploy
                  or rollback, another stack's operation, or a run with no
                  stack scope, strips every key with it.  The user delete
-                 strips only keys the operating stack records as its own and
-                 does not hold (stack-access-keys.ts, user-delete.ts), and
-                 refuses the delete otherwise; the owning stack's explicit
-                 destroy takes the copy with the stack (`destroyed`).
+                 strips no key: it refuses while any key remains
+                 (user-delete.ts).  The owning stack's explicit destroy
+                 deletes the copy as a key first, then the user
+                 (`destroyed`; stack-access-keys.ts).
 
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);
    `OrphanFromStart = FALSE` counts an orphan only after its step ran (the
@@ -216,13 +216,13 @@ RemoveReader(r) ==
 
 \* An operation deletes the IAM user owning the kept copy.  `owner`: the owning
 \* stack's deploy or rollback; `other`: another stack's; `none`: no stack scope.
-\* Main strips every key; the rule strips only an own, unheld one.
+\* Main strips every key; under the rule the user delete refuses while any key remains.
 UserCascade(op) ==
   /\ rotation
   /\ copy = "kept"
   /\ ran = Readers
   /\ copy' = IF op = "ownerDestroy" THEN "destroyed"
-             ELSE IF StripRule /\ (op # "owner" \/ held # {}) THEN "kept"
+             ELSE IF StripRule THEN "kept"
              ELSE IF op = "owner" THEN "deleted" ELSE "foreign"
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
                  rotation, fwdFailed, landed, held>>

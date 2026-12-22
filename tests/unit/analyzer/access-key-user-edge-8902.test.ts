@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { computeImplicitDeleteEdges } from '../../../src/analyzer/implicit-delete-deps.js';
 import { extractAllDependencies } from '../../../src/deployment/deploy-engine/record-shape.js';
+import { buildDeletionDependencies } from '../../../src/deployment/deploy-engine/dependencies.js';
 import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
 import { scheduleSupersededDeletes } from '../../../src/cli/commands/destroy-runner/superseded-schedule.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -69,5 +70,58 @@ describe('the literal UserName edge', () => {
     const userLevel = executionLevels.findIndex((level) => level.includes('User'));
     expect(keySlot).toBeGreaterThanOrEqual(0);
     expect(keySlot).toBeLessThanOrEqual(userLevel);
+  });
+});
+
+describe('a UserName the template does not spell literally', () => {
+  // Deploy records the resolved properties, so the delete edge reads the name a Ref or Fn::Sub gave.
+  const cases = [
+    ['a Ref to a parameter', { Ref: 'KeyUserName' }, 'alice'],
+    ['an Fn::Sub', { 'Fn::Sub': '${AWS::StackName}-alice' }, 'Stack-alice'],
+  ] as const;
+
+  const recorded = (keyUser: unknown, resolved: string): StackState => {
+    const tpl = {
+      Parameters: { KeyUserName: { Type: 'String' } },
+      Resources: {
+        User: { Type: USER, Properties: { UserName: resolved } },
+        Key: { Type: KEY, Properties: { UserName: keyUser } },
+      },
+    } as unknown as CloudFormationTemplate;
+    const key = record('AKIAEXAMPLE', KEY, { UserName: resolved });
+    const deps = extractAllDependencies(tpl, 'Key');
+    return {
+      resources: {
+        User: record(resolved, USER, { UserName: resolved }),
+        Key: deps === undefined ? key : { ...key, dependencies: deps },
+      },
+    } as unknown as StackState;
+  };
+
+  it.each(cases)('%s gets no create edge from the template (as CloudFormation)', (_l, keyUser, resolved) => {
+    const state = recorded(keyUser, resolved);
+    expect(state.resources['Key']!.dependencies).toEqual([]);
+  });
+
+  it.each(cases)('%s: destroy deletes the key before the user', (_l, keyUser, resolved) => {
+    // Destroy runs the levels in reverse, so the key's level after the user's deletes it first.
+    const { dagBuilder, graph, executionLevels } = buildDeleteGraph(recorded(keyUser, resolved), { info: vi.fn(), debug: vi.fn() } as never);
+    expect(dagBuilder.getDirectDependencies(graph, 'Key')).toEqual(['User']);
+    const level = (id: string) => executionLevels.findIndex((l) => l.includes(id));
+    expect(level('User')).toBeGreaterThanOrEqual(0);
+    expect(level('User')).toBeLessThan(level('Key'));
+  });
+
+  it.each(cases)('%s: a template removal deletes the key before the user', (_l, keyUser, resolved) => {
+    const dependedBy = buildDeletionDependencies(new Set(['Key', 'User']), recorded(keyUser, resolved), { debug: vi.fn() });
+    expect([...(dependedBy.get('User') ?? [])]).toEqual(['Key']);
+    expect([...(dependedBy.get('Key') ?? [])]).toEqual([]);
+  });
+
+  it('an Fn::ImportValue naming another stack user gets no edge to an unrelated same-stack user', () => {
+    const state = recorded({ 'Fn::ImportValue': 'Users-Alice' }, 'carol');
+    (state.resources['Key'] as { properties: Record<string, unknown> }).properties = { UserName: 'alice' };
+    const dependedBy = buildDeletionDependencies(new Set(['Key', 'User']), state, { debug: vi.fn() });
+    expect([...(dependedBy.get('User') ?? [])]).toEqual([]);
   });
 });
