@@ -32,6 +32,7 @@ import {
   previouslyManagedNames,
   type ClassicElbPolicyClient,
 } from './elb-classic-policy-detach.js';
+import { classicElbListenersShown } from './elb-classic-ownership.js';
 
 export const LATE_APPLY_STABLE_MS = 60_000;
 export const LATE_APPLY_BOUND_MS = 300_000;
@@ -192,6 +193,8 @@ export async function confirmLateApplyRevert(
   const replaying = context?.replayingState === true;
   const elbPolicies = (name: string) =>
     name === 'Policies' && input.resourceType === CLASSIC_ELB_RESOURCE_TYPE;
+  const elbListeners = (name: string) =>
+    name === 'Listeners' && input.resourceType === CLASSIC_ELB_RESOURCE_TYPE;
   // A live policy the previous sides never named is kept by the update too (out-of-band).
   const previouslyManaged = previouslyManagedNames(
     classicElbPreviousSides(input.previous, context),
@@ -241,16 +244,23 @@ export async function confirmLateApplyRevert(
                     (n) => !previouslyManaged.has(n),
                     previouslyManaged
                   )
-                : removals.has(name)
-                  ? !showsRemoved(input.resourceType, name, live[name], context)
-                  : !showsSent(
-                      input.resourceType,
-                      name,
-                      desired[name],
-                      live,
-                      context,
-                      input.previous
+                : elbListeners(name)
+                  ? !classicElbListenersShown(
+                      { ...desired },
+                      live[name],
+                      previouslyManaged,
+                      context?.classicElbAttachedPorts
                     )
+                  : removals.has(name)
+                    ? !showsRemoved(input.resourceType, name, live[name], context)
+                    : !showsSent(
+                        input.resourceType,
+                        name,
+                        desired[name],
+                        live,
+                        context,
+                        input.previous
+                      )
           );
     // An unread attachment is not held, but no reason to re-send (each re-send detaches again).
     let unread = false;
@@ -370,6 +380,11 @@ export async function confirmedUpdate(
       physicalId: string,
       desired: Record<string, unknown> | undefined
     ) => void;
+    noteClassicElbManagedNames?: (
+      physicalId: string,
+      names: ReadonlySet<string>,
+      attachedPorts?: ReadonlyMap<string, ReadonlySet<string>>
+    ) => void;
     cloudControlClient?: { config: { region: () => Promise<string | undefined> } };
     buildClassicElbClient?: typeof buildClassicElbPolicyClient;
   },
@@ -408,7 +423,9 @@ export async function confirmedUpdate(
               holdsDesiredAttachments(
                 { ...ids.desired },
                 live,
-                classicElbPreviousSides(ids.previous, ids.context)
+                classicElbPreviousSides(ids.previous, ids.context),
+                false,
+                ids.context?.classicElbAttachedPorts
               )
             );
           } catch (error) {
@@ -452,9 +469,33 @@ export async function confirmedUpdate(
       if (current !== ids.physicalId)
         provider.noteClassicElbAttachmentsHeld?.(ids.physicalId, undefined);
       provider.noteClassicElbAttachmentsHeld?.(current, confirmed ? { ...ids.desired } : undefined);
+      provider.noteClassicElbManagedNames?.(
+        current,
+        previouslyManagedNames(
+          classicElbPreviousSides(ids.previous, ids.context),
+          { ...ids.desired },
+          false
+        ),
+        ids.context?.classicElbAttachedPorts
+      );
     }
     if (elb !== undefined) await elb.then((client) => client.destroy()).catch(() => undefined);
   }
+}
+
+/** Whether the read model shows a Classic ELB update's `Policies`, in its own spelling. */
+export function classicElbPoliciesHeld(
+  desired: Readonly<Record<string, unknown>>,
+  live: Record<string, unknown>,
+  previous: Readonly<Record<string, unknown>> | undefined,
+  context: UpdateContext | undefined
+): boolean {
+  const managed = previouslyManagedNames(
+    classicElbPreviousSides(previous, context),
+    { ...desired },
+    false
+  );
+  return classicElbPoliciesShown({ ...desired }, live, (n) => !managed.has(n), managed);
 }
 
 /**
