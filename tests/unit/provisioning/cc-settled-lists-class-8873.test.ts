@@ -131,6 +131,28 @@ describe('the aws: tags AWS keeps beside the sent ones (go-to-k/cdkd#8873)', () 
     expect(await at([reference, entry('b', 'new')], [entry('a', 's'), entry('b', 'new')])).toBe(true);
   });
 
+  it('sees a tag AWS kept beside a stand-in', async () => {
+    const reference = entry('Env', '{{resolve:ssm:a}}');
+    for (const extra of ['x', '****']) {
+      const live = [entry('Env', 's'), entry('gone', extra)];
+      expect(await settles('AWS::Route53::HealthCheck', 'HealthCheckTags', [reference], live)).toBe(
+        false
+      );
+    }
+  });
+
+  it('compares a restored snapshot by exact text too', async () => {
+    const [type, name] = ['AWS::Route53::HealthCheck', 'HealthCheckTags'];
+    const sent = [entry('Env', 'Prod')];
+    const context = {
+      replayingState: true,
+      restoredReadModelKeys: new Set([name]),
+      restoredObservedProperties: { [name]: [...sent, SYSTEM] },
+    };
+    expect(await restores(type, name, sent, [entry('Env', 'prod'), SYSTEM], context)).toBe(false);
+    expect(await restores(type, name, sent, [...sent, SYSTEM], context)).toBe(true);
+  });
+
   it('compares an aws: tag the template itself sends', async () => {
     const sent = [entry('aws:x', 'new')];
     expect(await settles('AWS::T::T', 'Tags', sent, [entry('aws:x', 'old')])).toBe(false);
@@ -250,6 +272,27 @@ describe('attribute lists AWS reads back whole (go-to-k/cdkd#8873)', () => {
       const other = { unsettledForwardValues: { [name]: [entry('idle', '90')] } };
       expect(await at(live, other)).toBe(true);
     });
+  });
+
+  it('names a held list although another property stays off', async () => {
+    const type = 'AWS::ElasticLoadBalancingV2::TargetGroup';
+    const name = 'TargetGroupAttributes';
+    const sent = [entry('level', 'debug')];
+    let clock = 0;
+    const result = await confirmLateApplyRevert({
+      ...{ logicalId: 'R', resourceType: type, physicalId: 'r' },
+      desired: { [name]: sent, Name: 'new' },
+      context: { unsettledProperties: new Set([name, 'Name']) },
+      first: { physicalId: 'r', wasReplaced: false },
+      read: () => Promise.resolve({ [name]: [...sent, entry('idle', '60')], Name: 'old' }),
+      resend: () => Promise.resolve({ physicalId: 'r', wasReplaced: false }),
+      sleep: () => Promise.resolve(),
+      pause: (ms: number) => Promise.resolve((clock += ms) > 0),
+      now: () => clock,
+      debug: vi.fn(),
+      warn: vi.fn(),
+    });
+    expect(result).toMatchObject({ leftUnsettled: ['Name'], confirmedLists: [name] });
   });
 
   it('confirms no list of another kind', () => {

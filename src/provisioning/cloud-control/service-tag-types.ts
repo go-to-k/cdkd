@@ -169,7 +169,7 @@ function changesOnlyTags(input: Omit<TypeTagsInput, 'live'>, neverUpdates: boole
     (key) =>
       key !== undefined &&
       (context?.unsettledProperties?.has(key) === true
-        ? // The failed update that left this mark was refused whole, so AWS still holds the record's value.
+        ? // No update of such a type was ever applied, so the mark asks for nothing a tag step could miss.
           neverUpdates && context.unmovedUnsettledProperties?.has(key) === true
         : Object.hasOwn(previous, key) &&
           Object.hasOwn(desired, key) &&

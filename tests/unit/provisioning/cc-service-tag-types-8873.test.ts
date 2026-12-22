@@ -222,6 +222,7 @@ describe('what reaches the service', () => {
   it.each([
     [PROVIDER, true, true],
     [PROVIDER, false, false],
+    ['AWS::CertificateManager::AcmeEndpoint', true, true],
     ['AWS::SCN::Dataset', true, false],
   ])('%s: a mark of an earlier refused update, unmoved %s, lets the tags through: %s', async (type, unmoved, through) => {
     const marks = new Set(['Tags', 'ProviderConfigurationInput']);

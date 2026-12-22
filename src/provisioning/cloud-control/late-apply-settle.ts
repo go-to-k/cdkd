@@ -134,7 +134,7 @@ function showsSent(
     if (
       context.replayingState === true &&
       live[name] !== undefined &&
-      sameUncutValue(restored, live[name])
+      (sentListShown(resourceType, name, restored, live) ?? sameUncutValue(restored, live[name]))
     ) {
       return true;
     }
@@ -270,10 +270,12 @@ export async function confirmLateApplyRevert(
     input.warn(
       `${what}. cdkd keeps them unsettled and sends them again on the next deploy. ${advice}`
     );
-    return {
+    const left = {
       ...result,
       leftUnsettled: [...new Set([...(result.leftUnsettled ?? []), ...unheld])].sort(),
     };
+    const held = names.filter((name) => !unheld.includes(name));
+    return withConfirmedLists(input.resourceType, left, held);
   }
   throw markNonRetryable(
     new ProvisioningError(

@@ -135,3 +135,40 @@ describe('CloudControlProvider.update of a type Cloud Control cannot update (#88
     expect(broker).toHaveBeenCalledTimes(1);
   });
 });
+
+it('returns the list it confirmed from an update of a target group (#8873)', async () => {
+  const type = 'AWS::ElasticLoadBalancingV2::TargetGroup';
+  const list = (level: string) => [{ Key: 'level', Value: level }];
+  let clock = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  provider.sleep = (ms: number) => {
+    clock += ms;
+    return Promise.resolve();
+  };
+  const properties = { Arn: {}, TargetGroupAttributes: {} };
+  cfn.mockResolvedValue({
+    Schema: JSON.stringify({ properties, primaryIdentifier: ['/properties/Arn'] }),
+  });
+  let level = 'info';
+  cc.mockImplementation((command: Command) => {
+    if (command.constructor.name === 'GetResourceCommand') {
+      const TargetGroupAttributes = [...list(level), { Key: 'idle', Value: '60' }];
+      const Properties = JSON.stringify({ Arn: 'tg', TargetGroupAttributes });
+      return Promise.resolve({ ResourceDescription: { Identifier: 'tg', Properties } });
+    }
+    level = 'debug';
+    const ProgressEvent = { OperationStatus: 'SUCCESS', Identifier: 'tg', RequestToken: 't' };
+    return Promise.resolve({ ProgressEvent });
+  });
+  const name = 'TargetGroupAttributes';
+  try {
+    const result = await provider.update('R', 'tg', type, { [name]: list('debug') }, { [name]: list('info') }, {
+      unsettledProperties: new Set([name]),
+    });
+    expect(updates()).toHaveLength(1);
+    expect(result.leftUnsettled).toBeUndefined();
+    expect(result.confirmedLists).toEqual([name]);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});

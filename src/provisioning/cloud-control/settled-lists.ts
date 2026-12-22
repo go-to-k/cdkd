@@ -90,11 +90,13 @@ export function sentListShown(
   );
   if (isOwnTagList(resourceType, name)) {
     const system = (entry: unknown): boolean => String(keyOf(entry)).startsWith('aws:');
+    // The last compares the other members of a tag, such as `PropagateAtLaunch`.
     return (
       holdsEach &&
+      held.every((entry) => own.has(keyOf(entry)) || system(entry)) &&
       showsDesired(
         sent,
-        held.filter((entry) => own.has(keyOf(entry)) || !system(entry))
+        held.filter((entry) => own.has(keyOf(entry)))
       )
     );
   }
