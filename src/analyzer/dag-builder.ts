@@ -29,6 +29,8 @@ const ROLE_POLICY_DEPENDENT_TYPES: ReadonlyMap<string, string> = new Map([
 export interface DagBuilderOptions {
   relaxCdkVpcDefensiveDeps?: boolean;
   updatePolicyReferences?: boolean;
+  /** Log at debug only: a preview builds the graph just to learn whether it is acyclic. */
+  quiet?: boolean;
 }
 
 function runsCodeDuringDeploy(type: string | undefined): boolean {
@@ -46,6 +48,13 @@ export class DagBuilder {
 
   constructor(options: DagBuilderOptions = {}) {
     this.options = options;
+    if (options.quiet === true) {
+      const debug = this.logger.debug.bind(this.logger);
+      this.logger = Object.assign(Object.create(this.logger) as typeof this.logger, {
+        info: debug,
+        warn: debug,
+      });
+    }
   }
 
   private graphDependencies(resource: TemplateResource): Set<string> {

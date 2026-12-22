@@ -38,7 +38,10 @@ import {
   createLazyAssetModeContext,
   rewriteTemplateAssetReferences,
 } from '../../assets/asset-redirect.js';
-import { createLegacyAssetParameterBinder } from '../../assets/legacy-synthesizer-assets.js';
+import {
+  createLegacyAssetParameterBinder,
+  legacyAssetParameterNames,
+} from '../../assets/legacy-synthesizer-assets.js';
 import { setAwsClients, AwsClients, runWithStackAwsClients } from '../../utils/aws-clients.js';
 import { applyRoleArnIfSet } from '../../utils/role-arn.js';
 import {
@@ -99,6 +102,7 @@ import {
   replaceResourcesForStack,
 } from './deploy/replace-resource-checks.js';
 import { withDependencyStacks } from './deploy/dependency-closure.js';
+import { otherStacksMayWriteSsm } from './diff-recursive/run-written-ssm.js';
 import { producerLookupOver } from '../../deployment/intrinsic-resolver/cdk-cross-account-ref.js';
 
 function treeNodes(node: DiffTreeNode): DiffTreeNode[] {
@@ -484,6 +488,7 @@ async function runDiff(
       targetStacks.map((s) => s.stackName).filter((name, i, names) => names.indexOf(name) !== i)
     );
     const keptFor = keptOldCopiesReaders(diffTreeBackend, targetStacks, allStacks, regionForStack);
+    const mayWriteSsmBefore = otherStacksMayWriteSsm(targetStacks, allStacks);
     for (const stackInfo of targetStacks) {
       const shownName = sharedNames.has(stackInfo.stackName)
         ? describeStack(stackInfo)
@@ -491,9 +496,11 @@ async function runDiff(
       logger.info(`\nCalculating diff for stack: ${shownName}`);
       const stackRegion = await regionForStack(stackInfo.stackName, stackInfo.region);
       const assetRedirect = await resolveAssetRedirect(stackInfo.assetManifestPath, stackRegion);
+      let deployBoundParameters: ReadonlySet<string> | undefined;
       try {
         await bindLegacyAssets(stackInfo, stackRegion);
       } catch (error) {
+        deployBoundParameters = legacyAssetParameterNames(stackInfo);
         logger.warn(
           safeMsg`Could not bind the LegacyStackSynthesizer asset parameters of stack ${stackInfo.stackName}, ` +
             safeMsg`so values built from them show as unresolved: ${error instanceof Error ? error.message : String(error)}`
@@ -537,6 +544,8 @@ async function runDiff(
             }),
           },
           ...(assetRedirect && { assetRedirect }),
+          mayWriteSsm: mayWriteSsmBefore(stackInfo),
+          ...(deployBoundParameters && { parentUnresolvedParameters: deployBoundParameters }),
           ...(options.cfnFallback === false && { cfnFallback: false }),
           ...(resolveUpdatePolicy(options.updatePolicy) === true && { updatePolicy: true }),
           ...(replaceResources && { replaceResources: replaceResources.logicalIds }),

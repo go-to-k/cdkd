@@ -67,6 +67,7 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
 });
 
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+import { isInterruptWatchSigintListener } from '../../../src/provisioning/interrupt-watch.js';
 import { getLogger } from '../../../src/utils/logger.js';
 
 const REGION = 'us-east-1';
@@ -121,7 +122,7 @@ function observingRelease(): {
   let observed: Observation = { sigint: [], sigterm: [] };
   const releaseLock = vi.fn().mockImplementation(() => {
     observed = {
-      sigint: [...process.listeners('SIGINT')],
+      sigint: process.listeners('SIGINT').filter((l) => !isInterruptWatchSigintListener(l)),
       sigterm: [...process.listeners('SIGTERM')],
     };
     return Promise.resolve(undefined);

@@ -89,6 +89,7 @@ import {
 } from './child-parameters.js';
 import { collectCcApiRoutes } from './routes.js';
 import { childPreflight, childRowRunsEngine } from './node-refusals.js';
+import { nestedTemplatesUnder, templatesMayWriteSsm, type MayWriteSsm } from './run-written-ssm.js';
 
 export async function buildDiffTree(args: {
   stackName: string;
@@ -109,6 +110,7 @@ export async function buildDiffTree(args: {
   diffCalculator: DiffCalculator;
   parameters?: Record<string, unknown>;
   parentUnresolvedParameters?: ReadonlySet<string>;
+  mayWriteSsm?: MayWriteSsm;
   canonicalizeProperties?: CanonicalizePropertiesFn;
   ccRouteUnavailableReason?: CcRouteUnavailableReason;
   /**
@@ -165,6 +167,7 @@ export async function buildDiffTree(args: {
     parentHasSecretReference,
     parameters,
     parentUnresolvedParameters,
+    mayWriteSsm,
     canonicalizeProperties,
     ccRouteUnavailableReason,
     assetRedirect,
@@ -259,6 +262,7 @@ export async function buildDiffTree(args: {
         {
           ...(parameters && { parameters }),
           ...(parentUnresolvedParameters && { parentUnresolvedParameters }),
+          ...(mayWriteSsm && { mayWriteSsm }),
           ...(canonicalizeProperties && { canonicalizeProperties }),
           ...(ccRouteUnavailableReason && { ccRouteUnavailableReason }),
           ...(cfnFallback !== undefined && { cfnFallback }),
@@ -314,6 +318,7 @@ export async function buildDiffTree(args: {
     resolvedParameters,
     conditions,
     knownConditions,
+    settledConditions,
     trust,
   } = stackDiff;
   const stateAfterAdoption =
@@ -510,6 +515,11 @@ export async function buildDiffTree(args: {
       parentRecords: stateAfterAdoption.resources,
       parentTemplate: effectiveTemplate,
     });
+    // Unpruned: a condition this diff settles as false may hold on deploy.
+    const rowsBesideMayWriteSsm = templatesMayWriteSsm(() => [
+      template,
+      ...nestedTemplatesUnder(nestedTemplates, logicalId),
+    ]);
     const buildChild = (): Promise<DiffTreeNode> =>
       buildDiffTree({
         stackName: childStackName,
@@ -522,6 +532,7 @@ export async function buildDiffTree(args: {
         diffCalculator,
         parameters: childParameters,
         parentUnresolvedParameters: childUnresolvedParameters,
+        mayWriteSsm: (path) => mayWriteSsm?.(path) === true || rowsBesideMayWriteSsm(path),
         ...(canonicalizeProperties && { canonicalizeProperties }),
         ...(ccRouteUnavailableReason && { ccRouteUnavailableReason }),
         ...(assetRedirect && { assetRedirect }),
@@ -529,7 +540,7 @@ export async function buildDiffTree(args: {
         ...(updatePolicy === true && { updatePolicy }),
         ...(createRouteOf && { createRouteOf }),
         ...(preflight && {
-          preflight: childPreflight(preflight, effectiveTemplate, logicalId, knownConditions),
+          preflight: childPreflight(preflight, effectiveTemplate, logicalId, settledConditions),
         }),
         ...(producerLookup && { producerLookup }),
         ...(consumerAccount && { consumerAccount }),
