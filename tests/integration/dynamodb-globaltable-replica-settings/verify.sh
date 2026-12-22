@@ -1199,14 +1199,17 @@ await_vector_indexes "${REGION}" "vec1	vec2" "Phase 6d"
 
 # The declared warm throughput is below the live one, so it is never sent and stays reported.
 expect_only_warm_throughput_drift() { # usage: expect_only_warm_throughput_drift <phase>
-  local rows values
+  local heading="${STACK} (${REGION})" row expected
   run_drift 1 "$1"
-  rows="$(grep -E "^  [~?] " "${DRIFT_OUT}" || true)"
-  values="$(grep -E "^    [-+] " "${DRIFT_OUT}" || true)"
-  if [ "$(printf '%s\n' "${rows}" | wc -l | tr -d ' ')" != 1 ] ||
-    ! printf '%s\n' "${rows}" | grep -qE '^  ~ VectorTable[A-Za-z0-9]* \(AWS::DynamoDB::GlobalTable\)$' ||
-    [ "${values}" != '    - WarmThroughput: {"ReadUnitsPerSecond":13000}
-    + WarmThroughput: {"ReadUnitsPerSecond":14000}' ]; then
+  row="$(sed -nE 's/^  ~ (VectorTable[A-Za-z0-9]* \(AWS::DynamoDB::GlobalTable\))$/\1/p' "${DRIFT_OUT}")"
+  expected="⚠ ${heading}: drift detected on 1 resource
+  ~ ${row}
+    - WarmThroughput: {\"ReadUnitsPerSecond\":13000}
+    + WarmThroughput: {\"ReadUnitsPerSecond\":14000}
+    ! ${row}: WarmThroughput"
+  # The whole output is compared, so any other row, notice or error fails.
+  if [ -z "${row}" ] ||
+    [ "$(grep -vE "^$|^! .*: a failed deploy, or an update AWS did not apply, left properties unsettled on 1 resource " "${DRIFT_OUT}")" != "${expected}" ]; then
     echo "FAIL: $1: drift must report only the warm throughput cdkd did not send" >&2
     exit 1
   fi
