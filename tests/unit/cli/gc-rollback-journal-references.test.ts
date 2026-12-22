@@ -262,12 +262,13 @@ describe('gc reads a pending rollback journal for asset references', () => {
     expect(store.getRawObject).not.toHaveBeenCalled();
   });
 
-  it('bootstrap --destroy names the regionless force-unlock for a legacy lock key', async () => {
+  it('bootstrap --destroy warns what force-unlock does to a legacy lock key', async () => {
     const error = await scanStateReferences(
       backend({ [STATE]: stateNaming(OLD), 'cdkd/Old/lock.json': '{}' }),
       MARKER
     ).catch((e: Error) => e);
-    expect((error as Error).message).toContain('for a lock key with no region segment');
+    expect((error as Error).message).toContain('A lock key with no region segment');
+    expect((error as Error).message).toContain('in every region');
   });
 
   it('bootstrap --destroy counts a journal it cannot parse as a reference', async () => {

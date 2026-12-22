@@ -99,7 +99,7 @@ export function listKeysForRefusal(keys: string[], max = 10): string {
   return shown.join('\n');
 }
 
-/** The `cdkd force-unlock` command for these lock keys: by region, and without one for a legacy key. */
+/** The `cdkd force-unlock` command for these lock keys, and what it cannot reach for a legacy key. */
 export function forceUnlockHint(lockKeys: string[]): string {
   const regional = pasteableCommand('cdkd force-unlock', [
     { hole: 'stack' },
@@ -109,8 +109,11 @@ export function forceUnlockHint(lockKeys: string[]): string {
     (k) => parseStateKey(k, LOCK_FILE_SUFFIX, DEFAULT_STATE_PREFIX).region === undefined
   );
   if (!legacy) return regional;
-  const regionless = pasteableCommand('cdkd force-unlock', [{ hole: 'stack' }]).command;
-  return `${regional}; for a lock key with no region segment, ${regionless}`;
+  return (
+    `${regional}. A lock key with no region segment comes from an old cdkd layout: ` +
+    `--stack-region does not reach it, and force-unlock without it releases that stack's lock ` +
+    `in every region, so run it only once no deploy of the stack runs anywhere`
+  );
 }
 
 export async function listAllLockKeys(
