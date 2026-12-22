@@ -445,51 +445,83 @@ const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, 
 
 type ArnPath = readonly [targetType: string, ...members: string[]];
 /** Kept properties that hold the ARNs of one type in members, or (no member) in the value itself. */
-const RETAINED_ARN_PATHS = new Map<string, readonly ArnPath[]>([
+const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly ArnPath[]>>([
   [
-    'AWS::ElasticLoadBalancingV2::Listener.MutualAuthentication',
-    [['AWS::ElasticLoadBalancingV2::TrustStore', 'TrustStoreArn']],
+    'AWS::ElasticLoadBalancingV2::Listener',
+    new Map<string, readonly ArnPath[]>([
+      ['MutualAuthentication', [['AWS::ElasticLoadBalancingV2::TrustStore', 'TrustStoreArn']]],
+    ]),
   ],
   [
-    'AWS::Elasticsearch::Domain.DomainEndpointOptions',
-    [['AWS::CertificateManager::Certificate', 'CustomEndpointCertificateArn']],
+    'AWS::Elasticsearch::Domain',
+    new Map<string, readonly ArnPath[]>([
+      [
+        'DomainEndpointOptions',
+        [['AWS::CertificateManager::Certificate', 'CustomEndpointCertificateArn']],
+      ],
+    ]),
   ],
   [
-    'AWS::OpenSearchService::Domain.DomainEndpointOptions',
-    [['AWS::CertificateManager::Certificate', 'CustomEndpointCertificateArn']],
-  ],
-  ['AWS::IVSChat::Room.LoggingConfigurationIdentifiers', [['AWS::IVSChat::LoggingConfiguration']]],
-  ['AWS::MSK::Cluster.ConfigurationInfo', [['AWS::MSK::Configuration', 'Arn']]],
-  [
-    'AWS::NetworkSecurityManager::Deployment.AssociatedPolicyList',
-    [['AWS::NetworkSecurityManager::Policy', 'PolicyArn']],
-  ],
-  [
-    'AWS::NetworkSecurityManager::Deployment.AssociatedScopeList',
-    [['AWS::NetworkSecurityManager::Scope', 'ScopeArn']],
+    'AWS::OpenSearchService::Domain',
+    new Map<string, readonly ArnPath[]>([
+      [
+        'DomainEndpointOptions',
+        [['AWS::CertificateManager::Certificate', 'CustomEndpointCertificateArn']],
+      ],
+    ]),
   ],
   [
-    'AWS::NetworkSecurityManager::Policy.AssociatedTemplateAndRuleList',
-    [
-      ['AWS::NetworkSecurityManager::Template', 'TemplateArn'],
-      ['AWS::NetworkSecurityManager::Rule', 'RuleArn'],
-    ],
+    'AWS::IVSChat::Room',
+    new Map<string, readonly ArnPath[]>([
+      ['LoggingConfigurationIdentifiers', [['AWS::IVSChat::LoggingConfiguration']]],
+    ]),
   ],
   [
-    'AWS::NetworkSecurityManager::Template.AssociatedRuleList',
-    [['AWS::NetworkSecurityManager::Rule', 'RuleArn']],
+    'AWS::MSK::Cluster',
+    new Map<string, readonly ArnPath[]>([
+      ['ConfigurationInfo', [['AWS::MSK::Configuration', 'Arn']]],
+    ]),
   ],
   [
-    'AWS::Transfer::Connector.EgressConfig',
-    [['AWS::VpcLattice::ResourceConfiguration', 'VpcLattice', 'ResourceConfigurationArn']],
+    'AWS::NetworkSecurityManager::Deployment',
+    new Map<string, readonly ArnPath[]>([
+      ['AssociatedPolicyList', [['AWS::NetworkSecurityManager::Policy', 'PolicyArn']]],
+      ['AssociatedScopeList', [['AWS::NetworkSecurityManager::Scope', 'ScopeArn']]],
+    ]),
+  ],
+  [
+    'AWS::NetworkSecurityManager::Policy',
+    new Map<string, readonly ArnPath[]>([
+      [
+        'AssociatedTemplateAndRuleList',
+        [
+          ['AWS::NetworkSecurityManager::Template', 'TemplateArn'],
+          ['AWS::NetworkSecurityManager::Rule', 'RuleArn'],
+        ],
+      ],
+    ]),
+  ],
+  [
+    'AWS::NetworkSecurityManager::Template',
+    new Map<string, readonly ArnPath[]>([
+      ['AssociatedRuleList', [['AWS::NetworkSecurityManager::Rule', 'RuleArn']]],
+    ]),
+  ],
+  [
+    'AWS::Transfer::Connector',
+    new Map<string, readonly ArnPath[]>([
+      [
+        'EgressConfig',
+        [['AWS::VpcLattice::ResourceConfiguration', 'VpcLattice', 'ResourceConfigurationArn']],
+      ],
+    ]),
   ],
 ]);
 
 /** Kept references whose name does not end in Id(s) or Arn(s). */
-const RETAINED_OTHER_KEYS: ReadonlySet<string> = new Set([
-  ...RETAINED_ARN_PATHS.keys(),
-  'AWS::DMS::InstanceProfile.SubnetGroupIdentifier',
-  'AWS::Redshift::Cluster.ElasticIp',
+const RETAINED_OTHER_KEYS: ReadonlyMap<string, string> = new Map([
+  ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier'],
+  ['AWS::Redshift::Cluster', 'ElasticIp'],
 ]);
 
 function addArnsAt(
@@ -523,7 +555,7 @@ function addRetainedId(
     }
     return;
   }
-  const paths = RETAINED_ARN_PATHS.get(`${resource.resourceType}.${key}`);
+  const paths = RETAINED_ARN_PATHS.get(resource.resourceType)?.get(key);
   if (paths) {
     for (const [type, ...members] of paths) addArnsAt(result, type, value, members);
     return;
@@ -643,7 +675,8 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
     }
     if (
       /ids?$|^SecurityGroups$/i.test(key) ||
-      RETAINED_OTHER_KEYS.has(`${resource.resourceType}.${key}`)
+      RETAINED_ARN_PATHS.get(resource.resourceType)?.has(key) ||
+      RETAINED_OTHER_KEYS.get(resource.resourceType) === key
     ) {
       addRetainedId(result, resource, key, value);
       continue;
