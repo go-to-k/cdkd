@@ -287,9 +287,13 @@ describe('AWS::IAM::ManagedPolicy delete (go-to-k/cdkd#4946)', () => {
 
 describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
   const del = () =>
-    withStackAccessKeys(false, () => {
-      return new IAMUserGroupProvider().delete('U', 'alice', 'AWS::IAM::User');
-    });
+    withStackAccessKeys(
+      false,
+      () => {
+        return new IAMUserGroupProvider().delete('U', 'alice', 'AWS::IAM::User');
+      },
+      async () => ({ records: [] })
+    );
   const empty: Record<string, Handler> = {
     GetUserCommand: () => ({ User: { UserName: 'alice' } }),
     ListGroupsForUserCommand: () => ({ Groups: [] }),
@@ -323,6 +327,11 @@ describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
     ],
     ['the login profile deleted', { DeleteLoginProfileCommand: () => ({}) }, 'DeleteLoginProfileCommand'],
     [
+      'an access key deleted',
+      { ListAccessKeysCommand: () => ({ AccessKeyMetadata: [{ AccessKeyId: 'AKIAEXAMPLE' }] }) },
+      'DeleteAccessKeyCommand',
+    ],
+    [
       'the permissions boundary deleted',
       {
         GetUserCommand: () => ({
@@ -349,13 +358,15 @@ describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
     expect(sent.at(-1)).toBe('DeleteUserCommand');
   });
 
-  it('a user with an access key is refused before anything is stripped, as DeleteConflict', async () => {
+  it('a user with an access key no scan can check is refused before anything is stripped', async () => {
     drive({
       ...empty,
       DeleteLoginProfileCommand: () => ({}),
       ListAccessKeysCommand: () => ({ AccessKeyMetadata: [{ AccessKeyId: 'AKIAEXAMPLE' }] }),
     });
-    await expect(del()).resolves.toMatchObject({ outcome: 'skipped' });
+    await expect(
+      withStackAccessKeys(false, () => new IAMUserGroupProvider().delete('U', 'alice', 'AWS::IAM::User'))
+    ).resolves.toMatchObject({ outcome: 'skipped' });
     expect(sent).toEqual(['GetUserCommand', 'ListAccessKeysCommand']);
   });
 

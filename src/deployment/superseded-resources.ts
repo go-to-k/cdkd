@@ -173,6 +173,8 @@ export function supersededHolderOf(
   entry: SupersededResourceRecord,
   resources: Record<string, ResourceState>
 ): ResourceState | undefined {
+  // A row kept for credential readers is never another record's copy: only IAM or a destroy drops it.
+  if (entry.heldForCredentialReaders !== undefined) return undefined;
   const holders = Object.entries(resources)
     .filter(
       ([logicalId, record]) =>
@@ -192,6 +194,7 @@ export function isSupersededHeldBySameType(
   entry: SupersededResourceRecord,
   resources: Record<string, ResourceState>
 ): boolean {
+  if (entry.heldForCredentialReaders !== undefined) return false;
   return Object.values(resources).some(
     (record) => isRecord(record) && namesSameResource(entry.state, record)
   );

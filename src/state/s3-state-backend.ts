@@ -364,14 +364,6 @@ export class S3StateBackend {
     return listTopLevelPrefixes.call(this);
   }
 
-  /** This bucket's state under another prefix, read through the scan client. */
-  async siblingAtPrefix(prefix: string): Promise<S3StateBackend> {
-    const client = await this.clientForScan();
-    const sibling = new S3StateBackend(client, { ...this.config, prefix }, this.clientOpts);
-    sibling.clientResolved = true;
-    return sibling;
-  }
-
   /**
    * Strict reads: only 404 means absent; any other failure must throw, never read as "nothing
    * there".

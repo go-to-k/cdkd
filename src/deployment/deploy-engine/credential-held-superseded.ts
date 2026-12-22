@@ -32,7 +32,8 @@ const rowKey = (entry: SupersededResourceRecord): string =>
 
 function readGone(
   engine: Pick<DeployEngine, 'providerRegistry'>,
-  entry: SupersededResourceRecord
+  entry: SupersededResourceRecord,
+  seen: Map<SupersededResourceRecord, string>
 ): Promise<boolean> {
   if (typeof entry.state?.physicalId !== 'string' || typeof entry.state.resourceType !== 'string') {
     return Promise.resolve(false);
@@ -56,6 +57,7 @@ function readGone(
           ownerRecorded.add(engine);
         }
       },
+      onUserNameSeen: (userName) => seen.set(entry, userName),
     }
   );
 }
@@ -85,7 +87,8 @@ async function readHeld(
   held: readonly SupersededResourceRecord[]
 ): Promise<Set<string>> {
   const gone = new Set<string>();
-  const verdicts = await Promise.all(held.map((entry) => readGone(engine, entry)));
+  const seen = new Map<SupersededResourceRecord, string>();
+  const verdicts = await Promise.all(held.map((entry) => readGone(engine, entry, seen)));
   held.forEach((entry, index) => {
     if (verdicts[index] === true) {
       gone.add(rowKey(entry));
@@ -96,13 +99,25 @@ async function readHeld(
       safeMsg`⚠ ${displayStackName(stackName)}: the replaced copy of ${shownLogicalId(entry.logicalId)} ` +
         safeMsg`(access key id ${displayPhysicalId(entry.state?.resourceType, entry.state?.physicalId)}) is kept: ` +
         safeMsg`${heldCopyReaderNames(readers?.holders)} may still read its secret. ` +
-        safeMsg`${heldCopyRemedy(entry.state ?? { physicalId: undefined }, entry.heldForCredentialReaders)}.` +
+        safeMsg`${heldCopyRemedy(currentOwnerView(entry, seen.get(entry)), entry.heldForCredentialReaders)}.` +
         (entry.state?.resourceType === 'AWS::IAM::AccessKey' && ownerUserIdOf(entry) === undefined
           ? ` cdkd has not seen it on its user's key listing, so it cannot tell which IAM user owns it (the name may now be another user's) and keeps the record even if the key or that user is deleted. Check: ${keptKeyOwnerCheckCommands(entry.state).join(' and ')}. A later deploy that finds the key on that user records its owner, after which deleting the key drops the record; a record whose key is already gone stays until the stack is destroyed.`
           : '')
     );
   });
   return gone;
+}
+
+/** The kept key as its delete command addresses it: under the user the read found it on. */
+function currentOwnerView(
+  entry: SupersededResourceRecord,
+  userName: string | undefined
+): { physicalId: unknown; properties?: unknown } {
+  const state = entry.state ?? { physicalId: undefined };
+  if (userName === undefined) return state;
+  const bag =
+    state.properties !== null && typeof state.properties === 'object' ? state.properties : {};
+  return { physicalId: state.physicalId, properties: { ...bag, UserName: userName } };
 }
 
 /** Whether this deploy's start read recorded a kept key's owner, which only a save persists. */

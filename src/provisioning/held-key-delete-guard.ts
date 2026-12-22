@@ -23,13 +23,13 @@ export function heldAccessKeyDeleteSkip(
     : { outcome: 'skipped', reason: ACCESS_KEY_REFUSED_SKIP_REASON };
 }
 
-/** Skips deleting `userName` while it has any access key, as IAM's DeleteConflict. */
-export function userAccessKeysDeleteSkip(
+/** Skips deleting `userName` while a cdkd state records one of its keys, or cannot be read. */
+export async function userAccessKeysDeleteSkip(
   userName: string,
   keyIds: readonly string[],
   logger: { warn: (message: string) => void }
-): ResourceDeleteResult | undefined {
-  const refusal = userAccessKeysRefusal(userName, keyIds);
+): Promise<ResourceDeleteResult | undefined> {
+  const refusal = await userAccessKeysRefusal(userName, keyIds);
   if (refusal === undefined) return undefined;
   logger.warn(refusal.message);
   return refusal.reason === ACCESS_KEY_HELD_SKIP_REASON

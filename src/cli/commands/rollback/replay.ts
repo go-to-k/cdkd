@@ -9,6 +9,7 @@ import {
 } from '../../../deployment/superseded-resources.js';
 import {
   recordStackAccessKeys,
+  bucketKeyRecords,
   withStackAccessKeys,
   withReplaySegmentStart,
 } from '../../../deployment/stack-access-keys.js';
@@ -145,7 +146,11 @@ export interface RollbackReplayContext {
 
 /** A user delete strips only the keys this stack's state records; a kept one never. */
 export function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
-  return withStackAccessKeys(false, () => runRollbackReplayScoped(ctx));
+  return withStackAccessKeys(
+    false,
+    () => runRollbackReplayScoped(ctx),
+    bucketKeyRecords(ctx.setup.stateBackend)
+  );
 }
 
 async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void> {

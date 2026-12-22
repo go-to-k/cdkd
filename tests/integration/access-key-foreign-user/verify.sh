@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Removing an IAM user another stack's access key is on refuses, as CloudFormation's DeleteConflict
-# does: the deploy exits 2, names the key, and the user and key survive in IAM and in state.
+# CloudFormation's IAM user handler deletes the user's remaining access keys; cdkd does the same
+# except for a key a cdkd state records. Removing a user another stack's key is on refuses: the
+# deploy exits 2, names the key and that stack, and the user and key survive in IAM and in state.
+# An out-of-band key no state records is deleted with the user, as on main.
 
 set -euo pipefail
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
@@ -112,9 +114,11 @@ set -e
 cat "${LOG}"
 [ "${RC}" = "2" ] || fail "the deploy removing the user exited ${RC}, expected 2"
 pass "the deploy removing the user exits 2"
-grep -qF "Not deleting the IAM user ${USER_NAME}: it still has access keys" "${LOG}" \
+grep -qF "Not deleting the IAM user ${USER_NAME}: a cdkd state records its access key" "${LOG}" \
   || fail "no refusal naming the user"
-grep -qF -- "--access-key-id ${KEY_ID}" "${LOG}" || fail "the refusal does not name ${KEY_ID}"
+grep -qF -- "${KEY_ID} (it is Key of stack ${HOLDER} (${REGION}))" "${LOG}" \
+  || fail "the refusal does not name ${KEY_ID} as ${HOLDER}'s"
+grep -qF -- "--access-key-id ${KEY_ID}" "${LOG}" || fail "the refusal does not name ${KEY_ID}'s delete command"
 pass "the refusal names the user and ${HOLDER}'s key"
 aws iam get-user --user-name "${USER_NAME}" >/dev/null || fail "the user was deleted"
 [ "$(user_keys)" = "${KEY_ID}" ] || fail "the user's keys are '$(user_keys)', expected ${KEY_ID}"
@@ -125,12 +129,21 @@ pass "the user and the key survive in IAM"
   || fail "${HOLDER}'s state dropped the key"
 pass "both states still record the user and the key"
 
-echo "==> Phase 3: restore the user, then destroy both stacks"
+echo "==> Phase 3: restore the user, destroy ${HOLDER}, add an out-of-band key, destroy ${OWNER}"
 env -u CDKD_TEST_NO_USER node "${LOCAL_DIST}" deploy "${OWNER}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 node "${LOCAL_DIST}" destroy "${HOLDER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+[ -z "$(user_keys)" ] || fail "the user's keys are '$(user_keys)' after ${HOLDER}'s destroy, expected none"
+# Only the id is printed: the secret stays in the discarded response.
+OOB_KEY="$(aws iam create-access-key --user-name "${USER_NAME}" --query 'AccessKey.AccessKeyId' --output text)"
+case "${OOB_KEY}" in
+  AKIA?*) ;;
+  *) fail "create-access-key returned no key id (got '${OOB_KEY}')" ;;
+esac
+pass "an out-of-band key ${OOB_KEY} no cdkd state records is on the user"
 node "${LOCAL_DIST}" destroy "${OWNER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "user ${USER_NAME} still exists after both destroys" aws iam get-user --user-name "${USER_NAME}"
+pass "the destroy deleted the user with its out-of-band key, as CloudFormation does"
 for s in "${HOLDER}" "${OWNER}"; do
   assert_gone "state of ${s} still exists after its destroy" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${s}/${REGION}/state.json"

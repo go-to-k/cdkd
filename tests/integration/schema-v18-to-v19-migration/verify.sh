@@ -22,9 +22,11 @@
 #   6c --no-rollback, then cdkd rollback in a fresh process keeps the new key as the
 #      stack's key (the secret's revert is refused); --orphan Secret then restores the
 #      old key and holds the new one; the journal marks the started readers; --orphan Key refuses.
-#   6d removing the user owning the kept key refuses its delete (exit 2, user,
-#      key and record kept), as CloudFormation's DeleteConflict; once the key is
-#      deleted in IAM, the next deploy drops the record and deletes the user.
+#   6d removing the user owning the kept key keeps the user (exit 2, user, key and
+#      record kept): the kept old key copy still uses it. CloudFormation's handler
+#      deletes a user's remaining keys (#7117); cdkd does too, except a key a cdkd
+#      state records. Once the key is deleted in IAM, the next deploy drops the
+#      record and deletes the user.
 #   7  hold a key again, then cdkd destroy deletes everything, held key included.
 
 set -euo pipefail
@@ -308,13 +310,13 @@ assert_refusal() { # <label>
 
 # A line of cdkd's own, with an independent sentinel on the same line.
 assert_line() { # <label> <line> <sentinel>
-  if grep -F "$3" "${DEPLOY_LOG}" | grep -qvF "$2"; then
-    if ! grep -qF "$2" "${DEPLOY_LOG}"; then
+  if grep -F -e "$3" "${DEPLOY_LOG}" | grep -qvF -e "$2"; then
+    if ! grep -qF -e "$2" "${DEPLOY_LOG}"; then
       tail -40 "${DEPLOY_LOG}" >&2
       fail "$1: a line names '$3' but not '$2' (sentinel: the wording drifted)"
     fi
   fi
-  grep -qF "$2" "${DEPLOY_LOG}" || { tail -40 "${DEPLOY_LOG}" >&2; fail "$1: output lacks '$2'"; }
+  grep -qF -e "$2" "${DEPLOY_LOG}" || { tail -40 "${DEPLOY_LOG}" >&2; fail "$1: output lacks '$2'"; }
   pass "$1: output says '$2'"
 }
 
@@ -556,15 +558,15 @@ assert_line "local rotation over the kept key: the remedy command" \
 deploy_env CDKD_TEST_SERIAL=4 CDKD_TEST_SECRET_PLAIN=true
 run_cdkd ok "local deploy (readers off the kept key)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-echo "==> Phase 6d: removing the user owning the kept key refuses, as CloudFormation does"
-# A user with any access key (here the kept one) refuses to delete, as CFn does.
+echo "==> Phase 6d: removing the user owning the kept key keeps it while the key is kept"
+# The kept old key copy still uses the user, so its removal is kept before any IAM call.
 deploy_env CDKD_TEST_NO_USER=true
 run_cdkd fail "local deploy removing the user owning the kept key" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_eq "local deploy removing the user owning the kept key: exits 2" "${LAST_RC}" "2"
-assert_line "local deploy removing the user owning the kept key: the refusal" \
-  "Not deleting the IAM user ${USER_NAME}: it still has access keys" \
-  "--access-key-id ${KEY_5}"
+assert_line "local deploy removing the user owning the kept key: the user is kept" \
+  "User (AWS::IAM::User) was removed from the template, but the old Key still uses it and is kept" \
+  "its cdkd state record was KEPT"
 aws iam get-user --user-name "${USER_NAME}" >/dev/null || fail "the user owning the kept key was deleted"
 pass "the user owning the kept key still exists"
 assert_eq "the kept key alone is left on the user" "$(user_keys)" "${KEY_5}"

@@ -3,13 +3,14 @@ import {
   GetUserCommand,
   ListAccessKeysCommand,
   ListUsersCommand,
+  type ListAccessKeysCommandOutput,
   NoSuchEntityException,
   type IAMClient,
 } from '@aws-sdk/client-iam';
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../../types/resource.js';
 
 /** The listed user does not exist: the key may live on under a renamed user. */
-export const USER_GONE = Symbol('user gone');
+const USER_GONE = Symbol('user gone');
 
 type Iam = Pick<IAMClient, 'send'>;
 type Listed = { userName: string; status: string | undefined };
@@ -20,8 +21,23 @@ export function recordedOwner(properties: Record<string, unknown> | undefined): 
   return typeof userName === 'string' && /^[\w+=,.@-]{1,64}$/.test(userName) ? userName : undefined;
 }
 
+/**
+ * Why a `ListAccessKeys` page cannot complete a listing; every key listing reads it, so an entry
+ * without an id or a truncated page without a marker never reads as a full listing.
+ */
+export function accessKeyPageGap(
+  page: Pick<ListAccessKeysCommandOutput, 'AccessKeyMetadata' | 'IsTruncated' | 'Marker'>
+): string | undefined {
+  if ((page.AccessKeyMetadata ?? []).some((key) => !key.AccessKeyId)) {
+    return 'an entry names no access key id';
+  }
+  return page.IsTruncated === true && !page.Marker
+    ? 'a truncated page carries no marker'
+    : undefined;
+}
+
 /** One full listing of `userName`'s keys; `undefined` when it is incomplete. */
-export async function listUserForKey(
+async function listUserForKey(
   iam: Iam,
   userName: string,
   accessKeyId: string
@@ -43,14 +59,14 @@ export async function listUserForKey(
     for (const key of page.AccessKeyMetadata ?? []) {
       if (key.AccessKeyId === accessKeyId) return { userName, status: key.Status };
     }
+    if (accessKeyPageGap(page) !== undefined) return undefined;
     marker = page.IsTruncated ? page.Marker : undefined;
-    if (page.IsTruncated && !marker) return undefined;
   } while (marker);
   return RESOURCE_NOT_FOUND;
 }
 
 /** GetAccessKeyLastUsed's owner name; AccessDenied (also IAM's answer for a deleted id) throws. */
-export async function ownerById(
+async function ownerById(
   iam: Iam,
   accessKeyId: string
 ): Promise<string | ResourceNotFound | undefined> {
@@ -75,7 +91,7 @@ export async function findAccessKey(
 }
 
 /** `userName`'s IAM UserId; `undefined` when unreadable, `USER_GONE` when no such user. */
-export async function readUserId(
+async function readUserId(
   iam: Iam,
   userName: string
 ): Promise<string | typeof USER_GONE | undefined> {
@@ -118,6 +134,8 @@ async function userNameById(iam: Iam, userId: string): Promise<string | null | u
       const page = await iam.send(new ListUsersCommand({ ...(marker && { Marker: marker }) }));
       for (const user of page.Users ?? []) {
         if (user.UserId === userId) return user.UserName ? user.UserName : undefined;
+        // An entry without an id may be the owner.
+        if (!user.UserId) return undefined;
       }
       marker = page.IsTruncated ? page.Marker : undefined;
       if (page.IsTruncated && !marker) return undefined;

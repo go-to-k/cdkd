@@ -54,6 +54,8 @@ export async function resourceGone(
     const first = await read();
     const seenOwner = (first as { ownerUserId?: unknown } | null | undefined)?.ownerUserId;
     if (typeof seenOwner === 'string' && seenOwner !== '') owner.onOwnerSeen?.(seenOwner);
+    const seenName = (first as { UserName?: unknown } | null | undefined)?.UserName;
+    if (typeof seenName === 'string' && seenName !== '') owner.onUserNameSeen?.(seenName);
     if (first !== RESOURCE_NOT_FOUND) return false;
     await new Promise((resolve) => setTimeout(resolve, rereadDelayMs));
     return (await read()) === RESOURCE_NOT_FOUND;
@@ -106,4 +108,6 @@ type HeldKeyRead = (
 export interface HeldKeyOwner {
   ownerUserId?: string | undefined;
   onOwnerSeen?: (userId: string) => void;
+  /** The user a read found the key on, which a rename can make differ from the recorded name. */
+  onUserNameSeen?: (userName: string) => void;
 }

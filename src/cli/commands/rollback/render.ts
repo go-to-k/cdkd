@@ -280,7 +280,8 @@ export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean):
         `secret, and cdkd never stores the old one), so this rollback fails for ` +
         `${stays.length === 1 ? 'it' : 'them'}. Fix forward with ` +
         `${proseQuoted(cdkdRemedy('cdkd deploy'), '`')}, which finishes the rotation, or re-run ` +
-        `with --orphan ${named} to restore the old key and keep the new one for its readers]`
+        `with ${stays.map((id) => `--orphan ${plainOrDescribed(id, 'logical id')}`).join(' ')} ` +
+        `to restore the old key and keep the new one for its readers]`
       );
     }
     return (

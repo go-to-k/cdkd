@@ -53,10 +53,16 @@ import { replayFollowedAmbiguousAttempt } from './ambiguous-create.js';
 import { createOnlyCredentialAttributesOf } from '../create-only-credential-attributes.js';
 import { heldAccessKeyDeleteSkip } from '../held-key-delete-guard.js';
 import {
+  ACCESS_KEY_HELD_SKIP_REASON,
   currentReplaySegmentStart,
+  heldAccessKeyOwner,
+  keptKeyOwnerCheckCommands,
   stackRecordsAccessKey,
 } from '../../deployment/stack-access-keys.js';
+import { pasteableCommand } from '../../utils/pasteable-command.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import {
+  accessKeyPageGap,
   boundOwnerId,
   findAccessKey,
   readHeldKey,
@@ -489,15 +495,15 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         const page = await this.iamClient.send(
           new ListAccessKeysCommand({ UserName: userName, ...(marker && { Marker: marker }) })
         );
+        const gap = accessKeyPageGap(page);
+        if (gap !== undefined) throw new Error(gap);
         for (const key of page.AccessKeyMetadata ?? []) {
-          if (!key.AccessKeyId) throw new Error('an entry names no access key id');
           keys.push({
-            accessKeyId: key.AccessKeyId,
+            accessKeyId: key.AccessKeyId!,
             createDateMs: key.CreateDate ? key.CreateDate.getTime() : undefined,
           });
         }
         marker = page.IsTruncated ? page.Marker : undefined;
-        if (page.IsTruncated && !marker) throw new Error('a truncated page carries no marker');
       } while (marker);
     } catch (error) {
       // Warn, not debug: disabled orphan detection can leave an active, untracked credential.
@@ -586,6 +592,30 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     }
   }
 
+  /** A kept key's current owner name by its id; `RESOURCE_NOT_FOUND` when gone; unknown else. */
+  private async keptKeyCurrentOwner(
+    accessKeyId: string,
+    properties: Record<string, unknown> | undefined,
+    ownerUserId: string | undefined
+  ): Promise<string | ResourceNotFound | undefined> {
+    try {
+      const lastUsed = await this.iamClient.send(
+        new GetAccessKeyLastUsedCommand({ AccessKeyId: accessKeyId })
+      );
+      if (lastUsed.UserName) return lastUsed.UserName;
+    } catch (err) {
+      if (err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
+    }
+    const read = await readHeldKey(
+      this.iamClient,
+      accessKeyId,
+      recordedOwner(properties),
+      ownerUserId
+    ).catch(() => undefined);
+    if (read === RESOURCE_NOT_FOUND || read === undefined) return read;
+    return typeof read['UserName'] === 'string' ? read['UserName'] : undefined;
+  }
+
   async delete(
     logicalId: string,
     physicalId: string,
@@ -597,6 +627,9 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     if (held !== undefined) return held;
     this.logger.debug(`Deleting IAM access key ${logicalId}: ${physicalId}`);
 
+    // A kept key's owner may have been renamed: its recorded name's not-found proves nothing.
+    const kept = heldAccessKeyOwner(physicalId);
+    let ownerUnproven = false;
     try {
       // A redacted UserName names no user, so look it up with GetAccessKeyLastUsed, as for an
       // absent one.
@@ -605,6 +638,15 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         typeof recordedUserName === 'string' && !isRedactedRecordedValue(recordedUserName)
           ? recordedUserName
           : undefined;
+      if (kept !== undefined) {
+        const current = await this.keptKeyCurrentOwner(physicalId, properties, kept.ownerUserId);
+        if (current === RESOURCE_NOT_FOUND) {
+          this.logger.debug(`Kept access key ${physicalId} is gone, skipping deletion`);
+          return;
+        }
+        if (current !== undefined) userName = current;
+        else ownerUnproven = true;
+      }
       if (!userName) {
         const lastUsed = await this.iamClient.send(
           new GetAccessKeyLastUsedCommand({ AccessKeyId: physicalId })
@@ -623,6 +665,16 @@ export class IAMAccessKeyProvider implements ResourceProvider {
 
       this.logger.debug(`Successfully deleted IAM access key ${logicalId}`);
     } catch (error) {
+      if (error instanceof NoSuchEntityException && ownerUnproven) {
+        this.logger.warn(
+          safeMsg`Not dropping the kept access key ${physicalId} of ${logicalId}: IAM has no such ` +
+            `key under its recorded user, and cdkd could not find its current owner, so it may ` +
+            `live on under a renamed user. Check with ${keptKeyOwnerCheckCommands({ properties }).join(' and ')}; ` +
+            `once it is deleted, remove the record with ` +
+            `${pasteableCommand('cdkd state orphan', [{ hole: 'stack' }, { flag: '--resource', hole: 'logical-id' }]).command}.`
+        );
+        return { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON };
+      }
       if (error instanceof NoSuchEntityException) {
         const clientRegion = await this.iamClient.config.region();
         assertRegionMatch(

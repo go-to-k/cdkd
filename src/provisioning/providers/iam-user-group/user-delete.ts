@@ -10,6 +10,7 @@ import {
   ListGroupsForUserCommand,
   DeleteLoginProfileCommand,
   ListAccessKeysCommand,
+  DeleteAccessKeyCommand,
   NoSuchEntityException,
   DeleteUserPermissionsBoundaryCommand,
 } from '@aws-sdk/client-iam';
@@ -22,6 +23,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { assertRecordedIdentity, RecordedIdentityError } from '../../recorded-identity.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { userAccessKeysDeleteSkip } from '../../held-key-delete-guard.js';
+import { accessKeyPageGap } from '../iam-access-key/held-read.js';
 import type { ResourceDeleteResult } from '../../../types/resource.js';
 
 export async function deleteUser(
@@ -76,14 +78,29 @@ export async function deleteUser(
       throw error;
     }
 
-    // Before any strip: any key refuses the delete, as IAM's DeleteConflict; cdkd never deletes it.
+    // Before any strip: a key a cdkd state records, or an unreadable state, refuses the delete.
     const keyIds = await listAllAccessKeyIds.call(this, physicalId);
     if (keyIds === undefined) {
       log.debug(`User ${v(physicalId)} is gone before its keys were listed, skipping deletion`);
       return;
     }
-    const skip = userAccessKeysDeleteSkip(physicalId, keyIds, log);
+    const skip = await userAccessKeysDeleteSkip(physicalId, keyIds, log);
     if (skip !== undefined) return skip;
+    // Only keys of the checked listing: one created since makes DeleteUser fail instead.
+    for (const keyId of keyIds) {
+      throwIfDeadlineExpired();
+      try {
+        await this.iamClient.send(
+          new DeleteAccessKeyCommand({ UserName: physicalId, AccessKeyId: keyId })
+        );
+        progress.stripped = true;
+        log.debug(
+          `Deleted access key ${keyId} of user ${v(physicalId)}, which no cdkd state records`
+        );
+      } catch (error) {
+        if (!(error instanceof NoSuchEntityException)) throw error;
+      }
+    }
 
     await this.removeUserFromAllGroups(physicalId, log, progress);
 
@@ -200,15 +217,11 @@ export async function listAllAccessKeyIds(
       const resp = await this.iamClient.send(
         new ListAccessKeysCommand({ UserName: userName, ...(marker && { Marker: marker }) })
       );
-      for (const key of resp.AccessKeyMetadata ?? []) {
-        if (typeof key.AccessKeyId !== 'string' || key.AccessKeyId === '') {
-          throw new Error(`IAM listed an access key of user ${userName} without an id`);
-        }
-        ids.push(key.AccessKeyId);
+      const gap = accessKeyPageGap(resp);
+      if (gap !== undefined) {
+        throw new Error(`IAM's access key listing of user ${userName} is incomplete: ${gap}`);
       }
-      if (resp.IsTruncated === true && (resp.Marker === undefined || resp.Marker === '')) {
-        throw new Error(`IAM's access key listing of user ${userName} is truncated with no marker`);
-      }
+      for (const key of resp.AccessKeyMetadata ?? []) ids.push(key.AccessKeyId!);
       marker = resp.IsTruncated === true ? resp.Marker : undefined;
     } while (marker !== undefined);
   } catch (error) {

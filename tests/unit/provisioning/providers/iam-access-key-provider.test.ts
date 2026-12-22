@@ -576,6 +576,18 @@ describe('IAMAccessKeyProvider', () => {
         expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(0);
       });
 
+      it('a listing entry without an id is unknown, never gone: keys and users alike', async () => {
+        mockSend.mockImplementation(async (command: unknown) => {
+          if (command instanceof GetUserCommand) return { User: { UserName: 'ci-user', UserId: 'AIDAOWNER' } };
+          return { AccessKeyMetadata: [{ Status: 'Active' }], IsTruncated: false };
+        });
+        await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBeUndefined();
+        await expect(read({})).resolves.toBeUndefined();
+        mockSend.mockReset();
+        iam({ allUsers: [{ UserName: 'nameless' } as never, { UserName: 'other', UserId: 'AIDAOTHER' }] });
+        await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBeUndefined();
+      });
+
       it('a bound UserId whose user is deleted: gone only on a complete ListUsers naming no such id', async () => {
         iam({ allUsers: [{ UserName: 'other', UserId: 'AIDAOTHER' }] });
         await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBe(RESOURCE_NOT_FOUND);

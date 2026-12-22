@@ -648,6 +648,23 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(line).toContain('aws iam delete-access-key --user-name u --access-key-id AKIANEWEXAMPLE');
     });
 
+    it('a refused overwrite with no journal written never says the journal is kept', async () => {
+      backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) =>
+        JSON.stringify(state).includes('heldForCredentialReaders')
+          ? Promise.reject(new Error('PreconditionFailed'))
+          : (saves.push(structuredClone(state)), Promise.resolve('etag-new'))
+      );
+      // The retry finds another process's write, so it refuses to overwrite.
+      backend['readOwnStateWrite'] = vi.fn().mockResolvedValue({ kind: 'foreign' });
+      backend['stackRef'] = vi.fn().mockReturnValue('S');
+      backend.appendRollbackJournalSegment.mockRejectedValue(new Error('SlowDown'));
+      expect(await deploy(['Param'])).toBeDefined();
+      const line = logs.lines.find((l) => l.includes('Failed to save state after rollback'));
+      expect(line, logs.lines.join('\n')).toBeDefined();
+      expect(line).not.toContain('The rollback journal is kept');
+      expect(line).toContain('No rollback journal was written');
+    });
+
     it('a completed reader keeps the new key, held, though its revert succeeds', async () => {
       await deploy(['Switch', 'Cond']);
       expect(provider.update.mock.calls.filter((c) => c[0] === 'Switch')).toHaveLength(2);
@@ -895,6 +912,8 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(label).toContain("KEEP the new key as the stack's key and do not restore the old one: Ok");
       expect(label).toContain('cdkd deploy');
       expect(label).not.toContain('restore the old key;');
+      expect(label).toContain('re-run with --orphan Ok to restore');
+      expect(actionLabel({ ...keyItem, keyStaysForReaders: ['A', 'B'] }, false)).toContain('with --orphan A --orphan B to restore');
       logs.lines.length = 0;
       const kept = await replay(ops, state, failed);
       expect(deletedNewKey()).toBe(false);
@@ -1316,6 +1335,45 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(logs.lines.join('\n')).toContain('which this reversal cannot keep');
       expect(iam.calls).not.toContain('DeleteUserCommand');
       expect(iam.calls).not.toContain('DeleteAccessKeyCommand');
+    });
+  });
+
+  describe('a delete-first reversal of a user a created key is on', () => {
+    it.each([
+      ['no recorded dependency', []],
+      ['a recorded dependency on the user', ['User']],
+    ])('deletes the key before the new user (%s)', async (_l, dependencies) => {
+      const order: string[] = [];
+      let keyLive = true;
+      const fake = {
+        handledProperties: new Map(),
+        delete: vi.fn(async (logicalId: string, _p: string, resourceType: string) => {
+          if (resourceType === 'AWS::IAM::User' && keyLive) throw new Error('DeleteConflict: the user has access keys');
+          if (resourceType === 'AWS::IAM::AccessKey') keyLive = false;
+          order.push(`delete ${logicalId}`);
+        }),
+        create: vi.fn(async (logicalId: string) => {
+          order.push(`create ${logicalId}`);
+          return { physicalId: 'alice', attributes: {} };
+        }),
+      };
+      const user = (path: string) =>
+        ({ physicalId: 'alice', resourceType: 'AWS::IAM::User', provisionedBy: 'sdk', properties: { UserName: 'alice', Path: path }, attributes: {}, dependencies: [] }) as ResourceState;
+      const state: Record<string, ResourceState> = {
+        User: user('/new/'),
+        Key: { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', provisionedBy: 'sdk', properties: { UserName: 'alice' }, attributes: {}, dependencies } as ResourceState,
+      };
+      const ops = [
+        { logicalId: 'User', changeType: 'UPDATE', resourceType: 'AWS::IAM::User', provisionedBy: 'sdk', physicalId: 'alice', wasReplaced: true, oldDeletedBeforeCreate: true, properties: { UserName: 'alice', Path: '/new/' }, previousState: user('/old/') },
+        { logicalId: 'Key', changeType: 'CREATE', resourceType: 'AWS::IAM::AccessKey', provisionedBy: 'sdk', physicalId: 'AKIANEWEXAMPLE' },
+      ] as CompletedOperation[];
+      const ctx = replayCtx();
+      ctx.providerRegistry.getProviderFor = (() => ({ provider: fake, provisionedBy: 'sdk' })) as never;
+      ctx.providerRegistry.getProvider = (() => fake) as never;
+      const result = await replayRollback(ops, state, STACK, ctx, {});
+      expect(order.indexOf('delete Key')).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf('delete Key')).toBeLessThan(order.indexOf('delete User'));
+      expect(result.failures).toBe(0);
     });
   });
 });

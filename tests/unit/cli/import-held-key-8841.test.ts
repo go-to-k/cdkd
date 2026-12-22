@@ -9,7 +9,11 @@ import { buildStackState } from '../../../src/cli/commands/import/stack-state.js
 import { TemplateParser } from '../../../src/analyzer/template-parser.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import { dropHeldSuperseded } from '../../../src/deployment/superseded-resources.js';
+import {
+  dropHeldSuperseded,
+  isSupersededHeldBySameType,
+  supersededHolderOf,
+} from '../../../src/deployment/superseded-resources.js';
 import type { StackState } from '../../../src/types/state.js';
 
 const KEY = 'AWS::IAM::AccessKey';
@@ -75,6 +79,17 @@ describe('cdkd import of a kept access key', () => {
       expect(host.supersededResources?.length ?? 0).toBe(held ? 1 : 0);
     }
   });
+
+  it('a record sharing a held row\'s id, of any type, never counts as its holder', () => {
+    for (const resourceType of [KEY, 'AWS::SSM::Parameter']) {
+      const resources = { Other: { physicalId: 'AKIAHELDEXAMPLE', resourceType, properties: {} } } as never;
+      for (const held of [true, false]) {
+        const entry = existing(held).supersededResources![0]!;
+        expect(supersededHolderOf(entry, resources) === undefined).toBe(held);
+        if (resourceType === KEY) expect(isSupersededHeldBySameType(entry, resources)).toBe(!held);
+      }
+    }
+  });
 });
 
 describe('cdkd import of an access key another stack records', () => {
@@ -83,22 +98,25 @@ describe('cdkd import of an access key another stack records', () => {
   const currentIn = (stackName: string): StackState =>
     ({ ...existing(false), stackName, supersededResources: [], resources: { OldKey: { physicalId: 'AKIAHELDEXAMPLE', resourceType: KEY, properties: {} } } }) as unknown as StackState;
   type States = Record<string, StackState | Error | null>;
-  const scoped = (states: States, regions: Record<string, string | undefined>) => ({
-    listStacks: vi.fn(async () => Object.keys(states).map((stackName) => ({ stackName, region: Object.hasOwn(regions, stackName) ? regions[stackName] : 'us-east-1' }))),
-    getState: vi.fn(async (stackName: string) => {
-      const st = states[stackName];
-      if (st instanceof Error) throw st;
-      return st === null || st === undefined ? null : { state: st, etag: '"e"' };
-    }),
-  });
+  /** A bucket of `cdkd` states plus states under other prefixes (`team/dev` nests); keyed by state key. */
   const backend = (states: States, regions: Record<string, string | undefined> = {}, others: Record<string, States> = {}) => {
-    const siblings = Object.fromEntries(Object.entries(others).map(([prefix, st]) => [prefix, scoped(st, {})]));
+    const objects = new Map<string, StackState | Error | null>();
+    const put = (prefix: string, st: States) => {
+      for (const [stackName, state] of Object.entries(st)) {
+        const region = Object.hasOwn(regions, stackName) && prefix === 'cdkd' ? regions[stackName] : 'us-east-1';
+        objects.set(region === undefined ? `${prefix}/${stackName}/state.json` : `${prefix}/${stackName}/${region}/state.json`, state);
+      }
+    };
+    put('cdkd', states);
+    for (const [prefix, st] of Object.entries(others)) put(prefix, st);
     return {
-      ...scoped(states, regions),
       config: { prefix: 'cdkd' },
-      siblings,
-      listTopLevelPrefixes: vi.fn(async () => ['cdkd', ...Object.keys(others)]),
-      siblingAtPrefix: vi.fn(async (prefix: string) => siblings[prefix]!),
+      listRawKeys: vi.fn(async (_p: string) => [...objects.keys(), 'cdkd/A/us-east-1/lock.json']),
+      getRawObject: vi.fn(async (key: string) => {
+        const st = objects.get(key);
+        if (st instanceof Error) throw st;
+        return st === null || st === undefined ? null : JSON.stringify(st);
+      }),
     };
   };
   const row = (resourceType = KEY, physicalId = 'AKIAHELDEXAMPLE', outcome = 'imported') =>
@@ -130,11 +148,14 @@ describe('cdkd import of an access key another stack records', () => {
     expect((err as { code?: string }).code).toBe('IMPORT_HELD_ACCESS_KEY');
   });
 
-  it('refuses a key a stack under another state prefix records, the same stack name included', async () => {
-    const err = await run(backend({}, {}, { other: { B: currentIn('B') } }));
-    expect(String(err)).toContain('of stack B (us-east-1) under state prefix other');
-    expect(String(err)).toContain("cdkd state orphan '<stack>' --resource '<logical-id>'");
-  });
+  it.each(['other', 'team/dev', 'team/'])(
+    'refuses a key a stack under state prefix %s records, the same stack name included',
+    async (prefix) => {
+      const err = await run(backend({}, {}, { [prefix]: { B: currentIn('B') } }));
+      expect(String(err)).toContain(`of stack B (us-east-1) under state prefix ${prefix}`);
+      expect(String(err)).toContain("cdkd state orphan '<stack>' --resource '<logical-id>'");
+    }
+  );
 
   it('refuses when another state cannot be read (fail closed), naming it and how to inspect it', async () => {
     const err = await run(backend({ A: new Error('AccessDenied'), C: heldBy('C', 'AKIAOTHER') }, {}, { other: { D: new Error('SlowDown') } }));
@@ -143,12 +164,9 @@ describe('cdkd import of an access key another stack records', () => {
     expect((err as { code?: string }).code).toBe('IMPORT_HELD_ACCESS_KEY_UNVERIFIED');
   });
 
-  it.each([
-    ['the stack listing', (b: ReturnType<typeof backend>) => b.listStacks.mockRejectedValue(new Error('SlowDown'))],
-    ['the prefix listing', (b: ReturnType<typeof backend>) => b.listTopLevelPrefixes.mockRejectedValue(new Error('SlowDown'))],
-  ])('refuses when %s fails', async (_l, fail) => {
+  it('refuses when the bucket listing fails', async () => {
     const b = backend({});
-    fail(b);
+    b.listRawKeys.mockRejectedValue(new Error('SlowDown'));
     const err = await run(b);
     expect((err as { code?: string }).code).toBe('IMPORT_HELD_ACCESS_KEY_UNVERIFIED');
     expect(String(err)).toContain('could not read the state bucket listing');
@@ -158,10 +176,12 @@ describe('cdkd import of an access key another stack records', () => {
     expect(await run(backend({ A: heldBy('A', 'AKIAOTHER') }, {}, { other: { E: heldBy('E', 'AKIAOTHER') } }))).toBeUndefined();
   });
 
-  it("skips its own stack (checked against its loaded state) and legacy-layout records", async () => {
-    const b = backend({ B: heldBy('B'), L: heldBy('L') }, { L: undefined });
+  it('skips only its own stack (checked against its loaded state); a legacy-layout record counts', async () => {
+    const b = backend({ B: heldBy('B') });
     expect(await run(b)).toBeUndefined();
-    expect(b.getState).not.toHaveBeenCalled();
+    expect(b.getRawObject).not.toHaveBeenCalled();
+    const err = await run(backend({ L: currentIn('L') }, { L: undefined }));
+    expect(String(err)).toContain('is OldKey of stack L (legacy layout)');
   });
 
   it.each([
@@ -170,8 +190,7 @@ describe('cdkd import of an access key another stack records', () => {
   ])('reads no other state for %s', async (_l, rows) => {
     const b = backend({ A: heldBy('A') });
     expect(await run(b, rows)).toBeUndefined();
-    expect(b.listStacks).not.toHaveBeenCalled();
-    expect(b.listTopLevelPrefixes).not.toHaveBeenCalled();
+    expect(b.listRawKeys).not.toHaveBeenCalled();
   });
 
   it('the import command runs the check before it builds the state it writes, for the stack and each nested child', () => {

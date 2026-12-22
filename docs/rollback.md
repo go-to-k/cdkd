@@ -158,9 +158,15 @@ things are outside its reach:
   which resources read the key (never a value). A journal without that record,
   from an older cdkd, cannot tell, so the rollback keeps the new key.
   The rollback also keeps an IAM user the failed deploy created or replaced
-  that owns the kept key: IAM refuses to delete a user that has keys.
+  that owns the kept key: a user delete never removes a key a cdkd state
+  records (see below).
   `UpdateReplacePolicy: Retain` on the key does not let it go either: the
-  kept key is recorded and warned about like any other.
+  kept key is recorded and warned about like any other, and when cdkd cannot
+  record it the rollback refuses (`ROLLBACK_NEW_COPY_IN_USE`).
+  When AWS refuses the revert of a resource that read the new key, the new key
+  stays the stack's current key: finish the rotation with `cdkd deploy`, or
+  re-run with `--orphan <Reader>` (once per such reader) to restore the old key
+  and keep the new one for its readers.
 
   A kept key stays in state with the names of the readers that may hold it.
   cdkd never deletes it: a reader moved off it or deleted does not release it,
@@ -178,7 +184,8 @@ things are outside its reach:
   3. Run `cdkd deploy`. It finds the key gone in IAM (two reads) and drops the
      record, sending no delete. A key counts as gone when IAM reports its id
      unknown, or when its owner's complete `iam:ListAccessKeys` listing lacks
-     it, or when its owner no longer exists. The owner is the IAM user ID
+     it, or when its owner no longer exists. A listing with an entry that names
+     no key id is incomplete. The owner is the IAM user ID
      cdkd records once that user's key listing is seen to hold the key: when
      the rollback keeps it, or at the first later deploy that sees it. A new
      user given the old name never counts; a renamed owner is read under its
@@ -199,22 +206,29 @@ things are outside its reach:
   `cdkd diff` as a pending delete, and a deploy that keeps nothing makes no
   extra AWS call. Only `cdkd destroy` or `cdkd state destroy` of the stack
   holding the key (its nested stacks included) deletes it, as CloudFormation
-  deletes every resource of a deleted stack. A stack holding such a key writes
+  deletes every resource of a deleted stack. It deletes the key under the user
+  that holds it now, a renamed owner included; when it cannot find that user
+  and IAM answers that the key is not on the recorded one, it keeps the record
+  and prints the commands to check. A stack holding such a key writes
   state schema version 19, which an older cdkd refuses (`Upgrade cdkd`) until
   the key is gone.
 
-  cdkd never deletes an access key when it deletes an `AWS::IAM::User`. It
-  lists the user's keys in full first; a user that still has any key is not
-  deleted, as CloudFormation fails such a delete with `DeleteConflict`: cdkd
-  warns with each key's `aws iam delete-access-key` command, keeps the record
-  and exits 2. When a stack deletes its own key and a same-stack user in one
+  CloudFormation's handler deletes an `AWS::IAM::User`'s remaining access
+  keys with it; cdkd does the same except for keys a cdkd state records, which
+  refuse the delete. cdkd lists the user's keys in full first and, only when it
+  finds one, reads every state in the bucket, under any state prefix. A key
+  any stack records as a resource, as a replaced copy, or kept for readers
+  makes cdkd keep the user: it warns with each such key's
+  `aws iam delete-access-key` command, keeps the record and exits 2. So does a
+  state it cannot read, naming the `cdkd state show` command. A key no state
+  records (one made outside cdkd) is deleted with the user. When a stack deletes its own key and a same-stack user in one
   operation, the key goes first whenever its recorded `UserName` is that
   user's name: a `Ref`, a literal, or any expression (`Ref` to a parameter,
   `Fn::Sub`, `Fn::Join`) that resolved to it. A create is ordered after the
-  user only for a `Ref`, `Fn::GetAtt` or literal, as in CloudFormation. Any
-  key the operation does not delete first refuses the user delete: another
-  stack's (an `Fn::ImportValue` included), one made outside cdkd, one kept
-  for readers. A key kept for readers is refused by every delete but that
+  user only for a `Ref`, `Fn::GetAtt` or literal, as in CloudFormation. A
+  recorded key the operation does not delete first refuses the user delete:
+  another stack's (an `Fn::ImportValue` included), or one kept for readers.
+  A key kept for readers is refused by every delete but that
   stack's explicit destroy, and no delete outside a stack's deploy, rollback
   or destroy removes a key.
 

@@ -1,6 +1,22 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { safeMsg } from '../utils/display-safe.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
+import { describeAwsFailure } from '../utils/aws-failure-text.js';
+import {
+  describeStateRef,
+  readAccessKeyRecords,
+  unreadableStatesText,
+  type KeyRecordsBackend,
+  type KeyRecordsScan,
+} from './access-key-records.js';
+
+/** Reads which states in the operation's bucket record any of `keyIds`. */
+export type KeyRecordsReader = (keyIds: ReadonlySet<string>) => Promise<KeyRecordsScan>;
+
+/** The reader over every stack of `backend`'s bucket, every prefix. */
+export function bucketKeyRecords(backend: KeyRecordsBackend): KeyRecordsReader {
+  return (keyIds) => readAccessKeyRecords(backend, keyIds);
+}
 
 /** A state of the operating stack, read only when a key or user delete asks. */
 interface StateSource {
@@ -14,6 +30,7 @@ interface StackAccessKeys {
   readonly sources: StateSource[];
   /** Keys this operation keeps for readers before any state records the hold. */
   readonly held: Set<string>;
+  readonly records: KeyRecordsReader | undefined;
 }
 
 const scope = new AsyncLocalStorage<StackAccessKeys>();
@@ -33,10 +50,16 @@ const ACCESS_KEY = 'AWS::IAM::AccessKey';
 
 /**
  * Runs one stack's deploy, destroy or rollback. An access key delete inside skips a key the stack
- * holds for readers, except on `explicitDestroy`; with no scope it deletes none.
+ * holds for readers, except on `explicitDestroy`; with no scope it deletes none. `records` reads
+ * the state bucket; a nested scope inherits its parent's.
  */
-export function withStackAccessKeys<T>(explicitDestroy: boolean, fn: () => T): T {
-  return scope.run({ explicitDestroy, sources: [], held: new Set() }, fn);
+export function withStackAccessKeys<T>(
+  explicitDestroy: boolean,
+  fn: () => T,
+  records?: KeyRecordsReader
+): T {
+  const inherited = records ?? scope.getStore()?.records;
+  return scope.run({ explicitDestroy, sources: [], held: new Set(), records: inherited }, fn);
 }
 
 /** Adds a state the operating stack loaded or writes; read only when a key delete asks. */
@@ -77,6 +100,24 @@ function standingOf(keys: StackAccessKeys, keyId: string): { recorded: boolean; 
   return { recorded: recorded || held, held };
 }
 
+/** The owner bound to a key the operating stack keeps for readers; `undefined` when not kept. */
+export function heldAccessKeyOwner(keyId: string): { ownerUserId: string | undefined } | undefined {
+  const keys = scope.getStore();
+  if (keys === undefined) return undefined;
+  let held = keys.held.has(keyId);
+  let ownerUserId: string | undefined;
+  for (const source of keys.sources) {
+    if (!Array.isArray(source.supersededResources)) continue;
+    for (const row of source.supersededResources as Rows) {
+      if (keyIdOf(row?.state) !== keyId || row?.heldForCredentialReaders === undefined) continue;
+      held = true;
+      const id = (row.heldForCredentialReaders as { ownerUserId?: unknown } | null)?.ownerUserId;
+      if (typeof id === 'string' && id !== '') ownerUserId = id;
+    }
+  }
+  return held ? { ownerUserId } : undefined;
+}
+
 /** Whether the operating stack records `keyId` at all: never an orphan of a failed create. */
 export function stackRecordsAccessKey(keyId: string): boolean {
   const keys = scope.getStore();
@@ -109,31 +150,87 @@ export function accessKeyDeleteRefusal(
 }
 
 /**
- * The refusal for deleting `userName` while it has any access key, as IAM's DeleteConflict: cdkd
- * never deletes a key with its user. Held when every key is one this stack keeps for readers.
+ * The refusal for deleting `userName` with access keys left: CloudFormation's handler deletes them
+ * (#7117), and cdkd does too unless a cdkd state records one or the bucket cannot be read.
  */
-export function userAccessKeysRefusal(
+export async function userAccessKeysRefusal(
   userName: string,
   keyIds: readonly string[]
-): { reason: string; message: string } | undefined {
+): Promise<{ reason: string; message: string } | undefined> {
   if (keyIds.length === 0) return undefined;
   const keys = scope.getStore();
-  const held = keyIds.filter((id) => keys !== undefined && standingOf(keys, id).held);
-  const commands = keyIds
-    .map((id) => deleteKeptKeyCommand({ physicalId: id, properties: { UserName: userName } }))
-    .join('; ');
+  const commandFor = (id: string) =>
+    deleteKeptKeyCommand({ physicalId: id, properties: { UserName: userName } });
+  const rule =
+    "CloudFormation deletes a user's remaining access keys; cdkd does too, except a key a cdkd " +
+    'state records.';
+  const head = safeMsg`Not deleting the IAM user ${userName}: `;
+  if (keys?.records === undefined) {
+    return {
+      reason: ACCESS_KEY_REFUSED_SKIP_REASON,
+      message:
+        head +
+        safeMsg`it still has access keys (${keyIds.join(', ')}) and no stack operation that can ` +
+        `read the state bucket is running, so cdkd cannot tell whether a cdkd state records them. ` +
+        `${rule} If nothing uses them, delete each with ${keyIds.map(commandFor).join('; ')}, then re-run.`,
+    };
+  }
+  const why = new Map<string, string>();
+  const selfHeld = new Set<string>();
+  for (const id of keyIds) {
+    const standing = standingOf(keys, id);
+    if (standing.held) selfHeld.add(id);
+    if (standing.recorded) {
+      why.set(
+        id,
+        standing.held
+          ? 'this stack keeps it for resources that may still use it'
+          : 'this stack records it'
+      );
+    }
+  }
+  let scan: KeyRecordsScan;
+  try {
+    scan = await keys.records(new Set(keyIds));
+  } catch (error) {
+    scan = { records: [], unreadable: { stacks: [], detail: describeAwsFailure(error).detail } };
+  }
+  for (const hit of scan.records) {
+    if (why.has(hit.keyId)) continue;
+    const where = describeStateRef(hit.ref);
+    why.set(
+      hit.keyId,
+      hit.kind === 'current'
+        ? safeMsg`it is ${hit.logicalId} of ${where}`
+        : hit.kind === 'kept'
+          ? `${where} keeps it for resources that may still read it`
+          : `it is a replaced copy ${where} deletes at its next deploy`
+    );
+  }
+  if (why.size > 0) {
+    const recorded = [...why.keys()];
+    return {
+      reason:
+        scan.unreadable === undefined && recorded.every((id) => selfHeld.has(id))
+          ? ACCESS_KEY_HELD_SKIP_REASON
+          : ACCESS_KEY_REFUSED_SKIP_REASON,
+      message:
+        head +
+        `a cdkd state records its access ${recorded.length === 1 ? 'key' : 'keys'} ` +
+        recorded.map((id) => `${safeMsg`${id}`} (${why.get(id)!})`).join(', ') +
+        `. ${rule} Once nothing uses one, delete it with ` +
+        `${recorded.map(commandFor).join('; ')}, or remove it from the stack recording it, then re-run.`,
+    };
+  }
+  if (scan.unreadable === undefined) return undefined;
+  const { what, repair } = unreadableStatesText(scan.unreadable.stacks);
   return {
-    reason:
-      held.length === keyIds.length ? ACCESS_KEY_HELD_SKIP_REASON : ACCESS_KEY_REFUSED_SKIP_REASON,
+    reason: ACCESS_KEY_REFUSED_SKIP_REASON,
     message:
-      safeMsg`Not deleting the IAM user ${userName}: it still has access keys ` +
-      safeMsg`(${keyIds.join(', ')}), and IAM refuses to delete a user that has access keys ` +
-      `(DeleteConflict). ` +
-      (held.length > 0
-        ? safeMsg`cdkd keeps ${held.join(', ')} for resources that may still use it: ` +
-          'change them first. '
-        : '') +
-      `If nothing uses them, delete each key with ${commands}, then re-run.`,
+      head +
+      safeMsg`it still has access keys (${keyIds.join(', ')}) and cdkd could not read ` +
+      `${what} to check that no cdkd state records them (${scan.unreadable.detail}). ${rule} ` +
+      `${repair} If nothing uses a key, delete it with ${keyIds.map(commandFor).join('; ')}.`,
   };
 }
 

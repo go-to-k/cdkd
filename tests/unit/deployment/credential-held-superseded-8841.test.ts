@@ -135,6 +135,14 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
     expect(text).toContain('stays until the stack is destroyed');
   });
 
+  it("names the delete under the user the read found the key on, a renamed owner's new name", async () => {
+    keyReads.mockImplementation(async () => ({ UserName: 'renamed', ownerUserId: 'AIDASEEN' }));
+    await carried([entry()]);
+    const text = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(text).toContain('aws iam delete-access-key --user-name renamed --access-key-id AKIAHELDEXAMPLE');
+    expect(text).not.toContain('--user-name u --access-key-id');
+  });
+
   it('a deploy carrying no held entry makes no read and no state listing', async () => {
     expect(await carried([plain])).toEqual([plain]);
     expect(keyReads).not.toHaveBeenCalled();

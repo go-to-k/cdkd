@@ -362,9 +362,11 @@ export async function rollbackFailedDeploy(
     } catch (retryError) {
       engine.logger.warn(
         safeMsg`Failed to save state after rollback: ${asIsMessage(describeAwsFailure(retryError).detail)}${asIsMessage(
-          retryError instanceof StateOverwriteRefusedError
-            ? `. The rollback journal is kept; run ${proseQuoted(cdkdRemedy('cdkd rollback'))} once no other cdkd process is working on this stack.`
-            : ''
+          !(retryError instanceof StateOverwriteRefusedError)
+            ? ''
+            : autoRollbackJournaled
+              ? `. The rollback journal is kept; run ${proseQuoted(cdkdRemedy('cdkd rollback'))} once no other cdkd process is working on this stack.`
+              : '. No rollback journal was written, so cdkd rollback cannot replay it.'
         )}`
       );
       for (const entry of rollbackSuperseded) {

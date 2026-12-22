@@ -437,10 +437,16 @@ secret must switch to the new one. A reader in another stack gets the new
 value only when both stacks deploy in one run (`cdkd deploy --all`).
 
 If a deploy that rotates the key fails, the rollback cannot give a reader the
-old secret back. It keeps the new key and its readers as they are, and says so.
-A redeploy cannot finish the rotation: it needs a third key, which IAM refuses.
-Retire the kept key as
-[Roll Back a Failed Deploy](rollback.md#what-a-rollback-cannot-bring-back) describes.
+old secret back. It keeps the new key and its readers as they are, and says so,
+in one of two ways:
+
+- When AWS refuses to revert a reader, the new key stays the stack's current
+  key and the old one stays as the deploy left it. `cdkd deploy` finishes the
+  rotation.
+- Otherwise the rollback restores the old key and keeps the new one as a kept
+  copy. A redeploy cannot rotate again: it needs a third key, which IAM refuses.
+  Retire the kept key as
+  [Roll Back a Failed Deploy](rollback.md#what-a-rollback-cannot-bring-back) describes.
 
 CloudFormation keeps the secret inside the service and can serve these cases;
 cdkd keeps no copy. See

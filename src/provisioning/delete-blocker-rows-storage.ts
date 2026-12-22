@@ -121,10 +121,18 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
         USER_STRIP,
         'the login profile deleted'
       ),
+      handled(
+        'access keys',
+        `${P}iam-user-group/user-delete.ts`,
+        'DeleteAccessKeyCommand',
+        IAM_STARTED,
+        USER_STRIP,
+        'an access key deleted'
+      ),
       refused(
-        "access keys (any key, the stack's own included: cdkd never deletes a key with its user)",
+        'access keys a cdkd state records (any stack, any prefix)',
         'src/deployment/stack-access-keys.ts',
-        'and IAM refuses to delete a user that has access keys'
+        'a cdkd state records its access '
       ),
     ],
     beyondCfn: [

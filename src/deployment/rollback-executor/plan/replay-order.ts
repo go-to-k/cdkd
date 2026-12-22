@@ -229,10 +229,14 @@ export function orderReplaySteps(
     }
   }
   nodes.forEach((node, at) => {
-    if (!node.deletesNew || !nodesOf(node.op.logicalId).includes(node)) return;
+    const deleteFirst = node.op.oldDeletedBeforeCreate === true && !node.deletesNew;
+    if ((!node.deletesNew && !deleteFirst) || !nodesOf(node.op.logicalId).includes(node)) return;
     for (const dependent of dependents.get(node.op.logicalId) ?? []) {
       const from = leaveNewOf(dependent);
-      if (from !== undefined && from !== at) edge(from, at, true);
+      if (from === undefined || from === at) continue;
+      // A delete-first reversal waits only for a dependent's pure delete: never for a write.
+      if (deleteFirst && (!nodes[from]!.deletesNew || nodes[from]!.write)) continue;
+      edge(from, at, !deleteFirst);
     }
   });
 

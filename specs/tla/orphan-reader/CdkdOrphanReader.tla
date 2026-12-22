@@ -92,9 +92,10 @@
      StripRule   (go-to-k/cdkd#8841, #8902) a delete of the IAM user owning
                  the kept copy (`UserCascade`), by the owning stack's deploy
                  or rollback, another stack's operation, or a run with no
-                 stack scope, strips every key with it.  The user delete
-                 strips no key: it refuses while any key remains
-                 (user-delete.ts).  The owning stack's explicit destroy
+                 stack scope, strips every key with it.  As CloudFormation's
+                 handler, the user delete strips the user's keys, except one a
+                 cdkd state records: the kept copy is recorded, so it refuses
+                 (user-delete.ts, access-key-records.ts).  The owning stack's explicit destroy
                  deletes the copy as a key first, then the user
                  (`destroyed`; stack-access-keys.ts).
 
@@ -250,7 +251,7 @@ RemoveReader(r) ==
 
 \* An operation deletes the IAM user owning the kept copy.  `owner`: the owning
 \* stack's deploy or rollback; `other`: another stack's; `none`: no stack scope.
-\* Main strips every key; under the rule the user delete refuses while any key remains.
+\* Main strips every key; under the rule a recorded key (the kept copy) refuses the user delete.
 UserCascade(op) ==
   /\ rotation
   /\ copy = "kept"

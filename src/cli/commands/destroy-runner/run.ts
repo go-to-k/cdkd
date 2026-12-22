@@ -38,6 +38,7 @@ import {
 import { destroyStackUnderLock } from './under-lock.js';
 import { withCustomResourceStack } from '../../../local/custom-resource-runtime-gate.js';
 import {
+  bucketKeyRecords,
   recordStackAccessKeys,
   withStackAccessKeys,
 } from '../../../deployment/stack-access-keys.js';
@@ -51,10 +52,14 @@ export function runDestroyForStack(
   state: StackState,
   ctx: DestroyRunnerContext
 ): Promise<DestroyRunnerResult> {
-  return withStackAccessKeys(ctx.stackDestroy === true, () => {
-    recordStackAccessKeys(state);
-    return destroyRegionScoped(stackName, state, ctx);
-  });
+  return withStackAccessKeys(
+    ctx.stackDestroy === true,
+    () => {
+      recordStackAccessKeys(state);
+      return destroyRegionScoped(stackName, state, ctx);
+    },
+    bucketKeyRecords(ctx.stateBackend)
+  );
 }
 
 async function destroyRegionScoped(
