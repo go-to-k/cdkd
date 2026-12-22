@@ -110,7 +110,10 @@ const leaf = {
     await slow(id, type);
     return { physicalId: `${id}-id`, attributes: {} };
   }),
-  update: vi.fn(),
+  update: vi.fn(async (id: string, physicalId: string, type: string) => {
+    await slow(id, type);
+    return { physicalId, wasReplaced: false };
+  }),
   delete: vi.fn(async (id: string, _physicalId: string, type: string) => {
     await slow(id, type);
   }),
@@ -275,6 +278,43 @@ describe('a slow Cloud Control create at the top level (#8869)', () => {
   it('leaves an SDK-routed type on the 30-minute default', async () => {
     expect(chainText(await deploy(chain(TOPIC)))).toContain('timed out after 30m');
     expect(left['R0']).toBe(30);
+  });
+});
+
+describe('an UPDATE, whose replacement may take another route (#8869)', () => {
+  it.each([
+    ['an SDK record whose create would run through Cloud Control', MWAA, 'sdk', 135],
+    ['a Cloud Control record', MWAA, 'cc-api', 135],
+    ['an SDK record that stays on the SDK route', TOPIC, 'sdk', 30],
+  ] as const)('%s', async (_what, type, provisionedBy, minutes) => {
+    MINUTES[type] = 1;
+    try {
+      const properties = { Tags: [{ Key: 'a', Value: '1' }] };
+      states.set('P', {
+        version: 7,
+        region: REGION,
+        stackName: 'P',
+        resources: {
+          R0: {
+            physicalId: 'r0',
+            resourceType: type,
+            properties,
+            attributes: {},
+            dependencies: [],
+            provisionedBy,
+          },
+        },
+        outputs: {},
+        lastModified: 0,
+      });
+      const template = chain(type);
+      template.Resources['R0']!.Properties = { Tags: [{ Key: 'a', Value: '2' }] };
+      expect(await deploy(template)).toBeUndefined();
+      expect(vi.mocked(leaf.update)).toHaveBeenCalledTimes(1);
+      expect(left['R0']).toBe(minutes);
+    } finally {
+      Object.assign(MINUTES, { [MWAA]: 38, [TOPIC]: 47 });
+    }
   });
 });
 
