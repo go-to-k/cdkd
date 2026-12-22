@@ -68,6 +68,10 @@ import {
   settleRegionalTargets,
   withoutReplicaReads,
 } from '../../../src/provisioning/providers/dynamodb-globaltable/scalable-target-regions.js';
+import {
+  InterruptedWaitError,
+  resetInterruptWatchLatch,
+} from '../../../src/provisioning/interrupt-watch.js';
 import { autoScalingRetryDelays } from '../../../src/provisioning/providers/dynamodb-globaltable/capacity.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import type { CreateContext, UpdateContext } from '../../../src/types/resource.js';
@@ -1441,6 +1445,35 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       });
       await update({ ...record, BillingMode: 'PROVISIONED' }, record, { replayingState: true });
       expect(targetCalls()).toEqual(SETTLED);
+    });
+
+    it('Ctrl-C ends the wait of a throttled listing', async () => {
+      liveReplicated('PAY_PER_REQUEST');
+      const own = mockAutoScalingSend.getMockImplementation()!;
+      autoScalingRetryDelays.sleep = async () => {
+        process.emit('SIGINT');
+      };
+      let listed = 0;
+      mockAutoScalingSend.mockImplementation(async (command: unknown, region: string) => {
+        if ((command as object).constructor.name === 'DescribeScalableTargetsCommand' && region === 'us-west-2') {
+          listed++;
+          throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+        }
+        return own(command, region);
+      });
+      const keep = (): void => {};
+      process.on('SIGINT', keep);
+      try {
+        await expect(
+          update(replicated(6, 6, { BillingMode: 'PROVISIONED' }), replicated(6, 6))
+        ).rejects.toThrow(InterruptedWaitError);
+      } finally {
+        process.off('SIGINT', keep);
+        delete autoScalingRetryDelays.sleep;
+        resetInterruptWatchLatch();
+      }
+      expect(listed).toBe(1);
+      expect(warned(/Could not list the auto-scaling targets/)).toBe(false);
     });
 
     it('a throttled listing is asked again', async () => {

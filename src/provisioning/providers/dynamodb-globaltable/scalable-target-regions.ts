@@ -5,6 +5,7 @@ import {
 } from '@aws-sdk/client-application-auto-scaling';
 import { withRetry } from '../../../deployment/retry.js';
 import { isThrottlingError } from '../../../deployment/retryable-errors.js';
+import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
@@ -315,6 +316,7 @@ export async function settleRegionalTargets(
       ? [properties, previousProperties, args.recorded]
       : [properties, ...(args.retry ? [previousProperties] : [])];
   const registeredTargets = async (region: string): Promise<ScalableTarget[]> => {
+    const watch = startInterruptWatch(maskSecrets(`DynamoDB auto-scaling for ${physicalId}`));
     try {
       const client = await provider.autoScalingClientForRegion(region, currentRegion);
       const found: ScalableTarget[] = [];
@@ -335,6 +337,8 @@ export async function settleRegionalTargets(
           `${autoScalingResourceId(physicalId)} targets in ${region}`,
           {
             isRetryable: (_message, error) => isThrottlingError(error),
+            isInterrupted: watch.isInterrupted,
+            onInterrupted: watch.onInterrupted,
             ...(autoScalingRetryDelays.sleep ? { sleep: autoScalingRetryDelays.sleep } : {}),
           }
         );
@@ -343,6 +347,7 @@ export async function settleRegionalTargets(
       } while (NextToken !== undefined);
       return found;
     } catch (error) {
+      if (isInterruptedWaitError(error)) throw error;
       provider.logger.warn(
         maskSecrets(
           `Could not list the auto-scaling targets of ${physicalId} in ${region} ` +
@@ -351,6 +356,8 @@ export async function settleRegionalTargets(
         )
       );
       return [];
+    } finally {
+      watch.dispose();
     }
   };
   const elsewhere = regionsOf(properties).filter(
