@@ -267,9 +267,15 @@ describe('DynamoDBGlobalTableProvider template-path refusals (issue #3740)', () 
     expect(((error as Error).cause as Error).message).toMatch(/BillingMode must be a non-empty string/);
   });
 
-  it('never refuses a REMOVED BillingMode (the absent value takes the PAY_PER_REQUEST default)', async () => {
+  it('never refuses a REMOVED BillingMode as a malformed one', async () => {
     await expect(
-      provider.update('MyTable', TABLE_NAME, RESOURCE_TYPE, { ...baseProps }, {
+      provider.update('MyTable', TABLE_NAME, RESOURCE_TYPE, {
+        ...baseProps,
+        WriteProvisionedThroughputSettings: { WriteCapacityUnits: 5 },
+        Replicas: [
+          { Region: 'us-east-1', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 5 } },
+        ],
+      }, {
         ...baseProps,
         BillingMode: 'PAY_PER_REQUEST',
       })

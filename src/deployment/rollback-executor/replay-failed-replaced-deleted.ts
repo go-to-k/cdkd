@@ -214,7 +214,8 @@ export async function recreateFailedReplacedDeleted(
             replayingStateCreateContext(
               secrets,
               prev.typedPayloadLeaves,
-              prev.customResourceStackId
+              prev.customResourceStackId,
+              prev.observedProperties
             )
           )
         )
