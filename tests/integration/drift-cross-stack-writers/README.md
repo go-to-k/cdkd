@@ -17,7 +17,9 @@ rules, or wrote back an older document of its policy.
 `CDKD_TEST_UPDATE` tokens: `prod` changes the producer's role and group so
 its deploy re-captures their drift baselines with the consumer's members
 inside; `cons` adds a send grant to the consumer's policy and drops its CIDR
-rule.
+rule; `secret` adds a consumer rule on the producer's group whose address comes
+from a Secrets Manager secret the script creates; `prod2` changes the
+producer's group again.
 
 `verify.sh` deploys both stacks and requires the producer to read clean. It
 re-deploys the producer under `prod` (still clean), then the consumer under
@@ -26,6 +28,10 @@ hold the consumer's old policy document and dropped rule. It then adds an
 ingress rule and an inline policy to the producer out of band: `drift` must
 name the role and the group, and `drift --revert --yes` must remove exactly
 those two, keep the consumer's policy (with its new document), attachment and
-rule, and not re-authorize the dropped rule. Both stacks then read clean. It
+rule, and not re-authorize the dropped rule. Both stacks then read clean.
+Last, the consumer adds the secret rule (`secret`) and the producer updates its
+group (`prod2`): the producer's state and output must not hold the address
+(#8941; the script never prints it), its new baseline must leave the rule out,
+and `drift` must read clean. It
 destroys both stacks and checks that the role, the group and both state
 records are gone.

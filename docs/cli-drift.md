@@ -469,10 +469,15 @@ the region's other stacks, and for IAM and Route 53 resources those of every
 region, so they also recognize a redacted resource there.
 When another stack's state cannot be read, a resource holding a member that
 nothing explains gets no new snapshot (`refresh-observed` keeps the earlier
-one), and the command says so and how to go on. `cdkd deploy` does not read other
-stacks, so the snapshot it takes can still hold such a value of a resource in
-another stack; run
-`cdkd state refresh-observed` after the deploy to remove it. A redacted
+one), and the command says so and how to go on.
+
+`cdkd deploy` and `cdkd rollback` read the other stacks only when a resource
+they updated holds a member that is new since its last snapshot and that
+nothing in the stack, and no AWS default, explains. An ordinary deploy reads
+none. If another stack's state cannot be read then, the snapshot leaves that
+member out, and cdkd names the stack: make its state readable
+(`cdkd state show <stack>` prints why it is not) and run
+`cdkd state refresh-observed`. A redacted
 resource in another region (IAM and Route 53 excepted) or another state bucket
 is not recognized.
 
@@ -487,7 +492,10 @@ into. When another stack's state cannot be read, holds a damaged resource
 entry, or is a legacy record that names no region (and so may be this
 region's), drift warns and names it, and `--revert` refuses each resource of
 such a type in the drifted stack (exit `2`). Any cdkd write to that stack
-migrates a legacy record.
+migrates a legacy record. Until then drift still reports a property that
+differs, but prints `<withheld: ...>`, in `--json` too, for a member that no
+readable stack, declaration or AWS default explains, because it may be a secret
+of the stack it could not read. `--accept` does not record such a property.
 
 IAM and Route 53 are global, so for a stack holding one of their resources that
 another resource can write into (a role, a hosted zone), this covers the stacks

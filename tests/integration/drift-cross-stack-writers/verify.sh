@@ -27,6 +27,8 @@ CONS="CdkdDriftCrossStackWritersCons"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 ROGUE_POLICY="cdkd-integ-8605-rogue"
+RULE_SECRET=""
+RULE_CIDR=""
 CLEANED_UP=0
 cleanup() {
   [ "${CLEANED_UP}" = 1 ] && return 0
@@ -37,12 +39,16 @@ cleanup() {
       if [ -n "${ROLE:-}" ]; then
         aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${ROGUE_POLICY}" >/dev/null 2>&1
       fi
-      CDKD_TEST_UPDATE=prod,cons node "${LOCAL_DIST}" destroy "${CONS}" "${PROD}" \
+      CDKD_TEST_UPDATE=prod,cons,secret,prod2 node "${LOCAL_DIST}" destroy "${CONS}" "${PROD}" \
         --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force
       for s in "${CONS}" "${PROD}"; do
         node "${LOCAL_DIST}" state destroy "${s}" \
           --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
       done
+    fi
+    if [ -n "${RULE_SECRET:-}" ]; then
+      aws secretsmanager delete-secret --secret-id "${RULE_SECRET}" --region "${REGION}" \
+        --force-delete-without-recovery >/dev/null 2>&1
     fi
     :
   )
@@ -90,6 +96,20 @@ inline_policies() { # sorted inline policy names of the producer role
 attached_names() {
   aws iam list-attached-role-policies --role-name "${ROLE}" --output json \
     | jq -r '[.AttachedPolicies[].PolicyArn] | sort | join(",")'
+}
+assert_no_value() { # label, text; never prints the value
+  if grep -qF -- "${RULE_CIDR}" <<<"$2" || grep -qF -- "${RULE_CIDR%/32}" <<<"$2"; then
+    echo "FAIL: $1 holds the secret address of the consumer's rule (#8941)" >&2
+    exit 1
+  fi
+}
+run_withheld() { # label, cdkd args...; sets OUT, and prints it only with the value withheld
+  local label="$1" rc=0
+  shift
+  OUT=$(cdkd "$@" 2>&1) || rc=$?
+  sed "s|${RULE_CIDR%/32}|<withheld>|g" <<<"${OUT}"
+  assert_no_value "the output of ${label}" "${OUT}"
+  [ "${rc}" = 0 ] || { echo "FAIL: ${label} exited ${rc}" >&2; exit 1; }
 }
 consumer_actions() { # the consumer's inline policy document's actions, sorted
   aws iam get-role-policy --role-name "${ROLE}" --policy-name "${CONS_POLICY}" --output json \
@@ -140,14 +160,41 @@ echo "    OK: the out-of-band policy was deleted; the consumer's policy and atta
 expect_drift "${PROD}" "|0" "producer clean after --revert"
 expect_drift "${CONS}" "|0" "consumer clean after the producer's --revert"
 
+echo "==> The consumer writes a rule with a secret address; the producer's update must not store it (#8941)"
+RULE_CIDR="10.$((RANDOM % 200 + 20)).$((RANDOM % 150 + 100)).$((RANDOM % 150 + 100))/32"
+RULE_SECRET="cdkd-drift-cross-stack-writers-$$-${RANDOM}"
+aws secretsmanager create-secret --name "${RULE_SECRET}" --region "${REGION}" \
+  --secret-string "${RULE_CIDR}" >/dev/null
+export CDKD_TEST_RULE_SECRET="${RULE_SECRET}"
+export CDKD_TEST_UPDATE=prod,cons,secret
+run_withheld "the consumer's deploy" deploy "${CONS}" --yes
+[ "$(ingress_ports)" = "443,8080,8443" ] || { echo "FAIL: the secret rule did not land: ingress is '$(ingress_ports)'" >&2; exit 1; }
+export CDKD_TEST_UPDATE=prod,cons,secret,prod2
+run_withheld "the producer's deploy" deploy "${PROD}" --yes
+[ "$(ingress_ports)" = "443,8081,8443" ] || { echo "FAIL: after the producer's update, ingress is '$(ingress_ports)'" >&2; exit 1; }
+PROD_STATE=$(state_json "${PROD}")
+assert_no_value "the producer's state" "${PROD_STATE}"
+OBSERVED_PORTS=$(jq -r --arg id "${SG_ID}" \
+  '.resources[$id].observedProperties.SecurityGroupIngress | map(.FromPort) | sort | map(tostring) | join(",")' <<<"${PROD_STATE}")
+grep -q 8081 <<<"${OBSERVED_PORTS}" ||
+  { echo "FAIL: the producer's update captured no new baseline: its ports are '${OBSERVED_PORTS}'" >&2; exit 1; }
+if grep -q 8443 <<<"${OBSERVED_PORTS}"; then
+  echo "FAIL: the producer's baseline holds the consumer's secret rule: its ports are '${OBSERVED_PORTS}'" >&2
+  exit 1
+fi
+echo "    OK: the producer's new baseline (${OBSERVED_PORTS}) leaves out the consumer's secret rule"
+run_withheld "the producer's drift" drift "${PROD}"
+expect_drift "${PROD}" "|0" "producer clean beside the consumer's secret rule"
+
 echo "==> Destroy both stacks and verify the role, group and state are gone"
-CDKD_TEST_UPDATE=prod,cons cdkd destroy "${CONS}" "${PROD}" --force
+CDKD_TEST_UPDATE=prod,cons,secret,prod2 cdkd destroy "${CONS}" "${PROD}" --force
 assert_gone "role ${ROLE} still exists" aws iam get-role --role-name "${ROLE}"
 assert_gone "group ${SG} still exists" aws ec2 describe-security-groups --region "${REGION}" --group-ids "${SG}"
 assert_gone "VPC ${VPC} still exists" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC}"
 for s in "${CONS}" "${PROD}"; do
   assert_gone "state of ${s} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${s}/${REGION}/state.json"
 done
+aws secretsmanager delete-secret --secret-id "${RULE_SECRET}" --region "${REGION}" --force-delete-without-recovery >/dev/null
 CLEANED_UP=1
 trap - EXIT INT TERM
-echo "[verify] PASS: another stack's IAM policy, managed policy attachment and security-group rules were neither reported nor removed by the producer's drift --revert, clean destroy (#8605)"
+echo "[verify] PASS: another stack's IAM policy, managed policy attachment and security-group rules were neither reported nor removed by the producer's drift --revert, and its secret rule address was not stored by the producer's deploy (#8941), clean destroy (#8605)"
