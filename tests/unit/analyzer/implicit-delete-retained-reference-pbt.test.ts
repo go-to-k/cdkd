@@ -187,7 +187,8 @@ describe('delete a retained reference before its target (#8260)', () => {
       ['AWS::Redshift::Cluster.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
       ['AWS::Route53Resolver::ResolverRule.ResolverEndpointId', ['AWS::Route53Resolver::ResolverEndpoint', 'rslvr-out-abcd1234', 'rslvr-out-abcd1234']],
       ['AWS::SecurityAgent::AgentSpace.TargetDomainIds', ['AWS::SecurityAgent::TargetDomain', 'td-0abcd123-0123-5678-9abc-0123456789ab', 'td-0abcd123-0123-5678-9abc-0123456789ab']],
-      // Zone names and a policy name, then a bare group id whose target records an ARN.
+      // A foundation model, zone names and a policy name, then a bare group id whose target records an ARN.
+      ['AWS::OpenSearchMemory::Space.ExtractionModelId', undefined],
       ['AWS::AutoScaling::AutoScalingGroup.AvailabilityZoneIds', undefined],
       ['AWS::FSx::SnapmirrorRelationship.PolicyId', undefined],
       ['AWS::Connect::SecurityProfile.AllowedAccessControlHierarchyGroupId', undefined],
