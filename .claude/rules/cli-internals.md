@@ -73,7 +73,7 @@ reaches stdout, so the payload is the LAST stdout line. Contract in
   a bare `<duration>` (global) or `<TYPE>=<duration>` (per-type). Resolution:
   `perTypeMs[type] ?? max(provider.getMinResourceTimeoutMs?.(), table floor, globalMs ?? default)`.
   The default is 30m on the SDK route, `ccOperationBudget` (#8869) on the CC
-  route and NO deadline for a nested stack row. That function in
+  route and NO deadline for a nested stack row (`optional-resource-deadline.ts`). That function in
   `src/provisioning/slow-cc-operation-timeouts.ts` yields the CC poll cap AND
   the deadline above it: size neither anywhere else.
   The warn timer mutates the live renderer's task label in place; the hard timer
