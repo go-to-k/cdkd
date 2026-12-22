@@ -61,6 +61,7 @@ async function drive(args: {
     desired: args.desired ?? {},
     previous: args.previous ?? {},
     readLiveModel: reads,
+    requireModel: (purpose) => Promise.reject(new Error(`unreadable: ${purpose}`)),
     owner: args.owner ?? {},
     schema: lookup,
     send: (patch) => {
@@ -191,6 +192,36 @@ describe('an unset member the read model spells empty', () => {
       live: { A: { B: {} } },
       patch: [DESCRIBE],
       errors: [validation('Model validation failed (#/A/B: required key [C] not found)')],
+    });
+    expect(sent[1]).toEqual([DESCRIBE, { op: 'remove', path: '/A' }]);
+  });
+
+  it.each<[string, { desired?: Bag; readOnly?: string; op?: JsonPatchOp }, string[]]>([
+    ['nothing else holds it', {}, ['/A']],
+    ['the template declares the parent', { desired: { A: {} } }, ['/A/B']],
+    ['the parent is over a create-only path', { readOnly: '/properties/A/D' }, ['/A/B']],
+    [
+      'the patch writes under the parent',
+      { op: { op: 'remove', path: '/A/D' } },
+      ['/A/D', '/A/B'],
+    ],
+  ])('leaves an emptied parent alone unless it is AWS-only: %s', async (_, when, paths) => {
+    const { sent } = await drive({
+      schema: { properties: { A: {} }, createOnlyProperties: when.readOnly ? [when.readOnly] : [] },
+      live: { A: { B: {}, ...(when.op && { D: 'x' }) } },
+      desired: when.desired ?? {},
+      patch: [DESCRIBE, ...(when.op ? [when.op] : [])],
+      errors: [validation('Model validation failed (#/A/B: required key [X] not found)')],
+    });
+    expect(sent[1]!.slice(1).map((op) => op.path)).toEqual(paths);
+  });
+
+  it('climbs through every parent it empties', async () => {
+    const { sent } = await drive({
+      schema: { properties: { A: {} } },
+      live: { A: { B: { C: { D: {} } } }, Z: 1 },
+      patch: [DESCRIBE],
+      errors: [validation('Model validation failed (#/A/B/C/D: required key [X] not found)')],
     });
     expect(sent[1]).toEqual([DESCRIBE, { op: 'remove', path: '/A' }]);
   });
@@ -369,7 +400,7 @@ describe('measured rows act on the first send', () => {
   it('sends nothing when the model a row needs cannot be read, and the rest as it is', async () => {
     const blind = await drive({ type: NODES, live: undefined, patch: [upgrade] });
     expect(blind.sent).toEqual([]);
-    expect((blind.outcome as Error).message).toContain('nothing was sent');
+    expect((blind.outcome as Error).message).toBe('unreadable: move ReleaseVersion with Version');
     const release: JsonPatchOp = { op: 'add', path: '/ReleaseVersion', value: '1.36.7-20261216' };
     const whole = await drive({ type: NODES, live: undefined, patch: [upgrade, release] });
     expect(whole.sent).toEqual([[upgrade, release]]);

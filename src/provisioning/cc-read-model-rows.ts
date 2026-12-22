@@ -25,6 +25,8 @@ export interface CcReadModelRow {
   readonly namedIn?: (refusal: string) => string[];
   /** Whether the row acts on this update, so that it must not go out without the live model. */
   readonly needsModel: (input: Omit<RowInput, 'live' | 'named'>) => boolean;
+  /** Completes "the update needs the model to ...". */
+  readonly purpose: string;
 }
 
 const touches = (patch: readonly JsonPatchOp[], key: string): boolean =>
@@ -137,6 +139,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         'MCP removed: with the read-back hook port the update keeps 8000, without it AWS derives 8080 as CloudFormation does',
+      purpose: 'leave out the hook port AWS derived from the old protocol',
       ...derivedFrom('ProtocolConfiguration', [
         'HooksConfiguration',
         'Build',
@@ -152,6 +155,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         'VPC endpoint to network interface: "The request must contain exactly one of gatewayId, ..."; with the read-back GatewayId removed the route moves',
+      purpose: 'leave out the GatewayId AWS reads back beside a VPC endpoint',
       needsModel: ({ patch }) => touches(patch, 'VpcEndpointId') && !reaches(patch, ['GatewayId']),
       apply: routeTargetAlias(),
     },
@@ -161,6 +165,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         'Version changed or removed: "Requested release version 1.35.11-20261216 is not valid for kubernetes version 1.36"; without the read-back ReleaseVersion EKS moves both',
+      purpose: 'move ReleaseVersion with Version',
       ...derivedFrom('Version', ['ReleaseVersion']),
     },
   ],
@@ -169,6 +174,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         '"Cannot remove proxy attribute(s) [waf.web_acl_arn] because the service does not expose a default value"; the list without only the dropped key resets that key',
+      purpose: 'keep the attributes the template does not list',
       needsModel: ({ patch }) => touches(patch, 'Attributes'),
       apply: wholeAttributeList('Attributes'),
       namedIn: (refusal) =>
@@ -182,6 +188,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         '"Child component type cannot override parent property definition type", or, with only the property definitions left out, "propertyDefinitions do not contain propertyName" for an inherited group; without any inherited entry the update applies',
+      purpose: 'leave out the definitions the component inherits',
       needsModel: ({ desired, previous }) =>
         extended(desired, 'ExtendsFrom') || extended(previous, 'ExtendsFrom'),
       apply: withoutInherited('ExtendsFrom', [
@@ -202,14 +209,15 @@ export function namedByCcReadModelRow(resourceType: string, refusal: string): st
   return CC_READ_MODEL_ROWS.get(resourceType)?.namedIn?.(refusal) ?? [];
 }
 
-export function ccReadModelRowNeedsModel(
+/** What the row needs the live model for in this update; undefined when it changes nothing. */
+export function ccReadModelRowPurpose(
   resourceType: string,
   patch: readonly JsonPatchOp[],
   desired: Readonly<Json>,
   previous: Readonly<Json>
-): boolean {
+): string | undefined {
   const row = CC_READ_MODEL_ROWS.get(resourceType);
-  return row !== undefined && row.needsModel({ patch, desired, previous });
+  return row?.needsModel({ patch, desired, previous }) === true ? row.purpose : undefined;
 }
 
 export function withCcReadModelRow(

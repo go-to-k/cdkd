@@ -4,6 +4,7 @@ import { displayIdent } from '../../utils/display-safe.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { parsePointer, toPointer } from '../cc-patch-model.js';
 import { readModelReconcilingSend } from './read-model-reconcile.js';
+import { requireModelBeforeSend } from './update-live-read.js';
 import {
   latestModelReadThrough,
   offFeatureRemovalsFor,
@@ -76,6 +77,8 @@ export function absentDeclaredKeyAdds(
 export interface AbsentKeyBudget {
   used: boolean;
   learned: JsonPatchOp[];
+  /** The id log of the `update()` call, which also identifies its live model. */
+  readonly log?: object;
 }
 
 const budgets = new WeakMap<object, AbsentKeyBudget>();
@@ -83,7 +86,7 @@ const budgets = new WeakMap<object, AbsentKeyBudget>();
 export function absentKeyBudgetOf(owner: object): AbsentKeyBudget {
   let budget = budgets.get(owner);
   if (budget === undefined) {
-    budget = { used: false, learned: [] };
+    budget = { used: false, learned: [], log: owner };
     budgets.set(owner, budget);
   }
   return budget;
@@ -106,6 +109,7 @@ export function absentDeclaredKeyResender<T>(args: {
     desired: args.desired,
     previous: args.previous,
     readLiveModel: args.readLiveModel,
+    requireModel: (purpose) => requireModelBeforeSend(budget.log, purpose),
     send: args.send,
     owner: budget,
   });

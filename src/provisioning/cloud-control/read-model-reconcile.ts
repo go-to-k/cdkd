@@ -2,7 +2,7 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import { refusalText } from '../cc-up-front-removal-fallback.js';
 import { isContentRefusalCode } from '../cc-named-member-retry.js';
 import {
-  ccReadModelRowNeedsModel,
+  ccReadModelRowPurpose,
   hasCcReadModelRow,
   namedByCcReadModelRow,
   withCcReadModelRow,
@@ -15,7 +15,6 @@ import {
   withSystemTagsCarried,
   type ReadModelSchema,
 } from '../cc-read-model-refusals.js';
-import { refusedBeforeSend } from './update-live-read.js';
 import { displayIdent, safeMsg } from '../../utils/display-safe.js';
 import { getLogger } from '../../utils/logger.js';
 
@@ -61,6 +60,8 @@ export function readModelReconcilingSend<T>(args: {
   readonly desired: Readonly<Model>;
   readonly previous: Readonly<Model>;
   readonly readLiveModel: () => Promise<Model | undefined>;
+  /** Rejects, naming the cause, when the model cannot be read. */
+  readonly requireModel: (purpose: string) => Promise<Model>;
   readonly send: (patch: readonly JsonPatchOp[]) => Promise<T>;
   readonly owner: object;
   readonly schema?: (resourceType: string) => Promise<ReadModelSchema | undefined>;
@@ -81,16 +82,10 @@ export function readModelReconcilingSend<T>(args: {
       live = undefined;
     }
     if (live === undefined) {
-      if (!ccReadModelRowNeedsModel(resourceType, patch, desired, previous)) return [...patch];
+      const purpose = ccReadModelRowPurpose(resourceType, patch, desired, previous);
+      if (purpose === undefined) return [...patch];
       if (learned.failed !== undefined) throw learned.failed.error;
-      throw refusedBeforeSend(
-        new Error(
-          safeMsg`cdkd could not read the current ${resourceType} from Cloud Control, and this ` +
-            `update needs it to leave out values AWS derived from the old template, so nothing ` +
-            `was sent to Cloud Control. Check the cloudformation:GetResource permission, then ` +
-            `re-run the deploy (go-to-k/cdkd#8873).`
-        )
-      );
+      live = await args.requireModel(purpose);
     }
     let out = withCcReadModelRow(resourceType, patch, desired, previous, live, learned.rowNames);
     if (!refused) return out;

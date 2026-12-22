@@ -49,6 +49,7 @@ async function drive(
     desired: {},
     previous: {},
     readLiveModel: () => Promise.resolve(structuredClone(live)),
+    requireModel: () => Promise.reject(new Error('unreadable')),
     owner: {},
     schema: () => Promise.resolve(schemaOf(type)),
     send: (ops) => {
