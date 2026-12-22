@@ -324,6 +324,12 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           ? safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
           : safeMsg`${UNVERIFIED_COPY_REMEDY}.`)
     );
+    // Nothing else outlives the terminal to name it.
+    if (!verifiable) {
+      survivorReason =
+        `The new resource (${displayPhysicalId(current.resourceType, current.physicalId)}) was kept: ` +
+        `${UNVERIFIED_COPY_REMEDY}.`;
+    }
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);

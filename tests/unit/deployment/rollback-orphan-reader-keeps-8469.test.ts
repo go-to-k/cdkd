@@ -319,7 +319,16 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
         if (!readable) expect(h.recording.onSuperseded).not.toHaveBeenCalled();
         const manual = /state does not track it: delete it manually once nothing uses it/;
         if (readable) expect(h.warns.join('\n')).not.toMatch(manual);
-        else expect(h.warns.join('\n')).toMatch(manual);
+        else {
+          expect(h.warns.join('\n')).toMatch(manual);
+          expect(h.recordEvent).toHaveBeenCalledWith(
+            expect.objectContaining({
+              logicalId: 'Role',
+              physicalId: NEW_ROLE,
+              reason: expect.stringMatching(manual),
+            })
+          );
+        }
       });
     }
   }
