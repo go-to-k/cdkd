@@ -373,6 +373,15 @@ describe('measured rows act on the first send', () => {
     const release: JsonPatchOp = { op: 'add', path: '/ReleaseVersion', value: '1.36.7-20261216' };
     const whole = await drive({ type: NODES, live: undefined, patch: [upgrade, release] });
     expect(whole.sent).toEqual([[upgrade, release]]);
+    const runtime: JsonPatchOp[] = [
+      { op: 'remove', path: '/ProtocolConfiguration' },
+      { op: 'add', path: '/HooksConfiguration/Build/Warmup/Action/HttpPost/Port', value: 8080 },
+    ];
+    const RUNTIME = 'AWS::BedrockAgentCore::Runtime';
+    const selfContained = await drive({ type: RUNTIME, live: undefined, patch: runtime });
+    expect(selfContained.sent).toEqual([runtime]);
+    const derived = await drive({ type: RUNTIME, live: undefined, patch: [runtime[0]!] });
+    expect(derived.sent).toEqual([]);
     const other = await drive({ type: NODES, live: undefined, patch: [DESCRIBE] });
     expect(other.sent).toEqual([[DESCRIBE]]);
     const TWIN = 'AWS::IoTTwinMaker::ComponentType';

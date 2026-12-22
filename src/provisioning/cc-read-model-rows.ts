@@ -39,8 +39,13 @@ const isSet = (value: unknown): boolean => value !== undefined && value !== null
  * A value AWS derived from `driver` is left out when `driver` changes, so AWS derives it again; a
  * declared one is sent as declared where AWS holds another.
  */
-function derivedFrom(driver: string, member: readonly string[]): CcReadModelRow['apply'] {
-  return ({ patch, desired, live }) => {
+function derivedFrom(
+  driver: string,
+  member: readonly string[]
+): Pick<CcReadModelRow, 'needsModel' | 'apply'> {
+  const needsModel: CcReadModelRow['needsModel'] = ({ patch }) =>
+    touches(patch, driver) && !reaches(patch, member);
+  const apply: CcReadModelRow['apply'] = ({ patch, desired, live }) => {
     if (!touches(patch, driver) || reaches(patch, member)) return [...patch];
     const path = toPointer(member);
     const declared = valueAtIndexed(desired, member);
@@ -53,6 +58,7 @@ function derivedFrom(driver: string, member: readonly string[]): CcReadModelRow[
     const parent = valueAtIndexed(live, member.slice(0, -1));
     return isPlainObject(parent) ? [...patch, { op: 'add', path, value: declared }] : [...patch];
   };
+  return { needsModel, apply };
 }
 
 /**
@@ -131,8 +137,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         'MCP removed: with the read-back hook port the update keeps 8000, without it AWS derives 8080 as CloudFormation does',
-      needsModel: ({ patch }) => touches(patch, 'ProtocolConfiguration'),
-      apply: derivedFrom('ProtocolConfiguration', [
+      ...derivedFrom('ProtocolConfiguration', [
         'HooksConfiguration',
         'Build',
         'Warmup',
@@ -156,8 +161,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         'Version changed or removed: "Requested release version 1.35.11-20261216 is not valid for kubernetes version 1.36"; without the read-back ReleaseVersion EKS moves both',
-      needsModel: ({ patch }) => touches(patch, 'Version') && !reaches(patch, ['ReleaseVersion']),
-      apply: derivedFrom('Version', ['ReleaseVersion']),
+      ...derivedFrom('Version', ['ReleaseVersion']),
     },
   ],
   [
