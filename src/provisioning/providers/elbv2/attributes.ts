@@ -23,22 +23,6 @@ import {
   TARGETS_WHAT,
 } from './shared.js';
 
-// ─── Helpers ───────────────────────────────────────────────────────
-
-/**
- * Normalize a CFn `ListenerAttributes` value (an array of `{ Key, Value }`
- * objects) into the SDK's `Attributes` shape. CFn emits the `Value` as a
- * string (e.g. `"3600"`, `"false"`) — pass it through verbatim; the
- * `ModifyListenerAttributes` API takes string Key/Value pairs. Entries
- * missing a `Key` are dropped (an empty `Value` is a valid "clear the
- * override" signal, so only `Key` is required). Returns `[]` for an
- * absent / non-array value so callers can branch on `.length`.
- *
- * Values are coerced only from `string` / `number` / `boolean` — never
- * `String()`-coerced from an arbitrary object (which would yield
- * `[object Object]`); CFn emits these as strings already, so a non-scalar
- * value is malformed input and is dropped rather than silently stringified.
- */
 export function normalizeAttributes(
   this: ELBv2Provider,
   raw: unknown
@@ -59,7 +43,6 @@ export function normalizeAttributes(
     ) {
       value = String(e.Value);
     } else {
-      // Non-scalar value — malformed; skip rather than emit [object Object].
       continue;
     }
     out.push({ Key: e.Key, Value: value });
@@ -67,18 +50,6 @@ export function normalizeAttributes(
   return out;
 }
 
-/**
- * Key-diff two normalized `{Key, Value}` attribute lists into the payload
- * for a Modify*Attributes call: changed values from `newAttrs` win, and
- * keys present only in `oldAttrs` are pushed back through `removalValue`.
- * A resolver returning `undefined` SKIPS the entry (the resolver owns any
- * warn). An empty return means nothing changed and the call should be
- * skipped. Shared by the LoadBalancer / TargetGroup / Listener update
- * paths; none sends a removal ({@link RETAIN_REMOVED_ATTRIBUTE}), and the
- * LoadBalancer's resolver also collects the log-delivery keys it warns about.
- * `removalValue` is REQUIRED rather than defaulted, so a new caller has to
- * decide.
- */
 export function diffAttributes(
   this: ELBv2Provider,
   newAttrs: Array<{ Key: string; Value: string }>,
@@ -101,22 +72,8 @@ export function diffAttributes(
 }
 
 /**
- * {@link diffAttributes} over one of the three attribute bags of an
- * `update()`, except on `cdkd drift --revert` (`fromReadback`), where a key
- * the desired side lacks is never sent as a removal (go-to-k/cdkd#4147).
- *
- * There the desired side is the recorded baseline and the previous side the
- * live readback, so such a key is one AWS reports and the baseline does not
- * hold. With an observed baseline that means AWS was not returning the key at
- * capture (an attribute rolled out later, or `ddos_protection.syn_cookie.mode`,
- * which AWS returns intermittently), so cdkd has no recorded value to restore.
- * No Elastic Load Balancing call removes an attribute key. (Without an
- * observed baseline, `runRevert` merges the untemplated keys into the desired
- * side, so none arrives here.)
- *
- * The key keeps its live value, and a warning names it and the remedy, since
- * `cdkd drift` keeps reporting a key only the readback holds: it cannot tell
- * a service-side addition from a value an operator set.
+ * On `drift --revert` a key only the readback holds is never sent as a removal: no ELB call
+ * removes an attribute key.
  */
 export function diffAttributeBag(
   this: ELBv2Provider,
@@ -140,9 +97,7 @@ export function diffAttributeBag(
       : removalValue
   );
   if (leftInPlace.length > 0) {
-    // A KEY comes out of the resolved bag, so it is masked as the raw value
-    // (not the finished sentence, so it reaches `maskSecretsInText`'s
-    // whole-value arm at any length), then made display-safe.
+    // Mask each raw key, not the finished sentence, so whole-value masking applies at any length.
     const mask = maskerOrIdentity(maskSecrets);
     const keys = leftInPlace.map((key) => mask(key)).join(', ');
     const one = leftInPlace.length === 1;
@@ -159,20 +114,8 @@ export function diffAttributeBag(
 }
 
 /**
- * Read both sides of a TargetGroup update's `Targets` (go-to-k/cdkd#3989),
- * mapped to the SDK shape against the SAME group port.
- *
- * A malformed DESIRED side is refused before any call, on every path (a
- * rollback replay and `drift --revert` included): read as empty it would
- * deregister every target the record holds.
- *
- * A malformed RECORDED side is read from the live group instead
- * (`DescribeTargetHealth`), ADD-only: the old side becomes the desired
- * targets the group already holds, so nothing is deregistered on the strength
- * of a record cdkd could not read, and a registered target the desired side
- * omits stays registered, with a warning. `cdkd import` can record an
- * unresolved intrinsic there, which a refusal would wedge forever. A
- * draining target counts as not held, so a desired one is registered again.
+ * A malformed desired side is refused (as empty it would deregister all); a malformed record is
+ * read from the live group, add-only.
  */
 export async function readUpdateTargets(
   this: ELBv2Provider,
@@ -215,8 +158,7 @@ export async function readUpdateTargets(
       .map((d) => d.Target)
       .filter((t): t is TargetDescription => typeof t?.Id === 'string' && t.Id.length > 0);
   } catch (error) {
-    // Not marked non-retryable: a throttled read is worth the retry, which
-    // classifies through `cause`.
+    // Not marked non-retryable: a throttled read is worth retrying.
     throw new ProvisioningError(
       `the recorded Targets of TargetGroup ${logicalId} is not a list cdkd can read, and the ` +
         `registered targets could not be read from Elastic Load Balancing instead — the ` +
@@ -227,13 +169,11 @@ export async function readUpdateTargets(
       error instanceof Error ? error : undefined
     );
   }
-  // A desired entry naming no AvailabilityZone matches a live one in any zone.
   const holds = (want: TargetDescription, have: TargetDescription): boolean =>
     want.Id === have.Id &&
     (want.Port ?? null) === (have.Port ?? null) &&
     (want.AvailabilityZone === undefined || want.AvailabilityZone === have.AvailabilityZone) &&
     (want.QuicServerId === undefined || want.QuicServerId === have.QuicServerId);
-  // A desired entry that names ANOTHER server id for a live Id / Port replaces it.
   const replaces = (want: TargetDescription, have: TargetDescription): boolean =>
     want.QuicServerId !== undefined &&
     have.QuicServerId !== undefined &&
@@ -248,10 +188,8 @@ export async function readUpdateTargets(
       safeMsg`The recorded Targets of TargetGroup ${logicalId} is not a list cdkd can read, so cdkd read the registered targets from Elastic Load Balancing; the target group holds ${retained.length} target(s) the desired Targets does not name, and cdkd left them registered. Deregister them yourself if they are no longer wanted.`
     );
   }
-  // A live target with the desired Id / Port but ANOTHER server id is what the
-  // desired entry changes: carry the live tuple as the old side so the diff
-  // deregisters it before registering the new one (AWS refuses the register
-  // while the old server id is held).
+  // AWS refuses to register a new server id while the old one is held, so the live tuple goes on
+  // the old side to be deregistered first.
   const oldTargets: TargetDescription[] = [];
   for (const want of newTargets) {
     if (live.some((have) => holds(want, have))) {
@@ -271,13 +209,6 @@ export async function readUpdateTargets(
   return { newTargets, oldTargets };
 }
 
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via ELBv2's
- * `AddTags` / `RemoveTags` APIs. Both accept `ResourceArns: [arn]`
- * (single ARN), `Tags: [{Key, Value}]` for AddTags, and
- * `TagKeys: [...]` for RemoveTags. Both sides are read through
- * `planTagDiff` (go-to-k/cdkd#3994): an unreadable record untags nothing.
- */
 export async function applyTagDiff(
   this: ELBv2Provider,
   arn: string,
@@ -285,8 +216,7 @@ export async function applyTagDiff(
   logicalId: string,
   oldTagsRaw: unknown,
   newTagsRaw: unknown,
-  // A load balancer ARN carries its `Name`, which can be secret-derived
-  // (go-to-k/cdkd#4275); absent means unmasked.
+  // A load balancer ARN carries its `Name`, which can be secret-derived.
   maskSecrets?: SecretMasker
 ): Promise<void> {
   const mask = maskerOrIdentity(maskSecrets);
@@ -310,10 +240,6 @@ export async function applyTagDiff(
   }
 }
 
-/**
- * Convert CDK DefaultActions to ELBv2 API Action format
- * CDK uses PascalCase property names matching the ELBv2 API, so pass through.
- */
 export function convertActions(
   this: ELBv2Provider,
   actions: Array<Record<string, unknown>> | undefined
@@ -322,9 +248,6 @@ export function convertActions(
   return actions as unknown as Action[];
 }
 
-/**
- * Convert CDK Certificates to ELBv2 API Certificate format
- */
 export function convertCertificates(
   this: ELBv2Provider,
   certificates: Array<Record<string, unknown>> | undefined

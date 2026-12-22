@@ -1,18 +1,6 @@
 /**
- * go-to-k/cdkd#8510: an OpenZFS file system's `RootVolumeConfiguration`, read
- * back for drift. The settings live on the root VOLUME, which
- * `DescribeFileSystems` names only by `RootVolumeId`, so the read is a
- * `DescribeVolumes` on that id, sent only when the template declares the
- * block: an ordinary deploy of a file system without it makes no extra call.
- *
- * AWS fills every member with its own default (no compression, 128 KiB
- * records, an export to every client, no quotas, ...), so a member is read
- * back only where the template declares it, and a baseline captured before
- * the read is completed with the declared members alone.
- *
- * A changed member is never reverted: `update()` refuses it before any call
- * (`UpdateFileSystem` cannot change it; CloudFormation replaces the file
- * system on each, #7083).
+ * AWS defaults every RootVolumeConfiguration member, so only declared members are read back and
+ * compared.
  */
 import type { FSxFileSystemProvider } from '../fsx-filesystem-provider.js';
 import {
@@ -29,7 +17,6 @@ type Bag = Record<string, unknown>;
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** The CFn `RootVolumeConfiguration` members the root volume's read returns. */
 export const ROOT_VOLUME_MEMBERS = [
   'CopyTagsToSnapshots',
   'DataCompressionType',
@@ -39,12 +26,6 @@ export const ROOT_VOLUME_MEMBERS = [
   'UserAndGroupQuotas',
 ] as const;
 
-/**
- * `properties`' `OpenZFSConfiguration.RootVolumeConfiguration`, limited to the
- * members that hold a value (`{}` for a block declared with none, as CDK's
- * `rootVolumeConfiguration: {}` synthesizes), or `undefined` when the
- * template declares no such block.
- */
 export function declaredRootVolumeConfiguration(properties: unknown): Bag | undefined {
   if (!isBag(properties)) return undefined;
   const openzfs = properties['OpenZFSConfiguration'];
@@ -59,9 +40,8 @@ export function declaredRootVolumeConfiguration(properties: unknown): Bag | unde
 }
 
 /**
- * Whether `quota` is the zero quota AWS lists for user and group 0 on every
- * root volume (measured on go-to-k/cdkd#8510: listed beside the quotas
- * sent, and alone after an update to none), which no template declares.
+ * AWS lists a zero quota for user and group 0 on every root volume: ignore it unless the template
+ * declares a quota for that id and type.
  */
 function isAwsFilledRootQuota(quota: Bag, declared: unknown): boolean {
   if (quota['Id'] !== 0 || quota['StorageCapacityQuotaGiB'] !== 0) return false;
@@ -71,12 +51,7 @@ function isAwsFilledRootQuota(quota: Bag, declared: unknown): boolean {
   );
 }
 
-/**
- * The root volume's settings in CFn shape, limited to `members`. A declared
- * list AWS returns none of reads as `[]`, so an export or quota list cleared
- * out of band is reported. `undefined` when the volume is gone
- * (`VolumeNotFound`, or no volume in the answer); any other failure throws.
- */
+/** A declared list that AWS returns none of must read as `[]`, so an out-of-band clear is reported. */
 export async function readOpenZFSRootVolumeConfiguration(
   this: FSxFileSystemProvider,
   rootVolumeId: string,
@@ -128,17 +103,7 @@ export async function readOpenZFSRootVolumeConfiguration(
   return out;
 }
 
-/**
- * `baseline` completed at `OpenZFSConfiguration.RootVolumeConfiguration`,
- * member by member, with each declared member the baseline's block lacks and
- * the readback (`aws`) holds: a capture before go-to-k/cdkd#8510 never read
- * the block, and a `drift --accept` on such a baseline writes only the
- * accepted member into it. The members are create-only in effect (a deploy
- * changing one replaced the file system), so the declared value is what the
- * file system was created with. A capture by this read holds every declared
- * member AWS returned, so it is left as is. Returns `baseline` by identity
- * when nothing applies; never mutates it.
- */
+/** Never mutates `baseline`; returns it by identity when nothing applies. */
 export function withRootVolumeBaseline(
   resourceType: string,
   baseline: Bag,
@@ -171,7 +136,6 @@ export function withRootVolumeBaseline(
   };
 }
 
-/** A scalar as `update()` would send it: a numeric or boolean string as its value. */
 function scalar(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   const bool = coerceCfnBoolean(value);
@@ -179,7 +143,6 @@ function scalar(value: unknown): unknown {
   return value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : value;
 }
 
-/** `value` with object keys sorted and scalars as sent, for an order-free compare. */
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (!isBag(value)) return scalar(value);
@@ -196,11 +159,8 @@ const sortedByJson = (list: unknown): unknown =>
     : canonical(list);
 
 /**
- * Whether two `RootVolumeConfiguration` values are the same settings: each
- * export's clients and the quotas compared as sets (`DescribeVolumes` returns
- * them in an order of its own, go-to-k/cdkd#8510), a client's options in
- * order. A `drift --revert` sends the recorded block against the live one, so
- * a reorder alone must not read as the change `update()` refuses.
+ * DescribeVolumes returns clients and quotas in its own order (compare as sets); option order
+ * matters.
  */
 export function sameRootVolumeConfiguration(a: unknown, b: unknown): boolean {
   const normalize = (value: unknown): unknown => {

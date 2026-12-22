@@ -30,8 +30,6 @@ import {
 } from './pre-delete-restore.js';
 import { plainOrNotShown, quotedOrNotShown, recordValueOrNotShown } from './render.js';
 
-// `recordValueOrNotShown`: both names come from the state record, and the
-// message ends in commands to paste.
 const attachment = (e: PreDeleteJournalEntry): string =>
   isReleasedBucketNotificationRules(e)
     ? releasedRulesLabel(e)
@@ -39,7 +37,6 @@ const attachment = (e: PreDeleteJournalEntry): string =>
       ? `the policy of ${e.kind} ${recordValueOrNotShown(e.target)}`
       : `${recordValueOrNotShown(e.policyName)} on ${e.kind} ${recordValueOrNotShown(e.principal)}`;
 
-/** The stack's `StackId`, or `undefined` when it cannot be read. */
 async function cfnStackId(stack: {
   cfnClient: AwsClients['cloudFormation'];
   cfnStackName: string;
@@ -55,27 +52,16 @@ async function cfnStackId(stack: {
   }
 }
 
-/** What {@link putBackPreDeleted} did, and the lines the failure message carries about it. */
 export interface PutBackResult {
-  /** Each line ends in a newline; '' when nothing was removed. */
   text: string;
-  /** How many policy attachments are back, which phase 2 must find deleted again. */
   restored: number;
-  /** CloudFormation reports `UPDATE_COMPLETE` once settled: phase 2 did complete. */
   phase2Completed?: true;
-  /** With `phase2Completed`: the lines about bucket rules put back after all ('' when none). */
   bucketNote?: string;
 }
 
 /**
- * Put back what the export's pre-delete removed, after a later step failed
- * (go-to-k/cdkd#7435), and return the lines the failure message carries about
- * it ('' when nothing was removed). Each line ends in a newline.
- *
- * With `stack`, a phase-2 UPDATE was submitted: the put-back waits until
- * CloudFormation stops working on the stack, because its rollback deletes the
- * policies it created under the same names. A stack that does not settle, or
- * that phase 2 left `UPDATE_COMPLETE` after all, is not written to.
+ * With `stack`, wait for it to settle before put-back: rollback deletes same-named policies. Do
+ * not write if it ended UPDATE_COMPLETE.
  */
 export async function putBackPreDeleted(args: {
   journal: PreDeleteJournal;
@@ -88,20 +74,14 @@ export async function putBackPreDeleted(args: {
   restore?: typeof restorePreDeletedPolicies;
   restoreBucketRules?: typeof putBackBucketNotificationRules;
 }): Promise<PutBackResult> {
-  // go-to-k/cdkd#7491: a bucket's notification rules were taken off before
-  // phase 2, so they go back whether or not it was submitted.
   const bucketRules = args.journal.filter(isReleasedBucketNotificationRules);
   const policies = args.journal.filter(
     (e): e is PreDeletedPolicy => !isReleasedBucketNotificationRules(e)
   );
-  // go-to-k/cdkd#7437: before phase 2 (no `stack`) a queue's or topic's
-  // policy was only read, never changed, so there is nothing to put back.
   const journal = args.stack ? policies : policies.filter((e) => !isPreDeletedResourcePolicy(e));
   if (journal.length === 0 && bucketRules.length === 0) return { text: '', restored: 0 };
   const logger = getLogger();
   const all = journal.map(attachment).join(', ');
-  // go-to-k/cdkd#7437: a journal holding a queue / topic policy is worded for
-  // both kinds; an inline-policy-only one keeps the IAM wording.
   const iamOnly = !journal.some(isPreDeletedResourcePolicy);
   const noun = iamOnly ? 'inline policy attachment(s)' : 'policy(ies)';
   const kinds = [
@@ -115,8 +95,6 @@ export async function putBackPreDeleted(args: {
       : (kinds[0] ?? '');
   const reattach = iamOnly ? 're-attach' : 'put back';
   const reattached = iamOnly ? 're-attached' : 'put back';
-  // A queue / topic policy is not deleted before phase 2 (its CREATE
-  // overwrites it); a failed phase 2's rollback is what removes it.
   const hasInline = journal.some((e) => !isPreDeletedResourcePolicy(e));
   const hasResource = journal.some(isPreDeletedResourcePolicy);
   const beforeRerun = !hasResource
@@ -156,10 +134,8 @@ export async function putBackPreDeleted(args: {
           (bucketRules.length > 0 ? bucketRulesNotPutBackText(bucketRules) : ''),
       };
     }
-    // go-to-k/cdkd#7491: a nested stack reads UPDATE_COMPLETE from its closing
-    // flip whether or not phase 2 ran, so the buckets decide: a rule under the
-    // stack's StackId on each is phase 2's; a bucket without one means phase 2
-    // did not run, and everything goes back as after a failure.
+    // A nested stack reads UPDATE_COMPLETE from its closing flip even if phase 2 never ran, so the
+    // bucket rules decide.
     let bucketNote = '';
     let ranAfterAll = status === 'UPDATE_COMPLETE';
     if (ranAfterAll && bucketRules.length > 0) {
@@ -216,10 +192,6 @@ export async function putBackPreDeleted(args: {
   return { text, restored: outcome.restored.length };
 }
 
-/**
- * The single-stack export's error for a failed pre-delete: phase 1 succeeded,
- * and the policies removed before the failing one have been put back.
- */
 export function preDeleteFailureError(args: {
   entry: RecreateBeforePhase2Entry;
   err: unknown;
@@ -227,7 +199,6 @@ export function preDeleteFailureError(args: {
   recreate: readonly RecreateBeforePhase2Entry[];
   putBack: PutBackResult;
   orphan: { note: string; command: string };
-  /** go-to-k/cdkd#7491: the bucket rules a by-hand phase 2 needs off first. */
   releases?: readonly BucketNotificationRelease[];
 }): Error {
   const { entry, recreate, orphan } = args;
@@ -265,15 +236,10 @@ export function preDeleteFailureError(args: {
   );
 }
 
-/** The plan's line for a phase-2 UPDATE with nothing to create (go-to-k/cdkd#7436). */
 export const PHASE2_UPDATE_ONLY_PLAN_LINE =
   'Phase 2 will then UPDATE the stack to the full synthesized template, restoring its Outputs ' +
   '(nothing to create).';
 
-/**
- * The line after a phase-2 UPDATE, which also runs with nothing to create
- * (go-to-k/cdkd#7436: it restores what phase 1 left out of the template).
- */
 export function phase2DoneLine(creates: number, recreates: number): string {
   const parts = [
     ...(creates > 0 ? [`${creates} non-importable resource(s) CREATEd`] : []),
@@ -284,24 +250,15 @@ export function phase2DoneLine(creates: number, recreates: number): string {
     : "✓ Phase 2: the stack's Outputs and the rest of the synthesized template applied.";
 }
 
-/** Every journaled attachment, for a message: `X on role R, the policy of queue Q`. */
 export function describeJournal(journal: PreDeleteJournal): string {
   return journal.map(attachment).join(', ');
 }
 
-/**
- * What a force-quit between the pre-delete and the end of phase 2 leaves to
- * do on one stack (go-to-k/cdkd#7451): the second signal exits without the
- * put-back, so the policies may be removed, and running phase 2 by hand
- * re-CREATEs them from the template. Each line ends in a newline.
- */
 export function forceQuitPhase2Lines(args: {
   cfnStackName: string;
   phase2Sent: boolean;
   recreate: readonly RecreateBeforePhase2Entry[];
-  /** What the pre-delete removed or read so far. */
   journal: PreDeleteJournal;
-  /** go-to-k/cdkd#7491: the bucket rules a by-hand phase 2 needs off first. */
   releases?: readonly BucketNotificationRelease[];
 }): string {
   const { recreate } = args;
@@ -333,7 +290,6 @@ export function forceQuitPhase2Lines(args: {
   );
 }
 
-/** The single-stack export's force-quit recovery: {@link forceQuitPhase2Lines}, then the record clean-up. */
 export function singleStackForceQuitRecovery(args: {
   cfnStackName: string;
   phase2Sent: boolean;
@@ -349,7 +305,6 @@ export function singleStackForceQuitRecovery(args: {
   );
 }
 
-/** The single-stack export's error for a failed phase-2 UPDATE. */
 export function phase2FailureError(args: {
   err: unknown;
   cfnStackName: string;
@@ -357,31 +312,21 @@ export function phase2FailureError(args: {
   recreate: readonly RecreateBeforePhase2Entry[];
   putBack: PutBackResult;
   orphan: { note: string; command: string };
-  /**
-   * go-to-k/cdkd#7451: the export stopped on an interrupt rather than a
-   * failure; `phase2Sent` once the UPDATE may have been executed, `failure`
-   * when the step in flight also failed on its own.
-   */
   interrupted?: { phase2Sent: boolean; failure?: unknown };
-  /** go-to-k/cdkd#7491: the bucket rules a by-hand phase 2 needs off first. */
   releases?: readonly BucketNotificationRelease[];
 }): Error {
   const { recreate, orphan, interrupted } = args;
   const msg = describeAwsFailure(args.err).detail;
   const phase2Count = args.phase2Creates + recreate.length;
   const hasInline = recreate.some((r) => r.resourceType === 'AWS::IAM::Policy');
-  // Only an inline IAM policy is deleted again before a re-run: a queue's or
-  // topic's policy is overwritten by phase 2's CREATE (go-to-k/cdkd#7437).
-  // Interrupted before the UPDATE ran, each inline policy is attached again
-  // (never deleted, or put back), whatever the put-back count.
+  // Only inline IAM policies need deleting before a re-run; CREATE overwrites the others.
+  // Interrupted before the UPDATE, every inline one is attached.
   const deleteFirst =
     hasInline &&
     (args.putBack.restored > 0 || (interrupted !== undefined && !interrupted.phase2Sent));
   const make = (text: string): Error =>
     interrupted ? new ExportInterruptedError(text) : new Error(text);
   if (args.putBack.phase2Completed) {
-    // The waiter gave up (or a call failed) after the UPDATE was accepted, and
-    // it completed: nothing is left to re-run.
     return make(
       (interrupted
         ? `Phase 1 (IMPORT) succeeded; interrupted while waiting for phase 2 (UPDATE).\n\n`
@@ -396,8 +341,6 @@ export function phase2FailureError(args: {
         `     Run: ${orphan.command}`
     );
   }
-  // go-to-k/cdkd#7436: an UPDATE with nothing to create only puts back what
-  // phase 1 left out of the template; nothing was deleted before it.
   const missing =
     phase2Count > 0
       ? `contains the imported resources but is missing ${phase2Count} resource(s) (${args.phase2Creates} ` +

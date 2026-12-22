@@ -19,26 +19,21 @@ export async function rollbackCommand(
   stackArg: string | undefined,
   options: RollbackOptions
 ): Promise<void> {
-  // Awaited first, so provider construction below stays synchronous once the
-  // stack client scope / globals are set (see `loadProviderClasses`).
+  // Await before the stack client scope and globals are set, so provider construction stays
+  // synchronous.
   const providerClasses = await loadProviderClasses();
   const logger = getLogger();
   if (options.verbose) {
     logger.setLevel('debug');
     process.env['CDKD_NO_LIVE'] = '1';
   }
-  // go-to-k/cdkd#4633: before any AWS call, so a bad combination costs nothing.
   if (options.dropFailed !== undefined) refuseDropFailedConflicts(options);
 
   const setup = await setupStateBackend(options);
   const skipConfirmation = options.force === true || options.yes === true;
-  // Stack-region-pinned client set installed as the process-global for the
-  // replay (see the note at its construction below); the original set is
-  // restored and this one disposed in the outer finally.
   let stackAwsClients: AwsClients | undefined;
 
   try {
-    // 1. Resolve the target stack + region.
     let ref: StackStateRef;
     if (stackArg) {
       const refs = await setup.stateBackend.listStacks();
@@ -48,10 +43,6 @@ export async function rollbackCommand(
       const inRegion = options.stackRegion
         ? candidates.filter((c) => c.region === options.stackRegion)
         : candidates;
-      // A nested child's journal is its PARENT's to replay (issue #3754): a
-      // parent's `cdkd rollback` reverts the child row from it. So a child
-      // (`<parent>~<id>`) whose parent is itself a candidate in the same region
-      // is not a separate choice to offer.
       const scoped = inRegion.filter((c) => {
         const cut = c.stackName.lastIndexOf('~');
         if (cut <= 0) return true;
@@ -66,11 +57,8 @@ export async function rollbackCommand(
         return;
       }
       if (scoped.length > 1) {
-        // These rows are what the user picks a `cdkd rollback <stack>` argument
-        // from, beside a quoted command template. Both values come from journal
-        // S3 keys, so each is named only when it is a plain identifier: padding
-        // that wraps on screen could otherwise spell a counterfeit labelled row
-        // (go-to-k/cdkd#3760). A real stack name and region always are.
+        // Journal S3 keys are untrusted: name only plain identifiers, or padding can wrap into a
+        // forged labelled row.
         const list = scoped
           .map(
             (c) =>
@@ -78,8 +66,6 @@ export async function rollbackCommand(
               `(${plainOrDescribed(c.region ?? '', 'region')})`
           )
           .join('\n');
-        // A described row cannot be told apart from another, so say where the
-        // records are listed as stored.
         const described = scoped.some(
           (c) => !isPasteableIdent(c.stackName) || !isPasteableIdent(c.region ?? '')
         )
@@ -97,7 +83,6 @@ export async function rollbackCommand(
     const stackName = ref.stackName;
     const region = ref.region ?? (await setup.regionFor(ref.stackName));
 
-    // go-to-k/cdkd#4633: journal only — no providers, no AWS clients, no replay.
     if (options.dropFailed !== undefined) {
       await dropFailedJournalEntry({
         stateBackend: setup.stateBackend,
@@ -111,30 +96,12 @@ export async function rollbackCommand(
       return;
     }
 
-    // go-to-k/cdkd#4705: the replay deletes what the failed deploy created, and
-    // for a stack the bucket also records under another state prefix that can
-    // be the other deployment's resource (a create handed it back). Started
-    // here, awaited under the lock before the plan, the prompt and any replay.
-    // Never rejects.
+    // Never rejects. Await it under the lock, before the plan, prompt and any replay: replay could
+    // delete another deployment's resource.
     const crossPrefixScan = new CrossPrefixGuard(setup.stateBackend).full(stackName, region);
 
-    // Region-pinned clients for the whole replay: the pre-delete final
-    // snapshots a `DeletionPolicy: Snapshot` rolled-back CREATE takes (issue
-    // #1358) AND the provider deletes those snapshots precede. Both must run
-    // against the TARGET STACK's region, which `--stack-region` can point
-    // away from the CLI's --region / AWS_REGION: a wrong-region snapshot call
-    // 404s as a NotFound, which reads as "source gone" and would silently
-    // skip the snapshot, and a wrong-region delete trips `assertRegionMatch`.
-    // Pinning only the snapshot would be worse than not pinning it at all —
-    // it would take a real, billable snapshot and then fail the delete.
-    //
-    // Built UNCONDITIONALLY rather than under a `region !== setup.region`
-    // guard: `region` can be a record's own region or one held on the old
-    // us-east-1 default (go-to-k/cdkd#2100), while `setup.awsClients`
-    // resolves through the SDK chain (profile config), so the two can
-    // disagree while the labels match. `setAwsClients` mirrors
-    // what `destroy-runner.ts` does for a cross-region destroy; the original
-    // set is restored in the outer finally.
+    // Snapshot and delete must use the stack's region (wrong-region snapshot 404s as "source
+    // gone"). Always build: SDK-chain region can differ from the label.
     stackAwsClients = new AwsClients({
       region,
       ...(options.profile && { profile: options.profile }),
@@ -142,14 +109,8 @@ export async function rollbackCommand(
     setAwsClients(stackAwsClients);
     const finalSnapshotClients = stackAwsClients;
 
-    // go-to-k/cdkd#4932: the registry AND the replay run inside the stack AWS
-    // scope, as deploy does. `setAwsClients` above pins only the providers
-    // that read `getAwsClients()`; a provider building its own SDK client
-    // reads its region from `ambientRegion()` at construction, which outside
-    // a scope is the CLI's `AWS_REGION`, so without it a rollback of a stack
-    // recorded in another region would delete, create or update a same-named
-    // resource in the ambient region. The registry is built inside so every
-    // provider it constructs captures the stack's region.
+    // Build the registry and replay inside the stack AWS scope: providers with their own SDK
+    // client read ambientRegion() at construction.
     await runWithStackAwsClients(stackAwsClients, () =>
       runRollbackReplay({
         providerClasses,
@@ -164,8 +125,8 @@ export async function rollbackCommand(
       })
     );
   } finally {
-    // Restore the process-global client set BEFORE disposing ours, so a
-    // later consumer in the same process never reaches a destroyed client.
+    // Restore the global client set BEFORE destroying ours, so no later consumer reaches a
+    // destroyed client.
     if (stackAwsClients) {
       setAwsClients(setup.awsClients);
       stackAwsClients.destroy();

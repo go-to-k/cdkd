@@ -2,24 +2,8 @@ import type { PipeSourceParameters, PipeTargetParameters } from '@aws-sdk/client
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
 import { UPDATABLE_SOURCE_MEMBERS, asRecord } from './shared.js';
 
-/**
- * go-to-k/cdkd#8448: the drift read-back of a pipe's `SourceParameters` and
- * `TargetParameters`. The CFn schema makes both write-only (Cloud Control's
- * read handler returns neither), but `DescribePipe` returns each in the
- * `CreatePipe` shape, AWS defaults filled (measured us-east-1 2026-12-17: an
- * SQS source declaring nothing read `{ SqsQueueParameters: { BatchSize: 10 } }`,
- * an SQS target `{}`; a declared filter pattern and `InputTemplate` read back
- * verbatim; a Kinesis source its `StartingPosition` and timestamp). A default
- * the template does not declare is compared only on an observed baseline,
- * which holds it too: a template baseline compares the declared members alone.
- * A baseline captured before #8448 lacks both top-level keys, and drift
- * compares only the top-level keys a baseline holds, so it reports neither
- * until the next capture, and a revert's desired side keeps what AWS holds.
- */
-
 const TIMESTAMP_PATH = ['SourceParameters', 'KinesisStreamParameters', 'StartingPositionTimestamp'];
 
-/** A deep copy in JSON's shape: a `Date` becomes its ISO string, an `undefined` member drops. */
 function copied(value: unknown): unknown {
   if (value instanceof Date) return value.toISOString();
   if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : copied(item)));
@@ -36,18 +20,12 @@ function plain(value: unknown): Record<string, unknown> | undefined {
   return asRecord(copied(value));
 }
 
-/**
- * `DescribePipe`'s `SourceParameters` in the CFn shape. The only divergence
- * from the create shape is Kinesis `StartingPositionTimestamp`, a `Date` the
- * read renders as its ISO string ({@link canonicalPipeTimestamps} compares it).
- */
 export function sourceParametersFromSdk(
   value: PipeSourceParameters | undefined
 ): Record<string, unknown> | undefined {
   return plain(value);
 }
 
-/** The camelCase SDK members of `EcsTaskParameters` -> CFn's PascalCase (the reverse of `toSdkTargetParameters`). */
 function pascal(item: unknown, keys: readonly string[]): unknown {
   const r = asRecord(item);
   if (!r) return item;
@@ -69,7 +47,6 @@ function pascalList(
   if (Array.isArray(list)) holder[listKey] = list.map((item) => pascal(item, keys));
 }
 
-/** `DescribePipe`'s `TargetParameters` in the CFn shape: only `EcsTaskParameters` is spelled differently. */
 export function targetParametersFromSdk(
   value: PipeTargetParameters | undefined
 ): Record<string, unknown> | undefined {
@@ -104,13 +81,6 @@ export function targetParametersFromSdk(
   return { ...target, EcsTaskParameters: out };
 }
 
-/**
- * `bag` with a Kinesis `StartingPositionTimestamp` that parses rendered as
- * its ISO string, for both drift sides and the unsettled proof: a template's
- * `2026-12-01T00:00:00Z` and the read's `2026-12-01T00:00:00.000Z` are one
- * instant. An unparseable value is left as it is. Returns `bag` by identity
- * when nothing changes; never mutates it.
- */
 export function canonicalPipeTimestamps(bag: Record<string, unknown>): Record<string, unknown> {
   const source = asRecord(bag[TIMESTAMP_PATH[0]!]);
   const kinesis = asRecord(source?.[TIMESTAMP_PATH[1]!]);
@@ -130,14 +100,8 @@ export function canonicalPipeTimestamps(bag: Record<string, unknown>): Record<st
 }
 
 /**
- * go-to-k/cdkd#8448: the create-only `SourceParameters` members (each block's
- * members `UpdatePipe` cannot take, `StartingPosition`, `TopicName`,
- * `QueueName`, ...) whose `desired` value differs from `previous`, as
- * `SourceParameters.<block>.<member>`. A member `desired` leaves out asks for
- * no change. Drift reports such a member now that the read returns it, and
- * `toUpdateSourceParameters` would drop it from the update, so a revert
- * refuses it rather than send an update that cannot apply it. Timestamps
- * compare as instants, string lists as sets.
+ * UpdatePipe cannot take create-only source members and the update conversion drops them, so a
+ * revert must refuse them.
  */
 export function createOnlySourceChanges(desired: unknown, previous: unknown): string[] {
   const side = (bag: unknown) =>
@@ -164,7 +128,6 @@ export function createOnlySourceChanges(desired: unknown, previous: unknown): st
   return changed;
 }
 
-/** go-to-k/cdkd#8448: lists drift compares as sets (AWS keeps the order sent, measured; the order means nothing). */
 export const PIPE_UNORDERED_PATHS: readonly string[] = [
   'SourceParameters.SelfManagedKafkaParameters.AdditionalBootstrapServers',
   'SourceParameters.SelfManagedKafkaParameters.Vpc.SecurityGroup',

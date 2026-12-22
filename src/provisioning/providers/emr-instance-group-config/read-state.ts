@@ -12,10 +12,8 @@ import {
   ebsConfigurationOf,
 } from '../emr-cluster/readback.js';
 
-/** EMR's cluster id form (`j-…`), as `RunJobFlow` mints it. */
 const CLUSTER_ID = /^j-[A-Z0-9]+$/;
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 export const getGroupReadbackKeys = (): readonly string[] => [
   'AutoScalingPolicy',
   'BidPrice',
@@ -31,29 +29,8 @@ export const getGroupReadbackKeys = (): readonly string[] => [
 ];
 
 /**
- * Read an `AWS::EMR::InstanceGroupConfig` back for `cdkd drift` and the
- * deploy-time baseline (go-to-k/cdkd#6769). The physical id is the bare group
- * id (`ig-…`), and EMR reads a group only through its cluster, so the record's
- * `JobFlowId` addresses it: `ListInstanceGroups` (paginated) on that cluster,
- * and the group whose `Id` is the physical id.
- *
- * `RESOURCE_NOT_FOUND` when the cluster lists no such group, or lists it
- * `TERMINATED` or `ENDED` (a group ends only with its cluster, and EMR keeps
- * listing it in that state). An
- * `InvalidRequestException` is `undefined` (drift unknown), as for
- * `AWS::EMR::Cluster`'s own read: EMR answers it for more than an unknown
- * cluster id, so it is no evidence the group is gone. Any other failure
- * throws. A record with no cluster id of EMR's form is `undefined`, with no
- * call.
- *
- * Every property the provider handles is returned in CFn shape: `InstanceRole`
- * from `InstanceGroupType`, `InstanceCount` from the REQUESTED count (a
- * mid-resize read is not drift), `Configurations` with `Properties` re-keyed
- * to `ConfigurationProperties`, the per-volume `EbsBlockDevices` folded back
- * into `EbsConfiguration.EbsBlockDeviceConfigs` (consecutive equal
- * `VolumeSpecification`s counted as `VolumesPerInstance`), and
- * `AutoScalingPolicy` as its `Constraints` and `Rules` (the read-only `Status`
- * dropped; absent when none is attached).
+ * InvalidRequestException means more than an unknown cluster, so report drift unknown, not gone.
+ * InstanceCount is the REQUESTED count.
  */
 export async function readCurrentState(
   this: EMRInstanceGroupConfigProvider,
@@ -102,10 +79,8 @@ export async function readCurrentState(
 }
 
 /**
- * go-to-k/cdkd#7912: a declared rule `Action.Market` compared as sent (dropped,
- * `toSdkInstanceGroupAutoScalingPolicy`): EMR stores none on an instance group,
- * so a record whose drift baseline is its declared properties would otherwise
- * report it removed. Idempotent; any other bag is returned by identity.
+ * EMR stores no Action.Market on instance groups; must stay idempotent and return other bags by
+ * identity.
  */
 export function canonicalizeGroupDriftProperties(
   resourceType: string,

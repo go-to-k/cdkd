@@ -11,11 +11,6 @@ import { displayIdent } from '../../../utils/display-safe.js';
 
 export const LAMBDA_FUNCTION_TYPE = 'AWS::Lambda::Function';
 
-/**
- * The stacks whose template declares `logicalId` (optionally of one resource
- * type). One predicate for the served-union checks, {@link lambdaOwners} and
- * {@link resolveLambdaByLogicalId}, so they cannot disagree.
- */
 export function stacksDeclaring(
   logicalId: string,
   stacks: readonly StackInfo[],
@@ -27,10 +22,6 @@ export function stacksDeclaring(
   });
 }
 
-/**
- * The next step both refusals end with: serve one stack, named by its CDK path
- * -- a shared physical name selects every stack carrying it.
- */
 export function renderServeOneStackAdvice(stacks: readonly StackInfo[]): string {
   const example = stacks.find((s) => s.displayName && s.displayName !== s.stackName)?.displayName;
   const shown =
@@ -43,22 +34,11 @@ export function renderServeOneStackAdvice(stacks: readonly StackInfo[]): string 
   );
 }
 
-/**
- * A Lambda that a served route, its authorizer or a WebSocket route reaches:
- * the stack discovery read the route from (`undefined` when it did not say)
- * and the Lambda's logical id.
- */
 export interface ReachedLambda {
   stackName: string | undefined;
   logicalId: string;
 }
 
-/**
- * The served stack(s) declaring a reached Lambda: the route's own stack when
- * it declares the id, otherwise every served stack that does. Two stacks
- * reusing one construct id each serve their own Lambda, so the route's stack
- * decides, never the first stack in the list (#5181).
- */
 export function lambdaOwners(ref: ReachedLambda, stacks: readonly StackInfo[]): StackInfo[] {
   if (ref.stackName !== undefined) {
     const own = stacks.filter((s) => s.stackName === ref.stackName);
@@ -81,7 +61,6 @@ export function servedLambdaKey(stackName: string, logicalId: string): string {
   return `${stackName}:${logicalId}`;
 }
 
-/** {@link servedLambdaKey} of a reached Lambda's one owner; `undefined` when it has none or several. */
 export function servedLambdaKeyFor(
   ref: ReachedLambda,
   stacks: readonly StackInfo[]
@@ -90,10 +69,6 @@ export function servedLambdaKeyFor(
   return owners.length === 1 ? servedLambdaKey(owners[0]!.stackName, ref.logicalId) : undefined;
 }
 
-/**
- * The stack a route was discovered in. Discovery records it on every route;
- * the single-stack fallback covers a route built without it.
- */
 export function routeStackName(
   route: DiscoveredRoute,
   stacks: readonly StackInfo[] | undefined
@@ -102,7 +77,6 @@ export function routeStackName(
   return stacks?.length === 1 ? stacks[0]!.stackName : undefined;
 }
 
-/** The stack one API server serves: one server is one API of one stack. */
 export function groupStackName(
   group: ApiServerGroup,
   stacks: readonly StackInfo[]
@@ -123,8 +97,6 @@ export function perStack<T>(
   stackName: string | undefined,
   make: () => T
 ): T {
-  // JSON: `undefined` (a route discovery left without its stack) cannot
-  // collide with a real stack name.
   const key = JSON.stringify(stackName ?? null);
   let value = byStack.get(key);
   if (value === undefined) {
@@ -155,9 +127,6 @@ export function assertServedLogicalIdsUnambiguous(
   userIds: { assumeRole?: AssumeRoleOption; overrides?: EnvOverrideFile } = {}
 ): void {
   if (stacks.length < 2) return;
-  // Deployed state, the stage / CORS maps and the container specs are looked
-  // up by stack NAME, so two served stacks sharing one would read the first
-  // one's state even when no logical id collides.
   const byName = new Map<string, StackInfo[]>();
   for (const stack of stacks)
     byName.set(stack.stackName, [...(byName.get(stack.stackName) ?? []), stack]);
@@ -173,13 +142,10 @@ export function assertServedLogicalIdsUnambiguous(
     }
   }
 
-  // The served stacks owning a reached Lambda of each logical id.
   const ownersById = new Map<string, StackInfo[]>();
   for (const ref of reachedLambdas(routes, routesWithAuth, webSocketApis)) {
     const owners = lambdaOwners(ref, stacks);
     if (owners.length > 1) {
-      // Reached only when the route's own stack does not declare the id
-      // (discovery reads both from one template, so in practice never).
       // cdkd-raw-beside-safe: a count, `describeStack` and
       // `renderServeOneStackAdvice`, each sanitized as above.
       throw new Error(
@@ -221,10 +187,6 @@ export function assertServedLogicalIdsUnambiguous(
   }
 }
 
-/**
- * The `--env-vars` next step: key the override by the Lambda's construct
- * path, which starts with its stack's CDK path and so names one stack.
- */
 function renderConstructPathKeyAdvice(logicalId: string, owners: readonly StackInfo[]): string {
   const paths: string[] = [];
   for (const owner of owners) {
@@ -239,13 +201,6 @@ function renderConstructPathKeyAdvice(logicalId: string, owners: readonly StackI
     : `Key it by the Lambda's construct path instead, which names one stack.`;
 }
 
-/**
- * Distinct, stable list of the Lambdas reachable through any discovered route,
- * a Lambda authorizer attached to one, or a WebSocket route -- each with the
- * stack its route came from. Stable order = first-occurrence order in the
- * routes list, then any newly-introduced authorizer Lambdas, then WebSocket
- * Lambdas, which keeps the route-table output deterministic.
- */
 export function reachedLambdas(
   routes: readonly DiscoveredRoute[],
   routesWithAuth: readonly RouteWithAuth[],
@@ -254,39 +209,26 @@ export function reachedLambdas(
   const seen = new Set<string>();
   const out: ReachedLambda[] = [];
   const add = (stackName: string | undefined, logicalId: string): void => {
-    // JSON: neither part can then forge the other's boundary.
     const key = JSON.stringify([stackName ?? null, logicalId]);
     if (seen.has(key)) return;
     seen.add(key);
     out.push({ stackName, logicalId });
   };
   for (const r of routes) {
-    // Skip deferred-error unsupported routes, synthetic mockCors
-    // routes, and service-integration routes — none of them dispatch
-    // to a Lambda, so spinning up their containers (when a
-    // lambdaLogicalId IS attached, e.g. on a Function URL with
-    // AuthType=AWS_IAM) would be wasted boot time.
     if (r.unsupported || r.mockCors || r.serviceIntegration) continue;
     if (r.lambdaLogicalId.length === 0) continue;
     add(r.apiStackName, r.lambdaLogicalId);
   }
   for (const entry of routesWithAuth) {
-    // An unsupported / mockCors / service-integration route never
-    // reaches the authorizer pass, so its authorizer Lambda doesn't
-    // need a container either.
     if (entry.route.unsupported || entry.route.mockCors || entry.route.serviceIntegration) {
       continue;
     }
     const auth = entry.authorizer;
     if (!auth) continue;
-    // An authorizer is declared in its route's API's stack.
     if (auth.kind === 'lambda-token' || auth.kind === 'lambda-request') {
       add(entry.route.apiStackName, auth.lambdaLogicalId);
     }
   }
-  // #462: pull every WebSocket route's backing Lambda into the
-  // unified spec map so the shared container pool can dispatch them
-  // alongside HTTP / REST routes.
   for (const api of webSocketApis) {
     for (const r of api.routes) add(r.lambdaStackName, r.targetLambdaLogicalId);
   }

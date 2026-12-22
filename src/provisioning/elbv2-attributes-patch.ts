@@ -11,8 +11,6 @@ const attributePaths = new Map([
   [LISTENER_TYPE, '/ListenerAttributes'],
 ]);
 
-// ELBv2 merges these collections by key. On a template-only baseline the
-// caller must leave live-only keys out, even if a later read changes them.
 export function elbv2AttributeKeys(resourceType: string): readonly string[] {
   const path = attributePaths.get(resourceType);
   return path ? [path.slice(1)] : [];
@@ -41,10 +39,8 @@ function attributes(list: unknown): Map<string, string> | undefined {
 }
 
 /**
- * On drift revert both sides include service defaults. ELBv2 merges the submitted
- * attributes by key. Replaying the whole read can exceed the API limit (23 keys
- * for one timeout change, limit 20, #8332). Keep the full desired model for
- * verification and narrow only an unambiguous wire operation.
+ * ELBv2 merges attributes by key and caps a call at 20, so replaying the whole read on drift
+ * revert can fail.
  */
 export async function withChangedElbv2Attributes(
   resourceType: string,
@@ -59,10 +55,6 @@ export async function withChangedElbv2Attributes(
   if (op.op !== 'add' && op.op !== 'replace') return patch;
   const desired = attributes(op.value);
   if (!desired?.size) return patch;
-  // The drift snapshot can be stale by the first send or a late-apply
-  // retry. Each attempt shares the existing GetResource with other corrections.
-  // The complete patch remains valid input when a model is unavailable.
-  // Use the shared throttle refusal instead of guessing which keys changed.
   const current = await model.readRequired('compare the current ELBv2 attributes');
   const live = attributes(current?.[path.slice(1)]);
   if (!live) return patch;
@@ -74,11 +66,6 @@ export async function withChangedElbv2Attributes(
   return patch.map((item, i) => (i === index ? { ...item, value: changed } : item));
 }
 
-/**
- * For a Cloud Control read against a template, compare only declared keys.
- * On a mismatch keep the complete AWS list. Import and --accept need the
- * whole observed value, or the next comparison with that snapshot would drift.
- */
 export function alignDeclaredElbv2Attributes(
   resourceType: string,
   baseline: Record<string, unknown>,

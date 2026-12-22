@@ -5,10 +5,8 @@ import { safeMsg } from '../utils/display-safe.js';
 import { pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
 
 /**
- * `StackState.pendingMovesOut` (go-to-k/cdkd#5212): the resources an
- * unfinished `cdkd refactor` is moving out of a stack. Validated: a
- * malformed field reads as a pending move it cannot describe, never as none,
- * because "none" would let a deploy delete a resource another stack holds.
+ * A malformed field must read as a pending move, never as none, or a deploy can delete a resource
+ * another stack holds.
  */
 export function pendingMovesOutOf(state: Pick<StackState, 'pendingMovesOut'>): {
   moves: PendingMoveOut[];
@@ -36,17 +34,11 @@ export function pendingMovesOutOf(state: Pick<StackState, 'pendingMovesOut'>): {
   return { moves, malformed };
 }
 
-/** Whether a record carries any pending move, readable or not. */
 export function hasPendingMovesOut(state: Pick<StackState, 'pendingMovesOut'>): boolean {
   const { moves, malformed } = pendingMovesOutOf(state);
   return malformed || moves.length > 0;
 }
 
-/**
- * The refusal text for a command that would act on a stack an unfinished
- * `cdkd refactor` is moving resources out of. Exported for `cdkd diff`'s
- * preview of the same refusal.
- */
 export function pendingMovesRefusalMessage(
   state: Pick<StackState, 'pendingMovesOut'>,
   stackName: string,
@@ -69,11 +61,6 @@ export function pendingMovesRefusalMessage(
   );
 }
 
-/**
- * Refuse a command that would act on a stack an unfinished `cdkd refactor`
- * is moving resources out of. One field test on the record the command has
- * already loaded: no S3 or AWS call.
- */
 export function refusePendingMovesOut(
   state: Pick<StackState, 'pendingMovesOut'>,
   stackName: string,
@@ -81,8 +68,6 @@ export function refusePendingMovesOut(
   command: string
 ): void {
   if (!hasPendingMovesOut(state)) return;
-  // `markNonRetryable` as the container refusals carry it: a nested child's
-  // deploy runs inside its parent's retry, and no retry changes this record.
   throw markNonRetryable(
     new CdkdError(
       pendingMovesRefusalMessage(state, stackName, region, command),

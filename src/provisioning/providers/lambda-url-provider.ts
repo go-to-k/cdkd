@@ -43,19 +43,11 @@ import {
 } from '../masked-retry-logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 const LAMBDA_URL_READBACK_KEYS: readonly string[] = ['AuthType', 'Cors', 'InvokeMode'];
 
-/**
- * AWS Lambda Function URL Provider
- *
- * Implements resource provisioning for AWS::Lambda::Url using the Lambda SDK.
- * WHY: CreateFunctionUrlConfig is synchronous - the CC API adds unnecessary polling overhead
- * (1s->2s->4s->8s) for an operation that completes immediately.
- */
 export class LambdaUrlProvider implements ResourceProvider {
   private lambdaClient: LambdaClient;
-  /** `CreateFunctionUrlConfig` goes through this client, which refuses the SDK retry of a 5xx (issue #4639). */
+  /** `CreateFunctionUrlConfig` must use this client, which refuses the SDK retry of a 5xx. */
   private readonly createClient = new LambdaCreateClientCache(() => this.lambdaClient);
   private logger = getLogger().child('LambdaUrlProvider');
   handledProperties = new Map<string, ReadonlySet<string>>([
@@ -70,16 +62,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     this.lambdaClient = awsClients.lambda;
   }
 
-  /**
-   * The masked sinks ONE `create()` / `update()` / `delete()` logs and
-   * refuses through
-   * (issue #2177, `.claude/rules/provider-masking.md`): `createMaskedLogSinks`
-   * over the context's masker, extended by `withDerivedNameMasks` with `pairs`
-   * -- each `[template value, name derived from it]`. The physical id is the
-   * target function's ARN, which embeds a function name the template may have
-   * resolved from a secret. Built per call; never cached on the provider,
-   * which serves concurrent resources.
-   */
   private operationSinks(
     maskSecrets: MaskerFn | undefined,
     pairs: ReadonlyArray<readonly [raw: unknown, name: string | undefined]>
@@ -88,23 +70,8 @@ export class LambdaUrlProvider implements ResourceProvider {
   }
 
   /**
-   * The `create()` / `update()` / `delete()` failure wrap. A method, so
-   * `gen-update-wrap-coverage` sees the catch that throws it as a wrap.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text, which can quote a rejected
-   * request value back, goes to `debug` through `log`, masked both raw and as
-   * the finished line (issue #2177). The wrap is stamped `markRedactedCause`,
-   * so retry classification reads the withheld text on the `cause` chain. An "already exists" is restated ({@link relayedNameCollision}).
-   * A cdkd-authored or transport error keeps the masked pass-through of the
-   * shared `wrapMaskedAwsError`, which stamps when the mask changed the text
-   * (the #4244 class); a non-`Error` throw keeps its masked text, unstamped.
-   * The delete checks `ResourceNotFoundException` by type before it wraps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * A method so gen-update-wrap-coverage sees the wrap. `build` runs twice: keep it side-effect
+   * free and thread `error` as `cause`.
    */
   private wrapMaskedError(
     log: MaskedLogSinks,
@@ -120,7 +87,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     );
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -130,10 +96,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * Every check `create()` makes on the bag before its first AWS call, and the
-   * reads the create then uses.
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -141,12 +103,8 @@ export class LambdaUrlProvider implements ResourceProvider {
     context?: CreateContext
   ): { log: MaskedLogSinks; targetFunctionArn: string; authType: FunctionUrlAuthType } {
     const targetFunctionArn = properties['TargetFunctionArn'] as string;
-    // Issue #2177: every create() line and failure goes through this one sink
-    // set. The recorded physical id is the ARN `CreateFunctionUrlConfig`
-    // answers with, which embeds the function name `TargetFunctionArn` names.
     const log = this.operationSinks(context?.maskSecrets, [
       [targetFunctionArn, typeof targetFunctionArn === 'string' ? targetFunctionArn : undefined],
-      // The bare name too: AWS may quote the function by name, not by ARN.
       [
         targetFunctionArn,
         typeof targetFunctionArn === 'string'
@@ -163,31 +121,8 @@ export class LambdaUrlProvider implements ResourceProvider {
       );
     }
 
-    // `|| 'NONE'` turned a blank / null AuthType into a PUBLIC function URL
-    // (issue #1493). The #1490 sweep of this idiom keyed on the `as string`
-    // cast and so missed this typed-cast spelling.
-    //
-    // `replayWarn`: on a rollback's reverse-replacement replay the properties
-    // are a cdkd STATE record the user cannot edit, so the refusal downgrades
-    // to a warning there (issue #1544) — the resource would otherwise be
-    // unrestorable. Template-path creates keep the refusal.
-    //
-    // An ABSENT `AuthType` is NOT a malformed value, so neither the refusal
-    // nor `replayWarn` fires for it. On a template-path create it is REFUSED
-    // below (issue #7571): CloudFormation refuses the template (`AuthType` is
-    // schema-required, measured), the deploy pre-flight
-    // (`top-level-required.ts`) refuses it before this call, and the `'NONE'`
-    // default this read used to take made the function URL PUBLIC. On a STATE
-    // REPLAY the default is still taken, and issue #1654 is what made it
-    // reachable: `update()`'s
-    // OMITTED arm now DROPS `AuthType` from the recorded bag when it cannot
-    // vouch for the value, so a later reverse-replacement replay reads a
-    // record with no `AuthType` and would silently recreate the function URL
-    // as PUBLIC — turning a loud problem into a silent one, which is worse
-    // than the malformed-value-in-state behavior the drop replaced. The
-    // announcement is what keeps the drop honest, so warn before defaulting.
-    // Deliberately NOT a refusal: refusing would make the URL unrestorable,
-    // which is the whole reason this site downgrades at all.
+    // Never default a blank AuthType to 'NONE' (a PUBLIC URL). Only a state replay may default an
+    // absent one, with a warning.
     if (context?.replayingState !== true && properties['AuthType'] === undefined) {
       // cfn-verdict: lambda-url-auth-type (dated in scripts/cfn-verdicts.ts, #8006)
       throw new ProvisioningError(
@@ -207,9 +142,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     return { log, targetFunctionArn, authType };
   }
 
-  /**
-   * Create a Lambda Function URL
-   */
   async create(
     logicalId: string,
     resourceType: string,
@@ -223,8 +155,6 @@ export class LambdaUrlProvider implements ResourceProvider {
       context
     );
     log.debug(`Creating Lambda URL ${logicalId}`);
-    // The replay arm of `createPreflight`'s absent-AuthType comment: warn
-    // before the URL is created with the default.
     if (context?.replayingState === true && properties['AuthType'] === undefined) {
       log.warn(
         `Lambda URL ${logicalId} is being restored from a cdkd state record that ` +
@@ -281,15 +211,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Update a Lambda Function URL
-   *
-   * `context` is read for the ORIGIN of the desired bag only
-   * (`replayingState` / `desiredFromAwsReadback`), which decides whether a
-   * malformed `AuthType` refuses (a template-path update) or warns (a rollback
-   * revert or `cdkd drift --revert`) — issue #3740 — and for its masker
-   * (issue #2177).
-   */
   async update(
     logicalId: string,
     physicalId: string,
@@ -298,15 +219,9 @@ export class LambdaUrlProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // Issue #2177: every update() line and failure goes through this one sink
-    // set. The physical id is the recorded function ARN; either side's
-    // `TargetFunctionArn` being secret-derived makes it a needle (the previous
-    // side covers a rotated secret whose old plaintext is in no bag of this
-    // deploy). Both can only over-mask.
     const log = this.operationSinks(context?.maskSecrets, [
       [properties['TargetFunctionArn'], physicalId],
       [previousProperties['TargetFunctionArn'], physicalId],
-      // The bare name too: AWS may quote the function by name, not by ARN.
       [properties['TargetFunctionArn'], lambdaFunctionNameForMask(physicalId)],
       [previousProperties['TargetFunctionArn'], lambdaFunctionNameForMask(physicalId)],
       [
@@ -318,12 +233,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     ]);
     log.debug(`Updating Lambda URL ${logicalId}: ${physicalId}`);
 
-    // Diff-based no-op: when `cdkd drift --revert` round-trips the
-    // observed snapshot back through `update()` on a no-drift resource,
-    // the new and previous property maps are identical. Skip the AWS
-    // call entirely in that case so the round-trip is a logical no-op
-    // (matches the SNS / SQS provider pattern; mechanical guard
-    // documented in `tests/unit/provisioning/lambda-url-provider-roundtrip.test.ts`).
     const handled = this.handledProperties.get('AWS::Lambda::Url') ?? new Set<string>();
     let changed = false;
     for (const key of handled) {
@@ -334,52 +243,16 @@ export class LambdaUrlProvider implements ResourceProvider {
         break;
       }
     }
-    // No `attributes` key: the deploy engine carries the recorded
-    // `FunctionUrl` / `FunctionArn` forward only when it is ABSENT, and an
-    // empty map replaced them, leaving a sibling's `Fn::GetAtt` unresolvable
-    // (found while fixing issue #3624).
+    // No `attributes` key: an empty map would replace the recorded FunctionUrl / FunctionArn.
     if (!changed) {
       return { physicalId, wasReplaced: false };
     }
 
-    // `|| 'NONE'` turned a blank / null AuthType into a PUBLIC function URL
-    // (issue #1493). The #1490 sweep of this idiom keyed on the `as string`
-    // cast and so missed this typed-cast spelling.
-    //
-    // Split on the ORIGIN of the desired bag (issue #3740, the #3728 shape).
-    // On a TEMPLATE-path update the value is template-borne and `AuthType` is
-    // mutable in place, so the template is where it gets fixed: REFUSE, before
-    // the only call, as `create()` does. NOT gated on `AuthType` itself having
-    // changed: once the early return above is passed, `AuthType` goes out on
-    // the `UpdateFunctionUrlConfig` below, so it is always pending. The refusal
-    // is DOWNGRADED to a warning (issue #1551) only for the two state-borne
-    // callers: `rollback-executor/replay-revert.ts`'s and `replay-failed.ts`'s revert arms (`replayingState`) replay
-    // `update(..., previousState.properties, ...)` and `cdkd drift --revert`
-    // (`desiredFromAwsReadback`) does the same with a readback, so their bag
-    // is one the user cannot edit from the template. A hard refusal there
-    // would make such a URL un-rollbackable.
-    //
-    // The fallback is the PREVIOUS value, never the create default: warning
-    // and then defaulting to `'NONE'` would silently flip a live IAM-guarded
-    // function URL to PUBLIC — strictly worse than the pre-guard behavior,
-    // where AWS rejected the junk value loudly and the auth stayed put. When
-    // the previous side is unusable too (or absent), `AuthType` is OMITTED
-    // from the update: `UpdateFunctionUrlConfig` has merge semantics (the
-    // same live-probed behavior the `InvokeMode` / `Cors` handling below
-    // relies on), so the live auth type is retained rather than reset.
+    // A state-borne unusable AuthType falls back to the previous value or is omitted, never 'NONE'
+    // (that makes the URL public).
     let authTypeUnusable = false;
     const stateBorneDesired =
       context?.replayingState === true || context?.desiredFromAwsReadback === true;
-    // An ABSENT `AuthType` on a TEMPLATE-path update is refused (issue #7571),
-    // not read as the `'NONE'` default: that default flipped an `AWS_IAM`
-    // function URL to PUBLIC, where CloudFormation refuses the template
-    // (`AuthType` is schema-required) and so does the deploy pre-flight
-    // (`top-level-required.ts`) before this call. A STATE-BORNE bag with no
-    // `AuthType` (a record the #1654 OMITTED arm dropped it from, or one an
-    // import wrote) cannot be refused (the revert would be stranded), so it
-    // takes the OMITTED arm below: `AuthType` is left out of the call and
-    // `UpdateFunctionUrlConfig`'s merge semantics keep the live auth type,
-    // where the `'NONE'` default silently made the URL public.
     if (properties['AuthType'] === undefined) {
       if (!stateBorneDesired) {
         // cfn-verdict: lambda-url-auth-type (dated in scripts/cfn-verdicts.ts, #8006)
@@ -419,9 +292,6 @@ export class LambdaUrlProvider implements ResourceProvider {
           : {}
       ) as FunctionUrlAuthType;
     } catch (error) {
-      // Outside the `try` below, so the refusal is not re-labelled as an AWS
-      // update failure. cdkd's own refusal, so masked but never stamped
-      // retryable (`wrapMaskedAwsError` is for relayed AWS text only).
       throw new ProvisioningError(
         `${log.mask(describeAwsFailure(error).detail)}. Nothing was applied to ` +
           `Lambda URL ${logicalId}; fix the template value`,
@@ -438,54 +308,8 @@ export class LambdaUrlProvider implements ResourceProvider {
         : undefined
       : requestedAuthType;
 
-    // issue #1654: a SUBSTITUTED value is the same class as a dropped key
-    // (.claude/rules/providers.md, #1633) — the deploy SUCCEEDS, so without
-    // this the engine records the MALFORMED desired `AuthType` while AWS
-    // holds the previous / live one. `readCurrentState` reads `AuthType`
-    // back, so that mismatch is permanent phantom drift: re-reported by
-    // every `cdkd drift` and re-issued by `drift --revert`, which calls
-    // `update()` again. So answer with the bag actually delivered.
-    //
-    // The two arms differ because what reached AWS differs:
-    //
-    //  - PREVIOUS-VALUE arm: `AuthType: <previous>` was genuinely SENT, so
-    //    that is what state must describe.
-    //  - OMITTED arm (the previous side is unusable / absent too): NOTHING
-    //    was sent for `AuthType`, so the key is DROPPED from the effective
-    //    bag. Three candidates were considered and this is the only one that
-    //    never lets state claim an auth type cdkd cannot vouch for.
-    //    Recording the create default `'NONE'` would describe a PUBLIC URL
-    //    that may in fact be IAM-guarded — the exact outcome the guard above
-    //    exists to prevent. Recording the live value off the
-    //    `UpdateFunctionUrlConfig` RESPONSE would be what AWS HOLDS rather
-    //    than what cdkd SENT: the rules file puts a read-back value in
-    //    `observedProperties`, not in `properties`, because `properties` is
-    //    the DESIRED baseline the #1160 absent-field removal derivation
-    //    reads — and it would launder a template cdkd could not apply into a
-    //    clean-looking record. A dropped key is never compared by
-    //    `drift-calculator` (it only descends into keys present in state),
-    //    so the phantom drift is gone either way.
-    //
-    //    Two consequences of the DROP that are easy to assume away (the
-    //    drop happens only on the state-borne paths since issue #3740; a
-    //    template-path update refuses instead): a later template-path deploy
-    //    still carrying the malformed value is REFUSED for most shapes, but
-    //    NOT for `AuthType: null` — once the key is gone from the previous
-    //    side, the `changed` loop above compares `JSON.stringify(null ??
-    //    null)` on both sides, finds no change, and returns early without
-    //    refusing, warning or calling AWS. That is benign (the
-    //    live auth type is untouched and state still claims nothing), but it
-    //    means the announcement is not guaranteed to repeat. And the record
-    //    with no `AuthType` is later readable by `create()` on a
-    //    reverse-replacement replay, where the absent key would silently
-    //    default to a PUBLIC `'NONE'` — which is why `create()` carries its
-    //    own replay warning for exactly that shape (see the note there).
-    //
-    // Deliberately NOT paired with a `canonicalizeDesiredProperties` twin:
-    // this is a SUBSTITUTION, not a pure narrowing of the desired bag, so
-    // canonicalizing the desired side would compare a previous side holding
-    // a valid `AuthType` against a desired side with the key removed and
-    // derive a REMOVAL (issue #1612's carve-out).
+    // Record what was sent (previous AuthType, or no key), never 'NONE'. Add no
+    // canonicalizeDesiredProperties twin: this is a substitution, not a narrowing.
     let effectiveProperties: Record<string, unknown> | undefined;
     if (authTypeUnusable) {
       effectiveProperties = { ...properties };
@@ -497,28 +321,12 @@ export class LambdaUrlProvider implements ResourceProvider {
       FunctionName: physicalId,
       ...(authType !== undefined && { AuthType: authType }),
     };
-    // UpdateFunctionUrlConfig uses merge semantics (live-probed 2026-07-27:
-    // an update omitting InvokeMode / Cors retains the live values). Per the
-    // real CloudFormation A/B in go-to-k/cdkd#5004, a REMOVED `Cors` is reset
-    // (below, with the `{}` clear shape) but a removed `InvokeMode` is KEPT at
-    // its live value, so InvokeMode is sent only while the template declares it.
+    // UpdateFunctionUrlConfig merges. As in CloudFormation, a removed InvokeMode keeps its live
+    // value.
     const invokeMode = properties['InvokeMode'] as InvokeMode | undefined;
     if (invokeMode !== undefined) updateParams.InvokeMode = invokeMode;
-    // Cors: CloudFormation RESETS a removed Cors (go-to-k/cdkd#5004 A/B);
-    // an empty Cors object clears CORS entirely (GetFunctionUrlConfig omits
-    // the field afterwards).
-    // Class 2 sanitize: `readCurrentState` always-emits a `Cors` placeholder
-    // with empty arrays for `AllowOrigins` / `AllowMethods` / `AllowHeaders`
-    // / `ExposeHeaders` so a console-side CORS toggle on a URL configured
-    // without CORS surfaces as drift. On `cdkd drift --revert` that
-    // placeholder round-trips back through `update()` — sending an
-    // all-empty `Cors` to AWS would needlessly mutate the URL to
-    // "CORS-configured-but-empty" instead of "no CORS". Mirror
-    // `serializeRedrivePolicy` in `sqs-queue-provider.ts` and normalize the
-    // empty-shape placeholder to "no CORS" on BOTH sides before the removal
-    // check — so a placeholder on the new side with real previous CORS still
-    // clears, and a placeholder-only previous never triggers a spurious
-    // clear call.
+    // CloudFormation resets a removed Cors (`{}` clears it). Treat the all-empty readback
+    // placeholder as no CORS on both sides.
     const newCorsRaw = properties['Cors'] as Record<string, unknown> | undefined;
     const prevCorsRaw = previousProperties['Cors'] as Record<string, unknown> | undefined;
     const newCorsBuilt = newCorsRaw ? this.buildCorsConfig(newCorsRaw) : undefined;
@@ -561,9 +369,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Delete a Lambda Function URL
-   */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -571,8 +376,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void> {
-    // The recorded function ARN can be a resolved secret, and AWS may quote
-    // the function back by its bare name.
     const log = this.operationSinks(context?.maskSecrets, [
       [properties?.['TargetFunctionArn'], physicalId],
       [properties?.['TargetFunctionArn'], lambdaFunctionNameForMask(physicalId)],
@@ -613,17 +416,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Resolve a single `Fn::GetAtt` attribute for an existing Lambda Function
-   * URL.
-   *
-   * CloudFormation's `AWS::Lambda::Url` exposes `FunctionArn` and
-   * `FunctionUrl`. Both come from `GetFunctionUrlConfig`. See:
-   * https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-resource-lambda-url.html#aws-resource-lambda-url-return-values
-   *
-   * Used by `cdkd orphan` to live-fetch attribute values that need to be
-   * substituted into sibling references.
-   */
   async getAttribute(
     physicalId: string,
     _resourceType: string,
@@ -647,33 +439,10 @@ export class LambdaUrlProvider implements ResourceProvider {
     }
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return LAMBDA_URL_READBACK_KEYS;
   }
 
-  /**
-   * Read the AWS-current Lambda Function URL configuration in CFn-property
-   * shape.
-   *
-   * Issues `GetFunctionUrlConfig` with the parent function's ARN/name (the
-   * physical id) and surfaces `AuthType`, `InvokeMode`, and `Cors`.
-   * AWS-managed fields (`FunctionUrl`, `FunctionArn`, `CreationTime`,
-   * `LastModifiedTime`) are filtered at the wire layer.
-   *
-   * `TargetFunctionArn` is surfaced from `physicalId` (the create() flow
-   * stores the parent function's ARN/name there). `Qualifier` is NOT
-   * available from `GetFunctionUrlConfig` (it's only an input on Create);
-   * cdkd state stores it but AWS does not surface it back, so we omit it
-   * from the snapshot — the comparator's "key absent in state never
-   * drifts" rule handles the omission cleanly when state lacks Qualifier
-   * too, and cases where state HAS Qualifier surface as drift only when
-   * the qualifier was changed via Update (which the SDK supports through
-   * `physicalId` rather than the qualifier itself).
-   *
-   * Returns `RESOURCE_NOT_FOUND` when the URL config is gone
-   * (`ResourceNotFoundException`).
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -695,11 +464,7 @@ export class LambdaUrlProvider implements ResourceProvider {
 
     if (resp.AuthType !== undefined) result['AuthType'] = resp.AuthType;
     if (resp.InvokeMode !== undefined) result['InvokeMode'] = resp.InvokeMode;
-    // Only surface the Cors keys cdkd's `create()` accepts; the SDK
-    // returns the same shape but defensively-copy the arrays so the
-    // comparator can do equality cheaply. Always emit so a console-side
-    // CORS toggle on a URL configured without CORS at deploy time
-    // surfaces as drift.
+    // Always emit Cors, so CORS added out of band shows as drift.
     const cors: Record<string, unknown> = {
       AllowOrigins: resp.Cors?.AllowOrigins ? [...resp.Cors.AllowOrigins] : [],
       AllowMethods: resp.Cors?.AllowMethods ? [...resp.Cors.AllowMethods] : [],
@@ -715,27 +480,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     return result;
   }
 
-  /**
-   * Adopt an existing Lambda Function URL into cdkd state.
-   *
-   * **Explicit override only.** A `Lambda::Url` is a configuration attached
-   * to a Lambda function — it has no standalone identity (the natural
-   * physical id is the parent function's ARN/name) and `FunctionUrlConfig`
-   * is not independently taggable. There is no `aws:cdk:path` tag to look
-   * up by; only the parent function carries the CDK path tag.
-   *
-   * Users adopting an existing function URL should pass
-   * `--resource <logicalId>=<functionArnOrName>` (matching the physical id
-   * format returned by `create()`).
-   *
-   * The override is read back with `GetFunctionUrlConfig` so the record gets
-   * the same `FunctionUrl` / `FunctionArn` attributes `create()` records
-   * (issue #3624). Neither can be built from the physical id, so without them
-   * a sibling's `Fn::GetAtt [<Url>, FunctionUrl]` (a CloudFront
-   * `FunctionUrlOrigin`) stays an unresolved intrinsic in its imported record.
-   * The deploy-time stale-attribute heal (#1852) re-reads through this method
-   * too. Returns `null` when no URL config exists behind the id.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (!input.knownPhysicalId) return null;
     let resp;
@@ -756,21 +500,6 @@ export class LambdaUrlProvider implements ResourceProvider {
     };
   }
 
-  /**
-   * Build CORS configuration from CDK properties.
-   *
-   * Empty arrays from `readCurrentState`'s always-emit placeholder
-   * (`AllowOrigins: []`, `AllowMethods: []`, `AllowHeaders: []`,
-   * `ExposeHeaders: []`) are intentionally dropped here — emitting them
-   * to AWS would configure CORS with empty allowlists instead of
-   * leaving CORS unset. `update()` normalizes an empty build to "no CORS"
-   * on both comparison sides (issue #1160 — an empty `Cors` object is the
-   * live-probed CLEAR shape there, sent only on a real removal); `create()`
-   * passes the build through as-is (template values, never placeholders,
-   * and `Cors: {}` on create means "no CORS" per the same probe). `MaxAge`
-   * uses `!== undefined` so the valid AWS input `MaxAge: 0` (= "do not
-   * cache preflight responses") is preserved.
-   */
   private buildCorsConfig(cors: Record<string, unknown>): import('@aws-sdk/client-lambda').Cors {
     const config: import('@aws-sdk/client-lambda').Cors = {};
     const allowOrigins = cors['AllowOrigins'];
@@ -796,9 +525,8 @@ export class LambdaUrlProvider implements ResourceProvider {
   }
 
   /**
-   * go-to-k/cdkd#7977: whether no URL is on the function ARN `physicalId`. Only
-   * the ARN `CreateFunctionUrlConfig` returns (qualified for an alias) is read:
-   * a name-form id can omit the `Qualifier` the URL was created on.
+   * Read only the returned ARN form: a name-form id can omit the `Qualifier` the URL was created
+   * on.
    */
   async readResourceAbsence(
     physicalId: string,

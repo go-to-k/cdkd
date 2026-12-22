@@ -7,7 +7,7 @@ paths:
 
 # `waitForOperation`: the poll's transport fence
 
-Issue #3236; mechanism: `cloud-control-provider.ts` JSDoc.
+Issue #3236.
 
 **Never add a transport / throttle / 5xx pattern to
 `RETRYABLE_ERROR_MESSAGE_PATTERNS` to make a failed poll recoverable** — that

@@ -16,46 +16,10 @@ import {
 import { importableOutputKeys } from '../../types/state.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
-/**
- * go-to-k/cdkd#7292: the readers of a revision an in-place revert moves.
- *
- * A Cloud Control update of an `AWS::Batch::JobDefinition` registers a new
- * revision and deregisters the one it replaced, so its revert does the same:
- * the record ends on a THIRD revision, and the one the pre-deploy state names
- * is INACTIVE. A reader (an IAM policy on `jobDefinitionArn`, a parameter, a
- * state machine) restored from its old record goes back to that INACTIVE
- * revision. CloudFormation's rollback leaves every reader on the revision the
- * job definition's rollback ends on, so the replay reverts such a reader
- * after the job definition and sends it the revision the revert recorded.
- *
- * An EC2 instance's stop / start revert gives it a new public address the
- * same way, and the old one is released. A DynamoDB table's stream revert
- * (go-to-k/cdkd#7673) mints a new stream ARN, and AWS disables the old stream.
- *
- * Decided by provenance: a reader is an op whose OLD record depends on the
- * upstream and holds the upstream's old recorded value of a
- * {@link ROLLBACK_MOVED_ATTRS} attribute (a job definition's `Ref` is the same
- * ARN). The substitution maps exactly that old value to the one the revert
- * recorded, in memory: the journal keeps what the deploy wrote.
- */
-
-/**
- * The attributes an in-place revert can move to a value AWS did not hold
- * before, while AWS takes the old one away: a deregistered job definition
- * revision, a released public address, a disabled DynamoDB stream
- * (go-to-k/cdkd#7673). Derived from the lifetime every in-place
- * derived-attribute row carries (`moved-attr-lifetime.ts`), never a hand list
- * a type can be missing from. Each value is matched as a whole token.
- */
 const ROLLBACK_MOVED_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = TAKEN_AWAY_MOVED_ATTRS;
 
-/**
- * A bare number (a port) is no token to match: a reader may hold the same
- * digits for anything. Bound: its readers are neither moved nor named.
- */
 const BARE_NUMBER = /^[0-9]+$/;
 
-/** Upstream logical id -> (old recorded value -> the value its revert recorded). */
 export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
 
 function revisionValues(
@@ -70,9 +34,7 @@ function revisionValues(
     const value = Object.hasOwn(attributes, attr)
       ? (attributes as Record<string, unknown>)[attr]
       : undefined;
-    // Only a value the record holds in the clear: a masked or unresolved one
-    // (or a NoEcho attribute) is no token to match, and would rewrite every
-    // masked leaf of a reader (a NoEcho value's `***`).
+    // A masked or unresolved value is no token: it would rewrite every masked leaf of a reader.
     if (
       typeof value === 'string' &&
       value !== '' &&
@@ -85,13 +47,11 @@ function revisionValues(
   return out;
 }
 
-/** The values `op`'s revert may move: its old record's, for such a type's UPDATE. */
 function oldRevisionValues(op: CompletedOperation): string[] {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return [];
   return [...revisionValues(op.resourceType, op.previousState).values()];
 }
 
-/** Can `op`'s revert move a value its readers hold (such a type's UPDATE)? */
 export function revertMayMoveRevision(op: CompletedOperation): boolean {
   return oldRevisionValues(op).length > 0;
 }
@@ -99,12 +59,6 @@ export function revertMayMoveRevision(op: CompletedOperation): boolean {
 const ALNUM = /[A-Za-z0-9]/;
 const JOINER = /[.\-_]/;
 
-/**
- * Every index where `value` occurs in `text` as a whole value: not inside a
- * longer token (`...:3` is not `...:30`, `1.2.3.4` is not `11.2.3.4` nor
- * `1.2.3.4.5`). A `.`, `-` or `_` continues the token only when an
- * alphanumeric follows it outward (a sentence's closing `.` does not).
- */
 function occurrences(text: string, value: string): number[] {
   const out: number[] = [];
   for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
@@ -120,7 +74,6 @@ function occurrences(text: string, value: string): number[] {
   return out;
 }
 
-/** Does a string LEAF of `value` (never a key) hold one of `values`? */
 function holdsValue(value: unknown, values: readonly string[]): boolean {
   if (typeof value === 'string') return values.some((v) => occurrences(value, v).length > 0);
   if (Array.isArray(value)) return value.some((item) => holdsValue(item, values));
@@ -131,15 +84,8 @@ function holdsValue(value: unknown, values: readonly string[]): boolean {
 }
 
 /**
- * go-to-k/cdkd#8768: ONE pass over the original text, the leftmost match
- * first and the longest at a position, never pair after pair. A pair whose
- * `from` sits inside another's (a name inside its ARN,
- * `connection/<name>/<uuid>`) would otherwise rewrite the longer value
- * before its own pair matched, joining the new name to the old uuid. A map
- * gathers the moves of several rollbacks (`addRestoredMoves`: B -> B' then
- * B' -> A'), so each value goes to where the pairs, in their order, take it
- * as a WHOLE value ({@link finalTarget}); a token inside a replacement is
- * never matched again.
+ * One pass, leftmost-longest: pairwise replace would rewrite a name inside an ARN before the ARN's
+ * own pair matched.
  */
 function substituteString(text: string, moves: ReadonlyMap<string, string>): string {
   const hits: { at: number; end: number; to: string }[] = [];
@@ -161,17 +107,12 @@ function substituteString(text: string, moves: ReadonlyMap<string, string>): str
   return out + text.slice(cursor);
 }
 
-/** `from` taken through every pair, in insertion order, that names its current value. */
 function finalTarget(from: string, moves: ReadonlyMap<string, string>): string {
   let value = from;
   for (const [f, t] of moves) if (value === f) value = t;
   return value;
 }
 
-/**
- * `value` with each moved revision replaced, the SAME object back when
- * nothing matched (no copy on the everyday path).
- */
 export function substituteRevisions<T>(value: T, moves: ReadonlyMap<string, string>): T {
   if (moves.size === 0) return value;
   if (typeof value === 'string') return substituteString(value, moves) as T;
@@ -201,10 +142,6 @@ function dependsOn(record: { dependencies?: unknown } | undefined, logicalId: st
   return Array.isArray(record?.dependencies) && record.dependencies.includes(logicalId);
 }
 
-/**
- * The values `op`'s record holds before its revert runs (the failed deploy's
- * forward values), for {@link noteRevisionMove}.
- */
 export function forwardRevisionValues(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>
@@ -215,13 +152,6 @@ export function forwardRevisionValues(
   return revisionValues(op.resourceType, record);
 }
 
-/**
- * After `op` completed: the revision values its record moved off, each to
- * the one it holds now. Nothing for any other type, or a value it kept.
- * `forward` (the record's values before the revert) adds the failed deploy's
- * value too, which AWS took away as well: a reader whose own revert failed
- * still holds it.
- */
 export function noteRevisionMove(
   moves: RevisionMoves,
   op: CompletedOperation,
@@ -243,12 +173,6 @@ export function noteRevisionMove(
   if (pairs.size > 0) moves.set(op.logicalId, pairs);
 }
 
-/**
- * go-to-k/cdkd#7723: a physical id or ARN distinctive enough to be matched as
- * a whole token in a reader's record: long enough, never a bare number, and
- * held in the clear. A short plain word (an API stage `prod`) could be any
- * reader's unrelated value, so it moves nothing and its readers are named.
- */
 const DISTINCTIVE = /[0-9:/._-]/;
 function movableToken(value: unknown): value is string {
   return (
@@ -261,29 +185,12 @@ function movableToken(value: unknown): value is string {
   );
 }
 
-/**
- * go-to-k/cdkd#7747: whether `text` names `value` as a whole token, and
- * `value` is distinctive enough to be an id ({@link movableToken}): a short or
- * common literal (`default`, a bare number) never matches.
- */
 export function namesMovableToken(text: string, value: string): boolean {
   return movableToken(value) && occurrences(text, value).length > 0;
 }
 
-/** The outcome of {@link noteReversalMove}, for the replay to act on. */
 export type ReversalMove = 'none' | 'moved' | 'unmatchable';
 
-/**
- * go-to-k/cdkd#7723: after a reversal of a replacement (`op`) completed, the
- * values its re-created (or re-adopted) copy moved its readers' references
- * off: the old record's physical id and the failed deploy's new copy's
- * (`forward`, the record before the reversal), each to the id the record
- * holds now, and likewise each ARN attribute. Nothing when the id came back
- * unchanged (a name-based id, #5064 / #5096). `unmatchable` when it changed
- * but a value is not distinctive enough to substitute safely
- * ({@link movableToken}): the replay names the readers instead of guessing.
- * The class of #7292 (a revert's moved revision): one moves map serves both.
- */
 export function noteReversalMove(
   moves: RevisionMoves,
   op: CompletedOperation,
@@ -296,12 +203,9 @@ export function noteReversalMove(
     : undefined;
   const oldId = op.previousState.physicalId;
   if (after === undefined || typeof after.physicalId !== 'string') return 'none';
-  // The record still names the failed deploy's copy: this op's reversal has
-  // not settled it (a rename an in-place update queues for the cleanup pass,
-  // #6120), so nothing moved yet.
+  // Same id as the failed deploy's copy: the reversal has not settled yet (e.g. a rename queued
+  // for cleanup).
   if (forward !== undefined && after.physicalId === forward.physicalId) return 'none';
-  // Back under the old id (a re-adopted old copy, a name-based re-create):
-  // only a reader left on the failed deploy's copy has anything to move.
   if (
     after.physicalId === oldId &&
     (forward === undefined || forward.physicalId === after.physicalId)
@@ -322,8 +226,6 @@ export function noteReversalMove(
   if (forward !== undefined && forward.physicalId !== after.physicalId) {
     add(forward.physicalId, after.physicalId);
   }
-  // ARN attributes (`Fn::GetAtt X.Arn`) moved with the id; any other
-  // attribute is no token to match.
   const attrsOf = (r: RecordedSecrecySource | undefined): Record<string, unknown> =>
     r?.attributes !== null && typeof r?.attributes === 'object'
       ? (r.attributes as Record<string, unknown>)
@@ -353,43 +255,17 @@ export function noteReversalMove(
   return unmatchable ? 'unmatchable' : pairs.size > 0 ? 'moved' : 'none';
 }
 
-/** A reader {@link readersToRepoint} found with no op of its own in the replay. */
 export interface ReaderRepoint {
   logicalId: string;
-  /** Its record with the moved values replaced: what the re-point sends and records. */
   record: ResourceState;
 }
 
-/**
- * go-to-k/cdkd#7723: the records that still reference a value a reversal in
- * `upstreams` moved, and that can be moved now: a reader the failed deploy
- * never reached, left on the deleted old copy; one whose op ran without
- * writing its configuration (a re-adopted old copy, a failed revert left on
- * the failed deploy's copy). A record whose own op is still to run
- * (`pending`) is skipped: its revert is sent the moved values
- * (`withRevisionReaderProperties`), or it is checked again once its op ran;
- * one whose op failed or was skipped (`leftForRerun`) is left for the re-run
- * that reverts it, as the replay reports it.
- * So is one that depends on a record whose op is still to run: a reversal
- * that op runs may move another of its references, and an update now would
- * name a copy AWS no longer holds. Each comes back with every moved value of
- * its dependencies replaced, for the replay to send as an in-place update; a
- * create-only reference is kept (it cannot move in place), and the reader is
- * named by {@link readersLeftOnOldRevision} after the replay.
- *
- * Fail-closed: a record that holds a moved value without listing the
- * reversal among its dependencies (or lists none, or whose properties are no
- * object) is `ambiguous`, and a nested stack's record `nested` (its update
- * would re-deploy the child stack, whose own readers the next deploy
- * re-resolves): both only named, never updated on a guess.
- */
 export function readersToRepoint(
   stateResources: Record<string, ResourceState>,
   upstreams: ReadonlySet<string>,
   moves: RevisionMoves,
   pending: ReadonlySet<string>,
   orphanLogicalIds: ReadonlySet<string>,
-  /** Records whose own op failed or was skipped: left for the re-run that reverts them. */
   leftForRerun: ReadonlySet<string> = new Set()
 ): { repoint: ReaderRepoint[]; ambiguous: string[]; nested: string[] } {
   const out = { repoint: [] as ReaderRepoint[], ambiguous: [] as string[], nested: [] as string[] };
@@ -440,10 +316,6 @@ export function readersToRepoint(
   return out;
 }
 
-/**
- * `cdkd drift --revert`: the revisions each revert's re-recorded attributes
- * moved, from the records it replaced (`before`).
- */
 export function revisionMovesOfReRecords(
   before: Record<string, ResourceState>,
   reRecorded: ReadonlyMap<string, { attributes: Record<string, unknown> | undefined }>
@@ -467,7 +339,6 @@ export function revisionMovesOfReRecords(
   return moves;
 }
 
-/** The moves of the upstreams `record` depends on, merged. */
 function movesFor(
   record: { dependencies?: unknown } | undefined,
   moves: RevisionMoves
@@ -481,11 +352,6 @@ function movesFor(
   return out;
 }
 
-/**
- * go-to-k/cdkd#7746: what the replay's moves say, for the classifier: a
- * record's properties with the moved ids applied, where an id moved to, and
- * whether an id is one something moved to.
- */
 export function replayMovesOf(moves: RevisionMoves): ReplayMoves {
   return {
     withMoves: (record) => withMovedDependencyValues(record, record.properties, moves),
@@ -500,12 +366,6 @@ export function replayMovesOf(moves: RevisionMoves): ReplayMoves {
   };
 }
 
-/**
- * go-to-k/cdkd#7725: the properties a re-create of `record` (a deleted old
- * copy, from a failed delete-first replacement's journaled record) sends:
- * every value a reversal of one of its dependencies moved, replaced by the id
- * the rollback restored. A create, so a create-only reference moves too.
- */
 export function withMovedDependencyValues<T>(
   record: { dependencies?: unknown },
   bag: T,
@@ -516,15 +376,8 @@ export function withMovedDependencyValues<T>(
 }
 
 /**
- * go-to-k/cdkd#7673: `bag` substituted, but for every top-level key where the
- * substitution would change a create-only path of `resourceType`. An
- * in-place revert cannot move such a value (an event source mapping's
- * `EventSourceArn` on a moved DynamoDB stream: UpdateEventSourceMapping does
- * not take it), so sending it would record a value AWS does not hold. The
- * key keeps its old value, and the reader is named as left behind. Read from
- * the committed snapshot (plus the measured spec-replacement paths): no
- * lookup on the replay path. Bound: a reader type the snapshot lacks has no
- * known create-only path, so every key of it is substituted, as before #7673.
+ * An in-place revert cannot change a create-only property, so keep its old value rather than
+ * record what AWS lacks.
  */
 function keepCreateOnly<T>(resourceType: string, bag: T, pairs: ReadonlyMap<string, string>): T {
   const substituted = substituteRevisions(bag, pairs);
@@ -550,11 +403,6 @@ function keepCreateOnly<T>(resourceType: string, bag: T, pairs: ReadonlyMap<stri
   return (Object.keys(after).every((key) => after[key] === before[key]) ? bag : after) as T;
 }
 
-/**
- * `op` with its old record's moved revisions replaced by what their reverts
- * recorded, for the replay to send and record; `op` itself when its old
- * record depends on no moved upstream or holds none of its old values.
- */
 export function withRevisionReaderProperties(
   op: CompletedOperation,
   moves: RevisionMoves
@@ -587,26 +435,16 @@ export function withRevisionReaderProperties(
   return substituted;
 }
 
-/** The old record each substituted copy was made from (go-to-k/cdkd#7746). */
 const journaledPrevious = new WeakMap<CompletedOperation, ResourceState>();
 
 /**
- * go-to-k/cdkd#7746: `op`'s old record as journaled, before
- * {@link withRevisionReaderProperties} replaced its moved values. An arm that
- * writes no configuration to AWS (a re-adopt) records this one, so the reader
- * sweep sees the moved values it still holds and updates AWS with them, rather
- * than state recording ids AWS was never sent.
+ * An arm that writes nothing to AWS must record this, so the reader sweep still sees the moved
+ * values and updates AWS.
  */
 export function journaledPreviousState(op: CompletedOperation): ResourceState | undefined {
   return journaledPrevious.get(op) ?? op.previousState;
 }
 
-/**
- * The records that still hold a revision a revert moved off, among the ones
- * that depend on it: a reader the replay could not move after the revert, or
- * one this rollback did not revert (a failed update, one the deploy never
- * reached). A deploy re-resolves each against the recorded revision.
- */
 export function readersLeftOnOldRevision(
   stateResources: Record<string, ResourceState>,
   moves: ReadonlyMap<string, ReadonlyMap<string, string>>
@@ -625,7 +463,6 @@ export function readersLeftOnOldRevision(
   return out.sort();
 }
 
-/** Every moved revision, whichever upstream moved it. */
 function allRevisionMoves(
   moves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined
 ): Map<string, string> {
@@ -634,12 +471,6 @@ function allRevisionMoves(
   return out;
 }
 
-/**
- * The stack's recorded outputs with each moved revision replaced: an output
- * of `jobDefinitionArn` (and its export alias) names the revision the revert
- * recorded, as the next deploy would publish it, so an export in use is not
- * read as changed against a revision AWS no longer holds active.
- */
 export function outputsAfterRevisionMoves(
   outputs: StackState['outputs'],
   moves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined
@@ -647,16 +478,8 @@ export function outputsAfterRevisionMoves(
   return substituteRevisions(outputs, allRevisionMoves(moves));
 }
 
-/** The export names each moves map has already warned about (once per name). */
 const warnedExports = new WeakMap<object, Set<string>>();
 
-/**
- * {@link outputsAfterRevisionMoves} for a save of `state`, warning once per
- * moved EXPORT that a stack importing it keeps the previous value until it is
- * redeployed: the producer cannot reach a consumer's record (no consumer scan
- * runs here, so none is named). Only the export's name is printed, never a
- * value, and a name holding a mask is not printed at all.
- */
 export function movedOutputs(
   state: Pick<StackState, 'outputs' | 'exportNames'>,
   moves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
@@ -668,8 +491,6 @@ export function movedOutputs(
   if (after === state.outputs || moves === undefined) return after;
   let warned = warnedExports.get(moves);
   if (warned === undefined) warnedExports.set(moves, (warned = new Set()));
-  // Only a record that lists its exports: a legacy one reads every output as
-  // one, and a plain output has no importer to warn about.
   if (state.exportNames === undefined) return after;
   for (const name of importableOutputKeys(state)) {
     if (warned.has(name) || after[name] === state.outputs[name]) continue;
@@ -682,17 +503,12 @@ export function movedOutputs(
   return after;
 }
 
-/**
- * go-to-k/cdkd#7746: `moves` as the journal stores them (a segment's
- * `restoredMoves`): logical id -> { from: to }.
- */
 export function movesRecord(
   moves: ReadonlyMap<string, ReadonlyMap<string, string>>
 ): Record<string, Record<string, string>> {
   return Object.fromEntries([...moves].map(([id, pairs]) => [id, Object.fromEntries(pairs)]));
 }
 
-/** go-to-k/cdkd#7746: add a segment's journaled `restoredMoves` to `moves`. */
 export function addRestoredMoves(
   moves: RevisionMoves,
   restored: Record<string, Record<string, string>> | undefined

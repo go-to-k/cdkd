@@ -59,8 +59,7 @@ function parameters(raw: unknown): Map<string, string> {
   return values;
 }
 
-// Import can leave unresolved values in the previous template. Keep known
-// keys for removals, but never treat an unreadable value as a match.
+// Unreadable recorded values keep their key (for removals) but must never count as a match.
 function recordedParameters(raw: unknown, warn: (message: string) => void) {
   const values = new Map<string, string | undefined>();
   if (raw === undefined) return values;
@@ -87,15 +86,13 @@ function attributes(type: string, name: string, arn?: string): Bag {
 }
 
 function missing(error: unknown): boolean {
-  // Both operations model DBParameterGroupNotFoundFault. Older emulator
-  // responses may carry the cluster-specific spelling instead.
+  // Older emulator responses may use the cluster-specific fault name.
   return errorNamed(error, 'DBParameterGroupNotFoundFault', 'DBClusterParameterGroupNotFoundFault');
 }
 
 /**
- * Only registered on AWS Emulator. Its Cloud Control stores a UUID that is
- * invisible to RDS. Share the consumers' regional clients, including the
- * non-replaying create client, and return the group's RDS name for Ref.
+ * AWS Emulator only: its Cloud Control stores a UUID invisible to RDS, so Ref returns the group's
+ * RDS name.
  */
 export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
   static isActive(): boolean {
@@ -250,8 +247,8 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
     const removed = [...previous.keys()].filter((k) => !desired.has(k));
     if (!changed.length && !removed.length) return;
 
-    // Static parameters require pending-reboot. Setting a dynamic cluster
-    // parameter pending instead can block its next reset in AWS Emulator.
+    // Static parameters need pending-reboot; a pending dynamic cluster parameter can block its
+    // next reset in AWS Emulator.
     const wanted = new Set([...changed, ...removed]);
     const dynamic = new Set<string>();
     for await (const item of this.list(type, name)) {
@@ -264,7 +261,7 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
       [changed, false],
       [removed, true],
     ] as const) {
-      // Modify and Reset both accept at most 20 settings per request.
+      // Modify and Reset accept at most 20 settings per request.
       for (let i = 0; i < keys.length; i += 20) {
         const Parameters: Parameter[] = keys.slice(i, i + 20).map((ParameterName) => ({
           ParameterName,
@@ -332,15 +329,15 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
     const warn = (message: string) =>
       this.rds.logger.warn(safeMsg`${logicalId} (${type}): ${message}`);
     const before = recordedParameters(previous['Parameters'], warn);
-    // #8040: a template omission keeps instance overrides. A rollback,
-    // however, restores just the keys the failed update could have changed.
+    // A template omission keeps instance overrides; a rollback restores only the keys the failed
+    // update could have changed.
     if (type === INSTANCE && p['Parameters'] === undefined && !context?.desiredFromAwsReadback) {
       if (context?.replayingState && before.size) {
         const snapshot = context.restoredObservedProperties?.['Parameters'];
         const observed = requireConfigObject(snapshot, 'Parameters', { onUnusable: () => {} });
         let skipped = false;
         for (const key of before.keys()) {
-          if (observed && !Object.hasOwn(observed, key)) continue; // previously at its default
+          if (observed && !Object.hasOwn(observed, key)) continue;
           const value = observed?.[key];
           if (typeof value === 'string' && !isRedactedRecordedValue(value)) desired.set(key, value);
           else {

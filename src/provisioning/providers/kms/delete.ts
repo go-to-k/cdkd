@@ -23,8 +23,7 @@ export async function deleteKey(
 ): Promise<void> {
   this.logger.debug(`Scheduling deletion for KMS Key ${logicalId}: ${physicalId}`);
 
-  // A multi-Region key keeps one id in every Region, so a client in another
-  // Region would schedule the deletion of a replica: check before any call.
+  // Check the region before any call: a multi-Region key's id also names replicas elsewhere.
   assertRegionMatch(
     await this.getClient().config.region(),
     context?.expectedRegion,
@@ -34,12 +33,10 @@ export async function deleteKey(
     'pre-delete'
   );
 
-  // go-to-k/cdkd#8651: an undeclared window is CloudFormation's 30 days.
   const pendingWindowInDays = kmsPendingWindowDays(properties);
 
-  // go-to-k/cdkd#7603: a pipe of this stack keeping this key as a removed
-  // KmsKeyIdentifier is switched to the AWS owned key while the key still
-  // works; a disabled or pending-deletion key refuses that switch.
+  // Detach pipes before scheduling deletion: a disabled or pending-deletion key refuses the
+  // switch.
   await detachPipesFromLeavingKey(
     physicalId,
     logicalId,
@@ -62,11 +59,8 @@ export async function deleteKey(
       this.logger.debug(`KMS Key ${physicalId} does not exist, skipping deletion`);
       return;
     }
-    // go-to-k/cdkd#8786: `ScheduleKeyDeletion` on a key whose deletion is
-    // already scheduled (out of band, or by an earlier interrupted run) answers
-    // `KMSInvalidStateException`. That key is as good as deleted -- KMS deletes
-    // it at its `DeletionDate` -- and CloudFormation's delete treats it as gone.
-    // Only on that error, so an ordinary delete makes no extra call.
+    // ScheduleKeyDeletion on an already-scheduled key throws KMSInvalidStateException; treat that
+    // key as deleted.
     if (
       error instanceof KMSInvalidStateException &&
       (await keyIsPendingDeletion.call(this, physicalId))
@@ -94,7 +88,6 @@ export async function deleteKey(
   }
 }
 
-/** Whether `DescribeKey` reports the key pending deletion; any failure answers `false`. */
 async function keyIsPendingDeletion(this: KMSProvider, keyId: string): Promise<boolean> {
   try {
     const { KeyMetadata } = await this.getClient().send(new DescribeKeyCommand({ KeyId: keyId }));

@@ -35,12 +35,9 @@ import type { EC2Provider } from '../ec2-provider.js';
 import { sameCidrSpelling } from './cidr-spelling.js';
 import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
 
-// ─── AWS::EC2::RouteTable ─────────────────────────────────────────
-
 /**
- * `createRouteTable`'s pre-flight: every check it makes on the bag before any
- * AWS call. It makes no call, so a destroy-then-create replacement runs it
- * before deleting the old table (`refuseCreate`, go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
+ * table.
  */
 export function createRouteTablePreflight(
   this: EC2Provider,
@@ -48,7 +45,6 @@ export function createRouteTablePreflight(
   resourceType: string,
   properties: Record<string, unknown>
 ): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; vpcId: string } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
   const vpcId = properties['VpcId'] as string;
@@ -76,8 +72,6 @@ export async function createRouteTable(
     properties
   );
 
-  // Issue #2039: a replayed create would leave an unstated route table
-  // behind. Same release rule as the NAT gateway above.
   const routeTableToken = acquireIdempotencyToken({
     scope: 'CreateRouteTable',
     logicalId,
@@ -100,7 +94,6 @@ export async function createRouteTable(
 
     const routeTableId = response.RouteTable!.RouteTableId!;
 
-    // Apply tags the create did not carry (go-to-k/cdkd#4971)
     if (!tagsApplied)
       await this.applyTags(
         routeTableId,
@@ -170,13 +163,9 @@ export async function deleteRouteTable(
   }
 }
 
-// ─── AWS::EC2::Route ──────────────────────────────────────────────
-
 /**
- * `createRoute`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it before deleting the old route
- * (`refuseCreate`, go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
+ * route.
  */
 export function createRoutePreflight(
   this: EC2Provider,
@@ -197,9 +186,8 @@ export function createRoutePreflight(
   const destinationCidrBlock = properties['DestinationCidrBlock'] as string | undefined;
   const destinationIpv6CidrBlock = properties['DestinationIpv6CidrBlock'] as string | undefined;
   const destinationPrefixListId = properties['DestinationPrefixListId'] as string | undefined;
-  // The destination key doubles as the physicalId's second segment
-  // (`<routeTableId>|<destination>`); deleteRoute / readRouteCurrentState
-  // discriminate the three forms by shape (':' = IPv6, 'pl-' = prefix list).
+  // The destination is the physicalId's second segment; its form is told by shape (':' = IPv6,
+  // 'pl-' = prefix list).
   const destination = destinationCidrBlock || destinationIpv6CidrBlock || destinationPrefixListId;
 
   if (!routeTableId || !destination) {
@@ -210,56 +198,18 @@ export function createRoutePreflight(
     );
   }
 
-  // A CFn-invalid template carrying MORE than one destination key would
-  // otherwise deploy with only the highest-precedence one and silently drop
-  // the rest, while CloudFormation / `CreateRoute` reject the combination
-  // (InvalidParameterCombination). Refuse instead of narrowing (issue #1566).
-  // `onMultipleDestinations` downgrades this to a warning on the STATE-borne
-  // paths (rollback replay / the update path's delete-and-recreate), where a
-  // refusal would leave the route unrestorable from a record the user cannot
-  // edit; the pre-fix precedence then applies, so behavior there is unchanged.
-  // Counted with the SAME predicate the `||` chain above uses (plain
-  // truthiness), not a hand-listed `undefined | null | ''` set. The casts on
-  // the three reads promise `string | undefined`, but the property bag is
-  // `unknown`-valued at runtime, so a numeric `0` from an unquoted YAML
-  // scalar is reachable — and under a narrower predicate the guard would
-  // count a destination the chain skips, producing a spurious refusal.
+  // Count destinations by the same truthiness as the `||` chain (a numeric 0 can arrive);
+  // state-borne paths only warn, or the route is unrestorable.
   const { declared: declaredDestinations, narrowed: narrowedProperties } =
     narrowRouteDestinations(properties);
 
-  // Set ONLY by the warn arm below, and only to the bag this method actually
-  // sends — see the note there (issue #1591).
   let effectiveProperties: Record<string, unknown> | undefined;
 
   if (declaredDestinations.length > 1) {
     const message = routeMultipleDestinationsMessage(logicalId, declaredDestinations);
     if (onMultipleDestinations) {
-      // The message states WHAT happened and nothing about WHY, because the
-      // two callers reach it for different reasons: the create arm is a
-      // state replay (no prior delete), the update arm is a
-      // delete-and-recreate. An earlier draft asserted a cdkd-state origin
-      // (false on a template-borne update) and its replacement asserted a
-      // just-deleted route (false on the replay create) — each caller's own
-      // comment carries the rationale instead.
-      //
-      // `usedKey` comes from the SAME helper that resolves the wire call's
-      // destination, so it always names the key actually sent — see
-      // `narrowRouteDestinations` for why the winner is simply the first
-      // declared key.
       const usedKey = declaredDestinations[0]!;
-      // Hand the engine the bag we actually SEND, so state matches AWS
-      // (issue #1591 — the residue #1590 knowingly left behind). Without
-      // this the engine records every declared destination key while
-      // `readRouteCurrentState` can only ever return the one AWS holds, so
-      // the losers become PERMANENT phantom drift: reported by every
-      // `cdkd drift`, and "repaired" by `drift --revert` into another
-      // `update()` that delete-and-recreates the route and re-emits this
-      // same warning, forever.
-      //
-      // Only the losing DESTINATION keys are dropped — everything else in
-      // the bag was sent verbatim. The narrowing is already announced by the
-      // warning below, so recording it makes state agree with the message
-      // rather than hiding a loss the user was never told about.
+      // Record the bag actually sent, or the ignored destination keys become permanent drift.
       effectiveProperties = narrowedProperties;
       onMultipleDestinations(`${message} Continuing with ${usedKey} and ignoring the rest.`);
     } else {
@@ -267,15 +217,8 @@ export function createRoutePreflight(
     }
   }
 
-  // Refuse a `|` in either segment BEFORE `CreateRoute` runs (issue #1672).
-  // Neither is realistically pipe-capable — `RouteTableId` is an AWS-generated
-  // `rtb-...` and the destination is a CIDR or a `pl-...` prefix-list id — so
-  // this is uniform defense-in-depth. The downgrade is what matters here: the
-  // callback is the SAME one `updateRoute` already passes UNCONDITIONALLY,
-  // because that path DELETES the route before re-creating it, so a throw
-  // would strand a deleted route with no template-side remedy (issue #1566);
-  // the create dispatch passes it only on a state replay, so the refusal
-  // still stands on a template-borne deploy.
+  // Refuse `|` before CreateRoute; on update the route is already deleted, so the callback warns
+  // instead.
   const physicalId = packCompositeId(
     resourceType,
     logicalId,
@@ -283,14 +226,6 @@ export function createRoutePreflight(
       { name: 'routeTableId', value: routeTableId },
       { name: 'destination', value: destination },
     ],
-    // Issue #2176: the masker goes through unconditionally, and the refusal
-    // arm stays conditional. Threaded a round later than its 13 siblings
-    // because this helper takes a CALLBACK rather than a context, so the
-    // thread stopped one layer short of the dispatcher that holds one. The
-    // UPDATE twin is threaded too (round 3): `.claude/rules/providers.md`
-    // notes the update arm is the one a multi-destination bag actually
-    // reaches, so closing only the create side would have left the reachable
-    // half open.
     { maskSecrets, ...(onMultipleDestinations && { onRefusal: onMultipleDestinations }) }
   );
   return {
@@ -374,44 +309,18 @@ export async function updateRoute(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#7356: a revert's bag can hold the live target beside the one
-  // it restores; only the restored one is sent.
   if (context?.desiredFromAwsReadback === true) {
     properties = narrowRevertRouteTargets(properties, previousProperties);
   }
   this.logger.debug(`Updating Route ${logicalId}: ${physicalId}`);
   const maskSecrets: MaskerFn | undefined = context?.maskSecrets;
 
-  // No-op short-circuit: a `cdkd drift --revert` round-trip can call
-  // update() with new == old when only sibling resources drifted.
-  // Without this guard, the `ReplaceRoute` below would needlessly
-  // rewrite a Route that AWS already has in the right shape.
   if (JSON.stringify(properties) === JSON.stringify(previousProperties)) {
     return { physicalId, wasReplaced: false };
   }
 
-  // The multi-destination refusal, on the TEMPLATE path, BEFORE any AWS
-  // call (issue #3728). Neither arm below refuses it: the `ReplaceRoute`
-  // arm warns, and the delete + create arm hands the re-create the warn
-  // callback because the route is already deleted by then.
-  //
-  // WHO reaches it: a template carrying extra destination keys behind
-  // intrinsics that all resolved (the deploy pre-flight,
-  // `mutually-exclusive-properties.ts`, already refuses LITERAL duplicates),
-  // on an update that changes something else, such as the target. The
-  // recorded route may hold only one key: `canonicalizeDesiredProperties`
-  // narrows BOTH diff sides to the winning key, so a losing key is never
-  // compared, never a createOnly change, and reaches here only in the raw
-  // resolved bag `update()` receives.
-  //
-  // WHY refuse: the value is template-borne, and the remedy (remove the
-  // losing keys; cdkd sends only the first declared one) replaces nothing —
-  // the diff sees no destination change, so it is this method's ordinary
-  // update. That is unlike the `|` separator below, whose segments are the
-  // route's identity. The two state-borne callers (the rollback executor's
-  // revert arms set `replayingState`, `cdkd drift --revert` sets
-  // `desiredFromAwsReadback`) keep the warning: their bag has no
-  // template-side remedy.
+  // Refuse extra destinations before any AWS call; replay and drift revert only warn, as their bag
+  // has no template-side fix.
   if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
     const { declared } = narrowRouteDestinations(properties);
     if (declared.length > 1) {
@@ -424,18 +333,8 @@ export async function updateRoute(
     }
   }
 
-  // The in-place arm (issue #5068): the route the physical id names is the
-  // one the desired bag names, so only a TARGET changed — every target key
-  // is "Update requires: No interruption" in CloudFormation, which EC2
-  // serves with the single atomic `ReplaceRoute`. Delete + create would
-  // leave the route table without the route between the two calls, and
-  // lose it outright if the create were refused.
-  //
-  // `RouteTableId` and the three destination keys are createOnly, so a
-  // change to either takes the engine's replacement path and never reaches
-  // `update()`. The identity check below is what decides the arm, not that
-  // premise: a bag whose route table or destination does not match the id
-  // still falls through to the delete + create arm, as before.
+  // Target-only change: use atomic ReplaceRoute; delete + create leaves the table without the
+  // route.
   const { declared: declaredDestinations, narrowed: narrowedProperties } =
     narrowRouteDestinations(properties);
   const usedDestinationKey = declaredDestinations[0];
@@ -447,9 +346,6 @@ export async function updateRoute(
     typeof destination === 'string' &&
     routeIdNames(physicalId, routeTableId, destination)
   ) {
-    // Only the two state-borne callers get here with more than one
-    // destination (the template path refused above). They keep the
-    // warning, and state records the bag actually sent (issue #1591).
     let effectiveProperties: Record<string, unknown> | undefined;
     if (declaredDestinations.length > 1) {
       effectiveProperties = narrowedProperties;
@@ -488,13 +384,6 @@ export async function updateRoute(
     }
   }
 
-  // The bag names a different route than the physical id (a destination or
-  // route table change that did not take the replacement path): delete the
-  // recorded route and create the desired one.
-  //
-  // go-to-k/cdkd#6638: never on a revert, which would delete the recorded
-  // route (traffic through it drops until the create lands) and record a
-  // new id.
   if (isDriftRevert(context)) {
     throw revertReplacementRefusal(
       resourceType,
@@ -513,50 +402,19 @@ export async function updateRoute(
       logicalId,
       resourceType,
       properties,
-      // NOTE: this downgrades the multi-destination guard and the composite
-      // id's separator refusal, nothing else. The required-field check at
-      // the top of createRoute is deliberately NOT downgraded and can still
-      // throw on this post-delete path (a bag missing RouteTableId or every
-      // destination has nothing to create from) — that is pre-existing
-      // behavior, not something this callback claims to cover.
-      //
-      // Passed on EVERY update, because the route was already deleted above
-      // and a throw here would strand it. What that costs differs per guard
-      // (issue #3728):
-      //  - multi-destination: nothing on the template path, which refused
-      //    it before the delete (above); only the two state-borne callers
-      //    reach this warning with one.
-      //  - the `|` separator: kept a warning on the template path too, by
-      //    decision. Both segments are createOnly (`RouteTableId`, the
-      //    destination keys), so a changed value is a replacement and does
-      //    not reach `update()`; an unchanged pipe-carrying pair matches the
-      //    id and takes the `ReplaceRoute` arm above, packing nothing.
-      //    Neither segment is realistically pipe-capable anyway.
+      // The route is already deleted, so these guards must warn rather than throw.
       (message) => this.logger.warn(message),
-      // Issue #2176 round 3: the re-create is what packs the composite id, so
-      // the masker has to reach IT rather than being used in this frame.
       maskSecrets
     );
     return {
       physicalId: createResult.physicalId,
       wasReplaced: true,
       ...(createResult.attributes && { attributes: createResult.attributes }),
-      // Forwarded, not re-derived: the re-create above is the call that
-      // narrowed, and this is the path the phantom drift actually reached
-      // users on — `update()` is the only entry a multi-destination bag can
-      // still get through, since create refuses it outright (issue #1591).
       ...(createResult.effectiveProperties && {
         effectiveProperties: createResult.effectiveProperties,
       }),
     };
   } catch (error) {
-    // Pass through cdkd-typed errors untouched (#1272): re-labelling an inner
-    // ProvisioningError replaces its precise message with this outer one.
-    // Accepted trade-off on the delete-then-create replacement path: a failed
-    // re-create now surfaces as its own `Failed to create ...` (physicalId
-    // undefined) rather than being relabelled `Failed to update ...`. The
-    // inner message is the more precise one; nothing reads
-    // ProvisioningError.physicalId.
     if (error instanceof CdkdError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
@@ -596,8 +454,6 @@ export async function deleteRoute(
   const [routeTableId, destination] = parts;
 
   try {
-    // The destination segment discriminates by shape: ':' = IPv6 CIDR,
-    // 'pl-' = managed prefix list, anything else = IPv4 CIDR.
     const destinationParam = destination?.includes(':')
       ? { DestinationIpv6CidrBlock: destination }
       : destination?.startsWith('pl-')
@@ -633,13 +489,9 @@ export async function deleteRoute(
   }
 }
 
-// ─── AWS::EC2::SubnetRouteTableAssociation ────────────────────────
-
 /**
- * `createSubnetRouteTableAssociation`'s pre-flight: every check it makes on
- * the bag before any AWS call. It makes no call, so a destroy-then-create
- * replacement runs it before deleting the old association (`refuseCreate`,
- * go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
+ * association.
  */
 export function createSubnetRouteTableAssociationPreflight(
   this: EC2Provider,
@@ -761,7 +613,6 @@ export async function deleteSubnetRouteTableAssociation(
   }
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const routeMethods = {
   createRouteTablePreflight,
   createRoutePreflight,
@@ -776,11 +627,7 @@ export const routeMethods = {
   deleteSubnetRouteTableAssociation,
 };
 
-/**
- * Whether `<routeTableId>|<destination>` names the route the bag does: the
- * same table, and the same network however either side spells it (EC2 acts on
- * the stored route for any spelling, go-to-k/cdkd#7980).
- */
+/** EC2 acts on the stored route for any spelling of the same network. */
 function routeIdNames(physicalId: string, routeTableId: string, destination: string): boolean {
   const [idTable, idDestination, ...rest] = physicalId.split('|');
   return (

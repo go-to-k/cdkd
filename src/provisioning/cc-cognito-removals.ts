@@ -34,8 +34,7 @@ function observedSetting(
   return model?.[key];
 }
 
-/** A rollback restores the last observed setting even when it was kept
- * outside the template. Never send an arbitrary value from persisted state. */
+/** Never send an arbitrary value from persisted state. */
 export async function restoreCognitoVerification(
   previous: Bag,
   desired: Record<string, unknown>,
@@ -49,8 +48,8 @@ export async function restoreCognitoVerification(
   const restored = context.restoredObservedProperties;
   const value = observedSetting(restored, physicalId);
   const explicit = has(previous, verification);
-  // Completed-op replay copies non-removable write-only EnabledMfas onto the restored
-  // side too. The verification setting can still need restoring in that case.
+  // Replay copies write-only `EnabledMfas` onto the restored side, so verification may still need
+  // restoring then.
   const factor = VERIFICATION_COMPANIONS.some(
     (key) => has(previous, key) && (!has(desired, key) || context.replayKeptProperties?.has(key))
   );
@@ -62,25 +61,19 @@ export async function restoreCognitoVerification(
     warn();
     return;
   }
-  // A failed attempt need not have reached AWS. Undo an explicit write
-  // only if still present, and a factor-only clear only if still absent.
   const model = await read();
   if (!model) throw new Error('Could not verify the Cognito user pool before rollback.');
   if (explicit ? model[verification] !== previous[verification] : has(model, verification)) return;
   if (validSetting(value)) {
     desired[verification] = value;
   } else {
-    // The captured pool had no requirement. Undo a newly added setting.
     before[verification] = previous[verification];
   }
 }
 
 /**
- * Cognito reads each verification message back twice. Removing just one
- * spelling leaves the other in Cloud Control's request model, so the update
- * succeeds with the previous text still live (#8325). Only remove a mirror
- * of a previously declared field. An add of the entire template already
- * replaces its members, and a remove of that object covers every child.
+ * Cognito reads each verification message back under two spellings: remove both or the old text
+ * stays live. Only mirror a previously declared field.
  */
 export async function withCognitoRemovals(
   patch: JsonPatchOp[],
@@ -95,9 +88,8 @@ export async function withCognitoRemovals(
     observedSetting(context.restoredObservedProperties, physicalId, 'MfaConfiguration') === 'OFF';
   patch = withCognitoMfaOff(patch, previous, desired, restoreOff);
   const observed = observedSetting(context?.observedBeforeUpdate, physicalId);
-  // A later deploy can introduce a factor after the template dropped the
-  // setting. CloudFormation clears even a setting first observed during a
-  // tag update (#8326). Protect changes made since that observation.
+  // CloudFormation clears a dropped setting even if first observed later; protect changes made
+  // since that observation.
   const late =
     !context?.replayingState &&
     !context?.desiredFromAwsReadback &&
@@ -143,28 +135,8 @@ export async function withCognitoRemovals(
 }
 
 /**
- * go-to-k/cdkd#8672: `MfaConfiguration` removed together with `EnabledMfas`.
- * CloudFormation turns MFA off and clears the software-token factor. Cloud
- * Control applies `remove /MfaConfiguration` to its read model and the
- * handler leaves MFA as it was (measured: `OPTIONAL` kept, the deploy
- * reporting success), and `EnabledMfas` is write-only, so no op names it.
- * The pair is sent as `MfaConfiguration: OFF` with `EnabledMfas: []`,
- * measured (us-east-1, 2026-12-20) to leave the pool as CloudFormation does:
- * MFA `OFF`, no software-token configuration. `OFF` alone left the
- * software-token factor enabled. Only that shape: the previous side held
- * both, the desired side holds neither, and the patch removes
- * `MfaConfiguration` (the write-only guard refuses the `EnabledMfas` removal
- * otherwise, `cc-write-only-removals.ts`). Measured with `SOFTWARE_TOKEN_MFA`
- * and with `SMS_MFA` (#8681: both engines ended at `OFF`, the pool's
- * `SmsConfiguration` kept).
- *
- * go-to-k/cdkd#8681: MFA `ON` / `OPTIONAL` with no `EnabledMfas` (an SMS
- * pool's default factor) keeps the plain removal. CloudFormation keeps MFA
- * there, and so does Cloud Control's `remove` (both levels measured
- * us-east-1 2026-12-20, with `SmsConfiguration` kept or removed beside it).
- * A rollback replay (`restoreOff`) instead puts back the `OFF` observed
- * before the failed deploy, sent alone (measured the same day: MFA `OFF`,
- * `SmsConfiguration` kept).
+ * Cloud Control's `remove /MfaConfiguration` leaves MFA on; if `EnabledMfas` goes too, send OFF
+ * with `EnabledMfas: []` (OFF alone keeps the token factor).
  */
 export function withCognitoMfaOff(
   patch: JsonPatchOp[],

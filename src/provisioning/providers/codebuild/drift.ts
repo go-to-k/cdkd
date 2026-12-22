@@ -7,27 +7,8 @@ import {
 const TYPE = 'AWS::CodeBuild::Project';
 
 /**
- * The project's pair canonicalizer: {@link withoutUnsentBatchReportMode}
- * (go-to-k/cdkd#7729), {@link withSecondaryAuthFromTemplate} and
- * {@link withoutUnmanagedTriggers} (go-to-k/cdkd#8510), then the
- * `EncryptionDisabled` rule below.
- *
- * Compare a project's `LogsConfig.S3Logs.EncryptionDisabled` with an ABSENT
- * value as `false`, the documented default (go-to-k/cdkd#6659).
- *
- * `BatchGetProjects` omitted `encryptionDisabled` for a project created
- * without a `logsConfig`, and reported `false` after `drift --revert` re-sent
- * the recorded `LogsConfig` without it (measured on real AWS). A baseline
- * captured before that write then read as drifted against the same live
- * setting on every run, and each revert sent the same block again.
- *
- * Only that absent / `false` pair is folded, by completing the absent side
- * with `false`: a `true` on either side is compared as before, so an
- * out-of-band change of the setting still drifts, and `drift --revert`, which
- * sends the returned baseline, sends the `false` explicitly. A side with no
- * `LogsConfig.S3Logs` object (a template baseline that declares none) is left
- * as it is: the comparator does not walk it there. Pure; returns both inputs
- * by identity when nothing applies.
+ * `BatchGetProjects` may omit S3Logs `encryptionDisabled` or report `false` for the same setting;
+ * compare absent as `false`.
  */
 export function canonicalizeDriftPair(
   resourceType: string,
@@ -48,26 +29,16 @@ export function canonicalizeDriftPair(
 }
 
 /**
- * go-to-k/cdkd#8510: complete each `SecondarySources` element of a baseline
- * captured before the read returned `Auth` (an element with no `Auth`) from
- * the template's element of the same `SourceIdentifier`. AWS echoes a sent
- * auth verbatim (measured), so a capture by the current read never lacks one
- * the template declares; and a list element cannot be named by
- * `getDriftLateReadPaths`. The template's value, not the live one, so a
- * change made before this baseline's capture is still reported; but a
- * template value holding a `{{resolve:...}}` reference or cdkd's mask is the
- * unresolved record, never what AWS holds, so that element is completed
- * from the live one (the late-read policy), never sent or compared as the
- * literal. Returns the input by identity when nothing applies.
+ * A template `{{resolve:...}}` or mask is not what AWS holds: complete from live, never send or
+ * compare the literal.
  */
 function withSecondaryAuthFromTemplate(
   bag: Record<string, unknown>,
   template: Record<string, unknown>,
   aws: Record<string, unknown>
 ): Record<string, unknown> {
-  // The current read always emits `Triggers`: a baseline holding it was not
-  // captured before the change, so an element without `Auth` there is an
-  // auth removed (or accepted as removed), never one the read missed.
+  // The current read always emits `Triggers`, so in a baseline that has it, a missing `Auth` was
+  // really removed.
   if ('Triggers' in bag) return bag;
   const recorded = bag['SecondarySources'];
   const declared = template['SecondarySources'];
@@ -90,25 +61,12 @@ function withSecondaryAuthFromTemplate(
         : declaredAuth;
     if (!isPlainObject(auth)) return element;
     changed = true;
-    // After the per-side pass, so an OAUTH `Resource` is withheld here too.
+    // This runs after the per-side pass, so strip an OAUTH `Resource` here too.
     return withoutOAuthResource({ ...element, Auth: structuredClone(auth) });
   });
   return changed ? { ...bag, SecondarySources: completed } : bag;
 }
 
-/**
- * go-to-k/cdkd#8510: complete a baseline captured before the read returned
- * the webhook (one with no `Triggers`: the current read always emits it) from
- * a template `Triggers` that names `Webhook`, so a webhook deleted or changed
- * out of band on an existing stack is reported. The members the template does
- * not declare take the live value (AWS fills a pull-request build policy on
- * every new webhook, measured), and the result is put through
- * {@link canonicalizeTriggers} like the per-side pass. A template naming no
- * `Webhook` manages nothing and completes nothing; one holding a
- * `{{resolve:...}}` reference or cdkd's mask is not what AWS holds, so it is
- * left uncompared until the next capture. Returns the input by identity when
- * nothing applies.
- */
 function withTriggersFromTemplate(
   bag: Record<string, unknown>,
   template: Record<string, unknown>,
@@ -120,8 +78,6 @@ function withTriggersFromTemplate(
   if (holdsDynamicReference(declared) || mentionsMask(declared)) return bag;
   const live = aws['Triggers'];
   const webhook = coerceCfnBoolean(declared['Webhook']);
-  // Object members merge member-wise: a declared `ScopeConfiguration` naming
-  // only `Name` keeps the `Scope` cdkd sent for it (GITHUB_ORGANIZATION).
   let completed: Record<string, unknown> = structuredClone(declared);
   if (webhook === true && isPlainObject(live) && live['Webhook'] === true) {
     completed = structuredClone(live);
@@ -134,12 +90,6 @@ function withTriggersFromTemplate(
   return { ...bag, Triggers: canonicalizeTriggers(completed) };
 }
 
-/**
- * go-to-k/cdkd#8510: a `Triggers` naming no `Webhook` leaves the webhook
- * unmanaged (`readTriggers`: no webhook call runs, as CloudFormation), so a
- * baseline holding one (a template baseline: the read always names
- * `Webhook`) compares neither side's `Triggers`.
- */
 function withoutUnmanagedTriggers(
   baseline: Record<string, unknown>,
   aws: Record<string, unknown>
@@ -152,21 +102,8 @@ function withoutUnmanagedTriggers(
 }
 
 /**
- * go-to-k/cdkd#8510: one side's spellings that mean the same to CodeBuild,
- * applied to both sides (`canonicalizeDriftProperties`):
- *
- * - `Triggers`: with `Webhook: false` only `Webhook` is compared; a filter's `ExcludeMatchedPattern: false` (CreateWebhook fills
- *   it), `BuildType: BUILD` (the default CloudFormation's own UpdateWebhook
- *   sends for an undeclared one, while CreateWebhook leaves it unset) and an
- *   empty `FilterGroups` (what UpdateWebhook sends for none, while
- *   CreateWebhook leaves it unset) are dropped; a string `Webhook` /
- *   `ExcludeMatchedPattern` is compared as the boolean.
- * - An `OAUTH` source auth (`Source`, each `SecondarySources` element) is
- *   compared on its `Type` only: its read is unmeasured (an account-level
- *   OAuth connection), and a `Resource` there is no ARN, so it is never
- *   printed.
- *
- * Returns the input by identity when nothing applies.
+ * CreateWebhook and UpdateWebhook read back different spellings of the same defaults. An OAUTH
+ * `Resource` is never printed.
  */
 export function canonicalizeDriftProperties(
   resourceType: string,
@@ -190,12 +127,7 @@ export function canonicalizeDriftProperties(
   return out;
 }
 
-/**
- * A secondary source's `ReportBuildStatus` / `InsecureSsl` at `false`, which
- * `BatchGetProjects` fills on a GITHUB secondary source declaring neither
- * (measured): a list element compares whole, so a template baseline's element
- * would differ from every read.
- */
+/** `BatchGetProjects` fills `false` for these on a GITHUB secondary source that declares neither. */
 function withoutSecondaryDefaults(source: unknown): unknown {
   if (!isPlainObject(source)) return source;
   let out = source;
@@ -208,7 +140,6 @@ function withoutSecondaryDefaults(source: unknown): unknown {
   return out;
 }
 
-/** A `{{resolve:...}}` reference in any string leaf of `value`. */
 function holdsDynamicReference(value: unknown): boolean {
   if (typeof value === 'string') return mentionsDynamicReference(value);
   if (Array.isArray(value)) return value.some(holdsDynamicReference);
@@ -228,8 +159,6 @@ function canonicalizeTriggers(triggers: unknown): unknown {
   if (!isPlainObject(triggers)) return triggers;
   let out = triggers;
   const webhook = coerceCfnBoolean(triggers['Webhook']);
-  // No webhook: `readTriggers` sends nothing for the other members, and there
-  // is no webhook to hold them.
   if (webhook === false) {
     return Object.keys(triggers).length === 1 && triggers['Webhook'] === false
       ? triggers
@@ -273,36 +202,14 @@ function canonicalizeTriggers(triggers: unknown): unknown {
 }
 
 /**
- * Whether a CFn `Source` block reports build status to the source provider,
- * the one case where CodeBuild accepts `BuildBatchConfig.BatchReportMode`
- * (go-to-k/cdkd#7729). The value may arrive as the string `"true"`.
- *
- * PRIMARY source only: a direct `CreateProject` (us-east-1) with a NO_SOURCE
- * or CODECOMMIT primary and a GITHUB `SecondarySources` entry reporting build
- * status was refused with the same "Cannot override batch report mode when
- * 'Report build statuses to source provider ...' is not selected", while the
- * same project without the mode was created.
- *
- * Source TYPE is not consulted. Only GITHUB was measured (CloudFormation kept
- * the mode with `ReportBuildStatus: true`); GITHUB_ENTERPRISE, BITBUCKET and
- * GITLAB(_SELF_MANAGED) need accounts this repo cannot measure with. They are
- * treated alike on the basis of AWS's refusal text, which names the
- * report-build-status setting and no source type.
+ * CodeBuild accepts `BatchReportMode` only when the PRIMARY source reports build status; secondary
+ * sources do not count.
  */
 export function sourceReportsBuildStatus(source: unknown): boolean {
   if (!isPlainObject(source)) return false;
   return coerceCfnBoolean(source['ReportBuildStatus']) === true;
 }
 
-/**
- * Drop `BuildBatchConfig.BatchReportMode` from a baseline whose primary
- * `Source` does not report build status (go-to-k/cdkd#7729). `mapProperties`
- * never sends it there, as CloudFormation does not, so the live project never
- * holds it, and a template baseline that declares it would read as drifted on
- * every run. Dropping it from the baseline changes nothing `drift --revert`
- * sends, since the mapper omits it either way. Returns the input by identity
- * when nothing applies.
- */
 function withoutUnsentBatchReportMode(bag: Record<string, unknown>): Record<string, unknown> {
   const batch = bag['BuildBatchConfig'];
   if (!isPlainObject(batch) || !('BatchReportMode' in batch)) return bag;

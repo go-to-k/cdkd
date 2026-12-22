@@ -1,19 +1,4 @@
-/**
- * #8040 batch 11, us-east-1. Each comparison removed one property through
- * Cloud Control (an SDK-backed type moved there with `--recreate-via-cc-api`
- * and held with `--pin-cc-api`) and through CloudFormation, and read the
- * service API before and after. Types measured in an earlier batch keep their
- * rows there and use the constants below.
- *
- * A refusal is unconditional only where no sibling can lift it. Where a
- * sibling's presence lifts it, the row is refused only in the measured shape
- * (`onlyWhileDeclared` / `onlyWhileUndeclared`); where a sibling's change in
- * the same deploy gives the handler something to send, only while that
- * sibling is unchanged (`onlyWhileSetUnchanged`); where any other sibling
- * value or the removed value decides, the row stays unmeasured.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-11 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-11 (dated in scripts/cfn-verdicts.ts) */
 import { KEPT_13, RESET_13, refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -26,7 +11,6 @@ type Condition = Pick<
   'onlyWhileDeclared' | 'onlyWhileUndeclared' | 'onlyWhileSetUnchanged'
 >;
 
-/** CloudFormation failed the removal (a Cloud Control-only type); Cloud Control failed it or reported success while AWS kept the value. */
 export function refused11(
   cause: string,
   nextStep: string,
@@ -35,7 +19,6 @@ export function refused11(
   return { ...BATCH_11, verdict: 'refuse-cfn-fails', cause, nextStep, ...when };
 }
 
-/** As {@link refused11}, on a type whose SDK provider decides its own route. */
 export function refusedViaCc11(
   cause: string,
   nextStep: string,
@@ -44,11 +27,6 @@ export function refusedViaCc11(
   return { ...refused11(cause, nextStep, when), onlyViaCloudControl: true };
 }
 
-/**
- * CloudFormation completed the removal and AWS kept the value, while the
- * Cloud Control `remove` failed (#8169): the update leaves the key out of
- * its patch.
- */
 export function omitted11(
   reason: string,
   onlyWhileUndeclared?: readonly string[]
@@ -61,17 +39,10 @@ export function omitted11(
   };
 }
 
-// #8718: the read model nests the read-only SecretArn under MasterUserSecret,
-// so Cloud Control rejects the `remove` ("Invalid patch update:
-// readOnlyProperties"). CloudFormation keeps the secret and its key.
 export const MASTER_USER_SECRET_11 = omitted11(
   "Cloud Control's remove drops the read-only MasterUserSecret.SecretArn AWS holds and fails; CloudFormation keeps the secret and its key"
 );
 
-// Route 53 needs one routing policy on a record with a SetIdentifier; the
-// combined removal with SetIdentifier completes on both engines. AWS also
-// names GeoProximityLocation, which the RecordSet schema does not declare at
-// the top level (only RecordSetGroup's records carry it), so no template swaps to it.
 const ROUTING_POLICIES = [
   'AZAffinity',
   'CidrRoutingConfig',

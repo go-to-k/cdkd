@@ -17,46 +17,20 @@ import type { CloudFormationTemplate, TemplateResource } from '../../../types/re
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type { ImportOutcome, ImportRow } from './types.js';
 
-/**
- * go-to-k/cdkd#7402 — a `--migrate-from-cloudformation` import adopts each
- * resource that only the DEPLOYED template declares: the code removed it after
- * the last `cdk deploy`, so the next `cdk deploy` would have deleted it.
- *
- * Before this, such a resource got the Retain policy with every other row, was
- * left in AWS when the stack was deleted, and had no state record: neither
- * tool managed it any more, and nothing named it. Adopting it with its
- * deployed definition (`Properties`, `DependsOn`, `DeletionPolicy`,
- * `UpdateReplacePolicy`, read before the Retain update) gives it a record, so
- * the next `cdkd diff` shows it as a removal (an orphan when its deployed
- * policy keeps it) and `cdkd deploy` deletes it, as CloudFormation would.
- *
- * One that cannot be adopted (its deployed properties do not resolve against
- * this stack, its type has no import, the import fails) is WARNED, naming it,
- * before the confirmation.
- */
-
-/** A resource only the deployed template declares, with the physical id CloudFormation holds. */
 export interface DeployedOnlyResource {
   logicalId: string;
-  /** Its deployed definition, as the migration records it. */
   resource: TemplateResource;
   physicalId: string;
-  /** A line prints `physicalId` as the mask ({@link idReadsSecret}). */
   idFromSecret: boolean;
-  /**
-   * The deployed template carries cdkd's injected Retain on every row (a re-run
-   * after an earlier migration's Retain update), so the recorded `Retain` may
-   * not be the user's policy.
-   */
+  /** The deployed Retain may be cdkd's own injection from an earlier run, not the user's policy. */
   policyMayBeInjected?: true;
 }
 
-/** One that cannot be adopted, and why (no template value in `reason`). */
+/** `reason` must hold no template value. */
 export interface BlockedDeployedOnlyResource {
   logicalId: string;
   resourceType: string;
   physicalId: string;
-  /** A line prints `physicalId` as the mask ({@link idReadsSecret}). */
   idFromSecret: boolean;
   reason: string;
 }
@@ -78,12 +52,8 @@ function section(template: CloudFormationTemplate, name: string): Record<string,
 }
 
 /**
- * Whether a line must print a deployed-only resource's physical id as the
- * mask: its deployed properties read a dynamic reference or a `NoEcho` source
- * (a parameter, or an attribute through `Fn::GetAtt` / `Fn::Sub`,
- * go-to-k/cdkd#7422; {@link migrationNoEchoSources}), so its name may be built
- * from one, and CloudFormation's id spells it resolved. Otherwise a line
- * prints it as {@link displayPhysicalId} does.
+ * CloudFormation's physical id spells secrets resolved, so mask it when the properties read a
+ * secret or NoEcho source.
  */
 function idReadsSecret(properties: unknown, noEchoSources: NoEchoPositionSources): boolean {
   return (
@@ -92,12 +62,6 @@ function idReadsSecret(properties: unknown, noEchoSources: NoEchoPositionSources
   );
 }
 
-/**
- * Whether every row of `deployedTemplate` (nested-stack rows aside, which the
- * injection skips) holds `DeletionPolicy` AND `UpdateReplacePolicy` `Retain`:
- * the shape cdkd's Retain update leaves, so on a re-run its policies cannot be
- * told from the user's.
- */
 function policiesLookInjected(deployedTemplate: CloudFormationTemplate): boolean {
   const rows = Object.values(section(deployedTemplate, 'Resources')).filter(
     (row): row is Record<string, unknown> =>
@@ -113,7 +77,6 @@ function policiesLookInjected(deployedTemplate: CloudFormationTemplate): boolean
   );
 }
 
-/** `entry` with its `DependsOn` kept only for the ids in `recorded`. */
 function withRecordedDependsOn(
   entry: DeployedOnlyResource,
   recorded: ReadonlySet<string>
@@ -130,33 +93,13 @@ function withRecordedDependsOn(
 }
 
 /**
- * The resources `deployedTemplate` declares and `synthTemplate` does not,
- * split into those the migration adopts and those it cannot.
- *
- * Only a row CloudFormation holds a physical id for (`cfnMapping`, its
- * `DescribeStackResources` answer) counts: one whose `Condition` was false was
- * never created. `AWS::CDK::Metadata` is no AWS resource, and a nested-stack
- * row is `validateNestedStackShape`'s refusal, so neither counts either.
- *
- * A row is adoptable when its deployed properties resolve against the
- * synthesized template's sections the way any deployed properties must
- * ({@link deployedPropertiesBlocker}), a reference to another adoptable
- * deployed-only row included; a row referring to one that is not adoptable is
- * not adoptable either. The recorded definition drops the row's `Condition`
- * (it held, since the resource exists) and any `DependsOn` naming a row the
- * record will not hold.
- *
- * `deployedTemplate` must be the template as CloudFormation held it BEFORE
- * cdkd's Retain update: its policies are what the record keeps. When it
- * already carries that update's shape (a re-run), each row is marked
- * `policyMayBeInjected` and records `Retain`, which keeps it in AWS: an
- * injected policy is never read as the user's choice to delete.
+ * `deployedTemplate` must be read before cdkd's Retain update: its policies are what the record
+ * keeps.
  */
 export function planDeployedOnlyResources(
   synthTemplate: CloudFormationTemplate,
   deployedTemplate: CloudFormationTemplate,
   cfnMapping: ReadonlyMap<string, string>,
-  /** A nested child's parent-fed secret parameters (go-to-k/cdkd#7449). */
   inheritedNoEchoParameters: ReadonlySet<string> = new Set()
 ): DeployedOnlyPlan {
   const synthResources = section(synthTemplate, 'Resources');
@@ -220,8 +163,6 @@ export function planDeployedOnlyResources(
     });
   }
 
-  // Drop each candidate whose properties do not resolve, against the
-  // candidates still standing, until none is dropped.
   let changed = true;
   while (changed) {
     changed = false;
@@ -253,10 +194,6 @@ export function planDeployedOnlyResources(
   return { adoptable, blocked };
 }
 
-/**
- * `template` with each adoptable deployed-only resource's deployed definition
- * added to its `Resources`, so the state record is built from it.
- */
 export function withDeployedOnlyResources(
   template: CloudFormationTemplate,
   adoptable: readonly DeployedOnlyResource[]
@@ -273,12 +210,10 @@ export function withDeployedOnlyResources(
 const UNADOPTED_REASON: Record<Exclude<ImportOutcome, 'imported'>, string> = {
   'skipped-no-impl': 'cdkd has no import for its type',
   'skipped-not-found': 'its provider did not find it in AWS',
-  // Unreachable: a migration imports the whole stack.
   'skipped-out-of-scope': 'it was out of scope',
   failed: 'its import failed (the error is logged above)',
 };
 
-/** What the next `cdkd deploy` does with an adopted deployed-only resource. */
 export function removedFromCodeNote(
   entry: Pick<DeployedOnlyResource, 'resource' | 'policyMayBeInjected'>
 ): string {
@@ -295,12 +230,6 @@ export function removedFromCodeNote(
     : `removed from the code after the last 'cdk deploy': the next 'cdkd deploy' deletes it`;
 }
 
-/**
- * A deployed-only `row` as the plan prints it: an adopted one with the note
- * {@link removedFromCodeNote} gives it; any other with cdkd's reason, never
- * the row's own (a not-found row's offers `--resource`, which refuses a
- * logical id the synthesized template does not declare).
- */
 export function withRemovedFromCodeNote(row: ImportRow, entry: DeployedOnlyResource): ImportRow {
   if (row.outcome === 'imported') {
     return {
@@ -313,13 +242,6 @@ export function withRemovedFromCodeNote(row: ImportRow, entry: DeployedOnlyResou
   return { ...row, reason: `removed from the code; ${UNADOPTED_REASON[row.outcome]}` };
 }
 
-/**
- * The plan and rows once the dispatch has run: an adoptable row that did not
- * import leaves the deployed-only rows whose properties reference it (directly
- * or through another) unresolvable, so those move to `blocked` and their rows
- * are dropped, never recorded with a reference to an id state does not hold.
- * `adopted` is the ids whose records the run writes, for the overlay to admit.
- */
 export function settleDeployedOnly(
   plan: DeployedOnlyPlan,
   rows: readonly ImportRow[],
@@ -369,9 +291,6 @@ export function settleDeployedOnly(
       changed = true;
     }
   }
-  // A DependsOn naming a row this run does not record (dropped above, failed,
-  // a template row that did not import, or one recorded by another row) goes
-  // too, as the plan dropped the rest.
   const recorded = new Set([...imported].filter((id) => !dropped.has(id)));
   return {
     plan: {
@@ -385,17 +304,6 @@ export function settleDeployedOnly(
   };
 }
 
-/**
- * `rows` without each adopted deployed-only row whose AWS resource a
- * template row this run imported records too (same type and physical id):
- * the code renamed its logical id and the import found it under the new one
- * (a `--resource` value, or a lookup by its name). Recording it twice would
- * make the next deploy delete, as a removal, the resource the new id still
- * manages. Each dropped row is named at info level; it is not unmanaged.
- * `elsewhere` holds what the stacks walked before this one recorded
- * (`deployed-only-cross-stack.ts`): the code may have MOVED the resource
- * between a stack and a nested stack.
- */
 export function withoutRowsHeldByTemplateRows(
   logger: Pick<ConsoleLogger, 'info'>,
   rows: readonly ImportRow[],
@@ -425,17 +333,11 @@ export function withoutRowsHeldByTemplateRows(
   });
 }
 
-/**
- * Warn, naming each one, about deployed-only resources this migration leaves
- * in AWS with no record: `blocked` ones, and adoptable ones whose import did
- * not succeed (`rows`). Returns how many were warned about.
- */
 export function warnUnadoptedDeployedOnly(
   logger: Pick<ConsoleLogger, 'warn'>,
   plan: DeployedOnlyPlan,
   rows: readonly ImportRow[],
   stackLabel: string,
-  /** Ids warned about by an earlier call (a re-dispatch): counted, not repeated. Updated. */
   alreadyWarned: Set<string> = new Set()
 ): number {
   const left: BlockedDeployedOnlyResource[] = [...plan.blocked];
@@ -447,8 +349,8 @@ export function warnUnadoptedDeployedOnly(
       resourceType: resource.Type,
       physicalId,
       idFromSecret,
-      // Never the row's own reason: a not-found row's offers `--resource`,
-      // which refuses a logical id the synthesized template does not declare.
+      // Never use the row's own reason: it suggests `--resource`, which rejects ids absent from
+      // the synthesized template.
       reason: UNADOPTED_REASON[row.outcome],
     });
   }
@@ -464,8 +366,6 @@ export function warnUnadoptedDeployedOnly(
         `neither CloudFormation nor cdkd. Delete it yourself if you no longer need it.`
     );
   }
-  // A re-run over a stack an earlier run already gave the Retain policy: the
-  // record keeps that Retain (never read as a choice to delete), said once.
   const kept = plan.adoptable.filter(
     (r) =>
       r.policyMayBeInjected === true &&
@@ -484,12 +384,6 @@ export function warnUnadoptedDeployedOnly(
   return left.length;
 }
 
-/**
- * How many of a stack's template rows CloudFormation held (`held`, its
- * `DescribeStackResources` answer) this run recorded none for: what the
- * retirement leaves with no record. A row the code added after the last
- * deploy is not one: nothing in AWS is CloudFormation's for it.
- */
 export function unmanagedTemplateRows(
   resources: readonly { logicalId: string }[],
   rows: readonly ImportRow[],
@@ -499,10 +393,6 @@ export function unmanagedTemplateRows(
   return resources.filter((r) => held.has(r.logicalId) && !imported.has(r.logicalId)).length;
 }
 
-/**
- * `template` with each adopted row's `DependsOn` replaced by the settled one
- * ({@link settleDeployedOnly}), so no record depends on an id state lacks.
- */
 export function withSettledDependsOn(
   template: CloudFormationTemplate,
   adoptable: readonly DeployedOnlyResource[]

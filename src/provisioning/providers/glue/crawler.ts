@@ -60,15 +60,8 @@ import { crawlerReadResourceAbsence } from './absence.js';
 import { CRAWLER_KEYS } from './readback-keys.js';
 
 /**
- * Crawler properties whose REMOVAL from the template cdkd leaves in place
- * (issue #1160). `UpdateCrawler` keeps a field it is not sent, and cdkd sends
- * no reset, because CloudFormation keeps them too (CFn A/B us-east-1
- * 2026-10-21: all ten schema properties removed at once, with no other change
- * and again beside a `Targets` change, left every live value, and the
- * handler's `UpdateCrawler` carried only Name, Role and Targets).
- * `LineageConfiguration` is not in the
- * CloudFormation schema at all (early validation refuses it); `UpdateCrawler`
- * keeps it the same way.
+ * UpdateCrawler keeps a field it is not sent, and CloudFormation keeps its own properties too
+ * (LineageConfiguration is not one): send no reset.
  */
 export const CRAWLER_LEFT_IN_PLACE_ON_REMOVAL = [
   'DatabaseName',
@@ -85,12 +78,8 @@ export const CRAWLER_LEFT_IN_PLACE_ON_REMOVAL = [
 ] as const;
 
 /**
- * The ONE warning line for {@link CRAWLER_LEFT_IN_PLACE_ON_REMOVAL} removals.
- * Names are template-borne, so they go through `safeMsg`. The deploy line
- * says CloudFormation keeps the value too (the CFn A/B above), but only when
- * every name is a CloudFormation property: `LineageConfiguration` is not one.
- * A rollback revert restores an earlier state record, so there the property
- * is one the failed deploy ADDED, and the line says that instead.
+ * LineageConfiguration is not a CloudFormation property, so the CloudFormation claim must not
+ * cover it.
  */
 const crawlerLeftInPlaceWarning = (
   logicalId: string,
@@ -107,11 +96,7 @@ const crawlerLeftInPlaceWarning = (
     : safeMsg`${logicalId} (AWS::Glue::Crawler): ${subject} ${names.join(', ')} ${one ? 'was' : 'were'} removed from the template and ${one ? 'keeps its' : 'keep their'} current AWS value${cfnKeeps}; UpdateCrawler keeps a setting it is not sent. Declare the intended value explicitly to change it.`;
 };
 
-/**
- * go-to-k/cdkd#5487: the top-level keys `UpdateCrawler` sends (`Role`,
- * `Targets` and `buildCrawlerCommonFields`'s), each marked unsettled before
- * the call when it changes.
- */
+/** Must match the keys UpdateCrawler sends (`Role`, `Targets`, `buildCrawlerCommonFields`). */
 const CRAWLER_UPDATE_KEYS = [
   'Role',
   'Targets',
@@ -128,7 +113,6 @@ const CRAWLER_UPDATE_KEYS = [
   'TablePrefix',
 ] as const;
 
-/** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function crawlerWrapMaskedError(
   this: GlueCrawlerProvider,
   mask: MaskerFn,
@@ -147,7 +131,6 @@ export function crawlerGetClient(this: GlueCrawlerProvider): GlueClient {
   return this.client;
 }
 
-/** The main create's client (issue #4639); see {@link newGlueClients}. */
 export function crawlerGetCreateClient(this: GlueCrawlerProvider): GlueClient {
   this.getClient();
   return this.createClient as GlueClient;
@@ -163,7 +146,6 @@ export function crawlerGetStsClient(this: GlueCrawlerProvider): STSClient {
   return this.stsClient;
 }
 
-/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
 export function crawlerCreatePreflight(
   this: GlueCrawlerProvider,
   logicalId: string,
@@ -171,7 +153,6 @@ export function crawlerCreatePreflight(
   properties: Record<string, unknown>,
   _context?: CreateContext
 ) {
-  // go-to-k/cdkd#5095, as the Glue job's create.
   const name =
     (properties['Name'] as string | undefined) ?? generatedNameFor('AWS::Glue::Crawler', logicalId);
   const role = properties['Role'] as string | undefined;
@@ -190,7 +171,6 @@ export function crawlerCreatePreflight(
       logicalId
     );
   }
-  // go-to-k/cdkd#4073: a malformed Tags is refused before any call.
   const tags = desiredGlueTags(properties['Tags'], resourceType, logicalId);
   return { name, role, targets, tags };
 }
@@ -202,7 +182,6 @@ export async function crawlerCreate(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -255,7 +234,6 @@ export async function crawlerUpdate(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // Issue #2177 -- the recorded name is a needle too after a rotated secret.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -263,7 +241,6 @@ export async function crawlerUpdate(
   );
   const { value: v } = log;
   log.debug(`Updating Glue Crawler ${logicalId}: ${v(physicalId)}`);
-  // go-to-k/cdkd#4073: a malformed desired Tags is refused before any call.
   desiredGlueTags(properties['Tags'], resourceType, logicalId, physicalId);
   const markUnsettled = (key: string): void => context?.markUnsettled?.(key);
   try {
@@ -283,8 +260,6 @@ export async function crawlerUpdate(
     try {
       await this.getClient().send(new UpdateCrawlerCommand(updateInput));
     } catch (err) {
-      // UpdateCrawler rejects a mid-run crawler with CrawlerRunningException.
-      // Stop it, wait for it to settle, then retry the update.
       if (err instanceof CrawlerRunningException) {
         log.debug(`Glue Crawler ${v(physicalId)} is running; stopping before update and retrying`);
         await this.stopCrawlerAndWait(physicalId, log);
@@ -308,14 +283,7 @@ export async function crawlerUpdate(
       }
     );
 
-    // Issue #1160: a CRAWLER_LEFT_IN_PLACE_ON_REMOVAL property removed from
-    // the desired side is simply not sent, as CloudFormation does. Named
-    // once, and only after the update SUCCEEDED (the shared caller's warning
-    // has the same timing). Not on `drift --revert`: its previous side is an
-    // AWS readback, so a key the desired side lacks was never removed from a
-    // template.
     if (!context?.desiredFromAwsReadback) {
-      // A direct call (no caller context) diffs the previous template itself.
       const removed = context?.removedProperties;
       const leftInPlace: string[] = [];
       for (const key of CRAWLER_LEFT_IN_PLACE_ON_REMOVAL) {
@@ -362,14 +330,11 @@ export async function crawlerDelete(
   _properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void> {
-  // go-to-k/cdkd#2007: the crawler name can be secret-derived.
   const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
   const { value: v } = log;
   log.debug(`Deleting Glue Crawler ${logicalId}: ${v(physicalId)}`);
-  // go-to-k/cdkd#2613: the physical id is a NAME, so a client in another
-  // region than the state record would stop and delete a same-named crawler
-  // cdkd does not manage. Refuse before any call, not only on NotFound; the
-  // client's region is resolved only when there is one to compare with.
+  // The physical id is a name: check the region before any call, or a same-named crawler could be
+  // deleted.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -387,12 +352,6 @@ export async function crawlerDelete(
       log.debug(`Glue Crawler ${v(physicalId)} does not exist, skipping deletion`);
       return;
     }
-    // A crawler that is mid-run rejects DeleteCrawler with
-    // CrawlerRunningException. Stop it, wait for it to settle, then retry the
-    // delete so destroy does not fail on an actively-crawling crawler.
-    // A failure of the retry goes through the same wrap rather than escaping
-    // raw, so its AWS text is withheld from the thrown message too
-    // (go-to-k/cdkd#2319).
     let failure: unknown = error;
     if (error instanceof CrawlerRunningException) {
       log.debug(`Glue Crawler ${v(physicalId)} is running; stopping before delete and retrying`);
@@ -401,8 +360,6 @@ export async function crawlerDelete(
         await this.getClient().send(new DeleteCrawlerCommand({ Name: physicalId }));
         return;
       } catch (retryError) {
-        // Gone between the stop and the retry: the region was confirmed
-        // before the first call, so this is ordinary idempotency.
         if (retryError instanceof EntityNotFoundException) {
           log.debug(`Glue Crawler ${v(physicalId)} does not exist, skipping deletion`);
           return;
@@ -423,27 +380,17 @@ export async function crawlerDelete(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Only the typed not-found means gone; other errors naming NotFound must not read as "already
+    // deleted".
     throw failure instanceof Error && failure.name.includes('NotFound')
       ? markNotGone(thrown)
       : thrown;
   }
 }
 
-/**
- * Stop a running crawler and poll until it leaves the RUNNING / STOPPING
- * state (or until {@link CRAWLER_STOP_MAX_ATTEMPTS} is exhausted). Tolerates a
- * CrawlerStoppingException / "not running" race (the crawler may have just
- * finished on its own) so callers can unconditionally retry their delete /
- * update afterwards.
- */
 export async function stopCrawlerAndWait(
   this: GlueCrawlerProvider,
   physicalId: string,
-  // An update passes its masked sink (issue #2177), `delete()` one over its
-  // `DeleteContext.maskSecrets` (#2007).
   log: Pick<MaskedLogSinks, 'debug' | 'value'> = {
     debug: (message) => this.logger.debug(message),
     value: (value) => String(value),
@@ -452,8 +399,6 @@ export async function stopCrawlerAndWait(
   try {
     await this.getClient().send(new StopCrawlerCommand({ Name: physicalId }));
   } catch (err) {
-    // CrawlerNotRunningException / CrawlerStoppingException etc. mean the
-    // crawler is already stopping or stopped — nothing to do but wait it out.
     log.debug(
       `StopCrawler for ${log.value(physicalId)} returned ${
         err instanceof Error ? err.name : safeStringify(err)
@@ -467,7 +412,6 @@ export async function stopCrawlerAndWait(
       if (state !== 'RUNNING' && state !== 'STOPPING') return;
     } catch (err) {
       if (err instanceof EntityNotFoundException) return;
-      // Inconclusive read — keep polling until the attempt budget is gone.
     }
     await sleep(CRAWLER_STOP_POLL_INTERVAL_MS);
   }
@@ -505,15 +449,11 @@ export async function crawlerReadCurrentState(
   const result: Record<string, unknown> = {
     Name: crawler.Name ?? physicalId,
     Role: crawler.Role ?? '',
-    // SDK `DynamoDBTarget.{scanAll,scanRate}` -> the CFn `ScanAll` / `ScanRate`
-    // spelling recorded in state, so drift compares like with like.
     Targets: crawler.Targets
       ? toCfnCrawlerTargets(pickDefined(crawler.Targets as Record<string, unknown>))
       : {},
     DatabaseName: crawler.DatabaseName ?? '',
     Description: crawler.Description ?? '',
-    // CFn `Schedule` is the structured wrapper; reverse-map from the
-    // SDK's `Schedule { ScheduleExpression, State }` Description shape.
     Schedule: crawler.Schedule?.ScheduleExpression
       ? { ScheduleExpression: crawler.Schedule.ScheduleExpression }
       : {},
@@ -545,11 +485,6 @@ export async function crawlerReadCurrentState(
   return result;
 }
 
-/**
- * Start (or stop) a crawler's schedule. Exposed for downstream tooling
- * — not part of `update()` because AWS treats schedule activation as a
- * separate side-effect from crawler config update.
- */
 export async function crawlerStartSchedule(
   this: GlueCrawlerProvider,
   physicalId: string
@@ -564,7 +499,6 @@ export async function crawlerStopSchedule(
   await this.getClient().send(new StopCrawlerScheduleCommand({ CrawlerName: physicalId }));
 }
 
-/** The crawler ARN `TagResource` / `UntagResource` target. */
 export function crawlerResourceArn(this: GlueCrawlerProvider, physicalId: string): Promise<string> {
   return buildGlueResourceArn(
     this.getClient(),
@@ -591,7 +525,6 @@ export async function crawlerImport(
 }
 
 export const crawlerMethods = {
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => CRAWLER_KEYS,
   stopCrawlerAndWait,
   refuseCreate: crawlerCreatePreflight,

@@ -5,16 +5,6 @@ import type { ResourceState } from '../../../types/state.js';
 import type { DiffTreeNode } from './types.js';
 import { SECURITY_TABLE_WITHHELD, mixesDynamicReference } from './passed-secret-display.js';
 
-/**
- * go-to-k/cdkd#7097 (the deleted-subtree note): a nested row DELETED from the
- * template is diffed against an empty template, so no provenance reaches its
- * child and a REMOVE row printed a piece of a secret its child records hold
- * (a mixed parameter's text, a tainted import's value). The evidence left is
- * the row's RECORD: its stored `Parameters`. When one of them mixes a dynamic
- * reference with other text, or carries a value this run's cross-stack
- * preview marks as secret-derived, every value the deleted subtree prints is
- * shown as `***`. Display only: the rows are still reported.
- */
 export function deletedRowRecordTainted(
   record: ResourceState,
   preview: CrossStackPreview | undefined
@@ -35,7 +25,6 @@ export function deletedRowRecordTainted(
   });
 }
 
-/** `value` with every string leaf (and key) shown as `***`. */
 function maskLeaves(value: unknown): unknown {
   if (typeof value === 'string') return SECRET_MASK;
   if (Array.isArray(value)) return value.map(maskLeaves);
@@ -47,7 +36,6 @@ function maskLeaves(value: unknown): unknown {
   return value;
 }
 
-/** Mask every printed value of `node` and its children, in place. */
 export function maskDeletedSubtree(node: DiffTreeNode): void {
   for (const [logicalId, change] of node.changes) {
     node.changes.set(logicalId, {
@@ -72,7 +60,6 @@ export function maskDeletedSubtree(node: DiffTreeNode): void {
     ...('oldValue' in oc && { oldValue: maskLeaves(oc.oldValue) }),
     ...('newValue' in oc && { newValue: maskLeaves(oc.newValue) }),
   }));
-  // The IAM / security-group table prints the removed statements' values.
   const securityDiff = node.securityDiff;
   if (securityDiff !== undefined) {
     node.securityDiff = async (allowance) => {

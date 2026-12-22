@@ -7,20 +7,14 @@ import type {
 import { isPlainObject } from './shared.js';
 
 /**
- * go-to-k/cdkd#2762: S3 reads a bucket that never set ABAC as `Disabled`, and
- * CloudFormation sends `Disabled` when a template drops `AbacStatus` (measured
- * 2026-11-01), so an undeclared value is that one.
+ * S3 reads never-set ABAC as `Disabled`, and CloudFormation sends `Disabled` when a template drops
+ * `AbacStatus`.
  */
 export const ABAC_DISABLED = 'Disabled';
 export const ABAC_ENABLED = 'Enabled';
 
-/** The table states of a CFn `MetadataConfiguration`; an undeclared one is off. */
 export const METADATA_TABLE_DISABLED = 'DISABLED';
 export const METADATA_TABLE_ENABLED = 'ENABLED';
-/**
- * CloudFormation took 33 seconds over a journal and an inventory table
- * (measured 2026-11-01); the budget only bounds a table that never settles.
- */
 export const METADATA_TABLE_POLL_MS = 2_000;
 export const METADATA_TABLE_BUDGET_MS = 5 * 60_000;
 
@@ -33,10 +27,8 @@ export function metadataBag(value: unknown): Record<string, unknown> | undefined
 }
 
 /**
- * Why a declared `MetadataConfiguration` cannot be sent, or `undefined`. It runs
- * before anything reads the value, because a non-object would otherwise read
- * as a removal and delete the live configuration
- * (docs/provider-rules.md, "Never infer a default from a possibly-malformed value").
+ * Run before anything reads the value: a non-object would read as a removal and delete the live
+ * configuration.
  */
 export function metadataConfigurationRefusal(value: unknown): string | undefined {
   if (value === undefined) return undefined;
@@ -90,11 +82,6 @@ export function metadataEncryptionToSdk(
   };
 }
 
-/**
- * CFn `MetadataConfiguration` -> the SDK's, carrying only what a caller can
- * set: the CFn schema marks `Destination` and every `TableName` / `TableArn`
- * read-only. A declared `Days` may arrive as a string through a parameter.
- */
 export function metadataConfigurationToSdk(config: Record<string, unknown>): MetadataConfiguration {
   const journal = metadataBag(config['JournalTableConfiguration']) ?? {};
   const expiration = metadataBag(journal['RecordExpiration']) ?? {};
@@ -141,11 +128,6 @@ export function metadataConfigurationToSdk(config: Record<string, unknown>): Met
   };
 }
 
-/**
- * The SDK's readback -> the CFn writable shape, with what
- * `metadataConfigurationToSdk` sends. S3 never returns `EncryptionConfiguration`
- * (write-only in the CFn schema), and the read-only members are attributes.
- */
 export function metadataConfigurationFromSdk(
   result: MetadataConfigurationResult
 ): Record<string, unknown> {
@@ -179,7 +161,6 @@ export function metadataConfigurationFromSdk(
   };
 }
 
-/** The `Fn::GetAtt` names CloudFormation serves from a metadata readback. */
 export function metadataAttributesFromSdk(
   result: MetadataConfigurationResult
 ): Record<string, unknown> {
@@ -212,10 +193,8 @@ export function metadataAttributesFromSdk(
 }
 
 /**
- * The bucket-naming combinations CloudFormation refuses (measured 2026-11-01).
- * `BucketNamespace: account-regional` with neither name stays S3's to refuse:
- * its message names the `-<account>-<region>-an` suffix a name must carry.
- *
+ * `BucketNamespace: account-regional` with neither name is left for S3 to refuse: its message
+ * names the required suffix.
  * cfn-verdict: s3-bucket-name-prefix-combinations (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function bucketNameRefusal(properties: Record<string, unknown>): string | undefined {

@@ -20,10 +20,6 @@ export function isJsonText(text: string): boolean {
   }
 }
 
-/**
- * The `x-amazon-apigateway-binary-media-types` an inline `Body` (an object or
- * JSON text) declares; empty for YAML, an S3 definition, or none.
- */
 export function definitionBinaryMediaTypes(body: unknown): Set<string> {
   let definition: unknown = body;
   if (typeof body === 'string') {
@@ -39,19 +35,11 @@ export function definitionBinaryMediaTypes(body: unknown): Set<string> {
   );
 }
 
-/** A definition whose binary media types cdkd cannot read (the drift reader's rule). */
 function definitionUnreadable(properties: Readonly<Record<string, unknown>>): boolean {
   const body = properties['Body'];
   return properties['BodyS3Location'] != null || (typeof body === 'string' && !isJsonText(body));
 }
 
-/**
- * go-to-k/cdkd#7869 (the #7507 rule): on a rollback revert, the binary media
- * types the restored record OBSERVED, which the revert must leave live
- * whatever the failed deploy declared; `undefined` when there is no such
- * reading, or it is unusable, or the restored definition is one the reader
- * cannot see into (it then keeps only the declared types).
- */
 export function restoredBinaryMediaTypes(
   properties: Readonly<Record<string, unknown>>,
   mode: KeepMode
@@ -63,21 +51,8 @@ export function restoredBinaryMediaTypes(
 }
 
 /**
- * go-to-k/cdkd#7869: the binary media types a body put with `Mode` omitted
- * must leave live. CloudFormation replaces the definition but merges the
- * binary media types with the API's (real CloudFormation A/B, us-west-2: a
- * type the new definition drops stays), while the `overwrite` put cdkd sends
- * clears them, so the caller adds these back after the put.
- *
- * - a template update: what AWS holds right before the put (one
- *   `GetRestApi`, only on a body put with `Mode` omitted);
- * - a rollback revert: what the restored record OBSERVED (`BinaryMediaTypes`),
- *   so a type the failed deploy added goes. The reader leaves the restored
- *   definition's own types out of that reading (the put sets them again), but
- *   for a definition it cannot read (`BodyS3Location`, YAML text) it keeps only
- *   the declared ones, which would drop a type an earlier deploy kept: that,
- *   or no usable snapshot, takes what AWS holds, said aloud;
- * - a `cdkd drift --revert` readback: none (its desired side declares no body).
+ * With `Mode` omitted, CloudFormation merges binary media types but cdkd's `overwrite` put clears
+ * them, so the caller must add these back.
  */
 export async function binaryMediaTypesHeldAcrossPut(
   this: ApiGatewayProvider,
@@ -103,14 +78,8 @@ export async function binaryMediaTypesHeldAcrossPut(
 }
 
 /**
- * go-to-k/cdkd#7869: the binary media types AWS holds, for an update that puts
- * no body (a put answers the live list itself). The previous record's list is
- * not that: it lacks the definition's own types, a type an earlier body put
- * kept, and anything a forward put the record cannot see cleared (a
- * re-pointed `{{resolve:}}` reference). Read only when the patch may touch the
- * list — the declared lists differ, or a rollback revert restores observed
- * types — so an ordinary update makes no extra call; a failed read throws
- * before any write.
+ * The previous record's list is not what AWS holds; read live, and let a failed read throw before
+ * any write.
  */
 export async function liveBinaryMediaTypesWithoutPut(
   this: ApiGatewayProvider,
@@ -133,12 +102,6 @@ export async function liveBinaryMediaTypesWithoutPut(
   return [...(resp.binaryMediaTypes ?? [])];
 }
 
-/**
- * go-to-k/cdkd#7869: the update's patch failed after the `overwrite` put
- * cleared the binary media types it was putting back (`held`). A rollback
- * reverts them only from a usable snapshot; a `--no-rollback` deploy leaves them gone,
- * so name each one and the command that adds it back.
- */
 export function warnLostHeldTypes(
   log: Pick<MaskedLogSinks, 'warn' | 'mask'>,
   label: string,
@@ -160,7 +123,6 @@ export function warnLostHeldTypes(
   );
 }
 
-/** RFC 6901 escape for one JSON Pointer segment (`image/png` -> `image~1png`). */
 function segment(value: string): string {
   return value.replace(/~/g, '~0').replace(/\//g, '~1');
 }

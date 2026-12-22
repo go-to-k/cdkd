@@ -63,65 +63,27 @@ import {
 } from '../../deployment/retryable-errors.js';
 
 /**
- * The registry schema's read-only primaryIdentifier, under both of the names
- * AWS has published it as: `Id` (what an aws-cdk-lib `attrId` emits) and
- * `AnomalyDetectorId`. AWS has renamed it in both directions (#4668, #4902),
- * so both stay. Both answer the AWS-assigned id, as CloudFormation's
- * `AnomalyDetectorId` and `Ref` do (#8604); cdkd's physical id stays the
- * descriptor.
+ * AWS has renamed the primaryIdentifier in both directions between `Id` and `AnomalyDetectorId`,
+ * so keep both.
  */
 const ID_ATTRIBUTES = ['AnomalyDetectorId', 'Id'] as const;
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 const ANOMALY_DETECTOR_READBACK_KEYS: readonly string[] = [
   'Configuration',
   'MetricCharacteristics',
 ];
 
 /**
- * AWS CloudWatch AnomalyDetector Provider (issue #1304)
- *
- * Implements resource provisioning for AWS::CloudWatch::AnomalyDetector using
- * the CloudWatch SDK. The registry now gives the type Cloud Control handlers,
- * but they address `AnomalyDetectorId`, which cdkd's physical id is not (a
- * record written before #8604 holds no AWS id at all), so the type stays on
- * this provider (see `disableCcApiFallback`).
- *
- * API mapping: `PutAnomalyDetector` is an UPSERT keyed by the metric
- * descriptor (the single-metric tuple or the metric-math query set), and
- * `DeleteAnomalyDetector` takes the same descriptor, never an id. The
- * registry schema's read-only primaryIdentifier (`AnomalyDetectorId`,
- * published for a while as `Id`) is an opaque AWS value cdkd does not
- * address the detector by (`cdkd drift` reads it back by descriptor
- * instead, #4668 / #6769); it is recorded as an attribute for `Ref` /
- * `Fn::GetAtt` (#8604, `src/provisioning/anomaly-detector-id.ts`). cdkd therefore
- * derives a DETERMINISTIC physical id from the descriptor (see
- * {@link derivePhysicalId}) — every descriptor field is createOnly in the
- * registry schema, so the id is stable across in-place updates
- * (`Configuration` is the only mutable property).
+ * Put upserts and Delete addresses by metric descriptor, never by AWS id, so the physical id is
+ * derived from the descriptor.
  */
 export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   private cloudWatchClient: CloudWatchClient;
   private logger = getLogger().child('CloudWatchAnomalyDetectorProvider');
 
   /**
-   * The failure wrap this provider's create, update and delete catches throw.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
-   * assumed-role ARN. AWS's own text goes to `debug` through the operation's
-   * masker, and the wrap is stamped `markRedactedCause`, so the retry
-   * classifiers read the withheld text on the `cause` chain. An "already
-   * exists" is restated ({@link relayedNameCollision}), so a create-first
-   * replacement still recognises the collision. A cdkd-authored or transport
-   * error keeps its text, masked, stamped only when the mask changed it
-   * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like
-   * an AWS one, unstamped (it has no chain). A delete catch tests not-found
-   * before it wraps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * Thrown messages are persisted and AWS text can name the caller's ARN. `build` runs twice (keep
+   * it side-effect-free) and must pass `error` as `cause`.
    */
   private wrapCaughtError(
     mask: MaskerFn,
@@ -136,10 +98,8 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   }
 
   /**
-   * The #614 unhandled-property auto-route must never send an AnomalyDetector
-   * to the CC path: its CC handlers address `AnomalyDetectorId`, while cdkd's
-   * physical id is the metric descriptor (#4668;
-   * `KEPT_DESPITE_CC_HANDLERS`). All properties are handled here instead.
+   * CC handlers address `AnomalyDetectorId`, not cdkd's descriptor physical id, so never
+   * auto-route to CC.
    */
   readonly disableCcApiFallback = true;
 
@@ -164,7 +124,6 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     this.cloudWatchClient = awsClients.cloudWatch;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -174,19 +133,12 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     return this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * Every check `create()` makes on the bag before any AWS call, returning the
-   * `PutAnomalyDetector` input it sends. Makes no call.
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
   ): PutAnomalyDetectorCommandInput {
-    // Issue #2178: `toDate` quotes the offending `ExcludedTimeRanges` entry
-    // back at the user, and `properties` arrives RESOLVED. Absent means
-    // unmasked, the contract's back-compatible default.
     const params = buildPutParams(properties, maskerOrIdentity(context?.maskSecrets));
     if (!hasDescriptor(params)) {
       throw new ProvisioningError(
@@ -199,9 +151,6 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     return params;
   }
 
-  /**
-   * Create an anomaly detection model via `PutAnomalyDetector`.
-   */
   async create(
     logicalId: string,
     resourceType: string,
@@ -219,7 +168,6 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
         `Successfully created CloudWatch anomaly detector ${logicalId}: ${physicalId}`
       );
 
-      // go-to-k/cdkd#8604: `Ref` / `Fn::GetAtt` read the AWS id the Put answered.
       return { physicalId, attributes: idAttributes(response?.AnomalyDetectorId) };
     } catch (error) {
       const cause = error instanceof Error ? error : undefined;
@@ -239,21 +187,8 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   }
 
   /**
-   * Update an anomaly detection model.
-   *
-   * Every descriptor field (Namespace / MetricName / Stat / Dimensions /
-   * SingleMetricAnomalyDetector / MetricMathAnomalyDetector /
-   * MetricCharacteristics) is createOnly in the registry schema, so the
-   * diff layer classifies a change to any of them as a REPLACEMENT and this
-   * method never sees it. The only in-place change is `Configuration`
-   * (excluded time ranges / time zone), which `PutAnomalyDetector` upserts
-   * for the unchanged descriptor.
-   *
-   * Removal semantics: `PutAnomalyDetector` REPLACES the stored
-   * Configuration rather than merging (live-verified 2026-07-31 — a Put
-   * with no `Configuration` resets MetricTimezone + ExcludedTimeRanges to
-   * defaults), so re-putting the full desired properties matches CFn's
-   * "removed property resets to default" behavior with no extra clearing.
+   * `PutAnomalyDetector` replaces the stored Configuration, so removed members reset without extra
+   * clearing.
    */
   async update(
     logicalId: string,
@@ -268,14 +203,12 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     try {
       const response = await this.cloudWatchClient.send(
         new PutAnomalyDetectorCommand(
-          // Issue #2178: same refusal, same bag, so the same masker (see `create`).
           buildPutParams(properties, maskerOrIdentity(context?.maskSecrets))
         )
       );
 
       this.logger.debug(`Successfully updated CloudWatch anomaly detector ${logicalId}`);
 
-      // The upsert keeps the detector's AWS id (measured, #8604).
       return {
         physicalId,
         wasReplaced: false,
@@ -298,13 +231,6 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Delete an anomaly detection model via `DeleteAnomalyDetector`.
-   *
-   * The API takes the metric DESCRIPTOR (not an id), so the state-recorded
-   * `properties` are required to address the model. `ResourceNotFoundException`
-   * is treated as idempotent success (after the shared region check).
-   */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -319,7 +245,6 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
         `Cannot delete AnomalyDetector ${logicalId}: the state record carries no properties, ` +
           `and DeleteAnomalyDetector addresses the model by its metric descriptor. ` +
           `Delete the detector manually and drop the record with ` +
-          // go-to-k/cdkd#4602: the whole-stack form only on a stack destroy.
           `${stateOrphanRecordRemedy(context, logicalId)}.`,
         resourceType,
         logicalId,
@@ -327,11 +252,8 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
       );
     }
 
-    // go-to-k/cdkd#3952: DeleteAnomalyDetector addresses the model by its whole
-    // metric descriptor, and a ResourceNotFoundException below reads as
-    // "already deleted" -- so any redacted part of it would DROP the record.
-    // The physicalId encodes the same descriptor, but its `,` / `=` separators
-    // are unescaped, so it is not a lossless second source and is not used.
+    // A redacted descriptor reads as not found and drops the record. physicalId is no fallback:
+    // its separators are unescaped.
     const skip = redactedDeleteAddressSkip(
       this.logger,
       logicalId,
@@ -348,14 +270,8 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     );
     if (skip) return skip;
 
-    // go-to-k/cdkd#7372: `PutAnomalyDetector` upserts the one model of a
-    // metric descriptor, which the physical id encodes, so a construct renamed
-    // (its new logical id created before this one is deleted) leaves two
-    // records of one model. Deleting it would remove what the surviving
-    // record describes. The id's separators are unescaped, so a holder must
-    // address the same descriptor too.
-    // go-to-k/cdkd#8038: one representation on both sides (this bag is
-    // converted, a holder an older cdkd wrote is not).
+    // A renamed construct leaves two records of one model; deleting it would remove what the
+    // surviving record describes.
     const descriptor = comparableBag(buildDeleteParams(properties));
     const settled = await settleSharedSlot({
       label: 'CloudWatch anomaly detector',
@@ -435,24 +351,14 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
             cause
           )
       );
-      // The wrap names an AWS failure by its CLASS, and the delete classifiers
-      // read `NotFoundException` in a message as "already deleted": only the
-      // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+      // Only the typed not-found means gone: delete classifiers read a `NotFoundException` class
+      // name in the wrap as already deleted.
       throw error instanceof Error && error.name.includes('NotFound')
         ? markNotGone(thrown)
         : thrown;
     }
   }
 
-  /**
-   * Resolve a `Fn::GetAtt` attribute live (`cdkd orphan`'s rewrite; a deploy
-   * serves the recorded one). The registry schema exposes a single read-only
-   * attribute, `AnomalyDetectorId` (formerly `Id`); both answer the AWS id, as
-   * CloudFormation's does (#8604), read by matching each listed single-metric
-   * detector's descriptor against the physical id ({@link awsIdByPhysicalId}).
-   * A metric-math detector's id is a hash of the template's queries, which no
-   * listing reproduces, and a detector not listed is gone: both `undefined`.
-   */
   async getAttribute(
     physicalId: string,
     resourceType: string,
@@ -470,42 +376,16 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     );
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return ANOMALY_DETECTOR_READBACK_KEYS;
   }
 
-  /** A metric-math query's write-only `Label`: `DescribeAnomalyDetectors` never returns it (#8601). */
+  /** `DescribeAnomalyDetectors` never returns a metric-math query's `Label`. */
   getDriftUnknownPaths(_resourceType: string): string[] {
     return ['MetricMathAnomalyDetector.MetricDataQueries.*.Label'];
   }
 
-  /**
-   * Read the detector back for `cdkd drift` and the deploy-time baseline
-   * (go-to-k/cdkd#6769). The physical id is a cdkd descriptor, not an AWS id,
-   * so the record's own descriptor addresses it: `DescribeAnomalyDetectors`
-   * (paginated; by `Namespace` + `MetricName` for a single-metric detector, by
-   * type for a metric-math one), filtered to the detector whose descriptor is
-   * the recorded one ({@link findDetector}). None matching is
-   * `RESOURCE_NOT_FOUND`: the descriptor is createOnly, so a detector with
-   * another one is another resource. Any failure throws.
-   *
-   * The descriptor is returned in the record's own form (the top-level tuple,
-   * `SingleMetricAnomalyDetector`, or `MetricMathAnomalyDetector`), from the
-   * matched detector. `Configuration` is always returned, `{}` when nothing is
-   * set, so an exclusion added out of band to a detector declaring none is
-   * drift against the captured baseline; `MetricTimezone` is re-keyed to the
-   * CFn `MetricTimeZone`, and each `ExcludedTimeRanges` time keeps the
-   * record's spelling when it is the same instant (CFn reads an offset-less
-   * time as UTC). `MetricCharacteristics` is returned as read.
-   *
-   * A record whose descriptor holds a redacted or secret-derived value cannot
-   * be matched: `undefined` (drift unknown), with no call.
-   *
-   * On the capture right after cdkd's own write (`context.afterOwnWrite`) a
-   * detector not listed yet, or one whose `Configuration` is not the declared
-   * one yet, is re-read on the settle schedule.
-   */
+  /** Always return `Configuration` (`{}` when unset), so an out-of-band exclusion shows as drift. */
   async readCurrentState(
     _physicalId: string,
     logicalId: string,
@@ -533,18 +413,8 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     return answer;
   }
 
-  /** Waits between the post-write re-reads (`OWN_WRITE_REREAD_DELAYS_MS`; tests shorten it). */
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
 
-  /**
-   * The live detector whose descriptor is the record's, or `undefined`. A
-   * single-metric detector matches on namespace, metric name, stat, the
-   * dimension SET, and the account when the record declares one (one AWS
-   * answers with no account stands in only when the record names the caller's
-   * own account); a metric-math one on its query list, each
-   * recorded leaf equal to the live one (scalars compared as strings, a
-   * `Dimensions` list as a set).
-   */
   private async findDetector(
     properties: Record<string, unknown>
   ): Promise<AnomalyDetector | undefined> {
@@ -593,44 +463,23 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
     });
     const noAccount = matches.find((d) => liveSingle(d).AccountId === undefined);
     if (account === undefined) {
-      // A record declaring no account is the caller's own detector (#8604):
-      // one listed without AccountId, or listed with the caller's. A
-      // monitoring account's cross-account detector on the same metric is
-      // another detector: its AWS id must never be recorded or served as this
-      // one's. One STS call, made only when no unaccounted match exists.
+      // A cross-account detector on the same metric is a different one: never record or serve its
+      // AWS id as this one's.
       if (noAccount !== undefined || matches.length === 0) return noAccount;
       const caller = await callerAccount();
       return matches.find((d) => scalarText(liveSingle(d).AccountId) === caller);
     }
     const exact = matches.find((d) => scalarText(liveSingle(d).AccountId) === scalarText(account));
     if (exact !== undefined || noAccount === undefined) return exact;
-    // An own-account detector may read back with no AccountId: it is the
-    // record's only when the record names the caller's own account, else a
-    // deleted cross-account detector would read as this one. One STS call,
-    // made only here.
+    // An own-account detector may list without AccountId; it matches a declared account only if
+    // that is the caller's.
     const caller = await callerAccount();
     return caller !== undefined && caller === scalarText(account) ? noAccount : undefined;
   }
 
-  /**
-   * Adopt an existing anomaly detector into cdkd state.
-   *
-   * **Explicit override only.** Anomaly detectors are addressed by their
-   * metric descriptor, carry no tags, and have no name property — there is
-   * nothing to auto-look them up by. Users adopting one should pass
-   * `--resource <logicalId>=<id>` where `<id>` is any stable identifier
-   * (cdkd re-derives the canonical one on the next replacement).
-   *
-   * The detector's AWS id (`Ref` / `Fn::GetAtt AnomalyDetectorId`, #8604) is
-   * read by the declared descriptor ({@link findDetector}): this is also the
-   * resolver's stale-attribute heal of a record written before #8604. A
-   * descriptor that cannot address a read (none, or secret-derived) records no
-   * id; none listed is not found.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (!input.knownPhysicalId) return null;
-    // `--migrate-from-cloudformation`: CloudFormation's physical id IS the AWS
-    // id, recorded as is with no call.
+    // CloudFormation's physical id is the AWS id itself.
     if (input.knownPhysicalIdFromCloudFormation === true) {
       return {
         physicalId: input.knownPhysicalId,
@@ -638,10 +487,6 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
       };
     }
     const properties = input.properties;
-    // A descriptor still holding an intrinsic (`cdkd import` resolves only the
-    // `Ref`s its overrides name; an ALB `LoadBalancerFullName` dimension stays
-    // a `Fn::GetAtt`) cannot be matched: adopt with no id, which the deploy's
-    // heal records once the descriptor resolves.
     if (
       properties === undefined ||
       !descriptorAddressable(properties) ||
@@ -658,13 +503,6 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
   }
 }
 
-/**
- * Map CFn-shaped properties onto the `PutAnomalyDetector` input. CloudWatch's
- * SDK uses the same PascalCase field names as the CloudFormation schema, so
- * the mapping is structural: the only shape conversion is
- * `Configuration.ExcludedTimeRanges[].StartTime/EndTime`, which CFn carries
- * as ISO-8601 strings and the SDK models as `Date`.
- */
 function buildPutParams(
   properties: Record<string, unknown>,
   mask: MaskerFn
@@ -679,8 +517,6 @@ function buildPutParams(
   const math = properties['MetricMathAnomalyDetector'] as MetricMathAnomalyDetector | undefined;
   if (math !== undefined) params.MetricMathAnomalyDetector = math;
 
-  // Deprecated-but-supported top-level tuple (what CDK's L1 CfnAnomalyDetector
-  // emits for the plain `namespace/metricName/stat` usage).
   if (properties['Namespace'] !== undefined) params.Namespace = properties['Namespace'] as string;
   if (properties['MetricName'] !== undefined) {
     params.MetricName = properties['MetricName'] as string;
@@ -693,12 +529,8 @@ function buildPutParams(
   const configuration = properties['Configuration'] as Record<string, unknown> | undefined;
   if (configuration !== undefined) {
     const mapped: AnomalyDetectorConfiguration = {};
-    // CASING MISMATCH: the CFn property is `MetricTimeZone` (capital Z) but
-    // the SDK field is `MetricTimezone` (lowercase z). Passing the CFn key
-    // through verbatim is a CLIENT-SIDE silent drop — the SDK serializer
-    // ignores unknown keys, so the value never reaches AWS (live-verified
-    // 2026-07-31: miscased writes vanish; correctly-cased writes land AND
-    // read back from DescribeAnomalyDetectors).
+    // CFn spells it `MetricTimeZone`, the SDK `MetricTimezone`; the SDK silently drops the
+    // miscased key.
     if (configuration['MetricTimeZone'] !== undefined) {
       mapped.MetricTimezone = configuration['MetricTimeZone'] as string;
     }
@@ -721,10 +553,6 @@ function buildPutParams(
   return params;
 }
 
-/**
- * `DeleteAnomalyDetector` addresses the model by the same descriptor shape as
- * Put, minus the mutable `Configuration` / `MetricCharacteristics`.
- */
 function buildDeleteParams(properties: Record<string, unknown>): DeleteAnomalyDetectorCommandInput {
   const params: DeleteAnomalyDetectorCommandInput = {};
 
@@ -748,7 +576,6 @@ function buildDeleteParams(properties: Record<string, unknown>): DeleteAnomalyDe
   return params;
 }
 
-/** A `[{Name, Value}]` list, sorted by name so it compares as a set. */
 function isDimensionList(value: unknown): value is Array<Record<string, unknown>> {
   return (
     Array.isArray(value) &&
@@ -758,13 +585,6 @@ function isDimensionList(value: unknown): value is Array<Record<string, unknown>
 const byName = (list: Array<Record<string, unknown>>): Array<Record<string, unknown>> =>
   [...list].sort((a, b) => String(a['Name']).localeCompare(String(b['Name'])));
 
-/**
- * Whether every leaf `recorded` holds equals the one at the same place in
- * `live`: scalars as strings (a record may spell `Period` `"300"`), a list
- * element by element at the same length, a `Dimensions` list as a set. A key
- * the record does not hold is not compared, nor is one of
- * {@link OPTIONAL_QUERY_MEMBERS} the answer leaves out.
- */
 function leavesMatch(recorded: unknown, live: unknown): boolean {
   if (recorded === undefined || recorded === null) return true;
   if (Array.isArray(recorded)) {
@@ -779,8 +599,6 @@ function leavesMatch(recorded: unknown, live: unknown): boolean {
     if (typeof live !== 'object' || live === null) return false;
     return Object.entries(recorded as Record<string, unknown>).every(([k, v]) => {
       const at = (live as Record<string, unknown>)[k];
-      // A member AWS may leave out of its answer (a default, or the own
-      // account) does not make the detector another one.
       if (at === undefined && OPTIONAL_QUERY_MEMBERS.has(k)) return true;
       return leavesMatch(v, at);
     });
@@ -788,7 +606,7 @@ function leavesMatch(recorded: unknown, live: unknown): boolean {
   return live !== undefined && live !== null && scalarText(recorded) === scalarText(live);
 }
 
-/** Metric-math query members AWS may omit when they hold the default. */
+/** AWS may omit these metric-math query members when they hold the default. */
 const OPTIONAL_QUERY_MEMBERS: ReadonlySet<string> = new Set([
   'Label',
   'Period',
@@ -796,7 +614,6 @@ const OPTIONAL_QUERY_MEMBERS: ReadonlySet<string> = new Set([
   'Unit',
 ]);
 
-/** A leaf as text (`"300"` and `300` alike); a non-scalar as its JSON, absent as `''`. */
 function scalarText(value: unknown): string {
   if (value === undefined || value === null) return '';
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
@@ -805,12 +622,6 @@ function scalarText(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/**
- * `live` in the shape of `recorded`: each key the record holds, from the live
- * value at that place (a `Dimensions` list in the record's order, matched by
- * name). Only called on a match ({@link leavesMatch}), so every key has a live
- * value.
- */
 function projectOnto(recorded: unknown, live: unknown): unknown {
   if (Array.isArray(recorded) && Array.isArray(live)) {
     if (isDimensionList(recorded) && isDimensionList(live)) {
@@ -838,17 +649,14 @@ function projectOnto(recorded: unknown, live: unknown): unknown {
   return live;
 }
 
-/** A Range time as CFn spells it: the record's spelling when it is the same instant. */
 function rangeTime(live: Date | undefined, recorded: unknown): string | undefined {
   if (!(live instanceof Date)) return undefined;
   if (typeof recorded === 'string' && parseCfnTimestamp(recorded).getTime() === live.getTime()) {
     return recorded;
   }
-  // CFn's documented `yyyy-MM-dd'T'HH:mm:ss`, read as UTC (issue #5311).
   return live.toISOString().slice(0, 19);
 }
 
-/** The CFn-shaped `Configuration` of a detector (`{}` when nothing is set). */
 function configurationOf(
   live: AnomalyDetectorConfiguration | undefined,
   recorded: unknown
@@ -870,12 +678,10 @@ function configurationOf(
   return out;
 }
 
-/** `Configuration` members both sides spell the same and AWS reads back only when set. */
 const TUNING_KEYS = ['AdaptationSpeed', 'OutlierFilteringStrength'] as const;
 const copyTuning = (from: Record<string, unknown> | undefined, to: Record<string, unknown>): void =>
   TUNING_KEYS.forEach((k) => from?.[k] !== undefined && (to[k] = from[k]));
 
-/** The record's `Configuration`, in the read's shape. */
 function declaredConfiguration(properties: Record<string, unknown>): Record<string, unknown> {
   const rec = (properties['Configuration'] ?? {}) as Record<string, unknown>;
   const out: Record<string, unknown> = {};
@@ -887,7 +693,6 @@ function declaredConfiguration(properties: Record<string, unknown>): Record<stri
   return out;
 }
 
-/** Whether a read `Configuration` is the declared one (range times compared as instants). */
 function sameConfiguration(read: unknown, declared: Record<string, unknown>): boolean {
   const r = (read ?? {}) as Record<string, unknown>;
   if (r['MetricTimeZone'] !== declared['MetricTimeZone']) return false;
@@ -903,7 +708,6 @@ function sameConfiguration(read: unknown, declared: Record<string, unknown>): bo
   return instants(r['ExcludedTimeRanges']) === instants(declared['ExcludedTimeRanges']);
 }
 
-/** The matched detector in the record's CFn shape (see `readCurrentState`). */
 function readbackOf(
   d: AnomalyDetector,
   properties: Record<string, unknown>
@@ -938,11 +742,7 @@ function readbackOf(
   return out;
 }
 
-/**
- * CFn carries Range times as ISO-8601 strings; the SDK models them as Date.
- * The documented `yyyy-MM-dd'T'HH:mm:ss` has no offset, which CFn reads as
- * UTC (issue #5311), not the deployer's local zone.
- */
+/** CFn reads an offset-less `yyyy-MM-dd'T'HH:mm:ss` as UTC, not local time. */
 function toDate(value: unknown, mask: MaskerFn): Date | undefined {
   if (value === undefined) return undefined;
   if (value instanceof Date) return value;
@@ -953,10 +753,6 @@ function toDate(value: unknown, mask: MaskerFn): Date | undefined {
         ? new Date(value)
         : new Date(NaN);
   if (Number.isNaN(parsed.getTime())) {
-    // Fail here with the offending value — letting the serializer throw a
-    // bare `RangeError: Invalid time value` later names no property.
-    // JSON.stringify (not String) so a non-scalar renders its content
-    // rather than '[object Object]' (lint: no-base-to-string).
     throw new Error(
       `Configuration.ExcludedTimeRanges contains an unparsable time value: ` +
         `${JSON.stringify(maskDeep(value, mask))}`
@@ -965,7 +761,6 @@ function toDate(value: unknown, mask: MaskerFn): Date | undefined {
   return parsed;
 }
 
-/** Can `properties`' descriptor address a read: one is declared and none of it is secret-derived? */
 function descriptorAddressable(properties: Record<string, unknown>): boolean {
   const descriptor = {
     Namespace: properties['Namespace'],

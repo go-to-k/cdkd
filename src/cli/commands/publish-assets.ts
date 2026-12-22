@@ -70,29 +70,6 @@ interface PublishAssetsOptions {
   useCdkBootstrapAssets?: boolean;
 }
 
-/**
- * `cdkd publish-assets [stacks...]` — synthesize the CDK app, select target
- * stacks, build and publish every asset they reference. Mirrors the asset
- * half of `cdkd deploy` — uses `AssetPublisher.addAssetsToGraph(...)` plus a
- * `WorkGraph` with `stack: 0` concurrency so only `asset-build` /
- * `asset-publish` nodes run. No state writes, no provisioning.
- *
- * `--app` accepts either a shell command (`"node app.ts"`) or a path
- * to an already-synthesized cloud assembly directory (`cdk.out`). When a
- * directory is given, `Synthesizer.synthesize` skips the subprocess and
- * reads the manifest directly — same dual semantics as `cdkd deploy`. So a
- * pre-synthesized assembly can be re-used by pointing `-a` at the dir;
- * `cdkd publish-assets` does not need its own `--path <manifest>` flag.
- *
- * Stack selection: positional > --stack > --all > auto (single stack).
- * Match patterns route by `/`-presence to display path / physical name in
- * the same way deploy / diff / destroy do (via shared `matchStacks`).
- *
- * Exit code policy mirrors `cdkd destroy`: 0 on success, 2 (via
- * `PartialFailureError`) when any stack's asset publish fails. The
- * surface-level summary lists per-stack results so a failed stack does
- * not silently disappear into a single aggregate error.
- */
 async function publishAssetsCommand(
   stacks: string[],
   options: PublishAssetsOptions
@@ -103,16 +80,13 @@ async function publishAssetsCommand(
     logger.setLevel('debug');
   }
 
-  // Resolve --role-arn / CDKD_ROLE_ARN before any AWS call.
-  // Issue #2065 - fold `--region` ONCE, at the boundary; same class and same
-  // split as `deploy.ts` (raw spelling kept only for the bootstrap marker's
-  // second probe). Rationale in `src/cli/region-options.ts`.
+  // Read the raw `--region` before folding it: the bootstrap marker's second probe needs the raw
+  // spelling.
   const rawNamedRegion = rawCliRegion(options.region);
   foldRegionOption(options);
 
   await applyRoleArnIfSet({ roleArn: options.roleArn, region: options.region });
 
-  // Resolve --app from CLI, env, or cdk.json (mirrors deploy.ts).
   const app = resolveApp(options.app);
   if (!app) {
     throw new Error(
@@ -120,7 +94,6 @@ async function publishAssetsCommand(
     );
   }
 
-  // 1. Synthesize CDK app (or read pre-synthesized assembly when --app is a dir).
   logger.info(synthesisStatusMessage(app, 'Synthesizing CDK app...'));
   const synthesizer = new Synthesizer();
   const context = parseContextOptions(options.context);
@@ -137,21 +110,20 @@ async function publishAssetsCommand(
   const { stacks: allStacks } = result;
   logger.debug(`Found ${allStacks.length} stack(s) in assembly`);
 
-  // 2. Determine target stacks: positional > --stack > --all > auto (single stack).
   const stackPatterns = stacks.length > 0 ? stacks : options.stack ? [options.stack] : [];
   let targetStacks: StackInfo[];
 
   if (allStacks.length === 0) {
-    // Reached before the branch chain below: with zero stacks and no
-    // pattern, the `else` arm would answer `Multiple stacks found: .`.
+    // Zero stacks must be refused first: with no pattern, the branch chain would report "Multiple
+    // stacks found".
     throw new Error(renderNoStackMatch(stackPatterns, allStacks));
   }
 
   if (options.all) {
     targetStacks = allStacks;
   } else if (stackPatterns.length > 0) {
-    // Every selected stack: two sharing a physical name in two regions each
-    // need their assets in their own region (#5176).
+    // Dedupe by identity: stacks sharing a physical name in two regions each need assets in their
+    // own region.
     targetStacks = matchStacks(allStacks, stackPatterns, { dedupe: 'identity' });
   } else if (allStacks.length === 1) {
     targetStacks = allStacks;
@@ -165,14 +137,8 @@ async function publishAssetsCommand(
   if (targetStacks.length === 0) {
     throw new Error(renderNoStackMatch(stackPatterns, allStacks));
   }
-  // A failed context lookup blocks only the stacks whose assets it publishes (go-to-k/cdkd#5807).
   refuseFailedLookups(targetStacks, allStacks, result.failedLookups);
 
-  // 3. Resolve account id once (asset-publish nodes need it for ECR / S3 paths).
-  // go-to-k/cdkd#2100: the profile's region when none is named, not a
-  // `us-east-1` literal — and an env-agnostic stack whose state the old
-  // default wrote publishes to us-east-1, where `cdkd deploy` keeps it
-  // (`regionForStack` below).
   const effectiveRegion = await resolveEffectiveRegion(options);
   exportInferredRegionForSdk(effectiveRegion);
   const baseRegion = effectiveRegion.region;
@@ -182,13 +148,6 @@ async function publishAssetsCommand(
   const accountId = callerIdentity.Account!;
   stsClient.destroy();
 
-  // Issue #1002 PR 2 — asset-mode detection so publishing lands in the same
-  // storage a subsequent `cdkd deploy` will reference. The bootstrap marker
-  // lives in the state bucket, which publish-assets otherwise never touches;
-  // when NO state bucket is resolvable (account never bootstrapped), fall
-  // back to legacy destinations with an info line instead of failing
-  // (design §7.1). Both the bucket resolution and the marker resolver are
-  // lazy — invoked only for stacks that actually have publishable assets.
   const useCdkBootstrapAssets = resolveUseCdkBootstrapAssets(options.useCdkBootstrapAssets);
   let markerAccess:
     | {
@@ -240,9 +199,6 @@ async function publishAssetsCommand(
     };
     return resolver;
   };
-  // The region an env-agnostic stack publishes to: the one `cdkd deploy`
-  // will deploy it in. Probing state needs the state bucket, so a run with
-  // none (or a region that needs no reconciliation) takes `baseRegion`.
   const regionForStack = async (stack: { stackName: string; region?: string | undefined }) => {
     if (stack.region) return stack.region;
     if (!regionNeedsReconciliation(effectiveRegion)) return baseRegion;
@@ -250,11 +206,8 @@ async function publishAssetsCommand(
     return markerAccess ? markerAccess.regionFor(stack.stackName) : baseRegion;
   };
 
-  // 4. Per-stack: build a WorkGraph populated with asset nodes only and run it.
-  // Running per stack (rather than one shared graph) keeps the per-stack
-  // success/failure accounting clean and mirrors the CI expectation that
-  // "publish stack A, even if stack B's assets fail." A merged graph would
-  // short-circuit at the first failure due to WorkGraph's reject behavior.
+  // One WorkGraph per stack: a merged graph rejects at the first failure and stops the other
+  // stacks' publishes.
   const assetPublisher = new AssetPublisher();
 
   interface StackResult {
@@ -273,8 +226,6 @@ async function publishAssetsCommand(
       let error: Error | undefined;
 
       try {
-        // Issue #6421 — a LegacyStackSynthesizer stack: publish the plan its
-        // `aws:cdk:asset` metadata builds, to the bucket `cdkd deploy` binds.
         if (stack.legacyAssets) {
           logger.info(safeMsg`\nPublishing assets for stack: ${describeStack(stack)}`);
           const stackRegion = await regionForStack(stack);
@@ -339,9 +290,6 @@ async function publishAssetsCommand(
 
         logger.info(`\nPublishing assets for stack: ${describeStack(stack)}`);
 
-        // Issue #1002 PR 2 — build the §6 mapping table when the stack has
-        // publishable assets and its region is in cdkd-assets mode, so the
-        // publish nodes below redirect to the cdkd-owned storage.
         let redirect: AssetRedirectMap | undefined;
         const stackRegion = await regionForStack(stack);
         if (!useCdkBootstrapAssets) {
@@ -349,9 +297,8 @@ async function publishAssetsCommand(
           if (manifest) {
             const modeResolver = await getModeResolver();
             if (modeResolver) {
-              // RAW spelling to the marker read only (its second probe finds a
-              // key an unfolded `cdkd bootstrap` wrote); every other consumer
-              // below uses the folded `stackRegion`.
+              // Pass the raw region spelling to the marker read only: its second probe finds a key
+              // an unfolded `cdkd bootstrap` wrote.
               const assetMode = await modeResolver.resolve(
                 stack.region || rawNamedRegion || stackRegion
               );
@@ -377,14 +324,11 @@ async function publishAssetsCommand(
             ...(options.profile && { profile: options.profile }),
             nodePrefix: `${stack.stackName}:`,
             ...(redirect && { redirect }),
-            // See deploy.ts: a Stage's assets live in the app's outdir.
             ...(stack.assetOutdir !== undefined && { assetOutdir: stack.assetOutdir }),
           });
         } catch (err) {
           const e = err as { code?: string };
           if (e.code === 'ENOENT') {
-            // Manifest path was set but the file doesn't exist on disk — match
-            // deploy.ts's behavior, which silently skips this case.
             logger.debug(
               `Asset manifest not found for ${stack.stackName} (${stack.assetManifestPath}); skipping`
             );
@@ -412,9 +356,6 @@ async function publishAssetsCommand(
           continue;
         }
 
-        // Stack-deploy nodes are intentionally NOT added — `stack: 0` concurrency
-        // is a belt-and-suspenders guard so even an accidental stack node would
-        // never run.
         await workGraph.execute(
           {
             'asset-build': options.imageBuildConcurrency,
@@ -441,12 +382,9 @@ async function publishAssetsCommand(
       });
     }
   } finally {
-    // Tear down the lazily-created marker-access S3 client, if any — in a
-    // finally so a future throwing statement in the loop cannot leak it.
     markerAccess?.dispose();
   }
 
-  // 5. Summary + exit code policy.
   const failed = results.filter((r) => r.error);
   const totalAssets = results.reduce((sum, r) => sum + r.assetCount, 0);
 
@@ -470,14 +408,6 @@ async function publishAssetsCommand(
   logger.info(`\n${green('✓')} ${bold('Asset publishing complete')} (${totalAssets} asset(s))`);
 }
 
-/**
- * Create publish-assets command.
- *
- * Synthesizes the CDK app (or reads a pre-synthesized cloud assembly when
- * `-a/--app` points at a directory) and publishes asset bundles for every
- * selected stack. No state writes, no provisioning — the inverse of
- * `cdkd deploy --no-asset-publish` (which doesn't exist).
- */
 export function createPublishAssetsCommand(): Command {
   const cmd = new Command('publish-assets')
     .description(
@@ -504,16 +434,10 @@ export function createPublishAssetsCommand(): Command {
     .addOption(useCdkBootstrapAssetsOption)
     .action(withErrorHandling(publishAssetsCommand));
 
-  // App-mode options: --app, --output, --context, common, plus state options.
-  // --state-bucket / --state-prefix joined in issue #1002 PR 2: the command
-  // reads the per-region bootstrap marker from the state bucket to decide
-  // between legacy and cdkd-owned asset destinations (no state writes).
   [...commonOptions, ...appOptions, ...contextOptions, ...stateOptions].forEach((opt) =>
     cmd.addOption(opt)
   );
 
-  // --stack <name> kept for parity with deploy/destroy CLIs, even though the
-  // recommended form is positional.
   cmd.addOption(new Option('--stack <name>', 'Stack name to publish (alternative to positional)'));
 
   cmd.addOption(regionOption);

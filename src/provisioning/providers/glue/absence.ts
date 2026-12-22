@@ -1,9 +1,6 @@
 /**
- * go-to-k/cdkd#7977: `readResourceAbsence` for the name-keyed Glue types
- * (Workflow, Crawler, Job, SecurityConfiguration, Trigger), installed through
- * each type's method object. Database, Table and Connection are not read: their
- * physical id omits the `CatalogId` the read would need, and an id-only read of
- * the caller's default catalog misses a resource in another catalog.
+ * Database, Table and Connection are not read: their physical id omits the CatalogId the read
+ * needs.
  */
 import {
   GetCrawlerCommand,
@@ -17,11 +14,6 @@ import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
 
 type NameRead = (client: GlueClient, name: string) => Promise<string | undefined>;
 
-/**
- * A `readResourceAbsence` for `type`, whose physical id is the bare name:
- * `read` returns the name of the item `Get*` answered with, and Glue's
- * `EntityNotFoundException` for that name is the only "absent".
- */
 function nameKeyedAbsence(type: string, read: NameRead) {
   return function readResourceAbsence(
     this: { getClient(): GlueClient },
@@ -61,7 +53,6 @@ export const securityConfigurationReadResourceAbsence = nameKeyedAbsence(
     (await client.send(new GetSecurityConfigurationCommand({ Name: name }))).SecurityConfiguration
       ?.Name
 );
-// A trigger in `DELETING` is still returned, so it reads as present (`false`).
 export const triggerReadResourceAbsence = nameKeyedAbsence(
   'AWS::Glue::Trigger',
   async (client, name) => (await client.send(new GetTriggerCommand({ Name: name }))).Trigger?.Name

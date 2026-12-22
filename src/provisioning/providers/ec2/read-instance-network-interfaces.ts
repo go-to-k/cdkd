@@ -1,24 +1,6 @@
 /**
- * go-to-k/cdkd#8510: an `AWS::EC2::Instance`'s declared `NetworkInterfaces`,
- * read back from `DescribeInstances` in CloudFormation's shape.
- *
- * DescribeInstances reports every attached interface with its attachment
- * (`DeviceIndex`, `DeleteOnTermination`), subnet, groups, description and
- * private addresses (measured, us-east-1, on a launch with an explicit
- * interface block: an out-of-band description, group set, delete-on-termination
- * and secondary-address change each read back). AWS fills members the template
- * leaves out (a description, a secondary address), so each declared entry
- * reads back only the members it declares, paired with the live interface at
- * its `DeviceIndex` (network card 0: the schema has no card index). An
- * interface another construct attached later (an
- * `AWS::EC2::NetworkInterfaceAttachment`) is not this property's and is left
- * out; a declared entry whose interface is gone reads back missing, which is
- * drift.
- *
- * Not read here, and declared drift-unknown in `getDriftUnknownPaths`:
- * - `AssociatePublicIpAddress` / `AssociateCarrierIpAddress`: launch-time
- *   requests (go-to-k/cdkd#1281); the address the request made is reported,
- *   the request is not, and an address attached later reads the same.
+ * Read only declared members, paired by DeviceIndex on card 0: AWS fills in members the template
+ * omits.
  */
 import type {
   Instance,
@@ -34,18 +16,12 @@ type Bag = Record<string, unknown>;
 const isBag = (value: unknown): value is Bag =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** Members of a declared entry this read does not compare (see the module comment). */
+/** Launch-time requests AWS does not report back; an address attached later reads the same. */
 export const UNREAD_NETWORK_INTERFACE_MEMBERS = [
   'AssociatePublicIpAddress',
   'AssociateCarrierIpAddress',
 ] as const;
 
-/**
- * The declared entries' device indexes, in declared order, or `undefined` when
- * the declaration cannot be paired with live interfaces: not a list, an entry
- * that is not an object, a `DeviceIndex` that is no integer, or one declared
- * twice. `getDriftUnknownPaths` then declares the whole property unknown.
- */
 export function declaredNetworkInterfaceIndexes(properties: Bag | undefined): number[] | undefined {
   const declared = properties?.['NetworkInterfaces'];
   if (!Array.isArray(declared)) return undefined;
@@ -59,7 +35,6 @@ export function declaredNetworkInterfaceIndexes(properties: Bag | undefined): nu
   return indexes;
 }
 
-/** Whether the bag declares `NetworkInterfaces` in a shape the read cannot pair. */
 export function networkInterfacesUnpairable(properties: Bag | undefined): boolean {
   return (
     properties?.['NetworkInterfaces'] != null &&
@@ -67,14 +42,12 @@ export function networkInterfacesUnpairable(properties: Bag | undefined): boolea
   );
 }
 
-/** The declared value when it spells `live` (`"0"` for 0, `"true"` for true), else `live`. */
 function inDeclaredSpelling(declared: unknown, live: unknown): unknown {
   if (typeof live === 'boolean') return coerceCfnBoolean(declared) === live ? declared : live;
   if (typeof live === 'number') return coerceCfnInteger(declared) === live ? declared : live;
   return live;
 }
 
-/** The live interface at `deviceIndex` on network card 0. */
 function interfaceAt(
   interfaces: readonly InstanceNetworkInterface[],
   deviceIndex: number
@@ -86,10 +59,8 @@ function interfaceAt(
 }
 
 /**
- * The live private addresses in CloudFormation's shape, in the declared order.
- * An entry that also declares `SecondaryPrivateIpAddressCount` launched the
- * rest by count, which that member compares, so only the declared addresses
- * are read here; otherwise an address assigned out of band stays in the list.
+ * With SecondaryPrivateIpAddressCount, read only declared addresses: the rest were launched by
+ * count.
  */
 function privateAddresses(
   ni: InstanceNetworkInterface,
@@ -122,17 +93,9 @@ function privateAddresses(
   });
 }
 
-/** An IPv6 address in one spelling for comparison (case, zero compression). */
 const ipv6Key = (address: unknown): string | undefined =>
   typeof address === 'string' ? canonicalizeIpv6Cidr(`${address}/128`) : undefined;
 
-/**
- * go-to-k/cdkd#8510: the interface's IPv6 addresses in CloudFormation's
- * `[{ Ipv6Address }]` shape, every live one (an address assigned out of band
- * is drift), in the declared order and spelling. DescribeInstances reports
- * each one under the interface (measured, us-east-1: an assigned and an
- * unassigned address each read back).
- */
 function ipv6Addresses(ni: InstanceNetworkInterface | undefined, declared: unknown): Bag[] {
   const declaredEntries = Array.isArray(declared) ? declared : [];
   const declaredAddress = (d: unknown): unknown => (isBag(d) ? d['Ipv6Address'] : undefined);
@@ -144,7 +107,6 @@ function ipv6Addresses(ni: InstanceNetworkInterface | undefined, declared: unkno
     ipv6Key,
     declaredEntries.map((d) => ipv6Key(declaredAddress(d)))
   ).map((address) => {
-    // An address that parses on both sides only: a token or mask never does.
     const key = ipv6Key(address);
     const match =
       key === undefined
@@ -154,12 +116,6 @@ function ipv6Addresses(ni: InstanceNetworkInterface | undefined, declared: unkno
   });
 }
 
-/**
- * go-to-k/cdkd#8510: an instance's top-level `Ipv6Addresses` /
- * `Ipv6AddressCount`, each only where declared, read from its primary
- * interface (device 0), which is where RunInstances assigns them (measured):
- * the addresses as {@link ipv6Addresses}, the count as their number.
- */
 export function readDeclaredInstanceIpv6(instance: Instance, properties: Bag | undefined): Bag {
   const out: Bag = {};
   const primary = interfaceAt(instance.NetworkInterfaces ?? [], 0);
@@ -173,16 +129,6 @@ export function readDeclaredInstanceIpv6(instance: Instance, properties: Bag | u
   return out;
 }
 
-/**
- * go-to-k/cdkd#8510: the attachment's ENA Express settings, with the members
- * the declared block names, in their declared spelling. Measured (us-east-1):
- * a c6gn.4xlarge launched with both flags on reports both, and each flag turned
- * off out of band reads back `false`; a t3.nano launched declaring
- * `EnaSrdEnabled: false` reports `{ EnaSrdEnabled: false }`, and one declaring
- * both flags false reports both; an interface
- * launched without the block reports none. A declared member AWS does not
- * report is left out of the read, so it compares as removed.
- */
 function enaSrdSpecification(
   live: InstanceAttachmentEnaSrdSpecification | undefined,
   declared: unknown
@@ -203,10 +149,6 @@ function enaSrdSpecification(
   return out;
 }
 
-/**
- * Each readable member's live value, by CloudFormation member name; undefined
- * for any other member (no live value to compare).
- */
 function liveMember(
   ni: InstanceNetworkInterface,
   member: string,
@@ -254,11 +196,6 @@ const BOOLEAN_MEMBERS = [
   'AssociateCarrierIpAddress',
 ];
 
-/**
- * `NetworkInterfaces` with each entry's integer and boolean members as
- * RunInstances is sent them (`"0"` as 0, `"true"` as true), so two spellings
- * of one launch compare equal; anything else is returned as it is.
- */
 export function foldNetworkInterfacesSent(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   return value.map((entry) => {
@@ -291,12 +228,6 @@ export function foldNetworkInterfacesSent(value: unknown): unknown {
   });
 }
 
-/**
- * The declared `NetworkInterfaces` as the live instance holds them, in the
- * declared order, each entry holding the members it declares; `undefined` when
- * the bag declares none or a shape the read cannot pair
- * ({@link declaredNetworkInterfaceIndexes}).
- */
 export function readDeclaredNetworkInterfaces(
   instance: Instance,
   properties: Bag | undefined
@@ -312,7 +243,6 @@ export function readDeclaredNetworkInterfaces(
     const read: Bag = {};
     for (const [member, value] of Object.entries(entry)) {
       if (value === undefined || value === null) continue;
-      // `liveMember` has no arm for an UNREAD_NETWORK_INTERFACE_MEMBERS one.
       const liveValue = liveMember(ni, member, value, entry);
       if (liveValue !== undefined) read[member] = inDeclaredSpelling(value, liveValue);
     }

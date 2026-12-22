@@ -8,32 +8,17 @@ import {
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe } from '../../utils/display-safe.js';
 
-/**
- * The lifecycle rule ID cdkd owns on the asset bucket (issue #6185). The ID is
- * the idempotency key, as for the state bucket's rule: a configuration that
- * already carries it is left exactly as it is, so a user who edited the rule
- * keeps their edit and no PUT is sent.
- */
 export const ABORT_INCOMPLETE_MULTIPART_LIFECYCLE_RULE_ID =
   'cdkd-abort-incomplete-multipart-uploads';
 
-/** Days after initiation an incomplete multipart upload is aborted (CDK bootstrap: 1). */
 export const ABORT_INCOMPLETE_MULTIPART_DAYS = 1;
 
-/**
- * What {@link applyAbortIncompleteMultipartUpload} did. Never thrown: a missing
- * lifecycle permission must not fail a bootstrap that used to succeed.
- */
 export type AbortIncompleteMultipartOutcome =
   | { readonly status: 'present' }
   | { readonly status: 'added' }
   | { readonly status: 'failed'; readonly reason: string; readonly accessDenied: boolean };
 
-/**
- * The rule cdkd adds: the whole bucket, like the CDK bootstrap template's
- * `AbortIncompleteMultipartUploads`. `legacyPrefix` writes the rule-level
- * `Prefix` form, because S3 refuses a configuration that mixes it with `Filter`.
- */
+/** S3 refuses a lifecycle configuration that mixes rule-level `Prefix` with `Filter`. */
 export function buildAbortIncompleteMultipartRule(legacyPrefix: boolean): LifecycleRule {
   return {
     ID: ABORT_INCOMPLETE_MULTIPART_LIFECYCLE_RULE_ID,
@@ -44,19 +29,8 @@ export function buildAbortIncompleteMultipartRule(legacyPrefix: boolean): Lifecy
 }
 
 /**
- * Ensure the asset bucket aborts incomplete multipart uploads after one day.
- *
- * `PutBucketLifecycleConfiguration` REPLACES the whole configuration, so this is
- * a read-merge-write like `applyCustomResourceResponseExpiration`: GET first
- * (`NoSuchLifecycleConfiguration` = no rules; any other GET failure stops
- * WITHOUT writing), return `present` when the rule ID exists, otherwise write
- * every existing rule back unchanged with cdkd's appended and
- * `TransitionDefaultMinimumObjectSize` passed through.
- *
- * Limits, as for the state bucket: in the legacy rule-level `Prefix` form S3
- * rejects a PUT whose rule overlaps a user rule that already aborts multipart
- * uploads (reported as `failed`, bucket untouched); and a lifecycle element
- * newer than the pinned `@aws-sdk/client-s3` is dropped by the read-merge-write.
+ * PutBucketLifecycleConfiguration replaces everything: keep existing rules, and never write if GET
+ * fails other than NoSuchLifecycleConfiguration.
  */
 export async function applyAbortIncompleteMultipartUpload(
   s3: S3Client,
@@ -115,7 +89,6 @@ function failedOutcome(
   };
 }
 
-/** The warning printed for a `failed` outcome. */
 export function abortIncompleteMultipartWarning(
   bucket: string,
   outcome: { readonly reason: string; readonly accessDenied: boolean }

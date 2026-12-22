@@ -18,30 +18,6 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { stateMachineRevisionId } from './shared.js';
 
-/**
- * Read the AWS-current Step Functions state machine config in CFn-property
- * shape.
- *
- * Issues a single `DescribeStateMachine` and surfaces:
- *   - `StateMachineName` (`name`)
- *   - `RoleArn` (`roleArn`)
- *   - `StateMachineType` (`type`)
- *   - `LoggingConfiguration` / `TracingConfiguration` / `EncryptionConfiguration`
- *     (re-mapped to CFn PascalCase)
- *   - `Definition` (parsed from JSON; cdkd state may hold either the
- *     stringified `DefinitionString` or the object `Definition`, so we
- *     surface as the object form — the comparator handles either side).
- *
- * `DefinitionSubstitutions` is omitted because they are applied by cdkd on
- * create and update and not surfaced by `DescribeStateMachine` (the response
- * carries the already-substituted definition).
- *
- * `Tags` is surfaced via a follow-up `ListTagsForResource(arn)` call.
- * CDK's `aws:*` auto-tags are filtered out; the result key is omitted
- * entirely when AWS reports no user tags.
- *
- * Returns `RESOURCE_NOT_FOUND` when the state machine is gone (`StateMachineDoesNotExist`).
- */
 export async function readCurrentState(
   this: StepFunctionsProvider,
   physicalId: string,
@@ -114,7 +90,6 @@ export async function readCurrentState(
     result['EncryptionConfiguration'] = ec;
   }
 
-  // Tags via ListTagsForResource (state machine ARN is the physicalId).
   try {
     const tagsResp = await this.getClient().send(
       new ListTagsForResourceCommand({ resourceArn: physicalId })
@@ -137,18 +112,13 @@ export async function importImpl(
       const resp = await this.getClient().send(
         new DescribeStateMachineCommand({ stateMachineArn: input.knownPhysicalId })
       );
-      // go-to-k/cdkd#4705: a machine being deleted holds nothing to take
-      // over (a create of its name waits the deletion out itself).
       if (resp.status === 'DELETING') return null;
-      // Issue #3627: the map `create()` / `update()` record; the resolver
-      // served the ARN for `Name` and `StateMachineRevisionId`.
       return {
         physicalId: input.knownPhysicalId,
         attributes: definedAttributes({
           Arn: input.knownPhysicalId,
           Name: resp.name,
           StateMachineRevisionId: stateMachineRevisionId(resp),
-          // go-to-k/cdkd#6665: the identity a later delete compares.
           CreationDate: identityTimestamp(resp.creationDate),
         }),
       };
@@ -158,10 +128,6 @@ export async function importImpl(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // DescribeStackResources or the template's physical-name property; a state
-  // machine reaching here needs an explicit `--resource <id>=<arn>` override.
+  // AWS rejects `aws:` tag writes, so an `aws:cdk:path` tag lookup can never match.
   return null;
 }

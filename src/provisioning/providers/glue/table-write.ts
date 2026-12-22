@@ -53,15 +53,11 @@ import { parameterKeySet } from './job.js';
 import { isValidatedViewWithoutSpark, viewRevertPlan } from './view-definition.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
-// ─── AWS::Glue::Table ─────────────────────────────────────────────
-
-/** The masked sink `createTable()` and its pre-flight log through. */
 function createTableSinks(
   provider: GlueProvider,
   properties: Record<string, unknown>,
   context?: CreateContext
 ): MaskedLogSinks {
-  // Issue #2177 -- see `createDatabase()`.
   return glueOperationSinks(
     provider.logger,
     context?.maskSecrets,
@@ -74,10 +70,6 @@ function createTableSinks(
   );
 }
 
-/**
- * `createTable()`'s checks before any AWS call, and the reads it then sends,
- * shared with `refuseCreate` (go-to-k/cdkd#7627).
- */
 export function createTablePreflight(
   this: GlueProvider,
   logicalId: string,
@@ -104,10 +96,6 @@ export function createTablePreflight(
     );
   }
 
-  // CFn schema accepts both top-level `Name` (the canonical resource
-  // identifier) and nested `TableInput.Name`. Prefer the nested value
-  // when set; fall back to top-level when only the resource-level
-  // identifier is provided.
   const tableName =
     (tableInput['Name'] as string | undefined) ?? (properties['Name'] as string | undefined);
   if (!tableName) {
@@ -125,49 +113,14 @@ export function createTablePreflight(
     replayingState: context?.replayingState === true,
   });
 
-  // `OpenTableFormatInput` (Apache Iceberg) is a top-level `CreateTableCommand`
-  // param — a SIBLING of `TableInput`, NOT nested inside it. Omit when absent.
-  // Iceberg's `MetadataOperation: 'CREATE'` is a create-time directive, so it
-  // is intentionally wired on create only — `UpdateTableCommandInput` has no
-  // `OpenTableFormatInput` member at all (it carries the different,
-  // update-only `UpdateOpenTableFormatInput` shape, which CFn does not model;
-  // verified against @aws-sdk/client-glue `UpdateTableRequest`).
-  //
-  // Every member of the DEPLOYABLE shape (`IcebergInput.MetadataOperation` /
-  // `.Version`) is spelled identically in CFn and the SDK, so the blob is
-  // forwarded verbatim. The one divergent member —
-  // `IcebergInput.IcebergTableInput` — is refused pre-flight just above on a
-  // TEMPLATE-driven create, so it never reaches here from that path. On a
-  // STATE REPLAY (`CreateContext.replayingState`, issue #1463) the pre-flight
-  // only WARNS, so the blob DOES arrive carrying it and is forwarded verbatim
-  // — deliberately: that reproduces the degraded table the replay is
-  // restoring rather than failing the rollback. See
-  // {@link enforceIcebergTableInputAbsent} for the full reasoning, and read
-  // its warning before ever relaxing the refusal.
+  // Top-level sibling of TableInput. A state replay forwards IcebergTableInput verbatim on
+  // purpose, to restore the old table.
   const openTableFormatInput = properties['OpenTableFormatInput'] as
     | Record<string, unknown>
     | undefined;
 
-  // The id is `<databaseName>|<tableName>`, and EITHER name may contain `|`,
-  // as CloudFormation allows: Glue accepts it in a table name (probe,
-  // us-east-1 2026-08-12, issue #1672) and in a database name (probe through
-  // the `glue-update-hardening` fixture, 2026-09-28, issue #3892). The id is
-  // therefore not split by any reader. The provider's decode sites
-  // (`decodeTableId`) and the `Ref` resolver (`glueTableRefFromPhysicalId`)
-  // place the table name by the recorded `DatabaseName` — which this create
-  // always records as a resolved string. Without a usable anchor the decode
-  // sites read only an id with exactly one `|` and SKIP or refuse anything
-  // longer, and `Ref` reports a masked anchor as a redacted read. So nothing
-  // is refused here and nothing is packed through `packCompositeId`.
-  // `import()` pairs a `|`-bearing name with the template's own
-  // `DatabaseName` for the same reason (`resolveTableIdentity`).
-  //
-  // Both names must be STRINGS: the reads above are unvalidated casts, and a
-  // template can put an array or object there (`Name: ['a|b']` is truthy and
-  // passes the presence checks). Stringified into the id it would record a
-  // value no reader can place, and `CreateTable` rejects it anyway — so this
-  // refuses on every path, a state replay included: no replay of such a
-  // value could have succeeded.
+  // Names may contain `|`, so never split or reject on it; non-string names would record an id no
+  // reader can place.
   for (const [field, value] of [
     ['DatabaseName', databaseName],
     ['TableInput.Name', tableName],
@@ -225,15 +178,8 @@ export async function createTable(
       attributes: {},
     };
   } catch (error) {
-    // An `AlreadyExistsException` (an occupied table address) is relayed
-    // like any other failure, so the engine's collision classifier sees it
-    // (issue #3932). Who holds the address is the engine's question, not
-    // this provider's: a rename, a `DatabaseName` or a `CatalogId` change
-    // moves it (#3750), and the engine's holder proof
-    // (`replacement-name-holder/name-keys.ts`, keyed by the name and scoped
-    // by `DatabaseName` and `CatalogId`) refuses `--replace` for those, while
-    // a replacement that keeps the address — a top-level `Name` change —
-    // takes the `--replace` delete-first recovery.
+    // AlreadyExistsException must be relayed like any failure so the engine's collision classifier
+    // sees it.
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
       log.mask,
@@ -260,8 +206,6 @@ export async function updateTable(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   const decoded = decodeTableId(physicalId, previousProperties, properties);
-  // Issue #2177 -- see `updateDatabase()`. Both halves of the recorded id are
-  // needles when the previous value each came from is secret-derived.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -273,17 +217,14 @@ export async function updateTable(
             previousProperties?.['Name'],
           ]),
         ]
-      : // No halves to place: the WHOLE recorded id is the needle when any
-        // name it can have come from is secret-derived.
-        previousNamePairs(physicalId, [
+      : previousNamePairs(physicalId, [
           previousProperties?.['DatabaseName'],
           asRecord(previousProperties?.['TableInput'])?.['Name'],
           previousProperties?.['Name'],
         ])
   );
   const { value: v } = log;
-  // Each half RAW when the id decodes: the joined id is longer than either
-  // secret, so only a per-half mask reaches one below the substring floor.
+  // Mask each half raw: only that catches a secret shorter than the masker's substring floor.
   const shownId = decoded ? `${v(decoded.databaseName)}|${v(decoded.tableName)}` : v(physicalId);
   log.debug(`Updating Glue Table ${logicalId}: ${shownId}`);
 
@@ -309,8 +250,8 @@ export async function updateTable(
     );
   }
 
-  // Before the pre-read: `readLiveTableState` reads the RECORDED table, and
-  // its `VersionId` would then ride an `UpdateTable` aimed at another one.
+  // Must run before the pre-read, or the recorded table's VersionId rides an UpdateTable aimed at
+  // another table.
   refuseNestedRename({
     resourceType,
     logicalId,
@@ -330,7 +271,6 @@ export async function updateTable(
     resourceType,
     logicalId,
     noun: 'table',
-    // Each half masked RAW: the joined name is longer than either secret.
     entityName: `${v(databaseName)}.${v(tableName)}`,
     recorded: previousProperties?.['CatalogId'],
     desired: properties['CatalogId'],
@@ -343,47 +283,15 @@ export async function updateTable(
 
   const catalogId = updateCatalogId(properties['CatalogId']);
 
-  // UPDATE only WARNS where create REFUSES, and the asymmetry is deliberate.
-  //
-  // Rollback restores a resource from cdkd STATE, not from the template
-  // (`rollback-executor/replay-revert.ts` calls `provider.update(..., op.previousState.properties)`).
-  // A table created by a cdkd build older than #1390 succeeded with the
-  // property silently dropped by the SDK serializer, so its state record
-  // still carries the key. Refusing here would hard-fail both any UPDATE to
-  // such a table AND its ROLLBACK — and for the rollback there is no
-  // template-side remedy, only hand-editing state.json. That is a worse
-  // outcome than the one this refusal exists to prevent.
-  //
-  // Warning costs nothing HERE: cdkd does not wire Glue's update-only
-  // `UpdateOpenTableFormatInput` shape, and `buildTableInput` is an explicit
-  // allow-list, so no `OpenTableFormatInput` value can reach AWS from this
-  // path by any route. The user still gets the full actionable message, and
-  // the CREATE path (where the property could actually be sent) still refuses.
-  //
-  // Kept as a warning on the TEMPLATE path too (re-decided in issue #3740,
-  // now that `UpdateContext` can tell a template push from a replay): unlike
-  // the `DatabaseInput` split in `updateDatabase`, no template edit makes the
-  // declared value land in place — nothing is sent for it on update, whatever
-  // its shape — so the only fix for the declared intent is a replacement.
-  //
-  // The other rollback arm is covered too, since issue #1463:
-  // `replayRollback`'s reverse-replacement path revives the OLD resource by
-  // calling `create()` with `previousState.properties`, and it now passes
-  // `CreateContext.replayingState` so the create-side pre-flight downgrades
-  // to the same warning instead of failing that rollback operation.
+  // Only warn on update: state can carry this key, so refusing would block updates and rollbacks.
+  // It is never sent here.
   const updateIcebergKey = findIcebergTableInputKey(properties);
   if (updateIcebergKey !== undefined) {
     log.warn(icebergTableInputRefusalMessage(logicalId, updateIcebergKey, 'update'));
   }
 
-  // Read-merge-write for AWS-authored `TableInput.Parameters` — see
-  // {@link preserveAwsManagedParameters}. ONLY the read sits outside the
-  // `try`, because only IT raises a typed `ProvisioningError` the catch
-  // wrapper below would re-label. The build + merge stay inside so a
-  // malformed template (`Parameters: null`) still surfaces as a
-  // `ProvisioningError` rather than a raw `TypeError`.
-  // go-to-k/cdkd#8457: a revert leaves an unchanged view alone, and refuses
-  // before any write a view it cannot put back from a read.
+  // Keep the view refusal and the live read outside the try: its catch would re-label their typed
+  // ProvisioningError. Build and merge stay inside.
   const viewPlan =
     context?.desiredFromAwsReadback === true
       ? viewRevertPlan(tableInput, previousProperties?.['TableInput'])
@@ -418,13 +326,12 @@ export async function updateTable(
       live.parameters
     );
     if (viewPlan?.kind === 'keep-live-view') {
-      // Neither is sent, so UpdateTable keeps both as they are (measured).
+      // UpdateTable keeps the view and storage descriptor when neither is sent.
       delete builtTableInput.ViewDefinition;
       delete builtTableInput.StorageDescriptor;
     } else if (!isValidatedViewWithoutSpark(builtTableInput.ViewDefinition)) {
-      // go-to-k/cdkd#8457: a validated view without a SPARK representation (an
-      // ATHENA one) refuses a StorageDescriptor (measured), so none is carried
-      // from AWS into it.
+      // AWS refuses a StorageDescriptor on a validated view without SPARK, so none is carried from
+      // live.
       this.preserveAwsManagedStorageDescriptor(
         builtTableInput,
         tableInput,
@@ -438,9 +345,7 @@ export async function updateTable(
         ...(catalogId !== undefined && { CatalogId: catalogId }),
         DatabaseName: databaseName,
         TableInput: builtTableInput,
-        // Optimistic-concurrency guard for the read-modify-write window.
-        // Sent whenever the pre-read returned a version — see
-        // {@link readLiveTableState} for why this is unconditional.
+        // VersionId makes a concurrent write fail the update instead of being clobbered.
         ...(live.versionId !== undefined && { VersionId: live.versionId }),
         ...tableUpdateRequestFlags(builtTableInput),
       })
@@ -454,14 +359,6 @@ export async function updateTable(
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
-    // A `ConcurrentModificationException` means someone else changed the
-    // table under us. Say so explicitly — the generic wrap would leave the
-    // user staring at a bare SDK error with no hint that a concurrent
-    // Iceberg commit is the likely cause and that a re-run is the fix.
-    //
-    // The wording is gated on whether cdkd actually attached the `VersionId`
-    // precondition. Without one, AWS raised this on its own and claiming
-    // "cdkd refused" would be a lie about our own behavior.
     let hint = '';
     if (error instanceof ConcurrentModificationException) {
       hint +=
@@ -483,8 +380,6 @@ export async function updateTable(
       error,
       (detail) =>
         new ProvisioningError(
-          // Each half brings its own sentence end: a redacted `detail` ends
-          // in a period and `hint` opens with one.
           `Failed to update Glue Table ${logicalId}: ${hint ? withoutFinalPeriod(detail) : detail}${hint}`,
           resourceType,
           logicalId,
@@ -503,20 +398,16 @@ export async function deleteTable(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
-  // go-to-k/cdkd#2007: the name can be secret-derived.
   const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
-  // Each `<database>|<table>` part masked as a VALUE, so a part below the
-  // masker's substring floor is caught too.
+  // Mask each part as a value so one below the substring floor is caught.
   const shownId = physicalId
     .split('|')
     .map((part) => log.value(part))
     .join('|');
   log.debug(`Deleting Glue Table ${logicalId}: ${shownId}`);
 
-  // The bag's `DatabaseName` only DISAMBIGUATES the id; it never stands in
-  // for one. An id that does not start with it and is not an exact
-  // two-segment composite still skips, since deleting a table named by the
-  // bag rather than by the record risks deleting one cdkd never created.
+  // DatabaseName only disambiguates the id, never substitutes for it: that could delete a table
+  // cdkd never created.
   const decoded = decodeTableId(physicalId, properties);
   if (!decoded) {
     this.logger.warn(
@@ -525,19 +416,13 @@ export async function deleteTable(
         mask: log.mask,
       })
     );
-    // Issue #1752: report the SKIP rather than returning void. A bare
-    // `return` here is indistinguishable from a completed delete, so the
-    // destroy summary counted this table as deleted while it stayed alive.
+    // A bare return would count this table as deleted.
     return compositeIdSkipResult();
   }
   const { databaseName, tableName } = decoded;
 
-  // `CatalogId` must be threaded here or the delete silently targets this
-  // account's DEFAULT Data Catalog — see {@link deleteCatalogId} for the leak
-  // this closes (issue #1675). `createTable` and `importTable` both forward
-  // it; this call omitted it.
-  // go-to-k/cdkd#3952: a redacted CatalogId names no catalog, and the
-  // NotFound arm below reads a miss as "already deleted".
+  // Omitting CatalogId targets the default catalog; a redacted one must skip, since NotFound reads
+  // as already deleted.
   const redactedSkip = redactedDeleteAddressSkip(
     this.logger,
     logicalId,
@@ -582,37 +467,15 @@ export async function deleteTable(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFound` as already deleted; only the typed not-found above means
+    // gone.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
 
-// ─── Helpers ───────────────────────────────────────────────────────
-
-/**
- * The action `UpdateTable` needs beside a `TableInput` carrying a
- * `ViewDefinition` (go-to-k/cdkd#7871). AWS refuses a view update without one
- * (`View update action must be one of: [ADD, REPLACE, ADD_OR_REPLACE, DROP]`),
- * so before this every update of a multi-dialect view failed, a
- * Description-only one included. CloudFormation sends `ADD_OR_REPLACE` on
- * every such update (CloudTrail `UpdateTable` requests from
- * `cloudformation.amazonaws.com`, us-west-2, 2026-12-08, #7683 batch 7),
- * and an omitted `ViewDefinition.IsProtected` then leaves the live value as
- * it was — the same end under both engines.
- *
- * CREATE has no such member (`CreateTableRequest` takes the view as-is), and
- * a table without `ViewDefinition` (a Hive-style view through
- * `ViewOriginalText`, a plain table) sends none, as CloudFormation does.
- */
+/** AWS refuses an UpdateTable carrying a ViewDefinition without ViewUpdateAction. */
 export const VIEW_UPDATE_ACTION: ViewUpdateAction = 'ADD_OR_REPLACE';
 
-/**
- * The `UpdateTableRequest` members that depend on what the built
- * `TableInput` carries — every one AWS requires or refuses by the input's
- * shape. Today that is only {@link VIEW_UPDATE_ACTION}.
- */
 export function tableUpdateRequestFlags(built: TableInput): {
   ViewUpdateAction?: ViewUpdateAction;
 } {
@@ -620,40 +483,14 @@ export function tableUpdateRequestFlags(built: TableInput): {
 }
 
 /**
- * `StorageDescriptor` member pairs AWS refuses together in one write, with
- * the member AWS DERIVES from the other (go-to-k/cdkd#7871).
- *
- * `Columns` beside `SchemaReference` is refused (`Both SchemaReference and
- * Columns are populated, only one of them should be populated.`), while
- * `GetTable` of a schema-registry table answers BOTH: AWS fills `Columns`
- * from the registry version. The #1479 carry-forward read that answer back
- * as out-of-band-authored and re-sent the derived `Columns`, so every
- * update of such a table failed. CloudFormation sends only the template's
- * `SchemaReference` (CloudTrail, us-west-2, 2026-12-08), and AWS re-derives
- * the columns.
- *
- * Rule, applied by {@link preserveAwsManagedStorageDescriptor} to every
- * pair: a value the TEMPLATE sends always wins, and a CARRIED live value
- * that collides with it is dropped; when both members would be carried, the
- * derived one is dropped (AWS fills it again); and a carried derived member
- * whose source the PREVIOUS template declared is dropped as well (a removed
- * `SchemaReference` does not leave its registry columns behind as if the
- * user had authored them). Members the template sends
- * both of are forwarded untouched — AWS refuses that template on create
- * too, so the refusal is the user's to see.
+ * AWS refuses these pairs in one write, but GetTable returns both because it derives one from the
+ * other.
  */
 export const STORAGE_DESCRIPTOR_EXCLUSIVE_MEMBERS: ReadonlyArray<{
   derived: keyof StorageDescriptor;
   source: keyof StorageDescriptor;
 }> = [{ derived: 'Columns', source: 'SchemaReference' }];
 
-/**
- * Drop carried members that collide with another member of the outgoing
- * block, and a carried DERIVED member whose source the previous template
- * declared: AWS derived that value from the template, so it is not
- * out-of-band authored, and CloudFormation (which never carries live values)
- * does not send it either.
- */
 function dropCollidingCarriedMembers(
   sdOut: Record<string, unknown>,
   carried: ReadonlySet<string>,
@@ -665,57 +502,14 @@ function dropCollidingCarriedMembers(
     if (carried.has(derived) && (sourceSent || previousKeys.has(source))) {
       delete sdOut[derived];
     } else if (sourceSent && carried.has(source)) {
-      // `derived` is the template's here: the template wins.
       delete sdOut[source];
     }
   }
 }
 
 /**
- * Merge AWS-AUTHORED `Parameters` back into a full-replace update payload
- * (issue [#1461](https://github.com/go-to-k/cdkd/issues/1461)).
- *
- * `UpdateTable` / `UpdateDatabase` replace `TableInput` / `DatabaseInput`
- * **wholesale**: whatever the payload omits is erased. `Parameters` is a
- * general-purpose bag that AWS itself writes into, so keys with NO template
- * representation were wiped by the first unrelated edit. For an Apache
- * Iceberg table that is not cosmetic — `table_type: ICEBERG` and
- * `metadata_location` are what make the table readable as Iceberg by
- * Athena / Spark / EMR, and losing them silently degrades it to a plain
- * external table pointing at Iceberg data files. Verified live 2026-08-10
- * in us-east-1: a deploy changing only `TableInput.Description` left
- * `Table.Parameters` as `null`. The same exposure covers a Glue crawler's
- * `classification`, `EXTERNAL`, `comment`, and Lake Formation markers.
- *
- * The merge is keyed on **"present in NEITHER template side"**, not on
- * "absent from the desired side" — the latter would make user-authored
- * parameters unremovable, i.e. the mirror image of the bug:
- *
- * | key in desired | key in previous | outcome                              |
- * | -------------- | --------------- | ------------------------------------ |
- * | yes            | (either)        | the user's value wins                |
- * | no             | yes             | the USER REMOVED it -> stays removed |
- * | no             | no              | AWS-AUTHORED -> preserved from live  |
- *
- * That keeps this provider on the repo's established clear-on-removal
- * position (docs/provider-rules.md#update-removal-semantics-clear-on-removal, issue #1155): a removal the
- * user expressed in the template still reaches AWS. Glue's update APIs are
- * full-replace, so removal needs no explicit reset sentinel — omitting the
- * key IS the reset, and the only thing this helper adds back is the set of
- * keys the user never authored in the first place. The generalized rule for
- * any full-replace update API lives in
- * docs/provider-rules.md#full-replace-update-apis-erase-aws-authored-values.
- *
- * Audited siblings that do NOT get this treatment: `JobUpdate`'s
- * `DefaultArguments` / `NonOverridableArguments`, `ConnectionInput`'s
- * `ConnectionProperties`, `WorkflowUpdate.DefaultRunProperties` and
- * `Crawler.Configuration` are purely USER-authored bags — AWS does not
- * write into them, so merging live values back would only resurrect
- * console-side additions and break `cdkd drift --revert`.
- *
- * `desiredParameters` / `previousParameters` are the raw CFn-side maps
- * (their KEY SET is all that matters here; `buildTableInput` already
- * stringified the desired VALUES into `built.Parameters`).
+ * UpdateTable/UpdateDatabase replace wholesale: preserve live keys in neither template side
+ * (AWS-authored), not user-removed ones.
  */
 export function preserveAwsManagedParameters(
   this: GlueProvider,
@@ -731,63 +525,17 @@ export function preserveAwsManagedParameters(
 
   const awsAuthored: Record<string, string> = {};
   for (const [key, value] of Object.entries(liveParameters)) {
-    // Present in the desired template -> the user's value wins.
-    // Present only in the previous template -> the user removed it.
     if (desiredKeys.has(key) || previousKeys.has(key)) continue;
     awsAuthored[key] = value;
   }
   if (Object.keys(awsAuthored).length === 0) return;
 
-  // Desired values are spread LAST so a template-declared key always wins
-  // over the live readback (which is a snapshot from before this update).
   built.Parameters = { ...awsAuthored, ...(built.Parameters ?? {}) };
 }
 
 /**
- * Read-merge-write for out-of-band-authored `TableInput.StorageDescriptor`
- * members (issue #1479) — the subtree sibling of
- * {@link preserveAwsManagedParameters}, applied per SD MEMBER, with the two
- * nested bags (`StorageDescriptor.Parameters`, `SerdeInfo.Parameters`)
- * getting the same per-KEY rule one level down.
- *
- * Live probes (2026-08-10, us-east-1 — recorded on issue #1479) established
- * WHO authors what, which is why this is per-member rather than a blanket
- * merge:
- *
- * - A USER-authored `EXTERNAL_TABLE`: re-sending the template verbatim
- *   reads back identical — the service itself authors only scalar defaults
- *   (`Compressed: false`, `NumberOfBuckets: 0`, ...). Full-replace is
- *   CORRECT for template-declared members, and `drift --revert` depends on
- *   it to clear console-side edits.
- * - A CRAWLER-populated table: the crawler authors `Columns`,
- *   `InputFormat` / `OutputFormat`, `SerdeInfo` (incl. its `Parameters`
- *   bag), and `StorageDescriptor.Parameters`; an UpdateTable restating only
- *   a minimal template wiped ALL of them (`Columns` -> `[]`, `SerdeInfo`
- *   gone) while reporting success.
- * - An ICEBERG table: an UpdateTable omitting `Columns` was ACCEPTED and
- *   wiped the catalog schema to `[]` (Glue re-derives Iceberg columns from
- *   table metadata, so the catalog copy is metadata-authored between
- *   engine commits).
- *
- * The preservation key is the SAME "present in NEITHER template side" test
- * as {@link preserveAwsManagedParameters}, per member:
- *
- * | member in desired | member in previous | outcome                            |
- * | ----------------- | ------------------ | ---------------------------------- |
- * | yes               | (either)           | template wins                      |
- * | no                | yes                | the USER REMOVED it -> stays removed |
- * | no                | no                 | out-of-band authored -> carried forward from live |
- *
- * A template that never declared `StorageDescriptor` on EITHER side (a
- * crawler-managed table adopted into a minimal template) carries the whole
- * live block forward. Deliberately scoped to the `StorageDescriptor`
- * subtree per issue #1479 — the crawler also authors `PartitionKeys` /
- * `Owner`, but widening beyond the issue's member set is a separate
- * decision (recorded there).
- *
- * TOCTOU: the write rides the same unconditional `VersionId` precondition
- * as the Parameters merge (see {@link readLiveTableState}), so a concurrent
- * out-of-band write fails the update loudly instead of being clobbered.
+ * Crawlers and Iceberg author SD members that full replace wipes: carry forward only those in
+ * neither template side.
  */
 export function preserveAwsManagedStorageDescriptor(
   this: GlueProvider,
@@ -801,10 +549,8 @@ export function preserveAwsManagedStorageDescriptor(
   const desiredSdRaw = desiredTableInput['StorageDescriptor'];
   const previousSdRaw = asRecord(previousTableInput)?.['StorageDescriptor'];
 
-  // Neither template side ever declared the block -> it is entirely
-  // out-of-band authored (crawler / Iceberg metadata); carry it forward
-  // whole. `undefined` (not key-set emptiness) is the declaration test, so
-  // a declared-but-empty `StorageDescriptor: {}` takes the per-member path.
+  // Test `undefined`, not empty keys: a declared `StorageDescriptor: {}` takes the per-member
+  // path.
   if (desiredSdRaw === undefined && previousSdRaw === undefined) {
     const whole: Record<string, unknown> = { ...(liveSd as Record<string, unknown>) };
     dropCollidingCarriedMembers(whole, new Set(Object.keys(whole)), new Set());
@@ -827,14 +573,8 @@ export function preserveAwsManagedStorageDescriptor(
   }
   dropCollidingCarriedMembers(sdOut, carried, previousKeys);
 
-  // The two nested BAGS get the per-KEY rule whenever EITHER template side
-  // declares the containing member — when neither does, the member loop
-  // above already carried the whole bag forward. Gating on the desired side
-  // alone would make removing the whole bag wipe its AWS-authored keys, the
-  // exact action the top-level #1461 helper handles per key (desired absent
-  // + previous declared -> user keys removed, AWS-authored keys survive);
-  // the OR keeps the two levels on one semantic. SerdeInfo is deliberately
-  // different — see its gate below.
+  // Either side declaring the bag triggers per-key merge, so removing the whole bag keeps
+  // AWS-authored keys.
   const desiredSd = asRecord(desiredSdRaw);
   const previousSd = asRecord(previousSdRaw);
   if (desiredKeys.has('Parameters') || previousKeys.has('Parameters')) {
@@ -845,12 +585,8 @@ export function preserveAwsManagedStorageDescriptor(
       liveSd.Parameters
     );
   }
-  // SerdeInfo is STRUCTURAL, not a bag: its members (SerializationLibrary,
-  // Name) are user-authored in every template shape, so removing the whole
-  // block from the template is a whole-member removal the member loop above
-  // honors — resurrecting a partial SerdeInfo carrying only the crawler's
-  // Parameters would leave an incoherent serde. Hence the desired-only gate
-  // here, unlike the Parameters bags.
+  // SerdeInfo is gated on desired only: resurrecting a partial one with just crawler Parameters is
+  // incoherent.
   if (desiredKeys.has('SerdeInfo') && liveSd.SerdeInfo) {
     const desiredSerde = asRecord(desiredSd?.['SerdeInfo']);
     const previousSerde = asRecord(previousSd?.['SerdeInfo']);
@@ -864,8 +600,6 @@ export function preserveAwsManagedStorageDescriptor(
       if (desiredSerdeKeys.has(member) || previousSerdeKeys.has(member)) continue;
       serdeOut[member] = liveValue;
     }
-    // Same OR gate as StorageDescriptor.Parameters — the inner bag keeps
-    // per-key semantics even when the user removes the whole bag.
     if (desiredSerdeKeys.has('Parameters') || previousSerdeKeys.has('Parameters')) {
       this.preserveAwsManagedParameters(
         serdeOut as { Parameters?: Record<string, string> | undefined },

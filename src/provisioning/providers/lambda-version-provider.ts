@@ -51,7 +51,6 @@ function optionalString(value: unknown, path: string): string | undefined {
   return value == null ? undefined : requireConfigString(value, '', path);
 }
 
-/** `RuntimePolicy` as `PutRuntimeManagementConfig` takes it, or `undefined` when absent. */
 function runtimePolicy(
   value: unknown
 ): { UpdateRuntimeOn: UpdateRuntimeOn; RuntimeVersionArn?: string } | undefined {
@@ -66,7 +65,6 @@ function runtimePolicy(
   };
 }
 
-/** Whether {@link scalingConfig} refuses the value. */
 function scalingRefused(value: unknown): boolean {
   try {
     scalingConfig(value);
@@ -76,7 +74,6 @@ function scalingRefused(value: unknown): boolean {
   }
 }
 
-/** `FunctionScalingConfig` as the API takes it, or `undefined` when absent. */
 function scalingConfig(
   value: unknown
 ): { MinExecutionEnvironments?: number; MaxExecutionEnvironments?: number } | undefined {
@@ -91,18 +88,7 @@ function scalingConfig(
   return out;
 }
 
-/**
- * `AWS::Lambda::Version` on AWS Emulator only (go-to-k/cdkd#8357). The
- * emulator's Cloud Control accepts the type and returns an id, but publishes
- * nothing. This provider does what CloudFormation's handler does:
- * `PublishVersion` (with `Description` and `CodeSha256`), then the version's
- * `RuntimePolicy`, `ProvisionedConcurrencyConfig` (waiting for `READY`) and
- * `FunctionScalingConfig`. Every property but `FunctionScalingConfig` is
- * create-only, so the engine replaces the version on any other change.
- * `Ref` is the version ARN (the physical id), and `Fn::GetAtt` reads
- * `Version` and `FunctionArn`, as on AWS. Delete is `DeleteFunction` on the
- * version ARN. Real AWS keeps the Cloud Control route.
- */
+/** Emulator only: its Cloud Control returns a version id but publishes nothing. */
 export class EmulatorLambdaVersionProvider implements ResourceProvider {
   static isActive(): boolean {
     return awsEndpointOverrideActive();
@@ -149,12 +135,6 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * The declared request. A malformed optional block is refused on the
-   * template path; a state-borne bag (a rollback re-creating the version)
-   * cannot be fixed by editing the template, so there it is warned about and
-   * left out.
-   */
   private read(
     logicalId: string,
     p: Bag,
@@ -166,7 +146,6 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     concurrency: number | undefined;
     runtime: ReturnType<typeof runtimePolicy>;
     scaling: ReturnType<typeof scalingConfig>;
-    /** The state-borne keys left out as unusable. */
     skipped: string[];
   } {
     const functionName = requireConfigString(p['FunctionName'], '', 'FunctionName');
@@ -200,11 +179,8 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
   }
 
   /**
-   * Publishes the version, then applies its version-level settings. A failure
-   * after `PublishVersion` leaves the version in place: Lambda returns the
-   * SAME version for an unchanged function, so it may be another record's,
-   * and the next deploy's `PublishVersion` is handed this one back rather
-   * than minting a new one.
+   * Do not delete the version on a later failure: PublishVersion returns the same one for
+   * unchanged code, maybe another record's.
    */
   async create(
     logicalId: string,
@@ -267,10 +243,6 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Only `FunctionScalingConfig` updates in place; a removed one is reset to
-   * Lambda's default with an empty config.
-   */
   async update(
     logicalId: string,
     physicalId: string,
@@ -289,8 +261,6 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     );
     const desired = p['FunctionScalingConfig'];
     const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
-    // An unchanged block sends nothing, unless a state-borne one is unusable:
-    // then the record takes what the version holds (below), not the junk again.
     if (
       isDeepStrictEqual(desired, previous['FunctionScalingConfig']) &&
       !(stateBorne && desired != null && scalingRefused(desired))
@@ -300,9 +270,7 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     const split = splitQualifiedArn(physicalId);
     if (!split) throw new Error(safeMsg`${logicalId}: ${physicalId} is not a Lambda version ARN.`);
     await assertArnInClientRegion(this.client(), physicalId, `Lambda version ${logicalId}`);
-    // A removed block resets the version to Lambda's default with an empty
-    // config, as the function's own FunctionScalingConfig removal does
-    // (lambda-function/create.ts, go-to-k/cdkd#5637).
+    // A removed block is reset to Lambda's default by sending an empty config.
     let scaling: NonNullable<ReturnType<typeof scalingConfig>>;
     try {
       scaling = scalingConfig(desired) ?? {};
@@ -341,12 +309,6 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * What the version still holds when a state-borne FunctionScalingConfig was
-   * skipped: the previous record's value when usable, else the live reading
-   * (`GetFunctionScalingConfig`; none when it cannot be read); an absent
-   * previous drops the key.
-   */
   private async keptScaling(
     split: { functionArn: string; qualifier: string },
     prev: unknown
@@ -374,11 +336,6 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * `DeleteFunction` on the version ARN, as CloudFormation's handler does. A
-   * version already gone, or whose function is gone, is deleted. One an
-   * alias still points at fails with AWS's `ResourceConflictException`.
-   */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -425,12 +382,7 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     return ['FunctionName', 'ProvisionedConcurrencyConfig'];
   }
 
-  /**
-   * The version's settings. `FunctionName` is the recorded spelling (a name
-   * or an ARN of the same function); `Description` and `CodeSha256` are read
-   * only when declared, since a version takes the function's description
-   * otherwise; `RuntimePolicy` and `FunctionScalingConfig` are not read.
-   */
+  /** Read `Description` only when declared: a version otherwise takes the function's description. */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -462,12 +414,10 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     return result;
   }
 
-  /** Every property but `FunctionScalingConfig` is create-only, and these two are not read. */
   getDriftUnknownPaths(): string[] {
     return ['RuntimePolicy', 'FunctionScalingConfig'];
   }
 
-  /** go-to-k/cdkd#7977: the version, read by its ARN in the stack's region. */
   async readResourceAbsence(
     physicalId: string,
     type: string,
@@ -491,7 +441,6 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     );
   }
 
-  /** Adopts a version named by its ARN (`--resource`); a bare function name is refused. */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const id = resolveExplicitPhysicalId(input, null);
     if (!id || !/^\d+$/.test(splitQualifiedArn(id)?.qualifier ?? '')) return null;

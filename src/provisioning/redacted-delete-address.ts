@@ -6,21 +6,8 @@ import type { DeleteContext } from './region-check.js';
 import { stateOrphanRecordRemedy } from './state-orphan-remedy.js';
 
 /**
- * A recorded property a `delete()` ADDRESSES the resource through, that cdkd
- * itself redacted before persisting it (go-to-k/cdkd#3952).
- *
- * State keeps two redacted spellings: the mask `***` for a `NoEcho` value a
- * resource read (issue #2274; whole-leaf, or the whole leaf that embeds one,
- * #2453), and the `{{resolve:...}}` EXPRESSION of a secret dynamic reference.
- * Neither names anything in AWS. Sent as a name or a record value, the call
- * fails with an error that says nothing about the redaction -- or, on an arm
- * that reads a not-found as "already deleted", DROPS the record over a live
- * resource: a Route 53 `DELETE` whose record value is `***` answers
- * `InvalidChangeBatch ... not found`.
- *
- * `CustomResourceProvider.delete` carries its own two arms for `ServiceToken`
- * (#3938, #3960) with custom-resource-specific remedies; this is the shared
- * check for every other provider.
+ * State holds `***` or `{{resolve:...}}` for secrets; sent to AWS, a not-found can drop the record
+ * of a live resource.
  */
 export function isRedactedRecordedValue(value: unknown): boolean {
   if (holdsMaskLeaf(value)) return true;
@@ -33,37 +20,15 @@ export function isRedactedRecordedValue(value: unknown): boolean {
   return text !== undefined && dynamicReferenceTokens(text).length > 0;
 }
 
-/**
- * The short `ResourceDeleteResult.reason` every provider reports for the skip
- * below. Fixed wording, no interpolation: a reason is rendered into an `Error`
- * whose catch classifies "already deleted" by SUBSTRING
- * (`.claude/rules/provider-delete-path.md`).
- */
+/** No interpolation: "already deleted" is classified by substring of the error message. */
 export const REDACTED_DELETE_ADDRESS_SKIP_REASON =
   'redacted address property in state — no delete issued';
 
-/**
- * The names of `fields` whose recorded value {@link isRedactedRecordedValue},
- * in the caller's order. Pass the caller's OWN literal reads of the bag
- * (`{ RestApiId: properties['RestApiId'] }`) so the call site shows (and a
- * grep finds) which property feeds the call.
- */
 export function redactedDeleteAddressFields(fields: Record<string, unknown>): string[] {
   return Object.keys(fields).filter((key) => isRedactedRecordedValue(fields[key]));
 }
 
-/**
- * Warn and return the skip for a delete whose address `redactedFields` could
- * not be read because cdkd redacted them. Returns `undefined` when the list is
- * empty, so a call site reads `const skip = ...; if (skip) return skip;`.
- *
- * Names the FIELDS, never their values: the value is the mask or a reference
- * expression, and a reference names a secret. The remedies hold on every path
- * this is reached from: re-deploying rewrites the same redaction, so the way
- * out is removing the resource by hand and dropping the record. Which
- * `cdkd state orphan` form drops it depends on the phase: `context` is the
- * caller's `DeleteContext` ({@link stateOrphanRecordRemedy}, go-to-k/cdkd#4602).
- */
+/** Name the fields, never their values: a reference names a secret. */
 export function redactedDeleteAddressSkip(
   logger: { warn: (message: string) => void },
   logicalId: string,

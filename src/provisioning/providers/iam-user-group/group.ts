@@ -52,9 +52,8 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 
 /**
- * go-to-k/cdkd#6609: each removal an update makes is noted once its call
- * succeeds (a tolerated "not found" included), so the capture right after
- * waits for it (`own-write-removals.ts`).
+ * Note each removal only after its call succeeds (tolerated "not found" included); the post-write
+ * capture waits for it.
  */
 const GROUP_TYPE = 'AWS::IAM::Group';
 
@@ -74,11 +73,9 @@ export async function createGroup(
     { maxLength: GROUP_NAME_MAX_LENGTH }
   );
 
-  // go-to-k/cdkd#4583: set once CreateGroup returns, or a replay adopts its own
-  // group (#5660); cleared when the partial-create cleanup deleted the group, so
-  // only a left-behind one is marked.
+  // Mark only a group left behind: set once CreateGroup returns (or a replay adopts it), cleared
+  // if cleanup deletes it.
   let leftBehind = false;
-  // go-to-k/cdkd#4606: the GroupId CreateGroup answered with, as on the user.
   let createdGroupIdentity: string | undefined;
   try {
     const createParams: {
@@ -98,8 +95,6 @@ export async function createGroup(
     try {
       group = (await createClient.send(new CreateGroupCommand(createParams))).Group;
     } catch (createError) {
-      // go-to-k/cdkd#5660, as on the user. Repeating `AttachGroupPolicy` and
-      // `PutGroupPolicy` each succeeded when measured on real IAM (2026-11-03).
       group = await iamEntityLeftByThisCreate({
         logicalId,
         resourceType,
@@ -119,23 +114,10 @@ export async function createGroup(
     leftBehind = true;
     createdGroupIdentity = userOrGroupIdentityToken(group?.GroupId);
     if (!adopted) {
-      reportCreatedResource(logicalId, resourceType, groupName, createdGroupIdentity); // go-to-k/cdkd#5511
+      reportCreatedResource(logicalId, resourceType, groupName, createdGroupIdentity);
     }
 
-    // CreateGroupCommand has succeeded — AWS has now committed the
-    // Group. Every subsequent call wires sub-resources onto it
-    // (managed-policy attachments / inline policies); if any fail, the
-    // group exists on AWS but cdkd state will NOT (the throw aborts
-    // before the success-return). The next redeploy would then re-try
-    // CREATE and AWS would reject with `EntityAlreadyExists: Group
-    // with name <X> already exists`. Wrap the wiring in an inner
-    // try/catch that detaches managed policies + deletes inline
-    // policies + DeleteGroupCommand before re-throwing the original
-    // error. The cleanup mirrors the order in `deleteGroup()` (but
-    // skips `removeAllUsersFromGroup` — a freshly-created group has
-    // no users); an adopted group skips this cleanup (see the catch).
     try {
-      // Attach managed policies if specified
       const managedPolicyArns = properties['ManagedPolicyArns'] as string[] | undefined;
       if (managedPolicyArns && Array.isArray(managedPolicyArns)) {
         for (const policyArn of managedPolicyArns) {
@@ -149,7 +131,6 @@ export async function createGroup(
         }
       }
 
-      // Add inline policies if specified
       const policies = properties['Policies'] as
         | Array<{ PolicyName: string; PolicyDocument: unknown }>
         | undefined;
@@ -170,8 +151,6 @@ export async function createGroup(
         }
       }
     } catch (innerError) {
-      // go-to-k/cdkd#5660: an adopted group is not stripped or deleted, see
-      // `iamEntityLeftByThisCreate`.
       if (!adopted) {
         try {
           await this.detachAllGroupPolicies(groupName, log);
@@ -183,13 +162,7 @@ export async function createGroup(
             `Cleaned up partially-created IAM group ${logicalId} (${v(groupName)}) after wiring failure`
           );
         } catch (cleanupError) {
-          // The name is `generateResourceNameWithFallback`'s output, whose
-          // default `allowedPattern` rewrites everything outside `[A-Za-z0-9-]`
-          // (issue #3136), so it renders BARE -- but it can still BE a resolved
-          // secret, so every command goes through `pasteableAwsCommand` with the
-          // masker (issue #2177): a masked name is WITHHELD rather than printed
-          // as `***`, which would act on a different principal. Pinned by this
-          // type's partial-create cleanup test.
+          // The name can be a secret: build commands with pasteableAwsCommand and the masker.
           const aws = pasteableAwsCommand(log.mask);
           const cleanupHead = `Failed to clean up partially-created IAM group ${logicalId} (${v(groupName)}): `;
           log.warn(
@@ -197,8 +170,6 @@ export async function createGroup(
           );
         }
       }
-      // The resource itself was created: an "already exists" from its wiring
-      // is an auxiliary object's, not this resource's name collision (#3826).
       throw markAuxiliaryFailure(innerError, logicalId);
     }
 
@@ -206,8 +177,6 @@ export async function createGroup(
 
     return {
       physicalId: groupName,
-      // go-to-k/cdkd#6655: the GroupId CreateGroup answered with (an adopted
-      // group's, read from it), which a later delete compares.
       attributes: {
         Arn: group?.Arn,
         ...definedAttributes({ GroupId: createdGroupIdentity }),
@@ -227,7 +196,6 @@ export async function createGroup(
           cause
         )
     );
-    // With its GroupId (go-to-k/cdkd#4606), as on the user.
     if (leftBehind) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, groupName, createdGroupIdentity);
     }
@@ -249,13 +217,9 @@ export async function updateGroup(
 ): Promise<ResourceUpdateResult> {
   const { value: v } = log;
   log.debug(`Updating IAM group ${logicalId}: ${v(physicalId)}`);
-  // go-to-k/cdkd#6609: a note an earlier update that threw left behind.
   clearOwnWriteRemovals(GROUP_TYPE, physicalId);
 
   try {
-    // go-to-k/cdkd#6722: every write below is by name, so a recorded GroupId
-    // is compared first, on the read this update makes for its attributes
-    // (moved before the writes).
     const ownRead = await verifyOwnIdentityBeforeUpdate({
       label: 'IAM group',
       resourceType,
@@ -266,8 +230,6 @@ export async function updateGroup(
       read: () => this.iamClient.send(new GetGroupCommand({ GroupName: physicalId, MaxItems: 1 })),
       idOf: (response) => response.Group?.GroupId,
     });
-    // `Path` in place, as for a user (#3723); a removed one sends nothing
-    // (#7538, `path-restore.ts`).
     const newPath = pathToSend(
       properties,
       previousProperties,
@@ -283,7 +245,6 @@ export async function updateGroup(
       log.debug(`Moved group ${v(physicalId)} to path ${v(newPath)}`);
     }
 
-    // Update managed policies
     await this.updateGroupManagedPolicies(
       physicalId,
       properties['ManagedPolicyArns'] as string[] | undefined,
@@ -291,7 +252,6 @@ export async function updateGroup(
       log
     );
 
-    // Update inline policies
     await this.updateGroupInlinePolicies(
       physicalId,
       properties['Policies'] as Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
@@ -302,7 +262,6 @@ export async function updateGroup(
       claimed
     );
 
-    // Get updated group info: a moved Path changes the Arn, so it is read again.
     const getGroupResponse =
       (pathMoved ? undefined : ownRead) ??
       (await this.iamClient.send(new GetGroupCommand({ GroupName: physicalId })));
@@ -312,8 +271,6 @@ export async function updateGroup(
     return {
       physicalId,
       wasReplaced: false,
-      // go-to-k/cdkd#6655: the GroupId too, which a record without one
-      // acquires (a recorded one is kept by the engine).
       attributes: {
         Arn: getGroupResponse.Group?.Arn,
         ...definedAttributes({
@@ -322,7 +279,6 @@ export async function updateGroup(
       },
     };
   } catch (error) {
-    // The identity refusals: already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
@@ -347,38 +303,22 @@ export async function deleteGroup(
   resourceType: string,
   context?: DeleteContext
 ): Promise<void> {
-  // go-to-k/cdkd#2007: as on the user delete.
   const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
   const { value: v } = log;
   log.debug(`Deleting IAM group ${logicalId}: ${v(physicalId)}`);
-  // go-to-k/cdkd#4946: as on the user.
   const progress: DeleteProgress = { stripped: false };
 
   try {
-    // Step 0: the `GetGroup` step 3 reads its members from, made first
-    // (go-to-k/cdkd#6655): a record holding a `GroupId` refuses a holder of
-    // the name with another one before anything is detached. No `GroupId`
-    // recorded: the by-name delete as before. A group already gone answers
-    // `NoSuchEntity` here, which the catch below reads as deleted. A user
-    // added between this read and step 3 is not removed, so `DeleteGroup`
-    // refuses (`DeleteConflict`) and the retry reads again.
     let members: User[] = [];
     let membersTruncated = false;
-    // The `GroupId` step 0's last read answered: every later read by name
-    // where step 3 leaves the members alone is held to it
-    // (go-to-k/cdkd#6750).
     let stepZeroGroupId: string | undefined;
     const readGroup = async () => {
       const response = await this.iamClient.send(new GetGroupCommand({ GroupName: physicalId }));
-      // The last read's: after a re-read, the group it answered for.
       members = response.Users ?? [];
       stepZeroGroupId = response.Group?.GroupId;
       membersTruncated = response.IsTruncated === true;
-      // A response naming another group carries no id of this one: with an
-      // id recorded, that refuses rather than compares. Compared ignoring
-      // case: IAM group names are unique regardless of case and `GetGroup`
-      // answers the stored spelling, so a record holding another case (an
-      // import) names this very group.
+      // IAM group names are case-insensitive and GetGroup answers the stored spelling, so compare
+      // ignoring case.
       return response.Group?.GroupName?.toLowerCase() === physicalId.toLowerCase()
         ? response.Group.GroupId
         : undefined;
@@ -393,13 +333,8 @@ export async function deleteGroup(
       context,
     });
 
-    // A settle read answering another `GroupId` than step 0's: the name now
-    // holds another group, which the by-name `DeleteGroup` must not reach.
     const sameGroup = (read: GetGroupCommandOutput): void => {
       if (stepZeroGroupId !== undefined && read.Group?.GroupId !== stepZeroGroupId) {
-        // Worded for this path, not the pre-delete mismatch's: a DeleteGroup
-        // was sent (and refused) and policies may have been detached, and
-        // the id compared is step 0's live one, recorded or not.
         const refusal = markNonRetryable(
           new RecordedIdentityError(
             log.mask(
@@ -414,18 +349,14 @@ export async function deleteGroup(
             physicalId
           )
         );
-        // Policies detached before the first DeleteGroup: as the member refusal.
         throw progress.stripped ? markDeleteStarted(refusal) : refusal;
       }
     };
 
-    // The refusal of a group `held` names members of, whose membership this
-    // run did not remove (go-to-k/cdkd#6750): worded, masked, non-retryable.
     const refuseHeld = (held: { names: string[]; truncated: boolean }, cause?: Error): never => {
       const run = holderRefusalRun(context);
       const refusal = markNonRetryable(
         new ProvisioningError(
-          // go-to-k/cdkd#6772: a user the stack retained can be named from a secret.
           holderRefusalMask(
             context,
             log.mask
@@ -450,16 +381,8 @@ export async function deleteGroup(
       throw refusal;
     };
 
-    // go-to-k/cdkd#6808: a delete that may strip its holders
-    // (`stackHoldersStillAttached`: a same-name re-create's delete-first,
-    // go-to-k/cdkd#4461) removes only the stack's OWN members, those the
-    // records bound around this delete name, matched by `UserId` where one is
-    // recorded. Any other member is refused HERE, before anything is changed:
-    // a refused delete-first leaves the group with its policies and the
-    // stack's memberships as their records say. A member that drains during
-    // the settle (a user the run deleted, IAM still listing it) is no
-    // refusal. A member list longer than one page is refused too: the users
-    // past it are unread.
+    // Refuse foreign members BEFORE changing anything, so a refused delete-first leaves the group
+    // intact.
     let ownMembers: User[] = [];
     if (context?.stackHoldersStillAttached === true) {
       const own = stackOwnHolders(resourceType, physicalId);
@@ -476,47 +399,26 @@ export async function deleteGroup(
         (page) => (read = page)
       );
       if (foreign !== 'empty') refuseHeld(foreign);
-      // Past one page the members are unread: refused, nothing changed.
       if (read.truncated) refuseHeld({ names: [], truncated: true });
       ownMembers = read.users.filter(isOwn);
     }
 
-    // Step 1: Detach all managed policies
     await this.detachAllGroupPolicies(physicalId, log, progress);
 
-    // Step 2: Delete all inline policies
     await this.deleteAllGroupInlinePolicies(physicalId, log, progress);
 
-    // Step 3: Remove the stack's own members listed above. Every other
-    // delete — a destroy (go-to-k/cdkd#6750), a template removal, a nested
-    // child's teardown, a replaced group's cleanup, whose in-stack members
-    // already moved to the new group (go-to-k/cdkd#6770) — leaves the members
-    // alone: CloudFormation's delete handler holds no
-    // `iam:RemoveUserFromGroup`, so `DeleteGroup` fails with `DeleteConflict`
-    // while a user is still in the group, and the run removes or moves the
-    // stack's own memberships (a user's `Groups`, an
-    // `AWS::IAM::UserToGroupAddition`) before this delete, so a member left
-    // here is not this run's to change.
+    // Only a delete-first re-create removes members, and only the stack's own. Any other delete
+    // leaves them, so DeleteGroup fails as in CloudFormation.
     if (ownMembers.length > 0) {
       await this.removeAllUsersFromGroup(physicalId, log, progress, ownMembers);
     }
 
-    // Step 4: Delete the group. Two attempts at most: the second only after
-    // the settle below saw no user still in the group, i.e. what refused the
-    // first was the stack's own membership being removed, or one step 3
-    // removed that IAM still listed.
     for (let attempt = 1; ; attempt++) {
       try {
         await this.iamClient.send(new DeleteGroupCommand({ GroupName: physicalId }));
         break;
       } catch (error) {
         if (!(error instanceof DeleteConflictException)) throw error;
-        // Step 0's read is the first listing; the rest runs only after the
-        // refusal, so a delete that succeeds costs no extra call. The second
-        // attempt's refusal reads the members once more (no settle) to name
-        // them. A group gone meanwhile is deleted (the catch below), another
-        // group under the name is refused; any other failed read leaves
-        // AWS's error.
         const held = await (
           attempt === 1
             ? settledMembers.call(this, physicalId, members, membersTruncated, sameGroup)
@@ -541,7 +443,6 @@ export async function deleteGroup(
 
     log.debug(`Successfully deleted IAM group ${logicalId}`);
   } catch (error) {
-    // The member refusal: worded, masked and marked above.
     if (error instanceof Error && MEMBER_REFUSALS.has(error)) {
       throw progress.stripped ? markDeleteStarted(error) : error;
     }
@@ -549,7 +450,6 @@ export async function deleteGroup(
       const clientRegion = await this.iamClient.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {
-        // As on the user (go-to-k/cdkd#4606).
         this.logger.info(
           safeMsg`  IAM group ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );
@@ -558,10 +458,8 @@ export async function deleteGroup(
       }
       return;
     }
-    // The identity refusals: already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) throw error;
     const cause = error instanceof Error ? error : undefined;
-    // Named by its class when AWS-authored (`wrapMaskedError`, issue #2319).
     const failure = this.wrapMaskedError(
       log.mask,
       error,
@@ -579,49 +477,28 @@ export async function deleteGroup(
 }
 
 /**
- * The refusals of a group a user is still in (go-to-k/cdkd#6750),
- * passed through the delete's wrap unchanged. A set, not a subclass:
- * `ProvisioningError` resets its prototype, so `instanceof` on a subclass of
- * it never holds.
+ * A WeakSet, not a subclass: ProvisioningError resets its prototype, so instanceof on a subclass
+ * never holds.
  */
 const MEMBER_REFUSALS = new WeakSet<Error>();
 
-/** At most this many users are named by the refusal. */
 const HELD_NAME_LIMIT = 5;
 
 /**
- * The refusal's settle (go-to-k/cdkd#6750): the group's members are read every
- * {@link HELD_POLL_MS} until they have stayed the same for
- * {@link HELD_STABLE_POLLS} reads in a row, or {@link HELD_MAX_POLLS} have run.
- * The stack's own memberships (a user's `Groups`, a `UserToGroupAddition`) are
- * removed before the group, but IAM can show a member for a while after; a
- * member list that changes is still draining, and one that empties lets
- * `DeleteGroup` be tried again. Only users that stay put for the whole window
- * (10 s), and that `ListGroupsForUser` then shows still in the group, are
- * refused; the cap (60 s) bounds a list that keeps changing.
+ * IAM can keep showing a removed member for a while, so wait for the list to stop changing before
+ * refusing.
  */
 const HELD_POLL_MS = 2000;
 const HELD_STABLE_POLLS = 5;
 const HELD_MAX_POLLS = 30;
 
-/**
- * The users still in the group once its member list has settled (see
- * {@link HELD_POLL_MS}), starting from step 0's read, each confirmed by
- * `ListGroupsForUser`; or `'empty'` when a read shows none or none is
- * confirmed.
- */
 async function settledMembers(
   this: IAMUserGroupProvider,
   groupName: string,
   firstRead: User[],
   firstTruncated: boolean,
   sameGroup: (read: GetGroupCommandOutput) => void,
-  /**
-   * Narrows every read to the members that matter (go-to-k/cdkd#6808: those
-   * not the stack's own); a read with none of them returns `'empty'` at once.
-   */
   counts: (user: User) => boolean = () => true,
-  /** Told each later read's members, unnarrowed. */
   onRead?: (page: { users: User[]; truncated: boolean }) => void
 ): Promise<{ names: string[]; truncated: boolean } | 'empty'> {
   let held = { names: memberNames(firstRead.filter(counts)), truncated: firstTruncated };
@@ -645,7 +522,6 @@ async function settledMembers(
   return confirmedMembers.call(this, groupName, held);
 }
 
-/** One `GetGroup` read's members, confirmed (the second attempt's refusal). */
 async function currentMembers(
   this: IAMUserGroupProvider,
   groupName: string,
@@ -662,10 +538,6 @@ function memberNames(users: User[] | undefined): string[] {
   return (users ?? []).map((user) => user.UserName).filter((n): n is string => !!n);
 }
 
-/**
- * The users of `held` that `ListGroupsForUser` shows still in the group, capped
- * at {@link HELD_NAME_LIMIT}, or `'empty'` when none is.
- */
 async function confirmedMembers(
   this: IAMUserGroupProvider,
   groupName: string,
@@ -673,8 +545,6 @@ async function confirmedMembers(
 ): Promise<{ names: string[]; truncated: boolean } | 'empty'> {
   const names: string[] = [];
   for (const name of held.names) {
-    // A user gone, or no longer in the group, is the read lagging. Any other
-    // failure keeps the name, as the read shows it.
     try {
       const groups = await this.iamClient.send(new ListGroupsForUserCommand({ UserName: name }));
       if (
@@ -699,8 +569,6 @@ async function confirmedMembers(
 export async function detachAllGroupPolicies(
   this: IAMUserGroupProvider,
   groupName: string,
-  // REQUIRED, so a create-path caller cannot silently fall back to an
-  // unmasked sink; the delete path passes its own (issue #2007).
   log: MaskedLogSinks,
   progress?: DeleteProgress
 ): Promise<void> {
@@ -742,7 +610,6 @@ export async function removeAllUsersFromGroup(
   groupName: string,
   log: MaskedLogSinks,
   progress: DeleteProgress | undefined,
-  /** The members the delete's own `GetGroup` answered (go-to-k/cdkd#6655). */
   users: User[]
 ): Promise<void> {
   const { value: v } = log;
@@ -784,7 +651,6 @@ export async function updateGroupManagedPolicies(
   const newSet = new Set(newPolicies || []);
   const oldSet = new Set(oldPolicies || []);
 
-  // Attach new policies
   for (const policyArn of newSet) {
     if (!oldSet.has(policyArn)) {
       await this.iamClient.send(
@@ -797,7 +663,6 @@ export async function updateGroupManagedPolicies(
     }
   }
 
-  // Detach removed policies
   for (const policyArn of oldSet) {
     if (!newSet.has(policyArn)) {
       await this.iamClient.send(
@@ -815,8 +680,6 @@ export async function updateGroupManagedPolicies(
 export async function deleteAllGroupInlinePolicies(
   this: IAMUserGroupProvider,
   groupName: string,
-  // REQUIRED, so a create-path caller cannot silently fall back to an
-  // unmasked sink; the delete path passes its own (issue #2007).
   log: MaskedLogSinks,
   progress?: DeleteProgress
 ): Promise<void> {
@@ -864,12 +727,8 @@ export async function updateGroupInlinePolicies(
   const oldMap = new Map((oldPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const plan = planInlinePolicyNames(newMap.keys(), oldMap.keys());
 
-  // Add or update policies. go-to-k/cdkd#6874: a name respelled only in
-  // case is the same policy, so its old spelling is deleted right before the
-  // put of the new one, as CloudFormation does, and the new spelling is
-  // listed. A put that then fails puts the old spelling back with its
-  // recorded document (best effort) before the error propagates, so the
-  // principal is not left without the policy.
+  // Delete the old spelling right before the put so the new one is listed; restore it if the put
+  // fails.
   for (const [policyName, policyDoc] of newMap) {
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
     const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
@@ -892,9 +751,6 @@ export async function updateGroupInlinePolicies(
         })
       );
     } catch (error) {
-      // One spelling is put back (IAM holds one policy for all of them), and
-      // only a recorded document that is what AWS held: a `{{resolve:`
-      // reference or a mask kept in state is not.
       const restoreName = respelled[0];
       if (restoreName !== undefined) {
         const oldDoc = oldMap.get(restoreName);
@@ -924,11 +780,6 @@ export async function updateGroupInlinePolicies(
     log.debug(`Updated inline policy ${v(policyName)} on group ${v(groupName)}`);
   }
 
-  // Delete removed policies
-  // go-to-k/cdkd#4225: a name another resource has ALREADY written onto
-  // this group in the same run is not removed. Set by a rollback revert,
-  // where the policy that took this name over may have been put back
-  // before this principal's own revert drops it.
   for (const policyName of plan.removed) {
     if (claimed?.('group', groupName, policyName) === true) {
       log.debug(

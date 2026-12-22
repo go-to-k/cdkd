@@ -1,9 +1,4 @@
 import { usableRecordedName } from '../../secret-redaction/recorded-secrecy.js';
-/**
- * The replacement name-change checks run before a replacement's create.
- * Moved out of `deploy-engine/replacement.ts` (go-to-k/cdkd#5835), which
- * re-exports every symbol it exported, so no importer changes.
- */
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
 import { explicitNamePropertyFor } from '../../../provisioning/resource-name.js';
@@ -33,12 +28,6 @@ import { markNonRetryable, markRedactedCause } from '../../retryable-errors.js';
 import { type RecordedSecretValues, maskSecretsInText } from '../../secret-redaction.js';
 import type { ReplacementDeps } from './run-state.js';
 
-/**
- * The name a Type-changed replacement asks for, as a change to probe
- * (go-to-k/cdkd#3937): across two types the "same" name is not one the old
- * resource holds in the new type's name space. `undefined` without an
- * explicit, plain name (a generated one is not compared).
- */
 export function typeChangeNameQuestion(
   resourceType: string,
   input: { desiredProperties: Record<string, unknown>; currentResource: ResourceState }
@@ -56,28 +45,6 @@ export function typeChangeNameQuestion(
   };
 }
 
-/**
- * The name a replacement moves to when it is KNOWN to differ from the one
- * the old resource holds ({@link replacementRequestsDifferentName}), checked
- * against AWS where the create would not refuse a taken name
- * (go-to-k/cdkd#3937, {@link replacementNameProbe}).
- *
- * - The probe finds ANOTHER resource under the name: refuses, with nothing
- *   created or deleted — the create would hand that resource back (or
- *   overwrite it) and the deploy would record it as its own.
- * - It finds the OLD resource: the difference was not real, so `undefined`
- *   and the caller keeps its pre-existing order.
- * - It cannot be asked, or fails: refuses, since a guess either way can
- *   adopt a stranger's resource.
- *
- * The answer also picks the ORDER of the fallback and `--recreate-via-*`
- * arms, so it compares names exactly unless the type's name space is known
- * to fold case (go-to-k/cdkd#3931, {@link replacementOrderIsCaseSensitive});
- * an EventBridge rule moving bus counts as a name change
- * ({@link replacementMovesEventBus}). A Type change onto a name-adopting
- * type always asks, and a holder found under the id the old resource of
- * ANOTHER type has is still refused: two namespaces, two resources.
- */
 export async function checkedReplacementNameChange(
   deps: ReplacementDeps,
   input: CheckedReplacementNameChangeInput
@@ -85,9 +52,6 @@ export async function checkedReplacementNameChange(
   try {
     return await checkReplacementNameChange(deps, input);
   } catch (error) {
-    // go-to-k/cdkd#8751: every refusal here comes before the create, and
-    // says nothing was created or deleted, so the rollback does not ask for
-    // a `--revert-failed` of an update AWS never saw.
     throw error instanceof CdkdError && error.code === 'NAMED_REPLACEMENT_COLLISION'
       ? markRefusedBeforeApplying(error)
       : error;
@@ -105,11 +69,6 @@ interface CheckedReplacementNameChangeInput {
   createdVia: ProvisionedBy | undefined;
   createProps: Record<string, unknown>;
   secrets: RecordedSecretValues;
-  /**
-   * go-to-k/cdkd#6589: the answer orders a `--recreate-via-*` replacement,
-   * so a name only the reverse-replacement name keys read counts too
-   * ({@link replacementNameKeyMoves}).
-   */
   recreate?: boolean;
 }
 
@@ -126,10 +85,6 @@ async function checkReplacementNameChange(
     observed: currentResource.observedProperties,
     physicalId: currentResource.physicalId,
   };
-  // The #3808 comparison folds case, which is the safe direction for a
-  // refusal. Here it decides whether deleting first frees the name, and
-  // whether an adopting create is asked first, so a case-only rename is a
-  // different name unless the type folds case.
   const adopts = replacementCreateAdoptsName(resourceType, input.createdVia);
   const typeChanged = input.oldResourceType !== resourceType;
   const generatedMove = replacementGeneratedNameMoves({
@@ -158,12 +113,8 @@ async function checkReplacementNameChange(
     (input.recreate === true && !typeChanged
       ? replacementNameKeyMoves({ ...question, resourceType })
       : undefined) ??
-    // go-to-k/cdkd#5064 phase 2: a generated name at the next generation.
     generatedMove;
   if (change === undefined) return undefined;
-  // That move is checked by the generated-name guard when it planned the
-  // replacement (a lookup at plan time, the intent in the ledger so a crash
-  // re-run takes its own resource back); the probe below covers the rest.
   if (change === generatedMove && deps.generatedNameGuarded(logicalId)) return change;
   const probe = replacementNameProbe({
     resourceType,
@@ -172,9 +123,7 @@ async function checkReplacementNameChange(
     region: deps.stackRegion,
   });
   if (probe === undefined) return change;
-  // A secret-derived name a provider rewrites before sending (ELBv2) is
-  // printed by AWS, and in the holder's ARN, in a spelling the recorded
-  // secrets do not match: mask that spelling too.
+  // ELBv2 rewrites a name before sending it, so mask the rewritten spelling too.
   const maskName = maskRewrittenSentName(resourceType, input.createProps, logicalId, (text) =>
     maskSecretsInText(text, secrets)
   );
@@ -193,10 +142,6 @@ async function checkReplacementNameChange(
       )
     );
   }
-  // Every SDK provider of a name-adopting type implements `import()`
-  // (pinned in `replacement-name-holder.test.ts`). One without it is a test
-  // double or a wrapper; refusing there would turn every mocked renamed
-  // queue, topic, rule or alarm in the suite into a probe test.
   const lookup = input.createProvider.import?.bind(input.createProvider);
   if (lookup === undefined) return change;
   let found: Awaited<ReturnType<NonNullable<ResourceProvider['import']>>>;
@@ -233,12 +178,8 @@ async function checkReplacementNameChange(
         )
       );
     }
-    // go-to-k/cdkd#2319: the thrown message is persisted to
-    // `deployments/{runId}.jsonl`, and an AWS-authored probe failure (an
-    // `AccessDenied`) names the caller's ARN and account. It is named by its
-    // class plus the `--verbose` pointer, AWS's own text goes to `debug`
-    // masked, and the wrap is stamped so a classifier still reads that text
-    // on the `cause` chain. A cdkd-authored or transport failure keeps its text.
+    // The thrown message is persisted and AWS error text names the caller's ARN and account, so
+    // keep it out.
     const failure = describeAwsFailure(probeError);
     const failureText = (text: string): string =>
       maskName(
@@ -264,9 +205,6 @@ async function checkReplacementNameChange(
   ) {
     return undefined;
   }
-  // go-to-k/cdkd#8751: the holder is a record of this stack's own state, in any of its
-  // containers (an old copy an earlier deploy replaced and keeps to delete,
-  // another resource of the stack, a rollback's orphan record).
   const ownRecord = ownStateRecordHolding(deps.ownStateRecords?.(), resourceType, (id) =>
     probeFoundSameId(resourceType, id, found.physicalId)
   );
@@ -283,8 +221,6 @@ async function checkReplacementNameChange(
       )
     );
   }
-  // go-to-k/cdkd#5143: the holder may be this resource's own copy that an
-  // earlier rolled-back deploy kept; say so only when the history shows it.
   const keptByRollback =
     (await deps.rollbackRetainedCopies?.(input.stackName).catch(() => [])) ?? [];
   const ownRetainedCopy = keptByRollback.some(
@@ -293,9 +229,8 @@ async function checkReplacementNameChange(
       copy.resourceType === resourceType &&
       probeFoundSameId(resourceType, copy.physicalId, found.physicalId)
   );
-  // Worded from what the history records, not as a fact about the live
-  // holder: the copy may since have been deleted and the name taken by an
-  // unrelated resource, which the advice must not tell anyone to delete.
+  // Word this as history: the kept copy may be gone and the name now held by an unrelated
+  // resource.
   const remedy = ownRetainedCopy
     ? `This stack's event history records that a rolled-back deploy kept ` +
       `${displaySafe(logicalId)}'s replacement under this name because of ` +

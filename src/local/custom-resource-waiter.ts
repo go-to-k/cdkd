@@ -1,24 +1,5 @@
-/**
- * The `cr.Provider` waiter state machine (the `isCompleteHandler` path), run
- * on this machine under `--aws-emulator` (go-to-k/cdkd#6213).
- *
- * With `isCompleteHandler`, the framework's `onEvent` function starts a Step
- * Functions execution whose two Lambda tasks (the framework's `isComplete` and
- * `onTimeout` functions) poll the user's handler and submit the response. On
- * AWS Emulator those tasks run in the emulator's embedded runtime, which has
- * no `https` to submit it with. This module reads that state machine and runs
- * it with each task in the official Lambda runtime image.
- *
- * Only the shape CDK's `WaiterStateMachine` synthesizes is accepted: `Task`
- * states whose `Resource` is a function ARN (`Fn::GetAtt [Fn, Arn]` in the
- * template), with `Retry` / `Catch` / `Next` / `End`. Anything else
- * (`Parameters`, `ResultPath`, `Wait`, `Choice`, an integration ARN, ...) is
- * declined and the execution starts on the emulator as before.
- */
-
 import type { TemplateResource } from '../types/resource.js';
 
-/** A `Retry` entry of the accepted shape. */
 export interface WaiterRetrier {
   ErrorEquals: string[];
   IntervalSeconds?: number;
@@ -26,17 +7,13 @@ export interface WaiterRetrier {
   BackoffRate?: number;
 }
 
-/** A `Catch` entry of the accepted shape. */
 export interface WaiterCatcher {
   ErrorEquals: string[];
   Next: string;
 }
 
-/** One `Task` state, with the template function its `Resource` names. */
 export interface WaiterTask {
-  /** The function's logical id in the template. */
   targetLogicalId: string;
-  /** The deployed function's ARN (the resolved definition's `Resource`). */
   functionArn: string;
   next?: string;
   end: boolean;
@@ -67,10 +44,6 @@ function getAttArnLogicalId(value: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * The template's `DefinitionString` as text, each `Fn::GetAtt [Fn, Arn]`
- * replaced by a marker naming `Fn`; `undefined` for any other intrinsic.
- */
 export function templateDefinitionWithTargets(stateMachine: TemplateResource): string | undefined {
   const props = stateMachine.Properties ?? {};
   if (props['DefinitionSubstitutions'] !== undefined) return undefined;
@@ -110,12 +83,6 @@ function optionalNumber(v: unknown): boolean {
   return v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 }
 
-/**
- * Match the template's definition (with target markers) against the
- * deployed one (with resolved ARNs). Every field but `Resource` must be
- * identical, and only the accepted shape passes. Returns the plan, or a
- * reason it was declined.
- */
 export function matchWaiterDefinition(
   templateDefinition: string,
   deployedDefinition: string
@@ -224,7 +191,6 @@ export function matchWaiterDefinition(
   return { startAt: tpl['StartAt'], states };
 }
 
-/** One task attempt: the function's answer, or its error. */
 export type WaiterTaskResult =
   | { ok: true; output: unknown }
   | { ok: false; error: string; cause: string };
@@ -240,17 +206,8 @@ function errorMatches(errorEquals: readonly string[], error: string): boolean {
   );
 }
 
-/** Upper bound on transitions, so a definition that loops cannot run forever. */
 const MAX_TRANSITIONS = 100_000;
 
-/**
- * Run the plan as Step Functions would: each `Task` passes its input to the
- * function and its answer on; a failed attempt is retried by the first
- * matching `Retry` entry (`IntervalSeconds` × `BackoffRate`^n, up to
- * `MaxAttempts`, counts kept per entry and reset on a state change), then
- * caught by the first matching `Catch` entry, whose `Next` state gets
- * `{ Error, Cause }` (the default `ResultPath` of `$`).
- */
 export async function runWaiterPlan(
   plan: WaiterPlan,
   input: unknown,

@@ -26,17 +26,11 @@ import { resolveStackAccountId } from './stack-account.js';
 
 type AccountOptions = Pick<LocalRunTaskOptions, 'profile' | 'fromState' | 'fromCfnStack'>;
 
-/** `${AWS::AccountId}` per (side, region), one STS call and one warning per pair. */
 export type RunTaskAccountLookup = (
   realAws: boolean,
   region: string | undefined
 ) => Promise<string | undefined>;
 
-/**
- * The run's account lookup, shared by the image pseudo parameters and the
- * env / secret ones (go-to-k/cdkd#8440): the side's account as
- * {@link resolveStackAccountId} asks it, memoized per (side, region).
- */
 export function createRunTaskAccountLookup(options: AccountOptions): RunTaskAccountLookup {
   return memoizeAccountLookup(async (realAws, region) => {
     try {
@@ -57,13 +51,6 @@ export function createRunTaskAccountLookup(options: AccountOptions): RunTaskAcco
   });
 }
 
-/**
- * The pseudo parameters each same-stack repository image of the task being
- * run builds with (go-to-k/cdkd#8440): the loaded record's region, and the
- * account of the side the record was read from: the run's own when it is that
- * side and already asked, else asked only when an image needs it
- * (`src/local/image-repo-pseudo.ts`). `${AWS::StackName}` is the run's.
- */
 export async function imagePseudoParametersForTask(args: {
   candidate: StackInfo;
   target: string | undefined;
@@ -92,13 +79,6 @@ export async function imagePseudoParametersForTask(args: {
   });
 }
 
-/**
- * Whether an image of the task being run falls back to the run's own pseudo
- * set (its repository's set cannot build it: `ownImagePseudoParameters`) where
- * origin/main built that set for the stack (`legacyStackNeedsPseudoParameters`):
- * the caller then
- * builds it exactly as main did, the account included (go-to-k/cdkd#8440).
- */
 export function runTaskFallsBackToRunPseudo(
   candidate: StackInfo,
   target: string | undefined,
@@ -109,8 +89,6 @@ export function runTaskFallsBackToRunPseudo(
     resources,
     target === undefined ? undefined : ecsTaskLogicalIdInStack(target, candidate)
   );
-  // Main built the run's own set when its stack-wide needs asked for any
-  // pseudo parameter, not per image.
   if (!legacyStackNeedsPseudoParameters(candidate)) return false;
   return images.some((image) => {
     const ref = imageRepositoryReference(image, resources, 'run-task', context.stateResources);

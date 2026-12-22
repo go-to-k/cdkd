@@ -1,49 +1,13 @@
 import type { DBInstance, DBInstanceStatusInfo } from '@aws-sdk/client-rds';
 import { definedAttributes, stringifyIfAssigned } from '../../attribute-map.js';
 
-/** How the caller read the instance it records. */
 export interface DbInstanceAttributeRead {
-  /**
-   * The operation waited for the instance to settle (`false` for a create or
-   * update that did not wait under `--no-wait`; a restore or replica create
-   * waits even then), or the read is not an operation's (an
-   * `import()` re-read). Gates the TRANSIENT values, with the instance's own
-   * `available` status: see {@link dbInstanceAttributes}.
-   */
   readonly settled: boolean;
 }
 
 /**
- * The `Fn::GetAtt` attributes an RDS DB instance records, from a
- * `DescribeDBInstances` / `CreateDBInstance` instance: every writer of the
- * record (create, update, `import()`) builds it here, so the key sets cannot
- * drift apart — `attributes` REPLACES the record on update.
- *
- * go-to-k/cdkd#6242: `DbiResourceId` (CDK's `instanceResourceId`, which
- * `grantConnect` builds its `rds-db:connect` ARN from), `Endpoint.HostedZoneId`,
- * `ListenerEndpoint.*` and `CertificateDetails.*` were never recorded, so a
- * reference resolved to the instance identifier. A value the response does not
- * carry (a listener endpoint on an instance with none, an endpoint while
- * `creating`) stays ABSENT, never `''`. The whole `Endpoint` /
- * `ListenerEndpoint` / `CertificateDetails` objects are not recorded a second
- * time: the resolver assembles them from these flat members, so the object
- * and its members cannot disagree.
- *
- * The read-only scalars keep the JSON type CloudFormation serves them in
- * (`IsStorageConfigUpgradeAvailable` a boolean), timestamps CloudFormation's
- * text, and the lists are `[]` for a described instance that reports none, as
- * CloudFormation serves them (its handler's SDK reads an absent list as
- * empty). `DBInstanceStatus`, `PercentProgress` and `StorageOperation*`
- * describe the instance at one moment: CloudFormation serves them as its
- * stabilized `available` instance reports them, so they are recorded only
- * from a settled read of an `available` instance — never from an operation
- * that did not wait (`--no-wait`), nor from a read taken mid-modification (an update returns before
- * RDS finishes most modifications). Absent, a reference re-reads the
- * instance (the stale-attribute heal) or is refused.
- *
- * go-to-k/cdkd#6913: `MasterUserSecret.SecretArn` (CDK's
- * `attrMasterUserSecretSecretArn`) is absent when RDS manages no master
- * secret for the instance.
+ * Attributes replace the record on update. Absent values stay absent; transient ones need a
+ * settled read of an available instance.
  */
 export function dbInstanceAttributes(
   instance: DBInstance | undefined,
@@ -85,11 +49,6 @@ export function dbInstanceAttributes(
   });
 }
 
-/**
- * One `StatusInfos` entry, its four documented members only. `Message` is
- * AWS free text; like every recorded attribute it is value-scanned for this
- * run's secrets at the state-persist choke point (`scrubResourceRecord`).
- */
 function statusInfo(info: DBInstanceStatusInfo): Record<string, unknown> {
   return definedAttributes({
     StatusType: info.StatusType,
@@ -99,10 +58,7 @@ function statusInfo(info: DBInstanceStatusInfo): Record<string, unknown> {
   });
 }
 
-/**
- * A timestamp as CloudFormation's Java handler renders an `Instant`
- * (`Instant.toString()`): ISO 8601 in UTC, the fraction only when non-zero.
- */
+/** Matches CloudFormation's Java Instant.toString(): the fraction appears only when non-zero. */
 function javaInstantText(value: Date | undefined): string | undefined {
   if (!(value instanceof Date) || Number.isNaN(value.getTime())) return undefined;
   return value.toISOString().replace('.000Z', 'Z');

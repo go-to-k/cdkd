@@ -10,31 +10,14 @@ import {
   type TaskRecord,
 } from './ecs-task-runner/detached-record.js';
 
-/**
- * `cdkd local stop-task <target>`, and the run-task preflight that refuses
- * while a recorded task still holds the ECS endpoint subnet
- * (go-to-k/cdkd#8402). Every run-task network takes the same link-local /24
- * (`ecs-network.ts`), so a retained task's network refuses the next run's
- * `docker network create` until `stop-task` removes it.
- */
-
-/** One task record as read from disk: missing ones are already dropped. */
 export type ReadEntry = { id: string; record: TaskRecord } | { id: string; error: string };
 
 export interface TaskSelection {
-  /** Of the target and on this engine: stop these. */
   stop: TaskRecord[];
-  /** Of the target but recorded on another Docker engine. */
   otherEngine: TaskRecord[];
-  /** Records that could not be read, so their target is unknown. */
   unreadable: { id: string; error: string }[];
 }
 
-/**
- * Pure selection over the records: the target string `run-task` recorded,
- * matched exactly as `list-tasks` prints it. An unreadable record cannot be
- * attributed to a target, so it is reported, never stopped.
- */
 export function selectTasks(
   entries: readonly ReadEntry[],
   target: string,
@@ -59,7 +42,6 @@ function readEntries(): ReadEntry[] {
   for (const id of taskIds()) {
     try {
       const record = readTask(id);
-      // Removed by a concurrent stop since the listing: nothing to do.
       if (record) entries.push({ id, record });
     } catch (err) {
       entries.push({ id, error: (err as Error).message });
@@ -72,13 +54,6 @@ function describe(record: TaskRecord): string {
   return safeMsg`${record.taskId} (target ${record.target})`;
 }
 
-/**
- * Stop every recorded task of `target` with `stop-task <id>`'s per-record
- * semantics: a record with no task left succeeds, a task on another Docker
- * engine is refused, and a failed cleanup keeps its record. Every matching
- * task is attempted before the failures are reported together. No match
- * succeeds with an info line, and makes no Docker call.
- */
 export async function stopTargetTasks(target: string): Promise<void> {
   const logger = getLogger();
   const entries = readEntries();
@@ -93,7 +68,6 @@ export async function stopTargetTasks(target: string): Promise<void> {
         forgetTask(record.taskId);
         logger.info(safeMsg`Stopped task ${describe(record)}.`);
       } catch (err) {
-        // The cleanup error is multi-line and already names the retry command.
         failures.push(`Task ${describe(record)}: ${(err as Error).message}`);
       }
     }
@@ -120,23 +94,13 @@ function recordedIds(): string[] {
   try {
     return taskIds();
   } catch {
-    // An unreadable task directory is no evidence that a task holds the subnet.
     return [];
   }
 }
 
 /**
- * Refuse a run-task up front while a recorded task's network still exists on
- * this Docker engine: that network holds the endpoint subnet the new run needs
- * (go-to-k/cdkd#8402). It never stops a task: one the user detached on purpose
- * stays up. Only positive evidence refuses: an unreadable task directory or
- * record, an engine Docker cannot report, or a network Docker cannot inspect
- * leaves the decision to `docker network create`, as before. No task record
- * means no Docker call.
- *
- * When it pins the Docker context it returns that pin UNRESTORED, so the caller
- * starts the task on the engine it checked and restores the pin itself; on a
- * refusal it restores the pin before throwing.
+ * Never stops a task; refuses only on positive evidence. On success the Docker pin is left
+ * unrestored.
  */
 export async function assertEndpointSubnetFree(): Promise<TaskEngine | undefined> {
   if (!recordedIds().length) return undefined;
@@ -147,7 +111,8 @@ export async function assertEndpointSubnetFree(): Promise<TaskEngine | undefined
     try {
       entries = readEntries();
     } catch {
-      // As `recordedIds`: no evidence.
+      // Unreadable task records are not evidence that the subnet is held, so do not refuse the run
+      // here.
     }
     const holders: TaskRecord[] = [];
     for (const entry of entries) {
@@ -157,7 +122,8 @@ export async function assertEndpointSubnetFree(): Promise<TaskEngine | undefined
         if ((await inspect('network', record.network, record.taskId)) !== 'gone')
           holders.push(record);
       } catch {
-        // Ownership unprovable or the daemon failed: no evidence either way.
+        // Unprovable ownership or a daemon failure is not evidence that the subnet is held, so do
+        // not refuse the run here.
       }
     }
     if (holders.length) throw new Error(subnetHeldMessage(holders));
@@ -168,10 +134,6 @@ export async function assertEndpointSubnetFree(): Promise<TaskEngine | undefined
   }
 }
 
-/**
- * The command that stops a holder: `stop-task <target>` when the target
- * prints as itself and cannot read as a task ID, else `stop-task <task-id>`.
- */
 function stopCommand(record: TaskRecord): string {
   const byTarget = pasteableCommand('cdkd local stop-task', [
     { value: record.target, hole: 'target' },
@@ -183,8 +145,6 @@ function stopCommand(record: TaskRecord): string {
 
 function subnetHeldMessage(holders: readonly TaskRecord[]): string {
   const tasks = holders.map((r) => `  Task ${describe(r)}`);
-  // Each command on its own line, so no prose sticks to a pasted target, and
-  // once per target however many of its tasks hold the subnet.
   const commands = [...new Set(holders.map(stopCommand))].map((c) => `    ${c}`);
   return (
     'A recorded local task still holds the ECS endpoint subnet, so this run cannot create its ' +

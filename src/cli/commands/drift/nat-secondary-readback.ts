@@ -4,14 +4,7 @@ import { hasOwnKey } from '../../../utils/own-keys.js';
 const count = 'SecondaryPrivateIpAddressCount';
 const addresses = 'SecondaryPrivateIpAddresses';
 
-/**
- * A NAT gateway read can carry both the count and the secondary addresses.
- * Only the template distinguishes AWS-assigned addresses from named ones.
- * Compare and revert the declared form, except for the clear below. A remove operation
- * would target the live allocation (go-to-k/cdkd#8336).
- * A recorded count wins over the list length because --accept can update
- * just the count and leave an older list alongside it.
- */
+/** A recorded count wins over the list: --accept can update only the count and leave a stale list. */
 export function natSecondaryReadback(
   resourceType: string,
   bag: Record<string, unknown>,
@@ -21,9 +14,8 @@ export function natSecondaryReadback(
   const byCount = hasOwnKey(declared, count);
   if (byCount === hasOwnKey(declared, addresses)) return bag;
   const echo = byCount ? addresses : count;
-  // Cloud Control omits both fields after the last secondary address
-  // is released. Keep the declared key on --accept: the next comparison
-  // walks recorded keys, and an older list could revive a deleted count.
+  // Cloud Control omits both fields after the last address is released; keep the declared key for
+  // --accept.
   if (!hasOwnKey(bag, addresses) && !hasOwnKey(bag, count))
     return byCount ? { ...bag, [count]: 0 } : { ...bag, [addresses]: [] };
   if (!hasOwnKey(bag, echo)) return bag;
@@ -40,9 +32,8 @@ export function natSecondaryReadback(
 }
 
 /**
- * Cloud Control refuses a count of zero (minimum 1). Clearing the list
- * releases the last addresses. Change only the provider inputs so an
- * accepted zero stays a count for the next comparison (#8336).
+ * Cloud Control refuses a count of 0, so clear the list instead, changing only the provider
+ * inputs.
  */
 export function natSecondaryRevert(
   desired: Record<string, unknown>,

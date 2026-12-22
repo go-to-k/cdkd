@@ -21,19 +21,14 @@ import {
 } from '../../secret-redaction.js';
 import { printingSecretsFor } from '../masking.js';
 
-/** The Cloud Control handler code for "this patch cannot be applied in place". */
 export const CC_NOT_UPDATABLE_CODE = 'NotUpdatable';
 const CC_NOT_UPDATABLE_EXCEPTION = 'NotUpdatableException';
 
-/** Where a missing replacement rule is reported. */
 const NEW_ISSUE_URL = 'https://github.com/go-to-k/cdkd/issues/new';
 
 /**
- * go-to-k/cdkd#7079: was this failed update of `logicalId` Cloud Control's
- * `NotUpdatable` answer — the synchronous `NotUpdatableException`, or the
- * asynchronous handler code on an UPDATE? Read structurally, never from AWS's
- * prose, and anchored on `logicalId` as `isUpdateUnsupportedError` is: a
- * nested stack's child rejection is the child's, not this resource's.
+ * Read structurally, never from AWS's prose; anchored on logicalId so a nested child's rejection
+ * is not this resource's.
  */
 export function isNotUpdatableError(error: unknown, logicalId: string): boolean {
   let current: unknown = error;
@@ -58,12 +53,8 @@ export function isNotUpdatableError(error: unknown, logicalId: string): boolean 
 }
 
 /**
- * The prefilled new-issue link for a missing replacement rule. It carries ONLY
- * the resource type, the property paths and the error code: never a value, a
- * physical id, an account, a region or a stack name. `undefined` for a type
- * outside AWS's own namespaces (`AWS::`, `Alexa::`): a private or third-party
- * registry type names someone's own resource, which never reaches a public
- * issue, and no cdkd rule could be added for it.
+ * Public issue URL: carry only type, property paths and error code, never values or ids; non-AWS::
+ * / Alexa:: types get none (private names).
  */
 export function replacementRuleIssueUrl(
   resourceType: string,
@@ -80,7 +71,6 @@ export function replacementRuleIssueUrl(
   return `${NEW_ISSUE_URL}?${params.toString()}`;
 }
 
-/** The prefilled new-issue link for an in-place change Cloud Control refused; as {@link replacementRuleIssueUrl}. */
 export function inPlaceRefusalIssueUrl(
   resourceType: string,
   properties: readonly string[]
@@ -96,7 +86,6 @@ export function inPlaceRefusalIssueUrl(
   return `${NEW_ISSUE_URL}?${params.toString()}`;
 }
 
-/** The prefilled new-issue link for a refusal beside re-sent unchanged keys; as {@link replacementRuleIssueUrl}. */
 function resentRefusalIssueUrl(
   resourceType: string,
   changed: readonly string[],
@@ -113,11 +102,6 @@ function resentRefusalIssueUrl(
   return `${NEW_ISSUE_URL}?${params.toString()}`;
 }
 
-/**
- * The keys a refused update's patch touched: those a `NotUpdatable` refusal
- * carries (go-to-k/cdkd#8750: it marks nothing unsettled), else `marked`, the
- * run's unsettled marks for the resource.
- */
 export function refusedKeysOr(
   error: unknown,
   marked: ReadonlySet<string> | undefined
@@ -127,7 +111,6 @@ export function refusedKeysOr(
 
 let rules: ReplacementRulesRegistry | undefined;
 
-/** Every changed property differs and has a conditional rule that judged the change in place. */
 function inPlaceByRule(
   input: {
     resourceType: string;
@@ -142,7 +125,6 @@ function inPlaceByRule(
     oldProperties: input.record.properties,
     newProperties: input.desiredProperties,
   };
-  // Both sides read and differing: a verdict over absent values judges nothing.
   return properties.every(
     (p) =>
       !isDeepStrictEqual(input.record.properties[p], input.desiredProperties![p]) &&
@@ -156,13 +138,6 @@ function inPlaceByRule(
   );
 }
 
-/**
- * What to do after a `NotUpdatable` refusal: the property, that CloudFormation
- * replaces the resource, the exact `--replace-resource` command, and the link
- * to report the missing rule. A nested child's resource is out of the flag's
- * reach (it names a top-level stack's resources), so no command is offered.
- */
-/** An explicit `false` / `"false"`. */
 function isExplicitFalse(value: unknown): boolean {
   return value === false || value === 'false';
 }
@@ -171,25 +146,17 @@ export function notUpdatableRemedy(input: {
   logicalId: string;
   resourceType: string;
   stackName: string;
-  /** The top-level keys this update changed, template to template. */
   changedProperties: ReadonlySet<string>;
   record: ResourceState;
-  /** The properties this update sent: the template being deployed. */
   desiredProperties?: Record<string, unknown> | undefined;
-  /** The template's `UpdatePolicy` for this resource. */
   updatePolicy?: unknown;
-  /** The top-level keys the refused patch touched (`markTouchedKeysOnFailure`), when known. */
   touchedKeys?: ReadonlySet<string> | undefined;
-  /** The keys the provider was told changed (`changedProperties` plus re-attached / forced ones). */
   providerChanged?: ReadonlySet<string> | undefined;
-  /** The template's `UpdateReplacePolicy`: `Retain` keeps the old resource and its data. */
   updateReplacePolicy: string | undefined;
   nestedChild: boolean;
 }): string {
   const properties = [...input.changedProperties].sort();
   const changes = properties.length > 0 ? `, which changes ${properties.join(', ')}` : '';
-  // The command never carries `--force-stateful-recreation`: the data loss is
-  // stated, and the deploy's own refusal asks for that confirmation.
   const stateful =
     input.updateReplacePolicy !== 'Retain' &&
     isStatefulRecreateTargetForReplace(
@@ -208,9 +175,6 @@ export function notUpdatableRemedy(input: {
       (stateful
         ? safeMsg` ${input.logicalId} is stateful: replacing it deletes its data, which the deploy asks you to confirm with --force-stateful-recreation.`
         : '');
-  // go-to-k/cdkd#7098: under `ReplaceComputeEnvironment: false` in the
-  // template being deployed, CloudFormation does not replace a Batch compute
-  // environment either; it fails the same way.
   if (
     input.resourceType === 'AWS::Batch::ComputeEnvironment' &&
     isExplicitFalse(input.desiredProperties?.['ReplaceComputeEnvironment'])
@@ -224,9 +188,6 @@ export function notUpdatableRemedy(input: {
       )
     );
   }
-  // go-to-k/cdkd#7100: under `UseOnlineResharding` the diff keeps a shard
-  // change in place, which CloudFormation applies online (NumNodeGroups) or
-  // fails (a NodeGroupConfiguration replica-count change), never replacing.
   if (
     input.resourceType === 'AWS::ElastiCache::ReplicationGroup' &&
     usesOnlineResharding(input.updatePolicy) &&
@@ -243,9 +204,6 @@ export function notUpdatableRemedy(input: {
       ' (or `increase-replica-count` / `decrease-replica-count`), then deploy the matching template.'
     );
   }
-  // go-to-k/cdkd#8484: cdkd's own conditional rule keeps every changed
-  // property in place (some rules deliberately differ from CloudFormation),
-  // so "CloudFormation replaces" and "no replacement rule" would both be false.
   if (inPlaceByRule(input, properties)) {
     const url = inPlaceRefusalIssueUrl(input.resourceType, properties);
     return (
@@ -259,14 +217,6 @@ export function notUpdatableRemedy(input: {
         : `\nReport it so cdkd sends the change in a shape Cloud Control applies: ${url}`)
     );
   }
-  // go-to-k/cdkd#8739: the patch also re-sent keys the template left unchanged
-  // (write-only ones Cloud Control never reads back), and a handler may refuse
-  // one of those rather than the change: an ElastiCache replication group's
-  // unchanged `NumNodeGroups` failed every update so, where CloudFormation
-  // applied the change in place. Saying CloudFormation replaces would be a guess.
-  // Only the type's top-level write-only keys (#809's re-adds), never one the
-  // provider was told changed: other ops a patch gains (an alias, a read-back
-  // key) are not re-sent values.
   const writeOnly = new Set(
     (WRITE_ONLY_PATHS_SNAPSHOT.get(input.resourceType) ?? []).map((p) => p[0])
   );
@@ -278,10 +228,6 @@ export function notUpdatableRemedy(input: {
         input.providerChanged?.has(k) !== true
     )
     .sort();
-  // go-to-k/cdkd#8007: when this type's create-only lookup failed, the diff
-  // classified the change from the bundled snapshot, so the cause is the
-  // failed lookup, not a missing rule; a run whose lookup succeeds previews
-  // the replacement.
   const lookupFailed = createOnlyLookupFellBack(input.resourceType);
   const lookupHint = safeMsg`\ncdkd could not read the ${input.resourceType} schema earlier in this run (cloudformation:DescribeType failed; see the warning above), so it may have classified this change from its bundled schema snapshot, which can lag AWS. Re-run once DescribeType succeeds to preview the replacement.`;
   if (resent.length > 0) {
@@ -314,14 +260,8 @@ export function notUpdatableRemedy(input: {
 }
 
 /**
- * The error a failed in-place update rethrows, with `remedies` appended.
- *
- * go-to-k/cdkd#2319: appended to AWS's own error, a remedy would be dropped
- * with AWS's text when the event recorder reduces that error to its class.
- * Such an error is wrapped instead: the class plus the remedy in the persisted
- * message, AWS's text in `debug` (masked) and on the `cause`, which every
- * downstream mark reader walks. An interrupted or abandoned wait, a non-Error,
- * or no remedy at all is returned as it is.
+ * A remedy appended to AWS's text is lost when the event recorder reduces the error to its class,
+ * so such errors are wrapped, AWS text on `cause`.
  */
 export function withUpdateFailureRemedy(
   engine: DeployEngine,
@@ -352,10 +292,8 @@ export function withUpdateFailureRemedy(
     const wrapped = new Error(`${displaySafe(updateFailure.summary)}${remedy}`, {
       cause: updateError,
     });
-    // The AWS class stays the recorded `error.name`, as when the error
-    // itself was thrown -- except `CredentialsProviderError`, a name
-    // `isAwsAuthoredFailure` reads as AWS-authored on its own, so the
-    // recorder would reduce the wrap too and drop the remedy.
+    // CredentialsProviderError reads as AWS-authored by name alone, so the recorder would reduce
+    // the wrap and drop the remedy.
     if (updateError.name !== 'CredentialsProviderError') wrapped.name = updateError.name;
     return markRedactedCause(wrapped);
   }

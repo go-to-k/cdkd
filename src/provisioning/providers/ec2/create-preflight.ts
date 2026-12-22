@@ -2,11 +2,6 @@ import type { CreateContext, RefuseCreateAfterReadsContext } from '../../../type
 import type { Logger } from '../../../types/config.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
-/**
- * The refusal sink `create()` hands `createRoute` / `createSecurityGroupIngress`:
- * a reverse-replacement rollback creates from a STATE record, so the refusal
- * downgrades to a warning there exactly as it does on the update path.
- */
 export function stateReplayRefusalSink(
   logger: Logger,
   context: CreateContext | undefined
@@ -14,13 +9,6 @@ export function stateReplayRefusalSink(
   return context?.replayingState === true ? (message) => logger.warn(message) : undefined;
 }
 
-/**
- * `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627).
- *
- * Dispatches to the same per-type pre-flight each `create*` runs first, with
- * the arguments `create()` passes it. A type with no pre-call refusal does
- * nothing.
- */
 export function refuseCreate(
   this: EC2Provider,
   logicalId: string,
@@ -91,11 +79,6 @@ export function refuseCreate(
   }
 }
 
-/**
- * `create()`'s read-then-refuse checks, awaited before a destroy-then-create
- * replacement's delete (go-to-k/cdkd#7632, go-to-k/cdkd#7656): reads only. A
- * type whose create refuses nothing after a read does nothing.
- */
 export async function refuseCreateAfterReads(
   this: EC2Provider,
   logicalId: string,

@@ -18,30 +18,15 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
 import type { ObservedBaselineRefusals } from './types.js';
 
-/** One resolved record's input to {@link positionImportedNoEcho}. */
 export interface NoEchoImportInput {
   readonly template: Record<string, unknown>;
   readonly resolved: Record<string, unknown>;
-  /** The attributes as imported, before the value arm redacted them. */
   readonly attributes: Record<string, unknown> | undefined;
 }
 
 /**
- * The deploy's POSITIONAL arm over every resolved imported record
- * (go-to-k/cdkd#4043 Phase C, design section 4.5), so the record is
- * v11-correct from creation:
- *
- * - a leaf the template serves from a `NoEcho` parameter, or from a
- *   `Fn::GetAtt` of an attribute declared `NoEcho`, persists `***` whatever
- *   its type or length, named in `noEchoLeaves`;
- * - an attribute of the SAME NAME as a coordinate's property that equals the
- *   resolved value (an SSM parameter's `Value`) is masked and declared in
- *   `noEchoAttributeNames`; one equal to the physical id only names the
- *   resource and stays.
- *
- * Iterated to a fixed point: a declaration found on a producer positions its
- * consumers, whatever order the records were resolved in. A record whose bag
- * cannot be walked (too deep for the stack) takes no baseline, fail-closed.
+ * Iterate to a fixed point: a producer's NoEcho declaration positions consumers in any record
+ * order.
  */
 export function positionImportedNoEcho(
   stackState: StackState,
@@ -50,11 +35,6 @@ export function positionImportedNoEcho(
   conditions: Record<string, boolean>,
   refusals: ObservedBaselineRefusals,
   logger: ReturnType<typeof getLogger>,
-  /**
-   * A nested child's parameters its parent's row fills from a secret source
-   * (go-to-k/cdkd#7449), positioned as `NoEcho` parameters, as the deploy's
-   * `inheritedNoEchoParameters` are.
-   */
   inheritedNoEchoParameters: ReadonlySet<string> = new Set()
 ): void {
   if (inputs.size === 0) return;
@@ -77,9 +57,8 @@ export function positionImportedNoEcho(
     for (const [id, input] of inputs) {
       let leaves: NoEchoCoordinate[];
       if (failed.has(id)) {
-        // A later producer may have declared another secret attribute since
-        // this consumer fell back. Cache only the fact that the walk failed,
-        // never the old coordinates.
+        // Cache only that the walk failed, never old coordinates: a later producer may declare
+        // another secret attribute.
         leaves = topLevelNoEchoProperties(input.template, sources);
       } else {
         try {
@@ -129,8 +108,7 @@ export function positionImportedNoEcho(
     if (leaves.length > 0) {
       resource.properties = maskAtCoordinates(resource.properties, leaves);
     }
-    // go-to-k/cdkd#7194: an empty set too, as the marker that this record was
-    // positioned and holds none.
+    // An empty noEchoLeaves is meaningful: the record was positioned and holds none.
     resource.noEchoLeaves = leaves.map((coordinate) => [...coordinate]);
     const names = declared.get(id);
     const echoed = [...(names ?? [])].filter(
@@ -147,11 +125,6 @@ export function positionImportedNoEcho(
   }
 }
 
-/**
- * The fail-closed positions of a record whose position walk threw: every
- * top-level property whose template value reads a `NoEcho` source, as a
- * whole. A property too deep to read is taken as reading one.
- */
 function topLevelNoEchoProperties(
   template: Record<string, unknown>,
   sources: NoEchoPositionSources
@@ -169,12 +142,6 @@ function topLevelNoEchoProperties(
   return canonicalCoordinates(leaves);
 }
 
-/**
- * The template's `NoEcho` parameter names, or EVERY parameter when they
- * cannot be read: fail-closed, a parameter that might be `NoEcho` is
- * positioned as one. Defensive: no parsed template throws today; the guard
- * and its test keep the fallback fail-closed if that changes.
- */
 function noEchoParametersOrAll(template: CloudFormationTemplate): Set<string> {
   try {
     return noEchoParameterNamesOf(template);

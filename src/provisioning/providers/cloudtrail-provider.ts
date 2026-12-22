@@ -28,15 +28,6 @@ import {
   readResourceAbsence,
 } from './cloudtrail/read-state.js';
 
-/**
- * SDK Provider for AWS CloudTrail resources
- *
- * Supports:
- * - AWS::CloudTrail::Trail
- *
- * CloudTrail CreateTrail/UpdateTrail are synchronous - the CC API adds
- * unnecessary polling overhead for operations that complete immediately.
- */
 export class CloudTrailProvider implements ResourceProvider {
   client: CloudTrailClient | undefined;
   createClient: CloudTrailClient | undefined;
@@ -52,8 +43,8 @@ export class CloudTrailProvider implements ResourceProvider {
   }
 
   /**
-   * Issue #1160: the CFn default a property REMOVED from the template is
-   * reset to — the Modify/Update API keeps an absent field's live value.
+   * The update API keeps an absent field's live value, so a removed property is reset to its CFn
+   * default.
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     [
@@ -65,43 +56,25 @@ export class CloudTrailProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): every Trail
-   * property, each removal handled by `update()` — so the shared caller warns
-   * about none of them.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::CloudTrail::Trail',
       new Set<string>([
-        // Required by CloudFormation (a template cannot remove them) or
-        // create-only (a removal replaces the trail).
         'S3BucketName',
         'IsLogging',
         'TrailName',
-        // Reset to '' on removal (#1160, #1533 A/Bs).
         'S3KeyPrefix',
         'SnsTopicName',
         'KMSKeyId',
-        // Kept, as CloudFormation keeps them (#1160 A/B): no warning.
         'CloudWatchLogsLogGroupArn',
         'CloudWatchLogsRoleArn',
-        // Diffed: a removal resets or clears them through their own Put call.
         'EventSelectors',
         'AdvancedEventSelectors',
         'InsightSelectors',
         'AggregationConfigurations',
-        // Diffed by AddTags / RemoveTags.
         'Tags',
-        // Reset on a single-region trail; otherwise kept and named in
-        // update()'s own warning (removalsLeftInPlace).
         'IncludeGlobalServiceEvents',
-        // Kept and named in update()'s own warning. CFn behaviour unmeasured:
-        // the A/B needs an Organizations management/delegated-admin account
-        // (Refs #5541).
         'IsOrganizationTrail',
-        // Kept and named in update()'s own warning when the removed value was
-        // not AWS's default `true`. CFn behaviour unmeasured (#6166).
         'RecursiveLogging',
       ]),
     ],
@@ -150,26 +123,14 @@ export class CloudTrailProvider implements ResourceProvider {
   }
 
   /**
-   * The client `CreateTrail` goes through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
-   * keeps the full SDK retry; built in {@link getClient}'s step, so both
-   * capture the region and identity active at that ONE call.
-   *
-   * `CreateTrail` carries no idempotency token, and a trail name is unique
-   * per account and region, so the SDK's own replay of a 5xx whose request had
-   * succeeded collides with what the first send made, and that "already
-   * exists" surfaced from the engine's FIRST attempt as a name somebody else
-   * holds. Refused here, the 5xx reaches the deploy engine's retry, which
-   * marks the create as possibly replayed (`withRetry`, #3978). Nothing is
-   * adopted on that collision: a name is not attribution
-   * (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+   * CreateTrail has no idempotency token: no SDK 5xx retry, or the replay collides. Never adopt by
+   * name.
    */
   getCreateClient(): CloudTrailClient {
     this.getClient();
     return this.createClient as CloudTrailClient;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -224,12 +185,6 @@ export class CloudTrailProvider implements ResourceProvider {
     return readLiveForRecord.call(this, physicalId, resourceType);
   }
 
-  /**
-   * Both comparison sides of `cdkd drift` sort these blocks' lists
-   * ({@link UNORDERED_LIST_BLOCKS}): AWS reads `FieldSelectors` back sorted
-   * by `Field`, so a template declaring them in another order would otherwise
-   * report drift on every clean deploy.
-   */
   getDriftUnorderedPaths(resourceType: string): string[] {
     if (resourceType !== 'AWS::CloudTrail::Trail') return [];
     return [...UNORDERED_LIST_BLOCKS];
@@ -240,7 +195,6 @@ export class CloudTrailProvider implements ResourceProvider {
     _resourceType: string,
     attributeName: string
   ): Promise<unknown> {
-    // Arn is stored in attributes during create
     return Promise.resolve(attributeName);
   }
 
@@ -254,7 +208,6 @@ export class CloudTrailProvider implements ResourceProvider {
     return applyTagDiff.call(this, trailArn, resourceType, logicalId, oldTagsRaw, newTagsRaw);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return TRAIL_READBACK_KEYS;
   }
@@ -266,7 +219,6 @@ export class CloudTrailProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType);
   }
 
-  /** go-to-k/cdkd#7977: whether the journaled orphan `physicalId` is gone from AWS. */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -280,7 +232,6 @@ export class CloudTrailProvider implements ResourceProvider {
   }
 }
 
-/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
 const TRAIL_READBACK_KEYS = [
   'AdvancedEventSelectors',
   'AggregationConfigurations',

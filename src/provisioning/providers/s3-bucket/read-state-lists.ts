@@ -17,20 +17,8 @@ import { caughtErrorName } from './shared.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
 /**
- * Emit a notification item's event list in the CFn spelling (issue #1748).
- *
- * The SDK member is the LIST `Events`; CFn declares only the scalar `Event`
- * (`TopicConfiguration` is `{Event, Filter, Topic}`), which is what every
- * template — and therefore every state record written from one — carries. So
- * emitting `Events` unconditionally made the record and the readback disagree
- * on EVERY notification-configured bucket: `cdkd drift` re-reported it forever
- * and `--revert` re-issued the same Put, with nothing malformed to warn about.
- *
- * Reverse-mapping to the CFn spelling is the same answer the `Transitions`
- * sibling in `readLifecycle` already takes for `TransitionInDays`. The arity
- * rule is what keeps it lossless: a longer list has no CFn spelling, so it
- * stays `Events` — which is also what {@link foldNotificationEvents} leaves on
- * the desired side, so the two still meet.
+ * SDK `Events` is a list, CFn `Event` a scalar: emit `Event` for one, keep longer lists as
+ * `Events`, matching foldNotificationEvents.
  */
 export function emitNotificationEvents(
   this: S3BucketProvider,
@@ -79,25 +67,7 @@ export async function readNotification(
       return e;
     });
   }
-  // Always-emit, and in the CFn shape (`{EventBridgeEnabled: <bool>}`) rather
-  // than the SDK's empty-structure shape — cdkd's state baseline holds the
-  // CFn spelling, so returning `{}` reported the boolean as permanently
-  // missing on every EventBridge-enabled bucket (issue #1430). Emitting
-  // `false` when the response omits the block keeps the disabled side
-  // comparable too.
-  //
-  // ONE-TIME DRIFT ON UPGRADE, accepted deliberately. `cdkd drift` runs the
-  // observed-properties path with `unionWalkObjects: true`, which walks the
-  // union of baseline+AWS keys inside a nested object, so a state record
-  // captured by an older binary reports one diff on the first run after
-  // upgrading: `EventBridgeConfiguration: {}` vs `{EventBridgeEnabled: true}`
-  // on an enabled bucket, or an added `EventBridgeConfiguration` on a bucket
-  // with no such key at all. It is cosmetic — `--revert` re-sends the old
-  // observed blob and the write side re-derives the same AWS state — and it
-  // clears on the next `cdkd state refresh-observed`, `drift --accept`, or
-  // ANY subsequent `cdkd deploy` (the engine persists refreshed
-  // `observedProperties` even on the no-change path). The alternative (emit only when present) is
-  // what caused the PERMANENT phantom drift this fixes.
+  // Always emit, `false` included, in the CFn shape; otherwise drift is permanent.
   out['EventBridgeConfiguration'] = {
     EventBridgeEnabled: resp.EventBridgeConfiguration !== undefined,
   };
@@ -142,13 +112,8 @@ export async function readReplication(
           if (r.Destination.Account !== undefined) d['Account'] = r.Destination.Account;
           if (r.Destination.StorageClass !== undefined)
             d['StorageClass'] = r.Destination.StorageClass;
-          // Issue #1495: the four blocks the write side now sends. Without
-          // the read-back a bucket declaring any of them reports permanent
-          // phantom drift that `--revert` would then keep re-applying.
-          // Every member below is emitted ONLY when AWS actually returned it.
-          // `drift-calculator.ts` compares arrays wholesale, and state.json's
-          // JSON round-trip drops undefined keys — so echoing a member AWS
-          // omitted would turn the whole `Rules` array into permanent drift.
+          // Emit only members AWS returned: drift compares `Rules` wholesale, and state JSON drops
+          // undefined keys.
           const acl = r.Destination.AccessControlTranslation;
           if (acl?.Owner !== undefined) {
             d['AccessControlTranslation'] = { Owner: acl.Owner };
@@ -193,12 +158,6 @@ export async function readReplication(
           const and = f['And'] as Record<string, unknown> | undefined;
           const tagOnly = f['Tag'] as { Key?: string; Value?: string } | undefined;
           if (and) {
-            // Round-trip back to the CFn-canonical combined-filter shape
-            // `{ And: { Prefix?, TagFilters[] } }` (S3 SDK's `And.Tags` ->
-            // CFn `And.TagFilters`) so it matches the template-derived
-            // state.properties exactly and does not surface as phantom drift.
-            // (The old code collapsed it to a top-level `{ Prefix, TagFilter }`
-            // — not a valid CFn shape — and dropped every tag past the first.)
             const innerAnd: Record<string, unknown> = {};
             if (and['Prefix'] !== undefined) innerAnd['Prefix'] = and['Prefix'];
             const tags = and['Tags'] as Array<{ Key?: string; Value?: string }> | undefined;
@@ -227,12 +186,6 @@ export async function readReplication(
   }
 }
 
-/**
- * Whether S3 reports Object Lock `Enabled` on the bucket: `true` / `false`,
- * or `undefined` when the read fails (logged at debug with the error class,
- * never its message). Each caller keeps its own failure policy
- * (go-to-k/cdkd#5395).
- */
 export async function isLiveObjectLocked(
   this: S3BucketProvider,
   bucketName: string,
@@ -265,9 +218,6 @@ export async function readObjectLock(
       if (r.Mode !== undefined) retention['Mode'] = r.Mode;
       if (r.Days !== undefined) retention['Days'] = r.Days;
       if (r.Years !== undefined) retention['Years'] = r.Years;
-      // Emitted in the CFn spelling the applier reads, or a template that
-      // declares `DefaultEventHold` records a key this readback can never
-      // report and `cdkd drift` reports the difference forever.
       if (r.DefaultEventHold !== undefined) {
         const eventHold: Record<string, unknown> = {};
         if (r.DefaultEventHold.Days !== undefined) eventHold['Days'] = r.DefaultEventHold.Days;
@@ -290,24 +240,8 @@ export async function readObjectLock(
 }
 
 /**
- * The live `AbacStatus`; `undefined` when the read cannot answer.
- *
- * `strict` (the drift read, `readCurrentState`; go-to-k/cdkd#6759): only a
- * bucket gone under the read (`NoSuchBucket`) answers `undefined`; any other
- * failure (an `AccessDenied` on `s3:GetBucketAbac`, a throttle) THROWS, so
- * `cdkd drift` reports the bucket `readFailed` (exit 2) naming the denied
- * call. This used to answer `undefined` on every failure so that a narrow
- * drift role would not lose the bucket's other readbacks to a permission
- * only ABAC users need. The declared value then stood in for the read, and
- * the run reported the bucket clean over a property it never compared. #6696's
- * rule is never to report clean over what was not compared. Losing the other
- * properties' comparison for that run is the accepted cost: the error names
- * the permission to grant.
- *
- * Not strict (the create re-adoption path, `s3-bucket/create.ts`): any
- * failure answers `undefined`, as before. There it only decides how tags are
- * written to a bucket that already existed, and a failure must not stop the
- * deploy.
+ * `strict` (drift): only a missing bucket yields undefined, other failures throw. Non-strict
+ * (create re-adoption) must never fail the deploy.
  */
 export async function readAbacStatus(
   this: S3BucketProvider,
@@ -326,7 +260,6 @@ export async function readAbacStatus(
   }
 }
 
-/** S3's bucket-gone answer, as a typed exception or by name. */
 export function isBucketGone(err: unknown): boolean {
   return err instanceof NoSuchBucket || (err as { name?: string } | null)?.name === 'NoSuchBucket';
 }
@@ -337,9 +270,6 @@ export async function readAccelerate(
   const resp = await this.s3Client.send(
     new GetBucketAccelerateConfigurationCommand({ Bucket: bucket })
   );
-  // Always-emit placeholder. AWS-side default is "no acceleration" which
-  // surfaces as Status=undefined. We emit `Suspended` (the semantic "off"
-  // that AWS accepts on Put) so a console-side enable surfaces.
   return { AccelerationStatus: resp.Status ?? 'Suspended' };
 }
 export async function readMetricsList(
@@ -433,21 +363,8 @@ export function analyticsSdkToCfn(
     const dataExport = sca['DataExport'] as Record<string, unknown>;
     const dest = dataExport['Destination'] as Record<string, unknown> | undefined;
     const s3Dest = dest?.['S3BucketDestination'] as Record<string, unknown> | undefined;
-    // The CFn `Destination` block is FLATTENED, exactly like its inventory
-    // sibling below (issue #1670). This used to emit the SDK's nested
-    // `{ S3BucketDestination: … }` wrapper, which the CFn schema does not
-    // declare at all — `tests/fixtures/cfn-schemas/AWS-S3-Bucket.json` has
-    // zero occurrences of that key, and its `nestedPropertyPaths` for
-    // `AnalyticsConfigurations` end at
-    // `StorageClassAnalysis.DataExport.Destination.{BucketAccountId,BucketArn,Format,Prefix}`.
-    // So the WHOLE sub-object differed from any template-shaped or
-    // effective-properties-shaped baseline on every comparison, and no
-    // send-side record could ever converge with it.
-    //
-    // NOTE the SDK spells the account `BucketAccountId` here
-    // (`AnalyticsS3BucketDestination`) but `AccountId` on the inventory side
-    // (`InventoryS3BucketDestination`) — the two reverse mappers look alike
-    // and are NOT interchangeable on that member.
+    // CFn `Destination` is flat (no `S3BucketDestination`). Analytics has `BucketAccountId`,
+    // inventory `AccountId`.
     const dataExportCfn: Record<string, unknown> = {};
     if (dataExport['OutputSchemaVersion'] !== undefined) {
       dataExportCfn['OutputSchemaVersion'] = dataExport['OutputSchemaVersion'];

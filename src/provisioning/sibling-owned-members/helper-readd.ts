@@ -1,17 +1,3 @@
-/**
- * go-to-k/cdkd#6610: the revert re-add for the pairs the two older helpers
- * handle (`iam-sibling-managed-policies.ts`, `sg-sibling-rules.ts`), which
- * strip a sibling's members from the revert's desired bag but never put the
- * live ones back. Their SDK providers' readbacks filter those members, so the
- * previous side lacks them too and nothing is removed. A Cloud Control
- * readback filters nothing: there the previous side holds the sibling's
- * member, and a desired list without it would make the update REMOVE it.
- *
- * So each live member the helper's own ownership test assigns to a sibling
- * goes back into the desired list, after its nearest earlier live neighbour
- * that list holds. On the SDK route the readback holds none, and this returns
- * the bag by identity.
- */
 import type { ReadCurrentStateContext } from '../../types/resource.js';
 import {
   collectGroupsAddedBySiblings,
@@ -25,7 +11,6 @@ import {
   skipSiblingsDecidedById,
 } from '../sg-sibling-rules.js';
 
-/** One helper-owned list: its key, a member's key, and which keys a sibling owns. */
 interface OwnedList {
   key: string;
   keyOf: (member: unknown) => string | undefined;
@@ -36,7 +21,6 @@ const asString = (m: unknown): string | undefined => (typeof m === 'string' ? m 
 const folded = (m: unknown): string | undefined =>
   typeof m === 'string' ? m.toLowerCase() : undefined;
 
-/** The helper-owned lists of one resource, each with the members a sibling owns minus the ones its template declares. */
 function helperOwnedLists(
   resourceType: string,
   physicalId: string,
@@ -91,13 +75,9 @@ function helperOwnedLists(
       ['SecurityGroupIngress', 'ingress'],
       ['SecurityGroupEgress', 'egress'],
     ] as const) {
-      // Already minus the rules the group's own template declares.
       out.push({
         key,
         keyOf: (m) => sgRuleOwnershipIdentity(m, direction),
-        // An id-recording sibling's live rule is assigned by id in the
-        // readback (go-to-k/cdkd#6641); a live rule at its identity is a
-        // stranger's, which the revert removes.
         owned: siblingOwnedSgRuleIdentities(
           physicalId,
           direction,
@@ -111,11 +91,6 @@ function helperOwnedLists(
   return out.filter((l) => l.owned.size > 0);
 }
 
-/**
- * `desired` with each LIVE member of `aws` that a helper assigns to a sibling
- * put back into its list (see the module comment). Returned by identity when
- * nothing is added.
- */
 export function withLiveHelperOwnedMembers(
   resourceType: string,
   physicalId: string | undefined,

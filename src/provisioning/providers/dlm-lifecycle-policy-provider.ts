@@ -75,77 +75,21 @@ import {
   keptRemovedNames,
 } from './dlm-lifecycle-policy/policy-fields.js';
 
-/**
- * Issue #2080: `CreateLifecyclePolicy` carries no idempotency token and the
- * policy id is minted by DLM, so a 5xx whose request had succeeded leaves a
- * second, unrecorded policy -- which keeps snapshotting (and deleting
- * snapshots) on its schedule. Armed by an ambiguous create failure; the next
- * attempt reports candidates before creating again.
- */
 const createLifecyclePolicyLatch = new AmbiguousCreateLatch('dlm:CreateLifecyclePolicy');
-/** Policy ids this process created, never reported as orphan candidates. */
 const policiesCreatedByThisProcess = new RecentIdSet();
 
-/** Reset the module-scoped retry-safety state. TEST-ONLY. */
 export function resetLifecyclePolicyCreateRetryStateForTests(): void {
   createLifecyclePolicyLatch.resetForTests();
   policiesCreatedByThisProcess.resetForTests();
 }
 
-/**
- * SDK Provider for AWS::DLM::LifecyclePolicy (Data Lifecycle Manager).
- *
- * Why an SDK provider (issue #1040): the type is
- * `ProvisioningType: NON_PROVISIONABLE`, so cdkd's Cloud Control fallback
- * cannot handle it and pre-flight rejected it. The DLM API surface is small
- * and the CFn property shape maps 1:1 onto the SDK's PascalCase inputs; the
- * only conversion is the CFn `Tags` list <-> DLM tag-map.
- *
- * physicalId is the service-generated policy id (`policy-0123456789abcdef0`)
- * — matches CFn, where `Ref` returns the policy id (`Id` is the
- * primaryIdentifier). `Fn::GetAtt Arn` returns the policy ARN.
- *
- * API mapping:
- *   - create      -> CreateLifecyclePolicy (+ GetLifecyclePolicy for the Arn
- *                    attribute — the create response only carries PolicyId)
- *   - update      -> UpdateLifecyclePolicy for policy fields, plus explicit
- *                    TagResource / UntagResource for tag diffs (the update
- *                    API has no Tags parameter). Tag removal — including a
- *                    FULL `Tags` property removal — is handled explicitly
- *                    via UntagResource (the #981 ECR regression class).
- *   - delete      -> DeleteLifecyclePolicy (NotFound idempotent, guarded by
- *                    assertRegionMatch)
- *   - getAttribute-> GetLifecyclePolicy (`Arn` from Policy.PolicyArn)
- *
- * `DefaultPolicy` is create-only at the API level (UpdateLifecyclePolicy has
- * no such parameter; CFn documents it as "Update requires: Replacement"), so
- * a change is rejected with `ResourceUpdateNotSupportedError` and the deploy
- * engine's `--replace` fallback recreates the policy.
- */
 export class DLMLifecyclePolicyProvider implements ResourceProvider {
   private client: DLMClient | undefined;
   private createClient: DLMClient | undefined;
   private readonly providerRegion = ambientRegion();
   private logger = getLogger().child('DLMLifecyclePolicyProvider');
 
-  /**
-   * The failure wrap the create / update / delete / getAttribute catches throw.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text goes to `debug` through the
-   * operation's `maskSecrets` (`mask`), and the wrap is stamped
-   * `markRedactedCause`, so the retry classifiers read the withheld text on the
-   * `cause` chain. An "already exists" is restated ({@link relayedNameCollision}).
-   * A cdkd-authored or transport error keeps its text, masked, stamped only
-   * when the mask changed it (`wrapMaskedAwsError`, issue #4244); a non-`Error`
-   * throw is withheld like an AWS one, unstamped (it has no chain). The delete
-   * checks `ResourceNotFoundException` by type before it wraps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
-   */
+  /** `build` must pass `error` as `cause`, and runs twice, so it must be free of side effects. */
   private wrapCaughtError(
     mask: MaskerFn | undefined,
     error: unknown,
@@ -175,22 +119,12 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
         'ExtendDeletion',
         'CrossRegionCopyTargets',
         'Exclusions',
-        // go-to-k/cdkd#8474: a MultiAvailabilityZone policy's class
-        // (create-only) and its cross-Region copy setting.
         'PolicyClass',
         'CrossRegionCopyConfiguration',
       ]),
     ],
   ]);
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): every handled
-   * property, each removal handled by `update()`, so the shared caller warns
-   * about none. `Tags` is diffed (UntagResource), a `DefaultPolicy` change is
-   * refused toward `--replace`, and each {@link KEPT_ON_REMOVAL} property is
-   * kept, as CloudFormation keeps it, and named in `update()`'s own warning.
-   * A `PolicyClass` change is refused like `DefaultPolicy`'s.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::DLM::LifecyclePolicy',
@@ -209,9 +143,8 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
   }
 
   /**
-   * The client `CreateLifecyclePolicy` goes through: SDK retries on, except a
-   * 5xx (`withoutServerErrorRetries`, issue #2080). Separate so every other
-   * call keeps the full SDK retry.
+   * No SDK retry on 5xx: CreateLifecyclePolicy has no idempotency token, so a replay can create a
+   * second policy.
    */
   private getCreateClient(): DLMClient {
     if (!this.createClient) {
@@ -226,18 +159,8 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
   }
 
   /**
-   * Issue #2080: after an attempt at `CreateLifecyclePolicy` ended AMBIGUOUS
-   * (a 5xx: DLM may have made the policy and lost the answer), name the
-   * policies that could be its orphan -- the same description and the same
-   * default-or-custom kind, created inside the failed attempts' window
-   * (`GetLifecyclePolicy`'s `DateCreated`; the list summary carries no date),
-   * and not recorded by this process. Detection only: a description is not
-   * attribution, and another deploy can create a policy with the same one in
-   * the window, so the report leads with a read command and offers the delete
-   * command only after confirming (`orphan-report.ts`).
-   *
-   * `GetLifecyclePolicies` takes no page token: one call returns every policy
-   * in the region (a per-region quota bounds the count).
+   * Detection only: a matching description is not attribution. GetLifecyclePolicies has no
+   * pagination: one call returns every policy in the region.
    */
   private async reportPossibleOrphanPolicies(
     logicalId: string,
@@ -268,9 +191,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
             !id ||
             (summary.Description ?? '') !== description ||
             (summary.DefaultPolicy === true) !== isDefault ||
-            // go-to-k/cdkd#8474: the unfiltered list carries a MultiAvailabilityZone
-            // policy with its class (measured on #8474), so a create of one class
-            // matches only policies of that class.
             summary.PolicyClass !== input.PolicyClass ||
             policiesCreatedByThisProcess.has(id)
           ) {
@@ -285,12 +205,9 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
             created = detail.Policy?.DateCreated;
             defaultType = detail.Policy?.PolicyDetails?.ResourceType;
           } catch (error) {
-            // Deleted since the listing: not an orphan any more.
             if (error instanceof ResourceNotFoundException) continue;
             throw error;
           }
-          // A default policy exists once per resource type (VOLUME /
-          // INSTANCE): one of the other type is not this create's.
           if (isDefault && defaultType !== undefined && defaultType !== input.DefaultPolicy) {
             continue;
           }
@@ -303,14 +220,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     });
   }
 
-  /**
-   * Map the CFn property shape to the SDK input shape (shared by create and
-   * update — every field name is PascalCase-identical). `Tags`,
-   * `DefaultPolicy` and `PolicyClass` are intentionally NOT included: create
-   * wires them separately (update has none of them). `!= null` (not
-   * `!== undefined`) so an explicit-null template value is treated as
-   * absent instead of being passed to the SDK as `null`.
-   */
   private toSdkFields(
     properties: Record<string, unknown>
   ): Omit<UpdateLifecyclePolicyCommandInput, 'PolicyId'> {
@@ -353,7 +262,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     };
   }
 
-  /** Fetch the policy ARN (`Fn::GetAtt Arn`) for a policy id. */
   private async fetchPolicyArn(policyId: string): Promise<string> {
     const response = await this.getClient().send(
       new GetLifecyclePolicyCommand({ PolicyId: policyId })
@@ -361,7 +269,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     return response.Policy?.PolicyArn ?? '';
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -371,14 +278,12 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight: every check it makes on the bag before any AWS call. */
   private createPreflight(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     _context?: CreateContext
   ): { desiredTags: CfnTagEntry[] } {
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     return { desiredTags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
   }
 
@@ -390,12 +295,9 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating DLM Lifecycle Policy ${logicalId}`);
     const { desiredTags } = this.createPreflight(logicalId, resourceType, properties, context);
-    // One sink set for this create (issue #2177): a template value (the
-    // description) can be secret-derived, and AWS may quote it back.
     const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
 
     try {
-      // CFn `[{ Key, Value }]` -> DLM tag map; omitted when empty.
       const tags =
         desiredTags.length > 0
           ? Object.fromEntries(desiredTags.map((t) => [t.Key, t.Value]))
@@ -407,7 +309,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
             'DefaultPolicy'
           ] as CreateLifecyclePolicyCommandInput['DefaultPolicy'],
         }),
-        // go-to-k/cdkd#8474: create-only.
         ...(properties['PolicyClass'] != null && {
           PolicyClass: properties[
             'PolicyClass'
@@ -416,9 +317,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
         ...(tags && { Tags: tags }),
       } as CreateLifecyclePolicyCommandInput;
 
-      // Issue #2080: after an earlier ambiguous attempt, name the policy it
-      // may have made before a second CreateLifecyclePolicy is sent.
-      // Detection only -- see `orphan-report.ts`.
       const orphanWindow = createLifecyclePolicyLatch.take(logicalId);
       if (orphanWindow !== undefined) {
         await this.reportPossibleOrphanPolicies(logicalId, input, orphanWindow, log);
@@ -435,19 +333,13 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
         throw new Error('CreateLifecyclePolicy did not return a PolicyId');
       }
       policiesCreatedByThisProcess.add(response.PolicyId);
-      // Issue #4687: the SDK replayed this CreateLifecyclePolicy inside its `send`, so
-      // an earlier attempt may have made one too. Detection only.
       const replayWindow = replayedSendWindow(response, attemptStartMs);
       if (replayWindow !== undefined) {
         await this.reportPossibleOrphanPolicies(logicalId, input, replayWindow, log);
       }
 
-      // The create response only carries PolicyId; fetch the ARN for the
-      // `Fn::GetAtt Arn` attribute cache. Best-effort: a failure here MUST
-      // NOT fail the create — the policy already exists, and the deploy
-      // engine's outer withRetry would re-invoke create() and mint a SECOND
-      // policy (DLM has no idempotency token). getAttribute() resolves the
-      // Arn lazily on first Fn::GetAtt when the cache is empty.
+      // Best-effort: failing create() here would make the engine retry it and create a second
+      // policy.
       let arn = '';
       try {
         arn = await this.fetchPolicyArn(response.PolicyId);
@@ -489,12 +381,8 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // go-to-k/cdkd#2613: the update addresses the policy by its id, so a client in another region
-    // than the state record would send `UpdateLifecyclePolicy` and the tag diff to a region this
-    // record was not written through. Ahead of the DefaultPolicy refusal too: that one is a
-    // `ResourceUpdateNotSupportedError` steering toward a replacement, which is the wrong next step
-    // when the region is what disagrees. Refuse before any call; the client's region is resolved
-    // only when there is one to compare with.
+    // Must precede the replace-only refusal: a replacement is the wrong advice when the region
+    // disagrees.
     assertRegionMatch(
       context?.expectedRegion ? await this.getClient().config.region() : undefined,
       context?.expectedRegion,
@@ -503,28 +391,15 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       physicalId,
       'pre-update'
     );
-    // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
     const replaceOnly = REPLACE_ONLY_KEYS.find(
       (key) => JSON.stringify(properties[key]) !== JSON.stringify(previousProperties[key])
     );
     if (replaceOnly !== undefined) {
-      // UpdateLifecyclePolicy has no DefaultPolicy or PolicyClass parameter
-      // (CFn documents each as "Update requires: Replacement"). The engine's
-      // --replace fallback recreates the policy.
       throw new ResourceUpdateNotSupportedError(
         resourceType,
         logicalId,
-        // Issue [#2610] site 12. `--replace` is
-        // `new Option('--replace', ...).default(false)` — a BOOLEAN with no
-        // `<value>` — while `cdkd deploy` declares `.argument('[stacks...]')`,
-        // so the logical id this line used to append was parsed as a STACK
-        // NAME and the pasted command silently deployed something else. The
-        // shape was copied from `--recreate-via-cc-api <ids>`, which does take
-        // an argument. Nothing is lost by dropping it: the error's own
-        // `ResourceUpdateNotSupportedError` head already renders
-        // `<type> (<logicalId>) cannot be updated in place: ...`.
         `${replaceOnly} cannot be changed in place; ` +
           `re-run with ${deployReplaceCommand()} to recreate the policy ` +
           `(--replace is a boolean flag and takes no resource id; it applies to every ` +
@@ -532,9 +407,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       );
     }
 
-    // `UpdateLifecyclePolicy` takes a default policy's fields in the request
-    // body or in `PolicyDetails`, not both (go-to-k/cdkd#6854): refuse a bag
-    // holding both before any call rather than send conflicting values.
     const shorthandSent = DEFAULT_POLICY_SHORTHAND_KEYS.filter((key) => properties[key] != null);
     if (properties['PolicyDetails'] != null && shorthandSent.length > 0) {
       throw new ProvisioningError(
@@ -551,19 +423,12 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     this.logger.debug(`Updating DLM Lifecycle Policy ${logicalId} (${physicalId})`);
 
     try {
-      // Removal semantics (#5004): UpdateLifecyclePolicy merges, and a real
-      // CloudFormation A/B showed CFn KEEPS the live CreateInterval,
-      // RetainInterval, CopyTags, ExtendDeletion, CrossRegionCopyTargets and
-      // Exclusions when removed, so nothing is sent for a removed member
-      // (parity; supersedes the #1160 resets). A removed Description,
-      // ExecutionRoleArn, State or PolicyDetails is kept by CFn too (#5546's
-      // A/B, KEPT_ON_REMOVAL); each kept removal is named in a warning below.
-      // A kept-but-partial Exclusions is replaced whole by the API.
+      // CloudFormation keeps removed policy members (UpdateLifecyclePolicy merges), so send
+      // nothing for them.
       await this.getClient().send(
         new UpdateLifecyclePolicyCommand({
           PolicyId: physicalId,
           ...this.toSdkFields(properties),
-          // A kept string-form numeric (a template literal "3") is sent as a number.
           ...(properties['CreateInterval'] != null && {
             CreateInterval: Number(properties['CreateInterval']),
           }),
@@ -573,8 +438,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
         })
       );
 
-      // Issue #5546: name what the policy kept as soon as UpdateLifecyclePolicy
-      // has applied it, so a later tag-call failure cannot drop the line.
       const keptNames = keptRemovedNames(properties, previousProperties, context);
       if (keptNames.length > 0) {
         this.logger.warn(
@@ -586,13 +449,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
         );
       }
 
-      // Tag diff via TagResource / UntagResource — UpdateLifecyclePolicy has
-      // no Tags parameter. TagResource is additive-only, so a tag dropped
-      // from the template (partial removal) — or the entire `Tags` property
-      // removed (full removal, newTags === undefined) — would survive on AWS
-      // unless we explicitly UntagResource the removed keys (the #981 ECR
-      // regression class). Both sides are read through `planTagDiff`
-      // (go-to-k/cdkd#3994): an unreadable record untags nothing.
       const plan = planTagDiff(previousProperties['Tags'], properties['Tags']);
       const tagWarning = tagPlanWarning(plan, resourceType, logicalId);
       if (tagWarning !== undefined) {
@@ -601,9 +457,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       const arn = await this.fetchPolicyArn(physicalId);
       const tagsChanged = plan.set.size > 0 || plan.remove.length > 0;
       if (tagsChanged && !arn) {
-        // GetLifecyclePolicy returned a Policy without PolicyArn — should not
-        // happen in practice, but silently skipping the tag diff would leave
-        // AWS-side tags stale with no signal.
         this.logger.warn(
           `Skipping tag update for DLM Lifecycle Policy ${physicalId}: GetLifecyclePolicy returned no PolicyArn`
         );
@@ -632,9 +485,8 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       return {
         physicalId,
         wasReplaced: false,
-        // No `attributes` when the read-back lacked PolicyArn: the map
-        // REPLACES the record, so `{}` would erase the recorded `Arn`
-        // (go-to-k/cdkd#7009).
+        // Omit `attributes` without an ARN: the map replaces the record, so `{}` would erase the
+        // recorded `Arn`.
         ...(arn ? { attributes: { Arn: arn } } : {}),
       };
     } catch (error) {
@@ -693,26 +545,20 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
             cause
           )
       );
-      // The wrap names an AWS failure by its CLASS, which the delete classifiers
-      // read as "already deleted" on a `NotFound` needle: only the typed
-      // not-found above means this one is gone (go-to-k/cdkd#2319).
+      // Only the typed not-found means gone; the delete classifiers read any `NotFound` class name
+      // as already deleted.
       throw error instanceof Error && error.name.includes('NotFound')
         ? markNotGone(thrown)
         : thrown;
     }
   }
 
-  /**
-   * Attribute fallback. `Arn` is cached in state at create/update time, so
-   * this only fires for imported/degraded records.
-   */
   async getAttribute(
     physicalId: string,
     resourceType: string,
     attributeName: string,
     logicalId: string
   ): Promise<unknown> {
-    // `Ref` / the readOnly `Id` property are the policy id itself.
     if (attributeName === 'Id' || attributeName === 'PolicyId') {
       return physicalId;
     }
@@ -743,30 +589,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Drift read-back. Surfaces `Description`, `State`, `ExecutionRoleArn`,
-   * and `Tags` (DLM tag map -> CFn list via `normalizeAwsTagsToCfn`), plus
-   * the policy configuration from the same `GetLifecyclePolicy` answer
-   * (go-to-k/cdkd#6854): a custom policy's `PolicyDetails`, and a default
-   * (or MultiAvailabilityZone) policy's shorthand fields (`CreateInterval` /
-   * `RetainInterval` / `CopyTags` / `ExtendDeletion` / `CrossRegionCopyTargets`
-   * / `CrossRegionCopyConfiguration` / `Exclusions`) and its `PolicyClass`,
-   * which DLM returns inside `PolicyDetails` rather than at the top level:
-   * lifted to the top level unless the record declares `PolicyDetails`, one
-   * form only (see below).
-   *
-   * DLM returns what was sent verbatim, in the order sent (schedules, target
-   * tags, times), plus members the template omitted filled with defaults
-   * (`ResourceLocations`, `PolicyLanguage`, a schedule's `CopyTags`, a
-   * create rule's `Location`, a retain rule's `Interval: 0`, an exclusion's
-   * empty lists; measured us-east-1, 2026-11-23). `canonicalizeDriftPair`
-   * projects both sides onto the template's declaration, dropping an
-   * undeclared member only where it holds a filled default
-   * (`DLM_FILLED_DEFAULTS`), and an undeclared configuration key stays
-   * skipped (`getDriftUnknownPaths`).
-   *
-   * Returns `RESOURCE_NOT_FOUND` when the policy is gone (ResourceNotFoundException).
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -781,17 +603,10 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       if (!policy) return undefined;
 
       const details = policy.PolicyDetails as Record<string, unknown> | undefined;
-      // A default policy's template carries its fields either at the top
-      // level or inside `PolicyDetails`, and DLM takes one form per request,
-      // never both. The readback emits the form the record declares (the
-      // top-level one when it declares no `PolicyDetails`), so a revert
-      // overlaid on it sends one form. `DefaultPolicy` is the template's
-      // `VOLUME` / `INSTANCE` (DLM's `ResourceType`), so `update()`'s
-      // in-place refusal sees the same value on a revert's previous side.
+      // DLM accepts default-policy fields at top level or in `PolicyDetails`, never both: emit the
+      // form the record declares.
       const configuration: Record<string, unknown> = {};
       const isDefault = details !== undefined && policy.DefaultPolicy === true;
-      // go-to-k/cdkd#8474: a MultiAvailabilityZone policy (`PolicyClass`)
-      // takes the same top-level fields as a default one.
       const isShorthand = isDefault || (details !== undefined && policy.PolicyClass !== undefined);
       if (details !== undefined && (!isShorthand || properties?.['PolicyDetails'] != null)) {
         configuration['PolicyDetails'] = details;
@@ -820,24 +635,11 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     }
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(): string[] {
-    // The policy configuration keys are shaped from the record (and hidden by getDriftUnknownPaths).
-    // `DefaultPolicy` and `PolicyClass` are fixed at creation: nothing reverts an unset one.
     return ['Description', 'ExecutionRoleArn', 'State', 'Tags'];
   }
 
-  /**
-   * go-to-k/cdkd#8474: DLM reads a cross-Region copy configuration's
-   * `Destinations` back in its own order, not the order sent (measured
-   * us-east-1, 2026-12-18: `[us-west-2, us-east-2]` read back reversed), in
-   * both the top-level form and inside `PolicyDetails`; a schedule's
-   * `CrossRegionCopyRules` came back in a different order across runs of the
-   * same input. Every DLM cross-Region array is a set keyed by its target
-   * region, so all are compared unordered (an event policy's action
-   * `CrossRegionCopy` and the default policy's `CrossRegionCopyTargets` too,
-   * where order was preserved or unmeasured): a reorder can hide no change.
-   */
+  /** DLM returns cross-Region arrays in its own order, so compare them unordered. */
   getDriftUnorderedPaths(_resourceType: string): string[] {
     return [
       'CrossRegionCopyConfiguration.Destinations',
@@ -849,25 +651,10 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     ];
   }
 
-  /**
-   * Paths the drift comparison skips: the policy configuration keys
-   * (go-to-k/cdkd#6854) only when the template does not declare them, or when
-   * no recorded properties are passed (the type-level answer): DLM fills the
-   * undeclared ones with defaults, so they have no template value to compare.
-   * A declared one is compared, projected onto its declaration
-   * (`canonicalizeDriftPair`). `DefaultPolicy` is compared (go-to-k/cdkd#8510):
-   * the read returns it as `PolicyDetails.ResourceType`, emitted in the
-   * template's spelling; a revert of it is `update()`'s in-place refusal.
-   */
   getDriftUnknownPaths(_resourceType: string, properties?: Record<string, unknown>): string[] {
     return undeclaredDriftKeys(DLM_CONFIGURATION_KEYS, properties);
   }
 
-  /**
-   * go-to-k/cdkd#6854: each declared configuration key compared as its
-   * declared members only (see {@link projectDeclaredDriftPair}). A baseline
-   * captured before the readback emitted these keys takes the declared value.
-   */
   canonicalizeDriftPair(
     _resourceType: string,
     baseline: Record<string, unknown>,
@@ -881,11 +668,8 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       properties,
       DLM_FILLED_DEFAULTS
     );
-    // A baseline captured before the readback emitted `DefaultPolicy` (or
-    // `PolicyClass`, go-to-k/cdkd#8474) lacks it, while the readback (a
-    // revert's previous side) now holds it: give it the recorded value, or
-    // drift reports it and `update()` refuses the revert as a change of that
-    // key (go-to-k/cdkd#8510).
+    // Older baselines lack these keys: fill from the record, or a revert is refused as a
+    // replace-only change.
     let filled = pair.baseline;
     for (const key of REPLACE_ONLY_KEYS) {
       const declared = properties?.[key];
@@ -896,14 +680,6 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     return Promise.resolve(filled === pair.baseline ? pair : { baseline: filled, aws: pair.aws });
   }
 
-  /**
-   * Adopt an existing lifecycle policy into cdkd state.
-   *
-   * Lookup order:
-   *  1. `--resource` override (`knownPhysicalId`) -> verify via
-   *     GetLifecyclePolicy. There is no template name property — the policy
-   *     id is service-generated — so no name fallback applies.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (input.knownPhysicalId) {
       try {
@@ -913,11 +689,8 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
         return response.Policy?.PolicyId
           ? {
               physicalId: input.knownPhysicalId,
-              // Omit Arn when the read-back lacked PolicyArn, matching
-              // create() / update(). Persisting `''` would be worse than
-              // omitting it: the intrinsic resolver treats any non-undefined
-              // flat attribute as a hit, so an empty string beats
-              // constructAttribute's fallback and Fn::GetAtt resolves to ''.
+              // Omit a missing Arn rather than store '': an empty string would satisfy Fn::GetAtt
+              // and block the fallback.
               attributes: response.Policy.PolicyArn ? { Arn: response.Policy.PolicyArn } : {},
             }
           : null;
@@ -927,15 +700,10 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
       }
     }
 
-    // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-    // that tag never exists on a real resource and the walk could not match
-    // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-    // DescribeStackResources or the template's physical-name property; a policy
-    // reaching here needs an explicit `--resource` override.
+    // No `aws:cdk:path` tag walk: AWS rejects `aws:` tag writes, so the tag never exists.
     return null;
   }
 
-  /** go-to-k/cdkd#7977: see `readLifecyclePolicyAbsence`. */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,

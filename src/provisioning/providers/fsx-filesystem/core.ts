@@ -7,36 +7,8 @@ import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 
 /**
- * The failure wrap every create / update / delete catch builds.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
- * caller's assumed-role ARN. AWS's own text goes to `debug` through the
- * operation's `maskSecrets` (`mask`), and the wrap is stamped
- * `markRedactedCause`, so the retry classifiers read the withheld text on the
- * `cause` chain. An "already exists" is restated
- * ({@link relayedNameCollision}). A cdkd-authored or transport error, or a
- * non-`Error` throw, keeps its text; the deploy engine masks a thrown
- * message. The delete checks `FileSystemNotFound` by type before it wraps,
- * so no "already deleted" reading depends on AWS's wording.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
- */
-/**
- * The error a FAILED lifecycle or administrative action read off a
- * successful Describe throws (go-to-k/cdkd#2319). AWS's reason
- * (`FailureDetails.Message`) reaches the same persisted sink as a caught
- * failure and can name the account, so the message carries the `--verbose`
- * pointer instead ({@link describeAwsStatusReason}; FSx reports no reason
- * code). The reason goes to `debug` through the operation's masker, and
- * becomes the `cause` the wrap is stamped `markRedactedCause` over, so the
- * retry classifiers still read it as they read the message before. No reason
- * keeps cdkd's fallback text.
- *
- * `build` runs twice, so it must stay a side-effect-free constructor call
- * threading `cause`.
+ * AWS's failure reason goes to debug and `cause` only; `build` runs twice, so keep it side-effect
+ * free.
  */
 export function wrapStatusReasonError(
   this: FSxFileSystemProvider,
@@ -52,6 +24,8 @@ export function wrapStatusReasonError(
   return markRedactedCause(build(m(text.summary), cause));
 }
 
+// AWS error text can name the caller's ARN: debug only, never in the thrown message. `build` runs
+// twice; keep it side-effect free.
 export function wrapCaughtError(
   this: FSxFileSystemProvider,
   mask: MaskerFn | undefined,
@@ -65,13 +39,7 @@ export function wrapCaughtError(
   return markRedactedCause(build(`${m(failure.summary)}${relayedNameCollision(failure.detail)}`));
 }
 
-/**
- * The cleanup-failure text a best-effort `warn` quotes after `head`
- * (go-to-k/cdkd#2319). An AWS-authored failure is named by its CLASS at
- * warn, since a denied call names the caller's assumed-role ARN; AWS's own
- * text goes to `debug` under the same `head`, masked. A cdkd-authored or
- * transport error keeps its text, masked.
- */
+/** Warn names only the error class: AWS text can carry the caller's role ARN. */
 export function cleanupFailureText(
   this: FSxFileSystemProvider,
   head: string,

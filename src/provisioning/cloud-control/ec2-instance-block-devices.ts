@@ -19,34 +19,8 @@ const touchesMappings = (op: JsonPatchOp): boolean =>
   op.path === PATH || op.path.startsWith(`${PATH}/`);
 
 /**
- * go-to-k/cdkd#8482, go-to-k/cdkd#8484: the `BlockDeviceMappings` ops of a
- * template-driven Cloud Control update of an `AWS::EC2::Instance` (a deploy, or
- * the rollback replay of one). `cdkd drift --revert` (`desiredFromAwsReadback`)
- * is left to #8477's arming gate.
- *
- * Measured on the handler (us-east-1, throwaway Cloud Control instances):
- *
- * - When the list it receives differs from its own read, it calls
- *   `ModifyInstanceAttribute` with the `DeleteOnTermination` of every listed
- *   device that declares one; a device declaring none gets no write. The
- *   list has write-only members, so the #809 replay re-sends it on every
- *   patch: a Tags-only deploy set a flag cleared out of band back to the
- *   template's `true` (#8482). CloudFormation's Tags-only update left it.
- * - A list lacking a member its read holds (an AMI's `SnapshotId`, the
- *   `Iops` / `Throughput` / `Encrypted` AWS filled in) is `NotUpdatable`, so
- *   the template's list fails a `DeleteOnTermination`-only change (#8484);
- *   the read's list with only the flag changed succeeds in place.
- *
- * So the list goes out only for a `DeleteOnTermination`-only change
- * (`blockDeviceMappingsDifferOnlyInDeleteOnTermination`; any other change
- * replaces before an update is reached) with a flip to write, as the SDK
- * route's `planDeleteOnTerminationFlips` decides it (its refusals included):
- * the read's mappings, the flag removed from every device and set on the
- * flipped ones only. A flag the template did not change is never written, so
- * an out-of-band clear survives. CloudFormation's flag-only update writes every
- * listed device's flag (it set a cleared root back to `true`, measured): cdkd
- * diverges there for deletion safety, as the SDK route does.
- * With no flip, the list leaves the patch: the handler keeps it.
+ * The handler writes every declared DeleteOnTermination when the list differs from its read, and
+ * rejects lists lacking read members (NotUpdatable).
  */
 export async function withInstanceDeleteOnTerminationOps(
   patch: JsonPatchOp[],
@@ -64,8 +38,6 @@ export async function withInstanceDeleteOnTerminationOps(
     !Array.isArray(before) ||
     !blockDeviceMappingsDifferOnlyInDeleteOnTermination(before, after)
   ) {
-    // The diff replaces for such a change, so only a normalization mismatch
-    // lands here; the template list goes out as before this step.
     return patch;
   }
   const rest = patch.filter((op) => !touchesMappings(op));

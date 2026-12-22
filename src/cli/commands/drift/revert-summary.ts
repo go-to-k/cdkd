@@ -1,7 +1,3 @@
-/**
- * `cdkd drift --revert`: the run's summary line and the error that ends it.
- * Split out of `./revert.ts`.
- */
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
@@ -9,7 +5,6 @@ import { PartialFailureError } from '../../../utils/error-handler.js';
 import { REVERT_RECREATE_REMEDY } from '../../../provisioning/revert-no-replace.js';
 import type { RevertTally } from './revert.js';
 
-/** The post-revert verification's counts (go-to-k/cdkd#7025 step 6). */
 export interface RevertVerifiedCounts {
   totalNotApplied: number;
   totalWithheld: number;
@@ -17,10 +12,6 @@ export interface RevertVerifiedCounts {
   totalIntroduced: number;
 }
 
-/**
- * Print the revert summary and throw the error that ends a run with any
- * resource not reverted (exit 2); return when everything was reverted.
- */
 export function finishRevertRun(
   tally: RevertTally,
   { totalNotApplied, totalWithheld, totalUnverified, totalIntroduced }: RevertVerifiedCounts,
@@ -54,8 +45,6 @@ export function finishRevertRun(
   }
   logger.info(safeMsg`\nRevert summary: ${summaryParts.join(', ')}.`);
 
-  // Appended to whichever error below ends the run, so one error names every
-  // cause; thrown on its own when it is the only one.
   const notAppliedSentence =
     totalNotApplied > 0
       ? `${totalNotApplied} reverted resource(s) were not applied by AWS: the update was accepted, ` +
@@ -63,13 +52,11 @@ export function finishRevertRun(
         `the same update; this is usually a cdkd provider sending a value the service ignores, ` +
         `so please report it.`
       : '';
-  // go-to-k/cdkd#8452: a write cdkd itself withheld is no AWS failure to report.
   const withheldSentence =
     totalWithheld > 0
       ? `${totalWithheld} reverted resource(s) still differ where cdkd withheld a write; each line above names why and the next step.`
       : '';
   const notDoneSentence = [notAppliedSentence, withheldSentence].filter((t) => t !== '').join(' ');
-  // go-to-k/cdkd#8655: a retry refuses these again while the resource they name is gone.
   const deletedRefSentence =
     deletedRefRefused > 0
       ? `${deletedRefRefused} resource(s) were refused because their revert names a resource this ` +
@@ -91,7 +78,6 @@ export function finishRevertRun(
     );
   }
 
-  // go-to-k/cdkd#7360: `--replace` is not the remedy. See REVERT_RECREATE_REMEDY.
   if (totalUnsupported > 0) {
     logger.warn(
       safeMsg`${totalUnsupported} resource(s) cannot be reverted in place, and a deploy does not re-create them: ` +
@@ -110,23 +96,6 @@ export function finishRevertRun(
           ? '). '
           : `, e.g. missing secretsmanager:GetSecretValue / ssm:GetParameter grants for an ` +
             `unresolvable reference). `) +
-        // USAGE text in Commander's own spelling, matching the four sites in
-        // `state.ts` and `destroy.ts` this PR converts for the same reason: the
-        // reader supplies their own stack name, and `[stacks...]` is what
-        // `cdkd drift --help` prints. The old `<stack>` disagreed with it.
-        //
-        // The fence does NOT report this site: a hole inside a prose `'...'`
-        // span is inert under its shape A (the operator selects the span WITH
-        // its quotes); the command-tail walk blanks quoted runs first.
-        //
-        // The placeholder is QUOTED: `[stacks...]` is a bracket EXPRESSION
-        // (one character of `s t a c k .`), so bash and zsh expand it against
-        // a file named `s` and the line silently retargets a write to AWS.
-        // `commandHole('stacks...')` prints `'<stacks...>'` (angle brackets, as
-        // `state.ts`'s `Usage:` lines do), the one spelling measured inert
-        // under a shell; only the bracket kind differs from `--help`.
-        // go-to-k/cdkd#8655: no retry is offered when every error is one a
-        // retry refuses again.
         (resourceErrors === deletedRefRefused
           ? deletedRefSentence
           : `Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }]).command} to see the remaining drift, then ` +

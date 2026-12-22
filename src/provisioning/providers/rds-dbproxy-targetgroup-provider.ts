@@ -44,51 +44,6 @@ export {
   NON_DEFAULT_GROUP_SKIP_REASON,
 } from './rds-dbproxy-targetgroup/shared.js';
 
-/**
- * AWS RDS DBProxyTargetGroup Provider
- *
- * Implements resource provisioning for `AWS::RDS::DBProxyTargetGroup`.
- *
- * **Why a dedicated SDK provider** (per `feedback_dedicated_provider_over_special_case.md`):
- * pre-PR this type went through Cloud Control API, but CC API's resource
- * handler for `AWS::RDS::DBProxyTargetGroup` fails the delete path with
- * `Value null at 'dBProxyName' failed to satisfy constraint`. The handler
- * cannot derive `DBProxyName` from the TargetGroup ARN (the primary
- * identifier), so the underlying RDS API call goes out with
- * `DBProxyName: null` and AWS rejects it (Issue #385).
- *
- * **What this resource actually does on AWS**: a CFn
- * `AWS::RDS::DBProxyTargetGroup` is a wiring resource — every DBProxy gets
- * a default TargetGroup (`TargetGroupName: 'default'`) auto-created by AWS;
- * the CFn resource only manages target REGISTRATIONS
- * (`RegisterDBProxyTargets` / `DeregisterDBProxyTargets`) and the
- * connection pool config (`ModifyDBProxyTargetGroup`). The TargetGroup
- * object itself is not deleted on resource delete — it lives and dies with
- * the parent DBProxy.
- *
- * **Lifecycle**:
- * - `create`: optionally `ModifyDBProxyTargetGroup` (connection pool), then
- *   `RegisterDBProxyTargets` (cluster IDs and / or instance IDs), then
- *   `DescribeDBProxyTargetGroups` to recover the TargetGroupArn for state,
- *   then `AddTagsToResource` on that ARN when `Tags` is declared (the schema
- *   is `tagOnCreate: false`, so tagging is always a separate call).
- * - `update`: `ModifyDBProxyTargetGroup` for a pool config change, then
- *   `DeregisterDBProxyTargets` / `RegisterDBProxyTargets` for the target
- *   diff, then the `Tags` diff; a `DBProxyName` / `TargetGroupName` change is
- *   rejected via `ResourceUpdateNotSupportedError`.
- * - `delete`: `DeregisterDBProxyTargets` for every registered target.
- *   `DBProxyNotFoundFault` / `DBProxyTargetGroupNotFoundFault` /
- *   `DBProxyTargetNotFoundFault` are treated as idempotent success
- *   (region-match-gated) — the parent DBProxy may already have been
- *   deleted by a sibling cdkd delete or by AWS CASCADE.
- * - Every method that names a target reads both target lists through
- *   `readTargetLists` first and refuses (or, on delete, skips) a malformed one
- *   before any AWS call (go-to-k/cdkd#3945).
- * - `getAttribute`: `TargetGroupArn` returns the physicalId; `TargetGroupName`
- *   returns `'default'`.
- *
- * **physicalId** = TargetGroupArn (matches the CFn `primaryIdentifier`).
- */
 export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
   rdsClient?: RDSClient;
   readonly providerRegion = ambientRegion();
@@ -127,7 +82,6 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -189,9 +143,7 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(): string[] {
-    // DBProxyName and TargetGroupName come from the record, not AWS.
     return [
       'ConnectionPoolConfigurationInfo',
       'DBClusterIdentifiers',
@@ -209,13 +161,6 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType, properties);
   }
 
-  /**
-   * Deregister what a failing `create()` registered, then hand back the
-   * ORIGINAL error — with the manual command appended when the cleanup
-   * itself fails. With `leftBehind` (the target group's ARN, once known),
-   * that failure also marks the error for the failed-CREATE journal
-   * (go-to-k/cdkd#4583); a successful deregister leaves nothing to mark.
-   */
   async retireRegistrationAfterFailedCreate(
     original: ProvisioningError,
     dbProxyName: string,
@@ -250,9 +195,6 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
       }
       return original;
     } catch (cleanupError) {
-      // Template-chosen names, so the command renders through
-      // `pasteableAwsCommand` (issue #3136) and is withheld rather than
-      // printed inexactly.
       const aws = pasteableAwsCommand(maskSecrets);
       let targets = aws``;
       if (clusters) {
@@ -263,8 +205,6 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
         targets = aws`${targets} --db-instance-identifiers`;
         for (const id of instances) targets = aws`${targets} ${id}`;
       }
-      // The appended text is persisted with the original's, so AWS's own
-      // wording goes to `debug` and the message names its class (issue #2319).
       const cleanupFailure = describeAwsFailure(cleanupError);
       if (cleanupFailure.redacted) {
         this.logger.debug(
@@ -290,13 +230,8 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
   }
 
   /**
-   * Whether `delete()` may read the parent as already gone, from
-   * `DescribeDBProxyTargetGroups`. With a `targetGroupName`, a missing proxy OR
-   * group counts; without one (the recorded name is not `default`, so a group
-   * NotFound would prove nothing), only a missing proxy does. A NotFound is
-   * region-gated like every other idempotent arm; any other outcome is `false`,
-   * and a failed probe is logged at debug so the skip that follows is
-   * traceable.
+   * Without targetGroupName (recorded name is not `default`), a group NotFound proves nothing:
+   * only a missing proxy counts. Otherwise either one missing counts.
    */
   async proxyConfirmedGone(
     dbProxyName: string,
@@ -327,8 +262,6 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
           logicalId,
           physicalId
         );
-        // The names are state-borne and can be a plaintext an in-process
-        // rollback resolved, so each is masked as a value (go-to-k/cdkd#2007).
         const mask = maskerOrIdentity(context?.maskSecrets);
         this.logger.debug(
           mask(
@@ -344,11 +277,6 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * The proxy target group's registered targets as the two CFn lists, from
-   * `DescribeDBProxyTargets`. Shared by `readCurrentState` and `update()`'s
-   * secret-derived recorded side; throws whatever the call throws.
-   */
   async readLiveTargets(
     dbProxyName: string,
     targetGroupName: string
@@ -372,36 +300,16 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
         if (target.Type === 'TRACKED_CLUSTER') {
           live.DBClusterIdentifiers.push(id);
         } else if (target.Type === 'RDS_INSTANCE' && !target.TrackedClusterId) {
-          // A member instance of a registered cluster is listed as its own
-          // `RDS_INSTANCE` target carrying `TrackedClusterId`; it is the
-          // cluster's registration, not a `DBInstanceIdentifiers` entry.
+          // A cluster member is its own RDS_INSTANCE target with TrackedClusterId; it is not a
+          // DBInstanceIdentifiers entry.
           live.DBInstanceIdentifiers.push(id);
         }
-        // `RDS_SERVERLESS_ENDPOINT` targets are silently skipped — the
-        // CFn `AWS::RDS::DBProxyTargetGroup` schema has no input slot for
-        // them (only `DBClusterIdentifiers` / `DBInstanceIdentifiers`),
-        // so they can't drift on a cdkd-managed target group.
       }
       marker = targetsResp.Marker;
     } while (marker);
     return live;
   }
 
-  /**
-   * The `ProvisioningError` a failed create, update or delete call throws
-   * (issue #2319). Its message is persisted to `deployments/{runId}.jsonl`,
-   * and an RDS `AccessDenied` names the caller's assumed-role ARN, so an
-   * AWS-authored failure is named by its class plus the `--verbose` pointer:
-   * AWS's own text goes to `debug` through the operation's masker, the
-   * original error stays the `cause`, and the wrap is stamped
-   * `markRedactedCause` so the retry classifiers read the withheld text on
-   * that chain. An "already exists" is restated ({@link relayedNameCollision})
-   * unless an auxiliary call raised it ({@link isAuxiliaryFailure}). A
-   * cdkd-authored or transport error keeps its text, masked, stamped only when
-   * the mask changed it (`wrapMaskedAwsError`); a non-`Error` throw is withheld
-   * like an AWS one, unstamped (it has no chain). The delete catch tests
-   * not-found by type before it wraps.
-   */
   wrapError(
     error: unknown,
     op: string,

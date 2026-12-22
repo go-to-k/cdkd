@@ -1,8 +1,3 @@
-/**
- * The `ReimportApi` half of a Cloud Control update of an imported
- * `AWS::ApiGatewayV2::Api` (go-to-k/cdkd#5260, #5264), split from
- * `update.ts` (the 1000-line cap).
- */
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -22,17 +17,6 @@ import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
 import { s3RedirectRegion } from './shared.js';
 
-/**
- * Send an imported `AWS::ApiGatewayV2::Api`'s definition change through
- * `ReimportApi` (go-to-k/cdkd#5260; see `splitApiGatewayV2ImportPatch` for
- * why Cloud Control cannot). The client targets the Cloud Control client's
- * region, refused when that region cannot be resolved, as the SDK delete
- * delegates are.
- *
- * A `BodyS3Location` definition is read from S3 first, since `ReimportApi`
- * takes the definition's text only (go-to-k/cdkd#5264; see
- * {@link readApiGatewayV2DefinitionObject}).
- */
 export async function reimportApiGatewayV2(
   this: CloudControlProvider,
   logicalId: string,
@@ -40,8 +24,7 @@ export async function reimportApiGatewayV2(
   resourceType: string,
   reimport: ApiGatewayV2Reimport
 ): Promise<void> {
-  // Which definition API Gateway would take is not established, so a
-  // template naming both is refused rather than one silently ignored.
+  // Which definition API Gateway takes when both are named is unknown, so refuse.
   if (reimport.fromS3 && reimport.body !== undefined) {
     throw markNonRetryable(
       new ProvisioningError(
@@ -71,7 +54,6 @@ export async function reimportApiGatewayV2(
       )
     );
   }
-  // After the region refusal, so an unresolvable region never costs an S3 read.
   const body = reimport.fromS3
     ? await this.readApiGatewayV2DefinitionObject(
         logicalId,
@@ -100,26 +82,8 @@ export async function reimportApiGatewayV2(
 }
 
 /**
- * The text of the OpenAPI definition a `BodyS3Location` names
- * (go-to-k/cdkd#5264), read with the deploy identity (the one that drives
- * the Cloud Control operations of this update). The read targets the
- * bucket's own region (`rebuildClientForBucketRegion`). That probe can
- * miss (a bucket in another account, or no `s3:GetBucketLocation`) and
- * fall back to the client's region, so a 301 `PermanentRedirect` is
- * followed ONCE to the region S3 names; a second failure is refused. A
- * pinned `Version` is read as that version. `Etag` is only recorded: the
- * CloudFormation reference calls it "the Etag of the S3 object" and states
- * no check, so cdkd sends no `IfMatch`; a changed `Etag` still triggers the
- * reimport, as any changed property does.
- *
- * No `ExpectedBucketOwner`, deliberately: a template-named definition
- * bucket may be another account's, as CloudFormation allows (cdkd-assets
- * mode, which writes, refuses a foreign owner).
- *
- * A refused read names the AWS failure by its class, never AWS's text,
- * which on an `AccessDenied` quotes the caller (go-to-k/cdkd#2319); the
- * SDK error stays as the `cause`. An `AccessDenied` names the grant the
- * deploy identity needs.
+ * Follow a 301 once. No ExpectedBucketOwner (bucket may be cross-account) or IfMatch. Never print
+ * AWS's text: AccessDenied quotes the caller.
  */
 export async function readApiGatewayV2DefinitionObject(
   this: CloudControlProvider,
@@ -168,8 +132,6 @@ export async function readApiGatewayV2DefinitionObject(
   };
   let redirected = false;
   try {
-    // Inside the `try`, so a rejection of the client's own region lookup
-    // is wrapped and labelled like any other failed read.
     const rebuilt = await rebuildClientForBucketRegion(shared, object.bucket, {
       reuseClientCredentials: true,
       tolerateNonStandardClient: true,
@@ -186,7 +148,6 @@ export async function readApiGatewayV2DefinitionObject(
         ...awsClientDefaults(),
         ...s3ClientDefaults(),
         region: redirectRegion,
-        // The same credential provider as the client that was redirected.
         credentials: first.config?.credentials,
         logger: quietS3Logger(),
       });
@@ -195,7 +156,6 @@ export async function readApiGatewayV2DefinitionObject(
     }
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
-    // AWS's own text, for `--verbose` only: it can quote the caller.
     this.logger.debug(
       `Reading the OpenAPI definition ${shown} of ${logicalId} failed: ` +
         displaySafe(describeAwsFailure(error).detail)
@@ -204,10 +164,8 @@ export async function readApiGatewayV2DefinitionObject(
     const errorClass = typeof name === 'string' && name !== '' ? displaySafe(name) : 'Error';
     const status = (error as { $metadata?: { httpStatusCode?: unknown } } | null | undefined)
       ?.$metadata?.httpStatusCode;
-    // Settled answers (the grant, the object, the region) are not retried;
-    // a throttle, 5xx or dropped connection is, as any other update failure
-    // is. The message withholds AWS's text, so the retry classifiers read
-    // the cause chain (`markRedactedCause`).
+    // The message withholds AWS's text, so retry classifiers must read the cause chain
+    // (markRedactedCause).
     let next: string | undefined;
     if (errorClass === 'AccessDenied' || status === 403) {
       next =
@@ -221,9 +179,6 @@ export async function readApiGatewayV2DefinitionObject(
     ) {
       next = ' Upload the definition there, or point BodyS3Location at the right object.';
     } else if (errorClass === 'PermanentRedirect' || status === 301) {
-      // A 301 that named no region, or a second one after the redirect was
-      // followed. Any other failure of the followed read (a throttle, a 5xx)
-      // takes the ordinary retry below.
       next =
         (redirected ? ` S3 redirected the read twice.` : ` S3 named no region to redirect to.`) +
         ` cdkd could not reach the bucket's region: grant the deploy identity ` +

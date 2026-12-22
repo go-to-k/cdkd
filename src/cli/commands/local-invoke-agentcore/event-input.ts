@@ -41,9 +41,7 @@ export function parseEvent(raw: string, source: string): unknown {
   try {
     return JSON.parse(raw);
   } catch (err) {
-    // V8's `SyntaxError` quotes a window of the payload, so the message names
-    // only the failure's offset and size; V8's text goes to `debug` only
-    // (issue #5254).
+    // V8's `SyntaxError` quotes the payload, so its text goes to `debug` only.
     getLogger().debug(safeMsg`Event payload failed to parse: ${parseFailureDebugDetail(err)}`);
     throw new CdkdError(
       `Failed to parse event payload from ${source} as JSON: ${describeJsonParseFailure(err, utf8ByteLength(raw))}`,
@@ -60,26 +58,12 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString('utf-8');
 }
 
-/**
- * Read `process.stdin` line-buffered and yield each line as a string (trailing
- * `\r?\n` stripped). The async iterable completes when stdin EOFs (Ctrl-D /
- * end-of-pipe), and surrenders the underlying stream when its `return()` is
- * called — so the WS client can close down the source when the server closes
- * first without leaving stdin held open.
- *
- * Exported so a unit test can drive the iterable shape directly.
- */
 export async function* readStdinLines(): AsyncIterable<string> {
   const { createInterface } = await import('node:readline');
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   try {
     for await (const line of rl) {
-      // Skip strictly-empty lines in interactive mode. Without this, pressing
-      // Enter without typing sends an empty WS text frame; a loop-mode agent
-      // (e.g. the integ fixture's EchoAgent) then replies with a half-line
-      // like `loop-echo:` that visually corrupts the REPL. A whitespace-only
-      // line is NOT skipped — sending spaces can be a deliberate signal for
-      // some agents.
+      // Skip only empty lines; whitespace-only lines can be a deliberate signal to the agent.
       if (line.length === 0) continue;
       yield line;
     }
@@ -88,35 +72,11 @@ export async function* readStdinLines(): AsyncIterable<string> {
   }
 }
 
-/**
- * REPL prompt indicator for the auto-detected TTY mode. Written to stdout (no
- * trailing newline) after each received agent frame, so the user has a clear
- * visual signal that the REPL is waiting for input.
- *
- * Exported so a unit test can assert the prompt shape.
- */
 export const WS_REPL_PROMPT = '> ';
 
 /**
- * Wrap `onMessage` so each agent WS text frame lands on its own line when the
- * auto-REPL is active AND a `> ` prompt indicator follows. WS frames carry no
- * trailing `\n` by protocol (each frame is a discrete message); the cloud
- * `/ws` endpoint behaves the same. That's correct on the wire but visually
- * run-on in an interactive terminal — the user's next keystroke concatenates
- * onto the last frame's tail char and they have no signal that the REPL is
- * waiting for input. When the prompt is on, we append `\n` (unless already
- * present) and then write a `> ` prompt, so each agent message is presented as
- * its own line and the next input prompt is visible.
- *
- * The gate is `promptOnStdout` — stdin a TTY AND stdout a TTY — not stdin
- * alone (issue [#2410](https://github.com/go-to-k/cdkd/issues/2410)). Reading
- * follow-up frames from stdin is a stdin question and keeps its own check at
- * the call site; writing a prompt is a STDOUT question, and stdout is this
- * command's payload stream. With a REDIRECTED stdout the raw
- * WS-protocol-faithful pass-through is what a consumer parses, so a terminal
- * stdin no longer drags a `> ` into it.
- *
- * Exported so a unit test can drive the wrapping without the full WS pipeline.
+ * Gate the prompt on stdin AND stdout TTY: a redirected stdout is the raw payload a consumer
+ * parses.
  */
 export function wrapWsOnMessage(
   sink: (text: string) => void,
@@ -133,9 +93,8 @@ export function readEnvOverridesFile(filePath: string | undefined): EnvOverrideF
   if (!filePath) return undefined;
   let raw: string;
   try {
-    // Through cdk-local's reader: a pipe-backed path (`<(jq ...)`,
-    // `/dev/stdin`) is read once, so the mixed-mode "real-aws" scan and this
-    // read see the same text (go-to-k/cdkd#6150).
+    // A pipe-backed path (`<(...)`, `/dev/stdin`) is readable once; cdk-local's reader shares it
+    // with the mixed-mode scan.
     raw = readEnvVarsFileText(filePath);
   } catch (err) {
     throw new CdkdError(
@@ -147,9 +106,7 @@ export function readEnvOverridesFile(filePath: string | undefined): EnvOverrideF
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    // V8's `SyntaxError` quotes a window of the file, which holds env values
-    // (often secrets), so the message names only the failure's offset and
-    // size; V8's text goes to `debug` only (issue #5254).
+    // V8's `SyntaxError` quotes env values (often secrets), so its text goes to `debug` only.
     getLogger().debug(safeMsg`--env-vars file failed to parse: ${parseFailureDebugDetail(err)}`);
     throw new CdkdError(
       `Failed to parse --env-vars file '${filePath}' as JSON: ${describeJsonParseFailure(err, utf8ByteLength(raw))}`,

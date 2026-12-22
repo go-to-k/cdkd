@@ -9,17 +9,7 @@ import type { StackState, SupersededJournalSegment } from '../../../types/state.
 import type { RollbackJournal, RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import type { StateSetup } from '../state.js';
 
-/**
- * go-to-k/cdkd#7524, `cdkd rollback`'s step: run after `demoteSupersededOrphans`
- * (so a newer superseded segment's ops still demote an older orphan) and after
- * the record refusals (a refused record drops nothing), before the plan and the
- * prompt, which then see the returned journal. The nested-row refusal above it
- * still sees a superseded segment's failed rows: it can only refuse.
- * Warns when the record names a segment, and drops a segment left with nothing
- * from the stored journal at once, by identity: journal-only, nothing in AWS,
- * and never replayable, so it needs no confirmation. The replay's positional
- * pops then act on the segments the returned journal holds.
- */
+/** Run after demoteSupersededOrphans and the record refusals, before the plan and prompt. */
 export async function setAsideSuperseded(
   setup: Pick<StateSetup, 'stateBackend'>,
   stackName: string,
@@ -47,33 +37,16 @@ export async function setAsideSuperseded(
   return { ...journal, segments: aside.segments };
 }
 
-/** What {@link setAsideSupersededSegments} did to a journal's segments. */
 export interface SupersededSegmentsSetAside {
-  /** The segments to plan and replay, oldest first (a superseded one reduced). */
   segments: RollbackJournalSegment[];
-  /** Superseded segments left with nothing to replay, to drop from the journal. */
   emptied: SupersededJournalSegment[];
-  /** How many segments the record names as superseded. */
   superseded: number;
-  /** The completed and failed ops of those segments that are not replayed. */
   skippedOps: number;
 }
 
 /**
- * go-to-k/cdkd#7524: set aside the journal segments a later SUCCESSFUL deploy
- * superseded (the record's `supersededJournalSegments`). That deploy's record
- * is the baseline now: replaying a segment underneath it would delete a
- * resource the success kept (a completed CREATE) and reset its updates (a
- * completed UPDATE), and `--revert-failed` would reset a failed op's resource
- * past it. So a superseded segment keeps only its PROVEN failed-CREATE orphans
- * (`physicalIdRecoveredFromError`, after `demoteSupersededOrphans`): a
- * resource no record ever named, which the success's own settle would have
- * deleted, and whose classifier still skips one a state row holds.
- *
- * The reduced segment no longer describes a first deploy (`initialDeploy:
- * false`, so emptying state cannot delete the record) and restores no
- * outputs, reads or dependencies. A segment left with nothing goes to
- * `emptied` instead. Pure: the caller warns and drops.
+ * initialDeploy must become false on a reduced segment, so emptying state cannot delete the
+ * record.
  */
 export function setAsideSupersededSegments(
   segments: readonly RollbackJournalSegment[],

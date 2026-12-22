@@ -107,13 +107,11 @@ import {
   absentKeyBudgetOf,
 } from './update-absent-declared-keys.js';
 
-// The ReimportApi half (go-to-k/cdkd#5260), split out for the size cap.
 export {
   reimportApiGatewayV2,
   readApiGatewayV2DefinitionObject,
 } from './update-apigwv2-reimport.js';
 
-/** Update a resource using Cloud Control API */
 export async function update(
   this: CloudControlProvider,
   logicalId: string,
@@ -123,12 +121,8 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#6962: an update AWS refuses until a --no-wait target is ready.
   await awaitRefusalEdgeTarget(logicalId, resourceType, properties);
-  // Every line this update prints that can name the identifier, and the
-  // error leaving it, go through `idLog` (go-to-k/cdkd#3869): the opening
-  // line here, and the read-back / enrichment lines below, which
-  // interpolate the id and values built from it (an ARN).
+  // Every line that can name the identifier, and the thrown error, must go through `idLog`.
   const mask = maskerOrIdentity(context?.maskSecrets);
   const idLog = new IdScrubLog(
     this.logger,
@@ -136,7 +130,6 @@ export async function update(
     holdsSecretDerivedLeaf(properties, mask) || holdsSecretDerivedLeaf(previousProperties, mask)
   );
   idLog.addId(physicalId);
-  // go-to-k/cdkd#8098: an update re-sending an unsettled property is confirmed (see the helper).
   return inIdLogScope(idLog, () =>
     confirmedUpdate(
       this,
@@ -167,9 +160,7 @@ export async function applyUpdateInIdLogScope(
 ): Promise<ResourceUpdateResult> {
   idLog.debug(`Updating resource ${logicalId} (${resourceType}), physical ID: ${physicalId}`);
 
-  // Issue #2301 item 1. Ahead of EVERY call this method makes -- including
-  // the `DescribeType` behind `getTopLevelWriteOnlyProperties` -- because a
-  // refusal here should cost nothing and reach AWS with nothing.
+  // Must run before every AWS call, including DescribeType.
   await this.assertRecordedRegionAgainstClient(
     'pre-update',
     context?.expectedRegion,
@@ -178,8 +169,6 @@ export async function applyUpdateInIdLogScope(
     physicalId
   );
 
-  // go-to-k/cdkd#7099: a lone EKS Auto Mode load-balancing toggle no route
-  // applies; refused before any call (see the helper).
   assertEksAutoModeToggleComplete({
     resourceType,
     logicalId,
@@ -188,13 +177,10 @@ export async function applyUpdateInIdLogScope(
     previousProperties,
   });
 
-  // #8695: `target.physicalId` follows a send that moved the identifier; every read after it uses
-  // it, and a failure after such a send carries the moved id (#8701).
+  // `target.physicalId` follows a send that moved the identifier; later reads and errors must use
+  // the moved id.
   const [sentTo, target] = [physicalId, { logicalId, physicalId, resourceType }];
   try {
-    // Strip nulls, stringify JSON (fresh bags the #4275 loop may rewrite). Both sides drop
-    // a key CloudFormation ignores (#7594) and a removal CloudFormation keeps that Cloud
-    // Control cannot apply (#8169): no op names them, #7099 never sees them.
     const ignoredKeys = await cfnIgnoredKeysOf(resourceType, [properties, previousProperties]);
     const ignoredWarning = cfnIgnoredKeysWarning(logicalId, resourceType, properties, ignoredKeys);
     if (ignoredWarning !== undefined) idLog.warn(ignoredWarning);
@@ -210,7 +196,6 @@ export async function applyUpdateInIdLogScope(
     );
 
     const moveTarget = identifierMover(target, cleanPreviousProperties, cleanProperties, idLog);
-    // Lazy and shared by replay and patch corrections below.
     const live = updateLiveModelOf(this, target, idLog);
     if (resourceType === 'AWS::Cognito::UserPool') {
       await restoreCognitoVerification(
@@ -226,20 +211,14 @@ export async function applyUpdateInIdLogScope(
           )
       );
     }
-    // A revert never re-adds a removal the forward update left unsent (#8765).
     dropUnsentReadds(resourceType, context, properties, previousProperties, cleanProperties);
 
     if (resourceType === NETWORK_INTERFACE_TYPE) {
       normalizeRemovedPrivateAddresses(cleanPreviousProperties, cleanProperties, context);
     }
 
-    // go-to-k/cdkd#4275: state keeps a secret-derived leaf as its
-    // `{{resolve:...}}` expression while `properties` holds the resolved
-    // value, so an unchanged reference differs on every update. On a key
-    // the engine replaces on any change (a create-only path), the engine
-    // already decided this is no change, and an op there asks Cloud Control
-    // to update what it cannot (after a rotation, to a value the resource
-    // does not have): take the desired value as the previous one.
+    // State keeps `{{resolve:}}` refs, `properties` the values: if a create-only key differs only
+    // by that, use desired as previous, or CC refuses the op.
     for (const key of Object.keys(cleanPreviousProperties)) {
       if (!Object.prototype.hasOwnProperty.call(cleanProperties, key)) continue;
       const previous = cleanPreviousProperties[key];
@@ -257,12 +236,8 @@ export async function applyUpdateInIdLogScope(
         cleanPreviousProperties[key] = desired;
       }
     }
-    // go-to-k/cdkd#8098: every patch sends an unsettled name again; see the helper.
     const gen = resender(this.patchGenerator, cleanProperties, context, whole(resourceType));
 
-    // go-to-k/cdkd#6437: under `--update-policy`, an alias's `FunctionVersion`
-    // change goes through CodeDeploy first; the patch then leaves it alone
-    // (CodeDeploy owns the shift) and carries the alias's other changes. Nothing runs without `context.updatePolicy`.
     const shifted =
       (await shiftAliasThroughCodeDeploy(this, {
         logicalId,
@@ -274,10 +249,9 @@ export async function applyUpdateInIdLogScope(
         mask: maskerOrIdentity(context?.maskSecrets),
       })) === 'shifted';
     if (shifted) cleanPreviousProperties['FunctionVersion'] = cleanProperties['FunctionVersion'];
-    // CodeDeploy wrote the alias, so an empty patch did send something.
+    // CodeDeploy wrote the alias, so an empty patch still sent something.
     const sentNothing = shifted ? {} : { sentNothing: true as const };
 
-    // Generate JSON Patch document
     let patch = gen(cleanPreviousProperties);
 
     if (patch.length === 0) {
@@ -288,7 +262,6 @@ export async function applyUpdateInIdLogScope(
         ...sentNothing,
       };
     }
-    // go-to-k/cdkd#8048: a declared read-only value leaves both sides, as CloudFormation ignores it, except one it applies (#8460), which is refused; see the helper. One cached DescribeType per type.
     const readOnly = await getReadOnlyPropertyPaths(resourceType);
     const bags = [cleanPreviousProperties, cleanProperties];
     if (dropDeclaredReadOnlyPaths(bags, readOnly, { resourceType, logicalId, physicalId })) {
@@ -297,40 +270,18 @@ export async function applyUpdateInIdLogScope(
     }
 
     let changesBeforeReplay = patch;
-    // Issue #809: Cloud Control patches read-modify-write over a read model that
-    // holds no write-only property, so one absent from the patch vanishes on every
-    // UPDATE. As terraform-provider-awscc does, strip each write-only property from
-    // the PREVIOUS side so the patch `add`s every desired one; only those, since
-    // re-sending everything would flag create-only keys AWS re-spells. The cached
-    // DescribeType falls back to the committed snapshot, refusing a type it lacks (#7253).
-    //
-    // go-to-k/cdkd#4416: a write-only key whose value holds a create-only
-    // path overlapping a write-only one (Cognito ManagedLoginBranding
-    // `ClientId`, a Kinesis-source Pipe's `SourceParameters`, CodePipeline
-    // CustomActionType `Settings`) is NOT re-added while UNCHANGED: Cloud
-    // Control refuses any patch bringing such a value into the model it
-    // read, unchanged or not. A CHANGED one is still re-added -- Cloud
-    // Control refuses that too (no patch can express it), and the `add`
-    // gets its refusal naming the create-only path (go-to-k/cdkd#4423).
-    // go-to-k/cdkd#6709, #6788: nor is an UNCHANGED key the type's handler keeps
-    // without it and acts on when re-sent (a Lambda function's `Code`, unless
-    // `Architectures` changes); see the table. A key whose declared sibling is
-    // itself write-only and re-added here is re-added with it.
-    // See `create()`: started alongside the update, awaited at its end.
+    // CC's read model lacks write-only props: strip them from previous so they are re-added,
+    // except unchanged ones CC refuses or the handler keeps when omitted.
     const attributeNamesLookup = getTopLevelDeployAttributeNames(resourceType);
     const writeOnlyProperties = await writeOnlyPropertiesOrRefuse(
       resourceType,
       logicalId,
       physicalId
     );
-    // #8485: left out while unchanged (see the helper), so #8175 / #8181 recover them as readable.
     const readable = keysCarryingNoWriteOnlyValue(resourceType, cleanProperties, context);
     const resentWriteOnly = new Set([...writeOnlyProperties].filter((k) => !readable.has(k)));
     if (writeOnlyProperties.size > 0) {
-      // #8380: revert grafts declared write-only leaves only onto the desired
-      // AWS read. Ignore those leaves in the tag-only comparison, but keep a
-      // changed readable sibling (such as a new standby zone). Volume has
-      // no array write-only paths. Neither copy is used for the wire patch.
+      // These stripped copies serve only the tag-only comparison, never the wire patch.
       if (resourceType === 'AWS::EC2::Volume' && context?.desiredFromAwsReadback) {
         const previous = { ...cleanPreviousProperties };
         const desired = { ...cleanProperties };
@@ -350,11 +301,8 @@ export async function applyUpdateInIdLogScope(
         writeOnlyKeysSent(writeOnlyProperties, readable, cleanProperties, cleanPreviousProperties)
       );
       const previousWithoutWriteOnly = { ...cleanPreviousProperties };
-      // go-to-k/cdkd#6824: such a key held as a secret reference never
-      // compares equal (the record keeps the reference, this side the value),
-      // so the engine names the ones whose recorded secret version is the one
-      // this deploy resolved. Honoured only for a key the table names, and
-      // only while the two sides still differ by references alone.
+      // A write-only secret ref never compares equal, so the engine names those whose secret
+      // version is unchanged.
       const unchangedSecret = context?.unchangedWriteOnlySecretProperties;
       for (const propertyName of writeOnlyProperties) {
         const previous = cleanPreviousProperties[propertyName];
@@ -376,9 +324,6 @@ export async function applyUpdateInIdLogScope(
         ) {
           continue;
         }
-        // go-to-k/cdkd#6820: a key the handler refuses on every update stays
-        // out while only its secret references differ (a resolved
-        // `{{resolve:...}}` password); see the table.
         if (
           keptWhenOmitted.has(propertyName) &&
           isWriteOnlyKeyRefusedOnUpdate(resourceType, propertyName) &&
@@ -391,21 +336,17 @@ export async function applyUpdateInIdLogScope(
       }
       patch = gen(previousWithoutWriteOnly);
       if (patch.length === 0) {
-        // Cloud Control cannot remove write-only keys absent from its read model.
         this.logger.debug(
           `Only removed write-only properties detected for ${logicalId}, skipping update`
         );
         return { physicalId, wasReplaced: false, ...sentNothing };
       }
     }
-    // go-to-k/cdkd#8482, #8484: an instance's DeleteOnTermination; see the helper.
     const sides = { desired: cleanProperties, previous: cleanPreviousProperties };
     const site = { logicalId, physicalId, resourceType, warn: (m: string) => idLog.warn(m) };
     patch = await withInstanceDeleteOnTerminationOps(patch, sides, context, live, site);
     if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
 
-    // go-to-k/cdkd#4910: a GuardDuty detector's read model carries keys
-    // UpdateDetector refuses beside the declared ones; see the helper.
     patch = withGuardDutyDetectorReadBackOps(
       resourceType,
       patch,
@@ -413,22 +354,13 @@ export async function applyUpdateInIdLogScope(
       context?.desiredFromAwsReadback === true ? { previous: cleanPreviousProperties } : undefined
     );
 
-    // ModifyRule refuses the read model's duplicate host and path conditions (#6663).
     patch = withListenerRuleConditionOps(resourceType, patch, cleanProperties);
-    // #8696: an op on an alias re-states the key its value reads back under.
     patch = withCcReadModelAliasOps(resourceType, patch, cleanPreviousProperties, cleanProperties);
-    // ELBv2 merges by key. Replaying every default can exceed the request limit (#8332).
     if (context?.desiredFromAwsReadback === true) {
       patch = await withChangedElbv2Attributes(resourceType, patch, live);
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
 
-    // go-to-k/cdkd#6569: some read models spell "not set" as an empty collection the update
-    // API refuses (an Image Builder infrastructure configuration's `ResourceTags: {}`); see
-    // the helper. Every type reads the live model before the send anyway (go-to-k/cdkd#8078).
-    // It is read, not taken from `cleanPreviousProperties`: the template's view on a deploy.
-    // go-to-k/cdkd#6581: it and the gap carry below share ONE GetResource, no write between.
-    // go-to-k/cdkd#8073: throttles retried; a correction that needs it refuses on a failed read.
     const readLiveModel = (): Promise<Record<string, unknown> | undefined> => live.read();
     if (hasCcReadBackEmptyKeys(resourceType)) {
       patch = withCcReadBackEmptyKeyRemovals(
@@ -437,10 +369,8 @@ export async function applyUpdateInIdLogScope(
         cleanProperties,
         await readLiveModel()
       );
-      // Its only op set an empty collection the live model lacks: nothing to send.
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
-    // #6676, #8335: distinguish undeclared defaults from template values on either route.
     if (hasCcReadBackDefaultPaths(resourceType)) {
       patch = withCcReadBackDefaultRemovals(
         resourceType,
@@ -453,14 +383,6 @@ export async function applyUpdateInIdLogScope(
       );
     }
 
-    // go-to-k/cdkd#7238: an option group's read model lists settings RDS
-    // refuses to be sent (non-modifiable, valueless), which only
-    // `drift --revert`'s read-back desired bag carries; see the helper. So only
-    // a revert pays the shared read: a deploy's bag is the template's, whose
-    // settings all have values, and a declared non-modifiable one is refused
-    // under CloudFormation too. `DescribeOptionGroupOptions` goes to the Cloud
-    // Control client's region; an unknown region or a failed read skips that
-    // rule (never a guess), warning so the refusal that follows has a cause.
     if (context?.desiredFromAwsReadback === true) {
       patch = await withRdsOptionGroupReadBackSettingsPruned(
         resourceType,
@@ -499,8 +421,6 @@ export async function applyUpdateInIdLogScope(
       );
     }
 
-    // The read-back spelling AWS refuses beside a written write-only key (#6818, #8659: a revert
-    // judges "declared" by the template), or beside the other shape of a setting (#8730).
     const why = 'remove the read-back spelling Cloud Control refuses beside the written one';
     patch = await withCcReadBackExclusiveKeyRemovals(
       resourceType,
@@ -533,7 +453,6 @@ export async function applyUpdateInIdLogScope(
       }
       return { ...result, effectiveProperties: effective };
     };
-    // #8643: any type whose read model spells one value under several keys.
     if (patch.length > 0 || resourceType === NETWORK_INTERFACE_TYPE) {
       patch = await withCcRemovalReadBackResets(
         resourceType,
@@ -555,37 +474,14 @@ export async function applyUpdateInIdLogScope(
         return recordAllocations({ physicalId, wasReplaced: false, ...sentNothing });
     }
 
-    // go-to-k/cdkd#6294: a whole-object op drops the AWS-defaulted nested
-    // create-only members Cloud Control reads; see the helper. The schema
-    // lookup is cached (the diff already ran it) and runs only when an op
-    // writes an object; the read only when a gap exists.
-    // go-to-k/cdkd#6553: a nested READ-ONLY member (a canary's
-    // `Code.SourceLocationArn`) is refused the same way, so it is carried
-    // too. Its lookup shares the cache `attributeNamesLookup` fills (a
-    // failed one is not cached, so only then does this send its own).
-    // Performance gave way here: a template never declares a read-only
-    // member, so such an op always reads the live model, even where AWS
-    // holds no such member (a puppeteer 11.0+ canary's `Code`); one
-    // `GetResource` on a Cloud Control update, against a refused deploy.
-    // go-to-k/cdkd#6561: an object above such a member that neither side
-    // declares (an Athena workgroup's `EngineVersion`) is carried whole from
-    // the live model; under one the previous side holds (removed), only a
-    // measured object is written, as its measured writable defaults plus the
-    // live read-only members (`REMOVED_OBJECT_CARRY`, go-to-k/cdkd#6690,
-    // #8797), a top-level `remove` included. The defaults are written before
-    // the gap check below, so a nested Athena removal sends them even when no
-    // read-only gap follows (it was gated on a gap before #8797): they are the
-    // measured shape of the removal either way, and the read stays gated.
+    // Write removal defaults before the gap check: a nested removal needs them even with no
+    // read-only gap.
     patch = withMeasuredRemovedObjects(patch, cleanPreviousProperties, resourceType);
     if (writesTopLevelObject(patch)) {
       const [createOnlyPaths, readOnlyPaths] = await Promise.all([
         getCreateOnlyPropertyPaths(resourceType),
         getReadOnlyPropertyPaths(resourceType),
       ]);
-      // go-to-k/cdkd#8009: a failed lookup answers from the bundled snapshot,
-      // so `undefined` is a type neither knows (registered after the capture).
-      // Nothing can be carried then; say so, since Cloud Control's refusal
-      // over a nested read-only member would not name the cause.
       if (readOnlyPaths === undefined) {
         this.logger.warn(
           safeMsg`Could not resolve the read-only properties of ${resourceType} ` +
@@ -610,9 +506,6 @@ export async function applyUpdateInIdLogScope(
       }
     }
 
-    // go-to-k/cdkd#5260: no Cloud Control patch can change an imported
-    // HTTP API's definition; it goes through `ReimportApi`, and Cloud
-    // Control gets the rest. See the helper.
     let reimported = false;
     if (isApiGatewayV2Import(resourceType, cleanProperties)) {
       const split = splitApiGatewayV2ImportPatch(patch, cleanPreviousProperties, cleanProperties);
@@ -620,25 +513,15 @@ export async function applyUpdateInIdLogScope(
       if (split.reimport !== undefined) {
         await this.reimportApiGatewayV2(logicalId, physicalId, resourceType, split.reimport);
         reimported = true;
-        // The reimport wrote to AWS: a later read (#7799's retry) reads afresh.
         live.invalidate();
       } else if (patch.length === 0) {
-        // Only the write-only re-add touched the import keys: nothing changed.
         this.logger.debug(`No property changes detected for ${logicalId}, skipping update`);
         return { physicalId, wasReplaced: false, sentNothing: true };
       }
     }
 
-    // go-to-k/cdkd#8504: a member the read model returns masked is sent whole; see the helper.
     patch = withMaskedReadMembersResent(resourceType, patch, cleanProperties);
-    // Log the patch OPERATIONS + PATHS only, never the values (GHSA fix): a
-    // patch value can be a resolved secret (a Cloud-Control-routed
-    // `{{resolve:secretsmanager:...}}` property, e.g. Cognito
-    // `ProviderDetails.client_secret`), and paths are enough to debug patch
-    // generation. A path names property KEYS, never a value, but it still goes
-    // through the caller's masker BEFORE the stringify, so the line stays
-    // masked if it ever renders more (#5894). The full document still goes to
-    // AWS below.
+    // Log op paths only, never values (they can be resolved secrets); mask before stringifying.
     this.logger.debug(
       `Generated ${patch.length} patch operations for ${logicalId}: ${JSON.stringify(
         maskDeep(
@@ -651,9 +534,7 @@ export async function applyUpdateInIdLogScope(
       )}`
     );
 
-    // #8814: a still-throttled read refuses rather than send without #8579/#8800's keys.
     await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
-    // One UpdateResource and its wait: the update's send, and #8175's one extra send.
     const submit = async (ops: readonly JsonPatchOp[]) => {
       const updateResponse = await this.cloudControlClient.send(
         new UpdateResourceCommand({
@@ -674,19 +555,17 @@ export async function applyUpdateInIdLogScope(
         `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
       );
       const token = updateResponse.ProgressEvent.RequestToken;
-      // #8642: the handler ran, so a failure may have applied part of `ops`.
       const wait = this.waitForOperation(token, logicalId, 'UPDATE', resourceType);
       const event = await markTouchedKeysOnFailure(wait, ops, context);
       await moveTarget();
       return event;
     };
-    // Steps around the send (#8080/#8138, #7121, #8180; see the helper; a reimport may skip it).
-    const sent: string[] = []; // #8171: the LAST send's written keys (under-counts: safe).
-    const stepUnapplied: string[][] = []; // #8180: what a step left as AWS holds it.
-    let preSendLive: Record<string, unknown> | undefined; // #8175: a completed pre-send read
+    const sent: string[] = [];
+    const stepUnapplied: string[][] = [];
+    let preSendLive: Record<string, unknown> | undefined;
     let preSendTaken = false;
-    let updateSent = false; // #8175: this update's own UpdateResource ran
-    let segment: Awaited<ReturnType<typeof applyOmicsWorkflowUpdate>>; // #8242, #8798: a service step
+    let updateSent = false;
+    let segment: Awaited<ReturnType<typeof applyOmicsWorkflowUpdate>>;
     const progressEvent = await runUpdateSteps(
       this,
       {
@@ -718,19 +597,14 @@ export async function applyUpdateInIdLogScope(
             return undefined;
           }
         }
-        // Start the update and wait for it. go-to-k/cdkd#7799, #8033: a refusal
-        // of a member the read model holds empty (Cloud Control's synchronous
-        // model validation, or the service's validation in the FAILED event) is
-        // re-sent once with the member removed (#8078: undeclared ones go up front).
         return sendWithEmptyKeyRetry({
           patch,
           desired: cleanProperties,
           resourceType,
           desiredIsReadBack: context?.desiredFromAwsReadback === true,
-          // go-to-k/cdkd#8165: a template bag, so a member it lacks is AWS-filled.
           retryNamedUndeclaredMembers: context?.desiredFromAwsReadback !== true,
           readLiveModel,
-          // go-to-k/cdkd#8181: innermost, so its one re-send precedes the retries above.
+          // Must stay innermost, so its one re-send precedes the retries above.
           send: absentDeclaredKeyResender({
             desired: cleanProperties,
             previous: cleanPreviousProperties,
@@ -746,14 +620,13 @@ export async function applyUpdateInIdLogScope(
             },
             readLiveModel,
             onResend: (keys) => idLog.debug(absentDeclaredKeyResendLine(logicalId, keys)),
-            // One budget per update() call: its id log is created once and shared by a #8098 re-run.
+            // The id log is created once per update() call, so a confirmation re-run shares the
+            // one re-send budget.
             budget: absentKeyBudgetOf(idLog),
-            ...(context?.desiredFromAwsReadback === true ? {} : { resourceType }), // #8814
+            ...(context?.desiredFromAwsReadback === true ? {} : { resourceType }),
             send: (ops) => {
-              // #8175: what a read made before the FIRST send saw (never forces one).
               if (!preSendTaken) [preSendTaken, preSendLive] = [true, live.peek?.()];
               updateSent = true;
-              // A retry reads afresh (a write before a failure; a failed pre-read).
               live.invalidate();
               sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
               return submit(ops);
@@ -765,13 +638,12 @@ export async function applyUpdateInIdLogScope(
     );
 
     this.logger.debug(`Updated resource ${logicalId}`);
-    physicalId = target.physicalId; // #8695: the reads and the result below address the moved id.
+    physicalId = target.physicalId;
 
-    // The engine handles a replacement before this method: never replaced here.
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 
     if (segment) {
-      if (!segment.model) return { ...result, sentNothing: true }; // #8798: kept-only, no read
+      if (!segment.model) return { ...result, sentNothing: true };
       result.attributes = segment.model;
       if (!segment.sent) result.sentNothing = true;
       if (segment.unsettled) result.leftUnsettled = ['Tags'];
@@ -779,10 +651,6 @@ export async function applyUpdateInIdLogScope(
       result.attributes = this.parseResourceModel(progressEvent.ResourceModel, idLog);
     }
 
-    // Generic sparse-model read-back (issue #1105). Also covers UPDATE
-    // staleness: a ProgressEvent that omits attributes present at CREATE
-    // would otherwise leave stale values in state — the read-back refreshes
-    // them from the AWS-current model.
     result.attributes = await this.mergeSparseModelReadback(
       resourceType,
       physicalId,
@@ -790,9 +658,6 @@ export async function applyUpdateInIdLogScope(
       idLog
     );
 
-    // go-to-k/cdkd#7099: a SUCCESS whose read model still holds the previous value. The model is
-    // normally the event's or the sparse read-back's. Only a stale NAT clear needs another read.
-    // Skipped when nothing was sent to Cloud Control (a reimport-only update).
     if (progressEvent !== undefined) {
       if (resourceType === 'AWS::EC2::NatGateway' && context?.desiredFromAwsReadback === true) {
         const ips = cleanProperties['SecondaryPrivateIpAddresses'];
@@ -821,15 +686,11 @@ export async function applyUpdateInIdLogScope(
       let unapplied = unappliedUpdatePaths({
         previous: cleanPreviousProperties,
         desired: cleanProperties,
-        live: withoutMaskedPlaceholders(resourceType, result.attributes), // #8506: unjudged
+        live: withoutMaskedPlaceholders(resourceType, result.attributes),
         writeOnly: writeOnlyProperties,
       });
-      // An interface's secondary addresses: applied through EC2 instead, as
-      // CloudFormation applies them in place (see the helper). Also when the
-      // detector did not name the key but the template changed it and the
-      // live list differs from it (a previous run that failed halfway, or an
-      // address added outside cdkd): the live list no longer equals the
-      // previous one, so only this comparison sees the gap.
+      // Also compare when undetected: a half-failed run or an out-of-band address leaves live
+      // differing from previous.
       if (
         resourceType === NETWORK_INTERFACE_TYPE &&
         (unapplied.some((path) => path[0] === SECONDARY_ADDRESS_KEY) ||
@@ -856,14 +717,8 @@ export async function applyUpdateInIdLogScope(
         }
       }
       if (unapplied.length > 0) {
-        // A `drift --revert` that did not apply fails, so it is never counted
-        // reverted nor records the drifted value as the template's.
-        // A member named on its own (go-to-k/cdkd#7504) fails a revert too: a
-        // warning there would record the drifted member as the baseline and
-        // report it reverted. The allow-list was measured on whole keys, so
-        // on a deploy only a whole key fails. Residual: a revert of a record
-        // with no observed baseline sends the template's spelling, so a
-        // member AWS re-spells beside a drifted sibling fails loudly.
+        // A revert also fails on unapplied members, else drift is recorded as baseline; a deploy
+        // fails only on whole allow-listed keys.
         const escalated =
           context?.desiredFromAwsReadback === true
             ? unapplied
@@ -884,16 +739,11 @@ export async function applyUpdateInIdLogScope(
         result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied, context); // prettier-ignore
         result.leftUnsettled = unappliedTopLevelNames(unapplied);
       }
-      // go-to-k/cdkd#8175: AFTER the update succeeded and the #7099 check, so
-      // it sees the read model #8181's in-send re-send (refusal-driven) left.
-      // At most one extra send per update() call, on its own budget.
       const cleared = await settleClearedSiblings({
         logicalId,
         resourceType,
         previous: cleanPreviousProperties,
         desired: cleanProperties,
-        // Only after the update's own UpdateResource ran (a step that re-created the
-        // resource instead, `runUpdateSteps`, never calls the send): nothing to judge.
         observedBefore: updateSent ? context?.observedBeforeUpdate : undefined,
         readModelOmitted: context?.readModelOmittedKeys,
         live: result.attributes,
@@ -903,7 +753,6 @@ export async function applyUpdateInIdLogScope(
         replayingState: context?.replayingState,
         budget: clearedSiblingBudgetOf(idLog),
         heldBeforeSend: preSendLive,
-        // Throttle-retried reads (#8073), as the update's own live read.
         reread: () =>
           updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog).read(),
         createOnlyKeys: async () =>
@@ -925,10 +774,8 @@ export async function applyUpdateInIdLogScope(
     }
     keepStepUnapplied(result, properties, previousProperties, stepUnapplied, context);
 
-    // See `create()`: only the MODEL keys are narrowed (issue #2925).
     const modelKeys = Object.keys(result.attributes);
 
-    // Enrich attributes with computed values for specific resource types
     result.attributes = await this.enrichResourceAttributes(
       resourceType,
       physicalId,
@@ -955,24 +802,14 @@ export async function applyUpdateInIdLogScope(
     try {
       this.handleError(error, 'UPDATE', resourceType, logicalId, target.physicalId);
     } catch (wrapped) {
-      throw wrapped instanceof Error ? markNonRetryable(wrapped) : wrapped; // #8701: no retry at the old id
+      throw wrapped instanceof Error ? markNonRetryable(wrapped) : wrapped; // Non-retryable: a retry would target the old identifier.
     }
   }
 }
 
 /**
- * The type's top-level write-only names, live or, when DescribeType fails,
- * from cdkd's committed snapshot (go-to-k/cdkd#7253). A failed lookup of a
- * type the snapshot does not carry is refused here, before any Cloud Control
- * call: a patch built without the names would leave every write-only value
- * out of the read-modify-write, which Cloud Control either refuses (an
- * EventBridge connection's missing password) or fills with the handler's
- * default (a rotation schedule's `RotateImmediatelyOnUpdate`, #6498). The
- * rollback replay refuses too: it is a data-safety guard, which
- * `replayingState` never relaxes. Only a type the snapshot lacks reaches it: a
- * third-party or private registry type, or an AWS type published after the
- * snapshot's last refresh. CloudFormation updates those without DescribeType;
- * cdkd cannot, since it patches a read model that holds no write-only value.
+ * Refuse even under replayingState: a patch built without write-only names loses those values or
+ * gets handler defaults.
  */
 async function writeOnlyPropertiesOrRefuse(
   resourceType: string,

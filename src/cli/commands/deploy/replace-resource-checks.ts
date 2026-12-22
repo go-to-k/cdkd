@@ -2,20 +2,11 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import type { DeployCommandOptions } from './types.js';
 
-/** A stack of this run, as far as the `--replace-resource` checks read it. */
 interface TargetStack {
   stackName: string;
   template: { Resources?: Record<string, unknown> };
 }
 
-/**
- * go-to-k/cdkd#7079: the run-level `--replace-resource` checks, before any
- * stack deploys. A logical id is unique only within one template, and the
- * flag replaces what it names, so it must name exactly one resource of the
- * run: an id no stack declares is a typo, and one two stacks declare (a
- * stage deployed per environment) would replace both. An id also named by
- * `--recreate-via-*` is two requests for one resource.
- */
 export function checkReplaceResourceOptions(
   options: Pick<
     DeployCommandOptions,
@@ -55,10 +46,6 @@ export function checkReplaceResourceOptions(
   );
 }
 
-/**
- * The `--replace-resource` ids `template` declares, for its own stack's engine
- * (`DeployEngineOptions.replaceResources`); `undefined` when it declares none.
- */
 export function replaceResourcesForStack(
   ids: readonly string[] | undefined,
   stackName: string,

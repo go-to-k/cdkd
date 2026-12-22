@@ -1,18 +1,6 @@
 /**
- * go-to-k/cdkd#7209: the resources a deploy removed from the template are
- * deleted in its cleanup pass, once every create, update and output landed,
- * beside the deferred and carried old copies, as CloudFormation's cleanup phase
- * deletes them: never before the update succeeded. A deploy that fails or is
- * interrupted earlier leaves them alive and tracked, and its rollback has no
- * operation for them, so it neither re-creates nor deletes them.
- *
- * Each delete keeps what step 2 of `executeDeployment` did: `provisionResource`
- * (Retain / Snapshot, the inline exceptions, the provider's own retry), the
- * DELETE completed operation, the retired name generation and the per-resource
- * save. A pass queued for the root or for the run's consumers (go-to-k/cdkd#6398,
- * #7012) runs after this deploy's own state save instead: it re-checks each
- * record against a fresh read and hands the deleted ones back, so the queued
- * pass drops their records in its one conditional write.
+ * Delete removed resources only after every create, update and output succeeded; a failed deploy
+ * must leave them tracked.
  */
 import {
   projectCleanupTarget,
@@ -42,37 +30,24 @@ import { deadlineFiredFor } from './helpers.js';
 import { DEFAULT_UNSETTLED_REVERT_WAIT } from '../options.js';
 import type { DeployRun } from './run.js';
 
-/** A queued pass's removal deletes (go-to-k/cdkd#6398, #7012). */
 export interface QueuedRemovalMode {
-  /** The pass's own counts: the deploy's were reported already. */
   readonly counts: ProvisionCounts;
-  /**
-   * Whether the fresh read still records this resource as the deploy left it
-   * (same physical id and type). One a rollback or another deploy changed is
-   * not this pass's to delete.
-   */
   readonly owed: (logicalId: string, record: ResourceState | undefined) => boolean;
-  /** Filled with each resource the pass deleted, for the queued pass's write. */
   readonly deleted: Array<{ logicalId: string; record: ResourceState }>;
-  /** Filled with each resource the pass did not delete because `owed` said no. */
   readonly notOwed: string[];
 }
 
 export interface RemovalCleanup {
   readonly count: number;
-  /** One pass's removal nodes; `queued` absent for the deploy's own pass. */
   pass(queued?: QueuedRemovalMode): CleanupRemovals & { held: Map<string, string> };
-  /** Keep every removal unsent (the cleanup never ran); answers how many. */
   keepAll(why: 'failed' | 'interrupted' | 'consumer-failed' | 'cleanup-failed'): number;
 }
 
-/** `undefined` for a deploy that removes nothing: the common path builds nothing. */
 export function removalCleanup(run: DeployRun): RemovalCleanup | undefined {
   const { engine, currentState, changes, deleteChanges, stackName } = run;
   if (deleteChanges.size === 0) return undefined;
-  // A queued nested pass runs in the ROOT's async context: its deletes take
-  // this stack's name scope and nested-stack context back (a removed nested
-  // row names its child under THIS stack), as its inline deletes had them.
+  // A queued nested pass runs in the root's async context: restore this stack's name scope and
+  // nested-stack context.
   const scope: DeployScope = {
     names: stackScopeStore.getStore(),
     nested: getCurrentNestedStackContext(),
@@ -197,16 +172,12 @@ async function deleteRemoval(
       `${logicalId} ${change.resourceType}`
     );
   } catch (error) {
-    // A fired deadline does not cancel the delete: wait for it before the
-    // pass (and the lock) ends, as the failure path's rollback did. One that
-    // finished dropped the record and counted itself: it was deleted.
+    // A fired deadline does not cancel the delete: wait for it before the pass and the lock end.
     const finished =
       deadlineFiredFor(error, logicalId) &&
       (await abandonedDeleteSucceeded(engine, logicalId)) &&
       !Object.hasOwn(run.newResources, logicalId);
     if (!finished) {
-      // go-to-k/cdkd#6969: kept, as CloudFormation's cleanup phase keeps the
-      // update; after success an interrupt or a fired deadline is kept too.
       kept.keepFailure(
         engine,
         logicalId,
@@ -220,8 +191,6 @@ async function deleteRemoval(
     }
     deleteOutcome = undefined;
   }
-  // Issue #1762: a skipped DELETE is NOT a completed operation; its record
-  // was kept, and nothing is left to persist.
   if (deleteOutcome) return;
   if (queued !== undefined) {
     if (previousState !== undefined) queued.deleted.push({ logicalId, record: previousState });
@@ -234,10 +203,6 @@ async function deleteRemoval(
     provisionedBy: previousState?.provisionedBy,
     previousState,
   });
-  // go-to-k/cdkd#5064 phase 2: the record left the stack (deleted, or kept
-  // under Retain), so a later create of its logical id asks for the next
-  // generation's name -- never one this copy held. Every save carries the
-  // field through `stackInstanceIdCarriedFrom`.
   if (previousState !== undefined && run.newResources[logicalId] === undefined) {
     Object.assign(
       run.currentState,
@@ -247,13 +212,6 @@ async function deleteRemoval(
   run.saveStateAfterResource(logicalId);
 }
 
-/**
- * Whether the delete a fired deadline abandoned went on to succeed: waited
- * for within the rollback's bound for an abandoned call
- * (`unsettledRevertWait.timeoutMs`), and given up on at an interrupt, so a
- * delete that never ends neither holds the deploy and its lock nor a slot. A
- * body already gone from `inFlightBodies` settled: its record says how.
- */
 async function abandonedDeleteSucceeded(engine: DeployEngine, logicalId: string): Promise<boolean> {
   const running = engine.inFlightBodies.get(logicalId);
   if (running === undefined) return true;
@@ -279,12 +237,8 @@ async function abandonedDeleteSucceeded(engine: DeployEngine, logicalId: string)
 }
 
 /**
- * go-to-k/cdkd#6894 / #7209: a force-quit during the deploy's own cleanup
- * pass stops it sending new deletes and waits, bounded, for the per-resource
- * saves already queued, so a deleted removal's record drop lands. It writes no
- * journal segment: the deploy succeeded, as CloudFormation's stack is
- * `UPDATE_COMPLETE` while its cleanup runs, and a segment would offer to revert
- * it. A removal left undeleted stays recorded, and the next deploy deletes it.
+ * A force-quit during cleanup writes no journal segment: the deploy succeeded, so there is nothing
+ * to offer to revert.
  */
 export function cleanupPassFlusher(
   engine: DeployEngine,

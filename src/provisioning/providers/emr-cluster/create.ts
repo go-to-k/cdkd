@@ -50,11 +50,6 @@ import {
   clustersCreatedByThisProcess,
 } from './shared.js';
 
-/**
- * The wrap `create()`'s catch throws for a failure that is not already a
- * `ProvisioningError`, shared with {@link createPreflight} so a refusal raised
- * there reads byte-identically.
- */
 function wrapEmrClusterCreateError(
   provider: EMRClusterProvider,
   context: CreateContext | undefined,
@@ -77,12 +72,7 @@ function wrapEmrClusterCreateError(
   );
 }
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the `RunJobFlow` input it then sends. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE terminating the old cluster
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: a replacement runs this before terminating the old cluster. */
 export function createPreflight(
   this: EMRClusterProvider,
   logicalId: string,
@@ -98,11 +88,8 @@ export function createPreflight(
     );
   }
 
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   // cfn-verdict: emr-policy-block-not-object-create (dated in scripts/cfn-verdicts.ts, #8006)
-  // go-to-k/cdkd#7946: so is a policy block that is not an object; a state
-  // replay cannot edit its record, so it warns and launches without it.
   const nonObject = nonObjectPolicyBlock(properties);
   if (nonObject !== undefined) {
     const text = safeMsg`${nonObject} of EMR Cluster ${logicalId} is not an object, and CloudFormation refuses it too`;
@@ -115,9 +102,6 @@ export function createPreflight(
   }
 
   try {
-    // Build the RunJobFlow input under the create's wrap so a malformed
-    // template value (e.g. a bad Instances shape) surfaces as a wrapped
-    // ProvisioningError rather than a raw throw.
     const tags =
       properties['Tags'] !== undefined && properties['Tags'] !== null ? desiredTags : undefined;
     return {
@@ -127,7 +111,7 @@ export function createPreflight(
       JobFlowRole: properties['JobFlowRole'] as string | undefined,
       LogUri: properties['LogUri'] as string | undefined,
       LogEncryptionKmsKeyId: properties['LogEncryptionKmsKeyId'] as string | undefined,
-      // `[object, string]` in the schema, a string on the wire (go-to-k/cdkd#7878).
+      // `AdditionalInfo` is `[object, string]` in the CFn schema but a string on the wire.
       AdditionalInfo: jsonStringFromDocument(properties['AdditionalInfo']) as string | undefined,
       AutoScalingRole: properties['AutoScalingRole'] as string | undefined,
       ScaleDownBehavior: properties['ScaleDownBehavior'] as
@@ -161,14 +145,9 @@ export function createPreflight(
       AutoTerminationPolicy: this.toAutoTerminationPolicy(
         properties['AutoTerminationPolicy'] as Record<string, unknown> | undefined
       ),
-      // Both create-only (the registry schema): a change replaces the
-      // cluster, so neither has an update path (go-to-k/cdkd#5824).
       MonitoringConfiguration: toSdkMonitoringConfiguration(
         properties['MonitoringConfiguration'],
         (path) => {
-          // A template key, so it goes through `safeMsg`. A state record
-          // cannot be fixed through the template: warn and drop it
-          // (provider-replay-and-refusals.md).
           // cfn-verdict: emr-monitoring-unknown-key-create (dated in scripts/cfn-verdicts.ts, #8006)
           const text = safeMsg`${path} is not a CloudFormation property of AWS::EMR::Cluster, so CloudFormation rejects this template; remove it.`;
           if (context?.replayingState) {
@@ -211,11 +190,7 @@ export async function create(
   let clusterId: string | undefined;
 
   try {
-    // Issue #2080: after an earlier ambiguous attempt, name the cluster it
-    // may have launched before a second RunJobFlow is sent. Detection only
-    // -- see `orphan-report.ts`. A duplicate cluster bills per
-    // instance-hour, so the report carries a terminate command (after
-    // confirming); cdkd never terminates a cluster it did not record.
+    // Orphan report is detection only: never terminate a cluster cdkd did not record.
     const reportOrphans = async (lookupWindow: AmbiguousCreateWindow): Promise<void> => {
       const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
       const aws = pasteableAwsCommand(log.mask);
@@ -235,7 +210,6 @@ export async function create(
                 new ListClustersCommand({
                   CreatedAfter: new Date(lookupWindow.floorMs),
                   CreatedBefore: new Date(lookupWindow.ceilingMs),
-                  // A cluster already terminating or gone bills nothing.
                   ClusterStates: LIVE_CLUSTER_STATES,
                   ...(marker && { Marker: marker }),
                 })
@@ -252,11 +226,9 @@ export async function create(
           ),
         inspect: (id) => aws`aws emr describe-cluster --cluster-id ${id}${regionArg}`.render(),
         remove: (id) => aws`aws emr terminate-clusters --cluster-ids ${id}${regionArg}`.render(),
-        // Conditional, not chained: the candidate may be another deploy's
-        // cluster, whose protection this template says nothing about.
+        // Conditional advice: the candidate may be another deploy's cluster.
         removeVerb: protectedCluster
-          ? // A quoted hole (`commandHole`): a bare `<id>` pastes as a redirection.
-            `terminate it (this template turns termination protection on, so if describe-cluster shows it on for the candidate, first run ${aws`aws emr modify-cluster-attributes --cluster-id`.render()} ${commandHole('id')} ${aws`--no-termination-protected${regionArg}`.render()} with its id)`
+          ? `terminate it (this template turns termination protection on, so if describe-cluster shows it on for the candidate, first run ${aws`aws emr modify-cluster-attributes --cluster-id`.render()} ${commandHole('id')} ${aws`--no-termination-protected${regionArg}`.render()} with its id)`
           : 'terminate it',
       });
     };
@@ -274,10 +246,7 @@ export async function create(
     }
     clusterId = response.JobFlowId;
     if (clusterId) clustersCreatedByThisProcess.add(clusterId);
-    // go-to-k/cdkd#5511: no-op for an empty id.
     reportCreatedResource(logicalId, resourceType, clusterId ?? '');
-    // Issue #4687: the SDK replayed this RunJobFlow inside its `send`, so
-    // an earlier attempt may have made one too. Detection only.
     const replayWindow = replayedSendWindow(response, attemptStartMs);
     if (replayWindow !== undefined) {
       await reportOrphans(replayWindow);
@@ -304,22 +273,9 @@ export async function create(
       attributes: this.buildAttributes(cluster),
     };
   } catch (error) {
-    // Atomicity: if RunJobFlow succeeded but polling failed (the cluster
-    // went TERMINATED_WITH_ERRORS, or the wait timed out), create() is
-    // about to throw without returning a physicalId — the deploy engine
-    // cannot roll it back, and a live EMR cluster bills per instance-hour.
-    // Best-effort terminate it here.
-    // go-to-k/cdkd#4583: the id of a cluster RunJobFlow returned that the
-    // terminate below could not stop, named for the failed-CREATE journal.
     let survivorId: string | undefined;
     if (clusterId !== undefined) {
       try {
-        // If the template requested Instances.TerminationProtected: true the
-        // cluster is PROTECTED, and TerminateJobFlows would 400 with a
-        // ValidationException — leaving a live billing cluster, the exact
-        // outcome this rollback exists to prevent. Flip protection off first
-        // (idempotent — EMR accepts it when already false), mirroring the
-        // delete path, then terminate.
         await this.getClient().send(
           new SetTerminationProtectionCommand({
             JobFlowIds: [clusterId],
@@ -342,8 +298,7 @@ export async function create(
     if (error instanceof ProvisioningError) {
       if (survivorId !== undefined) {
         markCreatedBeforeFailure(error, logicalId, resourceType, survivorId);
-        // go-to-k/cdkd#4945: terminal. RunJobFlow sends no name and no token, so the
-        // engine's retry would make another cluster while the journal names one.
+        // Non-retryable: RunJobFlow has no idempotency token, so a retry makes another cluster.
         markNonRetryable(error);
       }
       throw error;
@@ -357,15 +312,6 @@ export async function create(
   }
 }
 
-/**
- * Map the CFn `Instances` (`JobFlowInstancesConfig`) block to the SDK
- * `RunJobFlow.Instances` shape. Most field names are identical; the one
- * structural difference is the role-keyed CFn groups/fleets
- * (`MasterInstanceGroup` / `CoreInstanceGroup` / `TaskInstanceGroups` and
- * the `*InstanceFleet(s)` siblings) which the SDK expresses as flat
- * `InstanceGroups` / `InstanceFleets` arrays with an explicit
- * `InstanceRole` / `InstanceFleetType` discriminator per entry.
- */
 export function toJobFlowInstancesConfig(
   this: EMRClusterProvider,
   config: Record<string, unknown> | undefined
@@ -431,7 +377,6 @@ export function toInstanceGroupConfig(
     EbsConfiguration: raw['EbsConfiguration'] as
       | import('@aws-sdk/client-emr').EbsConfiguration
       | undefined,
-    // go-to-k/cdkd#7912: drops each rule's Action.Market, which EMR refuses here.
     AutoScalingPolicy: toSdkInstanceGroupAutoScalingPolicy(raw['AutoScalingPolicy']),
     CustomAmiId: raw['CustomAmiId'] as string | undefined,
   };
@@ -458,35 +403,17 @@ export function toInstanceFleetConfig(
 }
 
 /**
- * Whether a DECLARED `ManagedScalingPolicy` has no `ComputeLimits`, so
- * {@link toManagedScalingPolicy} has no policy to put (go-to-k/cdkd#7946).
- * CloudFormation creates the cluster with no policy for such a block, but
- * FAILS an update to it ("The input provided is null or empty", measured with
- * `{}` and `{ScalingStrategy: DEFAULT}` in us-west-2 on 2026-12-10; the live
- * policy stays): `update()` refuses it on a deploy, `create()` matches the
- * create.
- *
- * `AutoTerminationPolicy: {}` is NOT refused: CloudFormation fails that update
- * too (NotStabilized), but #7683 batch 8 recorded cdkd's Remove as a deliberate
- * DECISION row (`sdk-wire-nested-removals.ts`), and a create with it is parity
- * (the cluster starts with no policy, measured).
- *
+ * CloudFormation creates with no policy for a block without `ComputeLimits`, but fails an update
+ * to it.
  * cfn-verdict: emr-policy-block-not-object-create (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function managedScalingPolicyUnbuildable(properties: Record<string, unknown>): boolean {
   const block = properties['ManagedScalingPolicy'];
   if (block === undefined || block === null) return false;
-  // A non-object block (CloudFormation's template validation refuses it) has
-  // nothing to put either.
   if (typeof block !== 'object' || Array.isArray(block)) return true;
   return !(block as Record<string, unknown>)['ComputeLimits'];
 }
 
-/**
- * A present policy block that is not an object: `toManagedScalingPolicy` /
- * `toAutoTerminationPolicy` would drop it from `RunJobFlow` silently, while
- * CloudFormation's template validation refuses it (go-to-k/cdkd#7946).
- */
 export function nonObjectPolicyBlock(properties: Record<string, unknown>): string | undefined {
   return ['ManagedScalingPolicy', 'AutoTerminationPolicy'].find((key) => {
     const block = properties[key];
@@ -500,13 +427,6 @@ export function toManagedScalingPolicy(
 ): ManagedScalingPolicy | undefined {
   if (!config) return undefined;
   const limits = config['ComputeLimits'] as Record<string, unknown> | undefined;
-  // ComputeLimits is required for a valid managed-scaling policy. Without it
-  // there is nothing to PutManagedScalingPolicy. On create the cluster starts
-  // with no policy, as under CloudFormation (go-to-k/cdkd#7946: a
-  // `{ScalingStrategy: DEFAULT}` block created a cluster with none). `update()`
-  // refuses such a block on a deploy ({@link managedScalingPolicyUnbuildable}), so its
-  // `undefined` -> RemoveManagedScalingPolicy route serves a REMOVED block, a
-  // rollback replay and `drift --revert` (where the block means no policy).
   if (!limits) return undefined;
   return {
     ComputeLimits: {
@@ -530,8 +450,6 @@ export function toAutoTerminationPolicy(
   config: Record<string, unknown> | undefined
 ): AutoTerminationPolicy | undefined {
   if (!config) return undefined;
-  // No IdleTimeout: the cluster starts with no policy, as under CloudFormation
-  // (go-to-k/cdkd#7946, measured); an update routes to the Remove (the #7683
-  // DECISION row, see managedScalingPolicyUnbuildable).
+  // No `IdleTimeout` means no policy; an update deliberately routes this to Remove.
   return { IdleTimeout: toNumber(config['IdleTimeout']) };
 }

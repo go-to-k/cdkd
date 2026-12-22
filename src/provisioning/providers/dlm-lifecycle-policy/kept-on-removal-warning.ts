@@ -1,14 +1,6 @@
-/**
- * `DLMLifecyclePolicyProvider`'s kept-on-removal warning, here for the
- * provider file's size cap (go-to-k/cdkd#7977).
- */
 import { safeMsg } from '../../../utils/display-safe.js';
 
-/**
- * The ONE warning line for `KEPT_ON_REMOVAL` removals. Names are
- * template-borne, so they go through `safeMsg`. A rollback revert restores an
- * earlier state record, so there the property is one the failed deploy ADDED.
- */
+/** Names are template-borne: pass them through `safeMsg`. */
 export const keptOnRemovalWarning = (
   logicalId: string,
   names: readonly string[],

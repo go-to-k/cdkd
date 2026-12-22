@@ -59,10 +59,6 @@ export {
   readEnvOverridesFile,
 } from './local-invoke-agentcore/event-input.js';
 
-/**
- * Parser for `--timeout <ms>`. Accepts a positive integer; rejects 0,
- * negatives, fractions, and non-numeric input.
- */
 export function parseTimeoutMs(raw: string): number {
   const parsed = Number(raw);
   if (!Number.isInteger(parsed) || parsed <= 0) {
@@ -75,12 +71,8 @@ export function parseTimeoutMs(raw: string): number {
 }
 
 export function createLocalInvokeAgentCoreCommand(): Command {
-  // cdkd's `createLocalCommand` (in local-invoke.ts) sets `CDKD_EMBED_CONFIG`
-  // once for the whole `cdkd local` command tree, so this factory must NOT
-  // call `setEmbedConfig` itself — doing so would clobber cdkd's branding
-  // back to cdk-local's `cdkl` defaults (the image-name `cdkl-invoke-...`
-  // / `cliName` / etc. visible in error strings come from the shared
-  // process-wide config).
+  // Do not call setEmbedConfig here: it is process-wide and createLocalCommand already set cdkd's
+  // branding.
   const cmd = new Command('invoke-agentcore')
     .description(
       'Run a Bedrock AgentCore Runtime container locally and invoke it once over its protocol ' +
@@ -203,10 +195,8 @@ export function createLocalInvokeAgentCoreCommand(): Command {
           "Off by default — the developer's shell credentials are forwarded unchanged."
       )
     )
-    // See the twin registration in `local-invoke.ts`: commander does not
-    // synthesize `--no-assume-role` from `--assume-role [arn]`, so form (3)
-    // advertised above only exists once it is declared (issue #2523).
-    // Declared after the positive form, so absent still parses as `undefined`.
+    // Commander does not synthesize --no-assume-role; declare it after the positive form so absent
+    // stays `undefined`.
     .addOption(
       new Option(
         '--no-assume-role',
@@ -259,8 +249,6 @@ export function createLocalInvokeAgentCoreCommand(): Command {
     cmd.addOption(opt)
   );
   cmd.addOption(regionOption);
-  // `--aws-emulator [url]` / `--ca-bundle <file>` (go-to-k/cdkd#6131, #6132),
-  // the same spelling the cdk-local engine commands register.
   addAwsEndpointOptions(cmd);
   return cmd;
 }

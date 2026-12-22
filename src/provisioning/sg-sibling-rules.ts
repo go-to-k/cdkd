@@ -1,39 +1,6 @@
 /**
- * go-to-k/cdkd#6418: security-group rules a SIBLING standalone
- * `AWS::EC2::SecurityGroupIngress` / `AWS::EC2::SecurityGroupEgress` of the
- * same stack authorizes on a group, the rule-list analogue of
- * `stripSiblingOwnedMembers` (go-to-k/cdkd#6324).
- *
- * CDK never inlines a security-group-to-security-group rule
- * (`SecurityGroup.canInlineRule` is false), so `a.connections.allowFrom(b, ...)`
- * is a standalone rule resource while a CIDR rule of the same group stays in its
- * `SecurityGroupIngress` list. `DescribeSecurityGroups` reports both, so a group
- * whose template DECLARES an inline list read the sibling's rule as drift on
- * every fresh stack, and `cdkd drift --revert` REVOKED it (the group's
- * `update()` revokes what the previous side holds and the desired side lacks).
- * The #1498 undeclared-empty fold covers only a group declaring no list.
- *
- * CloudFormation's drift (measured, us-east-1): the stack's own sibling rules
- * leave the group `IN_SYNC`, while a rule nothing in the stack declares reads as
- * an `ADD`. So only a rule a sibling RECORD owns is dropped; every other extra
- * rule stays compared. A rule the group's own template also declares inline
- * stays compared too: the group then owns it as well.
- *
- * Applied on BOTH drift sides: the readback drops it (`readCurrentState`), and
- * {@link stripSiblingOwnedSgRules} drops it from the recorded baseline, so a
- * baseline captured after the sibling's write (a later UPDATE of the group, or a
- * record written before this fix) compares clean without a redeploy.
- *
- * Identity is what AWS keeps one rule for: group, protocol, port range and peer.
- * It differs from `sg-support.ts`'s `comparableIngressIdentity` (#4492) by
- * dropping the peer owner id: that one pairs two RECORDS, which spell the owner
- * alike, while this one pairs a record with AWS's readback, which always adds it.
- * `Description` is left out (AWS holds one rule whatever the description), and
- * so is the peer's owner id, which AWS reports on every same-account group pair
- * while a template rarely declares it; a group id names one group in any
- * account. A sibling whose identity cannot be compared (a redacted value,
- * unreadable ports, a `GroupName`-addressed rule) owns nothing, which fails
- * CLOSED: its rule stays reported.
+ * Identity omits Description and peer owner id (AWS adds the id on readback); an uncomparable
+ * sibling rule owns nothing, so it stays reported.
  */
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import { isRedactedRecordedValue } from './redacted-delete-address.js';
@@ -65,7 +32,6 @@ const LIST_KEY: Readonly<Record<SgDirection, 'SecurityGroupIngress' | 'SecurityG
   egress: 'SecurityGroupEgress',
 };
 
-/** The peer keys each direction spells, in identity order. */
 const PEER_KEYS: Readonly<Record<SgDirection, readonly string[]>> = {
   ingress: [
     'CidrIp',
@@ -81,10 +47,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * `rule`'s identity in `direction`, or `undefined` when it cannot be compared:
- * not an object, unreadable ports, or a redacted value in an identity key.
- */
 export function sgRuleOwnershipIdentity(rule: unknown, direction: SgDirection): string | undefined {
   if (!isPlainRecord(rule)) return undefined;
   const keys = ['IpProtocol', 'FromPort', 'ToPort', ...PEER_KEYS[direction]];
@@ -96,24 +58,12 @@ export function sgRuleOwnershipIdentity(rule: unknown, direction: SgDirection): 
     sgProtocolKey(rule['IpProtocol']),
     from,
     to,
-    // go-to-k/cdkd#6854: a CIDR as EC2 stores it, as every rule identity keys it.
-    // go-to-k/cdkd#8038: any other peer as text, so a record an older cdkd
-    // wrote (a number) keys as the live rule and a converted bag (a string) do.
     ...PEER_KEYS[direction].map((key) =>
       key.startsWith('Cidr') ? sgCidrKey(rule[key] ?? null) : scalarText(rule[key] ?? null)
     ),
   ]);
 }
 
-/**
- * The identities of every rule in `direction` that a sibling standalone rule
- * record of the stack authorizes on `groupId`, minus those the group's own
- * `properties` (its template) also declare inline. Empty without a context or a
- * group id.
- *
- * `skip` (go-to-k/cdkd#6641) leaves out the siblings whose rule was assigned
- * by its `sgr-` id instead ({@link sgSiblingDecidedById}).
- */
 export function siblingOwnedSgRuleIdentities(
   groupId: string | undefined,
   direction: SgDirection,
@@ -142,7 +92,6 @@ export function siblingOwnedSgRuleIdentities(
   return owned;
 }
 
-/** The ingress keys a rule's identity reads, `SourceSecurityGroupOwnerId` included. */
 const INGRESS_IDENTITY_KEYS = [
   'IpProtocol',
   'FromPort',
@@ -156,17 +105,8 @@ const INGRESS_IDENTITY_KEYS = [
 ] as const;
 
 /**
- * go-to-k/cdkd#6641: may the rule of standalone rule record `self` be decided
- * by its recorded `sgr-` id? ONE predicate for both sides (the group's
- * readback and revert helpers, and the record's own readback), so the two never
- * claim different rules. True when the record holds an id and an identity that
- * names one rule: no redacted identity value, no peer named by group name only
- * (AWS reports the group id), and no other rule record of the group in
- * `records` (other than `selfLogicalId`) declaring the same identity or
- * recording the same id, nor the group's own inline list (`groupProperties`)
- * declaring it (go-to-k/cdkd#4492: AWS keeps one rule for both). Otherwise the
- * rule stays matched by identity, as before. Whether the id is still live is
- * the caller's to check against the group's rules.
+ * Both the group side and the record's own readback must use this one predicate so they never
+ * claim different rules.
  */
 export function sgSiblingDecidedById(
   selfLogicalId: string | undefined,
@@ -210,13 +150,6 @@ export function sgSiblingDecidedById(
   return true;
 }
 
-/**
- * The `skip` the drift-side helpers pass {@link siblingOwnedSgRuleIdentities}
- * for a group's LIVE side: the siblings the SDK readback assigned by id, whose
- * rules it already placed (a live rule at such a sibling's recorded identity is
- * a stranger's). A group read through Cloud Control (`context.ccApiRead`)
- * assigned nothing by id, so it skips none.
- */
 export function skipSiblingsDecidedById(
   properties: Record<string, unknown> | undefined,
   context: ReadCurrentStateContext | undefined
@@ -226,7 +159,6 @@ export function skipSiblingsDecidedById(
   return (lid, sibling) => sgSiblingDecidedById(lid, sibling, records, properties);
 }
 
-/** The record fields {@link siblingRecordedSgRuleIds} reads. */
 export interface RuleIdRecord {
   resourceType: string;
   physicalId?: string | undefined;
@@ -234,10 +166,6 @@ export interface RuleIdRecord {
   attributes?: Readonly<Record<string, unknown>> | undefined;
 }
 
-/**
- * A standalone rule record's `sgr-` id: its `attributes.Id`, or a Cloud
- * Control record's physical id, which IS the rule id.
- */
 export function recordedRuleIdOf(record: RuleIdRecord): string | undefined {
   return (
     recordedSgRuleId(record.attributes) ??
@@ -247,15 +175,7 @@ export function recordedRuleIdOf(record: RuleIdRecord): string | undefined {
   );
 }
 
-/**
- * go-to-k/cdkd#6641: the `sgr-` rule ids the stack's standalone rule records
- * in `direction` (every direction when omitted) recorded on `groupId`, each
- * with the record's own identity (`undefined` when it cannot be compared).
- * The id is the record's `attributes.Id`, or a Cloud Control record's
- * physical id, which IS the rule id. `ModifySecurityGroupRules` keeps the id
- * while it changes the rule's protocol, ports or peer, so a rule carrying a
- * sibling's id is that sibling's whatever its identity now reads.
- */
+/** ModifySecurityGroupRules keeps the `sgr-` id while changing protocol, ports or peer. */
 export function siblingRecordedSgRuleIds(
   groupId: string | undefined,
   records: Iterable<readonly [string, RuleIdRecord]> | undefined,
@@ -264,7 +184,6 @@ export function siblingRecordedSgRuleIds(
   const ids = new Map<string, string | undefined>();
   if (typeof groupId !== 'string' || groupId === '' || records === undefined) return ids;
   for (const [, record] of records) {
-    // A malformed state entry (`null`, a string) names no rule.
     if (!isPlainRecord(record)) continue;
     const recordDirection: SgDirection | undefined =
       record.resourceType === RULE_TYPE.ingress
@@ -282,7 +201,6 @@ export function siblingRecordedSgRuleIds(
   return ids;
 }
 
-/** `rules` without the ones `owned` names. Order is kept. */
 export function withoutSiblingOwnedSgRules(
   rules: readonly CfnSgRule[],
   owned: ReadonlySet<string>,
@@ -295,16 +213,6 @@ export function withoutSiblingOwnedSgRules(
   });
 }
 
-/**
- * For an `AWS::EC2::SecurityGroup`, `baseline` and `aws` without the inline
- * rules a sibling standalone rule record owns (see the module comment).
- * Non-mutating; each bag is returned by identity when it has nothing to drop.
- *
- * Dropping from the BASELINE is safe for `drift --revert`, which sends this
- * baseline as the desired side against the readback: the readback has dropped
- * the same rules, so `update()` sees them on neither side and neither revokes
- * nor re-authorizes them.
- */
 export function stripSiblingOwnedSgRules(
   resourceType: string,
   physicalId: string | undefined,
@@ -318,10 +226,6 @@ export function stripSiblingOwnedSgRules(
   for (const direction of ['ingress', 'egress'] as const) {
     const owned = siblingOwnedSgRuleIdentities(physicalId, direction, properties, context);
     if (owned.size === 0) continue;
-    // go-to-k/cdkd#6641: the readback already assigned the rules of an
-    // id-recording sibling BY ID, so the live side drops by identity only for
-    // a sibling recording none; a rule at an id-recording sibling's identity
-    // that the readback kept is a stranger's and stays compared.
     const liveOwned = siblingOwnedSgRuleIdentities(
       physicalId,
       direction,
@@ -341,7 +245,6 @@ export function stripSiblingOwnedSgRules(
   return out;
 }
 
-/** The rule a standalone rule record writes: its group, direction and identity. */
 function ruleWriteOf(record: WriterRecord): [string, SgDirection, string] | undefined {
   const direction: SgDirection | undefined =
     record.resourceType === RULE_TYPE.ingress
@@ -357,23 +260,11 @@ function ruleWriteOf(record: WriterRecord): [string, SgDirection, string] | unde
   return identity === undefined ? undefined : [group, direction, identity];
 }
 
-/** Per direction, the rule identities to drop from one group's baseline. */
 export type StoppedSiblingSgRules = Record<SgDirection, Set<string>>;
 
 /**
- * go-to-k/cdkd#6420, the security-group twin of `membersSiblingsStoppedWriting`
- * (go-to-k/cdkd#6343): per logical id of an `AWS::EC2::SecurityGroup` in
- * `next`, the rules a standalone rule record wrote onto it before this deploy
- * (`previous`) and no longer writes after it — the rule resource was removed,
- * or replaced by a different rule. That resource's own delete has just revoked
- * the rule, so a group baseline still holding it (one captured before #6418,
- * which recorded sibling rules on a group UPDATE) would read as a lost rule,
- * and `drift --revert` would RE-AUTHORIZE access the template no longer grants.
- *
- * The evidence is the rule record's own RECORDED write, never the readback. A
- * rule resource whose previous AWS resource may survive the deploy
- * (`previousMaySurvive`: retained, or a replaced old rule not confirmed gone)
- * stopped nothing. In-memory only; no AWS call.
+ * Rules a sibling stopped writing must leave the group baseline, or `drift --revert` re-authorizes
+ * them. One whose old resource may survive stopped nothing.
  */
 export function sgRulesSiblingsStoppedWriting(
   previous: Readonly<Record<string, WriterRecord>>,
@@ -383,10 +274,6 @@ export function sgRulesSiblingsStoppedWriting(
 ): Map<string, StoppedSiblingSgRules> {
   const key = (w: [string, SgDirection, string]): string => JSON.stringify(w);
   const stillWritten = new Set<string>();
-  // A rule record of `next` cdkd cannot identify (a `GroupName`-addressed or
-  // redacted one) may still write any rule of its direction, so that direction
-  // prunes nothing: dropping a rule it holds would make the drift readback
-  // report it as an ADD and `--revert` revoke access the template grants.
   const unreadable = new Set<SgDirection>();
   for (const record of Object.values(next)) {
     const w = ruleWriteOf(record);
@@ -418,11 +305,6 @@ export function sgRulesSiblingsStoppedWriting(
   return result;
 }
 
-/**
- * `bag` without the {@link sgRulesSiblingsStoppedWriting} rules the group's own
- * `properties` do not declare inline. Returned by identity when nothing is
- * dropped.
- */
 export function withoutStoppedSiblingSgRules(
   bag: Record<string, unknown>,
   stopped: StoppedSiblingSgRules,
@@ -448,20 +330,6 @@ export function withoutStoppedSiblingSgRules(
   return out;
 }
 
-/**
- * go-to-k/cdkd#8605: for an `AWS::EC2::SecurityGroup`, `baseline` without each
- * rule the group's template does not declare inline and AWS no longer holds,
- * the IAM grant keys' one-way rule (go-to-k/cdkd#6627) for a group's rules.
- *
- * Such a rule was in the group when cdkd recorded the baseline and was written
- * by something other than this group's template: a standalone rule of another
- * stack (whose own deploy revoked it, and which no deploy of this stack can
- * see), or a console edit. Its owner removed it, so drift does not report the
- * loss and `--revert` never re-authorizes access nothing declares. A rule the
- * template declares stays compared, and so does every rule AWS holds and the
- * allow-all egress AWS creates with a group declaring no egress list.
- * Non-mutating; returned by identity when nothing is dropped.
- */
 export function withoutLostUndeclaredSgRules(
   resourceType: string,
   baseline: Record<string, unknown>,
@@ -484,12 +352,7 @@ export function withoutLostUndeclaredSgRules(
         else keep.add(identity);
       }
     }
-    // A declared or live rule cdkd cannot identify could be any recorded one,
-    // so this direction drops nothing (fails closed).
     if (unidentified) continue;
-    // The allow-all egress AWS creates with a group whose template declares no
-    // egress rule (no list, or `[]`, go-to-k/cdkd#8631) stays compared: drift
-    // reports its removal and `--revert` puts it back.
     if (direction === 'egress' && !declaresEgressRules(properties?.[key])) {
       for (const cidr of ['0.0.0.0/0', '::/0']) {
         const identity = sgRuleOwnershipIdentity(
@@ -506,7 +369,6 @@ export function withoutLostUndeclaredSgRules(
     }
     const kept = (list as CfnSgRule[]).filter((rule) => {
       const identity = sgRuleOwnershipIdentity(rule, direction);
-      // A rule cdkd cannot identify stays compared (fails closed).
       return identity === undefined || keep.has(identity);
     });
     if (kept.length !== list.length) out = { ...out, [key]: kept };

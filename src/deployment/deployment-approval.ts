@@ -28,8 +28,6 @@ import { markNonRetryable } from './retryable-errors.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
-/** A property selector can match more than the check reports. For example,
- * broadening lists a role's managed policies but omits its description. */
 function unlistedChanges(
   planned: ResourceChange[],
   remaining: ResourceChange[],
@@ -41,8 +39,6 @@ function unlistedChanges(
     if (paths) paths.add(property);
     else listed.set(logicalId, new Set([property]));
   }
-  // A resource with any outstanding change always counts, including an
-  // attribute-only change after all property updates were pre-approved.
   for (const change of remaining) listed.delete(change.logicalId);
   return planned.filter(({ logicalId, propertyChanges }) => {
     const paths = listed.get(logicalId);
@@ -52,40 +48,6 @@ function unlistedChanges(
   });
 }
 
-/**
- * `--require-approval` (AWS CDK CLI parity, aws/aws-cdk-cli#2021): ask the
- * operator about the diff this deploy is about to execute, and throw unless
- * they approve. Called after the `--dry-run` return and before any provider
- * call, so a declined deploy changes nothing.
- *
- * - `destructive` asks when a change replaces, deletes or orphans a resource
- *   (`findDestructiveChanges`). A `--recreate-via-*` target counts as a
- *   replacement: the engine destroys and re-creates it whatever its properties
- *   say.
- * - `broadening` asks when a change broadens IAM permissions or security-group
- *   rules, as the AWS CDK CLI decides it (`diffSecurity`; go-to-k/cdkd#4601).
- *   The security diff is computed only at this level. Each nested child asks
- *   for its own changes, as under `destructive`.
- * - `any-change` asks for any change, except when every change is an UPDATE of
- *   a nested-stack row: each child engine asks for its own changes when the
- *   row is reached, so asking here too would ask twice for one change. A
- *   parent handles CREATE, DELETE and resource attributes such as
- *   DeletionPolicy. The child plan never sees those attributes.
- *
- * A nested child asks from inside its parent row's provider call; until it has,
- * the parent starts none of the rows that row does not wait on
- * (`execute/nested-approval-hold.ts`, go-to-k/cdkd#7312), so a declined child
- * leaves them untouched. The row's
- * deadline (and every one enclosing it) is paused while the question is open.
- * One that already expired before the question (the child's own load and diff
- * outlived it) refuses without asking: the parent has failed, so a "yes"
- * could only provision a child nothing will track.
- *
- * Resolves `true` when it asked someone (and was approved), `false` when it
- * did not ask, or the approver answers without asking (`--yes`;
- * go-to-k/cdkd#4705: only a prompt that waited makes the generated-name
- * lookups re-read).
- */
 export async function requireDeploymentApproval(args: {
   options: Pick<
     DeployEngineOptions,
@@ -93,32 +55,15 @@ export async function requireDeploymentApproval(args: {
   >;
   stackName: string;
   changes: Iterable<ResourceChange>;
-  /** Only needed when allowing the resource changes would skip an any-change prompt. */
   outputsMayChange?: (recreateTargets: ReadonlySet<string>) => Promise<boolean>;
-  /** The CLI prompt renders the list itself unless there is no question. */
   reportAllowed?: (message: string) => void;
   records: Readonly<Record<string, ResourceState>>;
-  /** The record's rollback-orphan entries: their ids get no refactor hint (go-to-k/cdkd#5203). */
   orphans?: StackState['orphans'];
-  /**
-   * go-to-k/cdkd#7235: the record's old copies an earlier deploy left, which
-   * this deploy deletes, so `destructive` and `any-change` ask about them.
-   */
   supersededResources?: StackState['supersededResources'];
-  /**
-   * go-to-k/cdkd#8666: the old copies the deploy keeps for a stack outside
-   * it that still uses them (`oldCopiesKeptForConsumers`): not asked about.
-   */
   keptForConsumers?: OldCopiesKeptForConsumers;
   template: CloudFormationTemplate;
   recreateTargetIds?: Iterable<string> | undefined;
-  /** Hides secrets in the security table and the list of allowed changes. */
   secretMask?: (() => (text: string) => string) | undefined;
-  /**
-   * The `broadening` table as shown, given how it is computed and the changes
-   * asked about: go-to-k/cdkd#7050 withholds one printing a value read from a
-   * sub-floor-marked parameter. Its verdict is kept.
-   */
   securityShown?:
     | ((
         compute: () => Promise<SecurityDiff>,
@@ -130,14 +75,9 @@ export async function requireDeploymentApproval(args: {
   const approve = args.options.approveDeployment;
   if (level === 'never' || approve === undefined) return false;
 
-  // go-to-k/cdkd#4043: a reader promoted ONLY because a `NoEcho` parameter's
-  // value may have moved is no template change (the engine compares it with
-  // AWS and skips it when unchanged), so it is not asked about.
   const planned = [...args.changes].filter(
     (c) => c.changeType !== 'NO_CHANGE' && !isNoEchoPromotionOnly(c)
   );
-  // Only the approval sees this projection. The plan guard, the executing DAG,
-  // old-copy cleanup and replacements discovered at apply time keep their own checks.
   const recreateTargets = new Set(args.recreateTargetIds ?? []);
   const filtered = args.options.allowChange?.appliesTo(level)
     ? args.options.allowChange.filter({
@@ -177,7 +117,6 @@ export async function requireDeploymentApproval(args: {
     (c) =>
       c.changeType === 'UPDATE' &&
       c.resourceType === NESTED_STACK_TYPE &&
-      // go-to-k/cdkd#8589: a row whose recorded type differs replaces another resource.
       Object.hasOwn(args.records, c.logicalId) &&
       args.records[c.logicalId]?.resourceType === NESTED_STACK_TYPE &&
       !c.attributeChanges?.length
@@ -188,8 +127,6 @@ export async function requireDeploymentApproval(args: {
     onlyNestedUpdates &&
     oldCopies.length === 0 &&
     ((await args.outputsMayChange?.(recreateTargets)) ?? args.template.Outputs !== undefined);
-  // A diff that cannot be computed fails the deploy before anything changes
-  // (a gate that cannot decide must not pass), and no retry computes it again.
   const compute = (): Promise<SecurityDiff> =>
     diffSecurity({
       stackName: args.stackName,
@@ -216,11 +153,6 @@ export async function requireDeploymentApproval(args: {
   }
   if (!ask) return false;
 
-  // go-to-k/cdkd#5203: a removal `cdkd refactor` would keep as a rename in
-  // this stack names where it reappears. Only this stack's rows are in hand
-  // here, so a move to ANOTHER stack is shown by `cdkd diff`, not this prompt;
-  // and `cdkd refactor` plans top-level stacks only, so a nested child
-  // (`Parent~Child`) gets none.
   const shownChanges =
     !args.stackName.includes('~') && destructiveChanges.some((c) => c.impact === 'WILL_DESTROY')
       ? withMovedTo(
@@ -236,16 +168,12 @@ export async function requireDeploymentApproval(args: {
         )
       : destructiveChanges;
 
-  // A selector can match a row irrelevant to this check. Only omit a
-  // resource from the totals if the allowed list accounts for it in full.
   const counted =
     filtered && changes.length < planned.length
       ? unlistedChanges(planned, changes, filtered.allowed)
       : changes;
   const count = (type: ResourceChange['changeType']): number =>
     counted.filter((c) => c.changeType === type).length;
-  // go-to-k/cdkd#7005: a removal the recorded `DeletionPolicy` keeps is
-  // orphaned, not deleted.
   const orphan = orphanedLogicalIds(
     counted.length === changes.length
       ? destructiveChanges
@@ -262,7 +190,6 @@ export async function requireDeploymentApproval(args: {
     filtered &&
     !approve.autoApproves &&
     permissionsCancelInPlan(planned, args.records);
-  // Already timed out: a "yes" could not take effect, so do not ask.
   if (enclosingDeadlineExpired()) throw approvalAfterTimeout(args.stackName);
   let approved: boolean;
   try {
@@ -287,11 +214,8 @@ export async function requireDeploymentApproval(args: {
       })
     );
   } catch (error) {
-    // A refusal to ask (no terminal) is no more transient than a "no".
     throw error instanceof Error ? markNonRetryable(error) : error;
   }
-  // Non-retryable: the operator's answer is not a transient failure, and the
-  // messages carry a template-chosen stack name.
   if (!approved) {
     throw markNonRetryable(
       new DeploymentNotApprovedError(
@@ -299,31 +223,9 @@ export async function requireDeploymentApproval(args: {
       )
     );
   }
-  // Review H-3: `--yes` answered without asking; nothing waited.
   return approve.autoApproves !== true;
 }
 
-/**
- * go-to-k/cdkd#4705: hand a plan that may destroy something to
- * `options.onDestructivePlan`, BEFORE the approval prompt (a user is never asked
- * and then refused) and any provider call. The triggers, exactly:
- *
- * - a change `findDestructiveChanges` classifies `WILL_DESTROY`,
- *   `WILL_REPLACE` (a `--recreate-via-*` target included) or `MAY_REPLACE` (a
- *   replacement the deploy only learns about once a value resolves, so it may
- *   delete the resource);
- * - a nested-stack row being CREATED or UPDATED (a replacement included): the
- *   child's own plan is only known once its row runs, after the parent has
- *   started changing things, and children never run the hook. A created
- *   child's creates can be handed resources the stack's twin under another
- *   prefix records, which the child's automatic rollback would then delete
- *   (review R6-2). One being DELETED is already a `WILL_DESTROY` above, or,
- *   retained, a `WILL_ORPHAN` that leaves the child and its resources in
- *   place.
- *
- * A retained removal (`WILL_ORPHAN`) deletes nothing and does not trigger it.
- * Nothing is computed when no hook is set.
- */
 export async function checkDestructivePlan(args: {
   options: Pick<DeployEngineOptions, 'onDestructivePlan'>;
   stackName: string;
@@ -353,31 +255,10 @@ export async function checkDestructivePlan(args: {
   await hook(args.stackName, destroying);
 }
 
-/**
- * The LATE question for a replacement the deploy decided after
- * {@link requireDeploymentApproval} asked about the diff (go-to-k/cdkd#4656):
- * a create-only `NoEcho` value whose readback proved it changed, which a diff
- * that cannot read AWS showed as no replacement. `change` is the resource's
- * change as a replacement. `true` when nothing asks (`never`, no approver);
- * otherwise only an approval is `true`: a "no", a refusal to ask (no
- * terminal) and a deadline already past are `false`, never a throw, since the
- * caller keeps the resource instead. The enclosing deadlines pause while the
- * question is open, as for the up-front prompt. `onAsked` runs once the
- * question was answered (go-to-k/cdkd#4705: the generated-name lookups made
- * before it are read again at their creates).
- *
- * `broadening` does not ask: a replacement changes no permission, and that
- * level asks only about a permission change (go-to-k/cdkd#4601).
- */
 export async function approveLateReplacement(args: {
   options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
   stackName: string;
   change: ResourceChange;
-  /**
-   * go-to-k/cdkd#8609: the readers this replacement then replaces in turn,
-   * named in the same question (one answer covers them all). A thunk, run
-   * only when the question is actually asked: its preview may read schemas.
-   */
   alsoReplaced?: () => Promise<readonly ResourceChange[]>;
   records: Readonly<Record<string, ResourceState>>;
   template?: CloudFormationTemplate | undefined;
@@ -418,19 +299,10 @@ function approvalAfterTimeout(stackName: string): Error {
   );
 }
 
-/**
- * go-to-k/cdkd#7235: `--require-approval=destructive` / `any-change` for a
- * deploy with no resource change that still deletes the old copies an earlier
- * deploy left (`supersededResources`). Asked before the no-change path
- * retries their deletes; `broadening` never asks, as nothing is granted.
- * Resolves `true` once approved, so that path asks nothing more: under
- * `any-change`, `outputsChange` names the Outputs change in the same question.
- */
 export async function requireOldCopiesApproval(args: {
   options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
   stackName: string;
   state: Pick<StackState, 'supersededResources' | 'resources'>;
-  /** go-to-k/cdkd#8666: as {@link requireDeploymentApproval}'s. */
   keptForConsumers?: OldCopiesKeptForConsumers;
   outputsChange?: boolean;
 }): Promise<boolean> {
@@ -465,13 +337,6 @@ export async function requireOldCopiesApproval(args: {
   return true;
 }
 
-/**
- * `--require-approval=any-change` for a deploy with no resource change whose
- * Outputs (or export set) still change — the AWS CDK CLI asks for any change,
- * and a changed `Export` reaches every stack importing it. Asked before the
- * no-change path persists the outputs. `destructive` never asks here: no
- * resource is touched.
- */
 export async function requireOutputsOnlyApproval(args: {
   options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
   stackName: string;
@@ -502,10 +367,6 @@ export async function requireOutputsOnlyApproval(args: {
   }
 }
 
-/**
- * An UPDATE whose every property change is a `NoEcho` promotion and that
- * carries no attribute change (go-to-k/cdkd#4043).
- */
 export function isNoEchoPromotionOnly(change: ResourceChange): boolean {
   return (
     change.changeType === 'UPDATE' &&

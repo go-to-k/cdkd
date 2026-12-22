@@ -41,7 +41,6 @@ import {
   type InFlightDeleteSite,
 } from '../../final-snapshot/in-flight-delete.js';
 
-/** The compensation boundary for a DBInstance; see {@link deleteDBCluster}. */
 export async function deleteDBInstance(
   this: RDSProvider,
   logicalId: string,
@@ -68,7 +67,6 @@ export async function deleteDBInstance(
         notFoundFault: 'DBInstanceNotFoundFault',
         isNotFound: (error) => this.isNotFoundError(error, 'DBInstanceNotFoundFault'),
       }),
-      // go-to-k/cdkd#5639: as for a DB cluster.
       reEnable: async () => {
         await modifyDbInstanceWhenAvailable({
           send: () =>
@@ -105,9 +103,6 @@ export async function deleteDBInstanceOnce(
   this.logger.debug(`Deleting DBInstance ${logicalId}`);
 
   try {
-    // go-to-k/cdkd#6655 (D1): with a `DbiResourceId` recorded, the instance
-    // under the identifier must be the one cdkd created, checked before the
-    // protection flip or the delete. Its describe is reused below.
     const identityRead = await readRecordedInstanceIdentity.call(
       this,
       logicalId,
@@ -116,12 +111,6 @@ export async function deleteDBInstanceOnce(
       context
     );
 
-    // `--remove-protection`: flip DeletionProtection off in-place
-    // before delete. Idempotent — RDS accepts the call when protection
-    // is already disabled. Non-fatal: log at debug if the flip-off
-    // errors (e.g. NotFound) so the actual delete still proceeds. The
-    // pre-flip readback is what lets a terminal failure restore ONLY a
-    // guard this run turned off (issue #2204).
     if (context?.removeProtection === true) {
       try {
         await observeThenDisableProtection({
@@ -133,8 +122,6 @@ export async function deleteDBInstanceOnce(
           observe: async () =>
             (identityRead ?? (await this.describeDBInstance(physicalId)))?.DeletionProtection ===
             true,
-          // go-to-k/cdkd#5639: as for a DB cluster, a refusal of the flip
-          // as not `available` is waited out and resent.
           disable: async () => {
             await modifyDbInstanceWhenAvailable({
               send: () =>
@@ -168,29 +155,14 @@ export async function deleteDBInstanceOnce(
       }
     }
 
-    // `DeletionPolicy: Snapshot` (issue #1352): the destroy call sites pass
-    // `finalSnapshotIdentifier`; flip the delete to the atomic
-    // final-snapshot form. CFn nuance: a cluster-member instance
-    // (`DBClusterIdentifier` present) is deleted WITHOUT a final snapshot
-    // even under `Snapshot` — cluster-level snapshots cover it, and the
-    // instance-level DeleteDBInstance would reject the parameter anyway.
+    // A cluster member takes no final snapshot, as in CFn: DeleteDBInstance rejects the parameter.
     let finalSnapshotId =
       properties?.['DBClusterIdentifier'] === undefined
         ? context?.finalSnapshotIdentifier
         : undefined;
-    // go-to-k/cdkd#5640: likewise a read replica, as CloudFormation's delete
-    // handler skips the snapshot for one (RDS refuses FinalDBSnapshotIdentifier
-    // there; the source keeps the data). Read live, and only for a record
-    // declaring a source (an instance's or a Multi-AZ DB cluster's), so a standalone delete pays no extra call. A record
-    // that lacks it over a live replica (a `cdkd import` of a replica whose
-    // template omits the source) keeps the snapshot, which RDS refuses: the
-    // delete fails closed, no data lost. A replica promoted outside cdkd holds
-    // its own data now and keeps the snapshot; an unreadable instance keeps it
-    // too, so RDS refuses rather than a standalone instance losing its
-    // snapshot.
+    // RDS refuses a final snapshot of a read replica. If the live read fails, keep the snapshot so
+    // delete fails closed.
     if (finalSnapshotId && declaredReplicaSource(properties) !== undefined) {
-      // The identity describe, when one was made: the flip in between changes
-      // no replica membership.
       const live =
         identityRead ??
         (await this.describeDBInstance(physicalId).catch((err: unknown) => {
@@ -208,10 +180,7 @@ export async function deleteDBInstanceOnce(
         );
       }
     }
-    // go-to-k/cdkd#8546: the replicated automated backups the delete leaves,
-    // read before it (the instance lists them only while it exists). The
-    // identity describe is reused; a separate one only for a record that
-    // declares a replication region, so an ordinary delete pays nothing.
+    // Read replicated backups before the delete: the instance lists them only while it exists.
     let replicated: ReplicatedBackup[] = [];
     try {
       const described =
@@ -225,7 +194,6 @@ export async function deleteDBInstanceOnce(
         safeMsg`Could not read the replicated backups of DBInstance ${logicalId}: ${describeAwsFailure(readError).summary}`
       );
     }
-    // Issue #5155: as on the DBCluster delete above.
     const sendDelete = () =>
       this.getClient().send(
         new DeleteDBInstanceCommand({
@@ -236,20 +204,16 @@ export async function deleteDBInstanceOnce(
           ...deleteAutomatedBackupsInput(properties),
         })
       );
-    // go-to-k/cdkd#7933: a joined delete is latched only once its wait
-    // confirms it, so a wrong join keeps the protection restore.
+    // Latch a joined delete only once its wait confirms it, so a wrong join keeps the protection
+    // restore.
     let joinedInFlight = false;
     try {
       if (finalSnapshotId && flip.flippedOffByThisRun && !flip.deleteAccepted) {
-        // Issue #5184: waits, then retries a delete AWS refuses as not `available`.
         await this.deleteInstanceAfterProtectionFlip(logicalId, physicalId, sendDelete);
       } else {
         await sendDelete();
       }
     } catch (deleteError) {
-      // go-to-k/cdkd#7933: a delete already under way (an earlier attempt
-      // whose wait failed) is waited on, not failed; under a final snapshot
-      // only when it is taking cdkd's snapshot of this instance.
       if (
         !(await joinsInFlightDelete(
           deleteError,
@@ -262,10 +226,8 @@ export async function deleteDBInstanceOnce(
       joinedInFlight = true;
       this.logger.debug(safeMsg`DBInstance ${logicalId} is already deleting; waiting for it`);
     }
-    // AWS took the delete: see `deleteDBClusterOnce`.
     if (!joinedInFlight) flip.deleteAccepted = true;
-    // Not the identifier: it embeds the physical id, which may be secret-derived
-    // (#4111). It is `<sanitized physical id>-final-<UTC timestamp>` (docs/cli-destroy.md).
+    // Do not log the snapshot identifier: it embeds the physical id, which may be secret-derived.
     if (finalSnapshotId) {
       this.logger.info(
         `Deleting DBInstance ${logicalId} with a final snapshot (DeletionPolicy: Snapshot)`
@@ -274,25 +236,18 @@ export async function deleteDBInstanceOnce(
 
     this.logger.debug(`Successfully initiated deletion of DBInstance ${logicalId}`);
 
-    // Wait for instance to be fully deleted
     await this.waitForInstanceDeleted(
       logicalId,
       physicalId,
-      // go-to-k/cdkd#8728: an explicit larger --resource-timeout raises it.
       sdkWaitCapMs('AWS::RDS::DBInstance', RDS_DELETE_WAIT_MS)
     );
     flip.deleteAccepted = true;
     const left = replicatedBackupsWarning(logicalId, replicated, context?.maskSecrets);
     if (left !== undefined) this.logger.warn(left);
   } catch (error) {
-    // go-to-k/cdkd#6655: the identity refusals, already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) {
-      // Raised before any write. A deletion-protection flip an EARLIER
-      // attempt made (latched on the record) is not put back: the
-      // compensation re-enables BY NAME, and the resource under the name is
-      // not proven ours -- another one (a mismatch), or unconfirmed (an
-      // answer without the id). Said instead, so the stripped guard is not
-      // silent (#1978 / #2204). No value is printed.
+      // Do not re-enable deletion protection here: it goes by name, and the instance under it is
+      // not proven ours.
       if (flip.flippedOffByThisRun && !flip.deleteAccepted) {
         flip.flippedOffByThisRun = false;
         this.logger.warn(
@@ -307,8 +262,6 @@ export async function deleteDBInstanceOnce(
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {
-        // go-to-k/cdkd#4606: a journaled orphan already gone settles with
-        // exit 0, so say so once. Masked by the caller's printing bag.
         this.logger.info(
           safeMsg`  RDS DB instance ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );
@@ -334,11 +287,8 @@ export async function deleteDBInstanceOnce(
 }
 
 /**
- * go-to-k/cdkd#7933: the DB instance's reads for `joinsInFlightDelete`.
- * Measured on #7933: a second delete is refused with `InvalidDBInstanceState`,
- * or with `DBSnapshotAlreadyExists` when it names the same final snapshot
- * (also after the instance is gone); the describe can read `available` or
- * `backing-up` for 10-20 s after AWS took the first delete.
+ * A second delete can fail with DBSnapshotAlreadyExists; describe may read available for 10-20 s
+ * after AWS takes a delete.
  */
 export function dbInstanceInFlightSite(
   this: RDSProvider,
@@ -388,11 +338,6 @@ export function dbInstanceInFlightSite(
   };
 }
 
-/**
- * Issues #5155 / #5184: the final-snapshot delete after a `--remove-protection`
- * flip (deleteAfterProtectionFlipWithFinalSnapshot owns the wait, the retry
- * and their bounds).
- */
 export async function deleteInstanceAfterProtectionFlip(
   this: RDSProvider,
   logicalId: string,
@@ -418,20 +363,8 @@ export async function deleteInstanceAfterProtectionFlip(
 }
 
 /**
- * go-to-k/cdkd#6655 (D1): a DB instance delete addresses the instance BY
- * IDENTIFIER, and an identifier freed by a delete can be taken again by
- * another instance. With a `DbiResourceId` recorded, one
- * `DescribeDBInstances` must answer with it, or the delete is refused
- * (`RecordedIdentityMismatchError`) before any write: no protection flip,
- * no `DeleteDBInstance`, no final snapshot. Returns that describe (the
- * latest, after a mismatch's re-read) for the delete's own reads to reuse.
- *
- * No usable `DbiResourceId` recorded (a legacy, masked or secret-reference
- * value): `undefined` with NO read, the by-identifier delete as before. The
- * not-found fault propagates to the delete's idempotent not-found path; a
- * denied read is the non-retryable `deniedIdentityReadRefusal`; any other
- * failure to the retry classifiers. A response with no instance of
- * this identifier carries no id, and refuses (`assertRecordedIdentity`).
+ * Identifiers are reusable: verify the recorded DbiResourceId before any write, including the
+ * protection flip.
  */
 export async function readRecordedInstanceIdentity(
   this: RDSProvider,
@@ -446,8 +379,6 @@ export async function readRecordedInstanceIdentity(
     try {
       instance = await this.describeDBInstance(physicalId);
     } catch (error) {
-      // go-to-k/cdkd#6655: a denied read refuses, non-retryably, naming the
-      // permission; every other failure keeps its path.
       throw (
         deniedIdentityReadRefusal(error, {
           label: 'RDS DB instance',

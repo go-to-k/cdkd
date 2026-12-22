@@ -3,10 +3,8 @@ import { waitUnlessInterrupted } from './handler-settle.js';
 type Model = Record<string, unknown>;
 
 /**
- * EC2 can still be draining the last secondary address when Cloud Control
- * reports SUCCESS (#8336). Confirm the clear without repeating the update.
- * A cleared gateway omits both fields. Require a gateway model so that a
- * missing response cannot confirm an empty list.
+ * EC2 may still drain secondary addresses after SUCCESS; require a model so a missing response
+ * cannot confirm an empty list.
  */
 export async function confirmNatClear(
   model: Model,

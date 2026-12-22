@@ -62,14 +62,6 @@ const READBACK_KEYS: readonly string[] = [
   'Tags',
 ];
 
-/**
- * AWS Kinesis Stream Provider
- *
- * Implements resource provisioning for AWS::Kinesis::Stream using the Kinesis SDK.
- * WHY: The CC API polls with exponential backoff (1s->2s->4s->8s->10s) for stream
- * creation, but we can poll DescribeStream directly with shorter intervals (2s),
- * eliminating the CC API intermediary overhead and reducing total wait time.
- */
 export class KinesisStreamProvider implements ResourceProvider {
   client: KinesisClient | undefined;
   createClient: KinesisClient | undefined;
@@ -88,19 +80,11 @@ export class KinesisStreamProvider implements ResourceProvider {
         'StreamEncryption',
         'DesiredShardLevelMetrics',
         'MaxRecordSizeInKiB',
-        // go-to-k/cdkd#2762: on `CreateStream`, and on update through
-        // `reconcileDistributionStrategy`.
         'RecordDistributionStrategy',
       ]),
     ],
   ]);
 
-  /**
-   * `WarmThroughputMiBps` stays on the Cloud Control route by maintainer
-   * decision (go-to-k/cdkd#1695, closed as not planned): AWS refuses it on an
-   * account without the minimum throughput billing commitment, so no integ can
-   * prove an SDK wiring delivers it.
-   */
   unhandledByDesign = new Map<string, ReadonlyMap<string, string>>([
     [
       'AWS::Kinesis::Stream',
@@ -249,8 +233,6 @@ export class KinesisStreamProvider implements ResourceProvider {
     unsettled?: {
       forceUpsert: boolean;
       beforeWrite: () => void;
-      // go-to-k/cdkd#5498: the tag keys an accepted AddTagsToStream added that
-      // the record lacked.
       afterAdded?: (keys: string[]) => void;
     }
   ): Promise<void> {
@@ -304,7 +286,6 @@ export class KinesisStreamProvider implements ResourceProvider {
     return unsettledInTransition.call(this, physicalId, _logicalId, _resourceType, names);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return READBACK_KEYS;
   }

@@ -13,13 +13,6 @@ import { EcsTaskRunnerError } from './types.js';
 
 const execFileAsync = promisify(execFile);
 
-/**
- * Build the directed graph for `dependsOn` ordering. Each container is
- * a node; an edge `A -> B` means A must start AFTER B. graphlib's
- * topological sort returns B before A so the start loop walks the array
- * in correct order. Cyclic graphs are rejected up front with the
- * offending cycle named.
- */
 export function buildDependencyGraph(containers: ResolvedEcsContainer[]): graphlib.Graph {
   const g = new graphlib.Graph({ directed: true });
   for (const c of containers) g.setNode(c.name);
@@ -38,19 +31,6 @@ export function buildDependencyGraph(containers: ResolvedEcsContainer[]): graphl
 }
 
 export function topoSort(g: graphlib.Graph, containers: ResolvedEcsContainer[]): string[] {
-  // Layered topological sort with template-order tiebreak. Each node's
-  // depth = max(depth of nodes it depends on) + 1; nodes with no
-  // dependencies are at depth 0. Sorting by (depth, templateIndex)
-  // guarantees dependencies are listed before dependents (valid topo
-  // order) AND that siblings at the same depth follow the user's
-  // template order. The pre-fix double-sort (`topsort.reverse().sort()`)
-  // re-ranked globally by template index and could violate topo order
-  // when an adversarial template listed a dependent BEFORE its
-  // dependency.
-  //
-  // Edges point dependent -> dependency; a node's depth is one more
-  // than the max depth of any node it points to. Cycles are rejected up
-  // front in `buildDependencyGraph`, so memoized recursion terminates.
   const depth = new Map<string, number>();
   const computeDepth = (name: string): number => {
     const cached = depth.get(name);
@@ -81,13 +61,6 @@ export function topoSort(g: graphlib.Graph, containers: ResolvedEcsContainer[]):
     });
 }
 
-/**
- * Await the dependency conditions for one container. Walks the
- * container's `dependsOn` list in order, blocking on each according to
- * its condition. START is a no-op when the dependency is already in
- * `startedByName` (graphlib has already ordered dependencies before
- * dependents).
- */
 export async function awaitDependencies(
   container: ResolvedEcsContainer,
   started: Map<string, { id: string; container: ResolvedEcsContainer }>
@@ -101,7 +74,6 @@ export async function awaitDependencies(
     }
     switch (dep.condition) {
       case 'START':
-        // already started — the topological order guarantees this.
         break;
       case 'COMPLETE':
         await waitForContainerExit(entry.id);
@@ -122,13 +94,6 @@ export async function awaitDependencies(
   }
 }
 
-/**
- * Poll `docker inspect --format '{{.State.Health.Status}}'` until the
- * container reports `healthy`, capped at 5 minutes (AWS-side ECS uses
- * the user-declared interval × retries × startPeriod budget but we keep
- * a fixed local cap so a hung healthcheck doesn't block teardown
- * indefinitely).
- */
 async function waitForContainerHealthy(containerId: string, displayName: string): Promise<void> {
   const logger = getLogger().child('ecs-runner');
   const deadline = Date.now() + 5 * 60 * 1000;
@@ -148,7 +113,6 @@ async function waitForContainerHealthy(containerId: string, displayName: string)
       }
     } catch (err) {
       if (err instanceof EcsTaskRunnerError) throw err;
-      // `docker inspect` may transiently fail right after start; log and retry.
       logger.debug(`docker inspect on '${displayName}' failed: ${(err as Error).message}`);
     }
     await sleep(1000);
@@ -158,20 +122,12 @@ async function waitForContainerHealthy(containerId: string, displayName: string)
   );
 }
 
-/** What one `docker inspect` says about a container's lifecycle and health. */
 export interface ContainerState {
-  /** Docker's `State.Status`: `running`, `exited`, `dead`, ... */
   status: string;
   exitCode: number;
-  /** `starting` / `healthy` / `unhealthy`; absent with no health check. */
   health?: string;
 }
 
-/**
- * One `docker inspect` of a container's state, shared by the `HEALTHY`
- * dependency wait above and `run-task --detach`'s health wait
- * (go-to-k/cdkd#8403). Throws a `DockerRunnerError` when the inspect fails.
- */
 export async function readContainerState(
   containerId: string,
   timeoutMs?: number
@@ -220,11 +176,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((res) => setTimeout(res, ms));
 }
 
-/**
- * Stream `docker logs -f <id>` with `[<container-name>]` prefixes on
- * every line. A trailing partial line is written when the follower is
- * stopped or drained.
- */
 export function streamContainerLogs(
   containerName: string,
   containerId: string

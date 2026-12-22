@@ -16,14 +16,7 @@ import { SETTLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, CLUSTER_AVAILABLE_MAX_WAIT_MS }
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
-/**
- * Poll until each change AWS accepted reads back, so the observed baseline the
- * engine captures after update() does not record the old value (phantom
- * drift). No key: no call. The change was accepted, so the cap (the tighter
- * of `maxWaitMs` and what the resource deadline leaves) is a warning naming
- * the keys still old, not a failure. The baseline then keeps that old value,
- * which outlives the change landing, so the warning says how to refresh it.
- */
+/** A timeout here is a warning, not a failure: AWS already accepted the change. */
 export async function waitForApplied<T>(
   this: DocDBProvider,
   logicalId: string,
@@ -69,20 +62,12 @@ export async function describeDBInstance(this: DocDBProvider, dbInstanceIdentifi
   return response.DBInstances?.[0];
 }
 
-/**
- * Issue #1160: wait out a member instance's transition (`transitional`) after
- * its cluster's security groups or port changed. Only that transition is
- * waited out: a member in a lasting state (maintenance, upgrading,
- * storage-optimization, ...) or deleted out of band does not hold the update,
- * as CloudFormation reports the cluster updated in those cases too.
- */
 export async function waitForMemberAfterClusterChange(
   this: DocDBProvider,
   dbInstanceIdentifier: string,
   clusterLogicalId: string,
   transitional: ReadonlySet<string>,
   change: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
@@ -99,27 +84,18 @@ export async function waitForMemberAfterClusterChange(
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
-  // The member's identifier is the physical id of ANOTHER resource, which
-  // this cluster's masking bag does not cover (it can be secret-derived), so
-  // only the cluster's logical id is named.
+  // Don't name the member: its id may be secret-derived and this masking bag doesn't cover it.
   throw new Error(
     safeMsg`Timed out waiting for a member instance of DocDB DBCluster ${clusterLogicalId} to finish applying its new ${change}`
   );
 }
 
-/**
- * A cluster read inside an update wait (issues #5411, #5419). A vanished
- * cluster or a terminal status (`isTerminalDbWaitStatus`) never reaches the
- * awaited state, so fail now rather than after the 30-minute budget.
- */
 export function requireClusterWhileWaiting(
   this: DocDBProvider,
   cluster: DBCluster | undefined,
   logicalId: string,
   change: string
 ): DBCluster {
-  // A deleted cluster usually throws DBClusterNotFoundFault from the describe
-  // itself; this arm covers an empty `DBClusters` list.
   if (cluster === undefined) {
     throw new Error(
       safeMsg`DescribeDBClusters returned no cluster for DocDB DBCluster ${logicalId} while waiting for its new ${change}`
@@ -133,17 +109,12 @@ export function requireClusterWhileWaiting(
   return cluster;
 }
 
-/**
- * Wait until the cluster is out of `modifying` and reports `port` (issue
- * #1160). `available` alone can still read before the port change starts;
- * the port cannot.
- */
+/** `available` alone can read before the port change starts. */
 export async function waitForClusterPortApplied(
   this: DocDBProvider,
   dbClusterIdentifier: string,
   logicalId: string,
   port: number,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBCluster', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
@@ -164,18 +135,12 @@ export async function waitForClusterPortApplied(
   throw new Error(`Timed out waiting for DocDB DBCluster ${logicalId} to apply its new port`);
 }
 
-/**
- * Wait until the cluster is out of `modifying` AND reports exactly `expected` as
- * its VPC security groups, all `active` (issue #1160). Being out of
- * `modifying` alone can still read before the group swap has started; the
- * group statuses cannot.
- */
+/** Not `modifying` alone can read before the SG swap starts; also check group statuses. */
 export async function waitForSecurityGroupsApplied(
   this: DocDBProvider,
   dbClusterIdentifier: string,
   logicalId: string,
   expected: readonly string[],
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBCluster', 1_800_000)
 ): Promise<void> {
   const want = [...new Set(expected)].sort().join(' ');
@@ -192,8 +157,6 @@ export async function waitForSecurityGroupsApplied(
       .map((group) => group.VpcSecurityGroupId ?? '')
       .sort()
       .join(' ');
-    // `modifying` is the swap's own transition; any lasting state (backing-up,
-    // maintenance, ...) is not this change's to wait out.
     const settled =
       cluster.Status !== 'modifying' &&
       groups.every((group) => group.Status === 'active') &&
@@ -210,11 +173,6 @@ export async function waitForSecurityGroupsApplied(
   );
 }
 
-/**
- * Issues #5155 / #5184: the final-snapshot delete after a `--remove-protection`
- * flip (deleteAfterProtectionFlipWithFinalSnapshot owns the wait, the retry
- * and their bounds).
- */
 export async function deleteAfterProtectionFlip(
   this: DocDBProvider,
   logicalId: string,
@@ -239,18 +197,10 @@ export async function deleteAfterProtectionFlip(
   });
 }
 
-/**
- * Wait for a DocDB DBCluster to become available. DocDB's SDK does not ship
- * a `waitUntilDBClusterAvailable` waiter (only DBInstance has waiters), so
- * Status is polled with exponential backoff. A terminal status
- * (`isTerminalDbWaitStatus`) fails at once rather than after the
- * 30-minute budget (issue #5426).
- */
 export async function waitForClusterAvailable(
   this: DocDBProvider,
   logicalId: string,
   dbClusterIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBCluster', CLUSTER_AVAILABLE_MAX_WAIT_MS),
   signal?: AbortSignal
 ): Promise<void> {
@@ -265,7 +215,6 @@ export async function waitForClusterAvailable(
     this.logger.debug(`DocDB DBCluster ${dbClusterIdentifier} status: ${status}`);
 
     if (status === 'available') return;
-    // Issue #5426: a terminal status never becomes 'available'.
     if (isTerminalDbWaitStatus(status)) {
       throw new Error(
         safeMsg`DocDB DBCluster ${logicalId} entered status ${status ?? ''} while being created, which it does not leave on its own`
@@ -281,14 +230,10 @@ export async function waitForClusterAvailable(
   );
 }
 
-/**
- * Wait for a DBCluster to be deleted (no SDK waiter — manual poll).
- */
 export async function waitForClusterDeleted(
   this: DocDBProvider,
   logicalId: string,
   dbClusterIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBCluster', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
@@ -316,16 +261,10 @@ export async function waitForClusterDeleted(
   throw new Error(`Timed out waiting for DocDB DBCluster ${logicalId} to be deleted`);
 }
 
-/**
- * Wait for a DocDB DBInstance to become available. A terminal status
- * (`isTerminalDbWaitStatus`) fails at once rather than after the
- * 30-minute budget (issue #5426).
- */
 export async function waitForInstanceAvailable(
   this: DocDBProvider,
   logicalId: string,
   dbInstanceIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBInstance', 1_800_000),
   signal?: AbortSignal
 ): Promise<void> {
@@ -340,7 +279,6 @@ export async function waitForInstanceAvailable(
     this.logger.debug(`DocDB DBInstance ${dbInstanceIdentifier} status: ${status}`);
 
     if (status === 'available') return;
-    // Issue #5426: a terminal status never becomes 'available'.
     if (isTerminalDbWaitStatus(status)) {
       throw new Error(
         safeMsg`DocDB DBInstance ${logicalId} entered status ${status ?? ''} while being created, which it does not leave on its own`
@@ -359,7 +297,6 @@ export async function waitForInstanceAvailable(
 export async function waitForInstanceDeleted(
   this: DocDBProvider,
   dbInstanceIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();

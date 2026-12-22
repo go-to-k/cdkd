@@ -42,17 +42,11 @@ export async function deleteService(
   this.logger.debug(`Deleting ECS service ${logicalId}: ${physicalId}`);
   const client = this.getClient();
 
-  // go-to-k/cdkd#7372: with identical parameters `CreateService` hands back
-  // the ACTIVE service already holding the name, so a construct renamed with
-  // an explicit `ServiceName` (its new logical id created before this one is
-  // deleted) leaves two records of one service. Deleting it would remove the
-  // service the surviving record describes. The cluster must match too: a
-  // short-format service ARN does not name it, and a redacted one names no
-  // cluster at all.
+  // CreateService can return an existing service, so two records may share it; do not delete one
+  // that a surviving record holds.
   const holder = isRedactedRecordedValue(properties?.['Cluster'])
     ? undefined
     : survivingHolderOfPhysicalId(resourceType, logicalId, physicalId, (record) =>
-        // go-to-k/cdkd#8038: one representation on both sides.
         isDeepStrictEqual(
           scalarText(record.properties?.['Cluster']),
           scalarText(properties?.['Cluster'])
@@ -65,10 +59,7 @@ export async function deleteService(
     return;
   }
 
-  // go-to-k/cdkd#3952: a redacted Cluster names no cluster, and the
-  // not-found arms below read a miss as "already deleted". The long-format
-  // service ARN (the physicalId) carries the cluster name, so that is used
-  // first; only a short-format ARN, which does not, leaves nothing to address.
+  // A redacted Cluster must not be used: a miss would read as already deleted.
   const recordedCluster = properties?.['Cluster'];
   let cluster: string | undefined;
   if (isRedactedRecordedValue(recordedCluster)) {
@@ -80,15 +71,10 @@ export async function deleteService(
   } else {
     cluster = recordedCluster as string | undefined;
   }
-  // go-to-k/cdkd#4946: set once the scale-down is accepted, so a refused
-  // `DeleteService` is never read as a whole survivor.
   let stripped = false;
-  // go-to-k/cdkd#5664: the scale-down found the service NOT ACTIVE (an
-  // earlier attempt deleted it), so only the INACTIVE wait remains.
   let alreadyDeleted = false;
 
   try {
-    // First scale down to 0
     try {
       await client.send(
         new UpdateServiceCommand({
@@ -97,12 +83,10 @@ export async function deleteService(
           desiredCount: 0,
         })
       );
-      // A service its record already sets to 0 is what the record describes.
       const recordedCount = properties?.['DesiredCount'];
       stripped = !(recordedCount === 0 || recordedCount === '0');
       this.logger.debug(`Scaled down ECS service ${physicalId} to 0`);
     } catch (error) {
-      // If service not found during scale down, it's already gone
       if (this.isServiceNotFoundException(error)) {
         const clientRegion = await client.config.region();
         assertRegionMatch(
@@ -115,11 +99,8 @@ export async function deleteService(
         this.logger.debug(
           `ECS service ${physicalId} not found during scale down, skipping deletion`
         );
-        // go-to-k/cdkd#5664: NOT ACTIVE is not gone. A service an earlier
-        // attempt already deleted is still DRAINING, and what depends on it
-        // must not be deleted before it is INACTIVE: skip the delete and
-        // fall through to the wait below (outside this try, so its failure
-        // is not re-wrapped as a delete failure).
+        // NOT ACTIVE is not gone: the service may be DRAINING, so still wait for INACTIVE before
+        // dependents are deleted.
         if (!this.isServiceNotActiveException(error)) return;
         alreadyDeleted = true;
       } else {
@@ -127,7 +108,6 @@ export async function deleteService(
       }
     }
 
-    // Then force delete
     if (!alreadyDeleted) {
       await client.send(
         new DeleteServiceCommand({
@@ -143,8 +123,6 @@ export async function deleteService(
       const clientRegion = await client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`ECS service ${physicalId} not found, skipping deletion`);
-      // NOT ACTIVE (#5664): already deleted and possibly still DRAINING,
-      // so it falls through to the wait below instead of returning.
       if (!this.isServiceNotActiveException(error)) return;
     } else {
       const cause = error instanceof Error ? error : undefined;
@@ -160,10 +138,8 @@ export async function deleteService(
             cause
           )
       );
-      // A missing CLUSTER means the service is gone too, so it stays readable
-      // as already deleted; any other `NotFound` class (a Service Connect
-      // `NamespaceNotFoundException` from the scale-down UpdateService) is
-      // not this service's.
+      // A missing cluster means the service is gone; other NotFound classes (e.g.
+      // `NamespaceNotFoundException`) do not.
       const failure = this.isClusterNotFoundException(error)
         ? wrapped
         : markNotGoneOnNotFoundClass(error, wrapped);
@@ -171,37 +147,12 @@ export async function deleteService(
     }
   }
 
-  // go-to-k/cdkd#5664: DeleteService returns while the service is still
-  // DRAINING. Wait for INACTIVE before reporting it deleted, as
-  // CloudFormation does, so nothing that depends on it is deleted first.
   await this.waitForServiceInactive(logicalId, physicalId, cluster, resourceType);
 }
 
 /**
- * Wait for a deleted ECS service to reach `INACTIVE` (go-to-k/cdkd#5664).
- *
- * `DeleteService` (with `force`) returns while the service is still
- * `DRAINING`. CloudFormation waits for `INACTIVE` before it reports the
- * service deleted; cdkd returned at once, so a dependent's delete ran
- * against a live service. Measured: an `AWS::ECS::Gateway`'s cluster
- * association stayed `DISASSOCIATING` and the gateway delete was refused
- * ("Cannot delete gateway with active cluster associations") while the
- * service with a gateway connector drained; after `INACTIVE` (~42s for a
- * desiredCount-0 service) the disassociation and the gateway delete were
- * immediate. Every SDK-routed service waits, not only one with a connector:
- * a draining service also holds task ENIs, target-group registrations and
- * Cloud Map instances that its dependents' deletes run into, and waiting
- * is what CloudFormation does for every service.
- *
- * Like the other destroy waits (NAT gateway, Kinesis), this runs whatever
- * the deploy wait mode: `--no-wait` / `CDKD_NO_WAIT` is a deploy-time flag.
- * The cap is the create/update wait's: 600s, lifted (never lowered) by an
- * explicit `--resource-timeout`. Running out THROWS, marked delete-started
- * and non-retryable — a warning would let the destroy delete the
- * service's dependents against a still-draining service, which is the
- * defect this wait exists for, and a retry would re-run the same wait.
- * The service counts as gone once DescribeServices reports it `INACTIVE`,
- * reports it `MISSING`, or its cluster is gone.
+ * Runs even under `--no-wait`. A timeout must throw, not warn, or dependents are deleted while the
+ * service is still DRAINING.
  */
 export async function waitForServiceInactive(
   this: ECSProvider,
@@ -229,9 +180,6 @@ export async function waitForServiceInactive(
       lastStatus = status ?? 'unknown';
     } catch (error) {
       if (this.isClusterNotFoundException(error)) return;
-      // Anything else (a throttle, a denial) ends the wait as a failed
-      // delete; the deploy engine's retry re-enters `deleteService`, whose
-      // scale-down then sees the service NOT ACTIVE and comes back here.
       const readFailure = new ProvisioningError(
         `Failed to confirm ECS service ${logicalId} deletion: ${error instanceof Error ? error.name : 'unknown error'}`,
         resourceType,
@@ -265,10 +213,6 @@ export async function getServiceAttribute(
 ): Promise<unknown> {
   const client = this.getClient();
 
-  // physicalId is the service ARN (what createService stores). DescribeServices
-  // scopes to the default cluster unless a cluster is given, so a Service in a
-  // non-default cluster would come back MISSING; derive the cluster from the
-  // ARN so the lookup is scoped correctly (issue #1170).
   const response = await client.send(
     new DescribeServicesCommand({
       cluster: clusterNameFromServiceArn(physicalId),
@@ -288,18 +232,6 @@ export async function getServiceAttribute(
   }
 }
 
-// ─── Helpers ────────────────────────────────────────────────────
-
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via ECS's
- * `TagResource` / `UntagResource` APIs. ECS uses lowercase camelCase
- * (`{ key, value }`) for tags. Resource ARN identifies the cluster /
- * service / task definition. Both sides are read through `planTagDiff`
- * (go-to-k/cdkd#3994): an unreadable record untags nothing.
- *
- * `log` is the calling update's masked sink (issue #2177): the ARN embeds
- * the cluster or service name, which can be secret-derived.
- */
 export async function applyTagDiff(
   this: ECSProvider,
   resourceArn: string,

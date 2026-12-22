@@ -9,16 +9,6 @@ import { displacedPhysicalIdShown } from '../nested-child-journal.js';
 import type { FailedOperation } from '../rollback-executor.js';
 import { redactOperationsForJournal } from './rollback.js';
 
-/**
- * go-to-k/cdkd#3252: the create result for a CREATE an earlier run of this
- * stack sent through Cloud Control and stopped waiting for, which completed
- * in AWS (`engine.resumedCreates`, filled at deploy start). Taken only when
- * this CREATE goes through Cloud Control too, its identifier is not a name
- * (see below), and it would send exactly the bag that one sent (compared as
- * the journal recorded it): a resource made from another bag is not what
- * this deploy wants. One not taken becomes a proven orphan at the deploy's
- * success (`orphanUntakenResumes`). `undefined` means "create as usual".
- */
 export async function resumeAbandonedCreate(
   engine: DeployEngine,
   args: {
@@ -41,9 +31,7 @@ export async function resumeAbandonedCreate(
   if (args.createdVia !== 'cc-api' || typeof reader.resumeCreatedResource !== 'function') {
     return undefined;
   }
-  // The resolver offers only an identifier it proved unique (an AWS-minted
-  // component, `ccIdentifierIsUnique`): a NAME may since belong to someone
-  // else, and is never taken over (go-to-k/cdkd#4180, #4705).
+  // Only a proven-unique identifier is taken over: a NAME may now belong to someone else.
   const probe: FailedOperation = {
     logicalId,
     changeType: 'CREATE',
@@ -54,8 +42,6 @@ export async function resumeAbandonedCreate(
     probe,
   ]) as FailedOperation[];
   const sentNow = redacted?.attemptedProperties;
-  // As JSON, which is what the journal holds: prototypes and undefined
-  // members do not survive the write, so they do not count here either.
   const asJson = (value: unknown): unknown =>
     value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as unknown);
   if (!isDeepStrictEqual(asJson(sentNow), asJson(resumed.attemptedProperties))) {
@@ -66,12 +52,9 @@ export async function resumeAbandonedCreate(
     );
     return undefined;
   }
-  // A sibling may have taken the key since the journal was settled.
   refuseHeldCreateKey(logicalId, resourceType, resumed.identifier, 'success');
   let result: Awaited<ReturnType<ResourceProvider['create']>>;
   try {
-    // Through the engine's retry, like the create it stands in for: a
-    // throttled read retries rather than failing the deploy.
     result = await engine.withRetry(
       () =>
         reader.resumeCreatedResource!(
@@ -89,19 +72,15 @@ export async function resumeAbandonedCreate(
       args.createProvider
     );
   } catch (error) {
-    // Only a resource that is GONE is created again; any other read failure
-    // leaves it standing, and a create beside it would duplicate it.
     if ((error as { resumedResourceGone?: unknown }).resumedResourceGone !== true) throw error;
-    // Nothing is left to orphan: the success settle drops the request.
     resumed.gone = true;
     engine.logger.warn(
       safeMsg`${logicalId}: the resource the earlier CREATE made no longer exists; creating it as usual.`
     );
     return undefined;
   }
-  // The token stays in the journal until the state record holding the
-  // resource is saved: the success settle drops it then, and a run that dies
-  // first leaves it for the next one, which finds the resource in state.
+  // The token stays journaled until the state holding the resource is saved, so if this run dies
+  // first the next run can still find the resource.
   resumed.taken = true;
   const shown =
     displacedPhysicalIdShown(

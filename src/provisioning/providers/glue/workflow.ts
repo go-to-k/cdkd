@@ -39,7 +39,6 @@ import { generatedNameFor } from '../../resource-name.js';
 import { workflowReadResourceAbsence } from './absence.js';
 import { WORKFLOW_KEYS } from './readback-keys.js';
 
-/** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function workflowWrapMaskedError(
   this: GlueWorkflowProvider,
   mask: MaskerFn,
@@ -58,13 +57,11 @@ export function workflowGetClient(this: GlueWorkflowProvider): GlueClient {
   return this.client;
 }
 
-/** The main create's client (issue #4639); see {@link newGlueClients}. */
 export function workflowGetCreateClient(this: GlueWorkflowProvider): GlueClient {
   this.getClient();
   return this.createClient as GlueClient;
 }
 
-/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
 export function workflowCreatePreflight(
   this: GlueWorkflowProvider,
   logicalId: string,
@@ -72,15 +69,10 @@ export function workflowCreatePreflight(
   properties: Record<string, unknown>,
   _context?: CreateContext
 ) {
-  // go-to-k/cdkd#7366: `Name` is optional; CloudFormation generates one, as
-  // the sibling Job / Crawler / Trigger do.
   const name =
     (properties['Name'] as string | undefined) ??
     generatedNameFor('AWS::Glue::Workflow', logicalId);
 
-  // Glue Workflow Tags may arrive as a CFn tag map OR a `{Key,Value}[]` list;
-  // a malformed one is refused before any call (go-to-k/cdkd#4073). The key
-  // is elided when there are no tags.
   const tags = desiredGlueTags(properties['Tags'], resourceType, logicalId);
   return { name, tags };
 }
@@ -92,7 +84,6 @@ export async function workflowCreate(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -154,7 +145,6 @@ export async function workflowUpdate(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // Issue #2177 -- the recorded name is a needle too after a rotated secret.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -162,13 +152,10 @@ export async function workflowUpdate(
   );
   const { value: v } = log;
   log.debug(`Updating Glue Workflow ${logicalId}: ${v(physicalId)}`);
-  // go-to-k/cdkd#4073: a malformed desired Tags is refused before any call.
   desiredGlueTags(properties['Tags'], resourceType, logicalId, physicalId);
 
   try {
-    // A full replace: a field left out here is CLEARED on AWS, which is how a
-    // property removed from the template is reset, as CloudFormation does
-    // (issue #1160). Never fill an absent field from `previousProperties`.
+    // UpdateWorkflow clears omitted fields; never fill them from previousProperties.
     await this.getClient().send(
       new UpdateWorkflowCommand({
         Name: physicalId,
@@ -184,9 +171,6 @@ export async function workflowUpdate(
       })
     );
 
-    // `UpdateWorkflow` does not carry tags: reconcile them out of band. Tags
-    // used to be dropped here, so a template or `drift --revert` tag change
-    // never reached AWS (go-to-k/cdkd#4073).
     await applyGlueTagDiff(
       this.getClient(),
       () => this.buildWorkflowArn(physicalId),
@@ -225,11 +209,8 @@ export async function workflowDelete(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting Glue Workflow ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#2613: the physical id is a NAME, so a client in another
-  // region than the state record would delete a same-named
-  // workflow cdkd does not manage. Refuse before any call, not only
-  // on NotFound; the client's region is resolved only when there is one
-  // to compare with.
+  // The id is a name: check the region before any call, or a same-named workflow elsewhere gets
+  // deleted.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -262,9 +243,8 @@ export async function workflowDelete(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFound` as already deleted; only the typed not-found above means
+    // gone.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
@@ -282,18 +262,6 @@ export async function workflowGetAttribute(
   return undefined;
 }
 
-/**
- * Read AWS-current Workflow shape via `GetWorkflow`. Surfaces every
- * user-controllable top-level CFn key with always-emit placeholders
- * (PR #145):
- *  - `Description` → `?? ''`
- *  - `DefaultRunProperties` → `?? {}`
- *  - `MaxConcurrentRuns` → omitted when AWS reports `undefined` (no
- *    AWS-side default to anchor a placeholder against; cdkd state may
- *    legitimately leave this unset)
- *  - `Tags` → `?? []` (filtered against `aws:cdk:path` and the rest of
- *    the `aws:`-prefixed reserved space)
- */
 export async function workflowReadCurrentState(
   this: GlueWorkflowProvider,
   physicalId: string,
@@ -322,14 +290,12 @@ export async function workflowReadCurrentState(
     result['MaxConcurrentRuns'] = workflow.MaxConcurrentRuns;
   }
 
-  // Tags via separate GetTags(ResourceArn) call.
   const arn = await this.buildWorkflowArn(physicalId);
   let tags: Array<{ Key: string; Value: string }> = [];
   try {
     const tagResp = await this.getClient().send(new GetTagsCommand({ ResourceArn: arn }));
     tags = normalizeAwsTagsToCfn(tagResp.Tags);
   } catch (err) {
-    // Best-effort — `GetTags` failure should not abort the drift read.
     this.logger.debug(
       `GetTags failed for Glue Workflow ${physicalId}: ${describeAwsFailure(err).detail}`
     );
@@ -355,22 +321,10 @@ export async function workflowImport(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // `DescribeStackResources` or the template's physical-name property; a
-  // workflow reaching here needs an explicit `--resource` override.
+  // No aws:cdk:path tag lookup: AWS rejects `aws:` tags, so none can match.
   return null;
 }
 
-/**
- * The workflow ARN `GetTags` needs. The partition is derived from the
- * client's region (issue #1815): the literal `arn:aws:` is structurally valid
- * everywhere, so in `aws-cn` / `aws-us-gov` nothing rejected it — `GetTags`
- * was simply aimed at an ARN naming no workflow, and the best-effort catch
- * below reads a failure there as EMPTY tags. A commercial region still derives to `aws`,
- * so commercial output is unchanged byte for byte.
- */
 export async function buildWorkflowArn(
   this: GlueWorkflowProvider,
   workflowName: string
@@ -403,7 +357,6 @@ export async function getAccountId(this: GlueWorkflowProvider): Promise<string> 
 }
 
 export const workflowMethods = {
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => WORKFLOW_KEYS,
   readResourceAbsence: workflowReadResourceAbsence,
   buildWorkflowArn,

@@ -31,46 +31,8 @@ import {
 import type { ResourceState } from '../../types/state.js';
 
 /**
- * `desired` with each position the RECORD holds `***` masked too, for every
- * top-level key the persist walk masked as a redaction (go-to-k/cdkd#7050)
- * and whose template has provably not moved since (go-to-k/cdkd#4451's
- * fingerprints), so the plan does not read the mask as a change on every
- * deploy. The persist walk masks a leaf it cannot attribute (a secret under
- * the value scan's floor beside a value-bearing part), which the plan side,
- * holding no secret, cannot reproduce: without this the leaf is a perpetual
- * UPDATE, a REPLACEMENT on a create-only property, which the stateful
- * preflight refuses forever.
- *
- * Only where EVERY test holds, so a real change is never hidden:
- * - the record holds the mask in that key, and the desired value does not
- *   (a desired mask is the `NoEcho` comparison's, already equal or not);
- * - the template's value there spells a `{{resolve:...}}` reference (the
- *   precondition of a redaction mask);
- * - the record's fingerprint of the UNRESOLVED template value is present, not
- *   refused, and equal to today's;
- * - the record's fingerprint of the value's resolved INPUTS (parameters,
- *   referenced attributes, conditions; go-to-k/cdkd#4543) is present and
- *   equal to today's;
- * - every input other than `{{resolve:...}}` text was resolved and hashed,
- *   or, where the key reads a parameter a nested child's parent passed as
- *   `secret`, the record's keyed MACs of those values equal today's
- *   (`cdkd:passed`, bound to the same proven input fingerprint);
- * - every plain `{{resolve:ssm:...}}` reference the template value spells
- *   resolved to the public value the record hashed (`publicReferences`;
- *   absent, unknown or unrecorded reads as moved). A secret's value is not
- *   compared, as in CloudFormation.
- * A key whose inputs cannot prove it either way (an input kept as written or
- * unknown here, no input fingerprint recorded) is UNPROVABLE (#7050 review):
- * where the plan's own value holds a mask too (it cannot see the value
- * either), it compares masked, and is reported to `onUnprovable` (the plan
- * warns, naming the resource and the key), and so does a plan value in the
- * clear whose template spells a `{{resolve:...}}`; a plan value with no mask
- * whose template spells none, or whose record mask is a `NoEcho` leaf's, is
- * compared as is (the engine settles it by readback).
- * A hashed input or a passed-secret MAC that moved is never masked, and a key
- * the `NoEcho` comparison already masked wherever the record is needs nothing.
- * Only the positions holding the mask are masked on the desired side; every
- * other leaf of the key is compared as before.
+ * Masks desired where the record holds `***`, else a perpetual diff or replacement; a change the
+ * fingerprints prove must stay visible.
  */
 export async function maskUnmovedRedactionMasks(
   record: ResourceState,
@@ -91,16 +53,8 @@ export async function maskUnmovedRedactionMasks(
   for (const key of Object.keys(current)) {
     if (!Object.hasOwn(desired, key) || !Object.hasOwn(rawDesired, key)) continue;
     if (!holdsMaskLeaf(current[key])) continue;
-    // A desired value already carrying a mask is the `NoEcho` comparison's,
-    // unless the record masked the key WHOLE: a nested child's read of a
-    // masked parameter plans as `a-***` against a stored `***` (#7050 review).
     if (holdsMaskLeaf(desired[key]) && !isMaskLeaf(current[key])) continue;
-    // A desired side already masked wherever the record is (a `NoEcho`
-    // comparison's `***` its value MAC proved) leaves nothing to mask, nor to
-    // warn of (#7050 review).
     if (equalJson(maskedWhere(current[key], desired[key]), desired[key])) continue;
-    // The template's value spells a reference, or reads one through a
-    // parameter or attribute: either way the fingerprints below are the proof.
     if (
       dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 &&
       !readsAnyInput(rawDesired[key])
@@ -118,20 +72,11 @@ export async function maskUnmovedRedactionMasks(
       now = undefined;
     }
     const comparable = bound !== undefined && now !== undefined;
-    // A hashed input that moved is a proven change: compared as is.
     if (comparable && splitInputFingerprint(now!).input !== splitInputFingerprint(bound!).input) {
       continue;
     }
-    // An input kept AS WRITTEN (a secret-class or `NoEcho` parameter, a
-    // tainted attribute) hashes the same whatever its value, and an unknown
-    // one leaves no fingerprint: equal fingerprints prove nothing then. A
-    // parameter the parent passed as `secret` is proven by its value MACs
-    // instead (bound to today's inputs, every other one resolved and hashed);
-    // `movedMaskedProperties` reports the key moved when they differ, and
-    // reads no usable MAC unmoved and warns of it (#7050 review). Short of
-    // any proof the key is UNPROVABLE (#7050 review): comparing the mask
-    // with the plan's value would be a change on every deploy, a replacement
-    // the stateful preflight refuses forever, so it reads unmoved, warned of.
+    // As-written (secret, `NoEcho`) or unknown inputs make equal fingerprints prove nothing;
+    // comparing the mask then would differ forever.
     let concrete = false;
     try {
       concrete = (await fingerprinter.concrete?.(key)) === true;
@@ -147,23 +92,11 @@ export async function maskUnmovedRedactionMasks(
       if (verdict === 'confirmed') {
         if (!comparable) continue;
       } else if (isUnverifiedPassedSecret(verdict)) {
-        // As `movedMaskedProperties` reads it: unmoved with equal inputs, or
-        // with none recorded (re-baselined there), and warned of there.
         if (now === undefined) continue;
       } else if (verdict === 'n/a') {
         unprovable = true;
       }
-      // `'none'`: reported by `movedMaskedProperties` (`onUnverified`).
     }
-    // Unprovable, with a value the plan holds (no mask text of its own): the
-    // record's mask is then not the plan's blind spot. A `NoEcho` source's
-    // (a parameter, one whose `NoEcho` was removed, a recovered masked
-    // output) the engine settles by its readback, so it is compared as is.
-    // Only where the template spells no `{{resolve:...}}`, or the record's
-    // mask is a `NoEcho` leaf's (`noEchoLeaves`): otherwise a plan value
-    // holding a reference's text unresolved is the redaction's blind spot. A
-    // `NoEcho` leaf is never masked here, so a value whose `NoEcho` was
-    // removed and changed is seen (#7050 review).
     if (
       unprovable &&
       !mentionsMask(desired[key]) &&
@@ -183,7 +116,6 @@ export async function maskUnmovedRedactionMasks(
   return out ?? desired;
 }
 
-/** Does the template value read a parameter, an attribute or an import (an intrinsic call)? */
 function readsAnyInput(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(readsAnyInput);
   if (value === null || typeof value !== 'object') return false;
@@ -193,12 +125,10 @@ function readsAnyInput(value: unknown): boolean {
   return false;
 }
 
-/** Equal as JSON (`maskedWhere` keeps the key order of the value it copies). */
 function equalJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** `desired` with `SECRET_MASK` at every position `recorded` holds it; shape mismatches mask whole. */
 function maskedWhere(recorded: unknown, desired: unknown): unknown {
   if (isMaskLeaf(recorded)) return SECRET_MASK;
   if (Array.isArray(recorded)) {
@@ -216,28 +146,14 @@ function maskedWhere(recorded: unknown, desired: unknown): unknown {
   return desired;
 }
 
-/** A passed-secret member the plan backfills (go-to-k/cdkd#7050 review). */
 export type PassedSecretBackfill = { fingerprint: string; macs: Record<string, string> };
 
-/**
- * go-to-k/cdkd#7050 review: the plan's side of the keys `movedMaskedProperties`
- * read unmoved with no usable passed-secret MAC (`unverified`). Each is
- * warned of, naming the resource and the key, never a value. A key whose
- * record never held a member (`'absent'`) gets today's member in `backfills`
- * (logical id -> key -> member), which the deploy stamps on the record (the
- * #4451 `rebaselined` precedent), when the run writes (`backfills`), has its
- * MACs, and the member binds to the input fingerprint the record holds or
- * this plan re-baselines; it is then compared from the next deploy on. Short
- * of that, the key is unmoved on every deploy, and said so.
- */
 export async function reportUnverifiedPassedSecrets(args: {
   logicalId: string;
   record: ResourceState;
   unverified: ReadonlyArray<readonly [string, UnverifiedPassedSecret | 'none']>;
   fingerprinter: Partial<BindingFingerprinter> | undefined;
-  /** `undefined`: nothing this run writes (a dry run), so nothing is backfilled. */
   backfills: Map<string, Record<string, PassedSecretBackfill>> | undefined;
-  /** The input fingerprints this same plan re-baselines (key -> fingerprint). */
   rebaselined?: ReadonlyMap<string, string>;
   warn: (message: string) => void;
 }): Promise<void> {
@@ -250,7 +166,6 @@ export async function reportUnverifiedPassedSecrets(args: {
     if (verdict === 'absent' && backfills !== undefined) {
       member = await fingerprinter?.passedSecretMember?.(key).catch(() => undefined);
     }
-    // Bound to the input fingerprint the record holds after this plan's save.
     const expected = inputs.get(key) ?? rebaselined?.get(key);
     if (verdict === 'absent' && backfills === undefined) {
       warn(
@@ -282,17 +197,13 @@ export async function reportUnverifiedPassedSecrets(args: {
   if (stamped.length > 0) backfills!.set(logicalId, Object.fromEntries(stamped));
 }
 
-/** Does the record name a `NoEcho` leaf under top-level `key` (`noEchoLeaves`)? */
 function holdsNoEchoLeafAt(record: ResourceState, key: string): boolean {
   return (noEchoLeavesOf(record) ?? []).some((coordinate) => coordinate[0] === key);
 }
 
 /**
- * go-to-k/cdkd#7050 review: does the record name a `NoEcho` leaf under `key`
- * that `desired` (the `NoEcho` comparison's side) no longer masks, its
- * `NoEcho` source gone? Today's input fingerprint then hashes a value the
- * record never proved it holds, so it is never re-baselined: stamped
- * unsent, it would read a changed value unmoved on every later deploy.
+ * Never re-baseline a key whose masked leaf lost its `NoEcho` source: stamping an unproven value
+ * makes a changed one read unmoved on every later deploy.
  */
 export function holdsStaleNoEchoLeafAt(
   record: ResourceState,

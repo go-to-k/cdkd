@@ -46,14 +46,12 @@ import { descriptionToSend } from './appconfig-environment-restore.js';
 
 const TYPE = 'AWS::AppConfig::Environment';
 
-/** The values `DeleteEnvironment` accepts for `DeletionProtectionCheck`. */
 const DELETION_PROTECTION_CHECKS: ReadonlySet<string> = new Set([
   'ACCOUNT_DEFAULT',
   'APPLY',
   'BYPASS',
 ]);
 
-/** go-to-k/cdkd#8234: the AWS::AppConfig::Environment keys readCurrentState reports whenever set. */
 const ENVIRONMENT_KEYS: readonly string[] = [
   'ApplicationId',
   'Description',
@@ -63,19 +61,8 @@ const ENVIRONMENT_KEYS: readonly string[] = [
 ];
 
 /**
- * AWS AppConfig Environment provider (`AWS::AppConfig::Environment`).
- *
- * Exists because `DeletionProtectionCheck` is a WRITE-ONLY property: AppConfig
- * takes it as a parameter of the `DeleteEnvironment` call and stores it
- * nowhere. CloudFormation passes the template's value into that call; Cloud
- * Control's `DeleteResource` sends only the identifier, so the value was lost
- * and an environment polled within AppConfig's protection window could not be
- * destroyed (go-to-k/cdkd#5875). `delete` reads the value from the recorded
- * properties and forwards it.
- *
- * The physical id is `<ApplicationId>|<EnvironmentId>`, the Cloud Control
- * primary identifier, so records created through either route stay valid; the
- * `Ref` value is the segment after the pipe (`ref-values.ts`).
+ * `DeletionProtectionCheck` is write-only, so delete sends it from state. Physical id is Cloud
+ * Control's `<appId>|<envId>`.
  */
 export class AppConfigEnvironmentProvider implements ResourceProvider {
   private appConfigClient?: AppConfigClient;
@@ -117,7 +104,6 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     }
   }
 
-  /** Split `<appId>|<envId>`; refuses an id that is not that pair. */
   private splitId(
     physicalId: string,
     resourceType: string,
@@ -172,7 +158,6 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     });
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -182,7 +167,6 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /** Every check `create()` makes on the bag before its first AWS call. */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -285,8 +269,6 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
         this.monitorsOf(previousProperties['Monitors']),
         []
       );
-      // go-to-k/cdkd#7538: CloudFormation keeps the live Description on a
-      // removal; only a rollback revert puts back the pre-deploy reading.
       const description = descriptionToSend(
         properties,
         previousProperties,
@@ -345,12 +327,6 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Delete the environment, forwarding the template's `DeletionProtectionCheck`
-   * (from the recorded properties) so `BYPASS` is honored as under
-   * CloudFormation (go-to-k/cdkd#5875). An absent or unrecognised value sends
-   * nothing, which keeps AppConfig's account-level default.
-   */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -407,16 +383,7 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * The environment as AWS holds it, in template shape: the deploy's
-   * `observedProperties` snapshot a rollback revert restores `Description`
-   * from (go-to-k/cdkd#7538), and the drift baseline. `GetEnvironment` omits
-   * `Description` and `Monitors` when the environment has none, so they are
-   * emitted only when present; `Tags` always (a failed read throws rather than
-   * reading as "no tags"). `DeletionProtectionCheck` is a parameter of
-   * `DeleteEnvironment`, stored nowhere, so it is never read back. An empty
-   * `Monitors` the record declares reads back as `[]`.
-   */
+  /** A failed tag read must throw, not read as "no tags". */
   async readCurrentState(
     physicalId: string,
     logicalId: string,
@@ -446,8 +413,8 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
         ...(m.AlarmRoleArn !== undefined && { AlarmRoleArn: m.AlarmRoleArn }),
       }));
     } else if (Array.isArray(properties?.['Monitors'])) {
-      // AWS omits an empty list; a record declaring one reads back `[]`, so
-      // the declared `[]` matches and a monitor added out of band still drifts.
+      // AWS omits an empty list; reading a declared `[]` back as `[]` still catches out-of-band
+      // monitors.
       result['Monitors'] = [];
     }
     try {
@@ -464,17 +431,14 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     return result;
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     return resourceType === 'AWS::AppConfig::Environment' ? ENVIRONMENT_KEYS : [];
   }
 
-  /** `DeletionProtectionCheck` is write-only: nothing reads it back. */
   getDriftUnknownPaths(): string[] {
     return ['DeletionProtectionCheck'];
   }
 
-  /** go-to-k/cdkd#7977: whether AWS holds nothing under `<applicationId>|<environmentId>`. */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -486,8 +450,6 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     if (!/^[A-Za-z0-9]+$/.test(applicationId) || !/^[A-Za-z0-9]+$/.test(environmentId)) {
       return undefined;
     }
-    // A ResourceNotFoundException names the environment or its application,
-    // both segments of the id.
     const client = this.getClient();
     return readAbsenceInRegion(
       client,
@@ -502,20 +464,10 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * Adopt an existing environment. AppConfig names are not unique identifiers
-   * and `ApplicationId` is not recoverable from a name, so only an explicit
-   * `--resource <logicalId>=<ApplicationId>|<EnvironmentId>` is supported (a
-   * bare EnvironmentId, as CloudFormation reports it, is completed from the
-   * resolved `ApplicationId` property, and so is a bare id typed with
-   * `--resource`); the environment's existence is verified with
-   * `GetEnvironment`, so a mismatched pair is skipped as not found.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (input.resourceType !== TYPE || !input.knownPhysicalId) return null;
-    // CloudFormation's PhysicalResourceId for this type is the bare
-    // EnvironmentId; cdkd records `<ApplicationId>|<EnvironmentId>`. Compose it
-    // from the resolved ApplicationId so a CloudFormation migration adopts it.
+    // CloudFormation's physical id is the bare EnvironmentId; cdkd records
+    // `<ApplicationId>|<EnvironmentId>`.
     const applicationIdProp = input.properties['ApplicationId'];
     const physicalId =
       !input.knownPhysicalId.includes('|') &&

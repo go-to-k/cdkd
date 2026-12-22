@@ -2,24 +2,12 @@ import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../types/state.js';
 import { isLegacyHandleId } from '../../provisioning/wait-condition-handle-id.js';
 
-/** Why the row updates, shown by `cdkd diff` and the deploy plan. */
 export const LEGACY_HANDLE_HEAL_REASON =
   'issues a signal URL in place of the placeholder id an earlier cdkd recorded';
 
 /**
- * go-to-k/cdkd#6704: a `AWS::CloudFormation::WaitConditionHandle` recorded
- * before #6694 holds a placeholder id with no URL behind it, and the type has
- * no properties, so no template edit ever re-creates it. When a
- * `AWS::CloudFormation::WaitCondition` in the template waits on the handle —
- * the one case that would otherwise be refused — its row becomes an UPDATE the
- * handle provider carries out by issuing a URL, and the returned ids seed the
- * replacement pass so every reader of the handle's `Ref` is updated after it
- * in the same deploy.
- *
- * Any other reference leaves the handle as it is (the maintainer's call):
- * re-issuing changes every reader, and an EC2 instance whose `UserData`
- * embeds the handle is stopped and started for it, while user data does not
- * run again on a booted instance, so nothing would signal the new URL anyway.
+ * Heal only when a WaitCondition waits on the handle: a new URL changes every reader (EC2
+ * `UserData` means a stop/start).
  */
 export function markLegacyHandleHeals(
   changes: Map<string, ResourceChange>,

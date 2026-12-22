@@ -8,11 +8,6 @@ import {
 import { safeMsg } from '../../../utils/display-safe.js';
 import { type LocalInvokeOptions } from './types.js';
 
-/**
- * Read the event payload from `--event <file>`, `--event-stdin`, or
- * default `{}`. JSON-validated at parse time so a typo doesn't reach
- * the handler as a string blob.
- */
 export async function readEvent(options: LocalInvokeOptions): Promise<unknown> {
   if (options.event && options.eventStdin) {
     throw new Error('--event and --event-stdin are mutually exclusive.');
@@ -32,9 +27,7 @@ export function parseEvent(raw: string, source: string): unknown {
   try {
     return JSON.parse(raw);
   } catch (err) {
-    // V8's `SyntaxError` quotes a window of the payload, so the message names
-    // only the failure's offset and size; V8's text goes to `debug` only
-    // (issue #5254).
+    // V8's `SyntaxError` quotes the payload, so its text goes to `debug` only.
     getLogger().debug(safeMsg`Event payload failed to parse: ${parseFailureDebugDetail(err)}`);
     throw new Error(
       `Failed to parse event payload from ${source} as JSON: ${describeJsonParseFailure(err, utf8ByteLength(raw))}`

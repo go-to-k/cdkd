@@ -1,26 +1,6 @@
 /**
- * go-to-k/cdkd#6146: a keyed MAC of each `NoEcho` parameter value a resource
- * property was last sent, so a write-only property fed by a `NoEcho` parameter
- * is re-sent only when the value changed, as CloudFormation compares the
- * previous parameter values.
- *
- * - The MAC is KMS `GenerateMac` (`HMAC_SHA_256`) under the cdkd-managed HMAC
- *   key ({@link NOECHO_MAC_KEY_ALIAS}) the first deploy needing one creates
- *   (go-to-k/cdkd#7270; `cdkd diff` never creates it). The key never
- *   leaves KMS, so a reader of the state file cannot test a guess against a
- *   stored MAC without `kms:GenerateMac` on that key: unlike a salted hash
- *   kept in state (rejected by #3729 as a confirm oracle), nothing in state
- *   verifies a value.
- * - The message is domain-separated and bound to the stack and the parameter
- *   ({@link noEchoMacMessage}), so a MAC from another stack or parameter never
- *   matches.
- * - One `GenerateMac` per `NoEcho` parameter per run, memoized, the first one
- *   resolving the key's ARN and the rest in parallel. Nothing runs until a
- *   resource that reads a `NoEcho` parameter asks.
- * - No key, no permission, a throttle, a timeout or an AWS Emulator target is
- *   NO MAC: the comparison answers `'none'` and the deploy behaves as before
- *   (the property is re-sent). A failure logs only the error `name`; neither a
- *   value nor a MAC ever reaches a log line or an error message.
+ * Neither a NoEcho value nor a MAC may reach a log line or error message; a failure logs only the
+ * error name.
  */
 import { timingSafeEqual } from 'node:crypto';
 import { GenerateMacCommand, KMSClient } from '@aws-sdk/client-kms';
@@ -45,34 +25,21 @@ import {
 
 export { NOECHO_MAC_KEY_ALIAS };
 
-/** The prefix of a persisted MAC: `kms-hmac-sha256:<keyArn>:<base64 mac>`. */
 const MAC_PREFIX = 'kms-hmac-sha256:';
 
-/** The domain tag of the MAC message, versioned so a future layout never collides. */
 const MAC_DOMAIN = 'cdkd-noecho-mac/v1';
 
-/** `GenerateMac` takes at most 4096 bytes of message. */
 const MAX_MESSAGE_BYTES = 4096;
 
-/** How long the run's MACs may take before the deploy goes on without them. */
 const MAC_TIMEOUT_MS = 10_000;
 
-/** How long to wait before the one retry on a key KMS has just created (go-to-k/cdkd#7270). */
 const NEW_KEY_SETTLE_MS = 2_000;
 
-/** One parameter value's MAC: the key that made it and the 32 MAC bytes. */
 export interface NoEchoMac {
   keyArn: string;
   mac: Buffer;
 }
 
-/**
- * The bytes `GenerateMac` is asked to MAC for `parameter`'s `value` in the
- * stack `binding` names: `cdkd-noecho-mac/v1 \0 <binding> \0 <parameter> \0
- * <s|j> \0 <value>`: `s` and the string, or `j` and the JSON text of
- * anything else (a list parameter). `undefined` when it exceeds the 4096-byte
- * limit (no MAC: the property keeps the re-send).
- */
 export function noEchoMacMessage(
   binding: string,
   parameter: string,
@@ -80,18 +47,15 @@ export function noEchoMacMessage(
 ): Buffer | undefined {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   if (typeof text !== 'string') return undefined;
-  // Type-tagged, so a list's JSON text never collides with an equal string.
   const kind = typeof value === 'string' ? 's' : 'j';
   const message = Buffer.from(`${MAC_DOMAIN}\0${binding}\0${parameter}\0${kind}\0${text}`, 'utf8');
   return message.length > MAX_MESSAGE_BYTES ? undefined : message;
 }
 
-/** The persisted spelling of `mac`. */
 export function formatNoEchoMac(mac: NoEchoMac): string {
   return `${MAC_PREFIX}${mac.keyArn}:${mac.mac.toString('base64')}`;
 }
 
-/** A persisted MAC read back, or `undefined` for anything malformed. */
 export function parseNoEchoMac(text: unknown): NoEchoMac | undefined {
   if (typeof text !== 'string' || !text.startsWith(MAC_PREFIX)) return undefined;
   const rest = text.slice(MAC_PREFIX.length);
@@ -109,31 +73,17 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * go-to-k/cdkd#6209: the member of a property's MAC entry that binds it to the
- * input fingerprint (`inputs-sha256:...`) of the deploy that sent the value,
- * stamped only for a property that reads more than `NoEcho` parameters and
- * whose every other input was resolved and hashed then. No parameter name can
- * spell it (CloudFormation parameter names are alphanumeric), and its value is
- * an OBJECT (`{ fingerprint }`): an older cdkd reads only string members of an
- * entry ({@link noEchoValueMacsOf}), so it never counts it, and every entry
- * it rebuilds or keeps drops it; a record it does not write keeps it beside
- * the MACs it describes.
+ * Must be an object under a non-alphanumeric name: older cdkd reads only string members, and no
+ * CloudFormation parameter can spell it.
  */
 export const NOECHO_MAC_INPUT_BINDING = 'cdkd:inputs';
 
-/** The persisted spelling of a binding member. */
 export interface NoEchoMacInputBinding {
   fingerprint: string;
 }
 
-/** The input-fingerprint prefix a binding must carry (`INPUT_FINGERPRINT_PREFIX`). */
 const BINDING_PREFIX = 'inputs-sha256:';
 
-/**
- * A record's MAC-entry input bindings by property (go-to-k/cdkd#6209), read
- * tolerantly: a malformed member is no binding (the property then settles
- * only as a key reading nothing but `NoEcho` parameters would).
- */
 export function noEchoMacInputBindingsOf(record: unknown): Map<string, string> {
   const read = new Map<string, string>();
   if (!isPlainRecord(record)) return read;
@@ -150,25 +100,14 @@ export function noEchoMacInputBindingsOf(record: unknown): Map<string, string> {
   return read;
 }
 
-/**
- * go-to-k/cdkd#7050: the member of a property's MAC entry holding the MACs of
- * the nested-child parameters the parent passed as `secret` that the property
- * reads, with the input fingerprint of the deploy that sent the value, proven
- * over them (every other input resolved and hashed). Stamped only for a key
- * the record holds masked, beside the same save's input fingerprint. Like
- * {@link NOECHO_MAC_INPUT_BINDING}, an OBJECT no parameter name can spell: an
- * older cdkd never reads it and drops it from an entry it rebuilds, which the
- * next deploy reads as no MAC (backfilled while its input fingerprint holds).
- */
+/** Must be an object under a name no parameter can spell, so older cdkd never reads it as a MAC. */
 export const PASSED_SECRET_MACS = 'cdkd:passed';
 
-/** The persisted spelling of a {@link PASSED_SECRET_MACS} member. */
 export interface PassedSecretMacsMember {
   fingerprint: string;
   macs: Record<string, string>;
 }
 
-/** A record's {@link PASSED_SECRET_MACS} members by property, read tolerantly (malformed: absent). */
 export function passedSecretMacsOf(
   record: unknown
 ): Map<string, { fingerprint: string; macs: Map<string, string> }> {
@@ -191,35 +130,22 @@ export function passedSecretMacsOf(
 }
 
 /**
- * The member a save leaves for a key whose passed-secret MACs it drops (a
- * failed update, a record written with no template): it reads as malformed,
- * so the key never reads as a record that never had one (and is never
- * backfilled, go-to-k/cdkd#7050 review).
+ * Reads as malformed, so a key whose passed-secret MACs were dropped never looks like one that had
+ * none (which gets backfilled).
  */
 export const DROPPED_PASSED_SECRET_MACS: Readonly<{ fingerprint: string }> = Object.freeze({
   fingerprint: 'cdkd:dropped',
 });
 
-/** The record's raw {@link PASSED_SECRET_MACS} member of `key`, whatever its shape (`undefined`: none). */
 export function rawPassedSecretMember(record: unknown, key: string): unknown {
   if (!isPlainRecord(record)) return undefined;
   const field = (record as { noEchoValueMacs?: unknown }).noEchoValueMacs;
   if (!isPlainRecord(field) || !Object.hasOwn(field, key)) return undefined;
   const entry = field[key];
-  // An entry of any other shape is malformed: a member it may have held is unreadable.
   if (!isPlainRecord(entry)) return DROPPED_PASSED_SECRET_MACS;
   return Object.hasOwn(entry, PASSED_SECRET_MACS) ? entry[PASSED_SECRET_MACS] : undefined;
 }
 
-/**
- * go-to-k/cdkd#7050: what `key`'s passed-secret MACs say. `'absent'`: the
- * record holds no member for it (a record written before they existed, or
- * with no MAC key), whatever this run's MACs. `'unavailable'`: a member, and
- * no MAC this run for a parameter it reads. `'unusable'`: a member not bound
- * to `fingerprint` (today's input fingerprint, proven over `parameters`), not
- * naming exactly `parameters`, malformed or under another key. Else whether
- * every MAC is equal.
- */
 export type PassedSecretMacVerdict =
   | 'confirmed'
   | 'changed'
@@ -244,13 +170,6 @@ export function passedSecretMacVerdict(
   return verdict === 'none' ? 'unusable' : verdict;
 }
 
-/**
- * go-to-k/cdkd#7050 review: `record` with each of `members` (the plan's
- * backfill of a key whose record held no passed-secret member) written into
- * its `noEchoValueMacs` entry, beside the entry's other members. Only for a
- * key still holding none, and only bound to the input fingerprint the record
- * holds for it. A new record object; `record` is not touched.
- */
 export function withPassedSecretBackfill(
   record: ResourceState,
   members: Readonly<Record<string, PassedSecretMacsMember>>
@@ -280,12 +199,6 @@ export function withPassedSecretBackfill(
     : record;
 }
 
-/**
- * The plan's and the deploy's {@link PassedSecretMacSources}: `parameters`
- * (the passed-secret names, `passedSecretParametersOf`) read by a template
- * value under `conditions`, and the verdict against `macs` (the run's MACs,
- * made on the first verdict asked; `undefined` when the run has none).
- */
 export function passedSecretMacSources(
   parameters: ReadonlySet<string>,
   conditions: Readonly<Record<string, boolean>> | undefined,
@@ -306,12 +219,6 @@ export function passedSecretMacSources(
   };
 }
 
-/**
- * go-to-k/cdkd#7050: the parameters of a nested child the parent passed as
- * `secret` (`passedParameterClasses`) and bound: the ones the input walk keeps
- * as written for that class alone. A `NoEcho` one (declared, or `inherited`
- * from the parent's) is left to the `NoEcho` MACs. Empty outside a nested child.
- */
 export function passedSecretParametersOf(args: {
   template: { Parameters?: unknown };
   parameterValues: Readonly<Record<string, unknown>>;
@@ -335,14 +242,6 @@ export function passedSecretParametersOf(args: {
   return names;
 }
 
-/**
- * A record's `noEchoValueMacs`, read tolerantly: a malformed field, entry or
- * value is absent (no MAC: the property keeps the re-send). Only string
- * members are read: the input binding ({@link NOECHO_MAC_INPUT_BINDING}) is
- * an object, read by {@link noEchoMacInputBindingsOf}; a STRING member of
- * that name is malformed and counts here, so the entry names another
- * parameter set and gives no verdict.
- */
 export function noEchoValueMacsOf(record: unknown): Map<string, Map<string, string>> {
   const read = new Map<string, Map<string, string>>();
   if (!isPlainRecord(record)) return read;
@@ -359,17 +258,6 @@ export function noEchoValueMacsOf(record: unknown): Map<string, Map<string, stri
   return read;
 }
 
-/**
- * What the recorded MACs of one property say about today's values:
- *
- * - `'confirmed'` — every parameter the property reads has a recorded MAC
- *   under the same key, equal (constant time) to today's: the value it was
- *   last sent is the value it would be sent now.
- * - `'changed'` — the same, with at least one MAC different: a value moved.
- * - `'none'` — no verdict (no MAC on either side, another key after a key
- *   change, or a different parameter set): the caller keeps its behaviour
- *   without one.
- */
 export type NoEchoMacVerdict = 'confirmed' | 'changed' | 'none';
 
 export function noEchoMacVerdict(
@@ -391,7 +279,6 @@ export function noEchoMacVerdict(
   return differs ? 'changed' : 'confirmed';
 }
 
-/** The persisted entry for a property reading `parameters`, or `undefined` unless every one has a MAC. */
 export function noEchoValueMacsFor(
   parameters: readonly string[],
   current: ReadonlyMap<string, NoEchoMac> | undefined
@@ -406,7 +293,6 @@ export function noEchoValueMacsFor(
   return Object.fromEntries(entries) as Record<string, string>;
 }
 
-/** The slice of a KMS client this module calls (a test double implements it). */
 export interface NoEchoMacClient {
   send(
     command: GenerateMacCommand,
@@ -418,37 +304,21 @@ export interface NoEchoMacClient {
   destroy(): void;
 }
 
-/** What {@link NoEchoValueMacs} needs from its caller. */
 export interface NoEchoValueMacsOptions {
-  /** The stack's region: the key lives where the stack is bootstrapped. */
   region: string;
-  /** The stack the MAC is bound to (read when the first MAC is made). */
   binding: () => string;
-  /** The bound parameter values, by name. */
   values: Readonly<Record<string, unknown>>;
-  /** The `NoEcho` parameter names (a nested child's inherited ones too). */
   parameters: ReadonlySet<string>;
   logger: { debug(message: string): void; info(message: string): void };
-  /** Builds the KMS client; a real one in the stack's region by default. */
   client?: () => NoEchoMacClient;
-  /**
-   * go-to-k/cdkd#7270: creates the key when the first `GenerateMac` finds
-   * none (a deploy only); {@link ensureNoEchoMacKeyForDeploy} by default.
-   */
   ensureKey?: () => Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }>;
-  /** `'diff'`: a failure is logged at debug in the preview's words, not the deploy's. */
   purpose?: 'deploy' | 'diff';
 }
 
-/**
- * One deploy's (or diff's) MACs of its `NoEcho` parameter values, made on the
- * first {@link macs} call and memoized for the run.
- */
 export class NoEchoValueMacs {
   private pending: Promise<ReadonlyMap<string, NoEchoMac> | undefined> | undefined;
   private result: ReadonlyMap<string, NoEchoMac> | undefined;
   private readonly options: NoEchoValueMacsOptions;
-  /** A round found no key and was not allowed to create one. */
   private keyMissing = false;
   private createChained = false;
 
@@ -457,11 +327,8 @@ export class NoEchoValueMacs {
   }
 
   /**
-   * The run's MACs by parameter name, or `undefined` when there are none.
-   * Never rejects. go-to-k/cdkd#7270: only a caller about to create or update
-   * a resource passes `createKey` (never the plan, a `--dry-run` or `cdkd
-   * diff`), so a missing key is created by a deploy that provisions: a round
-   * that found no key without it is made again once such a caller asks.
+   * Never rejects. Pass createKey only when about to create or update a resource, never from the
+   * plan, --dry-run or diff.
    */
   macs(options: { createKey?: boolean } = {}): Promise<ReadonlyMap<string, NoEchoMac> | undefined> {
     const createKey = options.createKey === true;
@@ -487,7 +354,6 @@ export class NoEchoValueMacs {
     );
   }
 
-  /** The MACs once {@link macs} has settled (the save reads them synchronously). */
   settled(): ReadonlyMap<string, NoEchoMac> | undefined {
     return this.result;
   }
@@ -517,18 +383,14 @@ export class NoEchoValueMacs {
         for (const mac of failure.macs.values()) noteNoEchoMacKeyUsed(mac.keyArn);
       return failure.macs;
     }
-    // NotFound: no alias. KMSInvalidState: it names a key pending deletion.
+    // KMSInvalidStateException: the alias names a key pending deletion.
     const noUsableKey =
       failure.error === 'NotFoundException' || failure.error === 'KMSInvalidStateException';
     if (this.options.purpose !== 'diff' && noUsableKey) {
-      // go-to-k/cdkd#7270: no key in this account and region yet. Only a
-      // provisioning caller creates it; the plan's round says nothing.
       if (!createKey) {
         this.keyMissing = true;
         return undefined;
       }
-      // `ensureNoEchoMacKey` reports its own failure. The MACs are made with
-      // the key it names, not through an alias just created.
       const ensured = await (
         this.options.ensureKey ??
         (() => ensureNoEchoMacKeyForDeploy({ region, report: (m) => logger.info(m) }))
@@ -553,8 +415,6 @@ export class NoEchoValueMacs {
     }
     const name = failure.error;
     if (this.options.purpose === 'diff') {
-      // A read-only diff role often lacks the permission the deploy role
-      // has: the preview says so at debug and compares as before.
       logger.debug(
         safeMsg`cdkd diff: NoEcho value MACs unavailable (${name} from kms:GenerateMac on ${NOECHO_MAC_KEY_ALIAS} in ${region}); the preview does not compare them`
       );
@@ -566,11 +426,6 @@ export class NoEchoValueMacs {
     return undefined;
   }
 
-  /**
-   * One round of MACs under `keyId`: the first call resolves it to the key's
-   * ARN, the rest name that ARN, so every MAC of the run comes from the same
-   * key. `error` (a name, never a message) when the first call failed.
-   */
   private async attempt(
     keyId: string,
     messages: ReadonlyArray<[string, Buffer]>
@@ -596,8 +451,7 @@ export class NoEchoValueMacs {
       const [first, ...rest] = messages;
       const head = await generate(keyId, first![1]);
       if (head === undefined) return { macs: undefined };
-      // Settled one by one: a parameter whose call failed (a throttle) has no
-      // MAC, and only a property reading it loses its verdict and its entry.
+      // allSettled: one failed (throttled) call must cost only that parameter's MAC.
       const tail = await Promise.allSettled(
         rest.map(([, message]) => generate(head.keyArn, message))
       );
@@ -636,18 +490,12 @@ export class NoEchoValueMacs {
   }
 }
 
-/** An error's `name` when it is a plain identifier, never its message. */
 function errorNameOf(error: unknown, aborted: boolean): string {
   if (aborted) return 'TimeoutError';
   const raw = (error as { name?: unknown } | null)?.name;
   return typeof raw === 'string' && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(raw) ? raw : 'Error';
 }
 
-/**
- * What the MAC message binds a stack by: its stack instance id when the record
- * has one, else its name and region (a legacy stack, forever). The deploy and
- * `cdkd diff` derive it alike, so a MAC one stamps the other can compare.
- */
 export function noEchoMacBinding(
   stackInstanceId: string | undefined,
   stackName: string,
@@ -658,20 +506,10 @@ export function noEchoMacBinding(
     : `legacy\0${stackName}\0${region}`;
 }
 
-/**
- * The run's {@link NoEchoValueMacs}, or `undefined` when the template declares
- * no `NoEcho` parameter (and no nested-child parameter inherits one): such a
- * stack never builds a KMS client.
- */
 export function createNoEchoValueMacs(args: {
   template: { Parameters?: unknown };
   parameterValues: Readonly<Record<string, unknown>>;
   inherited?: ReadonlySet<string>;
-  /**
-   * go-to-k/cdkd#7050: a nested child's passed-secret parameters
-   * ({@link passedSecretParametersOf}): MACed with the same key and message,
-   * read only by a masked key's passed-secret verdict and stamp.
-   */
   passedSecret?: ReadonlySet<string>;
   stackName: string;
   region: string;
@@ -699,11 +537,6 @@ export function createNoEchoValueMacs(args: {
   });
 }
 
-/**
- * The NoEcho parameters `templateValue` reads, sorted, or `[]` with no
- * sources. The ONE answer to "which MACs does this property need", for the
- * save, the deploy's comparison and `cdkd diff`.
- */
 export function noEchoMacParametersOf(
   templateValue: unknown,
   sources: NoEchoPositionSources | undefined
@@ -713,23 +546,8 @@ export function noEchoMacParametersOf(
 }
 
 /**
- * The save's stamp (go-to-k/cdkd#6146): `persisted` with its `noEchoValueMacs`
- * rebuilt when `writtenBag` (the in-memory record's `properties`) was written
- * by this deploy, one entry per top-level property of `templateProps` that
- * reads a `NoEcho` parameter and has every MAC in `current`. A property in
- * `kept` (the provider left it unsent, go-to-k/cdkd#6140's stop-gap) keeps
- * its previous entry, which still describes what AWS holds, its input
- * binding included. A record this deploy did not write (a skip, a failed
- * update) carries its field as it was.
- *
- * `inputBindings` (go-to-k/cdkd#6209): per property, the input fingerprint
- * THIS deploy resolved it with, present only when every non-`NoEcho` input
- * was resolved and hashed; a rebuilt entry carries it beside its MACs, so the
- * binding is always the one of the deploy whose value the MACs describe. It
- * is stamped only while equal to the input fingerprint `persisted` itself
- * holds for the key (`maskedPropertyInputFingerprints`, stamped by the same
- * save): that stamp refuses a template whose text holds a secret's value, so
- * the binding never hashes one either.
+ * Stamp a binding only if it equals the record's input fingerprint, which is never hashed from
+ * secret-bearing template text.
  */
 export function withNoEchoValueMacs(
   persisted: ResourceState,
@@ -742,9 +560,6 @@ export function withNoEchoValueMacs(
   passedSecrets?: ReadonlyMap<string, PassedSecretMacsMember>
 ): ResourceState {
   if (!isWrittenFromDeployedTemplate(writtenBag)) return persisted;
-  // go-to-k/cdkd#7050 review: a key whose record held a passed-secret member
-  // never reads as one that held none (the backfill fires once per record):
-  // with no new member, the save carries the previous one, or a dropped one.
   const droppedPassed = (field: unknown): Array<[string, Record<string, unknown>]> =>
     isPlainRecord(field)
       ? Object.keys(field)
@@ -752,7 +567,6 @@ export function withNoEchoValueMacs(
           .map((key) => [key, { [PASSED_SECRET_MACS]: { ...DROPPED_PASSED_SECRET_MACS } }])
       : [];
   if (templateProps === undefined) {
-    // Written, with no template to read: nothing vouches for a carried entry.
     if (persisted.noEchoValueMacs === undefined) return persisted;
     const { noEchoValueMacs: _dropped, ...without } = persisted;
     const tombstones = droppedPassed(_dropped);
@@ -763,7 +577,6 @@ export function withNoEchoValueMacs(
     ) as ResourceState;
   }
   const previous = noEchoValueMacsOf(persisted);
-  // Read only when a kept entry or a binding needs them.
   let previousBindings: Map<string, string> | undefined;
   let stamped: ReadonlyMap<string, string> | undefined;
   type Entry = Record<string, string | NoEchoMacInputBinding | PassedSecretMacsMember>;
@@ -771,25 +584,17 @@ export function withNoEchoValueMacs(
   const withBinding = (entry: Record<string, string>, fingerprint: string | undefined): Entry =>
     fingerprint === undefined ? entry : { ...entry, [NOECHO_MAC_INPUT_BINDING]: { fingerprint } };
   for (const key of Object.keys(templateProps)) {
-    // go-to-k/cdkd#7050: this deploy's passed-secret MACs of the key, only
-    // while bound to the input fingerprint this same save stamps for it (so
-    // only for a key it records masked, its inputs hashed from no secret).
     const passed = passedSecrets?.get(key);
     const previousPassed = rawPassedSecretMember(persisted, key);
     if (passed !== undefined || previousPassed !== undefined) {
       stamped ??= maskedPropertyInputFingerprintsOf(persisted);
     }
-    // Unsent, the previous member (still what AWS was last sent with, or
-    // unusable: never read as absent, go-to-k/cdkd#7050 review).
     const carriedPassed: Entry =
       previousPassed === undefined
         ? {}
         : { [PASSED_SECRET_MACS]: previousPassed as PassedSecretMacsMember };
-    // Sent with no new member (no MAC this run): the previous member only
-    // while bound to the input fingerprint this save stamps, so still what
-    // was sent. One bound to an older fingerprint would read unusable on
-    // every deploy; the key is left with none, which the next run holding
-    // the MACs backfills once (go-to-k/cdkd#7050 review).
+    // Carry the old member only if bound to this save's fingerprint: a stale one reads unusable on
+    // every deploy, while none gets backfilled.
     const sentCarried: Entry =
       isPlainRecord(previousPassed) &&
       typeof previousPassed['fingerprint'] === 'string' &&
@@ -806,8 +611,6 @@ export function withNoEchoValueMacs(
       continue;
     }
     if (kept?.has(key) === true) {
-      // Unsent: today's passed-secret MACs describe nothing AWS holds, so the
-      // key carries its previous member, as its `NoEcho` MACs (go-to-k/cdkd#7050).
       const before = previous.get(key);
       if (before !== undefined) {
         previousBindings ??= noEchoMacInputBindingsOf(persisted);

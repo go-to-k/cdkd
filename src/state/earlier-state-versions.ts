@@ -1,24 +1,11 @@
-/**
- * go-to-k/cdkd#4705: read a stack record's EARLIER versions (noncurrent
- * versions of its `state.json` on a versioned state bucket). Read-only: it
- * never deletes, so it is not a version purge (`s3-noncurrent-version-purge.ts`
- * owns those).
- */
 import { GetObjectCommand, ListObjectVersionsCommand, type S3Client } from '@aws-sdk/client-s3';
 import { LISTING_ENCODING_TYPE, decodeListingKey } from '../utils/s3-listing-keys.js';
 
-/** One earlier version of a stack record: its `resources` map, and when it was written. */
 export interface EarlierStateRecord {
   resources: Record<string, unknown>;
-  /** The version's `LastModified` (epoch ms). */
   writtenAt?: number;
 }
 
-/**
- * The `resources` maps of `key`'s newest `max` versions, newest first, read in
- * parallel. A version whose body will not parse as a record is skipped; any
- * request error throws.
- */
 export async function readEarlierStateResources(
   s3: S3Client,
   bucket: string,
@@ -56,7 +43,6 @@ export async function readEarlierStateResources(
           ...(v.LastModified instanceof Date && { writtenAt: v.LastModified.getTime() }),
         };
       } catch {
-        // Not a record: proves nothing.
         return undefined;
       }
     })
@@ -64,21 +50,15 @@ export async function readEarlierStateResources(
   return read.filter((r): r is EarlierStateRecord => r !== undefined);
 }
 
-/**
- * go-to-k/cdkd#2346: might `key` have any version or delete marker at all?
- * `false` only on a listing that shows none; a failed listing answers `true`,
- * so a warning about kept versions is never suppressed by a denial. Read-only,
- * like the rest of this module: `cdkd state destroy` asks it before warning
- * that it kept a legacy record's history.
- */
+/** A failed listing answers true, so a denial never suppresses the kept-versions warning. */
 export async function keyMayHaveVersions(
   s3: S3Client,
   bucket: string,
   owner: () => Promise<{ ExpectedBucketOwner?: string }>,
   key: string
 ): Promise<boolean> {
-  // `owner` is resolved INSIDE the try: the caller runs after a finished
-  // delete and must not see a rejection from here.
+  // Resolve `owner` inside the try: the caller runs after a finished delete and must not see a
+  // rejection.
   try {
     const listed = await s3.send(
       new ListObjectVersionsCommand({
@@ -89,8 +69,6 @@ export async function keyMayHaveVersions(
         MaxKeys: 1,
       })
     );
-    // Any row at all: an exact-key row is history, and a row for a longer key
-    // sharing the prefix proves nothing either way, so it counts.
     const rows = (listed.Versions ?? []).length + (listed.DeleteMarkers ?? []).length;
     return rows > 0 || listed.IsTruncated === true;
   } catch {
@@ -99,12 +77,8 @@ export async function keyMayHaveVersions(
 }
 
 /**
- * go-to-k/cdkd#2346: the next-level directory names under `prefix` (which
- * must end in `/`) that hold ANY version or delete marker, every page. A
- * version listing rather than `ListObjectsV2`, which lists current objects
- * only and so misses a directory whose keys all sit behind delete markers --
- * exactly a removed region whose `state.json` history is still kept. Errors
- * propagate; the caller treats a failed scan as "unknown".
+ * ListObjectVersions, not ListObjectsV2: the latter misses directories whose keys are all behind
+ * delete markers.
  */
 export async function listVersionedSubdirectories(
   s3: S3Client,
@@ -134,7 +108,6 @@ export async function listVersionedSubdirectories(
       if (segment !== '') out.push(segment);
     }
     if (listed.IsTruncated !== true) return out;
-    // A truncated page without a marker would loop forever on the same page.
     if (listed.NextKeyMarker === undefined) {
       throw new Error('a truncated version listing returned no NextKeyMarker');
     }

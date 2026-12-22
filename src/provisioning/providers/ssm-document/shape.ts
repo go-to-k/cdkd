@@ -1,14 +1,6 @@
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { AttachmentsSource, DocumentRequires } from '@aws-sdk/client-ssm';
 
-/**
- * Pure helpers for `AWS::SSM::Document` (go-to-k/cdkd#8052): how a template
- * value becomes the Systems Manager request, and how the response reads back
- * in CloudFormation's property shape. Mirrors CloudFormation's
- * `DocumentModelTranslator` (aws-cloudformation-resource-providers-ssm).
- */
-
-/** The properties `UpdateDocument` writes, which only `UpdateMethod: NewVersion` updates in place. */
 export const NEW_VERSION_PROPERTIES = [
   'Content',
   'Attachments',
@@ -17,33 +9,15 @@ export const NEW_VERSION_PROPERTIES = [
   'TargetType',
 ] as const;
 
-/**
- * The properties whose change CloudFormation's handler refuses as a
- * create-only change (`NotUpdatable`, so CloudFormation replaces the
- * document) unless `UpdateMethod` is `NewVersion`. `Requires` is in this set
- * but not in {@link NEW_VERSION_PROPERTIES}: no Systems Manager API updates
- * it, and under `NewVersion` the handler ignores its change.
- */
 export const REPLACE_METHOD_PROPERTIES = [...NEW_VERSION_PROPERTIES, 'Requires'] as const;
 
-/** Whether `properties` asks for an in-place version on a change (`UpdateMethod: NewVersion`). */
 export function isNewVersionUpdate(properties: Record<string, unknown>): boolean {
-  // The same reading as the diff's `ssmDocumentChangeReplaces`: anything but
-  // `NewVersion` is the default `Replace`.
   return properties['UpdateMethod'] === 'NewVersion';
 }
 
-/** Why {@link documentContent} could not build the request's content. */
 export class DocumentContentError extends Error {}
 
-/**
- * The `Content` string CreateDocument / UpdateDocument take. A template may
- * give the document as a string (sent as it is) or as an object, which is
- * serialized in the declared `DocumentFormat` (JSON when absent, its schema
- * default), as CloudFormation's handler does. An object under `TEXT` cannot
- * be serialized: CloudFormation fails it ("Document format not supported";
- * cfn-verdict: ssm-document-text-object-content).
- */
+/** cfn-verdict: ssm-document-text-object-content). */
 export function documentContent(content: unknown, format: unknown): string {
   if (typeof content === 'string') return content;
   if (content === null || typeof content !== 'object') {
@@ -58,12 +32,6 @@ export function documentContent(content: unknown, format: unknown): string {
   );
 }
 
-/**
- * The document content `GetDocument` returned, in the template's shape: a
- * JSON or YAML document is parsed back to an object (what CDK synthesizes and
- * what the Cloud Control read model reports), a `TEXT` one, or one that does
- * not parse, stays a string.
- */
 export function readContent(content: string | undefined, format: string | undefined): unknown {
   if (content === undefined) return undefined;
   try {
@@ -89,10 +57,6 @@ const optionalString = (value: unknown): string | undefined =>
       ? undefined
       : String(value);
 
-/**
- * `Requires` as CreateDocument takes it, `undefined` when absent or empty
- * (CloudFormation's `translateRequires` sends none for an empty list).
- */
 export function requiresParameter(value: unknown): DocumentRequires[] | undefined {
   if (!Array.isArray(value) || value.length === 0) return undefined;
   return value.filter(isRecord).map((entry) => {
@@ -103,7 +67,6 @@ export function requiresParameter(value: unknown): DocumentRequires[] | undefine
   });
 }
 
-/** `Attachments` as CreateDocument / UpdateDocument take them, `undefined` when absent or empty. */
 export function attachmentsParameter(value: unknown): AttachmentsSource[] | undefined {
   if (!Array.isArray(value) || value.length === 0) return undefined;
   return value.filter(isRecord).map((entry) => {
@@ -117,7 +80,6 @@ export function attachmentsParameter(value: unknown): AttachmentsSource[] | unde
   });
 }
 
-/** `DescribeDocument`'s `Requires`, in the template's shape. */
 export function readRequires(
   requires: readonly DocumentRequires[] | undefined
 ): Array<Record<string, string>> {

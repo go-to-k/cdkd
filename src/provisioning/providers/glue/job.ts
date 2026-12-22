@@ -49,7 +49,6 @@ import {
 import { jobReadResourceAbsence } from './absence.js';
 import { JOB_KEYS } from './readback-keys.js';
 
-/** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function jobWrapMaskedError(
   this: GlueJobProvider,
   mask: MaskerFn,
@@ -68,7 +67,6 @@ export function jobGetClient(this: GlueJobProvider): GlueClient {
   return this.client;
 }
 
-/** The main create's client (issue #4639); see {@link newGlueClients}. */
 export function jobGetCreateClient(this: GlueJobProvider): GlueClient {
   this.getClient();
   return this.createClient as GlueClient;
@@ -84,7 +82,6 @@ export function jobGetStsClient(this: GlueJobProvider): STSClient {
   return this.stsClient;
 }
 
-/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
 export function jobCreatePreflight(
   this: GlueJobProvider,
   logicalId: string,
@@ -92,8 +89,6 @@ export function jobCreatePreflight(
   properties: Record<string, unknown>,
   _context?: CreateContext
 ) {
-  // go-to-k/cdkd#5095: a stack with an instance id generates the name; a
-  // legacy stack keeps the bare logical id.
   const name =
     (properties['Name'] as string | undefined) ?? generatedNameFor('AWS::Glue::Job', logicalId);
   const role = properties['Role'] as string | undefined;
@@ -112,7 +107,6 @@ export function jobCreatePreflight(
       logicalId
     );
   }
-  // go-to-k/cdkd#4073: a malformed Tags is refused before any call.
   const tags = desiredGlueTags(properties['Tags'], resourceType, logicalId);
   return { name, role, command, tags };
 }
@@ -124,7 +118,6 @@ export async function jobCreate(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -177,7 +170,6 @@ export async function jobUpdate(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // Issue #2177 -- the recorded name is a needle too after a rotated secret.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -185,7 +177,6 @@ export async function jobUpdate(
   );
   const { value: v } = log;
   log.debug(`Updating Glue Job ${logicalId}: ${v(physicalId)}`);
-  // go-to-k/cdkd#4073: a malformed desired Tags is refused before any call.
   desiredGlueTags(properties['Tags'], resourceType, logicalId, physicalId);
   try {
     const command = properties['Command'] as Record<string, unknown> | undefined;
@@ -202,12 +193,10 @@ export async function jobUpdate(
           context?.desiredFromAwsReadback
         )
       ),
-      // Role is required at create but mutable on update; include only when defined
       ...(properties['Role'] !== undefined && { Role: properties['Role'] as string }),
     };
     await this.getClient().send(new UpdateJobCommand({ JobName: physicalId, JobUpdate: update }));
 
-    // Tags are not part of JobUpdate; reconcile via TagResource diff if tags changed.
     await applyGlueTagDiff(
       this.getClient(),
       () => this.resourceArn(physicalId),
@@ -245,11 +234,8 @@ export async function jobDelete(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting Glue Job ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#2613: the physical id is a NAME, so a client in another
-  // region than the state record would delete a same-named
-  // job cdkd does not manage. Refuse before any call, not only
-  // on NotFound; the client's region is resolved only when there is one
-  // to compare with.
+  // The physical id is a NAME: check the region before any call, or a same-named job elsewhere
+  // gets deleted.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -280,9 +266,8 @@ export async function jobDelete(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFoundException` in a message as already deleted; only the typed
+    // not-found above means gone.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
@@ -300,12 +285,7 @@ export async function jobGetAttribute(
   return undefined;
 }
 
-/**
- * What {@link jobReadCurrentState} emits for a member `GetJob` does not return
- * (go-to-k/cdkd#7028). `MaxRetries: 0` and `JobRunQueuingEnabled: false` are
- * left out: both are values AWS accepts and holds. A test pins this table to
- * the read-back.
- */
+/** MaxRetries 0 and JobRunQueuingEnabled false are real values AWS holds, not placeholders. */
 export const JOB_READBACK_PLACEHOLDERS: Readonly<Record<string, unknown>> = {
   Description: '',
   LogUri: '',
@@ -327,16 +307,8 @@ export const JOB_READBACK_PLACEHOLDERS: Readonly<Record<string, unknown>> = {
 };
 
 /**
- * go-to-k/cdkd#7028: `GetJob` reports a job's capacity three ways at once:
- * `WorkerType` + `NumberOfWorkers`, and the `MaxCapacity` / deprecated
- * `AllocatedCapacity` AWS computes from them. `UpdateJob` takes one spelling
- * only (measured: `Please set only Allocated Capacity or Max Capacity`), so a
- * read-back desired bag keeps the worker spelling when it holds one, else
- * `MaxCapacity`, and drops the echoes. The exception is a revert of the
- * capacity itself, `MaxCapacity` changed while the workers are the live ones
- * (a record with no observed baseline, whose template declares only
- * `MaxCapacity`, on a job moved to workers out of band): it keeps
- * `MaxCapacity` and drops the workers. A template's bag is sent as declared.
+ * GetJob reports capacity three ways but UpdateJob accepts one: drop the echoes from read-back
+ * bags only, never a template's.
  */
 function withoutCapacityEchoes(
   properties: Record<string, unknown>,
@@ -367,14 +339,6 @@ function withoutCapacityEchoes(
   return out;
 }
 
-/**
- * Read the AWS-current Glue Job in CFn-property shape.
- *
- * Always-emit placeholders for user-controllable top-level keys per
- * PR #145 (`?? '' | [] | {}`) so the v3 `observedProperties` baseline
- * detects console-side ADDs to fields that weren't templated. Tags
- * always emit `[]` (PR H pattern).
- */
 export async function jobReadCurrentState(
   this: GlueJobProvider,
   physicalId: string,
@@ -434,7 +398,6 @@ export async function jobReadCurrentState(
   return result;
 }
 
-/** The job ARN `TagResource` / `UntagResource` target. */
 export function jobResourceArn(this: GlueJobProvider, physicalId: string): Promise<string> {
   return buildGlueResourceArn(
     this.getClient(),
@@ -460,8 +423,6 @@ export async function jobImport(
   }
 }
 
-// ─── helpers shared by GlueJobProvider ──────────────────────────────────
-
 function buildJobCommand(c: Record<string, unknown>): JobCommandShape {
   const result: JobCommandShape = {};
   if (c['Name'] !== undefined) result.Name = c['Name'] as string;
@@ -471,15 +432,8 @@ function buildJobCommand(c: Record<string, unknown>): JobCommandShape {
   return result;
 }
 
-/**
- * Fields shared by `CreateJob` and `UpdateJob.JobUpdate` (everything except
- * `Name` / `Role` / `Command`). Each is gated on `!== undefined` so empty
- * strings / `false` / `0` round-trip cleanly via `cdkd drift --revert`.
- */
 function buildJobCommonFields(p: Record<string, unknown>): Partial<JobUpdate> {
   const r: Partial<JobUpdate> = {};
-  // String pass-through props (CFn delivers these as strings and the SDK types
-  // them as strings too).
   const stringPassThrough: Array<keyof JobUpdate> = [
     'JobMode',
     'JobRunQueuingEnabled',
@@ -495,14 +449,10 @@ function buildJobCommonFields(p: Record<string, unknown>): Partial<JobUpdate> {
   ];
   for (const k of stringPassThrough) {
     if (p[k as string] !== undefined) {
-      // Cast to any: union of multiple field types, type-gated by AWS SDK at the wire layer.
       (r as Record<string, unknown>)[k as string] = p[k as string];
     }
   }
-  // Numeric props: CFn delivers these as STRINGS (CDK synths e.g. "10"), but the
-  // Glue SDK types them as int/double. `as number` is compile-only and does NOT
-  // coerce at runtime, so the SDK would receive a string for a number-typed field.
-  // Coerce at the wire boundary. See feedback_cfn_stringly_typed_numerics_need_coerce.
+  // CFn delivers numbers as strings and `as number` does not coerce.
   const numericPassThrough: Array<keyof JobUpdate> = [
     'MaxRetries',
     'AllocatedCapacity',
@@ -540,16 +490,9 @@ function buildJobCommonFields(p: Record<string, unknown>): Partial<JobUpdate> {
   return r;
 }
 
-/**
- * CFn `Parameters` map -> the SDK's `Record<string, string>`. CDK may deliver
- * booleans / numbers; the SDK member is string-valued.
- */
 export function stringifyParameterValues(raw: unknown): Record<string, string> {
   const params: Record<string, string> = {};
-  // A non-object (a string / array / unresolved intrinsic) must contribute NO
-  // keys: `Object.entries('s3://x')` yields {'0':'s','1':'3',...}, which would
-  // be written to AWS as a real map. Same refusal as `parameterKeySet` /
-  // `asRecord` (the #1471 convention).
+  // A non-object must add no keys: Object.entries on a string yields one per character.
   const source = asRecord(raw);
   if (source === undefined) return params;
   for (const [k, v] of Object.entries(source)) {
@@ -558,14 +501,6 @@ export function stringifyParameterValues(raw: unknown): Record<string, string> {
   return params;
 }
 
-/**
- * Key set of a CFn-side `Parameters` map, for
- * {@link GlueProvider.preserveAwsManagedParameters}.
- *
- * A non-object (absent, or an unresolved intrinsic) contributes NO keys — so
- * a template that declares no `Parameters` at all can never be mistaken for
- * one that removed a key, and every live key stays preserved.
- */
 export function parameterKeySet(value: unknown): Set<string> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return new Set<string>();
@@ -573,9 +508,7 @@ export function parameterKeySet(value: unknown): Set<string> {
   return new Set(Object.keys(value as Record<string, unknown>));
 }
 
-/** Installed on the provider's prototype (`installMethods`). */
 export const jobMethods = {
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => JOB_KEYS,
   refuseCreate: jobCreatePreflight,
   readResourceAbsence: jobReadResourceAbsence,

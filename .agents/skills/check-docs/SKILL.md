@@ -58,7 +58,7 @@ this repository.
      provider also `docs/supported-resources.md` + `docs/import.md`. If the
      provider gates a stabilization wait on `process.env['CDKD_NO_WAIT']`, its
      resource type MUST appear in the per-type wait-semantics table in
-     `docs/cli-deploy.md` and in the `noWaitOption` help + JSDoc in
+     `docs/cli-deploy.md` and in the `noWaitOption` help in
      `src/cli/options.ts` (enforced by
      `tests/unit/provisioning/no-wait-doc-coverage.test.ts`).
    - `src/state/` → `docs/state-management.md`.

@@ -1,61 +1,14 @@
-/**
- * A small in-process concurrency limiter with two priorities.
- *
- * `schedule(task)` runs `task` once fewer than `limit` scheduled tasks are in
- * flight, and otherwise queues it. An URGENT task (the default) queues ahead of
- * every BACKGROUND one, so a caller that is awaiting its answer is never
- * starved behind a queue of speculative work (a prefetch); `promote()` makes a
- * background task urgent when a caller starts awaiting it. A task's rejection
- * is delivered to its own promise only: the slot is released either way, so
- * one failure cannot wedge the queue.
- *
- * `cancel()` withdraws a task that is STILL background: a queued one is
- * dropped, a running one has its `AbortSignal` aborted, and either way its
- * promise rejects with {@link BackgroundTaskCancelledError}. An urgent task —
- * including a promoted one, which a caller is awaiting — is never cancelled.
- *
- * A task never acquires a second slot from inside its body, so the limiter
- * cannot deadlock on itself.
- *
- * A task body receives its {@link TaskUrgency} alongside the signal, so work
- * that behaves differently in the background (a backoff sleep on an unref'd
- * timer) can follow a caller starting to wait on it while it runs (issue
- * #3939).
- */
-
-/** A running task's view of whether anyone is waiting on it. */
 export interface TaskUrgency {
-  /** Whether the task is urgent NOW: scheduled urgent, or promoted since. */
   readonly urgent: boolean;
-  /**
-   * Whether a caller is waiting on this task NOW: it is urgent, or an urgent
-   * task is QUEUED for a slot. A queued urgent task starts only when a running
-   * task releases its slot, so while one waits every running task — background
-   * ones included — is on its caller's path, and must not let the process
-   * exit under it. False again once no urgent task is queued.
-   */
+  /** True if this task is urgent, or any urgent task is queued for a slot. */
   readonly awaited: boolean;
-  /**
-   * Call `listener` once when {@link awaited} turns true: on this task's
-   * promotion, or when an urgent task is queued behind the running ones — at
-   * once if it already is true. Returns a function that removes the listener.
-   * A listener must not throw: it runs synchronously, inside the `schedule()`
-   * or `promote()` of the caller that is waiting.
-   */
+  /** A listener must not throw: it runs synchronously inside `schedule()` or `promote()`. */
   onAwaited(listener: () => void): () => void;
 }
 
 export interface ScheduledTask<T> {
   readonly promise: Promise<T>;
-  /**
-   * Make this task urgent: a queued one moves ahead of every queued background
-   * task, and a running one can no longer be cancelled.
-   */
   readonly promote: () => void;
-  /**
-   * Cancel this task if it is still background. Returns whether it was
-   * cancelled (false for an urgent / promoted task, or one already settled).
-   */
   readonly cancel: () => boolean;
 }
 
@@ -64,13 +17,10 @@ export interface ConcurrencyLimiter {
     task: (signal: AbortSignal, urgency: TaskUrgency) => Promise<T>,
     options?: { background?: boolean }
   ): ScheduledTask<T>;
-  /** Tasks currently running. */
   readonly activeCount: number;
-  /** Tasks waiting for a slot. */
   readonly pendingCount: number;
 }
 
-/** The rejection of a background task withdrawn by `cancel()`. */
 export class BackgroundTaskCancelledError extends Error {
   constructor() {
     super('Background task cancelled');
@@ -88,11 +38,7 @@ export function createConcurrencyLimiter(limit: number): ConcurrencyLimiter {
     throw new Error(`Concurrency limit must be a positive integer, got ${String(limit)}`);
   }
   let active = 0;
-  // Urgent entries always precede background ones: `insert` keeps the array
-  // partitioned, so the head is the next task to run.
   const queue: QueueEntry[] = [];
-  // Every running task's `onAwaited` listeners, fired when an urgent task
-  // has to queue: it waits on whichever running task releases a slot first.
   const urgentWaiterListeners = new Set<() => void>();
   const urgentQueued = (): boolean => queue.length > 0 && queue[0]!.urgent;
   const notifyUrgentWaiter = (): void => {
@@ -128,9 +74,6 @@ export function createConcurrencyLimiter(limit: number): ConcurrencyLimiter {
       });
       const controller = new AbortController();
       let settled = false;
-      // A cancelled RUNNING task gives its slot back at once rather than when
-      // its body notices the abort, so a slow-to-abort call cannot hold up
-      // the urgent work behind it.
       let released = false;
       const release = (): void => {
         if (released) return;
@@ -168,8 +111,8 @@ export function createConcurrencyLimiter(limit: number): ConcurrencyLimiter {
         urgent: options?.background !== true,
         start: () => {
           active++;
-          // `Promise.resolve().then(...)` turns a synchronous throw into a
-          // rejection, so the slot is released on that path too.
+          // Calling the task inside `then` turns a synchronous throw into a rejection, so the slot
+          // is still released.
           Promise.resolve()
             .then(() => task(controller.signal, urgency))
             .then(
@@ -197,10 +140,9 @@ export function createConcurrencyLimiter(limit: number): ConcurrencyLimiter {
           entry.urgent = true;
           for (const listener of [...promoteListeners]) listener();
           const index = queue.indexOf(entry);
-          if (index === -1) return; // already running: now uncancellable
+          if (index === -1) return;
           queue.splice(index, 1);
           insert(entry);
-          // Still queued, so no slot is free: it waits on the running tasks.
           notifyUrgentWaiter();
         },
         cancel: () => {

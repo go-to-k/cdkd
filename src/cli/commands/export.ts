@@ -194,7 +194,6 @@ export function createExportCommand(): Command {
         'window), a queue or topic policy is overwritten in place. ' +
         'With this flag, the export aborts with a clear error instead.'
     )
-    // go-to-k/cdkd#6909: the stack tags a deploy with the same flag applies.
     .addOption(stackTagsOption)
     .action(withErrorHandling(exportCommand));
 

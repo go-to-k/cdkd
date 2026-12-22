@@ -10,35 +10,9 @@ import {
 import { LocalInvokeResolutionError, type ResolvedLambda } from './types.js';
 import { extractLambdaProperties } from './properties.js';
 
-/**
- * Parse a `target` argument into (optional stack pattern, path-or-id).
- *
- * Two accepted forms:
- *   - `Stack:LogicalId` — colon delimits stack from logical ID. Logical
- *     IDs cannot contain `/` or `:`, so the parse is unambiguous.
- *   - `Stack/Path/...` — display-path form. The stack prefix is the first
- *     `/`-delimited segment; everything after is the construct path
- *     (which itself starts with the same stack name in CDK output, e.g.
- *     `MyStack/MyApi/Handler`).
- *
- * For single-stack apps the stack prefix may be omitted entirely:
- *   - Bare `Handler` is treated as a logical ID in the only stack.
- *   - Bare `MyApi/Handler` is treated as a construct path; the only
- *     stack's name is prepended at lookup time.
- *
- * Returns the raw split. The actual stack-resolution + auto-detect logic
- * lives in `resolveLambdaTarget` so `parseTarget` stays a pure string
- * splitter.
- */
 export interface ParsedTarget {
-  /**
-   * Stack pattern if explicit, else `null`. When `null` the resolver
-   * auto-detects the single stack in the app.
-   */
   stackPattern: string | null;
-  /** Path-or-id portion of the target. */
   pathOrId: string;
-  /** `true` iff `pathOrId` looks like a construct path (contains `/`). */
   isPath: boolean;
 }
 
@@ -49,9 +23,6 @@ export function parseTarget(target: string): ParsedTarget {
     );
   }
 
-  // Stack:LogicalId form. The colon must precede every slash for this to
-  // be the colon form (otherwise `Stack:Foo/bar` is ambiguous and we
-  // prefer the path form).
   const colonIdx = target.indexOf(':');
   const slashIdx = target.indexOf('/');
   if (colonIdx > 0 && (slashIdx === -1 || colonIdx < slashIdx)) {
@@ -63,20 +34,13 @@ export function parseTarget(target: string): ParsedTarget {
     return { stackPattern, pathOrId, isPath: pathOrId.includes('/') };
   }
 
-  // Path form with explicit stack: stack is the first segment.
   if (slashIdx > 0) {
     return { stackPattern: target.substring(0, slashIdx), pathOrId: target, isPath: true };
   }
 
-  // Bare logical ID — single-stack auto-detect path.
   return { stackPattern: null, pathOrId: target, isPath: false };
 }
 
-/**
- * Resolve a parsed target against the synthesized stacks. Throws
- * {@link LocalInvokeResolutionError} with an actionable message (listing
- * available Lambdas) on any miss.
- */
 export function resolveLambdaTarget(target: string, stacks: StackInfo[]): ResolvedLambda {
   if (stacks.length === 0) {
     throw new LocalInvokeResolutionError('No stacks found in the synthesized assembly.');
@@ -92,12 +56,9 @@ export function resolveLambdaTarget(target: string, stacks: StackInfo[]): Resolv
   let match: { logicalId: string; resource: TemplateResource } | undefined;
 
   if (parsed.isPath) {
-    // Build the path index once so we can list every available Lambda
-    // when the lookup misses.
     const index = buildCdkPathIndex(template);
     const resolvedPaths = resolveCdkPathToLogicalIds(parsed.pathOrId, index);
 
-    // Filter to Lambda functions; keep the rest for an error path.
     const lambdaMatches = resolvedPaths.filter(
       ({ logicalId }) => resources[logicalId]?.Type === 'AWS::Lambda::Function'
     );
@@ -141,17 +102,9 @@ export function resolveLambdaTarget(target: string, stacks: StackInfo[]): Resolv
   return extractLambdaProperties(stack, logicalId, resource, resources);
 }
 
-/**
- * Single-stack auto-detect (D4): if the app has exactly one stack, the
- * user may omit the stack prefix. Otherwise an explicit stack pattern is
- * required.
- */
 function pickStack(parsed: ParsedTarget, stacks: StackInfo[], target: string): StackInfo {
-  // A path-form target's stack is the LONGEST display-path prefix, not the
-  // first segment, which is the Stage id for a Stage stack
-  // (go-to-k/cdkd#3953); a wildcard head such as `My*` and the colon form go
-  // through matchStacks. Two stacks sharing a physical name (a Stage deployed
-  // twice) are refused as ambiguous, never resolved to the first (#5175).
+  // A path target's stack is the longest display-path prefix, not the first segment (a Stage id
+  // for Stage stacks).
   const selection = selectTargetStack(parsed, target, stacks);
   switch (selection.kind) {
     case 'found':
@@ -174,11 +127,6 @@ function pickStack(parsed: ParsedTarget, stacks: StackInfo[], target: string): S
   }
 }
 
-/**
- * Build a "target not found" error that lists every Lambda function in
- * the resolved stack so the user can copy/paste a valid target. Mirrors
- * the format the issue spec calls out.
- */
 function notFoundError(
   target: string,
   stack: StackInfo,
@@ -205,10 +153,6 @@ function notFoundError(
   return new LocalInvokeResolutionError(msg.trimEnd());
 }
 
-/**
- * `stack`'s resources followed by those of the CDK nested stacks deployed
- * under it, for the not-found message's candidate list.
- */
 function resourcesWithNestedStacks(
   stack: StackInfo,
   stacks: StackInfo[]
@@ -228,9 +172,6 @@ function resourcesWithNestedStacks(
   }
   for (const s of descendants) {
     for (const [logicalId, resource] of Object.entries(s.template.Resources ?? {})) {
-      // A bare ID selects `stack`'s own resource, or the one nested stack that
-      // has it; an ID two nested stacks share selects neither, so list each
-      // copy in the `<nested stack>:<LogicalId>` form that does.
       const shared = owners.get(logicalId)!;
       const bare = s === stack || shared.length === 1;
       merged[bare ? logicalId : `${s.stackName}:${logicalId}`] = resource;

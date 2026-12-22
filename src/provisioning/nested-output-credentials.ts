@@ -1,30 +1,18 @@
-/**
- * Which `Outputs.<Key>` of a nested-stack row carry one of the CHILD's
- * credentials (go-to-k/cdkd#7409), for the row's `secretNamedAttributes`
- * (written by a deploy) and for the readers healing a row recorded before a
- * deploy judged that (`cdkd state`, `cdkd local`, `cdkd diff`). KEYS only,
- * never a value. Imports nothing from a provider module, so a CLI command can
- * load it without the provider graph.
- */
+/** Keys only, never values. Import no provider module: CLI commands load this without that graph. */
 import { displaySecretSegmentsOfState } from './secret-physical-id.js';
 
-/**
- * Shortest credential an output value is judged to EMBED; a shorter one counts
- * only as the whole value. The cut keeps a short typed credential from marking
- * every output that happens to contain its text.
- */
 export const EMBEDDED_CREDENTIAL_FLOOR = 16;
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 const OUTPUT_PREFIX = 'Outputs.';
 /**
+ * Copy of the resolver's NESTED_STACK_LOCAL_ARN; keep in sync.
  * A nested row's `arn:cdkd-local:<region>:...` physical id; the same pattern
  * as the resolver's `NESTED_STACK_LOCAL_ARN`, copied: this module stays free
  * of the resolver graph.
  */
 const LOCAL_ARN_REGION = /^arn:cdkd-local:([a-z0-9-]+):[^:]*:nested-stack\//i;
 
-/** The region a nested row's child lives in: its physical id's, else `fallback`. */
 export function nestedChildRegionOf(physicalId: unknown, fallback: string): string {
   return (
     (typeof physicalId === 'string' ? LOCAL_ARN_REGION.exec(physicalId)?.[1] : undefined) ??
@@ -32,12 +20,10 @@ export function nestedChildRegionOf(physicalId: unknown, fallback: string): stri
   );
 }
 
-/** Whether `leaf` holds `needle`: equal, or embedding one from the floor. */
 export function holdsCredential(leaf: string, needle: string): boolean {
   return leaf === needle || (needle.length >= EMBEDDED_CREDENTIAL_FLOOR && leaf.includes(needle));
 }
 
-/** Every string leaf of `value`, walked depth-first with an explicit stack. */
 function stringLeavesOf(value: unknown): string[] {
   const out: string[] = [];
   const pending: unknown[] = [value];
@@ -49,18 +35,6 @@ function stringLeavesOf(value: unknown): string[] {
   return out;
 }
 
-/**
- * A judge of output VALUES against one stack state's credentials
- * ({@link displaySecretSegmentsOfState}): whether a value has a string leaf
- * equal to one, or embedding one of at least {@link EMBEDDED_CREDENTIAL_FLOOR}
- * characters. The state's needles are computed once, so a caller judging every
- * export of a record walks the record once (go-to-k/cdkd#7831).
- *
- * `alsoHeld` adds credentials the record does not hold but its outputs may
- * carry: what the stack's outputs pass read from ANOTHER stack and recorded
- * as log-only needles (a re-exported `Fn::ImportValue` of a credential,
- * go-to-k/cdkd#7831 review).
- */
 export function credentialValueJudgeOf(
   state: unknown,
   alsoHeld: Iterable<string> = []
@@ -73,12 +47,6 @@ export function credentialValueJudgeOf(
     stringLeavesOf(value).some((leaf) => needles.some((needle) => holdsCredential(leaf, needle)));
 }
 
-/**
- * Which of `attributes` (a nested row's `Outputs.<Key>`) carry one of the
- * child state's credentials ({@link displaySecretSegmentsOfState}): a string
- * leaf equal to one, or embedding one of at least
- * {@link EMBEDDED_CREDENTIAL_FLOOR} characters.
- */
 export function credentialOutputAttributeNamesOf(
   attributes: Readonly<Record<string, unknown>>,
   childState: unknown
@@ -97,16 +65,7 @@ export function credentialOutputAttributeNamesOf(
   return names;
 }
 
-/**
- * Whether a nested row's `Outputs.<attribute>` may carry a child credential
- * its record does not name: the row has no `secretNamedAttributes` list, or a
- * non-empty one that does not name the attribute. A deploy since
- * go-to-k/cdkd#7409 always writes the list, an empty one included, so an EMPTY
- * list is a judged row and reads nothing. A non-empty list is either a judged
- * row with a credential (or secret-named) output or one go-to-k/cdkd#3869
- * wrote, which cannot be told apart, so the attributes outside it are read
- * from the child: one read of that child per reader pass.
- */
+/** An empty secretNamedAttributes means judged; a non-empty one may be an older, partial list. */
 export function mayCarryUnjudgedCredential(record: unknown, attribute: string): boolean {
   if (record === null || typeof record !== 'object') return false;
   const r = record as { resourceType?: unknown; secretNamedAttributes?: unknown };
@@ -116,14 +75,11 @@ export function mayCarryUnjudgedCredential(record: unknown, attribute: string): 
   return names.length > 0 && !names.includes(attribute);
 }
 
-/** A nested row of a record whose outputs a reader must judge from the child. */
 export interface UnjudgedNestedRow {
   logicalId: string;
-  /** The `Outputs.<Key>` attributes the row's record does not judge. */
   attributes: Record<string, unknown>;
 }
 
-/** The nested rows of `state` holding an output attribute no deploy judged. */
 export function unjudgedNestedRowsOf(state: unknown): UnjudgedNestedRow[] {
   if (state === null || typeof state !== 'object') return [];
   const resources = (state as { resources?: unknown }).resources;
@@ -143,15 +99,6 @@ export function unjudgedNestedRowsOf(state: unknown): UnjudgedNestedRow[] {
   return rows;
 }
 
-/**
- * For each unjudged nested row of `state` ({@link unjudgedNestedRowsOf}), the
- * `Outputs.<Key>` names carrying a child credential, judged from the child's
- * state (`<parentStackName>~<logicalId>`, read once per row through
- * `readChild`). A child with no record (`readChild` answers `undefined` /
- * `null`) judges nothing, silently; a read that THROWS judges nothing and is
- * reported through `onFailure` (the child's name). Bounded by the record's
- * own rows.
- */
 export async function judgeUnjudgedNestedOutputs(
   state: unknown,
   parentStackName: string,
@@ -178,7 +125,6 @@ export async function judgeUnjudgedNestedOutputs(
   return judged;
 }
 
-/** The string leaves of the judged outputs of `state`'s rows, for a display mask. */
 export function judgedOutputLeavesOf(
   state: unknown,
   judged: ReadonlyMap<string, string[]>
@@ -201,10 +147,7 @@ export function judgedOutputLeavesOf(
 }
 
 /**
- * {@link judgeUnjudgedNestedOutputs} for a reader that serves the record
- * itself (`cdkd local`): each judged output is added to its row's in-memory
- * `secretNamedAttributes`, so the reader's guard refuses it as it refuses a
- * row a deploy marked. Mutates `state`, which the caller must never save. A
+ * Mutates `state`; the caller must never save it.
  * row's child region is read off its `arn:cdkd-local:<region>:...` id, else
  * the parent's.
  */

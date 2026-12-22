@@ -60,22 +60,12 @@ const LOG_GROUP_READBACK_KEYS = [
   'Tags',
 ] as const;
 
-/**
- * AWS CloudWatch Logs LogGroup Provider
- *
- * Implements resource provisioning for AWS::Logs::LogGroup using the CloudWatch Logs SDK.
- * WHY: CreateLogGroup is synchronous - the CC API adds unnecessary polling overhead
- * (1s->2s->4s->8s) for an operation that completes immediately.
- */
 export class LogsLogGroupProvider implements ResourceProvider {
   logsClient: CloudWatchLogsClient;
   stsClient: STSClient;
   logger: ConsoleLogger = getLogger().child('LogsLogGroupProvider');
-  /** Re-read schedule of the post-write baseline capture; tests set it to zeros. */
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
-  /** `--remove-protection` flips, keyed so a re-entered delete keeps them (#2204). */
   readonly protectionFlips = new ProtectionFlipRegistry();
-  /** Poll interval of the late-Lambda-log watch after a delete (#7272); tests replace `sleep`. */
   lateLogPollMs = 2000;
   sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -96,42 +86,6 @@ export class LogsLogGroupProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1412. `ResourcePolicyDocument` used to sit in
-   * {@link handledProperties} purely to keep the log group off the Cloud
-   * Control fallback path — but nothing ever wired it, so a template setting
-   * it deployed "successfully" with the policy silently discarded (the
-   * #1392 silent-drop class, which the sdk-wire harness now catches).
-   *
-   * It is not wired from here, by decision (issue #1412), not for lack of an
-   * API. When #1412 was decided, the only CloudWatch Logs counterpart was the
-   * ACCOUNT-scoped `PutResourcePolicy` behind the separate
-   * `AWS::Logs::ResourcePolicy` type, keyed by a policy NAME rather than by the
-   * log group. Owning it from the log group's lifecycle would have meant
-   * inventing which name to claim, what to do on delete when the policy may be
-   * shared, and how to resolve two log groups declaring conflicting documents.
-   *
-   * The API has since gained a log-group-scoped form: `PutResourcePolicy` /
-   * `DescribeResourcePolicies` / `DeleteResourcePolicy` take `resourceArn` and
-   * `policyScope: 'RESOURCE'` (present in `@aws-sdk/client-cloudwatch-logs`
-   * 3.1156.0), with an `expectedRevisionId` handshake on writes. That removes
-   * the account-wide objection, but adopting it is a separate decision: this
-   * provider would then own a second resource's create / update / delete and
-   * revision handling. It is not taken here. (That #1412 predates the
-   * resource-scoped form is an inference from its wording, not a recorded
-   * fact.) Managing the sibling `AWS::Logs::ResourcePolicy` resource stays
-   * option 1 in issue #1412, deliberately not attempted.
-   *
-   * `tests/integration/sdk-to-cc-autoroute/` rests on this drop (issue
-   * #5524): wiring the property ends that fixture's premise, which its step 0
-   * reports by name.
-   *
-   * Declaring the drop instead makes the omission visible: the #614 routing
-   * pass sends any log group whose template sets `ResourcePolicyDocument`
-   * through the Cloud Control fallback, where AWS's own resource handler
-   * applies the policy. This provider does NOT set `disableCcApiFallback`,
-   * so that route is always available and no template is hard-rejected.
-   */
   unhandledByDesign = new Map<string, ReadonlyMap<string, string>>([
     [
       'AWS::Logs::LogGroup',
@@ -144,11 +98,6 @@ export class LogsLogGroupProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * `region` pins both clients instead of the shared ambient ones: the Cloud
-   * Control `--remove-protection` delete hand-off (go-to-k/cdkd#8549) passes
-   * its OWN client's region, the one its recorded-region pre-flight vetted.
-   */
   constructor(options?: { region?: string }) {
     if (options?.region !== undefined) {
       const region = options.region;
@@ -185,7 +134,6 @@ export class LogsLogGroupProvider implements ResourceProvider {
     return lookupNames.call(this, _resourceType, names);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -317,7 +265,6 @@ export class LogsLogGroupProvider implements ResourceProvider {
     return getAttribute.call(this, physicalId, _resourceType, attributeName);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return LOG_GROUP_READBACK_KEYS;
   }

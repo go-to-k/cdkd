@@ -1,15 +1,6 @@
 /**
- * `cdkd drift --revert`: a drifted CREATE-ONLY property (go-to-k/cdkd#7989).
- *
- * Putting a create-only value back is a replacement, and a drift revert never
- * replaces a resource (#6638). A provider that refuses such a change itself
- * already reaches `revertReplacementRefusal`; one that does not (a Cloud
- * Control type with an update handler) sent the update, AWS refused it, and
- * the revert counted a retryable AWS failure whose "re-run --revert" remedy
- * could never succeed. Cloud Control refuses ANY patch touching a create-only
- * path, so on that route this decides it for every type, before the plan is
- * printed and before any AWS call. An SDK provider decides its own (`runRevert`
- * asks only for Cloud Control routed outcomes).
+ * Cloud Control refuses any patch touching a create-only path, and a revert never replaces; SDK
+ * providers refuse their own.
  */
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import {
@@ -22,12 +13,8 @@ import type { ResourceUpdateNotSupportedError } from '../../../utils/error-handl
 import { revertPathSegments } from './redaction.js';
 
 /**
- * The create-only paths (`/`-joined, schema spelling) a revert of `changes`
- * would change. A change AT or UNDER a create-only path changes it. A change
- * to a CONTAINER of one changes it only when the values at that path PROVABLY
- * differ: a path this cannot walk (a `*` segment, an array or scalar where an
- * object is expected) or a masked value is left to the update, as before.
- * Pure.
+ * A container change counts only if values at the create-only path provably differ; unwalkable or
+ * masked paths are left to the update.
  */
 export function driftedCreateOnlyPaths(
   changes: readonly PropertyDrift[],
@@ -53,7 +40,6 @@ export function driftedCreateOnlyPaths(
   return [...found];
 }
 
-/** Whether `prefix` is a leading part of `path`; a `*` segment matches an index. */
 function isPrefix(
   prefix: ReadonlyArray<string | number>,
   path: ReadonlyArray<string | number>
@@ -81,13 +67,6 @@ function valueAt(
   return { resolved: true, value: current };
 }
 
-/**
- * {@link driftedCreateOnlyPaths} for `resourceType`, with no AWS call when it
- * can be avoided: the committed snapshot answers first, and the live schema
- * (`DescribeType`, cached per type) is asked only when the snapshot lacks the
- * type or names a drifted path, so a path AWS has since made updatable is not
- * refused. Call it inside the stack's AWS client scope.
- */
 export async function lookupDriftedCreateOnlyPaths(
   resourceType: string,
   changes: readonly PropertyDrift[]
@@ -105,10 +84,8 @@ export async function lookupDriftedCreateOnlyPaths(
 }
 
 /**
- * The schema's own create-only paths: both lookups also answer the measured
- * spec-replacement rows (#7070), properties the schema leaves MUTABLE that a
- * DEPLOY replaces. Cloud Control updates those in place, so a revert of one is
- * sent, as before.
+ * Excludes spec-replacement rows: the schema leaves them mutable and Cloud Control updates them in
+ * place, though a deploy replaces.
  */
 function schemaCreateOnly(
   resourceType: string,
@@ -120,7 +97,6 @@ function schemaCreateOnly(
   return paths.filter((path) => !specKeys.has(JSON.stringify(path)));
 }
 
-/** The refusal the plan prints and the revert counts as update-not-supported. */
 export function createOnlyRevertRefusal(
   resourceType: string,
   logicalId: string,

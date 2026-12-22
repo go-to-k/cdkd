@@ -7,24 +7,12 @@ import {
   type NoEchoMacKeyUserSource,
 } from '../../deployment/noecho-mac-key-retire.js';
 
-/**
- * go-to-k/cdkd#7270: `cdkd bootstrap` no longer creates the NoEcho value MAC
- * key (the first deploy that needs one does). When the region already has one
- * (an earlier bootstrap made it), say whether any stack of this state bucket
- * in the region holds MACs made with it, and when none does, how to retire it.
- * Never deletes it: stacks of another state bucket or prefix may use it, and
- * the stack that did would re-send once and re-create it.
- *
- * Read-only and never throws: a failed read is a debug line, and an
- * unreadable state counts as possibly using the key (no retire advice).
- */
+/** Never delete the key: stacks of another state bucket or prefix may use it. Never throws. */
 export async function reportNoEchoMacKey(args: {
   kms: Pick<KMSClient, 'send'>;
   region: string;
   bucketName: string;
-  /** The state prefix the count reads. */
   prefix: string;
-  /** The bucket's stacks, `undefined` when it does not exist yet. */
   stacks?: NoEchoMacKeyUserSource;
   report: (message: string) => void;
   debug: (message: string) => void;
@@ -79,7 +67,7 @@ export async function reportNoEchoMacKey(args: {
   );
 }
 
-/** An AWS error's `name`, never its message (which can quote account and role). */
+/** Return only the AWS error name: the message can quote account and role. */
 function errorName(error: unknown): string {
   const raw = (error as { name?: unknown } | null)?.name;
   return typeof raw === 'string' && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(raw) ? raw : 'Error';

@@ -14,9 +14,6 @@ import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../t
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 
-/**
- * Update an EventBridge rule
- */
 export async function update(
   this: EventBridgeRuleProvider,
   logicalId: string,
@@ -27,10 +24,8 @@ export async function update(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating EventBridge rule ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#2613: the update addresses the rule by NAME and `PutRule` is an upsert, so a
-  // client in another region than the state record would rewrite a same-named rule cdkd does
-  // not manage, or create one there, and then retarget it. Refuse before any call; the
-  // client's region is resolved only when there is one to compare with.
+  // PutRule is an upsert by name: check region before any call, or a rule elsewhere is created or
+  // rewritten.
   assertRegionMatch(
     context?.expectedRegion ? await this.eventBridgeClient.config.region() : undefined,
     context?.expectedRegion,
@@ -39,15 +34,10 @@ export async function update(
     physicalId,
     'pre-update'
   );
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
-  // go-to-k/cdkd#5064: `PutRule` is an upsert by name, so a re-derived name
-  // that differs from the recorded rule's would CREATE a second rule: by the
-  // naming scheme (a v13 stack holding a legacy name), or outside the stack's
-  // scope (`drift --revert`). A rule's `Name` is create-only, so an update
-  // never renames one: a rule the template does not name keeps the name its
-  // ARN (`rule/[<bus>/]<name>`) carries.
+  // PutRule upserts by name, so an unnamed rule must keep the name in its ARN, not a re-derived
+  // one.
   const recordedRuleName = physicalId.split('/').pop() ?? '';
   const declaredRuleName = properties['Name'] as string | undefined;
   const ruleName =
@@ -56,7 +46,6 @@ export async function update(
   const oldTargets = previousProperties['Targets'] as RuleTarget[] | undefined;
 
   try {
-    // Update rule properties
     const putRuleParams: Record<string, unknown> = {
       Name: ruleName,
     };
@@ -88,10 +77,8 @@ export async function update(
 
     const ruleArn = response.RuleArn!;
 
-    // Update targets if changed
     const eventBusName = properties['EventBusName'] as string | undefined;
 
-    // Remove old targets that are no longer present
     if (oldTargets && oldTargets.length > 0) {
       const newTargetIds = new Set((newTargets || []).map((t) => t.Id));
       const targetsToRemove = oldTargets.filter((t) => !newTargetIds.has(t.Id)).map((t) => t.Id);
@@ -108,7 +95,6 @@ export async function update(
       }
     }
 
-    // Add/update new targets
     if (newTargets && newTargets.length > 0) {
       await this.eventBridgeClient.send(
         new PutTargetsCommand({
@@ -120,15 +106,12 @@ export async function update(
       this.logger.debug(`Updated ${newTargets.length} targets on rule ${ruleName}`);
     }
 
-    // Update Tags if changed. Both sides are read through `planTagDiff`
-    // (go-to-k/cdkd#3994): an unreadable record untags nothing.
     const plan = planTagDiff(previousProperties['Tags'], properties['Tags']);
     const tagWarning = tagPlanWarning(plan, resourceType, logicalId);
     if (tagWarning !== undefined) {
       this.logger.warn(tagWarning);
     }
     if (plan.set.size > 0 || plan.remove.length > 0) {
-      // Remove tags the template no longer names
       if (plan.remove.length > 0) {
         await this.eventBridgeClient.send(
           new UntagResourceCommand({
@@ -137,7 +120,6 @@ export async function update(
           })
         );
       }
-      // Apply added / changed tags
       if (plan.set.size > 0) {
         const tagsToAdd: Tag[] = [...plan.set].map(([Key, Value]) => ({ Key, Value }));
         await this.eventBridgeClient.send(

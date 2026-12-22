@@ -22,36 +22,10 @@ import { engineLifecycleSupportOf } from './instance-members.js';
 import { describeReplicaSource } from './read-replica.js';
 
 /**
- * go-to-k/cdkd#5640: the point-in-time restore of an `AWS::RDS::DBInstance`,
- * following CloudFormation's RDS handler (the archived
- * `aws-cloudformation-resource-providers-rds`, `aws-rds-dbinstance`
- * `CreateHandler`, `Translator`, `ResourceModelHelper`, `ImmutabilityHelper`;
- * read from the source, not measured):
- *
- * - CREATE: `UseLatestRestorableTime: true`, or a non-empty `RestoreTime`,
- *   `SourceDBInstanceAutomatedBackupsArn` or `SourceDbiResourceId`, makes the
- *   create a `RestoreDBInstanceToPointInTime`
- *   (`ResourceModelHelper.isRestoreToPointInTime`), tested BEFORE a read
- *   replica's source and the snapshot keys: a `SourceDBInstanceIdentifier`
- *   beside one of them is the restore's source, not a replica's.
- * - A `RestoreTime` that `java.time.ZonedDateTime` cannot parse fails any
- *   create (`Validations.validateTimestamp` in `validateRequest`).
- * - The engine, when the template declares none, is the source's
- *   (`fetchEngine`): the source instance, else the instance holding the
- *   `SourceDbiResourceId`, else the automated backup. With none of the three
- *   the handler fails the create ("Cannot fetch the engine").
- * - The members the restore call has no room for go out in the same
- *   after-create `ModifyDBInstance` a replica or a snapshot restore gets
- *   (`shouldUpdateAfterCreate` covers all three; `./read-replica.ts`).
- * - UPDATE: an added or changed key fails "Resource is immutable"
- *   (`isRestoreTimeMutable`, `isUseLatestRestorableTimeMutable`,
- *   `isSourceDBInstanceAutomatedBackupsArnMutable`, `isSourceDbiResourceIdMutable`);
- *   a removed one (or `UseLatestRestorableTime` turned false) changes nothing.
- *   None is ever sent on an update.
- * - DRIFT: none is read back.
+ * A point-in-time key wins over replica source and snapshot keys; SourceDBInstanceIdentifier is
+ * then the restore source.
  */
 
-/** The keys whose value makes a create a point-in-time restore. */
 export const POINT_IN_TIME_KEYS = [
   'RestoreTime',
   'UseLatestRestorableTime',
@@ -60,21 +34,13 @@ export const POINT_IN_TIME_KEYS = [
 ] as const;
 
 export interface InstancePointInTimeRestore {
-  /** The parsed `RestoreTime`; sent beside `UseLatestRestorableTime` too, as the handler sends both. */
   restoreTime: Date | undefined;
-  /** The declared flag, `undefined` when absent (sent as declared). */
   useLatestRestorableTime: boolean | undefined;
   sourceDBInstanceIdentifier: string | undefined;
   sourceDbiResourceId: string | undefined;
   sourceDBInstanceAutomatedBackupsArn: string | undefined;
 }
 
-/**
- * Whether a bag declares a point-in-time restore, as
- * `ResourceModelHelper.isRestoreToPointInTime` reads it. No refusal: the
- * update, drift and replacement paths ask it of recorded bags. The predicate
- * lives in the restore-source guard, a leaf the deploy engine loads.
- */
 export function declaresPointInTimeRestore(
   properties: Record<string, unknown> | undefined
 ): boolean {
@@ -83,12 +49,7 @@ export function declaresPointInTimeRestore(
 
 // cfn-verdict: rds-instance-pitr-shape (dated in scripts/cfn-verdicts.ts, #8006)
 /**
- * The point-in-time restore a template declares, `undefined` when it declares
- * none. Each refusal is one CloudFormation fails the create with too (a
- * `RestoreTime` `ZonedDateTime` cannot parse, on ANY create, as its
- * `validateRequest` reads it first) or a schema type it refuses. They hold on
- * a state replay too: no record of one was written by a deploy CloudFormation
- * would accept, and falling through would create an EMPTY instance where a
+ * Refusals apply on state replay too: falling through would create an EMPTY instance where a
  * restore was meant.
  */
 export function readInstancePointInTimeRestore(
@@ -105,15 +66,10 @@ export function readInstancePointInTimeRestore(
       )
     );
   };
-  // The template-only checks the replacement guard also runs before a delete
-  // (`pointInTimeTemplateRefusal`); a missing engine source is the engine
-  // read's to refuse.
   const reason = pointInTimeTemplateRefusal(properties);
   if (reason !== undefined && reason !== POINT_IN_TIME_NO_SOURCE_REASON) return refuse(reason);
   const declaredTime = properties['RestoreTime'];
-  // A blank one passes `validateTimestamp` (`isNotBlank`) and goes out as no
-  // time (the Translator's `isNotBlank`), yet still makes the create a
-  // point-in-time restore (`hasValue`), as below.
+  // A blank RestoreTime is sent as no time but still makes the create a point-in-time restore.
   const restoreTime =
     typeof declaredTime === 'string' && declaredTime.trim() !== ''
       ? parseZonedTimestamp(declaredTime)
@@ -122,17 +78,13 @@ export function readInstancePointInTimeRestore(
     properties['UseLatestRestorableTime'] == null
       ? undefined
       : coerceCfnBoolean(properties['UseLatestRestorableTime']);
-  // A string key as the handler's `StringUtils.hasValue` reads it: empty is unset.
   const stringKey = (key: string): string | undefined => {
     const value = properties[key];
     return typeof value === 'string' && value !== '' ? value : undefined;
   };
   const sourceDBInstanceAutomatedBackupsArn = stringKey('SourceDBInstanceAutomatedBackupsArn');
   const sourceDbiResourceId = stringKey('SourceDbiResourceId');
-  // The handler's predicate (`hasValue`: a blank `RestoreTime` counts), shared
-  // with the update, drift and replacement paths.
   if (!declaresInstancePointInTime(properties)) return undefined;
-  // `refuseMalformedReplicaSource` already refused a non-string.
   const source = properties['SourceDBInstanceIdentifier'];
   return {
     restoreTime,
@@ -143,14 +95,6 @@ export function readInstancePointInTimeRestore(
   };
 }
 
-/**
- * The engine a point-in-time restore sends: the declared one, else the
- * source's, read as the handler's `fetchEngine` reads it (the source instance
- * from its own region, then the instance holding the resource id, then the
- * automated backup). A source the read does not list is refused before
- * anything is made; any other failure stops the create the same way, as the
- * handler's `DB_INSTANCE_FETCH_ENGINE_RULE_SET` fails it.
- */
 export async function pointInTimeRestoreEngine(
   this: RDSProvider,
   properties: Record<string, unknown>,
@@ -221,8 +165,8 @@ export async function pointInTimeRestoreEngine(
       return response.DBInstances?.[0];
     });
     if (instance === undefined) {
-      // A deleted instance's retained backups are a valid source, but the
-      // handler's `fetchEngine` reads only a live instance and fails here too.
+      // Retained backups of a deleted instance are a valid restore source, but CloudFormation's
+      // engine lookup fails here too.
       return refuseNotFound(
         'SourceDbiResourceId',
         resourceId,
@@ -258,7 +202,6 @@ export async function pointInTimeRestoreEngine(
   );
 }
 
-/** The handler's `isSqlServer`: an unknown engine counts as SQL Server. */
 function isSqlServer(engine: string | undefined): boolean {
   return engine === undefined || engine.includes('sqlserver');
 }
@@ -267,7 +210,6 @@ function isOracleCdbEngine(engine: string | undefined): boolean {
   return engine === 'oracle-ee-cdb' || engine === 'oracle-se2-cdb';
 }
 
-/** What {@link pointInTimeRestoreInput} needs beyond the declared bag. */
 export interface PointInTimeRestoreParts {
   readonly identifier: string;
   readonly restore: InstancePointInTimeRestore;
@@ -281,12 +223,8 @@ export interface PointInTimeRestoreParts {
 }
 
 /**
- * `RestoreDBInstanceToPointInTime`, as `Translator.restoreDbInstanceToPointInTimeRequest`
- * builds it from the declared members cdkd's SDK route handles (an undeclared
- * one is left out). The storage members go out unless the engine is SQL
- * Server (they then ride the after-create ModifyDBInstance), and an Oracle CDB
- * engine is left to the source (the follow-up sends it). `MultiAZ` goes out
- * only as declared: unlike the snapshot restore, the handler sets no default.
+ * On SQL Server, storage members ride the after-create modify. Unlike snapshot restore, MultiAZ
+ * has no default.
  */
 export function pointInTimeRestoreInput(
   properties: Record<string, unknown>,
@@ -366,15 +304,6 @@ export function pointInTimeRestoreInput(
   };
 }
 
-/**
- * The declared keys a point-in-time restore does not apply: cdkd does not send
- * them on the restore, and the after-create ModifyDBInstance does not carry
- * them, so the source (or nothing) decides them (CloudFormation's archived
- * handler sends none of them either; some are newer
- * RestoreDBInstanceToPointInTime members than it). `MasterUsername` and
- * `StorageEncrypted` are compared against the restored instance instead
- * (`snapshotRestoredDifferences`).
- */
 export function unusedPointInTimeRestoreKeys(properties: Record<string, unknown>): string[] {
   return [
     'KmsKeyId',
@@ -385,8 +314,6 @@ export function unusedPointInTimeRestoreKeys(properties: Record<string, unknown>
     'DBClusterIdentifier',
     'PromotionTier',
     'MasterUserAuthenticationType',
-    // The restore's source is an instance's: a Multi-AZ DB cluster source
-    // (`isDBClusterReadReplica`) is on no RestoreDBInstanceToPointInTime member.
     'SourceDBClusterIdentifier',
   ].filter((key) => {
     const value = properties[key];
@@ -396,15 +323,8 @@ export function unusedPointInTimeRestoreKeys(properties: Record<string, unknown>
 }
 
 /**
- * The `DbiResourceId` of the instance an automated backups ARN backs up
- * (`DescribeDBInstanceAutomatedBackups`), for the replacement guard
- * (`deployment/restore-source-identity.ts`, through the provider's
- * `resourceIdentity`): `RESOURCE_NOT_FOUND` only on the not-found fault's
- * NAME or an empty list; `undefined` when the answer names no id, the ARN is
- * not an automated backup's, or the ARN or the client is in another region
- * than `expectedRegion` (as `resourceIdentity` answers); any other failure
- * throws. "Could not read" never reads as "gone": the caller lets the delete
- * through on `RESOURCE_NOT_FOUND`.
+ * RESOURCE_NOT_FOUND lets the delete through, so "could not read" must throw or return undefined,
+ * never "gone".
  */
 export async function automatedBackupResourceId(
   this: RDSProvider,
@@ -432,7 +352,6 @@ export async function automatedBackupResourceId(
   return typeof id === 'string' && id !== '' ? id : undefined;
 }
 
-/** An RDS automated backups ARN (`arn:<partition>:rds:<region>:<account>:auto-backup:<id>`). */
 export function isAutomatedBackupsArn(value: string): boolean {
   return /^arn:[^:]+:rds:[^:]*:[^:]*:auto-backup:.+$/.test(value);
 }

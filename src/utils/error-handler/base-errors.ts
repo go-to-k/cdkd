@@ -3,9 +3,6 @@ import { safeMsg } from '../display-safe.js';
 import { markNotGone } from '../../provisioning/not-gone.js';
 import { hasResourceTypeShape, TIMEOUT_FLAG_RESOURCE_TYPE } from '../resource-type-shape.js';
 
-/**
- * Base error class for cdkd
- */
 export class CdkdError extends Error {
   public readonly code: string;
   public readonly cause: Error | undefined;
@@ -19,22 +16,7 @@ export class CdkdError extends Error {
   }
 }
 
-/**
- * `getAccountInfo` could not name the deploy's AWS account: STS failed (or
- * answered with no `Account`) and `AWS_ACCOUNT_ID` is unset or malformed (issue
- * [#1730](https://github.com/go-to-k/cdkd/issues/1730)).
- *
- * There is no placeholder account to fall back to, so every caller either gets
- * the real id or this. A caller that can degrade WITHOUT the account (omit an
- * ARN attribute it would record, leave an import-time name unresolved) matches
- * on this class; everything else lets it propagate.
- *
- * Carries NO `cause`: `formatError` renders a cause at default verbosity, and
- * the STS failure's text may be AWS-authored. The message names the failure by
- * `describeAwsFailure(...).summary`, which withholds AWS-authored message text
- * (a cdkd- or SDK-authored one such as `ECONNREFUSED` passes through whole),
- * and the full text goes to the debug log.
- */
+/** Pass no `cause`: `formatError` prints it, and STS error text may be AWS-authored. */
 export class AccountIdUnavailableError extends CdkdError {
   constructor(message: string) {
     super(message, 'ACCOUNT_ID_UNAVAILABLE');
@@ -43,9 +25,6 @@ export class AccountIdUnavailableError extends CdkdError {
   }
 }
 
-/**
- * State management errors
- */
 export class StateError extends CdkdError {
   constructor(message: string, cause?: Error) {
     super(message, 'STATE_ERROR', cause);
@@ -54,9 +33,6 @@ export class StateError extends CdkdError {
   }
 }
 
-/**
- * Lock acquisition errors
- */
 export class LockError extends CdkdError {
   constructor(message: string, cause?: Error) {
     super(message, 'LOCK_ERROR', cause);
@@ -65,9 +41,6 @@ export class LockError extends CdkdError {
   }
 }
 
-/**
- * Synthesis errors
- */
 export class SynthesisError extends CdkdError {
   constructor(message: string, cause?: Error) {
     super(message, 'SYNTHESIS_ERROR', cause);
@@ -76,17 +49,6 @@ export class SynthesisError extends CdkdError {
   }
 }
 
-/**
- * Control-flow signal: the user declined a pre-provisioning confirmation
- * prompt, so the deploy must unwind WITHOUT being reported as a failure.
- *
- * Raised from `DeployEngineOptions.onCurrentStateLoaded` (the post-lock
- * gate the `--prefix-user-supplied-names` migration check runs in). The
- * engine does not catch it — it propagates out of `deploy()` through the
- * usual `finally`, which releases the lock and stops the renderer — and the
- * deploy CLI catches it and returns quietly instead of logging an error or
- * recording a FAILED run event. Nothing has been provisioned at that point.
- */
 export class DeployCancelledError extends CdkdError {
   constructor(message = 'Deployment cancelled by user') {
     super(message, 'DEPLOY_CANCELLED');
@@ -96,14 +58,8 @@ export class DeployCancelledError extends CdkdError {
 }
 
 /**
- * The operator declined the `--require-approval` prompt (go-to-k/cdkd#5136).
- *
- * A failure to the work graph, so stacks depending on the declined one are
- * skipped, but an expected outcome to the operator: like the AWS CDK CLI's
- * `AbortError`, it prints as a yellow line without the failure framing, and
- * the run still exits 1 because the template was not applied. Read through
- * {@link isSoftAbort}: `maskSecretsInError` hands on a rebuilt copy, which keeps
- * the own `softAbort` property.
+ * Read via `isSoftAbort`, not `instanceof`: `maskSecretsInError` rebuilds the error, keeping only
+ * own properties such as `softAbort`.
  */
 export class DeploymentNotApprovedError extends CdkdError {
   readonly softAbort = true;
@@ -115,14 +71,10 @@ export class DeploymentNotApprovedError extends CdkdError {
   }
 }
 
-/** Whether `error` is a declined confirmation ({@link DeploymentNotApprovedError}). */
 export function isSoftAbort(error: unknown): boolean {
   return error instanceof Error && (error as Error & { softAbort?: unknown }).softAbort === true;
 }
 
-/**
- * Asset errors
- */
 export class AssetError extends CdkdError {
   constructor(message: string, cause?: Error) {
     super(message, 'ASSET_ERROR', cause);
@@ -131,17 +83,6 @@ export class AssetError extends CdkdError {
   }
 }
 
-/**
- * Local-invoke `docker build` failures.
- *
- * Surfaces the stderr captured from `docker build` so the user can
- * re-run the same command directly to debug Dockerfile syntax errors
- * or missing build context. Used by `src/local/docker-image-builder.ts`
- * (PR 5) for container Lambdas; the parallel `AssetError` covers the
- * `cdkd publish-assets` / `cdkd deploy` build path. Kept distinct from
- * `AssetError` so `cdkd local invoke` failures don't show up under the
- * "asset" error class.
- */
 export class LocalInvokeBuildError extends CdkdError {
   constructor(message: string, cause?: Error) {
     super(message, 'LOCAL_INVOKE_BUILD_ERROR', cause);
@@ -150,9 +91,6 @@ export class LocalInvokeBuildError extends CdkdError {
   }
 }
 
-/**
- * Resource provisioning errors
- */
 export class ProvisioningError extends CdkdError {
   public readonly resourceType: string;
   public readonly logicalId: string;
@@ -174,22 +112,6 @@ export class ProvisioningError extends CdkdError {
   }
 }
 
-/**
- * Resource provisioning timeout errors (per-resource wall-clock deadline).
- *
- * Thrown by `withResourceDeadline` when a single CREATE / UPDATE / DELETE
- * operation exceeds the user-configured `--resource-timeout`. The deploy
- * engine catches this, wraps it in {@link ProvisioningError}, and lets the
- * existing failure path (interrupt siblings → pre-rollback save → rollback
- * unless `--no-rollback`) take over.
- *
- * The message intentionally names the resource, type, region, elapsed time
- * and operation, plus how to override the default. Long-running providers
- * (e.g. Custom Resource: 1h polling cap) self-report their needed budget
- * via `getMinResourceTimeoutMs()`, so the user only needs a per-type
- * override (`--resource-timeout TYPE=DURATION`) when they want to bump a
- * specific non-self-reporting type or shorten a self-reported one.
- */
 export class ResourceTimeoutError extends CdkdError {
   public readonly logicalId: string;
   public readonly resourceType: string;
@@ -208,18 +130,12 @@ export class ResourceTimeoutError extends CdkdError {
   ) {
     const elapsedLabel = formatDuration(elapsedMs);
     const timeoutLabel = formatDuration(timeoutMs);
-    // The logical id and type come from a template or a state record, and this
-    // multi-line message is printed whole (the destroy runner's failure line).
-    // A line break in either would open a line of its own, and padding would
-    // wrap into one on screen -- a counterfeit row (go-to-k/cdkd#3773). So each
-    // is named only in the shape a real one has, and described otherwise;
-    // `safeMsg` folds whatever else is interpolated.
+    // Template/state-derived id and type: print only in their real shape, or a line break could
+    // forge an output row.
     const shownId = plainOrDescribed(logicalId, 'logical id');
     const shownType = hasResourceTypeShape(resourceType)
       ? resourceType
       : 'a resource type that is not printable as typed';
-    // The per-type form names the type only when `--resource-timeout` would
-    // accept it: the parser reads the same pattern.
     const remedy =
       hasResourceTypeShape(resourceType) && TIMEOUT_FLAG_RESOURCE_TYPE.test(resourceType)
         ? safeMsg`slow ENI provisioning. Re-run with --resource-timeout ${resourceType}='<DURATION>'\n` +
@@ -233,9 +149,8 @@ export class ResourceTimeoutError extends CdkdError {
         'underlying provider activity.',
       'RESOURCE_TIMEOUT'
     );
-    // go-to-k/cdkd#8836: the message names the logical id, which a
-    // `*NotFound*` construct id would make read as "already deleted"; a
-    // timed-out delete never shows its resource gone.
+    // The logical id in the message can read as "NotFound"; mark it so a timed-out delete is not
+    // treated as already deleted.
     markNotGone(this);
     this.logicalId = logicalId;
     this.resourceType = resourceType;
@@ -248,11 +163,6 @@ export class ResourceTimeoutError extends CdkdError {
   }
 }
 
-/**
- * Format a duration in milliseconds as a short human-readable label
- * (`30m`, `1h30m`, `45s`). Used by {@link ResourceTimeoutError} so the
- * error message stays compact.
- */
 function formatDuration(ms: number): string {
   if (ms < 60_000) {
     return `${Math.round(ms / 1000)}s`;

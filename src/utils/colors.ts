@@ -1,12 +1,4 @@
-/**
- * ANSI color helpers for inline wrapping. Always emit ANSI escape codes —
- * the terminal (or vhs / a downstream piped consumer) decides whether to
- * render them.
- *
- * Kept in its own module so unit tests that mock `logger.ts` (a common
- * pattern) do not also strip color helpers and crash any code path that
- * uses them. Import from here, not from `logger.ts`, in production code.
- */
+/** Kept out of logger.ts so tests that mock the logger don't strip these helpers. */
 
 const codes = {
   reset: '\x1b[0m',

@@ -34,21 +34,16 @@ import { resolveStackAccountId } from './env.js';
 type PseudoParameters = NonNullable<ImageResolutionContext['pseudoParameters']>;
 type AccountOptions = Pick<LocalInvokeAgentCoreOptions, 'profile' | 'fromState' | 'fromCfnStack'>;
 
-/** `invoke-agentcore`'s image context, with each repository image's own pseudo parameters. */
 export type AgentCoreImageContext = ImageResolutionContext & {
-  /** See `EcsImageResolutionContext.imagePseudoParameters` (go-to-k/cdkd#8440). */
   imagePseudoParameters?: Record<string, PseudoParameters>;
-  /** The record's real-side logical ids, for the image side check only. */
   imageRealSideLogicalIds?: readonly string[];
 };
 
-/** `${AWS::AccountId}` per (side, region), one STS call and one warning per pair. */
 export type AgentCoreAccountLookup = (
   realAws: boolean,
   region: string | undefined
 ) => Promise<string | undefined>;
 
-/** The command's account lookup, shared by the run's and the image pseudo parameters. */
 export function createAgentCoreAccountLookup(
   options: AccountOptions,
   label: string
@@ -91,7 +86,6 @@ function containerUriOf(resource: TemplateResource | undefined): unknown {
   return containerConfig(resource?.Properties)?.['ContainerUri'];
 }
 
-/** The runtimes `--target` names, or every runtime when it names none. */
 function targetRuntimes(
   resources: Record<string, TemplateResource>,
   runtimeLogicalId: string | undefined
@@ -101,31 +95,17 @@ function targetRuntimes(
   return Object.values(resources).filter((r) => r.Type === AGENTCORE_RUNTIME_TYPE);
 }
 
-/**
- * Whether the run's own `${AWS::AccountId}` is read by a value of the target
- * runtime the resolver substitutes: its env, its authorizer, its artifact
- * (an `Fn::Sub` asset image, a fromS3 bucket), apart from a same-stack
- * repository `ContainerUri`, which builds with its own (go-to-k/cdkd#8440).
- * A `RoleArn` is never substituted. The need over-approximates
- * (`mentionsAccountId`, go-to-k/cdkd#8440): an unselected arm or an unused
- * `Fn::Sub` variable naming the account costs one STS call, as on main.
- */
+/** Over-approximating the account need is deliberate: it costs only one extra STS call. */
 export function agentCoreRunNeedsAccount(
   stack: StackInfo,
   runtimeLogicalId?: string,
-  /** The loaded record: only a repository it holds builds with its own account. */
   records?: Record<string, unknown>
 ): boolean {
   const resources = stack.template.Resources ?? {};
   return targetRuntimes(resources, runtimeLogicalId).some((r) => {
     const props = r.Properties ?? {};
     const uri = containerConfig(props)?.['ContainerUri'];
-    // A multi-key ContainerUri goes to cdk-local unchanged, with the run's
-    // account, as before go-to-k/cdkd#8440 (main asked STS on every run).
     if (isMultiKeyImage(uri)) return true;
-    // A same-stack repository image builds with its own account
-    // (`agentCoreImagePseudoParameters`); everything else the resolver
-    // substitutes is scanned whole (`mentionsAccountId`).
     const ref = imageRepositoryReference(uri, resources, 'invoke-agentcore');
     const ownAccount =
       ref !== undefined && records !== undefined && Object.hasOwn(records, ref.repoLogicalId);
@@ -140,12 +120,6 @@ export function agentCoreRunNeedsAccount(
   });
 }
 
-/**
- * The logical id of the runtime `target` names, found by the resolver itself
- * (every target form it accepts), or `undefined` when it names none. The
- * image and the authorizer are taken out first, so nothing is substituted or
- * warned about here.
- */
 export function agentCoreTargetRuntimeId(target: string, stacks: StackInfo[]): string | undefined {
   try {
     return resolveAgentCoreTarget(
@@ -161,11 +135,6 @@ export function agentCoreTargetRuntimeId(target: string, stacks: StackInfo[]): s
   }
 }
 
-/**
- * The pseudo parameters each same-stack repository `ContainerUri` of
- * `candidate`'s runtimes builds with (go-to-k/cdkd#8440): the record's region
- * and the account of the side it was read from, the run's own on its side.
- */
 export async function agentCoreImagePseudoParameters(
   candidate: StackInfo,
   loaded: LocalStateRecord,
@@ -188,7 +157,6 @@ export async function agentCoreImagePseudoParameters(
   });
 }
 
-/** `props` with its `ContainerUri` replaced. */
 function withContainerUri(props: Record<string, unknown>, uri: string): Record<string, unknown> {
   const artifact = props['AgentRuntimeArtifact'] as Record<string, unknown>;
   return {
@@ -200,7 +168,6 @@ function withContainerUri(props: Record<string, unknown>, uri: string): Record<s
   };
 }
 
-/** `stacks` with each runtime's properties passed through `edit` (copies; the input is untouched). */
 function editRuntimes(
   stacks: readonly StackInfo[],
   edit: (
@@ -224,20 +191,11 @@ function editRuntimes(
 
 const PLACEHOLDER_URI = 'cdkd-image-placeholder:latest';
 
-/**
- * `resolveAgentCoreTarget` with the image and the rest kept apart
- * (go-to-k/cdkd#8440). The runtime is found by the resolver itself (every
- * target form it accepts), and everything but the image (the JWT authorizer
- * above all) resolves with the run's pseudo parameters. When the runtime's
- * `ContainerUri` references a same-stack repository with a record, the image
- * alone resolves with that repository's own pseudo parameters.
- */
 export function resolveAgentCoreTargetWithImageContext(
   target: string,
   stacks: StackInfo[],
   context: AgentCoreImageContext | undefined
 ): ResolvedAgentCoreRuntime {
-  // Everything but the image, with the run's context; the image is a literal here.
   const probeStacks = editRuntimes(stacks, (_s, _l, props) =>
     containerConfig(props) ? withContainerUri(props, PLACEHOLDER_URI) : props
   );
@@ -247,13 +205,11 @@ export function resolveAgentCoreTargetWithImageContext(
     stacks[at] ?? stacks.find((s) => s.stackName === rest.stack.stackName) ?? rest.stack;
   const resources = original.template.Resources ?? {};
   const uri = containerUriOf(resources[rest.logicalId]);
-  // The repository's own pseudo parameters only when they do strictly better
-  // than the run's (`ownImagePseudoParameters`); otherwise main's flow.
   const own = ownImagePseudoParameters(uri, resources, 'invoke-agentcore', context);
   let imageContext: AgentCoreImageContext | undefined =
     own && context ? { ...context, pseudoParameters: own } : context;
-  // A record read on the OTHER side (mixed mode) never builds with the run's
-  // set: its account is the other side's (go-to-k/cdkd#8440).
+  // A record read on the other side (mixed mode) must not build with the run's pseudo set: wrong
+  // account.
   const ref = imageRepositoryReference(uri, resources, 'invoke-agentcore', context?.stateResources);
   if (
     !own &&
@@ -266,9 +222,6 @@ export function resolveAgentCoreTargetWithImageContext(
     const { pseudoParameters: _otherSide, ...rest } = context;
     imageContext = rest;
   }
-  // The image alone: the authorizer is not read under the image's context.
-  // Attempted first; only a Join that did not reduce is named by its cause,
-  // as `run-task` names it (`repositoryImageGap`, go-to-k/cdkd#8440).
   const refuse = (gap: NonNullable<ReturnType<typeof repositoryImageGap>>) => {
     const cause =
       gap.cause === 'no-account'
@@ -291,9 +244,6 @@ export function resolveAgentCoreTargetWithImageContext(
       imageContext
     );
   } catch (err) {
-    // A Join that did not reduce is named by its cause, as `run-task` names
-    // it (`repositoryImageGap`, go-to-k/cdkd#8440); a multi-key ContainerUri
-    // never has one (its repository reference is not read).
     const gap =
       err instanceof AgentCoreResolutionError &&
       !!uri &&
@@ -313,12 +263,6 @@ export function resolveAgentCoreTargetWithImageContext(
   };
 }
 
-/**
- * Whether the target runtime's ContainerUri references a same-stack repository
- * whose own pseudo set cannot build it (`ownImagePseudoParameters`): the image
- * then resolves with the run's own set, which must carry the account main's
- * always carried (go-to-k/cdkd#8440).
- */
 export function agentCoreFallsBackToRunPseudo(
   candidate: StackInfo,
   runtimeLogicalId: string | undefined,

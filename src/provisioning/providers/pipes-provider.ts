@@ -50,37 +50,11 @@ import {
 
 export { toUpdateSourceParameters } from './pipes/shared.js';
 
-/**
- * SDK Provider for `AWS::Pipes::Pipe` (go-to-k/cdkd#4423).
- *
- * WHY AN SDK PROVIDER. Cloud Control cannot express a change to a mutable
- * member of a Kinesis / DynamoDB / MSK / self-managed Kafka / ActiveMQ /
- * RabbitMQ source's `SourceParameters` (e.g. `KinesisStreamParameters.BatchSize`):
- * `SourceParameters` is write-only, so Cloud Control's read handler returns
- * none of it (`DescribePipe` does, go-to-k/cdkd#8448), and
- * any patch that brings the create-only `StartingPosition` back in is refused
- * as a create-only change while any patch without it fails model validation.
- * `UpdatePipe` takes an `UpdatePipeSource*Parameters` shape that simply has no
- * create-only member, which is what {@link toUpdateSourceParameters} builds.
- *
- * physicalId is the pipe NAME — the schema's only `primaryIdentifier`, and
- * what the Cloud Control route stored — so a record pinned to `cc-api` moves
- * here without churn (`STICKY_CC_MIGRATION_EXEMPT` in `provider-registry.ts`).
- *
- * Every create and update waits for the pipe to settle (`RUNNING` /
- * `STOPPED`), the way CloudFormation's handler does: a pipe sitting in
- * `CREATING` refuses an `UpdatePipe`, and a `*_FAILED` state is the only place
- * AWS reports a bad role or target. A delete waits until the pipe is gone,
- * since a `DELETING` pipe still holds its name.
- */
-
-/** Seams for the unit suite; production passes none. */
 export interface PipesProviderOptions {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
 
-/** go-to-k/cdkd#8234: the AWS::Pipes::Pipe keys readCurrentState reports whenever set. */
 const PIPE_KEYS: readonly string[] = [
   'Description',
   'DesiredState',
@@ -101,24 +75,6 @@ export class PipesPipeProvider implements ResourceProvider {
   private readonly providerRegion = ambientRegion();
   readonly logger: ConsoleLogger = getLogger().child('PipesPipeProvider');
 
-  /**
-   * The failure wrap the create / update / delete / getAttribute catches throw.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text goes to `debug` through the
-   * operation's `maskSecrets` (`mask`), and the wrap is stamped
-   * `markRedactedCause`, so the retry classifiers read the withheld text on the
-   * `cause` chain. An "already exists" is restated ({@link relayedNameCollision}).
-   * A cdkd-authored or transport error keeps its text, masked, stamped only
-   * when the mask changed it (`wrapMaskedAwsError`, issue #4244); a non-`Error`
-   * throw is withheld like an AWS one, unstamped (it has no chain). The delete
-   * checks `NotFoundException` by type before it wraps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
-   */
   wrapCaughtError(
     mask: MaskerFn | undefined,
     error: unknown,
@@ -157,13 +113,6 @@ export class PipesPipeProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Clear values for a property the template REMOVED (`UpdatePipe` merges:
-   * an absent field keeps the live value). `''` clears the description, the
-   * enrichment; `RUNNING` is CloudFormation's default `DesiredState`.
-   * `KmsKeyIdentifier` and `LogConfiguration` are not reset: CloudFormation
-   * keeps both (go-to-k/cdkd#7538, `pipes/removal-restore.ts`).
-   */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     [
       'AWS::Pipes::Pipe',
@@ -175,16 +124,6 @@ export class PipesPipeProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Removals `update()` handles itself: `SourceParameters` through
-   * {@link toUpdateSourceParameters}, `Tags` through `UntagResource`, and
-   * `EnrichmentParameters` / `TargetParameters` through
-   * `toUpdateParameterBlock` (go-to-k/cdkd#6233), which clears a removed
-   * `InputTemplate`; `update()` itself reports every other member those blocks
-   * drop, so the removal is still reported rather than claimed.
-   * `KmsKeyIdentifier` and `LogConfiguration` keep their live values, as
-   * CloudFormation does (go-to-k/cdkd#7538, `pipes/removal-restore.ts`).
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::Pipes::Pipe',
@@ -220,19 +159,8 @@ export class PipesPipeProvider implements ResourceProvider {
   }
 
   /**
-   * The client `CreatePipe` goes through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
-   * keeps the full SDK retry; built in {@link getClient}'s step, so both
-   * capture the region and identity active at that ONE call.
-   *
-   * `CreatePipe` carries no idempotency token (the Pipes API has no
-   * `ClientToken`), and a pipe name is unique per account and region, so the SDK's own replay of a 5xx whose request had
-   * succeeded collides with what the first send made, and that "already
-   * exists" surfaced from the engine's FIRST attempt as a name somebody else
-   * holds. Refused here, the 5xx reaches the deploy engine's retry, which
-   * marks the create as possibly replayed (`withRetry`, #3978). Nothing is
-   * adopted on that collision: a name is not attribution
-   * (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+   * CreatePipe has no idempotency token, so this client must not let the SDK replay a 5xx (it
+   * would hit "already exists").
    */
   getCreateClient(): PipesClient {
     this.getClient();
@@ -248,7 +176,6 @@ export class PipesPipeProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -287,11 +214,6 @@ export class PipesPipeProvider implements ResourceProvider {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, _properties, context);
   }
 
-  /**
-   * The not-found arm of `delete`. A journaled failed-CREATE orphan already
-   * gone settles with exit 0 (go-to-k/cdkd#4606), so it is said once at info;
-   * the name is interpolated verbatim for the caller's printing bag to mask.
-   */
   logGoneOnDelete(logicalId: string, physicalId: string, context: DeleteContext | undefined): void {
     if (context?.failedCreateOrphan === true) {
       this.logger.info(
@@ -303,8 +225,6 @@ export class PipesPipeProvider implements ResourceProvider {
       );
     }
   }
-
-  // ─── Identity (go-to-k/cdkd#4606) ────────────────────────────────
 
   isSameResource(
     journaledPhysicalId: string,
@@ -323,7 +243,6 @@ export class PipesPipeProvider implements ResourceProvider {
     return resourceIdentity.call(this, physicalId, resourceType, context);
   }
 
-  /** `DescribePipe`, or `undefined` on AWS's `NotFoundException`; any other failure throws. */
   async describeIfExists(name: string): Promise<DescribePipeCommandOutput | undefined> {
     try {
       return await this.describe(name);
@@ -350,20 +269,14 @@ export class PipesPipeProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     return resourceType === 'AWS::Pipes::Pipe' ? PIPE_KEYS : [];
   }
 
-  /** go-to-k/cdkd#8448: the parameter-block lists compared as sets. */
   getDriftUnorderedPaths(): string[] {
     return [...PIPE_UNORDERED_PATHS];
   }
 
-  /**
-   * go-to-k/cdkd#8448: a Kinesis starting timestamp compared as an instant.
-   * go-to-k/cdkd#8616: a log configuration that logs nothing compared as none.
-   */
   canonicalizeDriftProperties(
     _resourceType: string,
     properties: Record<string, unknown>
@@ -371,7 +284,6 @@ export class PipesPipeProvider implements ResourceProvider {
     return canonicalPipeLogOff(canonicalPipeTimestamps(properties));
   }
 
-  /** As {@link canonicalizeDriftProperties}, for the unsettled proof. */
   canonicalizeUnsettledProperties(
     _resourceType: string,
     properties: Record<string, unknown>
@@ -387,7 +299,6 @@ export class PipesPipeProvider implements ResourceProvider {
     return this.getClient().send(new DescribePipeCommand({ Name: name }));
   }
 
-  /** Every CFn `Fn::GetAtt` the type documents; an unread one is left out. */
   attributesOf(r: DescribePipeCommandOutput): Record<string, unknown> {
     return definedAttributes({
       Arn: r.Arn,
@@ -398,21 +309,13 @@ export class PipesPipeProvider implements ResourceProvider {
     });
   }
 
-  /**
-   * An EMPTY `LogConfiguration` (the drift read-back's placeholder for a pipe
-   * that logs nothing, round-tripped by `drift --revert`) means "no logging".
-   * Sent as is, AWS refuses it for the missing `Level`.
-   */
+  /** {} means no logging; AWS rejects it without Level, so send Level OFF. */
   logConfigurationOf(value: unknown): PipeLogConfigurationParameters {
     const config = asRecord(value);
     if (config && Object.keys(config).length === 0) return { Level: 'OFF' };
     return value as PipeLogConfigurationParameters;
   }
 
-  /**
-   * The non-`Tags` top-level keys whose desired value differs from `previous`;
-   * none skips `UpdatePipe` (a Tags-only change).
-   */
   changedPipeFields(desired: Record<string, unknown>, previous: Record<string, unknown>): string[] {
     const keys = new Set([...Object.keys(desired), ...Object.keys(previous)]);
     keys.delete('Tags');
@@ -439,7 +342,6 @@ export class PipesPipeProvider implements ResourceProvider {
     return readUnsettled.call(this, physicalId, logicalId, resourceType, names);
   }
 
-  /** The pipe's current state, or `undefined` once it is gone. */
   async readStateForDelete(name: string): Promise<string | undefined> {
     try {
       return (await this.describe(name)).CurrentState ?? 'UNKNOWN';

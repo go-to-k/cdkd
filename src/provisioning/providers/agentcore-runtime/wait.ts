@@ -1,15 +1,3 @@
-/**
- * The AgentCore Runtime status waits (go-to-k/cdkd#6490), and the delete of a
- * runtime a failing create left behind.
- *
- * `CreateAgentRuntime` and `UpdateAgentRuntime` return while the runtime is
- * `CREATING` / `UPDATING`, and Cloud Control's handler waits for `READY`
- * before it reports the operation done. The SDK provider waits the same way,
- * so a resource depending on the runtime, or the next call on it, never meets
- * one still in flight. `--no-wait` skips the create / update wait, which the
- * provider decides; the pre-delete wait runs in every mode, since a delete
- * AWS refuses while the runtime is in flight would fail the destroy.
- */
 import {
   DeleteAgentRuntimeCommand,
   GetAgentRuntimeCommand,
@@ -29,19 +17,11 @@ import type { MaskerFn } from '../../masked-retry-logger.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 
-/** The time between two status reads. */
 export const RUNTIME_WAIT_POLL_MS = 5_000;
-/**
- * The reads a wait makes before it gives up: 30 minutes at
- * {@link RUNTIME_WAIT_POLL_MS}, the default per-resource deadline, which
- * stops the wait first unless `--resource-timeout` allows more.
- */
 export const RUNTIME_WAIT_MAX_POLLS = 360;
 
-/** Statuses AWS reports while a create or update is still in flight. */
 const IN_FLIGHT: ReadonlySet<string> = new Set(['CREATING', 'UPDATING']);
 
-/** What a wait needs from the provider. */
 export interface RuntimeWaitDeps {
   client: Pick<BedrockAgentCoreControlClient, 'send'>;
   sleep: (ms: number) => Promise<void>;
@@ -49,17 +29,8 @@ export interface RuntimeWaitDeps {
 }
 
 /**
- * Poll `GetAgentRuntime` until the runtime is `READY`, and return that read.
- *
- * `CREATE_FAILED` / `UPDATE_FAILED`, any status other than `READY` or the
- * in-flight one, a read that fails for a reason other than a transient one,
- * and a runtime still in flight after {@link RUNTIME_WAIT_MAX_POLLS} reads
- * each throw a NON-retryable `ProvisioningError`: the deploy engine's retry
- * would re-send the whole create, and a second `CreateAgentRuntime` under the
- * same name collides with the runtime that is settling. A transient read
- * failure (throttle, 5xx, a dropped connection) counts as a poll and the wait
- * goes on. AWS's `failureReason` goes to `debug` through `mask` only, because a
- * thrown message is persisted to the deployment events.
+ * Failures must be non-retryable: an engine retry re-sends the create and collides on the name.
+ * AWS's failureReason is masked, debug only.
  */
 export async function waitForRuntimeReady(
   deps: RuntimeWaitDeps,
@@ -82,7 +53,6 @@ export async function waitForRuntimeReady(
   const watch = startInterruptWatch(`BedrockAgentCore Runtime ${logicalId} ${operation} wait`);
   try {
     let status: string | undefined;
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     const maxPolls = sdkWaitPolls(
       'AWS::BedrockAgentCore::Runtime',
       RUNTIME_WAIT_MAX_POLLS,
@@ -119,9 +89,8 @@ export async function waitForRuntimeReady(
       status = runtime.status;
       if (status === 'READY') return runtime;
       if (status === 'CREATE_FAILED' || status === 'UPDATE_FAILED') {
-        // go-to-k/cdkd#7864: a failed create is retired right after this
-        // throw, so the message must not send the user to GetAgentRuntime;
-        // AWS's reason is in the debug output (#2319).
+        // A failed create is deleted right after this throw, so the message must not point the
+        // user to GetAgentRuntime.
         const reason = describeAwsStatusReason(
           { message: runtime.failureReason },
           'AWS reported no failureReason.'
@@ -153,14 +122,8 @@ export async function waitForRuntimeReady(
 }
 
 /**
- * Before a delete: wait while the runtime is `CREATING` or `UPDATING`, so the
- * delete does not meet a runtime still in flight (a `--no-wait` deploy, or an
- * interrupted one, leaves it that way).
- *
- * Best effort: a read that fails (not found, a missing
- * `bedrock-agentcore:GetAgentRuntime` grant, a throttle) and a runtime still
- * in flight after {@link RUNTIME_WAIT_MAX_POLLS} reads both return, and the
- * delete goes ahead and gets AWS's own answer. Only an interrupt throws.
+ * Best effort: read failures and timeouts return so the delete still runs; only an interrupt
+ * throws.
  */
 export async function waitForRuntimeSettledBeforeDelete(
   deps: RuntimeWaitDeps,
@@ -169,7 +132,7 @@ export async function waitForRuntimeSettledBeforeDelete(
 ): Promise<void> {
   const watch = startInterruptWatch(`BedrockAgentCore Runtime ${logicalId} pre-delete wait`);
   try {
-    // A soft wait before the delete, kept at its own cap (go-to-k/cdkd#8731).
+    // A soft wait before the delete, deliberately kept at its own cap.
     const maxPolls = RUNTIME_WAIT_MAX_POLLS;
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -198,21 +161,11 @@ export async function waitForRuntimeSettledBeforeDelete(
   }
 }
 
-/** The longest {@link waitForRuntimeGoneAfterDelete} waits: a delete took ~3 min (#7132). */
 export const RUNTIME_DELETE_MAX_WAIT_MS = 10 * 60_000;
 
 /**
- * Wait, after an accepted `DeleteAgentRuntime`, until the runtime is gone
- * (go-to-k/cdkd#7132). The runtime reads `DELETING` for about 3 minutes and
- * holds its NAME meanwhile: a `CreateAgentRuntime` of that name is refused
- * with `ConflictException` ("An agent with the specified name already
- * exists"), which a destroy-then-deploy or a delete-then-create replacement
- * meets. CloudFormation reports the delete complete only once the runtime is
- * gone (measured us-east-1: DELETE_COMPLETE one second after the runtime read
- * not found). Runs in every mode, as every destroy wait does; the delete was
- * accepted, so a cap, Ctrl-C or unreadable status warns and returns
- * (`delete-gone-wait.ts`). `DELETE_FAILED` throws instead: AWS will not
- * finish that delete, so returning would drop the record of a live runtime.
+ * A DELETING runtime still holds its name (~3 min). `DELETE_FAILED` must throw, or the record of a
+ * live runtime is dropped.
  */
 export async function waitForRuntimeGoneAfterDelete(
   deps: RuntimeWaitDeps & { logger: { debug(message: string): void; warn(message: string): void } },
@@ -220,7 +173,6 @@ export async function waitForRuntimeGoneAfterDelete(
   logicalId: string,
   resourceType: string
 ): Promise<void> {
-  // The last read's failureReason, for the DELETE_FAILED message (#7864).
   let failureReason: string | undefined;
   await waitForGoneAfterDelete({
     what: `BedrockAgentCore Runtime ${agentRuntimeId}`,
@@ -263,23 +215,8 @@ export async function waitForRuntimeGoneAfterDelete(
 }
 
 /**
- * Delete the runtime a FAILING create already made (go-to-k/cdkd#2169, the
- * rule in `.claude/rules/provider-diff-record-folds.md`): no state record
- * holds it, and the next deploy's `CreateAgentRuntime` under the same name
- * would collide with it. CloudFormation's CREATE_FAILED rollback deletes it
- * too.
- *
- * Safe only WITHOUT a template-declared `ClientToken`: the SDK then fills a
- * fresh token per call, so the id `CreateAgentRuntime` answered is a runtime
- * THIS call created, and nothing references an id no state records. With a
- * declared token AWS's idempotency can answer with an EXISTING runtime, such
- * as one another deploy of the same stack, name and token (another
- * `--state-bucket` or prefix) holds in its state, so the caller never calls
- * this then and reports {@link keptIdempotentRuntimeNote} instead.
- *
- * Returns `''` when the runtime is gone (a not-found counts), or a sentence
- * naming the survivor and the command that retires it, for the caller to
- * APPEND to the original failure.
+ * Safe to delete only without a template `ClientToken`: with one, AWS may return an existing
+ * runtime this deploy does not own.
  */
 export async function retireFailedRuntimeCreate(
   deps: RuntimeWaitDeps,
@@ -304,12 +241,6 @@ export async function retireFailedRuntimeCreate(
   }
 }
 
-/**
- * The survivor sentence for a failed create that declared a `ClientToken`,
- * which cdkd does not delete (see {@link retireFailedRuntimeCreate}): AWS may
- * have answered with an existing runtime for that token, one this deploy
- * does not own.
- */
 export function keptIdempotentRuntimeNote(
   agentRuntimeId: string,
   region: string | undefined,
@@ -322,7 +253,6 @@ export function keptIdempotentRuntimeNote(
   );
 }
 
-/** The pasteable command that deletes one runtime. */
 function deleteRuntimeCommand(
   agentRuntimeId: string,
   region: string | undefined,

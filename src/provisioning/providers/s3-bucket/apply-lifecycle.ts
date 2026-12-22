@@ -45,21 +45,6 @@ import {
 } from './logging-destination.js';
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
 
-/**
- * Apply lifecycle configuration
- *
- * CFn property: LifecycleConfiguration.Rules[]
- * SDK: PutBucketLifecycleConfiguration with LifecycleConfiguration.Rules[]
- *
- * CFn and SDK use the same structure with minor differences:
- * - CFn uses TagFilters, SDK uses Tag/Tags in Filter
- * - CFn Transition.TransitionInDays -> SDK Transition.Days
- * - CFn Transition.TransitionDate -> SDK Transition.Date
- *
- * @returns `true` when the Put was issued, `false` when a replay downgrade
- *   SKIPPED the whole configuration (issue #1612 — the caller records that in
- *   `effectiveProperties`).
- */
 export async function applyLifecycleConfiguration(
   this: S3BucketProvider,
   bucketName: string,
@@ -77,25 +62,13 @@ export async function applyLifecycleConfiguration(
   return true;
 }
 
-/** {@link parseLifecycleConfiguration}'s result: the Put request minus `Bucket`. */
 export type ParsedLifecycleConfiguration = Omit<
   PutBucketLifecycleConfigurationCommandInput,
   'Bucket'
 >;
 
-/** A rule warning, printed by the provider applying it, for its bucket. */
 export type LifecycleWarning = (provider: S3BucketProvider, bucketName: string) => void;
 
-/**
- * {@link applyLifecycleConfiguration}'s call-free half, which `create()`'s
- * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7643).
- *
- * @param warn receives each rule warning, which prints itself for the bucket
- *   it is applied to: `update()` prints it at once, as it always has, while
- *   the pre-flight holds it until the Put, once the bucket's name is known.
- * @returns the Put request minus `Bucket`, or `undefined` when a replay
- *   downgrade SKIPPED the whole configuration.
- */
 export function parseLifecycleConfiguration(
   lifecycleConfig: {
     Rules: Array<Record<string, unknown>>;
@@ -104,28 +77,9 @@ export function parseLifecycleConfiguration(
   onUnusable: ((message: string) => void) | undefined,
   warn: (warning: LifecycleWarning) => void
 ): ParsedLifecycleConfiguration | undefined {
-  // Validate every rule's `TagFilters` container up front (issue #1579): a
-  // present-but-non-array value used to fall through `lifecycleRuleScope`'s blind
-  // cast, read as "no tags" via the `.length` gates below, and the rule
-  // applied WITHOUT its tag scope — for an expiration rule, to the WHOLE
-  // bucket (the #1388 widened-scope hazard, this time from a malformed
-  // container instead of a mis-placed key). Refuse on a template-path
-  // create; on the state-replay paths (`onUnusable`) warn and leave the
-  // WHOLE live lifecycle configuration alone — the Put replaces every rule,
-  // so skipping only the malformed rule would silently DELETE it from AWS.
+  // Skip the whole Put on a malformed container: it replaces every rule, and a lost scope applies
+  // a rule to the WHOLE bucket.
   for (const rule of lifecycleConfig.Rules) {
-    // ...and the `Filter` CONTAINER those TagFilters live in, one level up
-    // (issue #1581). A present-but-non-OBJECT `Filter` (`Filter: 'logs/'`,
-    // an array, an unresolved intrinsic) indexes every `Filter`-side member
-    // probe in `lifecycleRuleScope` — Prefix / TagFilters / ObjectSizeGreaterThan /
-    // ObjectSizeLessThan — to `undefined`, so the rule kept no scope beyond
-    // whatever the RULE-LEVEL fallbacks happened to supply, and nothing at
-    // all for a `Filter`-only rule: it then fell through to the empty-prefix
-    // V2 `Filter` below and applied to the WHOLE bucket. For an expiration
-    // rule that deletes objects the rule was never meant to touch — the same
-    // #1388 widened-scope hazard as the TagFilters guard, reached through the
-    // parent container instead. Same refusal split, and the same whole-Put
-    // skip unit for the same reason.
     const rawFilter = rule['Filter'];
     if (
       rawFilter != null &&
@@ -143,23 +97,13 @@ export function parseLifecycleConfiguration(
       });
       if (validated === undefined) return undefined;
     }
-    // ...and the per-rule `Status` (issue #1595). The read that refuses it
-    // sits in the `.map` below and carries no `onUnusable`, so a state
-    // record with a malformed `Status` was un-rollbackable. Defaulting is
-    // NOT the downgrade here: the fallback is `Enabled`, so a replayed
-    // expiration rule the template had DISABLED would start deleting
-    // objects. Skip unit is the whole Put, exactly as for the two container
-    // guards above and for the same reason.
+    // Malformed Status skips the whole Put: defaulting to Enabled could start deleting objects.
     if (
       skipOnUnusableConfigString(
         rule,
         'Status',
         LIFECYCLE_DEFAULT_STATUS,
         LIFECYCLE_RULE_PATH,
-        // Path-NEUTRAL wording, like the sibling container guards: the
-        // replay-CREATE arm reaches this too (a reverse-replacement revives
-        // the bucket, so there is no "live" configuration to leave alone),
-        // and a message that asserts one would be false there.
         'Leaving the whole lifecycle configuration unapplied here',
         onUnusable
       )
@@ -167,16 +111,8 @@ export function parseLifecycleConfiguration(
       return undefined;
     }
   }
-  // The rule's full location scope comes from EVERY source CFn can express it
-  // in — an explicit `Filter` object, a top-level `Prefix` (the deprecated V1
-  // form), rule-level `TagFilters` (what CDK synthesizes), AND the top-level
-  // `ObjectSizeGreaterThan` / `ObjectSizeLessThan` properties. The gatherer
-  // and the V1/V2 decision are MODULE-level (`lifecycleRuleScope` /
-  // `lifecycleUsesFilterForm`) so `effectiveLifecycleConfiguration` runs the
-  // very same functions: S3 forbids mixing V1 and V2 rules in one
-  // configuration, so the form is decided ONCE across the whole rule list, and
-  // a fold that re-derived that decision could record a `Filter` the wire
-  // never sent (issue #1755).
+  // S3 forbids mixing V1 and V2 rules; effectiveLifecycleConfiguration must decide the form with
+  // these same functions.
   const useFilterForm = lifecycleUsesFilterForm(lifecycleConfig.Rules);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -185,12 +121,9 @@ export function parseLifecycleConfiguration(
     const sdkRule: any = {
       ID: rule['Id'] as string | undefined,
       Status: readConfigString(rule, 'Status', LIFECYCLE_DEFAULT_STATUS, LIFECYCLE_RULE_PATH),
-      // In V2-Filter form the location scope lives under `Filter` (set below);
-      // a top-level `Prefix` alongside a `Filter` is exactly the illegal mix.
       Prefix: useFilterForm ? undefined : (rule['Prefix'] as string | undefined),
     };
 
-    // Expiration
     const expiration = rule['ExpirationInDays'] || rule['ExpirationDate'] || rule['Expiration'];
     if (typeof expiration === 'number') {
       sdkRule.Expiration = { Days: expiration };
@@ -204,21 +137,8 @@ export function parseLifecycleConfiguration(
         ExpiredObjectDeleteMarker: exp['ExpiredObjectDeleteMarker'] as boolean | undefined,
       };
     }
-    // `ExpiredObjectDeleteMarker` is a RULE-level CFn property (it is what
-    // `LifecycleRule.expiredObjectDeleteMarker` synthesizes), not a member of
-    // a nested `Expiration` object. Read only from the nested form, a rule
-    // whose ONLY action is the delete-marker cleanup produced no `Expiration`
-    // at all and S3 rejects the action-less rule (issue #1388). S3 forbids
-    // combining it with Days / Date, so it only fills an empty Expiration.
-    // Gate on whether the built `Expiration` actually carries a Days / Date
-    // rather than on its mere existence: the nested branch above emits an
-    // object with every member `undefined` for an empty / unresolved
-    // `Expiration`, so an existence check would drop the marker AND leave the
-    // rule action-less — the exact failure this block exists to prevent.
-    // Only TRUE engages. `false` is a legal synth (CDK's own validation is
-    // truthy-gated), and treating it as a request would both warn about a
-    // cleanup nobody asked for and, on a marker-only rule, emit
-    // `Expiration: { ExpiredObjectDeleteMarker: false }` — action-less again.
+    // S3 rejects ExpiredObjectDeleteMarker with Days/Date and action-less rules: check Days/Date,
+    // not Expiration's existence; only true engages.
     const ruleLevelDeleteMarker = coerceCfnBoolean(rule['ExpiredObjectDeleteMarker']);
     if (ruleLevelDeleteMarker === true) {
       const exp = sdkRule.Expiration as Record<string, unknown> | undefined;
@@ -226,8 +146,6 @@ export function parseLifecycleConfiguration(
       if (!hasDaysOrDate) {
         sdkRule.Expiration = { ExpiredObjectDeleteMarker: true };
       } else {
-        // S3 rejects ExpiredObjectDeleteMarker combined with Days / Date, so
-        // one of the two has to go. Warn instead of dropping in silence.
         warn((provider, bucketName) =>
           provider.logger.warn(
             `Lifecycle rule ${shownLifecycleRuleId(maskDeep(rule['Id'], provider.shownMask))} on ${provider.shown(bucketName)} sets ` +
@@ -238,9 +156,6 @@ export function parseLifecycleConfiguration(
       }
     }
 
-    // NoncurrentVersionExpiration. The CFn schema ALSO still accepts the
-    // legacy scalar `NoncurrentVersionExpirationInDays` alongside the modern
-    // object form; the object wins when both are present (issue #1388).
     const nve = isPlainObject(rule['NoncurrentVersionExpiration'])
       ? rule['NoncurrentVersionExpiration']
       : undefined;
@@ -251,25 +166,10 @@ export function parseLifecycleConfiguration(
         NewerNoncurrentVersions: nve['NewerNoncurrentVersions'] as number | undefined,
       };
     } else if (coerceCfnNumber(legacyNveDays) !== undefined) {
-      // Coerced, not `typeof === 'number'`: CFn is stringly typed and this
-      // branch exists specifically for hand-written / imported templates,
-      // which is exactly where `"365"` shows up.
       sdkRule.NoncurrentVersionExpiration = { NoncurrentDays: coerceCfnNumber(legacyNveDays) };
     }
 
-    // NoncurrentVersionTransitions, plus the legacy singular
-    // `NoncurrentVersionTransition` object the CFn schema still accepts.
-    // Both may appear on one rule; they are MERGED, with the plural winning
-    // on a StorageClass collision (see `mergeLegacySingular`).
     const toSdkNvt = (nvt: Record<string, unknown>): Record<string, unknown> => ({
-      // CFn spells the day count `TransitionInDays` on BOTH the singular
-      // `NoncurrentVersionTransition` and the plural
-      // `NoncurrentVersionTransitions[]`; the SDK member is `NoncurrentDays`.
-      // Reading only the SDK spelling meant the day count was `undefined` for
-      // every real template, so a CDK `noncurrentVersionTransitions` lost its
-      // schedule (issue #1388). There is no `NoncurrentDays` fallback:
-      // `TransitionInDays` is schema-required here, so that spelling is
-      // refused pre-flight by `nested-required.ts` (issue #3585).
       NoncurrentDays: nvt['TransitionInDays'] as number | undefined,
       StorageClass: nvt['StorageClass'] as string | undefined,
       NewerNoncurrentVersions: nvt['NewerNoncurrentVersions'] as number | undefined,
@@ -289,8 +189,6 @@ export function parseLifecycleConfiguration(
       sdkRule.NoncurrentVersionTransitions = allNvts.map(toSdkNvt);
     }
 
-    // Transitions, plus the legacy singular `Transition` object. Same merge
-    // rule as the noncurrent-version pair above.
     const toSdkTransition = (t: Record<string, unknown>): Record<string, unknown> => ({
       Days: (t['TransitionInDays'] ?? t['Days']) as number | undefined,
       Date:
@@ -314,7 +212,6 @@ export function parseLifecycleConfiguration(
       sdkRule.Transitions = allTransitions.map(toSdkTransition);
     }
 
-    // AbortIncompleteMultipartUpload
     const abort = isPlainObject(rule['AbortIncompleteMultipartUpload'])
       ? rule['AbortIncompleteMultipartUpload']
       : undefined;
@@ -324,13 +221,7 @@ export function parseLifecycleConfiguration(
       };
     }
 
-    // Build the SDK `Filter` from the rule's full gathered scope (explicit
-    // Filter + top-level Prefix + top-level ObjectSizeGreaterThan/LessThan).
-    // S3 requires either a top-level Prefix (V1) or a Filter (V2) on each rule;
-    // a rule with no scope at all gets the empty-prefix Filter (matches all).
     const { prefix, tagFilters, sizeGt, sizeLt } = lifecycleRuleScope(rule);
-    // `!= null` for the same reason as `lifecycleRuleIsPlainPrefixOnly`: an
-    // explicit `TagFilters: null` means "no entries", not a `.length` crash.
     const hasTags = tagFilters != null && tagFilters.length > 0;
     const componentCount =
       (hasTags ? 1 : 0) +
@@ -339,7 +230,6 @@ export function parseLifecycleConfiguration(
       (sizeLt !== undefined ? 1 : 0);
 
     if (componentCount > 1) {
-      // Multiple conditions must be combined under And (V2 only).
       sdkRule.Filter = {
         And: {
           Prefix: prefix,
@@ -349,12 +239,7 @@ export function parseLifecycleConfiguration(
         },
       };
     } else if (hasTags && tagFilters!.length > 1) {
-      // Several tags and NOTHING else still needs `And` — the SDK's `Tag`
-      // member holds exactly one tag, so the pre-#1388 `Tag: tagFilters[0]`
-      // silently dropped every tag after the first. Unreachable before this
-      // change (rule-level `TagFilters` was never gathered), so fixing the
-      // gather without fixing this would have traded one silent drop for
-      // another.
+      // The SDK `Tag` member holds only one tag, so several tags need `And`.
       sdkRule.Filter = { And: { Tags: tagFilters } };
     } else if (hasTags) {
       sdkRule.Filter = { Tag: tagFilters![0] };
@@ -363,30 +248,19 @@ export function parseLifecycleConfiguration(
     } else if (sizeLt !== undefined) {
       sdkRule.Filter = { ObjectSizeLessThan: sizeLt };
     } else if (useFilterForm) {
-      // Single Prefix (or no scope) in a V2 config: a bare top-level Prefix
-      // becomes `Filter: { Prefix }`; no scope becomes the empty-prefix Filter.
       sdkRule.Filter = { Prefix: prefix ?? '' };
     }
-    // else: V1 config, single-Prefix rule — keep the top-level `sdkRule.Prefix`
-    // set above.
 
     return sdkRule;
   });
   return {
     LifecycleConfiguration: { Rules: rules },
-    // TransitionDefaultMinimumObjectSize (issue #1495): the account-level
-    // default that decides whether objects under 128 KB are eligible for
-    // transition. It sits on the REQUEST rather than inside
-    // `LifecycleConfiguration`, which is why the rules-only mapper never
-    // reached it — a bucket declaring `all_storage_classes_128K` silently
-    // kept the `varies_by_storage_class` default.
     TransitionDefaultMinimumObjectSize: lifecycleConfig['TransitionDefaultMinimumObjectSize'] as
       | TransitionDefaultMinimumObjectSize
       | undefined,
   };
 }
 
-/** {@link applyLifecycleConfiguration}'s send half. */
 export async function sendLifecycleConfiguration(
   this: S3BucketProvider,
   bucketName: string,
@@ -395,18 +269,10 @@ export async function sendLifecycleConfiguration(
   await this.s3Client.send(
     new PutBucketLifecycleConfigurationCommand({ Bucket: bucketName, ...parsed })
   );
-  // The post-write capture re-reads only a lifecycle this call wrote (#6609).
   recordLifecycleWrite(this, bucketName, 'put');
   this.logger.debug(`Applied lifecycle configuration to bucket ${this.shown(bucketName)}`);
 }
 
-/**
- * Apply public access block configuration
- *
- * CFn property: PublicAccessBlockConfiguration
- * SDK: PutPublicAccessBlock with PublicAccessBlockConfiguration
- * Field names are identical between CFn and SDK.
- */
 export async function applyPublicAccessBlockConfiguration(
   this: S3BucketProvider,
   bucketName: string,
@@ -428,21 +294,10 @@ export async function applyPublicAccessBlockConfiguration(
   );
 }
 
-/**
- * Apply bucket encryption configuration
- *
- * CFn property: BucketEncryption.ServerSideEncryptionConfiguration[]
- * SDK: PutBucketEncryption with ServerSideEncryptionConfiguration.Rules[]
- *
- * CFn ServerSideEncryptionRule fields:
- * - ServerSideEncryptionByDefault.SSEAlgorithm, KMSMasterKeyID
- * - BucketKeyEnabled
- */
 export async function applyBucketEncryption(
   this: S3BucketProvider,
   bucketName: string,
   encryptionConfig: { ServerSideEncryptionConfiguration: Array<Record<string, unknown>> },
-  // The state-replay downgrade (issue #1605).
   onUnusable?: (message: string) => void
 ): Promise<void> {
   await sendBucketEncryption.call(
@@ -452,27 +307,13 @@ export async function applyBucketEncryption(
   );
 }
 
-/**
- * {@link applyBucketEncryption}'s call-free half, which `create()`'s
- * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7643).
- *
- * `onUnusable` is the state-replay downgrade: without it an empty
- * `BlockedEncryptionTypes` THROWS (the template-path refusal — `update()`'s
- * no-write probe passes none); with it the block is warned about and left
- * out, which is what a pre-fix binary sent.
- */
 export function parseBucketEncryption(
   encryptionConfig: {
     ServerSideEncryptionConfiguration: Array<Record<string, unknown>>;
   },
   onUnusable?: (message: string) => void
 ): ParsedBucketEncryption {
-  // See applyOwnershipControls: malformed values reach here deliberately, so
-  // fail by name rather than with a bare `.map` TypeError.
   if (!Array.isArray(encryptionConfig?.ServerSideEncryptionConfiguration)) {
-    // Plain Error on purpose: create()/update() wrap every throw into a
-    // ProvisioningError carrying the real logicalId (which this private
-    // helper does not have), so raising one here would only be re-labelled.
     throw new Error(
       `BucketEncryption.ServerSideEncryptionConfiguration must be an array (got ` +
         `${
@@ -485,13 +326,7 @@ export function parseBucketEncryption(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rules = encryptionConfig.ServerSideEncryptionConfiguration.map((rule, index): any => {
     const byDefault = rule['ServerSideEncryptionByDefault'] as Record<string, unknown> | undefined;
-    // BlockedEncryptionTypes (issue #1495): the per-rule opt-out of an
-    // encryption type (today only SSE-C). Never built before, so a bucket
-    // declaring the block silently kept accepting the type it wanted to
-    // refuse — a security-relevant drop, not just a lost setting.
     let blocked = rule['BlockedEncryptionTypes'] as Record<string, unknown> | undefined;
-    // A NON-OBJECT block (`[]`, `'x'`) reads no `EncryptionType` and is left
-    // out the same way, so S3 keeps the live block (go-to-k/cdkd#7868).
     if (
       isNonObjectStruct(blocked) &&
       refuseEmptyStruct(
@@ -503,11 +338,8 @@ export function parseBucketEncryption(
     ) {
       blocked = undefined;
     }
-    // A PRESENT block listing no type (`{}` or `EncryptionType: []`) is
-    // refused by CloudFormation and by `PutBucketEncryption` alike ("must
-    // contain at least one encryption type", issue #7775). Leaving the
-    // member out instead made S3 KEEP the live block while the deploy
-    // reported success, so refuse before any call.
+    // An empty BlockedEncryptionTypes is refused by S3; omitting it instead makes S3 KEEP the live
+    // block.
     if (blocked != null && isEmptyBlockedEncryptionTypes(blocked)) {
       const message =
         `BucketEncryption.ServerSideEncryptionConfiguration[${index}].BlockedEncryptionTypes ` +
@@ -537,16 +369,8 @@ export function parseBucketEncryption(
 }
 
 /**
- * The `BucketEncryption` value to RECORD after {@link parseBucketEncryption}'s
- * replay downgrade left an empty `BlockedEncryptionTypes` out, or `undefined`
- * when no rule declares one (issue #7775). Recording the desired `{}` would
- * hide the live block from `cdkd drift` for good
- * (`.claude/rules/provider-replay-and-refusals.md`). Each such rule records
- * the block S3 HOLDS, read back after the Put: no record side can stand in
- * for it (a failed-update rollback's previous side is what the update
- * ATTEMPTED). The read runs only on this replay branch; when it fails, the
- * key is dropped with a warning rather than failing a rollback whose write
- * already landed.
+ * Record the block S3 holds, never the desired `{}`, which would hide the live block from drift
+ * for good.
  */
 export async function effectiveBucketEncryption(
   desired: unknown,
@@ -574,8 +398,7 @@ export async function effectiveBucketEncryption(
   try {
     liveRules = rulesOf(await readLive());
   } catch {
-    // The error is not quoted: it can echo the bucket name, which the
-    // caller's masker would not see here.
+    // Do not quote the error: it can echo the bucket name unmasked.
     warn(
       `Could not read back the bucket's BlockedEncryptionTypes after the replay; recording ` +
         `none, so cdkd drift does not compare it`
@@ -594,20 +417,14 @@ export async function effectiveBucketEncryption(
   };
 }
 
-/**
- * `BlockedEncryptionTypes` naming no type: `EncryptionType` absent, `null`
- * (read as absent, go-to-k/cdkd#7868) or `[]`.
- */
 function isEmptyBlockedEncryptionTypes(blocked: unknown): boolean {
   if (typeof blocked !== 'object' || blocked === null || Array.isArray(blocked)) return false;
   const types = (blocked as Record<string, unknown>)['EncryptionType'];
   return types == null || (Array.isArray(types) && types.length === 0);
 }
 
-/** {@link parseBucketEncryption}'s result: the Put request minus `Bucket`. */
 export type ParsedBucketEncryption = Omit<PutBucketEncryptionCommandInput, 'Bucket'>;
 
-/** {@link applyBucketEncryption}'s send half. */
 export async function sendBucketEncryption(
   this: S3BucketProvider,
   bucketName: string,
@@ -617,23 +434,10 @@ export async function sendBucketEncryption(
   this.logger.debug(`Applied encryption configuration to bucket ${this.shown(bucketName)}`);
 }
 
-/**
- * Apply logging configuration
- *
- * CFn property: LoggingConfiguration
- *   - DestinationBucketName -> SDK TargetBucket
- *   - LogFilePrefix -> SDK TargetPrefix
- * SDK: PutBucketLogging with BucketLoggingStatus.LoggingEnabled
- */
-/**
- * @returns `true` when a `PutBucketLogging` (set or clear) was issued,
- *   `false` when the replay downgrade SKIPPED it (issue #1612).
- */
 export async function applyLoggingConfiguration(
   this: S3BucketProvider,
   bucketName: string,
   loggingConfig: unknown,
-  // The state-replay downgrade (issue #1605).
   onUnusable?: (message: string) => void,
   options?: LoggingReadOptions
 ): Promise<boolean> {
@@ -643,31 +447,13 @@ export async function applyLoggingConfiguration(
   return true;
 }
 
-/**
- * {@link applyLoggingConfiguration}'s call-free half, which `create()`'s
- * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7643).
- *
- * @returns the Put request minus `Bucket` (an empty `BucketLoggingStatus`
- *   clears logging), or `undefined` when the replay downgrade SKIPPED it.
- */
 export function parseLoggingConfiguration(
   loggingConfig: unknown,
   onUnusable?: (message: string) => void,
   options?: LoggingReadOptions
 ): ParsedLoggingConfiguration | undefined {
-  // The replay downgrade is a SKIP of the whole Put, which is this applier's
-  // natural unit — `PutBucketLogging` replaces the entire logging status, so
-  // there is no smaller thing to skip. Both reads are probed together for
-  // that reason: partially applying the block would send a destination with
-  // a defaulted prefix, or a prefix with no destination.
-  //
-  // Not the default: the destination's fallback is `''`, which below means
-  // "the bucket itself" (go-to-k/cdkd#7873), so a malformed destination would
-  // silently REPOINT access logging at the bucket. Leaving logging where it
-  // already points is safer, which is what the skip does — and the skip is
-  // announced. (`LogFilePrefix` has a blank fallback too, so
-  // per `configValueRefusal`'s blank-with-blank-default relaxation only a
-  // NON-string value refuses there; a blank prefix stays legitimate.)
+  // Skip the whole Put on a malformed value: a defaulted destination '' would repoint logging at
+  // the bucket itself.
   if (onUnusable) {
     const refusal =
       configStringRefusal(
@@ -683,10 +469,6 @@ export function parseLoggingConfiguration(
         'AWS::S3::Bucket LoggingConfiguration'
       );
     if (refusal !== undefined) {
-      // Same both-paths wording as the versioning applier: the create-path
-      // gate probes only `DestinationBucketName`, so a good destination with
-      // a malformed `LogFilePrefix` passes it and refuses HERE, on a create
-      // where there is no live configuration to preserve (PR review).
       onUnusable(
         `${refusal}. No PutBucketLogging is issued rather than clearing access logging, which ` +
           `would turn it OFF on an existing bucket (on a replayed create it means the bucket ` +
@@ -696,11 +478,6 @@ export function parseLoggingConfiguration(
       return undefined;
     }
   }
-  // Shape-check the CONTAINER before the clearing branch below (issue
-  // #1471): a malformed value (`LoggingConfiguration: 'my-log-bucket'`)
-  // would index every member to `undefined` and reach S3 as something the
-  // template never asked for. An ABSENT config clears below, which is the
-  // legitimate removal path.
   const destinationBucket = readConfigString(
     loggingConfig,
     'DestinationBucketName',
@@ -708,11 +485,8 @@ export function parseLoggingConfiguration(
     'AWS::S3::Bucket LoggingConfiguration'
   );
 
-  // An EMPTY `TargetObjectKeyFormat` (go-to-k/cdkd#7868) builds no key format
-  // below, so the bucket falls back to the flat format. CloudFormation's early
-  // validation refuses the template (it requires `SimplePrefix` or
-  // `PartitionedPrefix`), so refuse it; before the clearing branch, so the
-  // answer does not depend on the destination.
+  // Refuse an empty TargetObjectKeyFormat before the clearing branch; S3 would otherwise get the
+  // flat format.
   if (typeof loggingConfig === 'object' && loggingConfig !== null) {
     refuseEmptyStruct(
       'LoggingConfiguration.TargetObjectKeyFormat',
@@ -722,9 +496,6 @@ export function parseLoggingConfiguration(
     );
   }
 
-  // A BLANK `DestinationBucketName` used to clear logging. CloudFormation
-  // sends it, and S3 refuses it, so it is refused before any call; a replay
-  // of a record holding it sends the clear a pre-fix binary sent.
   const blankRefusal = blankLoggingDestinationRefusal(loggingConfig);
   if (blankRefusal !== undefined) {
     if (!onUnusable) throw new Error(blankRefusal);
@@ -732,18 +503,15 @@ export function parseLoggingConfiguration(
     return { BucketLoggingStatus: {} };
   }
 
-  // S3 supports clearing logging by sending an empty BucketLoggingStatus
-  // (no LoggingEnabled field). Only an ABSENT block clears, as in
-  // CloudFormation. A present block without `DestinationBucketName` logs to
-  // the bucket itself (go-to-k/cdkd#7873): see `loggingLogsToItself`.
+  // An absent block, or an empty one from an AWS readback, clears logging; a template block
+  // without DestinationBucketName logs to the bucket itself.
   if (!loggingConfig) return { BucketLoggingStatus: {} };
   if (destinationBucket === '' && !loggingLogsToItself(loggingConfig, options)) {
     return { BucketLoggingStatus: {} };
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const loggingEnabled: any = {
-    // Left out for the bucket itself: the plan is parsed before the bucket
-    // has a name, so `sendLoggingConfiguration` fills it in.
+    // No TargetBucket means the bucket itself; sendLoggingConfiguration fills it in.
     ...(destinationBucket !== '' && { TargetBucket: destinationBucket }),
     TargetPrefix: readConfigString(
       loggingConfig,
@@ -753,25 +521,17 @@ export function parseLoggingConfiguration(
     ),
   };
 
-  // TargetObjectKeyFormat (issue #1495): the partitioned server-access-log
-  // key format. Never built before, so a bucket declaring it silently got
-  // the default FLAT format. CFn and the SDK spell the whole block
-  // identically, but it is assembled member by member rather than forwarded
-  // so a future CFn-only member cannot ride through unnoticed.
   const keyFormat = (loggingConfig as Record<string, unknown>)['TargetObjectKeyFormat'] as
     | Record<string, unknown>
     | undefined;
   if (keyFormat != null) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const sdkKeyFormat: any = {};
-    // `SimplePrefix: {}` is the CFn opt-in for the default format: the value
-    // is an EMPTY object whose PRESENCE is the signal, so it must survive.
+    // `SimplePrefix: {}` is meaningful by presence and must survive.
     if (keyFormat['SimplePrefix'] !== undefined) sdkKeyFormat.SimplePrefix = {};
     const partitioned = keyFormat['PartitionedPrefix'] as Record<string, unknown> | undefined;
-    // `PartitionedPrefix: {}` is kept by PRESENCE too (issue #7774): CFn
-    // forwards it and S3 reads the empty block as the `EventTime` default.
-    // Gating on `PartitionDateSource` dropped it, silently switching the
-    // bucket to the flat key format.
+    // `PartitionedPrefix: {}` must be kept too: S3 reads it as the EventTime default, not the flat
+    // format.
     if (partitioned != null) {
       sdkKeyFormat.PartitionedPrefix =
         partitioned['PartitionDateSource'] !== undefined
@@ -786,14 +546,8 @@ export function parseLoggingConfiguration(
   return { BucketLoggingStatus: { LoggingEnabled: loggingEnabled } };
 }
 
-/** {@link parseLoggingConfiguration}'s result: the Put request minus `Bucket`. */
 export type ParsedLoggingConfiguration = Omit<PutBucketLoggingCommandInput, 'Bucket'>;
 
-/**
- * {@link applyLoggingConfiguration}'s send half; an empty status clears
- * logging, and a status without `TargetBucket` logs to `bucketName` itself
- * ({@link loggingLogsToItself}).
- */
 export async function sendLoggingConfiguration(
   this: S3BucketProvider,
   bucketName: string,
@@ -818,21 +572,10 @@ export async function sendLoggingConfiguration(
   }
 }
 
-/**
- * Apply website configuration
- *
- * CFn property: WebsiteConfiguration
- *   - IndexDocument -> SDK IndexDocument.Suffix
- *   - ErrorDocument -> SDK ErrorDocument.Key
- *   - RoutingRules -> SDK RoutingRules[]
- *   - RedirectAllRequestsTo -> SDK RedirectAllRequestsTo
- * SDK: PutBucketWebsite with WebsiteConfiguration
- */
 export async function applyWebsiteConfiguration(
   this: S3BucketProvider,
   bucketName: string,
   websiteConfig: Record<string, unknown>,
-  // The state-replay downgrade (go-to-k/cdkd#7868).
   onUnusable?: (message: string) => void
 ): Promise<void> {
   await sendWebsiteConfiguration.call(
@@ -842,10 +585,6 @@ export async function applyWebsiteConfiguration(
   );
 }
 
-/**
- * {@link applyWebsiteConfiguration}'s call-free half, which `create()`'s
- * pre-flight also runs before `CreateBucket` (go-to-k/cdkd#7868).
- */
 export function parseWebsiteConfiguration(
   websiteConfig: Record<string, unknown>,
   onUnusable?: (message: string) => void
@@ -876,10 +615,7 @@ export function parseWebsiteConfiguration(
     sdkConfig['RoutingRules'] = routingRules.map((rule, index) => {
       const condition = rule['RoutingRuleCondition'] as Record<string, unknown> | undefined;
       const redirect = rule['RedirectRule'] as Record<string, unknown> | undefined;
-      // An EMPTY `RedirectRule` (go-to-k/cdkd#7868): S3 accepts the empty
-      // `Redirect` element from cdkd, while CloudFormation refuses the
-      // template ("At least one of [HostName, ...] needs to be specified")
-      // and the live rule stays.
+      // S3 accepts an empty RedirectRule; CloudFormation refuses it.
       // cfn-verdict: s3-bucket-website-redirect-rule-empty (dated in scripts/cfn-verdicts.ts, #8006)
       refuseEmptyStruct(
         'WebsiteConfiguration.RoutingRules[].RedirectRule',
@@ -911,10 +647,8 @@ export function parseWebsiteConfiguration(
   return { WebsiteConfiguration: sdkConfig };
 }
 
-/** {@link parseWebsiteConfiguration}'s result: the Put request minus `Bucket`. */
 export type ParsedWebsiteConfiguration = Omit<PutBucketWebsiteCommandInput, 'Bucket'>;
 
-/** {@link applyWebsiteConfiguration}'s send half. */
 export async function sendWebsiteConfiguration(
   this: S3BucketProvider,
   bucketName: string,
@@ -924,12 +658,6 @@ export async function sendWebsiteConfiguration(
   this.logger.debug(`Applied website configuration to bucket ${this.shown(bucketName)}`);
 }
 
-/**
- * Apply accelerate configuration
- *
- * CFn property: AccelerateConfiguration.AccelerationStatus
- * SDK: PutBucketAccelerateConfiguration with AccelerateConfiguration.Status
- */
 export async function applyAccelerateConfiguration(
   this: S3BucketProvider,
   bucketName: string,

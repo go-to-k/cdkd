@@ -1,22 +1,6 @@
 /**
- * go-to-k/cdkd#8610: `cdkd drift`'s comparison of a record's UNSETTLED keys
- * (`ResourceState.unsettledProperties`) against the record itself.
- *
- * An unsettled key is one AWS may not hold as the record says: a failed
- * update's (#5380), a Cloud Control success not seen applied (#8098), or an
- * update whose read right after it still showed the previous value
- * (`deployment/deploy-engine/observed-capture-unapplied.ts`). The observed
- * baseline of such a record is the read AWS answered, so comparing the live
- * resource against it alone reports no drift while the record and AWS
- * disagree. Each unsettled key the observed comparison found no change under
- * is compared here against the record's `properties` too, through the SAME
- * comparator the capture and the deploy's convergence use
- * (`sentValueUnheld`), and a key AWS does not hold becomes a drifted change
- * whose state side is the record's value. A change the observed comparison
- * found stays, even when AWS has since taken the record's value: dropping it
- * could hide an out-of-band change to a member the record does not declare,
- * and `--accept` or the next deploy's convergence refreshes the baseline.
- * Pure: the readback is drift's own.
+ * Keep an observed change even if AWS now matches the record: dropping it could hide an
+ * out-of-band change to an undeclared member.
  */
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import type { ResourceProvider } from '../../../types/resource.js';
@@ -29,21 +13,12 @@ import {
   sentValueUnheld,
 } from '../../../deployment/unsettled-convergence.js';
 
-/** Whether `change` is at `key` or under it. */
 function underKey(change: PropertyDrift, key: string): boolean {
   return (
     change.path === key || change.path.startsWith(`${key}.`) || change.path.startsWith(`${key}[`)
   );
 }
 
-/**
- * `changes` ({@link computeDriftChanges}' observed comparison) plus one change
- * at each of the record's unsettled keys AWS does not hold as the record says
- * and no change already covers. Only keys the record declares and the read
- * returns, for a record compared against an observed baseline (without one,
- * drift compares `properties` already). A value carrying a reference or a
- * mask is left to the observed comparison; a hook that throws adds nothing.
- */
 export async function withUnsettledRecordChanges(args: {
   resource: ResourceState;
   provider: ResourceProvider;

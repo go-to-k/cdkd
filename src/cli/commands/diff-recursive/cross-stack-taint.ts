@@ -9,28 +9,8 @@ import {
   templateMixesDynamicReference,
 } from './passed-secret-display.js';
 
-/**
- * go-to-k/cdkd#7090: the passed-secret PROVENANCE of go-to-k/cdkd#7068 carried
- * across stacks. The outputs deriving from a secret-fed name are marked in
- * the run's {@link CrossStackPreview}: from the app's templates before any
- * diff (`markAppProducerTaint`), so a consumer whose producer is not diffed
- * here (not selected, failed, ordered after it) is covered, and again by each
- * producer's diff, which adds the values as print needles. A consumer seeds
- * its own tainted names from its reads of those outputs
- * (`crossStackTaintSeedsOf`), so every display mask of
- * `passed-secret-display.ts` applies to an imported value on every surface.
- * The previewed value itself is untouched: the comparison runs on it, and a
- * masked comparison value plans phantom changes (go-to-k/cdkd#7060).
- *
- * The preview is the one place a producer's provenance crosses into a
- * consumer's diff, and its writers are only these and `recordProducerPreview`.
- */
+/** Mask for display only; a masked comparison value plans phantom changes. */
 
-/**
- * The tainted names `template` seeds from its cross-stack reads of outputs
- * `preview` marks secret-fed. A read whose target is not a literal is tainted
- * whenever ANY output of the run is (fail closed).
- */
 export function crossStackTaintSeedsOf(
   template: CloudFormationTemplate,
   region: string,
@@ -45,11 +25,6 @@ export function crossStackTaintSeedsOf(
   });
 }
 
-/**
- * The producer's predicate for `recordProducerPreview`: does an output's
- * template value read one of `tainted` (this node's secret-fed names)?
- * `undefined` when nothing is tainted, so nothing is marked.
- */
 export function producerReadsSecretFedName(
   tainted: ReadonlySet<string> | undefined
 ): ((value: unknown) => boolean) | undefined {
@@ -57,12 +32,10 @@ export function producerReadsSecretFedName(
   return (value) => readsTainted(value, tainted);
 }
 
-/** As the recursive walk's own depth guard: past it, a subtree is not read. */
 const MAX_NESTED_DEPTH = 32;
 
 type Output = { Value?: unknown; Export?: { Name?: unknown } } | undefined;
 
-/** The outputs of `template` whose `Value` or `Export` reads one of `tainted`. */
 function taintedOutputsOf(
   template: CloudFormationTemplate,
   tainted: ReadonlySet<string>
@@ -74,7 +47,6 @@ function taintedOutputsOf(
   }) as Array<[string, Output]>;
 }
 
-/** One walk's parsed nested templates by path; `null` for one that did not read. */
 export type NestedTemplateCache = Map<
   string,
   { template: CloudFormationTemplate; children: Record<string, string> } | null
@@ -92,15 +64,6 @@ function readChild(path: string, cache: NestedTemplateCache) {
   return cache.get(path) ?? null;
 }
 
-/**
- * The secret-fed names of one node, with its nested subtree read from disk:
- * {@link taintedNamesOf} over `passed` and the node's tainted cross-stack
- * reads, plus each nested row whose child (at any depth) has a secret-fed
- * output, since `Fn::GetAtt Row.Outputs.*` reads it. `onChildOutput` sees
- * each such child output, for its export. A child template that cannot be
- * read, or that is already on the path from the root (a cyclic assembly),
- * adds nothing here: the walk that diffs it refuses it.
- */
 export function subtreeTaintedNames(
   template: CloudFormationTemplate,
   nestedTemplates: Readonly<Record<string, string>> | undefined,
@@ -151,12 +114,6 @@ export function subtreeTaintedNames(
   return tainted;
 }
 
-/**
- * An export's name as the deploy will resolve it, when this can tell from the
- * template alone: a literal, or a `Fn::Sub` string whose only variable is
- * `${AWS::StackName}` (as CDK writes them). `null` otherwise (fail closed:
- * every export is then tainted).
- */
 function exportNameOf(output: Output, stackName: string | undefined): string | null | undefined {
   if (output?.Export === undefined) return undefined;
   const name = output.Export.Name;
@@ -176,10 +133,8 @@ function exportNameOf(output: Output, stackName: string | undefined): string | n
 }
 
 /**
- * Mark, before any diff, every output of `stacks` (the app's synthesized
- * stacks, selected or not) and of their nested children whose template reads
- * a secret-fed name, to a fixed point across stacks (a re-export of a tainted
- * import). Provenance only: the values are the diffs' to add.
+ * Run before any diff and over every app stack, selected or not; this marks provenance only, and
+ * the diffs add the values.
  */
 export function markAppProducerTaint(
   preview: CrossStackPreview,
@@ -197,11 +152,7 @@ export function markAppProducerTaint(
     for (const { stackName, template, nestedTemplates } of stacks) {
       const tainted = subtreeTaintedNames(template, nestedTemplates, [], preview, {
         cache,
-        // A child's outputs are read by its export name; its stack name is
-        // the deploy's, so the template path stands for it, and every
-        // non-top-level stack's outputs are tainted too.
         onChildOutput: (childPath, outputName, output) => {
-          // A child's `${AWS::StackName}` is the deploy's: not resolvable here.
           if (preview.markTainted(childPath, outputName, exportNameOf(output, undefined)))
             grew = true;
           preview.markNestedOutputsTainted(topLevel);

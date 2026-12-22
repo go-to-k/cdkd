@@ -34,9 +34,6 @@ export async function verifyExplicit(
       case 'AWS::EC2::VPC': {
         const resp = await this.ec2Client.send(new DescribeVpcsCommand({ VpcIds: [physicalId] }));
         const vpc = resp.Vpcs?.[0];
-        // go-to-k/cdkd#5633: the CIDR the record carries for
-        // `Fn::GetAtt Vpc.CidrBlock`, which an IPAM-allocated VPC's template
-        // does not declare.
         return vpc
           ? {
               physicalId,
@@ -48,9 +45,6 @@ export async function verifyExplicit(
         const resp = await this.ec2Client.send(
           new DescribeSubnetsCommand({ SubnetIds: [physicalId] })
         );
-        // Issue #3627: the same map `create()` records; the resolver's
-        // Subnet arm builds only `SubnetId`, so `AvailabilityZone` resolved
-        // to the subnet id.
         const subnet = resp.Subnets?.[0];
         return subnet
           ? {
@@ -58,8 +52,6 @@ export async function verifyExplicit(
               attributes: definedAttributes({
                 SubnetId: physicalId,
                 AvailabilityZone: subnet.AvailabilityZone,
-                // go-to-k/cdkd#5632: the rest of what create() records, which
-                // also heals a record written before it did.
                 AvailabilityZoneId: subnet.AvailabilityZoneId,
                 CidrBlock: subnet.CidrBlock,
                 VpcId: subnet.VpcId,
@@ -73,38 +65,21 @@ export async function verifyExplicit(
         );
         const group = resp.SecurityGroups?.[0];
         if (!group) return null;
-        // The same two members create / update record (issue #3097), off
-        // the describe already in hand: an adopted group's `VpcId` is then
-        // served from state like a created one's, and an unreported one is
-        // ABSENT rather than the live arm's problem on every resolution.
         return {
           physicalId,
           attributes: definedAttributes({ GroupId: physicalId, VpcId: group.VpcId }),
         };
       }
       case 'AWS::EC2::SecurityGroupIngress': {
-        // Only the `sgr-...` rule id is accepted: it is CloudFormation's own
-        // `primaryIdentifier` for the type and the id the EC2 console shows,
-        // while cdkd's composite `<groupId>|<ipProtocol>|<fromPort>|<toPort>`
-        // is an internal shape a user cannot read off AWS (and one the same
-        // tuple can share with several rules). The composite is still what
-        // gets RECORDED — the revoke path needs the tuple — alongside the
-        // `Id` attribute `cdkd export` resolves from (issue #1761).
-        //
-        // ANCHORED, not `startsWith('sgr-')`: the prefix test also admits
-        // `sgr-0abc|tcp|443|443`, which AWS rejects with
-        // `InvalidSecurityGroupRuleId.Malformed` — an error `isNotFoundError`
-        // does NOT match, so the throw escapes `verifyExplicit` and aborts the
-        // whole `cdkd import` run rather than declining this one row.
+        // Anchored match: a composite id starting sgr- makes AWS throw Malformed, which
+        // isNotFoundError misses, aborting the whole import.
         if (!SG_RULE_ID_PATTERN.test(physicalId)) return null;
         const resp = await this.ec2Client.send(
           new DescribeSecurityGroupRulesCommand({ SecurityGroupRuleIds: [physicalId] })
         );
         const rule = resp.SecurityGroupRules?.[0];
-        // An EGRESS rule id is a different CFn type
-        // (`AWS::EC2::SecurityGroupEgress`); adopting it here would record a
-        // row whose delete calls `RevokeSecurityGroupIngress` and silently
-        // does nothing.
+        // Reject egress rule ids: delete calls RevokeSecurityGroupIngress, which would silently do
+        // nothing.
         if (!rule || rule.IsEgress === true) return null;
         if (!rule.GroupId || !rule.IpProtocol || !rule.SecurityGroupRuleId) return null;
         const segments = [
@@ -113,10 +88,6 @@ export async function verifyExplicit(
           { name: 'fromPort', value: rule.FromPort ?? '-1' },
           { name: 'toPort', value: rule.ToPort ?? '-1' },
         ];
-        // Warn-and-SKIP, matching the `AWS::EC2::EIP` arm below: an
-        // `import()` may decline a row, but it must never ADOPT an id it
-        // knows decodes ambiguously (#1658). Unreachable in practice — every
-        // segment comes from `DescribeSecurityGroupRules`.
         const refusal = compositeIdSeparatorRefusal(
           'AWS::EC2::SecurityGroupIngress',
           logicalId,
@@ -139,7 +110,6 @@ export async function verifyExplicit(
         return gw ? { physicalId, attributes: natGatewayAttributes(gw) } : null;
       }
       case 'AWS::EC2::EIP': {
-        // Accept an allocation id, a public IP, or the composite `IP|alloc`.
         const { allocationId, publicIp } = this.parseEipPhysicalId(physicalId);
         const filter = allocationId
           ? { AllocationIds: [allocationId] }
@@ -147,13 +117,6 @@ export async function verifyExplicit(
         const resp = await this.ec2Client.send(new DescribeAddressesCommand(filter));
         const addr = resp.Addresses?.[0];
         if (!addr?.AllocationId || !addr.PublicIp) return null;
-        // Warn-and-SKIP, matching the `AWS::S3Tables::*` import arms: an
-        // `import()` never throws over one row where it can decline, but it
-        // must not ADOPT an id it knows to be ambiguous either — recording
-        // one is the #1658 failure mode (a state row that looks adopted and
-        // makes the stack undestroyable), which is strictly worse than the
-        // loud not-found a skip produces. Unreachable in practice (both
-        // segments come from `DescribeAddresses`); see `eipPhysicalId`.
         const eipRefusal = compositeIdSeparatorRefusal('AWS::EC2::EIP', logicalId, [
           { name: 'publicIp', value: addr.PublicIp },
           { name: 'allocationId', value: addr.AllocationId },
@@ -167,17 +130,8 @@ export async function verifyExplicit(
           attributes: { AllocationId: addr.AllocationId, PublicIp: addr.PublicIp },
         };
       }
-      // Issue #3661: the VPC plumbing a CDK `ec2.Vpc` synthesizes. These
-      // returned `null`, so `--migrate-from-cloudformation` retired the
-      // CloudFormation stack with them orphaned and the next deploy
-      // re-created them (a duplicate route table, a conflicting
-      // association). Each arm accepts CloudFormation's physical id (measured
-      // on a CloudFormation-created stack, see the issue) AND cdkd's own form
-      // (the #1852 heal re-reads through here with it), verifies against
-      // AWS, and records cdkd's form plus the attributes `create()` records.
-      // Every id is shape-checked BEFORE the call: a malformed id makes EC2
-      // throw `*.Malformed`, which `isNotFoundError` does not match, so it
-      // would abort the whole import rather than decline this row.
+      // Shape-check every id before the call: *.Malformed is not matched by isNotFoundError and
+      // would abort the whole import.
       case 'AWS::EC2::RouteTable': {
         if (!/^rtb-[0-9a-f]+$/.test(physicalId)) return null;
         const resp = await this.ec2Client.send(
@@ -204,28 +158,19 @@ export async function verifyExplicit(
         return resp.NetworkAcls?.[0] ? { physicalId, attributes: { Id: physicalId } } : null;
       }
       case 'AWS::EC2::Route': {
-        // CloudFormation's id and cdkd's share one shape: `<rtb>|<destination>`.
         const [routeTableId, destination, ...rest] = physicalId.split('|');
         if (rest.length > 0 || !routeTableId || !destination) return null;
         if (!/^rtb-[0-9a-f]+$/.test(routeTableId)) return null;
         const resp = await this.ec2Client.send(
           new DescribeRouteTablesCommand({ RouteTableIds: [routeTableId] })
         );
-        // AWS stores a destination canonical, while an id can spell the
-        // template's non-canonical CIDR (issues #1771, #7980), so both IPv4
-        // and IPv6 compare canonically; the id is recorded as it came in. The
-        // match the drift and absence reads make: a table's `local` or a
-        // propagated route is no AWS::EC2::Route's (#6854).
+        // AWS stores destinations canonical, so compare canonically but record the id as given. A
+        // local or propagated route is not an AWS::EC2::Route.
         const found = findResourceRoute(resp.RouteTables?.[0]?.Routes, destination) !== undefined;
         return found ? { physicalId, attributes: {} } : null;
       }
       case 'AWS::EC2::VPCGatewayAttachment': {
-        // CloudFormation records `IGW|<vpcId>` / `VGW|<vpcId>` (a CloudFormation
-        // IMPORT `<vpcId>|IGW`); cdkd records `<gatewayId>|<vpcId>`. Only the
-        // VPC is in CloudFormation's id, so the gateway comes from the template
-        // (`InternetGatewayId` / `VpnGatewayId`, Ref-substituted to the
-        // gateway's id) or, failing that, from the one gateway of that kind AWS
-        // allows attached to the VPC.
+        // CloudFormation ids are IGW|vpc or VGW|vpc (imported: vpc|IGW); cdkd's is gatewayId|vpc.
         const segments = physicalId.split('|');
         if (segments.length !== 2) return null;
         const vpcId =
@@ -236,13 +181,11 @@ export async function verifyExplicit(
           segments.includes('VGW') ||
           segments.some((seg) => seg.startsWith('vgw-')) ||
           properties['VpnGatewayId'] !== undefined;
-        // An `IGW` id beside a VPN signal is contradictory: adopt neither.
         if (isVpn && segments.some((seg) => seg === 'IGW' || seg.startsWith('igw-'))) {
           return null;
         }
         let gatewayId: string | undefined;
         if (isVpn) {
-          // Issue #2762: a VPN gateway attachment is this provider's too.
           const declared =
             segments.find((seg) => /^vgw-[0-9a-f]+$/.test(seg)) ??
             (typeof properties['VpnGatewayId'] === 'string'
@@ -277,8 +220,8 @@ export async function verifyExplicit(
           );
           gatewayId = resp.InternetGateways?.find((g) =>
             g.Attachments?.some(
-              // IGW attachments report `available` although the SDK types the
-              // field as `AttachmentStatus`, so compare it as a string.
+              // IGW attachments report state available, which the SDK's AttachmentStatus type does
+              // not list.
               (a) => a.VpcId === vpcId && ['available', 'attached'].includes(String(a.State))
             )
           )?.InternetGatewayId;
@@ -288,8 +231,6 @@ export async function verifyExplicit(
           { name: isVpn ? 'vpnGatewayId' : 'internetGatewayId', value: gatewayId },
           { name: 'vpcId', value: vpcId },
         ];
-        // Defense-in-depth, unreachable in practice: the VPC segment passed an
-        // anchored id pattern above and the gateway id is AWS's own answer.
         const refusal = compositeIdSeparatorRefusal(resourceType, logicalId, attachmentSegments);
         if (refusal !== undefined) {
           this.logger.warn(`${refusal} Skipping import.`);
@@ -297,17 +238,10 @@ export async function verifyExplicit(
         }
         return {
           physicalId: packCompositeId(resourceType, logicalId, attachmentSegments),
-          // Also the stale-attribute heal's read for a record written before
-          // go-to-k/cdkd#7009 recorded `AttachmentType`.
           attributes: vpcGatewayAttachmentAttributes(isVpn ? 'vgw' : 'igw'),
         };
       }
       case 'AWS::EC2::NetworkAclEntry': {
-        // CloudFormation's id is a generated name with no AWS information
-        // (e.g. `Stack-AclEn-aRdUO3zKO34t`), so the entry is located from the
-        // template: cdkd's own `<aclId>|<ruleNumber>|<egress>` when that is
-        // what came in, else `NetworkAclId` / `RuleNumber` / `Egress`.
-        // go-to-k/cdkd#8016: an older cdkd packed the template's spelling (`True`).
         const own = /^(acl-[0-9a-f]+)\|(\d+)\|(true|false)$/i.exec(physicalId);
         const networkAclId = own
           ? own[1]
@@ -332,8 +266,6 @@ export async function verifyExplicit(
           { name: 'ruleNumber', value: ruleNumber },
           { name: 'egress', value: egress },
         ];
-        // Defense-in-depth, unreachable in practice: an anchored `acl-` id,
-        // an integer and a boolean cannot hold the separator.
         const refusal = compositeIdSeparatorRefusal(resourceType, logicalId, entrySegments);
         if (refusal !== undefined) {
           this.logger.warn(`${refusal} Skipping import.`);
@@ -383,5 +315,4 @@ export async function verifyExplicit(
   }
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const verifyExplicitMethods = { verifyExplicit };

@@ -71,28 +71,17 @@ import {
 
 const RESOURCE_TYPE = 'AWS::SSM::Document';
 
-/**
- * The document properties AWS fixes at creation (go-to-k/cdkd#8092). A
- * document created without a `DocumentType` is a `Command` document.
- */
 export const SSM_DOCUMENT_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
   { key: 'Name' },
   { key: 'DocumentType', awsDefault: 'Command' },
 ];
 
-/** A document name as CreateDocument takes one (the schema's `Name` pattern). */
 const DOCUMENT_NAME = /^[a-zA-Z0-9_\-.]{3,128}$/;
 
-/** `aws:`-prefixed tag keys are reserved: AWS refuses a caller setting or removing them. */
 const userTags = <T extends { Key: string }>(tags: T[]): T[] =>
   tags.filter((t) => !t.Key.startsWith('aws:'));
 
-/**
- * Whether `latest` is the version `input` would create: its `Hash` is the
- * SHA-256 hex of the exact `Content` string sent (measured us-east-1,
- * 2026-12-11, compact and indented JSON alike), and its `TargetType` /
- * `VersionName` are the ones sent.
- */
+/** Hash is the SHA-256 hex of the exact Content string sent. */
 function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
   const hash = createHash('sha256')
     .update(input.Content ?? '')
@@ -100,43 +89,17 @@ function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommand
   return (
     (latest.HashType === undefined || latest.HashType === 'Sha256') &&
     latest.Hash === hash &&
-    // An omitted TargetType keeps the previous one (measured), so only a sent one is compared.
+    // An omitted TargetType keeps the previous one, so compare only a sent one.
     (input.TargetType === undefined || latest.TargetType === input.TargetType) &&
     latest.VersionName === input.VersionName
   );
 }
 
-/** Systems Manager's not-found for a document name: `InvalidDocument`. */
 const isDocumentNotFound = (error: unknown): boolean => errorNamed(error, 'InvalidDocument');
 
 /**
- * SDK Provider for AWS::SSM::Document (go-to-k/cdkd#8052).
- *
- * CreateDocument / UpdateDocument + UpdateDocumentDefaultVersion /
- * DeleteDocument / AddTagsToResource + RemoveTagsFromResource, as
- * CloudFormation's handler calls them. The physical id is the document NAME
- * (the schema's primary identifier and what `Ref` returns); the type has no
- * `Fn::GetAtt` attribute.
- *
- * An SDK provider rather than Cloud Control: Cloud Control applies an update
- * on top of its read model, and for a document AWS drops a declared
- * `Requires` from (a `Command` document's) that model holds `Requires: []`.
- * Every update then fails: `[]` breaks the schema's `minItems: 1`, and any
- * other value, or none, is a `Requires` change the handler refuses as
- * create-only. CloudFormation's handler compares against the previous
- * TEMPLATE instead, so a `Tags` or `Content` change applies; this provider
- * does the same with the previous state record.
- *
- * Update semantics are the handler's:
- * - A `Tags` change is applied by tag calls under either `UpdateMethod`.
- * - Under the default `UpdateMethod: Replace` a change to `Content`,
- *   `Attachments`, `VersionName`, `DocumentFormat`, `TargetType` or `Requires`
- *   replaces the document (the diff's `ssmDocumentChangeReplaces`), so it
- *   does not reach `update()`; one that does is refused.
- * - Under `NewVersion` a change to any of the first five creates a new
- *   document version (UpdateDocument on `$LATEST`) and makes it the default.
- *   A `Requires` change is not applied (no API updates it): the handler
- *   ignores it, and this provider says so.
+ * Not Cloud Control: its read model holds Requires: [] for dropped requirements, which makes every
+ * update fail.
  */
 export class SSMDocumentProvider implements ResourceProvider {
   private ssmClient: SSMClient;
@@ -160,20 +123,7 @@ export class SSMDocumentProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160: every property's removal is handled. `Name` and
-   * `DocumentType` are create-only (a removal replaces the document);
-   * `Content` is required. A removed `Tags` entry is untagged. A removed
-   * `Content` / `Attachments` / `VersionName` / `DocumentFormat` /
-   * `TargetType` / `Requires` replaces the document under the default
-   * `UpdateMethod` (the diff's rule); under `NewVersion` the new version is
-   * sent without it, as CloudFormation's handler sends it (Systems Manager
-   * then keeps the previous `TargetType` / `DocumentFormat` and refuses an
-   * otherwise unchanged version as duplicate content, which CloudFormation
-   * fails the same way: the #8040 A/B, us-east-1;
-   * cfn-verdict: ssm-document-new-version-removal). A removed `UpdateMethod`
-   * changes nothing on AWS: it only steers the next update.
-   */
+  /** cfn-verdict: ssm-document-new-version-removal). A removed `UpdateMethod` */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::SSM::Document',
@@ -192,21 +142,17 @@ export class SSMDocumentProvider implements ResourceProvider {
     ],
   ]);
 
-  /** How long create / update wait for a document version to leave Creating / Updating. */
   statusWait = {
     pollIntervalMs: 1_000,
     timeoutMs: 300_000,
     sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
   };
 
-  /** The credential half of the `AwsClients` `ssmClient` came from (#4639). */
   private readonly credentialConfig: CredentialConfig;
 
   constructor() {
     const awsClients = getAwsClients();
     this.ssmClient = awsClients.ssm;
-    // A test double may carry no `credentialConfig`: degrade to `{}`, as
-    // `ambientCredentialConfig` does.
     this.credentialConfig =
       (awsClients as { credentialConfig?: CredentialConfig }).credentialConfig ?? {};
   }
@@ -214,13 +160,8 @@ export class SSMDocumentProvider implements ResourceProvider {
   private createClient: Promise<SSMClient> | undefined;
 
   /**
-   * The client CreateDocument goes through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #4639). CreateDocument carries no
-   * idempotency token and a document name is unique per account and region,
-   * so the SDK's own replay of a 5xx whose request had succeeded would fail
-   * `DocumentAlreadyExists` against the document the first send made. Built
-   * in the shared client's region and with the credentials of the SAME
-   * `AwsClients` it came from, as `SSMParameterProvider.getCreateClient` is.
+   * CreateDocument has no idempotency token: an SDK retry of a succeeded 5xx would fail
+   * DocumentAlreadyExists.
    */
   private getCreateClient(): Promise<SSMClient> {
     const shared = this.ssmClient;
@@ -238,12 +179,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     return this.createClient;
   }
 
-  /**
-   * Wrap a caught failure into the thrown error, keeping the caller's identity
-   * out of its message (go-to-k/cdkd#2319): an AWS-authored failure is named
-   * by its CLASS, AWS's text goes to debug through the masker. A taken
-   * document name is restated ({@link relayedNameCollision}).
-   */
   private wrapMaskedError(
     mask: MaskerFn,
     error: unknown,
@@ -258,7 +193,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     );
   }
 
-  /** The request's `Content`, or a non-retryable refusal naming why it cannot be built. */
   private content(
     properties: Record<string, unknown>,
     logicalId: string,
@@ -280,7 +214,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     }
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -290,7 +223,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties);
   }
 
-  /** Every check `create()` makes on the bag before any AWS call. */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -328,8 +260,6 @@ export class SSMDocumentProvider implements ResourceProvider {
   ): Promise<ResourceCreateResult> {
     const mask = maskerOrIdentity(context?.maskSecrets);
     const { content, tags } = this.createPreflight(logicalId, resourceType, properties);
-    // CloudFormation generates a name when the template gives none (`Name` is
-    // optional); both routes use the one rule.
     const name =
       (properties['Name'] as string | undefined) ||
       generatedNameFor('AWS::SSM::Document', logicalId);
@@ -354,7 +284,7 @@ export class SSMDocumentProvider implements ResourceProvider {
       const createClient = await this.getCreateClient();
       const response = await createClient.send(new CreateDocumentCommand(input));
       created = true;
-      reportCreatedResource(logicalId, resourceType, name); // go-to-k/cdkd#5511
+      reportCreatedResource(logicalId, resourceType, name);
 
       const description = response.DocumentDescription;
       if (description?.Status !== 'Active') {
@@ -386,12 +316,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * A document CreateDocument made whose create then failed (its version
-   * reached `Failed`, or the wait ran out) is deleted here, so it is not left
-   * live with no state record (go-to-k/cdkd#2169). When that delete fails too,
-   * the error names the survivor for the failed-CREATE journal.
-   */
   private async retireFailedCreate(
     thrown: ProvisioningError,
     logicalId: string,
@@ -421,13 +345,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Poll `DescribeDocument` for `version` until it leaves `Creating` /
-   * `Updating`, as CloudFormation's handler does: a document version is
-   * usable only once `Active`, and `Failed` is an outcome the deploy must
-   * report. A throttled or transient-5xx read keeps polling. Returns the last
-   * description.
-   */
   private async waitForActive(
     name: string,
     version: string | undefined,
@@ -462,8 +379,8 @@ export class SSMDocumentProvider implements ResourceProvider {
         const status = document?.Status;
         if (status === undefined || status === 'Active') return document;
         if (status === 'Failed') {
-          // StatusInformation can quote the document's content back, so it
-          // goes to debug, never into the thrown message (go-to-k/cdkd#2319).
+          // StatusInformation can quote document content, so log it at debug only, never in the
+          // thrown message.
           if (document?.StatusInformation) {
             this.logger.debug(
               mask(`SSM document ${logicalId} version failed: ${document.StatusInformation}`)
@@ -506,7 +423,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // go-to-k/cdkd#8115: a drift --revert baseline omitting Name / DocumentType.
     return warnImmutablesKeptOnRevert(
       SSM_DOCUMENT_IMMUTABLE_PROPERTIES,
       properties,
@@ -533,9 +449,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // The physical id is the document NAME: a client in another region than
-    // the state record would update a same-named document cdkd does not
-    // manage (go-to-k/cdkd#2613). Refused before any call.
     assertRegionMatch(
       context?.expectedRegion ? await this.ssmClient.config.region() : undefined,
       context?.expectedRegion,
@@ -545,24 +458,14 @@ export class SSMDocumentProvider implements ResourceProvider {
       'pre-update'
     );
     const mask = maskerOrIdentity(context?.maskSecrets);
-    // go-to-k/cdkd#5112: on a deploy the engine names the changed keys,
-    // compared template to template. The previous bag is the REDACTED state
-    // record (a `{{resolve:...}}` token, `***`), so comparing it with the
-    // resolved desired bag would call an unchanged secret-fed Content changed.
-    // Rollback, `drift --revert` and direct calls compare the two bags.
+    // Use changedProperties when given: previous is the redacted state record, so secret-fed
+    // values would compare as changed.
     const changedSet = context?.changedProperties;
     const changed = (key: string): boolean =>
       changedSet !== undefined
         ? changedSet.has(key)
         : !isDeepStrictEqual(properties[key], previousProperties[key]);
 
-    // Name and DocumentType are create-only: the diff replaces the document
-    // on their change, so one reaching here is a caller's mistake.
-    // A REMOVED one moves too on the template path (go-to-k/cdkd#8092): a
-    // generated name is another document, and a removed DocumentType is
-    // `Command`. A state-borne bag may simply not carry the key.
-    // Two declared values go through `changed` (a secret-fed name is no
-    // change); one absent side goes through the shared guard.
     const createOnly = SSM_DOCUMENT_IMMUTABLE_PROPERTIES.filter((spec) =>
       properties[spec.key] !== undefined && previousProperties[spec.key] !== undefined
         ? changed(spec.key)
@@ -573,8 +476,6 @@ export class SSMDocumentProvider implements ResourceProvider {
       changed
     );
     if (createOnly.length > 0 || (!newVersion && versionChanges.length > 0)) {
-      // CloudFormation replaces the document on these (its handler reports
-      // them `NotUpdatable`); the diff replaces it too, so this is a guard.
       throw markNonRetryable(
         new ProvisioningError(
           safeMsg`SSM document ${logicalId}: a change to ${[...createOnly, ...(newVersion ? [] : versionChanges)].join(', ')} replaces the document` +
@@ -587,8 +488,6 @@ export class SSMDocumentProvider implements ResourceProvider {
       );
     }
     if (newVersion && changed('Requires')) {
-      // No Systems Manager API changes a document's requirements, and
-      // CloudFormation's handler ignores the change under NewVersion.
       this.logger.warn(
         mask(
           safeMsg`SSM document ${logicalId}: Requires changed, but a document's requirements cannot be updated in place (UpdateMethod NewVersion); the live document keeps its previous Requires, as CloudFormation leaves it. Replace the document to change them.`
@@ -648,18 +547,16 @@ export class SSMDocumentProvider implements ResourceProvider {
         const description = await this.sendNewVersion(input, logicalId, mask);
         const version = description?.DocumentVersion;
         if (description?.Status !== 'Active') {
-          // No version in the answer: wait on `$LATEST`, never the (Active) default.
+          // With no version in the answer, wait on $LATEST, never the (already Active) default.
           await this.waitForActive(physicalId, version ?? '$LATEST', logicalId, 'update', mask);
         }
-        // The new version becomes the default, as CloudFormation's handler
-        // makes it once the version is Active.
         if (version !== undefined && version !== description?.DefaultVersion) {
           await this.ssmClient.send(
             new UpdateDocumentDefaultVersionCommand({ Name: physicalId, DocumentVersion: version })
           );
         }
       }
-      // No `attributes`: the type has none, and the map REPLACES the record.
+      // No attributes: the type has none, and a returned map replaces the recorded one.
       return { physicalId, wasReplaced: false };
     } catch (error) {
       if (error instanceof CdkdError || isInterruptedWaitError(error)) throw error;
@@ -680,16 +577,8 @@ export class SSMDocumentProvider implements ResourceProvider {
   }
 
   /**
-   * `UpdateDocument`'s new version. A `DuplicateDocumentContent` answer means
-   * `$LATEST` already holds this content and metadata: Systems Manager
-   * compares the request with `$LATEST`, not the default version (measured
-   * us-east-1, 2026-12-11: re-sending the latest version's content failed,
-   * the default version's succeeded). When `$LATEST` is not the default, an
-   * earlier attempt created it and failed before promoting it (its wait or
-   * `UpdateDocumentDefaultVersion`), so that version is taken up and the
-   * update goes on to wait and promote it; a re-send would otherwise fail on
-   * every later deploy. When `$LATEST` is the default, nothing is left to do
-   * and the refusal stands, as CloudFormation fails the same request
+   * DuplicateDocumentContent compares with $LATEST: if it is not the default, an earlier attempt
+   * failed to promote it, so take it up.
    * (cfn-verdict: ssm-document-new-version-removal).
    */
   private async sendNewVersion(
@@ -709,7 +598,6 @@ export class SSMDocumentProvider implements ResourceProvider {
           )
         )?.Document;
       } catch {
-        // Unreadable: the refusal itself is the outcome to report.
         throw error;
       }
       if (
@@ -728,12 +616,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * `DeleteDocument` with `Force`, as CloudFormation's handler sends it (some
-   * document types, such as `ApplicationConfigurationSchema`, need it). No
-   * wait: the document reads `InvalidDocument` at once and its name is free
-   * for a new document right away (measured us-east-1, 2026-12-11).
-   */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -743,9 +625,6 @@ export class SSMDocumentProvider implements ResourceProvider {
   ): Promise<void> {
     this.logger.debug(safeMsg`Deleting SSM document ${logicalId}: ${physicalId}`);
     const mask = maskerOrIdentity(context?.maskSecrets);
-    // The physical id is the document NAME, the same in every region: a
-    // client in another region than the record would delete a same-named
-    // document cdkd does not manage. Refused before the call.
     assertRegionMatch(
       context?.expectedRegion ? await this.ssmClient.config.region() : undefined,
       context?.expectedRegion,
@@ -782,12 +661,10 @@ export class SSMDocumentProvider implements ResourceProvider {
             cause
           )
       );
-      // Only the typed not-found above means this document is gone.
       throw markNotGone(failure);
     }
   }
 
-  /** go-to-k/cdkd#7977: whether no document is named `physicalId`. */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -803,9 +680,7 @@ export class SSMDocumentProvider implements ResourceProvider {
     return readAbsenceInRegion(client, context.expectedRegion, probe, isDocumentNotFound);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(): string[] {
-    // Attachments and UpdateMethod are never read back.
     return [
       'Content',
       'DocumentFormat',
@@ -818,14 +693,6 @@ export class SSMDocumentProvider implements ResourceProvider {
     ];
   }
 
-  /**
-   * The document's DEFAULT version as `DescribeDocument` / `GetDocument`
-   * report it, in CloudFormation's property shape. `Content` is parsed back
-   * for a JSON or YAML document. `Requires` is what AWS kept (`[]` for a
-   * `Command` document, whose declared requirements AWS drops); `Attachments`
-   * is not readable back (AWS reports only each attachment's name and hash),
-   * and `UpdateMethod` is write-only, so neither is emitted.
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -861,25 +728,11 @@ export class SSMDocumentProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * The properties {@link readCurrentState} cannot read back: AWS reports only
-   * each attachment's name and hash, never its source, and `UpdateMethod` is a
-   * write-only directive for the next update.
-   */
   getDriftUnknownPaths(_resourceType: string): string[] {
     return ['Attachments', 'UpdateMethod'];
   }
 
-  /**
-   * Adopt an existing document into cdkd state: the `--resource` override or
-   * `Properties.Name`, verified by `DescribeDocument`. A document AWS owns
-   * (`Owner: Amazon`, such as `AWS-RunShellScript`) is not adopted: a later
-   * destroy would try to delete it. A name addresses only the caller's own
-   * documents or AWS's, never one another account shares (that takes its ARN).
-   *
-   * No lookup without a name: CDK puts no `aws:cdk:path` tag on a document,
-   * so nothing tells this stack's document from another's.
-   */
+  /** Never adopt an Amazon-owned document: a later destroy would try to delete it. */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const explicit = resolveExplicitPhysicalId(input, 'Name');
     if (!explicit) return null;

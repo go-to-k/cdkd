@@ -59,13 +59,7 @@ const TYPE = 'AWS::SecretsManager::SecretTargetAttachment';
 type Bag = Record<string, unknown>;
 type Connection = Record<string, string | number>;
 
-/**
- * The key naming the target in the secret, per `TargetType` (the values the
- * CloudFormation reference allows). The rest of what the attachment writes
- * is `engine`, `host` and `port`, the keys of "JSON structure of AWS Secrets
- * Manager secrets" in the Secrets Manager user guide. `null`: a target whose
- * key set that page does not give, which this provider leaves unwritten.
- */
+/** null: a target whose secret key set AWS does not document; it is left unwritten. */
 const IDENTIFIER_KEY: Readonly<Record<string, string | null>> = {
   'AWS::RDS::DBInstance': 'dbInstanceIdentifier',
   'AWS::RDS::DBCluster': 'dbClusterIdentifier',
@@ -76,11 +70,6 @@ const IDENTIFIER_KEY: Readonly<Record<string, string | null>> = {
   'AWS::DocDBElastic::Cluster': null,
 };
 
-/**
- * The keys an attachment of `targetType` adds: none for a target this
- * provider leaves unwritten, every key any target adds when the type is
- * unknown (an unreadable record).
- */
 export function attachmentKeys(targetType: unknown): string[] {
   const known = typeof targetType === 'string' && Object.hasOwn(IDENTIFIER_KEY, targetType);
   if (known && IDENTIFIER_KEY[targetType] === null) return [];
@@ -88,12 +77,7 @@ export function attachmentKeys(targetType: unknown): string[] {
   return ['engine', 'host', 'port', ...ids.filter((k): k is string => k !== null)];
 }
 
-/**
- * The `engine` value the rotation functions read, from an RDS engine name.
- * An Aurora PostgreSQL cluster's attached secret reads `postgres` on AWS;
- * the other spellings are the user guide's. An engine it does not list is
- * written as RDS reports it.
- */
+/** Aurora PostgreSQL attached secrets read `postgres` on AWS. */
 export function rotationEngine(engine: string): string {
   if (engine === 'aurora' || engine === 'aurora-mysql' || engine === 'mysql') return 'mysql';
   if (engine === 'aurora-postgresql' || engine === 'postgres') return 'postgres';
@@ -103,7 +87,6 @@ export function rotationEngine(engine: string): string {
   return engine;
 }
 
-/** The secret's JSON object, or `undefined`. Its text never reaches a message: it holds credentials. */
 function readSecretObject(text: string | undefined): Bag | undefined {
   if (text === undefined) return undefined;
   let parsed: unknown;
@@ -125,18 +108,12 @@ function parseSecretObject(text: string | undefined, logicalId: string): Bag {
   );
 }
 
-/**
- * Whether `value` holds an attachment of `targetType` to `targetId`: its
- * identifier key names that id, beside a non-empty engine, host and port.
- */
 function attachedTo(value: Bag, targetType: unknown, targetId: unknown): boolean {
   const idKey =
     typeof targetType === 'string' && Object.hasOwn(IDENTIFIER_KEY, targetType)
       ? IDENTIFIER_KEY[targetType]
       : null;
   if (!idKey || typeof targetId !== 'string' || value[idKey] !== targetId) return false;
-  // The engine tells targets sharing an identifier key apart (a Redshift and
-  // an RDS cluster both write `dbClusterIdentifier`).
   const engine = value['engine'];
   const family = (targetType as string).startsWith('AWS::DocDB::')
     ? engine === 'mongo'
@@ -149,39 +126,19 @@ function attachedTo(value: Bag, targetType: unknown, targetId: unknown): boolean
   );
 }
 
-/** What `isExplicitDenyError` matches: fixed AWS wording, kept beside the retryable phrases. */
 const EXPLICIT_DENY_PHRASE = 'with an explicit deny';
 
-/**
- * The text a withheld cause keeps: the error class plus any of cdkd's own
- * retryable phrases the message held (fixed text, so a transient failure
- * stays retryable, and the explicit-deny wording its veto reads, #4969),
- * nothing else AWS wrote.
- */
 function withheldText(error: Error): string {
   const phrases = RETRYABLE_ERROR_MESSAGE_PATTERNS.filter((p) => error.message.includes(p));
   if (isExplicitDenyError(error.message)) phrases.push(EXPLICIT_DENY_PHRASE);
   return [error.name, ...phrases].join(': ');
 }
 
-/** One operation's record of whether it read the secret, so a failure after that logs no AWS text. */
 interface SecretReadMark {
   read: boolean;
 }
 
-/**
- * `AWS::SecretsManager::SecretTargetAttachment` on AWS Emulator only
- * (go-to-k/cdkd#8349). The emulator's Cloud Control accepts the type and
- * returns an id, but never adds the connection information to the secret.
- * This provider does what CloudFormation's handler does: read the target,
- * merge `engine`, `host`, `port` and the target's identifier into the
- * secret's JSON, and write it back with `PutSecretValue` (a new version).
- * Removing the attachment removes those keys the same way. `Ref` is the
- * secret ARN, as on AWS. Real AWS keeps the Cloud Control route.
- *
- * The secret's value is read and written here and nowhere else: it never
- * reaches state, a log line or a thrown message.
- */
+/** The secret value must never reach state, a log line or a thrown message. */
 export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider {
   static isActive(): boolean {
     return awsEndpointOverrideActive();
@@ -205,7 +162,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     if (!this.clients) {
       const region = this.region ? { region: this.region } : {};
       this.clients = {
-        // The deploy bag's client, as AWS::SecretsManager::Secret's provider uses.
         sm: getAwsClients().secretsManager,
         rds: new RDSClient({ ...ambientClientDefaults(), ...region }),
         docdb: new DocDBClient({ ...ambientClientDefaults(), ...region }),
@@ -217,11 +173,8 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
   }
 
   /**
-   * An AWS failure is named by its class. Its text goes to debug, masked,
-   * only while the operation has not read the secret: the masker does not
-   * know the secret's values, so after the read AWS's text is withheld
-   * everywhere, the `cause` included (a copy keeping the class and retry
-   * fields, never the message), and no `--verbose` pointer promises it.
+   * The masker doesn't know the secret's values: after the secret is read, withhold AWS error text
+   * everywhere, including the cause.
    */
   private wrapOperationError(
     op: 'create' | 'update' | 'delete',
@@ -254,10 +207,8 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       TYPE,
       logicalId,
       physicalId,
-      // A redacted copy keeping the classification fields, never AWS's text.
       redactedAwsCause(error, error instanceof Error ? withheldText(error) : name)
     );
-    // The retry classifiers read the cause chain only behind this mark.
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
 
@@ -280,7 +231,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     this.preflight(p);
   }
 
-  /** What CloudFormation adds for this target, or `undefined` for a target it leaves alone here. */
   private async connection(
     logicalId: string,
     targetType: string,
@@ -334,7 +284,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
         break;
       }
       default: {
-        // AWS::RedshiftServerless::Namespace: the endpoint is its workgroup's.
         await c.serverless.send(new GetNamespaceCommand({ namespaceName: targetId }));
         engine = 'redshift';
         let nextToken: string | undefined;
@@ -360,11 +309,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     return { engine, host, port, [idKey]: targetId };
   }
 
-  /**
-   * Reads the secret, applies `change`, and writes a new version only when the
-   * JSON changed. `onUnparsable` answers a secret that holds no JSON object;
-   * without it that is refused.
-   */
   private async rewrite(
     secretId: string,
     logicalId: string,
@@ -440,13 +384,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     );
   }
 
-  /**
-   * A new target: the previous target's keys this one does not write are
-   * removed, then the new information is merged, as a fresh attachment
-   * would leave the secret. A rollback replays the recorded target the same way.
-   * `SecretId` is create-only (the schema snapshot), so a new secret is a
-   * replacement and never reaches here: `physicalId` is always this secret.
-   */
   async update(
     logicalId: string,
     physicalId: string,
@@ -480,16 +417,8 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
   }
 
   /**
-   * CloudFormation removes the connection information with `PutSecretValue`
-   * when the attachment leaves the stack. A secret already gone, or already
-   * scheduled for deletion, takes that information with it, and one holding
-   * no JSON object holds none of it.
-   *
-   * A renamed attachment leaves two records on one secret: the new record's
-   * create runs first, then the old one's delete (a rollback deletes the
-   * create instead). The other record that outlives the operation still
-   * attaches the secret, so the delete writes ITS information back after
-   * removing its own keys (`specs/tla/secret-attachment`).
+   * A renamed attachment leaves two records on one secret: write the surviving record's
+   * information back after removing this one's keys.
    */
   async delete(
     logicalId: string,
@@ -529,7 +458,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       ) {
         return;
       }
-      // Not this resource's absence, whatever its text says (#5228).
       throw markNotGone(
         this.wrapOperationError('delete', context?.maskSecrets, error, logicalId, physicalId, mark)
       );
@@ -537,11 +465,8 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
   }
 
   /**
-   * What the other record attaching this secret (one that outlives the
-   * operation) keeps in it: its keys, and its target's current information.
-   * When that target cannot be read the delete fails, writing nothing: the
-   * secret would otherwise keep the deleted record's values under the
-   * survivor's keys. The record stays, and a re-run retries.
+   * If the survivor's target cannot be read, fail writing nothing, or the secret keeps the deleted
+   * record's values.
    */
   private async survivorConnection(
     logicalId: string,
@@ -559,8 +484,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     try {
       return { keys, info: await this.connection(holderId, targetType, targetId) };
     } catch (error) {
-      // Before any read of the secret, so AWS's text may go to debug
-      // (`--verbose`), masked for names of the stack's other records (#6772).
       const mask = holderRefusalMask(context, maskerOrIdentity(context?.maskSecrets));
       this.logger.debug(
         mask(
@@ -583,11 +506,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     return ['SecretId', 'TargetId', 'TargetType'];
   }
 
-  /**
-   * The attachment as the secret shows it: the recorded `TargetType` and the
-   * id under its key while `engine`, `host` and `port` are all there. Only
-   * those values leave this method; nothing else of the secret is returned.
-   */
   async readCurrentState(
     physicalId: string,
     logicalId: string,
@@ -610,8 +528,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       if (errorNamed(error, 'ResourceNotFoundException')) return RESOURCE_NOT_FOUND;
       throw error;
     }
-    // Only the recorded id is ever echoed: any other value of the key is
-    // reported as a missing attachment, so no secret text can leave here.
+    // Only echo the recorded id: any other value could leak secret text.
     const result: Bag = { SecretId: properties?.['SecretId'] };
     if (attachedTo(value, targetType, properties?.['TargetId'])) {
       result['TargetId'] = properties?.['TargetId'];
@@ -620,11 +537,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     return result;
   }
 
-  /**
-   * go-to-k/cdkd#7977: the attachment is gone when its secret is (the keys go
-   * with it). A live secret reads `false`: whether it still holds the keys
-   * says nothing about another record writing them.
-   */
   async readResourceAbsence(
     physicalId: string,
     type: string,
@@ -646,10 +558,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     );
   }
 
-  /**
-   * Adopts the secret only when it holds the declared target's information,
-   * so a later delete never removes keys another attachment wrote.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const id = resolveExplicitPhysicalId(input, 'SecretId');
     if (!id) return null;
@@ -659,7 +567,6 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
         ? IDENTIFIER_KEY[targetType]
         : undefined;
     try {
-      // An elastic cluster's attachment writes nothing, so nothing proves it.
       if (!idKey) return null;
       const current = await this.getClients().sm.send(new GetSecretValueCommand({ SecretId: id }));
       const value = readSecretObject(current.SecretString);

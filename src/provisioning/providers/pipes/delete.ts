@@ -52,8 +52,7 @@ export async function deleteImpl(
         )
     );
   }
-  // A DELETING pipe still holds its name, so a same-name create (a
-  // delete-first replacement, a destroy then a deploy) would be refused.
+  // A DELETING pipe still holds its name, so wait until it is gone before any same-name create.
   await waitForGoneAfterDelete({
     what: `Pipe ${physicalId}`,
     resourceType,

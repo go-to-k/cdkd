@@ -63,20 +63,8 @@ import {
   refuseCfnGroupZoneShape,
 } from './create-preflight.js';
 
-// ─── AWS::Route53::RecordSetGroup ──────────────────────────────────
-//
-// A group has no AWS-side entity: it is the set of records its `RecordSets`
-// list names, all in ONE hosted zone. Every write is one
-// `ChangeResourceRecordSets` batch, which Route 53 applies all or nothing, so
-// a refused record leaves the whole group as it was.
-//
-// The physicalId is `<hostedZoneId>|<groupName>`: the zone the records were
-// written to, so update / delete / drift never re-resolve a `HostedZoneName`
-// (which can match a public and a private zone of one name), plus the group's
-// name, which `Ref` returns. CloudFormation's `Ref` is a generated
-// `<StackName>-<LogicalId>-<suffix>` naming nothing in AWS; cdkd generates the
-// same shape (`generateResourceName`), and an imported group keeps
-// CloudFormation's own name (go-to-k/cdkd#6530). Neither segment can carry `|`.
+// physicalId is `<hostedZoneId>|<groupName>`, so update/delete/drift never re-resolve a
+// HostedZoneName.
 
 export async function createRecordSetGroup(
   this: Route53Provider,
@@ -95,17 +83,15 @@ export async function createRecordSetGroup(
     properties,
     replayingState
   );
-  // Unambiguous, as CloudFormation: a split-horizon name is refused (#6540),
-  // on a replay too (the stated exception: the alternative is guessing the
-  // zone the records are written into).
+  // A split-horizon name is refused even on replay: guessing would write records into the wrong
+  // zone.
   const hostedZoneId = await this.resolveHostedZoneId(zone, logicalId, resourceType, undefined, {
     requireUnambiguousZoneName: true,
     subject: groupSubject,
   });
   const compositeId = recordSetGroupCompositeId(hostedZoneId, generatedGroupName(logicalId));
 
-  // Route 53 refuses an empty change batch, and a group with no records holds
-  // nothing in AWS, so there is nothing to write.
+  // Route 53 refuses an empty change batch.
   if (records.length === 0) {
     this.logger.debug(
       safeMsg`Record set group ${logicalId} declares no records; nothing to create`
@@ -152,8 +138,6 @@ export async function createRecordSetGroup(
     throw cnameConflict ? markNameCollision(wrapped) : wrapped;
   }
 
-  // go-to-k/cdkd#7132: under --full-wait, as CloudFormation does. Only a
-  // Ctrl-C throws here, and the records are live by then.
   try {
     await waitForRoute53ChangeInsync(
       this.getClient(),
@@ -167,11 +151,6 @@ export async function createRecordSetGroup(
   return { physicalId: compositeId, attributes: {} };
 }
 
-/**
- * The zone an existing group lives in: the one its cdkd id names, else (an id
- * `cdkd import` adopted verbatim) the one its recorded zone properties
- * resolve to, refusing a name that matches more than one zone.
- */
 async function existingGroupZone(
   this: Route53Provider,
   physicalId: string,
@@ -209,11 +188,8 @@ export async function updateRecordSetGroup(
       progress
     );
   } catch (error) {
-    // The journal keeps a failed update's bag as evidence that this stack may
-    // have written its records (`ownEarlierWriteMayHold`). A failure before
-    // the batch was sent, or a batch Route 53 refused as a client error
-    // (applied all or nothing), wrote nothing, so it must not become that
-    // evidence; unless an earlier send of this dispatch may have landed.
+    // A journaled failed bag is evidence this stack may have written the records, so a failure
+    // that applied nothing must not become it.
     const wroteNothing = !progress.sent || progress.clientRefused;
     if (
       error instanceof Error &&
@@ -249,9 +225,6 @@ async function applyRecordSetGroupUpdate(
   );
   const { records, zone } = desiredGroup(properties, logicalId, physicalId);
 
-  // The previous side is a cdkd STATE record (or, on `drift --revert`, a
-  // readback). A record in it cdkd cannot identify would make the batch below
-  // either miss a removal or guess which live record to delete, so refuse.
   const previous = groupRecordSets(previousProperties);
   if ('refusal' in previous) {
     throw groupRefusalError(
@@ -287,12 +260,8 @@ async function applyRecordSetGroupUpdate(
     existingGroupName(physicalId, logicalId)
   );
 
-  // A zone change is a replacement (`replacement-rules/rules.ts`), so reaching
-  // here with a desired zone id other than the one the records live in would
-  // write them to the old zone while state recorded the new one.
-  // A switch between `HostedZoneName` and `HostedZoneId` is not a replacement
-  // either (go-to-k/cdkd#6537), so a NAME is resolved too — only when the
-  // zone reference changed, so an ordinary update makes no extra call.
+  // Switching HostedZoneName/HostedZoneId is not a replacement, so resolve a name too and verify
+  // it is the same zone.
   const desiredZoneId = zone['HostedZoneId'];
   let desiredZone: string | undefined =
     typeof desiredZoneId === 'string' ? desiredZoneId : undefined;
@@ -311,9 +280,6 @@ async function applyRecordSetGroupUpdate(
       subject: groupSubject,
     });
   }
-  // The zone the records are in: the cdkd id's, else (an id `cdkd import`
-  // adopted verbatim, where `hostedZoneId` above was resolved from the
-  // DESIRED side) the recorded reference's, which must resolve.
   let recordedZone = hostedZoneId;
   if (
     !parseRecordSetGroupCompositeId(physicalId, logicalId) &&
@@ -356,15 +322,8 @@ async function applyRecordSetGroupUpdate(
       const desired = stateBorne ? built : withTemplateAliasConflicts(built, record);
       const recorded = previousByKey.get(key);
       if (recorded === undefined) {
-        // CREATE, not UPSERT: a record of this identity that cdkd did not
-        // write (another resource's, or an out-of-band one) is refused by
-        // Route 53 instead of being taken over. Only on THIS stack's evidence
-        // that its own earlier write may have created the record (a failed
-        // deploy's journaled bag, or an ambiguous send in this dispatch) is a
-        // live record with exactly the desired values taken as that write,
-        // committed before its state was saved — never on equal values alone,
-        // which an identical record of another owner also has
-        // (provider-resource-identity.md).
+        // CREATE, not UPSERT: never take over another owner's record; equal values alone are not
+        // proof this stack wrote it.
         const live = (await ownEarlierWriteMayHold(logicalId, key, desired, this))
           ? await this.findLiveRecordSet(hostedZoneId, recordBag(record))
           : undefined;
@@ -384,15 +343,12 @@ async function applyRecordSetGroupUpdate(
     }
     for (const [key, recorded] of previousByKey) {
       if (desiredKeys.has(key)) continue;
-      // The DELETE carries the LIVE record verbatim: Route 53 refuses a
-      // DELETE whose values differ from what it holds, and the record can lag
-      // the live one. A record already gone needs no change.
+      // Route 53 refuses a DELETE whose values differ from the live record, so send the live
+      // record verbatim.
       const live = await this.findLiveRecordSet(hostedZoneId, recordBag(recorded));
       if (live) {
         changes.push({ Action: 'DELETE', ResourceRecordSet: live });
       } else {
-        // WARN: the lookup is bounded, so a miss can also be a live record
-        // it did not reach, which this update then stops tracking.
         this.logger.warn(
           safeMsg`Record set group ${logicalId}: a record removed from the template was not found in ${hostedZoneId}; nothing was deleted for it`
         );
@@ -407,9 +363,8 @@ async function applyRecordSetGroupUpdate(
           HostedZoneId: hostedZoneId,
           ChangeBatch: {
             ...(typeof comment === 'string' && comment ? { Comment: comment } : {}),
-            // DELETEs first: a record replaced by one of a conflicting type on
-            // the same name (an A becoming a CNAME) is valid only once the old
-            // one is gone, and the batch is validated in order.
+            // DELETEs first: the batch is validated in order, e.g. an A must be gone before a
+            // CNAME takes its name.
             Changes: [
               ...changes.filter((c) => c.Action === 'DELETE'),
               ...changes.filter((c) => c.Action !== 'DELETE'),
@@ -423,9 +378,6 @@ async function applyRecordSetGroupUpdate(
     this.logger.debug(safeMsg`Successfully updated record set group ${logicalId}`);
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
-    // A send failure Route 53 did not author as a client refusal may follow a
-    // batch it applied; the engine's retry of this dispatch reads that. A
-    // failure before the send (a lookup) applied nothing.
     if (progress.sent) {
       if (isUnambiguousClientRefusal(error)) {
         progress.clientRefused = true;
@@ -448,8 +400,6 @@ async function applyRecordSetGroupUpdate(
     );
   }
 
-  // go-to-k/cdkd#7132: under --full-wait, as CloudFormation does; nothing to
-  // wait on when the update sent no batch.
   await waitForRoute53ChangeInsync(
     this.getClient(),
     changeId,
@@ -459,12 +409,6 @@ async function applyRecordSetGroupUpdate(
   return { physicalId: compositeId, wasReplaced: false, attributes: {} };
 }
 
-/**
- * Whether this stack's own earlier write of `logicalId` may have created the
- * record `key` names with the `desired` values: an ambiguous send earlier in
- * this dispatch, or a failed deploy's journaled bag declaring that record
- * with those values. An unreadable journal is no evidence.
- */
 async function ownEarlierWriteMayHold(
   logicalId: string,
   key: string,
@@ -520,8 +464,6 @@ export async function deleteRecordSetGroup(
   const records = parsed.records;
   for (const [index, record] of records.entries()) {
     if (recordSetKey(record) !== undefined) continue;
-    // go-to-k/cdkd#3952: an identity holding cdkd's redaction would address
-    // the wrong record (or none, which reads as deleted).
     const redactedSkip = redactedDeleteAddressSkip(
       this.logger,
       logicalId,
@@ -558,7 +500,6 @@ export async function deleteRecordSetGroup(
   if (composite) {
     hostedZoneId = composite.hostedZoneId;
   } else {
-    // The zone comes from the recorded properties only on this arm (#3952).
     const redactedZoneSkip = redactedDeleteAddressSkip(
       this.logger,
       logicalId,
@@ -579,8 +520,6 @@ export async function deleteRecordSetGroup(
       );
     } catch (error) {
       if (error instanceof HostedZoneNameNotFoundError) {
-        // The zone is gone, so its records are too. WARN: this drops the
-        // state row, so a wrong diagnosis orphans the records silently.
         await alreadyGone();
         this.logger.warn(
           safeMsg`Hosted zone "${String(zoneProps.zone['HostedZoneName'])}" for record set group ${logicalId} (${physicalId}) no longer exists; treating its records as already deleted and dropping the group from state.`
@@ -595,9 +534,6 @@ export async function deleteRecordSetGroup(
 
   const changeIds: Array<string | undefined> = [];
   try {
-    // Each DELETE carries the LIVE record when the bounded lookup finds it
-    // (the recorded values can lag an out-of-band edit), else the recorded
-    // one, which Route 53 answers "not found" for when it is really gone.
     const deletes: Array<{ record: Record<string, unknown>; set: ResourceRecordSet }> = [];
     for (const record of records) {
       const bag = recordBag(record);
@@ -629,10 +565,8 @@ export async function deleteRecordSetGroup(
       try {
         changeIds.push(changeIdOf(await send(sets)));
       } catch (error) {
-        // While the zone's AcceleratedRecoveryStatus is transitioning, Route
-        // 53 refuses every mutation (issue #1467); wait it out, then retry
-        // once. Records delete before their zone, so the zone-side guard has
-        // not run yet. Never flips the zone setting from a record delete.
+        // Route 53 refuses all mutations during an AcceleratedRecovery transition; wait, retry
+        // once, and never change the zone setting here.
         if (!isZoneDisabledForMutationError(error)) throw error;
         this.logger.info(
           safeMsg`Hosted zone ${hostedZoneId} is mid AcceleratedRecovery transition (marked disabled for mutation); waiting for it to settle before retrying delete of record set group ${logicalId}`
@@ -646,9 +580,6 @@ export async function deleteRecordSetGroup(
       await sendSettled(deletes.map((d) => d.set));
     } catch (error) {
       if (!isRecordNotFoundRefusal(error)) throw error;
-      // The batch is all or nothing, so one record already gone refused the
-      // whole of it. Delete record by record, where "not found" is about
-      // that record alone.
       this.logger.debug(
         safeMsg`Record set group ${logicalId}: the batch delete named a record that is gone; deleting record by record`
       );
@@ -686,8 +617,6 @@ export async function deleteRecordSetGroup(
     );
   }
 
-  // go-to-k/cdkd#7132: under --full-wait, as CloudFormation's delete does;
-  // a record-by-record delete's changes propagate in parallel.
   const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
   for (const changeId of changeIds) {
     await waitForRoute53ChangeInsync(
@@ -699,7 +628,7 @@ export async function deleteRecordSetGroup(
   }
 }
 
-/** The brand `resolveHostedZoneId` puts on a failed listing (route53/resolve.ts). */
+/** Same registry key as in route53/resolve.ts. */
 const HOSTED_ZONE_LOOKUP_FAILED = Symbol.for('cdkd.route53.hostedZoneLookupFailed');
 
 function isHostedZoneLookupFailure(err: unknown): boolean {
@@ -710,16 +639,6 @@ function isHostedZoneLookupFailure(err: unknown): boolean {
   );
 }
 
-/**
- * The live state of every recorded record, in recorded order, as
- * `{ RecordSets: [...] }`. A record the lookup cannot place makes the whole
- * answer "cannot tell" (`undefined`), as for `AWS::Route53::RecordSet`
- * (go-to-k/cdkd#4283); one proven gone is left out (go-to-k/cdkd#6660), and
- * a group with none left, or a missing zone, is `RESOURCE_NOT_FOUND`. A zone
- * the template cannot resolve is "cannot tell" too, but a hosted-zone listing
- * that FAILED throws (go-to-k/cdkd#6759), so `cdkd drift` reports
- * `readFailed` with its cause rather than an unknown.
- */
 export async function readRecordSetGroup(
   this: Route53Provider,
   physicalId: string,
@@ -740,7 +659,6 @@ export async function readRecordSetGroup(
       RECORD_SET_GROUP_TYPE
     );
   } catch (err) {
-    // A failed listing rethrows; a refusal from the template alone is "cannot tell".
     if (!(err instanceof ProvisioningError) || isHostedZoneLookupFailure(err)) {
       throw err;
     }
@@ -754,14 +672,9 @@ export async function readRecordSetGroup(
     if (typeof name !== 'string' || typeof type !== 'string') return undefined;
     const live = await this.readRecordSetAt({ hostedZoneId, name, type }, recordBag(record));
     if (live === undefined) return undefined;
-    // go-to-k/cdkd#6660: a member PROVEN gone is left out, so drift reports
-    // the group's `RecordSets` changed (and the other members' values with
-    // it) and `--revert` re-creates the member; only a group with no member
-    // left is gone. A missing zone answers `RESOURCE_NOT_FOUND` for every
-    // member, which lands there too.
+    // Leave out a member proven gone, so drift reports it and `--revert` re-creates it; only a
+    // group with no member left is gone.
     if (live === RESOURCE_NOT_FOUND) continue;
-    // `readRecordSetAt` answers for a standalone record; inside a group the
-    // zone is the group's, so a record shows one only when it declared one.
     const { HostedZoneId: _zoneId, ...rest } = live;
     observed.push({
       ...rest,
@@ -772,9 +685,8 @@ export async function readRecordSetGroup(
     });
   }
   if (observed.length === 0 && parsed.records.length > 0) return RESOURCE_NOT_FOUND;
-  // go-to-k/cdkd#6681: echo the zone key the group declares, as a member's is
-  // above. The read is the deploy's drift baseline and `drift --revert`'s
-  // desired bag; without it the revert's update sees a group naming no zone.
+  // Echo the declared zone key: `drift --revert` uses this read as its desired bag and needs a
+  // zone.
   const groupZone: Record<string, unknown> = {};
   for (const key of ['HostedZoneId', 'HostedZoneName'] as const) {
     if (properties?.[key] !== undefined) groupZone[key] = properties[key];

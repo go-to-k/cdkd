@@ -6,10 +6,8 @@ import { desiredRuntimeTags } from './shared.js';
 import { refuseEmptyRuntimeStructs } from './empty-structs.js';
 
 /**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old runtime
- * (`refuseCreate`, go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
+ * runtime.
  */
 export function createPreflight(
   this: AgentCoreRuntimeProvider,
@@ -32,10 +30,7 @@ export function createPreflight(
     throw new ProvisioningError(`RoleArn is required for ${logicalId}`, resourceType, logicalId);
   }
 
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = desiredRuntimeTags(properties['Tags'], resourceType, logicalId);
-  // go-to-k/cdkd#7921: an empty struct CloudFormation refuses. A state
-  // replay warns and sends what the record was deployed with.
   refuseEmptyRuntimeStructs(
     properties,
     resourceType,
