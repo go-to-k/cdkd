@@ -53,6 +53,7 @@ import {
   CLEARED_BY_TLS_DOWNGRADE,
   listenerLeftInPlaceWarning,
 } from './shared.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 const LISTENER_TYPE = 'AWS::ElasticLoadBalancingV2::Listener';
 
@@ -439,11 +440,14 @@ export async function createListener(
         );
       }
       try {
-        await this.getClient().send(new DeleteListenerCommand({ ListenerArn: listenerArn }));
-        retractCreatedResource(logicalId, resourceType, listenerArn);
-        this.logger.debug(
-          `Cleaned up partially-created Listener ${logicalId} (${listenerArn}) after attributes-wiring failure`
-        );
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        await continueAfterDeadline(async () => {
+          await this.getClient().send(new DeleteListenerCommand({ ListenerArn: listenerArn }));
+          retractCreatedResource(logicalId, resourceType, listenerArn);
+          this.logger.debug(
+            `Cleaned up partially-created Listener ${logicalId} (${listenerArn}) after attributes-wiring failure`
+          );
+        });
       } catch (cleanupError) {
         leftBehindArn = listenerArn;
         const listenerCleanupHead = `Failed to clean up partially-created Listener ${logicalId} (${listenerArn}): `;

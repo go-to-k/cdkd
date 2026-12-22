@@ -40,6 +40,7 @@ import {
 import { planInlinePolicyNames, sameInlinePolicyName } from '../iam-role/update.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#6609: each removal below is noted once its call succeeds (a
@@ -387,6 +388,7 @@ export async function updateUserManagedPolicies(
 
   // Detach removed policies
   for (const policyArn of oldSet) {
+    throwIfDeadlineExpired();
     if (!newSet.has(policyArn)) {
       try {
         await this.iamClient.send(
@@ -431,6 +433,7 @@ export async function updateUserGroups(
 
   // Remove from old groups
   for (const groupName of removed) {
+    throwIfDeadlineExpired();
     try {
       await this.iamClient.send(
         new RemoveUserFromGroupCommand({
@@ -468,9 +471,11 @@ export async function updateUserInlinePolicies(
   // recorded document (best effort) before the error propagates, so the
   // principal is not left without the policy.
   for (const [policyName, policyDoc] of newMap) {
+    throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
     const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
     for (const old of respelled) {
+      throwIfDeadlineExpired();
       try {
         await this.iamClient.send(
           new DeleteUserPolicyCommand({ UserName: userName, PolicyName: old })
@@ -481,6 +486,7 @@ export async function updateUserInlinePolicies(
       log.debug(`Deleted inline policy ${v(old)} before putting it as ${v(policyName)}`);
     }
     try {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new PutUserPolicyCommand({
           UserName: userName,
@@ -527,6 +533,7 @@ export async function updateUserInlinePolicies(
   // where the policy that took this name over may have been put back
   // before this principal's own revert drops it.
   for (const policyName of plan.removed) {
+    throwIfDeadlineExpired();
     if (claimed?.('user', userName, policyName) === true) {
       log.debug(
         `Kept inline policy ${v(policyName)} on user ${v(userName)}: another resource of this deploy or rollback wrote it`
@@ -534,6 +541,7 @@ export async function updateUserInlinePolicies(
       continue;
     }
     try {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new DeleteUserPolicyCommand({
           UserName: userName,

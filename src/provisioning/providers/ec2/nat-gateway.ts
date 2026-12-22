@@ -44,7 +44,7 @@ import {
 import type { EC2Provider } from '../ec2-provider.js';
 import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 import {
-  deadlineAbortOption,
+  deadlineWaiterConfig,
   rethrowIfDeadlineStopped,
 } from '../../../deployment/resource-deadline.js';
 
@@ -203,13 +203,12 @@ export async function createNatGateway(
         // matching the 10s cap the #1177 sweep applied to the ELBv2 and ECS
         // waiters. This pair was missed by that sweep and kept a 15s cap.
         // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
-        {
+        deadlineWaiterConfig({
           client: this.ec2Client,
           maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
           minDelay: 5,
           maxDelay: 10,
-          ...deadlineAbortOption(),
-        },
+        }),
         { NatGatewayIds: [natGatewayId] }
       );
       described = (waited.reason as { NatGateways?: NatGateway[] } | undefined)?.NatGateways?.find(
@@ -223,14 +222,16 @@ export async function createNatGateway(
       // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
       deferReadiness(logicalId, resourceType, natGatewayId, (signal) =>
         waitUntilNatGatewayAvailable(
-          {
-            client: this.ec2Client,
-            // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
-            maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
-            minDelay: 5,
-            maxDelay: 10,
-            abortSignal: signal,
-          },
+          deadlineWaiterConfig(
+            {
+              client: this.ec2Client,
+              // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+              maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
+              minDelay: 5,
+              maxDelay: 10,
+            },
+            signal
+          ),
           { NatGatewayIds: [natGatewayId] }
         )
       );
@@ -784,13 +785,12 @@ export async function deleteNatGateway(
       // adds up to ~2 min of dead time detecting the terminal state. Same 10s
       // cap as that wait, and as the #1177-swept siblings.
       // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
-      {
+      deadlineWaiterConfig({
         client: this.ec2Client,
         maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
         minDelay: 5,
         maxDelay: 10,
-        ...deadlineAbortOption(),
-      },
+      }),
       { NatGatewayIds: [physicalId] }
     );
   } catch (error) {

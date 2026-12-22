@@ -22,6 +22,7 @@ import {
   buildDeliveryStatusAttributeMap,
   deliveryStatusRemovalResetValue,
 } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Update an SNS topic
@@ -216,6 +217,7 @@ export async function applyUpdate(
       'skip'
     );
     for (const [attributeName, attributeValue] of desiredAttributes) {
+      throwIfDeadlineExpired();
       if (previousAttributes.get(attributeName) === attributeValue) continue;
       await this.snsClient.send(
         new SetTopicAttributesCommand({
@@ -226,6 +228,7 @@ export async function applyUpdate(
       );
     }
     for (const attributeName of previousAttributes.keys()) {
+      throwIfDeadlineExpired();
       if (desiredAttributes.has(attributeName)) continue;
       await this.snsClient.send(
         new SetTopicAttributesCommand({
@@ -393,6 +396,7 @@ export async function reconcileInlineSubscriptions(
   } while (nextToken);
 
   for (const sub of removed) {
+    throwIfDeadlineExpired();
     const arn = arnByKey.get(key(sub['Protocol'], sub['Endpoint']));
     if (!arn) {
       this.logger.debug(
@@ -400,6 +404,7 @@ export async function reconcileInlineSubscriptions(
       );
       continue;
     }
+    throwIfDeadlineExpired();
     await this.snsClient.send(new UnsubscribeCommand({ SubscriptionArn: arn }));
     this.logger.debug(`Unsubscribed ${arn} from topic ${topicArn} for ${logicalId}`);
   }

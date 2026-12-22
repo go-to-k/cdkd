@@ -35,6 +35,7 @@ import {
   USER_NAME_MAX_LENGTH,
 } from './shared.js';
 import { maxSigninSessionDurationToSend } from './login-profile-restore.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * `createUser`'s pre-flight: every check it makes on the bag before any AWS
@@ -315,27 +316,30 @@ export async function createUser(
       // `iamEntityLeftByThisCreate`.
       if (!adopted) {
         try {
-          await this.removeUserFromAllGroups(userName, log);
-          await this.detachAllUserPolicies(userName, log);
-          await this.deleteAllUserInlinePolicies(userName, log);
-          try {
-            await this.iamClient.send(new DeleteLoginProfileCommand({ UserName: userName }));
-          } catch (err) {
-            if (!(err instanceof NoSuchEntityException)) throw err;
-          }
-          try {
-            await this.iamClient.send(
-              new DeleteUserPermissionsBoundaryCommand({ UserName: userName })
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.removeUserFromAllGroups(userName, log);
+            await this.detachAllUserPolicies(userName, log);
+            await this.deleteAllUserInlinePolicies(userName, log);
+            try {
+              await this.iamClient.send(new DeleteLoginProfileCommand({ UserName: userName }));
+            } catch (err) {
+              if (!(err instanceof NoSuchEntityException)) throw err;
+            }
+            try {
+              await this.iamClient.send(
+                new DeleteUserPermissionsBoundaryCommand({ UserName: userName })
+              );
+            } catch (err) {
+              if (!(err instanceof NoSuchEntityException)) throw err;
+            }
+            await this.iamClient.send(new DeleteUserCommand({ UserName: userName }));
+            retractCreatedResource(logicalId, resourceType, userName);
+            leftBehind = false;
+            log.debug(
+              `Cleaned up partially-created IAM user ${logicalId} (${v(userName)}) after wiring failure`
             );
-          } catch (err) {
-            if (!(err instanceof NoSuchEntityException)) throw err;
-          }
-          await this.iamClient.send(new DeleteUserCommand({ UserName: userName }));
-          retractCreatedResource(logicalId, resourceType, userName);
-          leftBehind = false;
-          log.debug(
-            `Cleaned up partially-created IAM user ${logicalId} (${v(userName)}) after wiring failure`
-          );
+          });
         } catch (cleanupError) {
           // The name is `generateResourceNameWithFallback`'s output, whose
           // default `allowedPattern` rewrites everything outside `[A-Za-z0-9-]`

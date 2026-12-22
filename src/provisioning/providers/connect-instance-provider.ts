@@ -65,7 +65,11 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
-import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineSleep,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 export {
   CONNECT_INSTANCE_ASYNC_DEFAULTS,
@@ -102,13 +106,11 @@ function isTransientRead(error: unknown): boolean {
 
 /**
  * SDK Provider for AWS::Connect::Instance (go-to-k/cdkd#6912).
- *
  * `CreateInstance` / `UpdateInstanceAttribute` / `TagResource` /
  * `UntagResource` / `DeleteInstance`. The physical id is the instance ARN, as
  * Cloud Control's: `Arn` is the schema's primary identifier and what `Ref`
  * returns. `Id`, `Arn`, `ServiceRole`, `CreatedTime` and `InstanceStatus` are
  * the read-only attributes.
- *
  * An SDK provider rather than Cloud Control for `--no-wait`: the Cloud Control
  * handler returns only once the instance is `ACTIVE`, about 60-80 s after
  * `CreateInstance`, while the instance accepts dependent calls (storage
@@ -393,6 +395,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
     const watch = startInterruptWatch(`Connect instance ${logicalId} alias release wait`);
     try {
       for (;;) {
+        throwIfDeadlineExpired();
         try {
           return await this.getClient().send(new CreateInstanceCommand(input));
         } catch (error) {
@@ -458,6 +461,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
     const watch = startInterruptWatch(`Connect instance ${instanceId} delete`);
     try {
       for (;;) {
+        throwIfDeadlineExpired();
         try {
           await this.getClient().send(new DeleteInstanceCommand({ InstanceId: instanceId }));
           return 'deleted';
@@ -630,6 +634,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
   ): Promise<void> {
     const attributeType = CONNECT_INSTANCE_ATTRIBUTE_TYPES[key] as InstanceAttributeType;
     for (;;) {
+      throwIfDeadlineExpired();
       try {
         await this.getClient().send(
           new UpdateInstanceAttributeCommand({

@@ -29,7 +29,11 @@ import {
 } from './common.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { deadlineSleep, sleepWithinDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineRetrySleep,
+  deadlineSleep,
+  sleepWithinDeadline,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Send one of the nine tagged creates (go-to-k/cdkd#4971) with the template's
@@ -483,7 +487,11 @@ export async function whileLaunchedInstanceNotVisible<T>(
       this.logger.debug(
         safeMsg`EC2 Instance ${logicalId} (${instanceId}) is not visible yet after launch (attempt ${String(attempt)}); retrying`
       );
-      await this.sleep(Math.min(1000 * 2 ** (attempt - 1), 8000));
+      // go-to-k/cdkd#8837: past the deadline this reports the NotFound it
+      // was retrying, not a bare stop.
+      await deadlineRetrySleep(Math.min(1000 * 2 ** (attempt - 1), 8000), error, (ms) =>
+        this.sleep(ms)
+      );
     }
   }
 }

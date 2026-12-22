@@ -1,7 +1,11 @@
 import type { LambdaClient } from '@aws-sdk/client-lambda';
 import { getLogger } from '../utils/logger.js';
 import { startInterruptWatch } from './interrupt-watch.js';
-import { enclosingDeadlineExpired } from '../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineExpired,
+  enclosingDeadlineSignal,
+  outsideEnclosingDeadlines,
+} from '../deployment/resource-deadline.js';
 import { markNonRetryable } from '../deployment/retryable-errors/marks.js';
 
 /**
@@ -152,8 +156,11 @@ export async function awaitPendingLambdaFunctionsReferencedBy(
         const fn = pending.get(arn);
         if (fn === undefined) return;
         log.debug(`${logicalId} (${resourceType}) waits for ${fn.logicalId} to leave Pending`);
-        fn.wait ??= waitForActive(fn, watch.isInterrupted);
-        await fn.wait;
+        // Shared by every resource waiting for this function, so no one
+        // resource's deadline may end it (go-to-k/cdkd#8837): it runs outside
+        // the starter's, and each waiter stops at its own instead.
+        fn.wait ??= outsideEnclosingDeadlines(() => waitForActive(fn, watch.isInterrupted));
+        await untilOwnDeadline(fn.wait);
       })
     );
   } finally {
@@ -166,6 +173,25 @@ export async function awaitPendingLambdaFunctionsReferencedBy(
         `${logicalId}: its resource deadline expired while it waited for a Pending Lambda function; the call was not sent`
       )
     );
+  }
+}
+
+/** `wait`, or until the caller's own deadline fires, whichever is first. */
+async function untilOwnDeadline(wait: Promise<void>): Promise<void> {
+  const signal = enclosingDeadlineSignal();
+  if (signal === undefined) return wait;
+  if (signal.aborted) return;
+  let onAbort: (() => void) | undefined;
+  try {
+    await Promise.race([
+      wait,
+      new Promise<void>((resolve) => {
+        onAbort = resolve;
+        signal.addEventListener('abort', onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort);
   }
 }
 

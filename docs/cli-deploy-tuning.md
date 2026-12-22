@@ -93,15 +93,21 @@ After the timeout, cdkd's own retry of that operation sends no new attempt,
 and neither do `cdkd destroy`'s delete loop or any provider's own retry or
 wait loop (a status poll, an AWS waiter, a retry on a busy or propagating
 resource): a loop that was waiting stops at the timeout and reports the
-operation as not finished, never as done or deleted. `cdkd destroy`
-also gives up before the timeout when its next attempt could not start in
-time. Under `--remove-protection`, a destroy attempt already promised (it is
-what puts the protection back if AWS refuses the delete) is still sent when a
-stalled process wakes up after the timeout. An AWS call already in flight
-when the timeout fired may still finish on the AWS side. A cleanup that
-must finish still runs to its end after the timeout: deleting what a failed
-create left behind, and putting back a protection `--remove-protection` turned
-off or a function setting a custom resource re-run changed. A rollback that
+operation as not finished, never as done or deleted. A loop that was retrying
+an AWS refusal reports that refusal. `cdkd destroy` also gives up before the
+timeout when its next attempt could not start in time. Under
+`--remove-protection`, a destroy attempt already promised (it is what puts the
+protection back if AWS refuses the delete) is still sent when a stalled process
+wakes up after the timeout.
+
+What can still reach AWS after the timeout: an AWS call already in flight
+when the timeout fired (it may finish on the AWS side), and one call a step
+sends right after a read that returned just as the timeout fired. A cleanup
+that must finish runs to its end after the timeout: deleting what a failed
+create left behind, putting back a protection `--remove-protection` turned off,
+a setting a failed update already changed (a Cognito user pool's MFA, an EC2
+instance the failed update stopped), a function setting a custom resource
+re-run changed, and the custom resource's response object. A rollback that
 follows keeps its own retries.
 
 ### Value format

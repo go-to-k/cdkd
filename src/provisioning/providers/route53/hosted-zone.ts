@@ -35,6 +35,7 @@ import {
 } from './shared.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import { hostedZoneCreatePreflight, wrapHostedZoneCreateError } from './create-preflight.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::Route53::HostedZone ──────────────────────────────────────
 export async function createHostedZone(
@@ -182,27 +183,30 @@ export async function createHostedZone(
           `UpdateHostedZoneFeatures failed for ${zoneId} after CreateHostedZone — rolling back the hosted zone to keep deploy retry idempotent`
         );
         try {
-          // Detach query logging config first (applied above as part of
-          // create()). AWS rejects DeleteHostedZone with
-          // HostedZoneNotEmpty when a logging config is still attached,
-          // so a template that sets BOTH `QueryLoggingConfig` and
-          // `HostedZoneFeatures.EnableAcceleratedRecovery: true`
-          // would leak the zone if the UHF rollback skipped this step.
-          await this.deleteQueryLoggingConfigForZone(zoneId, logicalId);
-          await this.getClient().send(new DeleteHostedZoneCommand({ Id: zoneId }));
-          zoneRolledBack = true;
-          retractCreatedResource(logicalId, resourceType, zoneId);
-          // Released only after the delete SUCCEEDED, and the ORDER is what
-          // matters here rather than the release itself. Route 53 does not
-          // retain a DELETED zone's caller reference, so reusing one whose
-          // zone is gone would simply create a new zone -- the release on
-          // this arm is hygiene (it retires a generation nothing can adopt),
-          // and a test cannot distinguish its presence from its absence.
-          // Releasing BEFORE the delete is a different matter and is fenced:
-          // a delete that FAILS leaves the zone live, and a retry that had
-          // lost the caller reference would create a second zone beside an
-          // orphan cdkd state never names, where keeping it adopts the zone.
-          callerReferenceToken.release();
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            // Detach query logging config first (applied above as part of
+            // create()). AWS rejects DeleteHostedZone with
+            // HostedZoneNotEmpty when a logging config is still attached,
+            // so a template that sets BOTH `QueryLoggingConfig` and
+            // `HostedZoneFeatures.EnableAcceleratedRecovery: true`
+            // would leak the zone if the UHF rollback skipped this step.
+            await this.deleteQueryLoggingConfigForZone(zoneId, logicalId);
+            await this.getClient().send(new DeleteHostedZoneCommand({ Id: zoneId }));
+            zoneRolledBack = true;
+            retractCreatedResource(logicalId, resourceType, zoneId);
+            // Released only after the delete SUCCEEDED, and the ORDER is what
+            // matters here rather than the release itself. Route 53 does not
+            // retain a DELETED zone's caller reference, so reusing one whose
+            // zone is gone would simply create a new zone -- the release on
+            // this arm is hygiene (it retires a generation nothing can adopt),
+            // and a test cannot distinguish its presence from its absence.
+            // Releasing BEFORE the delete is a different matter and is fenced:
+            // a delete that FAILS leaves the zone live, and a retry that had
+            // lost the caller reference would create a second zone beside an
+            // orphan cdkd state never names, where keeping it adopts the zone.
+            callerReferenceToken.release();
+          });
         } catch (deleteError) {
           const head = `Best-effort rollback DeleteHostedZone for ${zoneId} also failed: `;
           const m = maskerOrIdentity(mask);

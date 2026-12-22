@@ -10,10 +10,11 @@ import {
   type HostnameType,
 } from '@aws-sdk/client-ec2';
 import {
-  deadlineSleep,
+  deadlineRetrySleep,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { canonicalizeIpv6Cidr } from '../../../utils/ipv6-cidr.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -265,6 +266,7 @@ export async function applySubnetPrivateDnsOptions(
   skipAaaaOn = false
 ): Promise<void> {
   for (const member of SUBNET_PRIVATE_DNS_MEMBERS) {
+    throwIfDeadlineExpired();
     const value = subnetPrivateDnsMemberValue(desired, member);
     if (value === undefined) continue;
     if (skipAaaaOn && member === AAAA_MEMBER && value === true) continue;
@@ -351,6 +353,7 @@ export async function deleteSubnet(
   // Lambda-managed ENIs in the subnet, sleep, then retry the subnet.
   const maxAttempts = 10;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.ec2Client.send(new DeleteSubnetCommand({ SubnetId: physicalId }));
       this.logger.debug(`Successfully deleted Subnet ${logicalId}`);
@@ -409,7 +412,7 @@ export async function deleteSubnet(
         this.logger.debug(
           `Subnet ${physicalId} has dependencies (attempt ${attempt}/${maxAttempts}), retrying in ${attempt * 5}s...`
         );
-        await deadlineSleep(attempt * 5000);
+        await deadlineRetrySleep(attempt * 5000, error);
         continue;
       }
       const cause = error instanceof Error ? error : undefined;

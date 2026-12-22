@@ -19,7 +19,7 @@ import {
   isTransientFsxError,
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { deadlineRetrySleep, deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#5469: apply a Windows `Aliases` change. Disassociate first
@@ -205,7 +205,7 @@ export async function sendAliasCall(
       this.logger.debug(
         safeMsg`FSx FileSystem ${physicalId}: DNS alias call refused while an administrative action is in progress, re-sending...`
       );
-      await deadlineSleep(this.pollIntervalMs);
+      await deadlineRetrySleep(this.pollIntervalMs, error);
     }
   }
 }
@@ -244,7 +244,7 @@ export async function waitForAliases(
       // throttle must not fail an update whose alias action already ran.
       if (!isTransientFsxError(error) || transient >= 5) throw error;
       transient += 1;
-      await deadlineSleep(this.pollIntervalMs);
+      await deadlineRetrySleep(this.pollIntervalMs, error);
       continue;
     }
     const byName = new Map(aliases.map((a) => [a.Name?.toLowerCase(), a.Lifecycle]));

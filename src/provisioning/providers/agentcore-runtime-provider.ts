@@ -82,7 +82,7 @@ import {
   type RuntimeWaitDeps,
 } from './agentcore-runtime/wait.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
 
 // go-to-k/cdkd#2762: the post-create tag retry lives beside the reconcile it
 // serves, shared with the Cloud Control route (go-to-k/cdkd#7969).
@@ -480,12 +480,15 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
       // ClientToken: AWS's idempotency may have answered with an existing
       // runtime another deploy's state holds, so it is reported, not deleted.
       let survivor: string | undefined;
-      if (createdRuntimeId !== undefined && !isInterruptedWaitError(error)) {
+      const retiredRuntimeId = createdRuntimeId;
+      if (retiredRuntimeId !== undefined && !isInterruptedWaitError(error)) {
         const region = await this.client.config.region().catch(() => undefined);
         survivor =
           properties['ClientToken'] !== undefined
-            ? keptIdempotentRuntimeNote(createdRuntimeId, region, mask)
-            : await retireFailedRuntimeCreate(this.waitDeps(), createdRuntimeId, region, mask);
+            ? keptIdempotentRuntimeNote(retiredRuntimeId, region, mask)
+            : await continueAfterDeadline(() =>
+                retireFailedRuntimeCreate(this.waitDeps(), retiredRuntimeId, region, mask)
+              );
       }
       const cause = error instanceof Error ? error : undefined;
       // A cdkd-authored failure (the READY wait's, go-to-k/cdkd#6490) already

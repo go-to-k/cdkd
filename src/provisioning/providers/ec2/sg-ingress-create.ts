@@ -35,6 +35,7 @@ import {
   stackIngressRuleHolder,
 } from './sg-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::EC2::SecurityGroupIngress ───────────────────────────────
 
@@ -302,6 +303,7 @@ export async function sendAuthorizeIngress(
   input: AuthorizeSecurityGroupIngressCommandInput
 ): Promise<AuthorizeSecurityGroupIngressCommandOutput> {
   for (let resend = 0; ; resend++) {
+    throwIfDeadlineExpired();
     try {
       return await this.ec2AuthorizeClient.send(new AuthorizeSecurityGroupIngressCommand(input));
     } catch (error) {

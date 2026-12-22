@@ -22,6 +22,7 @@ import {
   type CfnTag,
   type CfnTrigger,
 } from './shared.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -126,7 +127,11 @@ export async function create(
         `Post-create step failed for CodeCommit Repository ${logicalId}; deleting the ` +
           `just-created repository ${createdName} to avoid an orphan`
       );
-      if (await this.bestEffortDelete(createdName, maskerOrIdentity(context?.maskSecrets))) {
+      if (
+        await continueAfterDeadline(() =>
+          this.bestEffortDelete(createdName, maskerOrIdentity(context?.maskSecrets))
+        )
+      ) {
         retractCreatedResource(logicalId, resourceType, leftLiveName);
         leftLiveName = undefined;
       }

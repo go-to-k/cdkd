@@ -30,6 +30,7 @@ import {
   policyIdentityToken,
 } from './shared.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -256,14 +257,17 @@ export async function create(
       // `iamEntityLeftByThisCreate`.
       if (!adopted) {
         try {
-          await this.detachAllPrincipals(policyArn);
-          await this.deleteAllNonDefaultVersions(policyArn);
-          await this.iamClient.send(new DeletePolicyCommand({ PolicyArn: policyArn }));
-          retractCreatedResource(logicalId, resourceType, policyArn);
-          leftBehindArn = undefined;
-          log.debug(
-            `Cleaned up partially-created managed policy ${logicalId} (${v(policyArn)}) after attachment failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.detachAllPrincipals(policyArn);
+            await this.deleteAllNonDefaultVersions(policyArn);
+            await this.iamClient.send(new DeletePolicyCommand({ PolicyArn: policyArn }));
+            retractCreatedResource(logicalId, resourceType, policyArn);
+            leftBehindArn = undefined;
+            log.debug(
+              `Cleaned up partially-created managed policy ${logicalId} (${v(policyArn)}) after attachment failure`
+            );
+          });
         } catch (cleanupError) {
           // The ARN is AWS-minted but embeds the TEMPLATE-chosen name and path,
           // so every command below renders through `pasteableAwsCommand`

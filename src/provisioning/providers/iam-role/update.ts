@@ -44,6 +44,7 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
 import { REVERT_RECREATE_REMEDY } from '../../revert-no-replace.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Update an IAM role
@@ -605,9 +606,11 @@ export async function updateInlinePolicies(
   // recorded document (best effort) before the error propagates, so the
   // principal is not left without the policy.
   for (const [policyName, policyDoc] of newMap) {
+    throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
     const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
     for (const old of respelled) {
+      throwIfDeadlineExpired();
       try {
         await this.iamClient.send(
           new DeleteRolePolicyCommand({ RoleName: roleName, PolicyName: old })
@@ -618,6 +621,7 @@ export async function updateInlinePolicies(
       log.debug(`Deleted inline policy ${v(old)} before putting it as ${v(policyName)}`);
     }
     try {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new PutRolePolicyCommand({
           RoleName: roleName,
@@ -664,12 +668,14 @@ export async function updateInlinePolicies(
   // where the policy that took this name over may have been put back
   // before this principal's own revert drops it.
   for (const policyName of plan.removed) {
+    throwIfDeadlineExpired();
     if (claimed?.('role', roleName, policyName) === true) {
       log.debug(
         `Kept inline policy ${v(policyName)} on role ${v(roleName)}: another resource of this deploy or rollback wrote it`
       );
       continue;
     }
+    throwIfDeadlineExpired();
     await this.iamClient.send(
       new DeleteRolePolicyCommand({
         RoleName: roleName,
@@ -704,6 +710,7 @@ export async function updateTags(
   const tagsToAdd = [...plan.set].map(([Key, Value]) => ({ Key, Value }));
 
   if (tagsToRemove.length > 0) {
+    throwIfDeadlineExpired();
     await this.iamClient.send(
       new UntagRoleCommand({
         RoleName: roleName,
@@ -714,6 +721,7 @@ export async function updateTags(
   }
 
   if (tagsToAdd.length > 0) {
+    throwIfDeadlineExpired();
     await this.iamClient.send(
       new TagRoleCommand({
         RoleName: roleName,

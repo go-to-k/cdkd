@@ -23,6 +23,7 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
 import type { UpdatePhaseTableResult } from './update-table.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export type UpdatePhaseReplicasResult = Awaited<ReturnType<typeof updatePhaseReplicas>>;
 
@@ -91,6 +92,7 @@ export async function updatePhaseReplicas(
   // Removes first: AWS rejects DeleteTable on a multi-replica table
   // but tolerates dropping replicas while the rest stay live.
   for (const replica of replicaDiff.removed) {
+    throwIfDeadlineExpired();
     const region = replica['Region'] as string | undefined;
     if (!region || region === currentRegion) continue;
 
@@ -123,6 +125,7 @@ export async function updatePhaseReplicas(
     }
 
     markUnsettled('Replicas');
+    throwIfDeadlineExpired();
     await this.dynamoDBClient.send(
       new UpdateTableCommand({
         TableName: physicalId,
@@ -195,6 +198,7 @@ export async function updatePhaseReplicas(
     }
   }
   for (const replica of replicaDiff.modified) {
+    throwIfDeadlineExpired();
     const region = replica['Region'] as string | undefined;
     if (!region || region === currentRegion) continue;
 
@@ -362,6 +366,7 @@ export async function updatePhaseReplicas(
       continue;
     }
     markUnsettled('Replicas');
+    throwIfDeadlineExpired();
     await this.dynamoDBClient.send(
       new UpdateTableCommand({
         TableName: physicalId,

@@ -37,6 +37,7 @@ import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { generateResourceName } from '../resource-name.js';
 import { refuseMalformedDesiredTags } from '../tag-list.js';
 import type { RDSProvider } from './rds-provider.js';
+import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
 
 const CLUSTER = 'AWS::RDS::DBClusterParameterGroup';
 const INSTANCE = 'AWS::RDS::DBParameterGroup';
@@ -197,8 +198,12 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
       if (created) {
         markAuxiliaryFailure(error, logicalId);
         try {
-          await this.delete(logicalId, created, type, p, context);
-          retractCreatedResource(logicalId, type, created);
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          const createdNow = created;
+          await continueAfterDeadline(async () => {
+            await this.delete(logicalId, createdNow, type, p, context);
+            retractCreatedResource(logicalId, type, createdNow);
+          });
         } catch {
           const command = type === CLUSTER ? 'db-cluster-parameter-group' : 'db-parameter-group';
           const masked = context?.maskSecrets?.(created) ?? created;

@@ -4,7 +4,11 @@ import {
   type EC2Client,
 } from '@aws-sdk/client-ec2';
 import { isDeepStrictEqual } from 'node:util';
-import { deadlineSleep, enclosingDeadlineExpired } from '../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineSleep,
+  enclosingDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { isInterruptedWaitError } from '../interrupt-watch.js';
@@ -115,7 +119,9 @@ export async function withFailedStopRestarted<T>(
       !isWaitAbandonedError(error) &&
       !enclosingDeadlineExpired()
     ) {
-      await restartIfStopped(client, site);
+      // go-to-k/cdkd#8837: a restart that started finishes past the
+      // --resource-timeout, or the instance stays stopped.
+      await continueAfterDeadline(() => restartIfStopped(client, site));
     }
     throw error;
   }

@@ -24,9 +24,10 @@ import { deferReadiness } from '../../deferred-readiness.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   continueAfterDeadline,
-  deadlineAbortOption,
+  deadlineWaiterConfig,
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import {
@@ -343,13 +344,12 @@ export async function createInstance(
           // caps concurrency, so the call-volume trade is worth the seconds.
           // Sibling waiters were already tightened to a 10s cap by the #1177
           // sweep; this one and the NAT gateway pair kept the looser 15s.
-          {
+          deadlineWaiterConfig({
             client: this.ec2Client,
             maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
             minDelay: 2,
             maxDelay: 5,
-            ...deadlineAbortOption(),
-          },
+          }),
           { InstanceIds: [instanceId] }
         );
       } else {
@@ -359,13 +359,15 @@ export async function createInstance(
         // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
         deferReadiness(logicalId, resourceType, instanceId, (signal) =>
           waitUntilInstanceRunning(
-            {
-              client: this.ec2Client,
-              maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
-              minDelay: 2,
-              maxDelay: 5,
-              abortSignal: signal,
-            },
+            deadlineWaiterConfig(
+              {
+                client: this.ec2Client,
+                maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
+                minDelay: 2,
+                maxDelay: 5,
+              },
+              signal
+            ),
             { InstanceIds: [instanceId] }
           )
         );
@@ -723,6 +725,7 @@ export async function ensureIamInstanceProfileAssociated(
   const maxAttempts = 10;
   try {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      throwIfDeadlineExpired();
       checkpoint();
       try {
         await this.ec2Client.send(

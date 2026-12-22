@@ -49,6 +49,7 @@ import {
   runJobFlowLatch,
   clustersCreatedByThisProcess,
 } from './shared.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * The wrap `create()`'s catch throws for a failure that is not already a
@@ -314,21 +315,25 @@ export async function create(
     let survivorId: string | undefined;
     if (clusterId !== undefined) {
       try {
-        // If the template requested Instances.TerminationProtected: true the
-        // cluster is PROTECTED, and TerminateJobFlows would 400 with a
-        // ValidationException — leaving a live billing cluster, the exact
-        // outcome this rollback exists to prevent. Flip protection off first
-        // (idempotent — EMR accepts it when already false), mirroring the
-        // delete path, then terminate.
-        await this.getClient().send(
-          new SetTerminationProtectionCommand({
-            JobFlowIds: [clusterId],
-            TerminationProtected: false,
-          })
-        );
-        await this.getClient().send(new TerminateJobFlowsCommand({ JobFlowIds: [clusterId] }));
-        retractCreatedResource(logicalId, resourceType, clusterId);
-        this.logger.warn(`Rolled back partially-created EMR Cluster ${clusterId}`);
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        const clusterIdNow = clusterId;
+        await continueAfterDeadline(async () => {
+          // If the template requested Instances.TerminationProtected: true the
+          // cluster is PROTECTED, and TerminateJobFlows would 400 with a
+          // ValidationException — leaving a live billing cluster, the exact
+          // outcome this rollback exists to prevent. Flip protection off first
+          // (idempotent — EMR accepts it when already false), mirroring the
+          // delete path, then terminate.
+          await this.getClient().send(
+            new SetTerminationProtectionCommand({
+              JobFlowIds: [clusterIdNow],
+              TerminationProtected: false,
+            })
+          );
+          await this.getClient().send(new TerminateJobFlowsCommand({ JobFlowIds: [clusterIdNow] }));
+          retractCreatedResource(logicalId, resourceType, clusterIdNow);
+          this.logger.warn(`Rolled back partially-created EMR Cluster ${clusterIdNow}`);
+        });
       } catch (cleanupError) {
         survivorId = clusterId;
         const cleanupHead = `Failed to roll back partially-created EMR Cluster ${clusterId}: `;

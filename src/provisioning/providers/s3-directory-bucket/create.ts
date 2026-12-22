@@ -28,6 +28,7 @@ import {
   configurationRefuser,
 } from './configurations.js';
 import type { Refuse, DesiredConfigurations } from './configurations.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s checks before any AWS call, and the reads it then sends,
@@ -250,10 +251,12 @@ export async function applyConfigurations(
     ? new Map<string, unknown>()
     : recordedItems(previousRaw['MetricsConfigurations']);
   for (const [id, config] of desired.metrics) {
+    throwIfDeadlineExpired();
     if (previousMetrics.has(id) && sameJson(previousMetrics.get(id), desiredMetrics.get(id))) {
       continue;
     }
     markUnsettled('MetricsConfigurations');
+    throwIfDeadlineExpired();
     await this.s3Client.send(
       new PutBucketMetricsConfigurationCommand({
         Bucket: bucketName,
@@ -275,6 +278,7 @@ export async function applyConfigurations(
     ? new Map<string, unknown>()
     : recordedItems(previousRaw['InventoryConfigurations']);
   for (const [id, config] of desired.inventory) {
+    throwIfDeadlineExpired();
     if (
       previousInventory.has(id) &&
       sameJson(previousInventory.get(id), desiredInventory.get(id))
@@ -282,6 +286,7 @@ export async function applyConfigurations(
       continue;
     }
     markUnsettled('InventoryConfigurations');
+    throwIfDeadlineExpired();
     await this.s3Client.send(
       new PutBucketInventoryConfigurationCommand({
         Bucket: bucketName,

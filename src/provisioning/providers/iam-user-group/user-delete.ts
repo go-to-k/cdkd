@@ -20,6 +20,7 @@ import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-lo
 import { markDeleteStarted, type DeleteProgress } from '../../delete-started.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { assertRecordedIdentity, RecordedIdentityError } from '../../recorded-identity.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export async function deleteUser(
   this: IAMUserGroupProvider,
@@ -180,6 +181,7 @@ export async function removeUserFromAllGroups(
 
     const groups = response.Groups || [];
     for (const group of groups) {
+      throwIfDeadlineExpired();
       if (group.GroupName) {
         try {
           await this.iamClient.send(
@@ -252,6 +254,7 @@ export async function detachAllUserPolicies(
 
     const policies = response.AttachedPolicies || [];
     for (const policy of policies) {
+      throwIfDeadlineExpired();
       if (policy.PolicyArn) {
         try {
           await this.iamClient.send(
@@ -291,6 +294,7 @@ export async function deleteAllUserInlinePolicies(
 
     const policyNames = response.PolicyNames || [];
     for (const policyName of policyNames) {
+      throwIfDeadlineExpired();
       try {
         await this.iamClient.send(
           new DeleteUserPolicyCommand({

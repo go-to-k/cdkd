@@ -20,6 +20,7 @@ import { startInterruptWatch } from '../../interrupt-watch.js';
 import {
   continueAfterDeadline,
   enclosingDeadlineExpired,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { orphanCommandRegionArg } from '../orphan-report.js';
@@ -72,6 +73,7 @@ export async function create(
   // propagation). CloudFormation's deploy latency lets IAM settle first;
   // cdkd deletes that pipe and creates it again, a bounded number of times.
   for (let recreates = 0; ; recreates++) {
+    throwIfDeadlineExpired();
     // go-to-k/cdkd#4606: the token a failed settle's mark carries, from
     // CreatePipe's own answer: a settle that failed because DescribePipe
     // cannot run fails the engine's journaling-time read too.

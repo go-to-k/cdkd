@@ -75,7 +75,7 @@ import {
   applyNotificationConfigurationsDiff,
 } from './asg/update-lists.js';
 import type { AttachmentKind, ListKind, ListRead } from './asg/shared.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineRetrySleep, deadlineSleep } from '../../deployment/resource-deadline.js';
 export {
   ALL_GROUP_METRICS,
   foldMetricsCollection,
@@ -601,7 +601,7 @@ export class ASGProvider implements ResourceProvider {
             describeAwsFailure(err).detail
           }`
         );
-        await deadlineSleep(ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS);
+        await deadlineRetrySleep(ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS, err);
         continue;
       }
       lastObserved = new Set(resp.AutoScalingGroups?.[0]?.TargetGroupARNs ?? []);

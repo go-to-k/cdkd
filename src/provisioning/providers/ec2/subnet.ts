@@ -53,6 +53,7 @@ import {
   subnetPrivateDnsOptionsRefusal,
 } from './subnet-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /** go-to-k/cdkd#5632: reads of a pool-allocated subnet for its IPv6 association (~20 s). */
 const SUBNET_POOL_ASSOCIATION_READS = 10;
@@ -405,11 +406,14 @@ export async function createSubnet(
       );
     } catch (innerError) {
       try {
-        await this.ec2Client.send(new DeleteSubnetCommand({ SubnetId: subnetId }));
-        retractCreatedResource(logicalId, resourceType, subnetId);
-        this.logger.debug(
-          `Cleaned up partially-created Subnet ${logicalId} (${subnetId}) after wiring failure`
-        );
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        await continueAfterDeadline(async () => {
+          await this.ec2Client.send(new DeleteSubnetCommand({ SubnetId: subnetId }));
+          retractCreatedResource(logicalId, resourceType, subnetId);
+          this.logger.debug(
+            `Cleaned up partially-created Subnet ${logicalId} (${subnetId}) after wiring failure`
+          );
+        });
       } catch (cleanupError) {
         leftBehindId = subnetId;
         const cleanupHead = `Failed to clean up partially-created Subnet ${logicalId} (${subnetId}): `;

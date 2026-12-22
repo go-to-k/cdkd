@@ -49,6 +49,7 @@ import {
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { clearLifecycleWritesOf } from './lifecycle-baseline.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * `refuseCreate`'s entry (go-to-k/cdkd#7627, #7643): the pre-flight on a view
@@ -807,12 +808,15 @@ export async function create(
     } catch (innerError) {
       if (createdNewBucket) {
         try {
-          await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
-          bucketLeftBehind = false;
-          retractCreatedResource(logicalId, resourceType, bucketName);
-          this.logger.debug(
-            `Cleaned up partially-created S3 bucket ${displaySafe(logicalId)} (${this.shown(bucketName)}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
+            bucketLeftBehind = false;
+            retractCreatedResource(logicalId, resourceType, bucketName);
+            this.logger.debug(
+              `Cleaned up partially-created S3 bucket ${displaySafe(logicalId)} (${this.shown(bucketName)}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           // Class at warn, AWS's own text at debug — the sibling arm below
           // and the update/delete guard both do this, and for the same

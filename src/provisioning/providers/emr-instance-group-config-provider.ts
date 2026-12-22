@@ -67,7 +67,7 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
 import { sdkWaitCapMs } from '../resource-timeout-registry.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /**
  * Default polling budget for an instance group reaching RUNNING. Adding a
@@ -213,7 +213,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
    * `debug` through the operation's masker, and becomes the `cause` the wrap
    * is stamped `markRedactedCause` over, so the retry classifiers still read it
    * as they read the message before. No reason keeps cdkd's fallback text.
-   *
    * `build` runs twice, so it must stay a side-effect-free constructor call
    * threading `cause`.
    */
@@ -465,17 +464,21 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
         // Masked like the orphan report: the cluster id is a template value.
         const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
         try {
-          await this.getClient().send(
-            new ModifyInstanceGroupsCommand({
-              ClusterId: jobFlowId,
-              InstanceGroups: [{ InstanceGroupId: leftBehindGroupId, InstanceCount: 0 }],
-            })
-          );
-          log.warn(
-            safeMsg`Scaled partially-created EMR TASK instance group ${logicalId} (${leftBehindGroupId}) to 0; EMR has no delete API, so the empty group stays on cluster ${log.value(jobFlowId)} until it terminates`
-          );
-          retractCreatedResource(logicalId, resourceType, leftBehindGroupId);
-          leftBehindGroupId = undefined;
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          const leftBehindGroupIdNow = leftBehindGroupId;
+          await continueAfterDeadline(async () => {
+            await this.getClient().send(
+              new ModifyInstanceGroupsCommand({
+                ClusterId: jobFlowId,
+                InstanceGroups: [{ InstanceGroupId: leftBehindGroupIdNow, InstanceCount: 0 }],
+              })
+            );
+            log.warn(
+              safeMsg`Scaled partially-created EMR TASK instance group ${logicalId} (${leftBehindGroupIdNow}) to 0; EMR has no delete API, so the empty group stays on cluster ${log.value(jobFlowId)} until it terminates`
+            );
+            retractCreatedResource(logicalId, resourceType, leftBehindGroupIdNow);
+            leftBehindGroupId = undefined;
+          });
         } catch (cleanupError) {
           const cleanupHead = safeMsg`Failed to scale partially-created EMR TASK instance group ${logicalId} (${leftBehindGroupId}) to 0: `;
           log.warn(
@@ -813,7 +816,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
    * would return before the resize even starts. Waiting on the running count
    * reaching the requested target settles both create (0 -> N provisioning)
    * and resize (M -> N add/remove) correctly.
-   *
    * `toleratesStaleFailedState` MUST be true on the resize path and false on
    * create. It exists for the RECOVERY case: `SUSPENDED` (a resize that could
    * not complete) is precisely the state a user re-runs `cdkd deploy` to fix,
@@ -822,14 +824,12 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
    * {@link FAILED_STATES} on that stale read would abort the very resize that
    * recovers the group, on every attempt, making the state permanently
    * unrecoverable through cdkd.
-   *
    * So on a resize the failed-state check is suppressed until the group is
    * observed LEAVING whatever state it started in; from then on it is enforced
    * normally (a resize that transitions RUNNING -> RESIZING -> SUSPENDED still
    * fails fast, which is the case #1092 item 2 is about). A group that never
    * leaves its initial state falls through to the `maxWaitMs` timeout — the
    * pre-fix behavior, and strictly better than an unrecoverable resource.
-   *
    * Note the asymmetry that makes this specific to failed states: a stale
    * pre-resize `RUNNING` is harmless because the instance-count mismatch keeps
    * the loop polling. A stale `SUSPENDED` is terminal.

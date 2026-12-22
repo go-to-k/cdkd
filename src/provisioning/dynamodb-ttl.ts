@@ -7,7 +7,10 @@
  * retry / error wrapping, inside {@link sendTtlWaitingOutRateLimit}.
  */
 
-import { deadlineSleep, enclosingDeadlineRemainingMs } from '../deployment/resource-deadline.js';
+import {
+  deadlineRetrySleep,
+  enclosingDeadlineRemainingMs,
+} from '../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { startInterruptWatch } from './interrupt-watch.js';
 
@@ -188,7 +191,7 @@ export async function sendTtlWaitingOutRateLimit(
         const until = Date.now() + Math.min(retryMs, enclosingDeadlineRemainingMs());
         while (Date.now() < until) {
           if (watch.isInterrupted()) throw watch.onInterrupted();
-          await deadlineSleep(Math.min(TTL_RATE_LIMIT_SLICE_MS, until - Date.now()));
+          await deadlineRetrySleep(Math.min(TTL_RATE_LIMIT_SLICE_MS, until - Date.now()), error);
         }
         if (watch.isInterrupted()) throw watch.onInterrupted();
         // The sleep ends AT the deadline when less than a minute was left: a

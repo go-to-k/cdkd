@@ -34,7 +34,7 @@ import type {
   ResourceNotFound,
   ResourceDeleteResult,
 } from '../../types/resource.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 const TYPE = 'AWS::EC2::VPNGatewayRoutePropagation';
 
@@ -180,6 +180,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     let watch: ReturnType<typeof startInterruptWatch> | undefined;
     try {
       for (;;) {
+        throwIfDeadlineExpired();
         if (watch?.isInterrupted()) throw watch.onInterrupted();
         try {
           await this.ec2Client.send(

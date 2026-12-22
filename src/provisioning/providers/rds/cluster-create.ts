@@ -50,6 +50,7 @@ import {
   snapshotRestoreStaysUnencrypted,
   unusedRestoreKeys,
 } from './cluster-restore.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 // ─── DBCluster ────────────────────────────────────────────────────
 
@@ -430,53 +431,56 @@ export async function createDBCluster(
       // this cluster's, read before the cleanup and named in its recovery.
       let ownWriter = false;
       try {
-        // Flip DeletionProtection off first when template requested it
-        // — otherwise DeleteDBCluster rejects with `InvalidParameter
-        // Combination: Cannot delete protected DB cluster`.
-        if (wantsDeletionProtection) {
-          try {
-            await this.getClient().send(
-              new ModifyDBClusterCommand({
-                DBClusterIdentifier: dbClusterIdentifier,
-                DeletionProtection: false,
-                ApplyImmediately: true,
-              })
-            );
-          } catch (disableError) {
-            this.logger.debug(
-              maskerOrIdentity(mask)(
-                `Could not disable DeletionProtection on partially-created DBCluster ${dbClusterIdentifier}: ${describeAwsFailure(disableError).detail} (proceeding with DeleteDBCluster anyway)`
-              )
-            );
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        await continueAfterDeadline(async () => {
+          // Flip DeletionProtection off first when template requested it
+          // — otherwise DeleteDBCluster rejects with `InvalidParameter
+          // Combination: Cannot delete protected DB cluster`.
+          if (wantsDeletionProtection) {
+            try {
+              await this.getClient().send(
+                new ModifyDBClusterCommand({
+                  DBClusterIdentifier: dbClusterIdentifier,
+                  DeletionProtection: false,
+                  ApplyImmediately: true,
+                })
+              );
+            } catch (disableError) {
+              this.logger.debug(
+                maskerOrIdentity(mask)(
+                  `Could not disable DeletionProtection on partially-created DBCluster ${dbClusterIdentifier}: ${describeAwsFailure(disableError).detail} (proceeding with DeleteDBCluster anyway)`
+                )
+              );
+            }
           }
-        }
-        // go-to-k/cdkd#5984: RDS refuses the cluster delete while the writer
-        // it created for this cluster exists; it takes it once the writer is
-        // `deleting`. Only a member of this cluster: a name is no attribution.
-        ownWriter = express && (await isOwnExpressWriter.call(this, dbClusterIdentifier));
-        if (ownWriter) {
-          try {
-            await this.getClient().send(
-              new DeleteDBInstanceCommand({
-                DBInstanceIdentifier: expressWriterIdentifier(dbClusterIdentifier),
-                SkipFinalSnapshot: true,
-              })
-            );
-          } catch (writerError) {
-            if (!this.isNotFoundError(writerError, 'DBInstanceNotFoundFault')) throw writerError;
+          // go-to-k/cdkd#5984: RDS refuses the cluster delete while the writer
+          // it created for this cluster exists; it takes it once the writer is
+          // `deleting`. Only a member of this cluster: a name is no attribution.
+          ownWriter = express && (await isOwnExpressWriter.call(this, dbClusterIdentifier));
+          if (ownWriter) {
+            try {
+              await this.getClient().send(
+                new DeleteDBInstanceCommand({
+                  DBInstanceIdentifier: expressWriterIdentifier(dbClusterIdentifier),
+                  SkipFinalSnapshot: true,
+                })
+              );
+            } catch (writerError) {
+              if (!this.isNotFoundError(writerError, 'DBInstanceNotFoundFault')) throw writerError;
+            }
           }
-        }
-        await this.getClient().send(
-          new DeleteDBClusterCommand({
-            DBClusterIdentifier: dbClusterIdentifier,
-            SkipFinalSnapshot: true,
-          })
-        );
-        clusterLeftBehind = false;
-        retractCreatedResource(logicalId, resourceType, dbClusterIdentifier);
-        this.logger.debug(
-          `Delete requested for partially-created DBCluster ${logicalId} (${dbClusterIdentifier}) after wiring failure (not waiting for deleted state)`
-        );
+          await this.getClient().send(
+            new DeleteDBClusterCommand({
+              DBClusterIdentifier: dbClusterIdentifier,
+              SkipFinalSnapshot: true,
+            })
+          );
+          clusterLeftBehind = false;
+          retractCreatedResource(logicalId, resourceType, dbClusterIdentifier);
+          this.logger.debug(
+            `Delete requested for partially-created DBCluster ${logicalId} (${dbClusterIdentifier}) after wiring failure (not waiting for deleted state)`
+          );
+        });
       } catch (cleanupError) {
         // Issue #5426: a cluster deleted from outside cdkd (the create wait
         // read `deleting`) refuses this delete yet is not left running: say

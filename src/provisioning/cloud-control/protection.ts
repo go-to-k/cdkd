@@ -21,6 +21,7 @@ import type { CcProtectionEntry } from '../cc-protection-properties.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { describePollFailure } from './poll-failure.js';
+import { enclosingDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 /**
  * Send a protection flip's one-op patch and wait for it (the flip's short
@@ -177,6 +178,11 @@ export async function disableCcProtection(
         `Could not disable ${protectionProperty} on ${logicalId}, underlying failure: ${displaySafe(detail)}`
       );
     }
+    // go-to-k/cdkd#8837: the deadline fired during the flip. It may have
+    // landed, so it counts as landed (as an abandoned wait does) and the
+    // flip is recorded; the delete then stops before it is sent, and the
+    // compensation puts back what may have landed.
+    if (enclosingDeadlineExpired()) return true;
     // An ABANDONED wait, or a FAILED with an ambiguous handler code, counts
     // as landed: the patch may still have applied, and the compensation only
     // ever writes back a value the pre-flip read observed, so re-enabling a

@@ -5,7 +5,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { lambdaStatusParts } from './lambda-payload.js';
 import {
-  deadlineAbortOption,
+  deadlineWaiterConfig,
   rethrowIfDeadlineStopped,
 } from '../../../deployment/resource-deadline.js';
 
@@ -333,13 +333,15 @@ export async function waitForLambdaFunctionActive(
   const rejections = new WaiterRejections();
   try {
     await waitUntilFunctionActiveV2(
-      {
-        client: observingLambdaClient(client, rejections),
-        maxWaitTime: maxWaitSeconds,
-        minDelay: 1,
-        maxDelay: 5,
-        ...deadlineAbortOption(abortSignal),
-      },
+      deadlineWaiterConfig(
+        {
+          client: observingLambdaClient(client, rejections),
+          maxWaitTime: maxWaitSeconds,
+          minDelay: 1,
+          maxDelay: 5,
+        },
+        abortSignal
+      ),
       { FunctionName: functionArn }
     );
   } catch (error) {

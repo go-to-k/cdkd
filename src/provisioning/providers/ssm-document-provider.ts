@@ -68,7 +68,7 @@ import {
   warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../immutable-property-guard.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const RESOURCE_TYPE = 'AWS::SSM::Document';
 
@@ -381,7 +381,9 @@ export class SSMDocumentProvider implements ResourceProvider {
                 )
             );
       if (created) {
-        thrown = await this.retireFailedCreate(thrown, logicalId, resourceType, name, mask);
+        thrown = await continueAfterDeadline(() =>
+          this.retireFailedCreate(thrown, logicalId, resourceType, name, mask)
+        );
       }
       throw thrown;
     }

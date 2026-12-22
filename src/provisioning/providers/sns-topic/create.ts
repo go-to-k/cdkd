@@ -23,6 +23,7 @@ import {
   declaresArchivePolicy,
   unsubscribeTopicSubscriptions,
 } from './unsubscribe-before-delete.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * The failure `create()`'s catch throws, shared with `createPreflight` so a
@@ -321,25 +322,28 @@ export async function create(
           properties['Subscription'].length > 0 &&
           !declaresArchivePolicy(properties);
         try {
-          // go-to-k/cdkd#8229: an inline subscription this create already made
-          // would outlive DeleteTopic, and deliver to the retry's topic.
-          if (hasInline) {
-            await unsubscribeTopicSubscriptions({
-              client: this.snsClient,
-              topicArn,
-              logicalId,
-              resourceType,
-              warn,
-              mask: maskSecrets,
-              // The retry creates the name again: never leave one behind.
-              strict: true,
-            });
-          }
-          await this.snsClient.send(new DeleteTopicCommand({ TopicArn: topicArn }));
-          retractCreatedResource(logicalId, resourceType, topicArn);
-          this.logger.debug(
-            `Cleaned up partially-created SNS topic ${logicalId} (${topicArn}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            // go-to-k/cdkd#8229: an inline subscription this create already made
+            // would outlive DeleteTopic, and deliver to the retry's topic.
+            if (hasInline) {
+              await unsubscribeTopicSubscriptions({
+                client: this.snsClient,
+                topicArn,
+                logicalId,
+                resourceType,
+                warn,
+                mask: maskSecrets,
+                // The retry creates the name again: never leave one behind.
+                strict: true,
+              });
+            }
+            await this.snsClient.send(new DeleteTopicCommand({ TopicArn: topicArn }));
+            retractCreatedResource(logicalId, resourceType, topicArn);
+            this.logger.debug(
+              `Cleaned up partially-created SNS topic ${logicalId} (${topicArn}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           leftBehindArn = topicArn;
           // The class at warn, AWS's text at debug (go-to-k/cdkd#2319): a

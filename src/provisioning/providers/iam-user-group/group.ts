@@ -50,7 +50,11 @@ import { verifyOwnIdentityBeforeUpdate } from '../iam-policy/principal-identity.
 import { planInlinePolicyNames, sameInlinePolicyName } from '../iam-role/update.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineSleep,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#6609: each removal an update makes is noted once its call
@@ -175,14 +179,17 @@ export async function createGroup(
       // `iamEntityLeftByThisCreate`.
       if (!adopted) {
         try {
-          await this.detachAllGroupPolicies(groupName, log);
-          await this.deleteAllGroupInlinePolicies(groupName, log);
-          await this.iamClient.send(new DeleteGroupCommand({ GroupName: groupName }));
-          retractCreatedResource(logicalId, resourceType, groupName);
-          leftBehind = false;
-          log.debug(
-            `Cleaned up partially-created IAM group ${logicalId} (${v(groupName)}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.detachAllGroupPolicies(groupName, log);
+            await this.deleteAllGroupInlinePolicies(groupName, log);
+            await this.iamClient.send(new DeleteGroupCommand({ GroupName: groupName }));
+            retractCreatedResource(logicalId, resourceType, groupName);
+            leftBehind = false;
+            log.debug(
+              `Cleaned up partially-created IAM group ${logicalId} (${v(groupName)}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           // The name is `generateResourceNameWithFallback`'s output, whose
           // default `allowedPattern` rewrites everything outside `[A-Za-z0-9-]`
@@ -507,6 +514,7 @@ export async function deleteGroup(
     // first was the stack's own membership being removed, or one step 3
     // removed that IAM still listed.
     for (let attempt = 1; ; attempt++) {
+      throwIfDeadlineExpired();
       try {
         await this.iamClient.send(new DeleteGroupCommand({ GroupName: physicalId }));
         break;
@@ -713,6 +721,7 @@ export async function detachAllGroupPolicies(
 
     const policies = response.AttachedPolicies || [];
     for (const policy of policies) {
+      throwIfDeadlineExpired();
       if (policy.PolicyArn) {
         try {
           await this.iamClient.send(
@@ -749,6 +758,7 @@ export async function removeAllUsersFromGroup(
   const { value: v } = log;
   try {
     for (const user of users) {
+      throwIfDeadlineExpired();
       if (user.UserName) {
         try {
           await this.iamClient.send(
@@ -829,6 +839,7 @@ export async function deleteAllGroupInlinePolicies(
 
     const policyNames = response.PolicyNames || [];
     for (const policyName of policyNames) {
+      throwIfDeadlineExpired();
       try {
         await this.iamClient.send(
           new DeleteGroupPolicyCommand({
@@ -872,9 +883,11 @@ export async function updateGroupInlinePolicies(
   // recorded document (best effort) before the error propagates, so the
   // principal is not left without the policy.
   for (const [policyName, policyDoc] of newMap) {
+    throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
     const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
     for (const old of respelled) {
+      throwIfDeadlineExpired();
       try {
         await this.iamClient.send(
           new DeleteGroupPolicyCommand({ GroupName: groupName, PolicyName: old })
@@ -885,6 +898,7 @@ export async function updateGroupInlinePolicies(
       log.debug(`Deleted inline policy ${v(old)} before putting it as ${v(policyName)}`);
     }
     try {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new PutGroupPolicyCommand({
           GroupName: groupName,
@@ -931,6 +945,7 @@ export async function updateGroupInlinePolicies(
   // where the policy that took this name over may have been put back
   // before this principal's own revert drops it.
   for (const policyName of plan.removed) {
+    throwIfDeadlineExpired();
     if (claimed?.('group', groupName, policyName) === true) {
       log.debug(
         `Kept inline policy ${v(policyName)} on group ${v(groupName)}: another resource of this deploy or rollback wrote it`
@@ -938,6 +953,7 @@ export async function updateGroupInlinePolicies(
       continue;
     }
     try {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new DeleteGroupPolicyCommand({
           GroupName: groupName,

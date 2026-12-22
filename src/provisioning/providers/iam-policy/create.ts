@@ -40,6 +40,7 @@ import {
   isHolderReadFailure,
   type InlinePolicyPrincipal,
 } from './existing-holder.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -202,7 +203,10 @@ export async function create(
     // create attached it to. It is NOT marked for --revert-failed: delete()
     // walks every recorded principal, including one this create never
     // reached that may hold a same-named inline policy from elsewhere.
-    await this.detachPartialPolicy(logicalId, policyName, attached, log, context?.maskSecrets);
+    // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+    await continueAfterDeadline(() =>
+      this.detachPartialPolicy(logicalId, policyName, attached, log, context?.maskSecrets)
+    );
     throw wrapPolicyCreateError(this, logicalId, resourceType, policyName, principals, log, error);
   }
 }

@@ -29,6 +29,7 @@ import {
 } from './shared.js';
 import { graphqlApiCreatePreflight, wrapAppSyncCreateError } from './create-preflight.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::AppSync::GraphQLApi ──────────────────────────────────────
 
@@ -145,9 +146,13 @@ export async function createGraphQLApi(
       // auxiliary call's, not this API's collision (#3826).
       markAuxiliaryFailure(error, logicalId);
       try {
-        await this.getClient().send(new DeleteGraphqlApiCommand({ apiId: createdApiId }));
-        retractCreatedResource(logicalId, resourceType, createdApiId);
-        this.logger.debug(`Rolled back partially-created GraphQL API ${createdApiId}`);
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        const createdApiIdNow = createdApiId;
+        await continueAfterDeadline(async () => {
+          await this.getClient().send(new DeleteGraphqlApiCommand({ apiId: createdApiIdNow }));
+          retractCreatedResource(logicalId, resourceType, createdApiIdNow);
+          this.logger.debug(`Rolled back partially-created GraphQL API ${createdApiIdNow}`);
+        });
       } catch (rollbackError) {
         apiLeftBehind = true;
         // The class at warn, AWS's text at debug under the same head

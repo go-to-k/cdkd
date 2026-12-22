@@ -36,7 +36,7 @@ import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../t
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
-  deadlineAbortOption,
+  deadlineWaiterConfig,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
 } from '../../../deployment/resource-deadline.js';
@@ -821,7 +821,7 @@ export async function waitForFunctionUpdated(
       // Lambda V2 waiters' own default is already dense (1s first poll);
       // pinning it here keeps that a recorded decision instead of an SDK
       // default we happen to inherit.
-      {
+      deadlineWaiterConfig({
         client: this.lambdaClient,
         // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
         maxWaitTime: sdkWaiterSeconds(
@@ -831,8 +831,7 @@ export async function waitForFunctionUpdated(
         ),
         minDelay: 1,
         maxDelay: 5,
-        ...deadlineAbortOption(),
-      },
+      }),
       { FunctionName: functionName }
     );
   } catch (error) {
@@ -880,13 +879,12 @@ export async function waitForFunctionActive(
 ): Promise<void> {
   try {
     await waitUntilFunctionActiveV2(
-      {
+      deadlineWaiterConfig({
         client: this.lambdaClient,
         maxWaitTime: maxWaitSeconds,
         minDelay: 1,
         maxDelay: 5,
-        ...deadlineAbortOption(),
-      },
+      }),
       { FunctionName: functionName }
     );
   } catch (error) {

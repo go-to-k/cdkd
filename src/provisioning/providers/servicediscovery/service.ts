@@ -51,7 +51,11 @@ import {
   unappliedDnsConfigMembers,
   markNotGoneOnNotFoundClass,
 } from './shared.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineSleep,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ServiceDiscovery::Service ───────────────────────────────
 
@@ -229,12 +233,15 @@ export async function createService(
         );
       }
       try {
-        await client.send(new DeleteServiceCommand({ Id: serviceId }));
-        leftBehindServiceId = undefined;
-        retractCreatedResource(logicalId, resourceType, serviceId);
-        this.logger.debug(
-          `Cleaned up partially-created ServiceDiscovery Service ${logicalId} (${serviceId}) after ServiceAttributes wiring failure`
-        );
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        await continueAfterDeadline(async () => {
+          await client.send(new DeleteServiceCommand({ Id: serviceId }));
+          leftBehindServiceId = undefined;
+          retractCreatedResource(logicalId, resourceType, serviceId);
+          this.logger.debug(
+            `Cleaned up partially-created ServiceDiscovery Service ${logicalId} (${serviceId}) after ServiceAttributes wiring failure`
+          );
+        });
       } catch (cleanupError) {
         // An AWS failure is named by its class at warn, AWS's text at debug
         // under the same head (go-to-k/cdkd#2319): a denied `DeleteService`
@@ -713,6 +720,8 @@ export async function deleteService(
     } catch (error) {
       if (detached === 0 || !isRegisteredInstancesRefusal(error)) throw error;
       await waitForInstancesDrained(client, physicalId, logicalId, this.logger);
+      // go-to-k/cdkd#8837: the drain wait may have crossed the deadline.
+      throwIfDeadlineExpired(error);
       await client.send(new DeleteServiceCommand({ Id: physicalId }));
     }
     this.logger.debug(`Successfully deleted service discovery service ${logicalId}`);

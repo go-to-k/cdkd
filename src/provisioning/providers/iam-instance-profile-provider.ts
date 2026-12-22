@@ -70,6 +70,10 @@ import {
   recordOwnWriteRemoval,
   takeOwnWriteRemovals,
 } from '../own-write-removals.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 const INSTANCE_PROFILE_TYPE = 'AWS::IAM::InstanceProfile';
 
@@ -98,7 +102,6 @@ function instanceProfileIdentityToken(id: string | undefined): string | undefine
 
 /**
  * AWS IAM InstanceProfile Provider
- *
  * Implements resource provisioning for AWS::IAM::InstanceProfile using the IAM SDK.
  * This is required because IAM InstanceProfile is not supported by Cloud Control API.
  */
@@ -121,7 +124,6 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
    * ({@link relayedNameCollision}). A cdkd-authored or transport error, or a
    * non-`Error` throw, keeps its text masked (issue #2177,
    * `wrapMaskedAwsError`, issue #4244).
-   *
    * `build` must thread `error` as `cause`, and runs twice, so it must stay a
    * side-effect-free constructor call. A method, so `gen-update-wrap-coverage`
    * sees the catch that throws it as a wrap.
@@ -336,6 +338,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
         // Add roles to instance profile
         if (roles && Array.isArray(roles)) {
           for (const roleName of roles) {
+            throwIfDeadlineExpired();
             if (heldRoles.has(roleName.toLowerCase())) continue;
             await this.iamClient.send(
               new AddRoleToInstanceProfileCommand({
@@ -352,26 +355,29 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
         // `iamEntityLeftByThisCreate`.
         if (!adopted) {
           try {
-            for (const roleName of attachedRoles) {
-              try {
-                await this.iamClient.send(
-                  new RemoveRoleFromInstanceProfileCommand({
-                    InstanceProfileName: instanceProfileName,
-                    RoleName: roleName,
-                  })
-                );
-              } catch (err) {
-                if (!(err instanceof NoSuchEntityException)) throw err;
+            await continueAfterDeadline(async () => {
+              for (const roleName of attachedRoles) {
+                throwIfDeadlineExpired();
+                try {
+                  await this.iamClient.send(
+                    new RemoveRoleFromInstanceProfileCommand({
+                      InstanceProfileName: instanceProfileName,
+                      RoleName: roleName,
+                    })
+                  );
+                } catch (err) {
+                  if (!(err instanceof NoSuchEntityException)) throw err;
+                }
               }
-            }
-            await this.iamClient.send(
-              new DeleteInstanceProfileCommand({ InstanceProfileName: instanceProfileName })
-            );
-            retractCreatedResource(logicalId, resourceType, instanceProfileName);
-            leftBehind = false;
-            log.debug(
-              `Cleaned up partially-created IAM instance profile ${logicalId} (${v(instanceProfileName)}) after wiring failure`
-            );
+              await this.iamClient.send(
+                new DeleteInstanceProfileCommand({ InstanceProfileName: instanceProfileName })
+              );
+              retractCreatedResource(logicalId, resourceType, instanceProfileName);
+              leftBehind = false;
+              log.debug(
+                `Cleaned up partially-created IAM instance profile ${logicalId} (${v(instanceProfileName)}) after wiring failure`
+              );
+            });
           } catch (cleanupError) {
             // The name is `generateResourceNameWithFallback`'s output, whose
             // default `allowedPattern` rewrites everything outside `[A-Za-z0-9-]`
@@ -443,7 +449,6 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
 
   /**
    * Update an IAM instance profile
-   *
    * Instance profile name and path are immutable. Only role membership can be updated.
    */
   async update(
@@ -513,6 +518,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
       });
       // Remove old roles that are no longer in the list
       for (const roleName of roles.removed) {
+        throwIfDeadlineExpired();
         if (skipRemoval(roleName)) continue;
         try {
           await this.iamClient.send(
@@ -535,6 +541,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
 
       // Add new roles that were not previously attached
       for (const roleName of roles.added) {
+        throwIfDeadlineExpired();
         try {
           await this.iamClient.send(
             new AddRoleToInstanceProfileCommand({
@@ -618,7 +625,6 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
 
   /**
    * Delete an IAM instance profile
-   *
    * Before deleting, removes all roles from the instance profile.
    */
   async delete(
@@ -690,6 +696,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
 
       // Remove all roles (read live; not compared, see `compareProfileRoleWrites`)
       for (const roleName of roles) {
+        throwIfDeadlineExpired();
         try {
           await this.iamClient.send(
             new RemoveRoleFromInstanceProfileCommand({
@@ -778,7 +785,6 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
    * go-to-k/cdkd#4606: whether the instance profile a failed CREATE journaled
    * is the one the record under the same logical id holds (a fix-forward that
    * created a new one there under another name).
-   *
    * Only `AWS::IAM::InstanceProfile`; both ids must be instance profile NAMES
    * (the physical id this provider records), else `'unknown'`, and so are two
    * names differing only in case: IAM treats those as one profile, and this
@@ -822,7 +828,6 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
    * the failed CREATE's orphan. A failed CREATE's own token comes from its
    * `CreateInstanceProfile` response, on the failure's mark
    * (`markCreatedBeforeFailure`); this is the live read.
-   *
    * `undefined` for another type, an id that is not a profile name, or a
    * client in another region than `expectedRegion` (IAM is global, but the
    * check keeps every identity read on the stack's own client).
@@ -875,14 +880,11 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
   /**
    * Read the AWS-current IAM instance profile configuration in CFn-property
    * shape.
-   *
    * Issues a single `GetInstanceProfile` and surfaces the keys `create()`
    * accepts (`InstanceProfileName`, `Path`, `Roles`). The Roles list maps
    * the inline `Role[]` (each carrying `{RoleName, Arn, ...}`) back to the
    * `string[]` of role names that CFn / cdkd state holds.
-   *
    * Returns `RESOURCE_NOT_FOUND` when the profile is gone (`NoSuchEntityException`).
-   *
    * On the capture right after cdkd's own write (`context.afterOwnWrite`,
    * go-to-k/cdkd#6609) a declared `Roles` list the read does not show yet
    * (`AddRoleToInstanceProfile` / `RemoveRoleFromInstanceProfile` are
@@ -951,7 +953,6 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
 
   /**
    * Adopt an existing IAM instance profile into cdkd state.
-   *
    * Lookup order:
    *  1. `--resource` override or `Properties.InstanceProfileName` → verify
    *     via `GetInstanceProfile`.

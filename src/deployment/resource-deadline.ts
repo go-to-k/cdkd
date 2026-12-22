@@ -198,7 +198,13 @@ export async function withResourceDeadline<T>(
       expired: () => timedOut || (outer?.expired() ?? false),
       remainingMs: () =>
         Math.min(
-          timedOut ? 0 : Math.max(0, opts.timeoutMs - elapsed()),
+          // Settled without timing out: a late continuation is no longer
+          // bounded by this deadline (go-to-k/cdkd#8837).
+          timedOut
+            ? 0
+            : settled
+              ? Number.POSITIVE_INFINITY
+              : Math.max(0, opts.timeoutMs - elapsed()),
           outer?.remainingMs() ?? Number.POSITIVE_INFINITY
         ),
     };
@@ -315,6 +321,11 @@ export function continueAfterDeadline<T>(fn: () => T): T {
  * this error only ends the work the deadline does not cancel. Marked
  * non-retryable (no retry wrapper re-sends on it) and not-gone (no delete
  * reads it as "already deleted").
+ *
+ * The one rule for what a stopped loop throws: a loop retrying an AWS
+ * refusal rethrows THAT refusal, marked not-gone and non-retryable ({@link deadlineRetrySleep},
+ * {@link throwIfDeadlineExpired} with the error); a poll with no refusal to
+ * report throws this error.
  */
 export class ResourceDeadlineStoppedError extends Error {
   constructor() {
@@ -350,6 +361,68 @@ export async function deadlineSleep(
     if (enclosingDeadlineExpired()) throw new ResourceDeadlineStoppedError();
     left -= step;
   } while (left > 0);
+}
+
+/**
+ * {@link deadlineSleep} for a loop backing off after an AWS refusal
+ * (`lastError`): once the deadline has fired it rethrows `lastError` itself,
+ * marked `markNotGone` and `markNonRetryable`, so the stopped loop reports the refusal it was
+ * retrying (go-to-k/cdkd#8837). A `lastError` that is not an `Error` gives
+ * {@link ResourceDeadlineStoppedError}.
+ */
+export async function deadlineRetrySleep(
+  ms: number,
+  lastError: unknown,
+  sleep?: (ms: number) => Promise<void>
+): Promise<void> {
+  try {
+    await deadlineSleep(ms, sleep);
+  } catch (error) {
+    if (error instanceof ResourceDeadlineStoppedError && lastError instanceof Error) {
+      throw markNonRetryable(markNotGone(lastError));
+    }
+    throw error;
+  }
+}
+
+/**
+ * The check right before a loop's next AWS write (go-to-k/cdkd#8837): a read
+ * or wait between the loop's sleep and this send may have crossed the
+ * deadline. Once the deadline enclosing the caller has fired it throws
+ * `lastError` marked `markNotGone` and `markNonRetryable` when given (the refusal the loop was
+ * retrying), else {@link ResourceDeadlineStoppedError}. No-op otherwise, and
+ * inside {@link continueAfterDeadline}.
+ */
+export function throwIfDeadlineExpired(lastError?: unknown): void {
+  if (!enclosingDeadlineExpired()) return;
+  if (lastError instanceof Error) throw markNonRetryable(markNotGone(lastError));
+  throw new ResourceDeadlineStoppedError();
+}
+
+/**
+ * An SDK waiter's configuration under the per-resource deadline
+ * (go-to-k/cdkd#8837): `client` wrapped so the waiter's next poll is never
+ * SENT once the deadline has fired (the SDK checks its abort signal only
+ * before each sleep, so a poll after a sleep the deadline ended would still
+ * go out), plus the deadline's `abortSignal` joined with `signal`. Use it for
+ * every `waitUntil*` call: `waitUntilX(deadlineWaiterConfig({ client, maxWaitTime }), input)`.
+ */
+export function deadlineWaiterConfig<
+  C extends { send: (...args: never[]) => unknown },
+  T extends { client: C },
+>(config: T, signal?: AbortSignal): T & { abortSignal?: AbortSignal } {
+  const client = config.client;
+  // A child object, not a Proxy: a client whose `send` is a read-only own
+  // property (`observingLambdaClient`) would make a Proxy's `get` throw.
+  const send = client.send.bind(client) as (...args: never[]) => unknown;
+  const guarded = Object.create(client) as C;
+  Object.defineProperty(guarded, 'send', {
+    value: (...args: never[]): unknown => {
+      if (enclosingDeadlineExpired()) return Promise.reject(new ResourceDeadlineStoppedError());
+      return send(...args);
+    },
+  });
+  return { ...config, client: guarded, ...deadlineAbortOption(signal) };
 }
 
 /**

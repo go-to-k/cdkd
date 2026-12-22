@@ -66,6 +66,10 @@ import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snap
 import { ipamPoolCidrReleaseBudgetMs, MAX_IPAM_RECHECKS } from '../ipam-pool-cidr-release.js';
 import { awaitIpamPoolCidrRelease, isCidrHasAllocationsRefusal } from './delete-ipam-release.js';
 import { confirmDeleteNotFound } from './delete-false-not-found.js';
+import {
+  enclosingDeadlineExpired,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#7394: types whose Cloud Control identifier is also the SDK
@@ -664,7 +668,17 @@ export async function deleteThroughCloudControl(
   let stageDetached = false;
   let unsettledResends = 0;
   let falseNotFoundResends = 0;
+  // go-to-k/cdkd#8837: Cloud Control took this attempt's delete request, so a
+  // wait the deadline then stops leaves a delete that may still be running.
+  let deleteSentThisAttempt = false;
+  let lastAttemptError: unknown;
   for (let attempt = 1; ; attempt++) {
+    deleteSentThisAttempt = false;
+    // go-to-k/cdkd#8837: no new delete once the deadline has fired (a read
+    // or wait since the last check may have crossed it). The refusal the
+    // loop was retrying is what it reports. Outside the `try`, so no arm
+    // below re-handles it.
+    throwIfDeadlineExpired(lastAttemptError);
     try {
       // Issue #3455: an EBS volume is deleted with EC2 `DeleteVolume`, never
       // through the registry handler, which has been seen taking its own
@@ -746,6 +760,7 @@ export async function deleteThroughCloudControl(
       // (even one naming its DELETE_IN_PROGRESS) must not be compensated.
       if (flip !== undefined && unsettledResends === 0) flip.deleteAccepted = false;
 
+      deleteSentThisAttempt = true;
       this.logger.debug(
         `Delete request submitted for ${logicalId}, token: ${deleteResponse.ProgressEvent.RequestToken}`
       );
@@ -762,11 +777,15 @@ export async function deleteThroughCloudControl(
       forgetUnsettledDeleteBudget(resourceType, physicalId);
       return withIndeterminateGuard(undefined, indeterminateGuard);
     } catch (error) {
+      lastAttemptError = error;
       // Issue #2204: a delete that may already be running must not have its
       // guard put back. See this method's JSDoc.
       if (
         flip !== undefined &&
-        ccDeleteMayHaveActed(error, protectedEc2 !== undefined, priorMayBeDeleting)
+        (ccDeleteMayHaveActed(error, protectedEc2 !== undefined, priorMayBeDeleting) ||
+          // go-to-k/cdkd#8837: the deadline stopped the wait on an accepted
+          // delete: it may still be deleting, so the guard stays off.
+          (deleteSentThisAttempt && enclosingDeadlineExpired()))
       ) {
         flip.deleteAccepted = true;
       }

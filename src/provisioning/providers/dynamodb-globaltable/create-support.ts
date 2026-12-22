@@ -16,6 +16,7 @@ import { startInterruptWatch } from '../../interrupt-watch.js';
 import {
   deadlineSleep,
   enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import {
   DELETE_INDEX_BUSY_REARM_MAX_ATTEMPTS,
@@ -274,10 +275,12 @@ export async function applyVectorIndexUpdates(
   await this.waitForVectorIndexesSettled(physicalId, logicalId, maskSecrets);
   markUnsettled('VectorIndexes');
   for (const op of plan.ops) {
+    throwIfDeadlineExpired();
     const input: UpdateTableCommandInput = { TableName: physicalId, VectorIndexUpdates: [op] };
     if (op.Create && desiredAttributeDefinitions) {
       input.AttributeDefinitions = desiredAttributeDefinitions;
     }
+    throwIfDeadlineExpired();
     await this.dynamoDBClient.send(new UpdateTableCommand(input));
     if (op.Create?.IndexName !== undefined) {
       markAttemptedItems('VectorIndexes', [op.Create.IndexName]);

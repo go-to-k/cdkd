@@ -45,6 +45,7 @@ import type {
   ReadCurrentStateContext,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 /**
  * The "old subscription was not deleted" reason the THROWN-delete arm of
@@ -351,6 +352,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     // clears the held policy first; a later call failing leaves it unfiltered.
     let policyCleared = false;
     for (const [index, [name, value]] of plan.entries()) {
+      throwIfDeadlineExpired();
       try {
         await this.snsClient.send(
           new SetSubscriptionAttributesCommand({
@@ -652,7 +654,6 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     // consults the marker BEFORE any wording, which makes the abort terminal
     // by declaration for every caller that classifies via
     // `isRetryableTransientError` — today all three (`withRetry`'s default).
-    //
     // Known bound, deliberately not closed here: `isNameCollisionError`
     // (`AlreadyExists`) and `isNameCooldownError` (`QueueDeletedRecently`) are
     // MESSAGE-ONLY classifiers, so they cannot consult the marker, and both of
@@ -662,7 +663,6 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     // CREATE arms, so a future caller change would arm it. Closing it means
     // widening those signatures to take the error object, which touches call
     // sites owned elsewhere.
-    //
     // Latent today for the SKIP arm: the two pending-confirmation arms in
     // `delete` are deliberate CFn-parity delete-SUCCESS (see
     // `logPendingConfirmationSkip`), not skips, so no arm produces that

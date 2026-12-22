@@ -13,6 +13,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { isUnusableKeyRefusal, keyIdOf } from './removal-restore.js';
 import { shouldRetainResource } from '../../../types/state.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#7603 (a follow-up of #7538): a pipe keeps a customer managed key
@@ -119,6 +120,7 @@ export async function detachPipesFromLeavingKey(
   const { all: stackAliases, ofKey: aliases } = stackAliasesOf(keyId);
 
   for (const [logicalId, record] of view.survivors()) {
+    throwIfDeadlineExpired();
     if (record.resourceType !== 'AWS::Pipes::Pipe') continue;
     const name = record.physicalId;
     let live: DescribePipeCommandOutput;
@@ -165,6 +167,7 @@ export async function detachPipesFromLeavingKey(
       continue;
     }
     try {
+      throwIfDeadlineExpired();
       const accepted = await provider
         .getClient()
         .send(new UpdatePipeCommand({ Name: name, RoleArn: live.RoleArn, KmsKeyIdentifier: '' }));

@@ -33,7 +33,7 @@ import {
   DEFAULT_STORAGE_CLASS_UNSET,
   readDefaultStorageClass,
 } from './apply-default-storage-class.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { deadlineRetrySleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Read the AWS-current S3 bucket configuration in CFn-property shape.
@@ -96,7 +96,7 @@ export async function readCurrentState(
         // a HEAD after it answers 200. Only this lag path pays the call.
         if (headAttempts > 1 && (await bucketAnswersGet.call(this, physicalId))) break;
         if (attempt < headAttempts) {
-          await deadlineSleep(OWN_WRITE_HEAD_DELAY_MS);
+          await deadlineRetrySleep(OWN_WRITE_HEAD_DELAY_MS, err);
           continue;
         }
         if (headAttempts > 1) {

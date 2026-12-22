@@ -22,6 +22,7 @@ import {
 } from '../create-ownership.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -182,32 +183,35 @@ export async function create(
         );
       } else {
         try {
-          // PutTargets may have partially succeeded before throwing; list
-          // and remove any attached targets before deleting the rule.
-          // ListTargetsByRule + RemoveTargets is the same sequence
-          // `delete()` uses; AWS rejects DeleteRule when targets exist.
-          const targetsResponse = await this.eventBridgeClient.send(
-            new ListTargetsByRuleCommand({ Rule: ruleName, EventBusName: eventBusName })
-          );
-          const targetIds = (targetsResponse.Targets || [])
-            .map((t) => t.Id)
-            .filter((id): id is string => id !== undefined);
-          if (targetIds.length > 0) {
-            await this.eventBridgeClient.send(
-              new RemoveTargetsCommand({
-                Rule: ruleName,
-                EventBusName: eventBusName,
-                Ids: targetIds,
-              })
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            // PutTargets may have partially succeeded before throwing; list
+            // and remove any attached targets before deleting the rule.
+            // ListTargetsByRule + RemoveTargets is the same sequence
+            // `delete()` uses; AWS rejects DeleteRule when targets exist.
+            const targetsResponse = await this.eventBridgeClient.send(
+              new ListTargetsByRuleCommand({ Rule: ruleName, EventBusName: eventBusName })
             );
-          }
-          await this.eventBridgeClient.send(
-            new DeleteRuleCommand({ Name: ruleName, EventBusName: eventBusName })
-          );
-          retractCreatedResource(logicalId, resourceType, ruleArn);
-          this.logger.debug(
-            `Cleaned up partially-created EventBridge rule ${logicalId} (${ruleName}) after wiring failure`
-          );
+            const targetIds = (targetsResponse.Targets || [])
+              .map((t) => t.Id)
+              .filter((id): id is string => id !== undefined);
+            if (targetIds.length > 0) {
+              await this.eventBridgeClient.send(
+                new RemoveTargetsCommand({
+                  Rule: ruleName,
+                  EventBusName: eventBusName,
+                  Ids: targetIds,
+                })
+              );
+            }
+            await this.eventBridgeClient.send(
+              new DeleteRuleCommand({ Name: ruleName, EventBusName: eventBusName })
+            );
+            retractCreatedResource(logicalId, resourceType, ruleArn);
+            this.logger.debug(
+              `Cleaned up partially-created EventBridge rule ${logicalId} (${ruleName}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           leftLiveArn = ruleArn;
           // The class at warn, AWS's text at debug (go-to-k/cdkd#2319): a

@@ -51,7 +51,8 @@ import {
   throwIfReadinessAborted,
 } from '../../deferred-readiness.js';
 import {
-  deadlineAbortOption,
+  continueAfterDeadline,
+  deadlineWaiterConfig,
   rethrowIfDeadlineStopped,
 } from '../../../deployment/resource-deadline.js';
 
@@ -348,21 +349,25 @@ export async function createService(
         );
       } else {
         try {
-          await client.send(
-            new DeleteServiceCommand({
-              cluster: properties['Cluster'] as string | undefined,
-              service: service.serviceArn,
-              force: true,
-            })
-          );
-          retractCreatedResource(logicalId, resourceType, service.serviceArn);
-          // warn, not debug: the dominant steady-state failure is a crashing
-          // container, and this delete removes the service the user would
-          // reach for first when asking "why". Say where the evidence
-          // still lives (issue #1291 item 2).
-          log.warn(
-            `Deleted partially-created ECS service ${logicalId} (${service.serviceArn}) after the steady-state wait failed, so the next deploy's CreateService does not collide on the name. Its stopped tasks remain inspectable for about an hour: ${listStopped.render()}`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          const serviceArnNow = service.serviceArn;
+          await continueAfterDeadline(async () => {
+            await client.send(
+              new DeleteServiceCommand({
+                cluster: properties['Cluster'] as string | undefined,
+                service: serviceArnNow,
+                force: true,
+              })
+            );
+            retractCreatedResource(logicalId, resourceType, serviceArnNow);
+            // warn, not debug: the dominant steady-state failure is a crashing
+            // container, and this delete removes the service the user would
+            // reach for first when asking "why". Say where the evidence
+            // still lives (issue #1291 item 2).
+            log.warn(
+              `Deleted partially-created ECS service ${logicalId} (${serviceArnNow}) after the steady-state wait failed, so the next deploy's CreateService does not collide on the name. Its stopped tasks remain inspectable for about an hour: ${listStopped.render()}`
+            );
+          });
         } catch (cleanupError) {
           survivorArn = service.serviceArn;
           // An AWS-authored failure is named by its class at warn, and AWS's
@@ -606,13 +611,15 @@ export async function settleService(
       await waitUntilServicesStable(
         // minDelay/maxDelay override the AWS SDK defaults (15s / 120s) per the
         // #1177 poll-cap sweep.
-        {
-          client: watchedClient,
-          maxWaitTime,
-          minDelay: 5,
-          maxDelay: 10,
-          ...deadlineAbortOption(breakerVerdict.signal),
-        },
+        deadlineWaiterConfig(
+          {
+            client: watchedClient,
+            maxWaitTime,
+            minDelay: 5,
+            maxDelay: 10,
+          },
+          breakerVerdict.signal
+        ),
         { cluster, services: [serviceRef] }
       );
     } catch (waiterError) {

@@ -36,6 +36,7 @@ import {
   type FoldedMetrics,
   foldMetricsCollection,
 } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Read every list property of both sides, refusing a malformed one before
@@ -479,6 +480,7 @@ export async function applyLifecycleHooksDiff(
     if (e.LifecycleHookName) prevByName.set(e.LifecycleHookName, e);
   }
   for (const e of nextEntries) {
+    throwIfDeadlineExpired();
     if (!e.LifecycleHookName) continue;
     const prevHook = prevByName.get(e.LifecycleHookName);
     if (JSON.stringify(prevHook) === JSON.stringify(e)) continue;
@@ -588,6 +590,7 @@ export async function applyNotificationConfigurationsDiff(
     }
   }
   for (const [topic, types] of nextByTopic) {
+    throwIfDeadlineExpired();
     const before = prevByTopic.get(topic);
     if (JSON.stringify(before ?? null) === JSON.stringify(types ?? null)) continue;
     await this.getClient().send(

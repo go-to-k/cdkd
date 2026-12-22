@@ -5,6 +5,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { DeleteContext } from '../../region-check.js';
 import type { ResourceCreateResult, ResourceUpdateResult } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ApiGateway::Account ───────────────────────────────────────
 
@@ -155,6 +156,7 @@ export async function updateAccountWithRetry(
       : [];
 
   for (let attempt = 1; attempt <= ApiGatewayProvider.MAX_IAM_RETRIES; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.apiGatewayClient.send(new UpdateAccountCommand({ patchOperations }));
       return;

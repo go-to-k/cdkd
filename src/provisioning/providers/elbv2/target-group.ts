@@ -55,6 +55,7 @@ import {
   RETAIN_REMOVED_ATTRIBUTE,
   targetGroupAttributes,
 } from './shared.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ElasticLoadBalancingV2::TargetGroup ──────────────────────
 
@@ -246,11 +247,14 @@ export async function createTargetGroup(
           );
         }
         try {
-          await this.getClient().send(new DeleteTargetGroupCommand({ TargetGroupArn: tgArn }));
-          retractCreatedResource(logicalId, resourceType, tgArn);
-          this.logger.debug(
-            `Cleaned up partially-created TargetGroup ${logicalId} (${tgArn}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.getClient().send(new DeleteTargetGroupCommand({ TargetGroupArn: tgArn }));
+            retractCreatedResource(logicalId, resourceType, tgArn);
+            this.logger.debug(
+              `Cleaned up partially-created TargetGroup ${logicalId} (${tgArn}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           leftBehindArn = tgArn;
           const tgCleanupHead = `Failed to clean up partially-created TargetGroup ${logicalId} (${tgArn}): `;

@@ -22,7 +22,10 @@ import { safeStringify, describeAwsFailure } from '../../../utils/aws-failure-te
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { CognitoUserPoolProvider } from '../cognito-provider.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineRetrySleep,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Warn when `MfaConfiguration` is declared as a BLANK string (issue #1925
@@ -482,9 +485,13 @@ export async function restoreMfaConfig(
     }),
   };
   try {
-    await this.retryOnTransientControlPlane(
-      () => this.getClient().send(new SetUserPoolMfaConfigCommand(request)),
-      `SetUserPoolMfaConfig(${physicalId}) restore`
+    // go-to-k/cdkd#8837: the restore puts back what this update already
+    // changed, so it runs on past the --resource-timeout.
+    await continueAfterDeadline(() =>
+      this.retryOnTransientControlPlane(
+        () => this.getClient().send(new SetUserPoolMfaConfigCommand(request)),
+        `SetUserPoolMfaConfig(${physicalId}) restore`
+      )
     );
     this.logger.debug(`Restored the previous MFA configuration on UserPool ${physicalId}`);
   } catch (restoreError) {
@@ -533,11 +540,12 @@ export async function retryOnTransientControlPlane<T>(
         name === 'ConcurrentModificationException' ||
         /concurrent modification|please retry|try again|in progress/i.test(msg);
       if (!transient || attempt >= maxAttempts) throw error;
+      // go-to-k/cdkd#8837: past the deadline, the refusal is the outcome.
       const delayMs = Math.min(1000 * 2 ** (attempt - 1), 4000);
       this.logger.debug(
         `Transient error on "${label}" (attempt ${attempt}/${maxAttempts}): ${msg} — retrying in ${delayMs}ms`
       );
-      await deadlineSleep(delayMs);
+      await deadlineRetrySleep(delayMs, error);
     }
   }
 }

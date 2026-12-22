@@ -34,6 +34,7 @@
      src/deployment/retry.ts
      src/cli/commands/destroy-runner/delete-resource.ts
      src/deployment/superseded-resources.ts
+     src/deployment/resource-deadline.ts
    Code map:
      Late      `deadlineAllowsRetryAfter(delay)` turns false: the next attempt
                could not start before the deadline.
@@ -44,8 +45,11 @@
      Succeed   an attempt ends successfully.
      Retry     the loop backs off and starts the next attempt.
      GiveUp    the loop rethrows its last refusal.
-     PollStep  a provider loop's sleep ends: `deadlineSleep` throws once the
-               deadline fired, else the next poll or re-send goes out.
+     PollStep  a provider loop's sleep or read ends: `deadlineSleep` throws
+               once the deadline fired, and so do `throwIfDeadlineExpired`
+               right before the loop's next write and `deadlineWaiterConfig`'s
+               guarded `send` before a waiter's next poll; else the next poll
+               or re-send goes out.
      CleanupStep  one send of a cleanup's loop; under `continueAfterDeadline`
                its sleeps ignore the deadline.
    Fix = FALSE is main before #8836. SharedFinal = FALSE is #8836's first

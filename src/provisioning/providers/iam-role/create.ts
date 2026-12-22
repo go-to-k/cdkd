@@ -19,6 +19,7 @@ import { iamEntityLeftByThisCreate } from '../iam-replay-adopt.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { roleIdentityToken } from './shared.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -228,14 +229,17 @@ export async function create(
       // settle compares the RoleId before deleting.
       if (!adopted) {
         try {
-          await this.detachAllManagedPolicies(roleName, log);
-          await this.deleteAllInlinePolicies(roleName, log);
-          await this.iamClient.send(new DeleteRoleCommand({ RoleName: roleName }));
-          retractCreatedResource(logicalId, resourceType, roleName);
-          leftBehind = false;
-          log.debug(
-            `Cleaned up partially-created IAM role ${logicalId} (${v(roleName)}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.detachAllManagedPolicies(roleName, log);
+            await this.deleteAllInlinePolicies(roleName, log);
+            await this.iamClient.send(new DeleteRoleCommand({ RoleName: roleName }));
+            retractCreatedResource(logicalId, resourceType, roleName);
+            leftBehind = false;
+            log.debug(
+              `Cleaned up partially-created IAM role ${logicalId} (${v(roleName)}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           // The name is `generateResourceNameWithFallback`'s output, whose
           // default `allowedPattern` rewrites everything outside `[A-Za-z0-9-]`

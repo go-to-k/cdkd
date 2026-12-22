@@ -27,6 +27,7 @@ import { logGroupIdentityToken, type LogGroupIdentityRead } from './shared.js';
 import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
 import { lateLogDeliveryWindowEnd, mayHaveWindow } from '../../lambda-late-log-delivery.js';
 import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Delete a CloudWatch Logs log group.
@@ -218,6 +219,7 @@ export async function deleteAgainIfLateLambdaLogsReturn(
   if (end === undefined) return;
   const mask = maskerOrIdentity(context?.maskSecrets);
   for (let now = Date.now(); now < end; now = Date.now()) {
+    throwIfDeadlineExpired();
     await this.sleep(Math.min(this.lateLogPollMs, end - now));
     try {
       const resp = await this.logsClient.send(
@@ -234,6 +236,7 @@ export async function deleteAgainIfLateLambdaLogsReturn(
         );
         return;
       }
+      throwIfDeadlineExpired();
       await this.logsClient.send(new DeleteLogGroupCommand({ logGroupName: physicalId }));
       this.logger.debug(
         safeMsg`Log group ${logicalId} came back with its Lambda function's late logs; deleted it again`

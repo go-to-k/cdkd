@@ -24,7 +24,7 @@ import {
 } from './retry-policy.js';
 import {
   continueAfterDeadline,
-  deadlineAbortOption,
+  deadlineWaiterConfig,
   enclosingDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
@@ -90,14 +90,11 @@ export async function recycleAndRestore(
   logicalId: string,
   mask: MaskerFn | undefined
 ): Promise<void> {
-  // go-to-k/cdkd#8837: no recycle starts past the --resource-timeout, but one
-  // that started finishes: its marker would otherwise stay on the function,
-  // and its waits' early aborts would turn the restore's conflict retries into
-  // back-to-back sends. Bounded by CR_RECYCLE_BUDGET_SECONDS.
+  // go-to-k/cdkd#8837: no recycle starts past the --resource-timeout, and its
+  // marker write and wait stop at it like any wait; only the restore of a
+  // marker that may have landed runs on past it (see below).
   if (enclosingDeadlineExpired()) return;
-  await continueAfterDeadline(() =>
-    recycleAndRestoreWithinBudget.call(this, serviceToken, key, logicalId, mask)
-  );
+  await recycleAndRestoreWithinBudget.call(this, serviceToken, key, logicalId, mask);
 }
 
 async function recycleAndRestoreWithinBudget(
@@ -145,6 +142,23 @@ async function recycleAndRestoreWithinBudget(
   // Writes back the value read before the marker. A change another process
   // made to this Description in between is overwritten — the marker write
   // itself always overwrote it the same way.
+  // go-to-k/cdkd#8837: the restore (its conflict waits and the settle wait
+  // included) runs on past the --resource-timeout: the marker would otherwise
+  // stay on the function, and a deadline-aborted wait would turn the conflict
+  // retries into back-to-back sends. Bounded by CR_RECYCLE_BUDGET_SECONDS.
+  await continueAfterDeadline(() =>
+    restoreDescription.call(this, serviceToken, logicalId, mask, original, remaining)
+  );
+}
+
+async function restoreDescription(
+  this: CustomResourceProvider,
+  serviceToken: string,
+  logicalId: string,
+  mask: MaskerFn | undefined,
+  original: string,
+  remaining: (cap: number) => number
+): Promise<void> {
   const restoreRejections = new WaiterRejections();
   for (let attempt = 0; ; attempt++) {
     try {
@@ -241,13 +255,12 @@ export async function waitForBackingFunctionUpdated(
   await waitUntilFunctionUpdatedV2(
     // Explicit cadence per the repo-wide waiter rule (#1291 item 5);
     // matches the Lambda V2 waiters' own dense 1s default.
-    {
+    deadlineWaiterConfig({
       client: observingLambdaClient(this.lambdaClient, rejections),
       maxWaitTime,
       minDelay: 1,
       maxDelay: 5,
-      ...deadlineAbortOption(),
-    },
+    }),
     { FunctionName: serviceToken }
   );
 }

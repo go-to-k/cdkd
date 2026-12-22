@@ -45,6 +45,10 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { replayFollowedAmbiguousAttempt } from './ambiguous-create.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 /**
  * The id form `CreateAccessKey` answers with: a long-term key's `AKIA` prefix
@@ -291,11 +295,14 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         // hits the 2-keys-per-user quota with a key cdkd never recorded.
         if (accessKeyId) {
           try {
-            await this.iamClient.send(
-              new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: accessKeyId })
-            );
-            retractCreatedResource(logicalId, resourceType, accessKeyId);
-            leftBehindKeyId = undefined;
+            // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+            await continueAfterDeadline(async () => {
+              await this.iamClient.send(
+                new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: accessKeyId })
+              );
+              retractCreatedResource(logicalId, resourceType, accessKeyId);
+              leftBehindKeyId = undefined;
+            });
           } catch (cleanupError) {
             const lead = `Failed to clean up IAM access key ${logicalId} (${v(accessKeyId)}) minted by a partial CreateAccessKey response`;
             log.warn(
@@ -317,14 +324,17 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           );
         } catch (innerError) {
           try {
-            await this.iamClient.send(
-              new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: accessKeyId })
-            );
-            retractCreatedResource(logicalId, resourceType, accessKeyId);
-            leftBehindKeyId = undefined;
-            log.debug(
-              `Cleaned up partially-created IAM access key ${logicalId} (${v(accessKeyId)}) after status wiring failure`
-            );
+            // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+            await continueAfterDeadline(async () => {
+              await this.iamClient.send(
+                new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: accessKeyId })
+              );
+              retractCreatedResource(logicalId, resourceType, accessKeyId);
+              leftBehindKeyId = undefined;
+              log.debug(
+                `Cleaned up partially-created IAM access key ${logicalId} (${v(accessKeyId)}) after status wiring failure`
+              );
+            });
           } catch (cleanupError) {
             const lead = `Failed to clean up partially-created IAM access key ${logicalId} (${v(accessKeyId)})`;
             log.warn(
@@ -384,12 +394,9 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     } catch (error) {
       // Still under the user lock: whatever appeared since `baseline` did so
       // during THIS attempt, and no sibling create could have run inside it.
-      const reconciled = await this.deleteOrphanFromFailedAttempt(
-        userName,
-        logicalId,
-        baseline,
-        attemptStartMs,
-        log
+      // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+      const reconciled = await continueAfterDeadline(() =>
+        this.deleteOrphanFromFailedAttempt(userName, logicalId, baseline, attemptStartMs, log)
       );
       if (leftBehindKeyId !== undefined && reconciled.has(leftBehindKeyId)) {
         retractCreatedResource(logicalId, resourceType, leftBehindKeyId);
@@ -521,6 +528,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       return deleted;
     }
     for (const key of current) {
+      throwIfDeadlineExpired();
       const accessKeyId = key.accessKeyId;
       if (baseline.has(accessKeyId) || this.accessKeyIdsCreatedByThisProcess.has(accessKeyId)) {
         continue;
@@ -540,6 +548,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           : `IAM access key ${v(accessKeyId)} was minted on user ${v(userName)} by this failed attempt at ${logicalId} and its secret was lost with the response, so it is unusable and unrecorded; deleting it before the retry`
       );
       try {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: accessKeyId })
         );

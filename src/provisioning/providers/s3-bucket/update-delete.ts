@@ -81,7 +81,7 @@ import {
 } from '../../immutable-property-guard.js';
 import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import { clearLifecycleWritesOf } from './lifecycle-baseline.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * `BucketName` is fixed at creation; a removed one is a generated name, another
@@ -913,6 +913,7 @@ export async function deleteBucketWithEmptyRetry(
 ): Promise<void> {
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
       this.logger.debug(`Successfully deleted S3 bucket ${displaySafe(logicalId)}`);

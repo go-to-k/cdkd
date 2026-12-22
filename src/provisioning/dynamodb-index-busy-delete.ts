@@ -68,7 +68,12 @@ import { sendAfterTableTags } from './dynamodb-tag-conflict.js';
 import { startInterruptWatch } from './interrupt-watch.js';
 import { RecordedIdentityError } from './recorded-identity.js';
 import type { ProtectionFlipRecord } from './providers/dynamodb-delete-budget.js';
-import { deadlineSleep, enclosingDeadlineRemainingMs } from '../deployment/resource-deadline.js';
+import {
+  deadlineRetrySleep,
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../deployment/resource-deadline.js';
 import { markNonRetryable, isThrottlingError } from '../deployment/retryable-errors.js';
 import type { Logger } from '../types/config.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -580,7 +585,7 @@ export async function waitForIndexesSettled(opts: {
             `DescribeTable throttled while waiting for indexes on ${tableName} ` +
               `(attempt ${attempt}/${effectiveCap()}); still waiting: ${message}`
           );
-          await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
+          await deadlineRetrySleep(INDEX_SETTLE_POLL_INTERVAL_MS, err);
           continue;
         }
         // The table is GONE — there is nothing left to wait for, and this is a
@@ -864,6 +869,9 @@ export async function deleteTableWithIndexBusyRetry(opts: {
               throw markNonRetryable(indexRefusal ?? tagRefusal);
           }
         }
+        // go-to-k/cdkd#8837: the re-arm and confirm reads may have crossed
+        // the deadline; the refusal being retried is what it reports.
+        throwIfDeadlineExpired(indexRefusal ?? tagRefusal);
         await sendAfterTableTags(
           opts.deleteTable,
           (message) => opts.logger.warn(message),

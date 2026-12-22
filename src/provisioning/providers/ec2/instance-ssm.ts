@@ -5,7 +5,10 @@ import {
   DescribeDocumentCommand,
   ListAssociationsCommand,
 } from '@aws-sdk/client-ssm';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { markRedactedCause } from '../../../deployment/retryable-errors.js';
@@ -67,6 +70,7 @@ export async function createInstanceSsmAssociation(
   const capAt = Date.now() + SSM_ASSOCIATION_ROLE_WAIT_CAP_MS;
   try {
     for (let attempt = 1; ; attempt++) {
+      throwIfDeadlineExpired();
       try {
         const resp = await this.awsClients.ssm.send(
           new CreateAssociationCommand({

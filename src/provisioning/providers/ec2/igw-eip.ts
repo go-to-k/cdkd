@@ -43,6 +43,7 @@ import {
 import { markDeleteStarted } from '../../delete-started.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { awaitDeferredResource } from '../../deferred-readiness.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::EC2::InternetGateway ────────────────────────────────────
 
@@ -495,31 +496,35 @@ export async function createEip(
     // An address the association did attach is refused here and kept.
     if (createdId !== undefined && allocatedId !== undefined) {
       try {
-        // Throttles retried: the usual failure here is a `RequestLimitExceeded`
-        // the SDK gave up on, which this call would hit too. A NotFound is
-        // NOT read as released: a just-allocated address can read so.
-        const releaseId = allocatedId;
-        const watch = startInterruptWatch(`EIP ${logicalId} release`);
-        try {
-          await withRetry(
-            () => this.ec2Client.send(new ReleaseAddressCommand({ AllocationId: releaseId })),
-            logicalId,
-            // go-to-k/cdkd#8837: runs on past the --resource-timeout: it
-            // releases the failed create's address, which nothing else would.
-            {
-              maxRetries: 4,
-              initialDelayMs: 500,
-              isRetryable: (_text, releaseError) => isThrottlingError(releaseError),
-              isInterrupted: watch.isInterrupted,
-              onInterrupted: watch.onInterrupted,
-            }
-          );
-        } finally {
-          watch.dispose();
-        }
-        retractCreatedResource(logicalId, resourceType, createdId);
-        createdId = undefined;
-        this.logger.debug(safeMsg`Released partially-created EIP ${logicalId} (${allocatedId})`);
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        const createdIdNow = createdId;
+        await continueAfterDeadline(async () => {
+          // Throttles retried: the usual failure here is a `RequestLimitExceeded`
+          // the SDK gave up on, which this call would hit too. A NotFound is
+          // NOT read as released: a just-allocated address can read so.
+          const releaseId = allocatedId;
+          const watch = startInterruptWatch(`EIP ${logicalId} release`);
+          try {
+            await withRetry(
+              () => this.ec2Client.send(new ReleaseAddressCommand({ AllocationId: releaseId })),
+              logicalId,
+              // go-to-k/cdkd#8837: runs on past the --resource-timeout: it
+              // releases the failed create's address, which nothing else would.
+              {
+                maxRetries: 4,
+                initialDelayMs: 500,
+                isRetryable: (_text, releaseError) => isThrottlingError(releaseError),
+                isInterrupted: watch.isInterrupted,
+                onInterrupted: watch.onInterrupted,
+              }
+            );
+          } finally {
+            watch.dispose();
+          }
+          retractCreatedResource(logicalId, resourceType, createdIdNow);
+          createdId = undefined;
+          this.logger.debug(safeMsg`Released partially-created EIP ${logicalId} (${allocatedId})`);
+        });
       } catch (cleanupError) {
         const cleanupText = this.warnFailureSentence(
           `Failed to release partially-created EIP ${logicalId} (${allocatedId}): `,

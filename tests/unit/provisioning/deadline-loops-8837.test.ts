@@ -52,13 +52,23 @@ const opts = (timeoutMs: number) => ({
 /** Run `work` under a deadline of `timeoutMs`, advancing fake time to the end. */
 async function underDeadline<T>(
   timeoutMs: number,
-  work: () => Promise<T>
+  work: () => Promise<T>,
+  onFire: () => void = () => undefined
 ): Promise<{ inner: Promise<T>; outer: Promise<T> }> {
   let inner!: Promise<T>;
-  const outer = withResourceDeadline(() => {
-    inner = work();
-    return inner;
-  }, opts(timeoutMs));
+  const outer = withResourceDeadline(
+    () => {
+      inner = work();
+      return inner;
+    },
+    {
+      ...opts(timeoutMs),
+      onTimeout: () => {
+        onFire();
+        return new Error('deadline fired');
+      },
+    }
+  );
   const settled = Promise.allSettled([outer, inner]);
   await vi.advanceTimersByTimeAsync(3_600_000);
   await settled;
@@ -86,7 +96,10 @@ describe('provider loops under --resource-timeout (#8837)', () => {
       provider.whileLaunchedInstanceNotVisible('Instance', 'i-1', call)
     );
     await expect(outer).rejects.toThrow('deadline fired');
-    await expect(inner).rejects.toBeInstanceOf(ResourceDeadlineStoppedError);
+    // The stopped retry reports the refusal it was retrying, never "gone".
+    const error = await inner.catch((e: unknown) => e);
+    expect((error as Error).name).toBe('InvalidInstanceID.NotFound');
+    expect(isMarkedNotGone(error)).toBe(true);
     expect(call).toHaveBeenCalledTimes(3);
   });
 
@@ -129,8 +142,15 @@ describe('provider loops under --resource-timeout (#8837)', () => {
       return {};
     });
     const provider = new EC2Provider();
-    const { inner, outer } = await underDeadline(30_000, () =>
-      provider.delete('Nat', 'nat-1', 'AWS::EC2::NatGateway', { expectedRegion: 'us-east-1' })
+    const describeCount = (): number =>
+      mockSend.mock.calls.filter((c) => c[0] instanceof DescribeNatGatewaysCommand).length;
+    let describesAtFire = -1;
+    const { inner, outer } = await underDeadline(
+      30_000,
+      () => provider.delete('Nat', 'nat-1', 'AWS::EC2::NatGateway', { expectedRegion: 'us-east-1' }),
+      () => {
+        describesAtFire = describeCount();
+      }
     );
     await expect(outer).rejects.toThrow('deadline fired');
     // Before #8837 the waiter polled its own 15 minutes and the swallowing
@@ -141,12 +161,10 @@ describe('provider loops under --resource-timeout (#8837)', () => {
     );
     expect(error).not.toBe('resolved');
     expect(isMarkedNotGone(error)).toBe(true);
-    const describes = mockSend.mock.calls.filter(
-      (c) => c[0] instanceof DescribeNatGatewaysCommand
-    ).length;
-    // 5-10 s apart within 30 s: a handful, not the 15-minute budget's ~100.
-    expect(describes).toBeGreaterThan(0);
-    expect(describes).toBeLessThanOrEqual(7);
+    // `underDeadline` ran an hour of fake time, far past the waiter's own
+    // 15-minute budget: nothing was described after the deadline fired.
+    expect(describesAtFire).toBeGreaterThan(0);
+    expect(describeCount()).toBe(describesAtFire);
   });
 
   it('a provider withRetry that opts in: the guard read stops re-sending at the deadline', async () => {

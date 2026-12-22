@@ -29,6 +29,7 @@ import {
 import { noteLambdaInvoked } from '../../lambda-late-log-delivery.js';
 import {
   deadlineAbortOption,
+  deadlineWaiterConfig,
   rethrowIfDeadlineStopped,
 } from '../../../deployment/resource-deadline.js';
 
@@ -172,26 +173,24 @@ export async function waitForBackingLambdaReady(
     await waitUntilFunctionActiveV2(
       // Explicit cadence per the repo-wide waiter rule (#1291 item 5);
       // matches the Lambda V2 waiters' own dense 1s default.
-      {
+      deadlineWaiterConfig({
         client: observingLambdaClient(this.lambdaClient, rejections),
         maxWaitTime: 600,
         minDelay: 1,
         maxDelay: 5,
-        ...deadlineAbortOption(),
-      },
+      }),
       { FunctionName: serviceToken }
     );
     rejections = new WaiterRejections();
     await waitUntilFunctionUpdatedV2(
       // Explicit cadence per the repo-wide waiter rule (#1291 item 5);
       // matches the Lambda V2 waiters' own dense 1s default.
-      {
+      deadlineWaiterConfig({
         client: observingLambdaClient(this.lambdaClient, rejections),
         maxWaitTime: 600,
         minDelay: 1,
         maxDelay: 5,
-        ...deadlineAbortOption(),
-      },
+      }),
       { FunctionName: serviceToken }
     );
   } catch (error) {
@@ -278,10 +277,13 @@ export async function waitForReferencedLambdasActive(
       try {
         const config = await this.lambdaClient.send(
           new GetFunctionConfigurationCommand({ FunctionName: arn }),
-          { abortSignal: abort.signal }
+          deadlineAbortOption(abort.signal)
         );
         state = config.State;
       } catch (error) {
+        // go-to-k/cdkd#8837: a deadline stop ends the dispatch, never "leave
+        // it to the handler" (which would invoke or publish past it).
+        rethrowIfDeadlineStopped(error);
         // A Ctrl-C that landed during the read aborts it and is seen here.
         if (watch.isInterrupted()) throw watch.onInterrupted();
         debug(
@@ -304,6 +306,7 @@ export async function waitForReferencedLambdasActive(
       try {
         await waitForLambdaFunctionActive(this.lambdaClient, arn, abort.signal, remainingSeconds);
       } catch (error) {
+        rethrowIfDeadlineStopped(error);
         if (watch.isInterrupted()) throw watch.onInterrupted();
         debug(
           safeMsg`Referenced function ${arn} of ${logicalId} did not become Active; leaving it to the handler: ${describeAwsFailure(error).summary}`

@@ -47,7 +47,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const RESOURCE_TYPE = 'AWS::Events::Archive';
 
@@ -325,7 +325,9 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
           )
       );
       if (created)
-        thrown = await this.retireFailedCreate(thrown, logicalId, resourceType, name, mask);
+        thrown = await continueAfterDeadline(() =>
+          this.retireFailedCreate(thrown, logicalId, resourceType, name, mask)
+        );
       throw thrown;
     }
   }

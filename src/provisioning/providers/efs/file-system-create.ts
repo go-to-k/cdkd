@@ -32,7 +32,7 @@ import { withPasteableAwsProfile } from '../../../utils/pasteable-aws-profile.js
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { earliestOwnCreationTime, serverClockReading, withServerClock } from '../server-clock.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { continueAfterDeadline, deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::EFS::FileSystem ──────────────────────────────────────────
 
@@ -212,11 +212,17 @@ export async function createFileSystem(
       // auxiliary call's, not this file system's collision (#3826).
       markAuxiliaryFailure(error, logicalId);
       try {
-        await this.getClient().send(new DeleteFileSystemCommand({ FileSystemId: fileSystemId }));
-        // Deleted, so no longer a file system a replay may adopt.
-        this.unconfirmedCreationTokens.delete(creationToken);
-        retractCreatedResource(logicalId, resourceType, fileSystemId);
-        log.debug(`Rolled back partially-created EFS FileSystem ${fileSystemId}`);
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        const fileSystemIdNow = fileSystemId;
+        await continueAfterDeadline(async () => {
+          await this.getClient().send(
+            new DeleteFileSystemCommand({ FileSystemId: fileSystemIdNow })
+          );
+          // Deleted, so no longer a file system a replay may adopt.
+          this.unconfirmedCreationTokens.delete(creationToken);
+          retractCreatedResource(logicalId, resourceType, fileSystemIdNow);
+          log.debug(`Rolled back partially-created EFS FileSystem ${fileSystemIdNow}`);
+        });
       } catch (cleanupError) {
         fileSystemLeftBehind = true;
         // The class at warn, AWS's text at debug (go-to-k/cdkd#2319): a

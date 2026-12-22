@@ -46,7 +46,7 @@ import {
   type TableMaintenanceWrite,
   TABLE_MAINTENANCE,
 } from './shared.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::S3Tables::TableBucket ───────────────────────────────────
 
@@ -462,6 +462,7 @@ export async function deleteTableBucket(
   // Two attempts at most: the second only after the settle below saw the
   // bucket empty, i.e. what refused the first was the stack's own children.
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.getClient().send(
         new DeleteTableBucketCommand({
@@ -652,6 +653,7 @@ export async function emptyTableBucket(
   // List and process all namespaces
   let namespaceContinuationToken: string | undefined;
   do {
+    throwIfDeadlineExpired();
     const namespacesResult = await this.getClient().send(
       new ListNamespacesCommand({
         tableBucketARN,
@@ -660,6 +662,7 @@ export async function emptyTableBucket(
     );
 
     for (const ns of namespacesResult.namespaces ?? []) {
+      throwIfDeadlineExpired();
       const namespaceName = ns.namespace?.[0];
       if (!namespaceName) continue;
 
@@ -675,6 +678,7 @@ export async function emptyTableBucket(
         );
 
         for (const table of tablesResult.tables ?? []) {
+          throwIfDeadlineExpired();
           if (!table.name) continue;
           this.logger.debug(
             `Deleting table ${namespaceName}/${table.name} from bucket ${tableBucketARN}`
@@ -700,6 +704,7 @@ export async function emptyTableBucket(
       // Delete the namespace
       this.logger.debug(`Deleting namespace ${namespaceName} from bucket ${tableBucketARN}`);
       try {
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new DeleteNamespaceCommand({
             tableBucketARN,

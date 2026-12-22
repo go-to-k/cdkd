@@ -43,6 +43,7 @@ import {
   type MembershipPrincipals,
   type PolicyOwner,
 } from '../iam-policy/principal-identity.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#6722: `AddUserToGroup` / `RemoveUserFromGroup` name both the
@@ -249,6 +250,7 @@ export async function updateUserToGroupAddition(
     // If group changed, remove from old group and add to new group
     if (groupMoved) {
       for (const userName of oldUsers) {
+        throwIfDeadlineExpired();
         if (skipRemoval(membership(oldGroupName, userName))) continue;
         try {
           await this.iamClient.send(
@@ -283,6 +285,7 @@ export async function updateUserToGroupAddition(
         log.debug(`Added user ${v(userName)} to group ${v(groupName)}`);
       }
       for (const userName of removed) {
+        throwIfDeadlineExpired();
         if (!skipRemoval(membership(groupName, userName))) {
           try {
             await this.iamClient.send(
@@ -530,6 +533,7 @@ export async function deleteUserToGroupAddition(
       warn: (message) => this.logger.warn(mask(message)),
     });
     for (const userName of users ?? []) {
+      throwIfDeadlineExpired();
       if (
         resolvedNames.has(userName) &&
         memo?.detached.has(injectiveKey('Users', userName)) !== true
@@ -550,6 +554,7 @@ export async function deleteUserToGroupAddition(
         }
       }
       try {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new RemoveUserFromGroupCommand({
             GroupName: groupName,

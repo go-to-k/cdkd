@@ -38,7 +38,11 @@ import {
   toSdkReplicaThroughputOverrides,
 } from './gsi-diff.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineRetrySleep,
+  deadlineSleep,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Add a single replica region. Issues one `UpdateTableCommand` with
@@ -121,6 +125,7 @@ export async function addReplica(
   // that window. Anything but DELETING is re-thrown untouched — a live table
   // of that name is not cdkd's to wait out, let alone remove.
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired();
     try {
       markUnsettled('Replicas');
       await this.dynamoDBClient.send(
@@ -141,7 +146,7 @@ export async function addReplica(
       // table's own view of the region can trail the region itself, which is
       // the lag this retry exists for, and a copy found gone on the FIRST poll
       // would otherwise be retried at once.
-      await deadlineSleep(REPLICA_COPY_RELEASE_POLL_MS);
+      await deadlineRetrySleep(REPLICA_COPY_RELEASE_POLL_MS, error);
     }
   }
 
@@ -642,6 +647,7 @@ export async function convergeReplicaSettings(
     return;
   }
   for (const replica of kept) {
+    throwIfDeadlineExpired();
     const region = replica['Region'] as string;
     const live = liveReplicas?.find((r) => r.RegionName === region);
     if (!live) continue;
@@ -663,6 +669,7 @@ export async function convergeReplicaSettings(
     // reported; this pass runs again on the table's next update.
     try {
       markUnsettled('Replicas');
+      throwIfDeadlineExpired();
       await this.dynamoDBClient.send(
         new UpdateTableCommand({
           TableName: tableName,

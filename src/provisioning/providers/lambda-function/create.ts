@@ -37,8 +37,8 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markRedactedCause } from '../../../deployment/retryable-errors.js';
 import {
   continueAfterDeadline,
-  deadlineAbortOption,
   deadlineSleep,
+  deadlineWaiterConfig,
   enclosingDeadlineRemainingMs,
 } from '../../../deployment/resource-deadline.js';
 import { generatedNameFor } from '../../resource-name.js';
@@ -380,7 +380,7 @@ export async function create(
           // `ActiveNonInvocable` (measured, go-to-k/cdkd#5637).
           if (capacityProviderConfig === undefined) {
             await waitUntilFunctionActiveV2(
-              {
+              deadlineWaiterConfig({
                 client: this.lambdaClient,
                 // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
                 maxWaitTime: sdkWaiterSeconds(
@@ -390,8 +390,7 @@ export async function create(
                 ),
                 minDelay: 1,
                 maxDelay: 5,
-                ...deadlineAbortOption(),
-              },
+              }),
               { FunctionName: functionName }
             );
           }
@@ -578,6 +577,8 @@ export async function applyPostCreateConfig(
     // re-creates. A waiter-timeout message is NOT in that table, which is
     // exactly the case that reaches here and must clean up after itself.)
     let cleanupFailure: AwsFailureText | undefined;
+    // go-to-k/cdkd#8837: no deadline check here: a failed create's cleanup
+    // runs on past the --resource-timeout (its sleep is kept going below).
     for (let attempt = 0; attempt < LAMBDA_CLEANUP_DELETE_MAX_ATTEMPTS; attempt++) {
       try {
         await this.lambdaClient.send(new DeleteFunctionCommand({ FunctionName: ctx.functionName }));

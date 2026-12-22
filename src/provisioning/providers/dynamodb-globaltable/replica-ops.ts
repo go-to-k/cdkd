@@ -25,9 +25,11 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { isResourcePolicyPrincipalError } from '../../../deployment/retryable-errors.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import {
+  deadlineRetrySleep,
   deadlineSleep,
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { beginDeleteWait } from '../dynamodb-delete-budget.js';
 import { ElapsedBudget } from '../../../utils/elapsed-budget.js';
@@ -136,8 +138,12 @@ export async function waitForKinesisDisableSettled(
       // The engine's deadline does not cancel this update: a wait that
       // outlived it would keep polling with nobody waiting on it.
       if (enclosingDeadlineRemainingMs() <= 0) break;
-      if (delayMs > 0) {
-        await sleepWithinDeadline(Math.max(0, Math.min(delayMs, enclosingDeadlineRemainingMs())));
+      // go-to-k/cdkd#8837: a sleep the deadline ended reads nothing more.
+      if (
+        delayMs > 0 &&
+        !(await sleepWithinDeadline(Math.max(0, Math.min(delayMs, enclosingDeadlineRemainingMs()))))
+      ) {
+        break;
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
       let unsettled: string | undefined;
@@ -225,6 +231,9 @@ export async function sendReplicaSettingOp(
     return arn;
   };
   const send = (call: () => Promise<unknown>): Promise<void> => {
+    // go-to-k/cdkd#8837: a settle wait of an earlier op returns at the
+    // deadline (its own outcome); the next write is what stops there.
+    throwIfDeadlineExpired();
     // go-to-k/cdkd#5487: every op here changes a replica member.
     markUnsettled('Replicas');
     return this.retrySettlingRefusal(call, `${op.kind} on ${scope}`, maskSecrets);
@@ -317,6 +326,9 @@ export async function sendReplicaSettingOp(
         if (await this.kinesisStreaming(client, tableName, op.streamArn, error)) throw error;
       }
       await this.waitForKinesisDisableSettled(client, tableName, op.streamArn, scope, maskSecrets);
+      // go-to-k/cdkd#8837: the wait warns and returns at the deadline (its own
+      // outcome); the operation's next write is what stops there.
+      throwIfDeadlineExpired();
       break;
     case 'kinesisPrecision':
       // A destination a --no-wait deploy left UPDATING refuses the update.
@@ -460,7 +472,7 @@ export async function retrySettlingRefusal(
               `${detail} - retrying in ${delayMs}ms`
           )
         );
-        await deadlineSleep(delayMs);
+        await deadlineRetrySleep(delayMs, error);
         if (watch.isInterrupted()) throw watch.onInterrupted();
         delayMs = Math.min(delayMs * 2, 30000);
       }
@@ -670,7 +682,7 @@ export async function restoreReplicaDeletionProtection(
         restoreError instanceof Error &&
         restoreError.name === 'ThrottlingException'
       ) {
-        await deadlineSleep(DELETION_PROTECTION_REFLIP_MS);
+        await deadlineRetrySleep(DELETION_PROTECTION_REFLIP_MS, restoreError);
         continue;
       }
       try {

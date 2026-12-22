@@ -16,6 +16,7 @@ import { markNotGone } from '../../not-gone.js';
 import {
   deadlineSleep,
   enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -297,6 +298,7 @@ export async function deleteEniWithRetry(
     deadline
   );
   for (;;) {
+    throwIfDeadlineExpired();
     try {
       await this.ec2Client.send(new DeleteNetworkInterfaceCommand({ NetworkInterfaceId: eniId }));
       this.logger.debug(`Deleted Lambda ENI ${eniId} for ${functionName}`);

@@ -16,6 +16,7 @@ import type { UpdateContext } from '../../../types/resource.js';
 import { declaredVpcIds, sentence } from './shared.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 // ─── HostedZone Helpers ───────────────────────────────────────────
 
@@ -376,6 +377,7 @@ export async function deleteQueryLoggingConfigForZone(
     );
     const configs = listResponse.QueryLoggingConfigs ?? [];
     for (const config of configs) {
+      throwIfDeadlineExpired();
       if (config.Id) {
         // go-to-k/cdkd#4946: before the call, whose failure is swallowed below
         // and may have landed; restored when AWS refused it by name.
@@ -489,6 +491,9 @@ export async function syncVPCAssociations(
           log
         );
       }
+      // go-to-k/cdkd#8837: the wait warns and returns at the deadline (its own
+      // outcome); the operation's next write is what stops there.
+      throwIfDeadlineExpired();
     }
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;

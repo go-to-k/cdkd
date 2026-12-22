@@ -67,7 +67,7 @@ import {
   markNonRetryable,
   relayedNameCollision,
 } from '../../deployment/retryable-errors.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 const READBACK_KEYS: readonly string[] = [
   'EncryptionConfiguration',
@@ -627,6 +627,7 @@ export class S3VectorsProvider implements ResourceProvider {
     // Two attempts at most: the second only after the settle below saw the
     // bucket empty, i.e. what refused the first was the stack's own indexes.
     for (let attempt = 1; ; attempt++) {
+      throwIfDeadlineExpired();
       try {
         await this.getClient().send(
           new DeleteVectorBucketCommand({

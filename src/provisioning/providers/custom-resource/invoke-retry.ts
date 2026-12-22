@@ -40,6 +40,10 @@ import {
   customResourceRetryDelays,
 } from './retry-policy.js';
 import { hasHandlerLogOutput } from './response-body.js';
+import {
+  ResourceDeadlineStoppedError,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Invoke a custom resource, retrying on a *transient IAM-authorization*
@@ -151,6 +155,9 @@ export async function invokeCustomResourceWithRetry(
     let failedResponseRetries = 0;
 
     for (let attempt = 0; ; attempt++) {
+      // go-to-k/cdkd#8837: no re-invoke of the handler (nor re-publish) once
+      // the --resource-timeout has fired: a retry re-runs the user's handler.
+      if (attempt > 0) throwIfDeadlineExpired();
       // Flipped by `sendRequest` the instant `Invoke` / `Publish` returns. Read
       // ONLY by the catch below, and re-declared per attempt so a previous
       // attempt can never vouch for this one.
@@ -227,7 +234,13 @@ export async function invokeCustomResourceWithRetry(
           await this.cleanupResponseObject(invocation.responseKey);
         }
         preDeliveryRetries += 1;
-        await this.sleepInterruptibly(delayMs, watch);
+        try {
+          await this.sleepInterruptibly(delayMs, watch);
+        } catch (stop) {
+          // go-to-k/cdkd#8837: past the deadline, the refusal is the outcome.
+          if (stop instanceof ResourceDeadlineStoppedError) throwIfDeadlineExpired(error);
+          throw stop;
+        }
         continue;
       }
 

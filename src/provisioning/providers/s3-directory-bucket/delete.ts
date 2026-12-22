@@ -14,6 +14,7 @@ import { markNotGone } from '../../not-gone.js';
 import { displayIdent, displaySafe } from '../../../utils/display-safe.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { S3DirectoryBucketProvider } from '../s3-directory-bucket-provider.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * What `delete()` throws for a non-empty bucket with no auto-empty opt-in
@@ -204,6 +205,7 @@ export async function deleteBucketWithEmptyRetry(
   const mask = maskerOrIdentity(maskSecrets);
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
       this.logger.debug(`Successfully deleted S3 Express Directory Bucket ${logicalId}`);

@@ -49,7 +49,10 @@ import {
   loadBalancerProtectionSite,
 } from './shared.js';
 import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
-import { deadlineAbortOption } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineWaiterConfig,
+} from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ElasticLoadBalancingV2::LoadBalancer ─────────────────────
 
@@ -190,7 +193,7 @@ export async function createLoadBalancer(
           // 90-180s, so a 120s-apart late poll can add minutes of dead
           // time to every deploy that creates one.
           // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
-          {
+          deadlineWaiterConfig({
             client: this.getClient(),
             maxWaitTime: sdkWaiterSeconds(
               'AWS::ElasticLoadBalancingV2::LoadBalancer',
@@ -199,8 +202,7 @@ export async function createLoadBalancer(
             ),
             minDelay: 5,
             maxDelay: 10,
-            ...deadlineAbortOption(),
-          },
+          }),
           { LoadBalancerArns: [lbArn] }
         );
         this.logger.debug(`LoadBalancer ${logicalId} is active`);
@@ -211,18 +213,20 @@ export async function createLoadBalancer(
         // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
         deferReadiness(logicalId, resourceType, lbArn, (signal) =>
           waitUntilLoadBalancerAvailable(
-            {
-              client: this.getClient(),
-              // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
-              maxWaitTime: sdkWaiterSeconds(
-                'AWS::ElasticLoadBalancingV2::LoadBalancer',
-                600 * 1000,
-                5
-              ),
-              minDelay: 5,
-              maxDelay: 10,
-              abortSignal: signal,
-            },
+            deadlineWaiterConfig(
+              {
+                client: this.getClient(),
+                // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
+                maxWaitTime: sdkWaiterSeconds(
+                  'AWS::ElasticLoadBalancingV2::LoadBalancer',
+                  600 * 1000,
+                  5
+                ),
+                minDelay: 5,
+                maxDelay: 10,
+              },
+              signal
+            ),
             { LoadBalancerArns: [lbArn] }
           )
         );
@@ -315,11 +319,14 @@ export async function createLoadBalancer(
         );
       } else {
         try {
-          await this.getClient().send(new DeleteLoadBalancerCommand({ LoadBalancerArn: lbArn }));
-          retractCreatedResource(logicalId, resourceType, lbArn);
-          this.logger.debug(
-            `Cleaned up partially-created LoadBalancer ${logicalId} (${lbArn}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.getClient().send(new DeleteLoadBalancerCommand({ LoadBalancerArn: lbArn }));
+            retractCreatedResource(logicalId, resourceType, lbArn);
+            this.logger.debug(
+              `Cleaned up partially-created LoadBalancer ${logicalId} (${lbArn}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           leftBehindArn = lbArn;
           const lbCleanupHead = `Failed to clean up partially-created LoadBalancer ${logicalId} (${lbArn}): `;

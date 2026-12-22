@@ -12,6 +12,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
@@ -123,6 +124,9 @@ export async function applyKinesisStreamingDestination(
       )
     );
     await this.waitForKinesisDisableSettled(tableName, prevArn, maskSecrets);
+    // go-to-k/cdkd#8837: the wait warns and returns at the deadline (its own
+    // outcome); the operation's next write is what stops there.
+    throwIfDeadlineExpired();
   }
 
   // Enable streaming to the new stream when present.

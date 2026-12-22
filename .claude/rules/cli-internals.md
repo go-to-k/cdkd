@@ -86,10 +86,12 @@ reaches stdout, so the payload is the LAST stdout line. Contract in
   is `Promise.race`-style — the provider call keeps running after the timer
   fires; a retry loop the deadline times starts no new attempt after it
   (`withRetry`'s `stopAtResourceDeadline`, opt-in per call site;
-  `sleepWithinDeadline`). A provider loop sleeps via `deadlineSleep` and passes
-  `deadlineAbortOption()` to an SDK waiter; a cleanup that must finish runs
-  under `continueAfterDeadline` (#8837, population fenced by
-  `deadline-loop-population.test.ts`). The timeout error and a stopped loop's
+  `sleepWithinDeadline`). A provider loop sleeps via `deadlineSleep` (a retry
+  of an AWS refusal via `deadlineRetrySleep`, which reports that refusal), checks
+  `throwIfDeadlineExpired()` before re-sending a write, and wraps an SDK
+  waiter's config in `deadlineWaiterConfig(...)`; a cleanup that must finish
+  (every failed create's) runs under `continueAfterDeadline` (#8837, population
+  fenced by `deadline-loop-population.test.ts`). The timeout error and a stopped loop's
   refusal carry `markNotGone`, and a rollback runs outside it (#8836). Helper `src/deployment/resource-deadline.ts`.
 
 ## Confirmation prompts

@@ -14,10 +14,11 @@ import {
 } from '@aws-sdk/client-ec2';
 import { sdkWaitCapMs, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 import {
-  deadlineAbortOption,
+  deadlineWaiterConfig,
   enclosingDeadlineRemainingMs,
   rethrowIfDeadlineStopped,
   sleepWithinDeadline,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -360,6 +361,7 @@ export async function applyInstanceProfileChange(
   const spec = change.arn !== undefined ? { Arn: change.arn } : { Name: change.name };
   const maxAttempts = 10;
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired();
     let sent;
     try {
       sent =
@@ -504,6 +506,7 @@ export async function terminateInstance(
 
   const maxTerminateAttempts = removeProtection ? TERMINATION_PROTECTION_MAX_ATTEMPTS : 1;
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.ec2Client.send(new TerminateInstancesCommand({ InstanceIds: [physicalId] }));
       // AWS took the terminate. What can still throw after this is the
@@ -531,13 +534,12 @@ export async function terminateInstance(
         // the delay math): termination is also a ~30-60s operation gating ENI
         // release, so a 15s cap spent a mean 7.5s of the destroy just not
         // looking.
-        {
+        deadlineWaiterConfig({
           client: this.ec2Client,
           maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
           minDelay: 2,
           maxDelay: 5,
-          ...deadlineAbortOption(),
-        },
+        }),
         { InstanceIds: [physicalId] }
       );
 

@@ -16,7 +16,7 @@ import {
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 import { KIND_HAS_VPC_INTERFACES, noteMappingDelete } from '../../esm-role-interface-wait.js';
 import { classifyEventSource } from './shared.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * States a mapping passes through on its own; Lambda refuses a delete with
@@ -91,6 +91,7 @@ async function deleteWhenSettled(
   const budgetMs = halfTimeoutWaitCapMs(resourceType, IN_USE_SETTLE_BUDGET_MS);
   const deadline = Date.now() + budgetMs;
   for (;;) {
+    throwIfDeadlineExpired();
     try {
       await this.lambdaClient.send(new DeleteEventSourceMappingCommand({ UUID: physicalId }));
       return;
