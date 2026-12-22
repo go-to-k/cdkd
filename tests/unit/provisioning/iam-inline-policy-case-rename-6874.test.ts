@@ -147,10 +147,17 @@ describe.each(KINDS)('$kind inline Policies (go-to-k/cdkd#6874)', ({ prefix, run
   it.each([
     ['a {{resolve:}} reference', '{{resolve:secretsmanager:vpce:SecretString:id}}'],
     ['the mask', '***'],
-  ])('a recorded document holding %s is not put back after a failed put', async (_what, secret) => {
+  ])('a recorded document holding %s puts the live document back after a failed put (#8837)', async (_what, secret) => {
+    const live = JSON.stringify({
+      Version: '2012-10-17',
+      Statement: [{ Effect: 'Deny', Action: 's3:DeleteObject', Resource: '*' }],
+    });
     send.mockImplementation(async (command: Cmd) => {
       const name = String(command.input['PolicyName']);
       calls.push(`${command.constructor.name.replace(/Command$/, '')} ${name}`);
+      if (command.constructor.name.startsWith('Get')) {
+        return { PolicyDocument: encodeURIComponent(live) };
+      }
       if (name === 'casepol') throw new Error('Throttling');
       return {};
     });
@@ -170,7 +177,31 @@ describe.each(KINDS)('$kind inline Policies (go-to-k/cdkd#6874)', ({ prefix, run
         { PolicyName: 'CasePol', PolicyDocument: recorded },
       ])
     ).rejects.toThrow('Throttling');
-    expect(calls).toEqual([`Delete${prefix}Policy CasePol`, `Put${prefix}Policy casepol`]);
+    expect(calls).toEqual([
+      `Get${prefix}Policy CasePol`,
+      `Delete${prefix}Policy CasePol`,
+      `Put${prefix}Policy casepol`,
+      `Put${prefix}Policy CasePol`,
+    ]);
+    const restore = send.mock.calls.at(-1)![0] as Cmd;
+    expect(restore.input['PolicyDocument']).toBe(live);
+  });
+
+  it('a failed read of the live document deletes nothing (#8837)', async () => {
+    send.mockImplementation(async (command: Cmd) => {
+      const name = String(command.input['PolicyName']);
+      calls.push(`${command.constructor.name.replace(/Command$/, '')} ${name}`);
+      if (command.constructor.name.startsWith('Get')) {
+        throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+      }
+      return {};
+    });
+    await expect(
+      run([{ PolicyName: 'casepol', PolicyDocument: DOC_B }], [
+        { PolicyName: 'CasePol', PolicyDocument: '***' },
+      ])
+    ).rejects.toThrow(/Could not read inline policy .* deleted nothing/);
+    expect(calls).toEqual([`Get${prefix}Policy CasePol`]);
   });
 
   it("another policy's failing put leaves a respelled policy that was not reached in place", async () => {

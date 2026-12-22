@@ -6,6 +6,7 @@ import {
   DetachUserPolicyCommand,
   PutUserPolicyCommand,
   DeleteUserPolicyCommand,
+  GetUserPolicyCommand,
   CreateLoginProfileCommand,
   UpdateLoginProfileCommand,
   AddUserToGroupCommand,
@@ -481,6 +482,12 @@ export async function updateUserInlinePolicies(
       oldDocument: respelled[0] === undefined ? undefined : oldMap.get(respelled[0]),
       remove: (name) =>
         this.iamClient.send(new DeleteUserPolicyCommand({ UserName: userName, PolicyName: name })),
+      read: async (name) =>
+        (
+          await this.iamClient.send(
+            new GetUserPolicyCommand({ UserName: userName, PolicyName: name })
+          )
+        ).PolicyDocument,
       put: (name, document) =>
         this.iamClient.send(
           new PutUserPolicyCommand({

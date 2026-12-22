@@ -499,6 +499,9 @@ export async function detachVpcGateway(
           }
         : undefined
     );
+    // The gateway came off after an `IncorrectState` (the re-sent detach
+    // itself refused as in progress): the VPC lost it, so it counts as sent.
+    if (detachRefusedAsIncorrectState) onDetachSent?.();
   }
 }
 
@@ -696,7 +699,10 @@ export async function updateVpcGatewayAttachment(
     await runSwap({
       what: `VPCGatewayAttachment ${logicalId} gateway swap`,
       first: (accepted) => (sameKind ? detachOld(accepted) : attachNew(accepted)),
-      second: () => (sameKind ? attachNew() : detachOld()),
+      // A first half that changed nothing (the old gateway already off)
+      // leaves the second as ordinary work; its accepted write still has a
+      // failure after it recovered (detach the new one, put the old back).
+      second: (_first, accepted) => (sameKind ? attachNew(accepted) : detachOld(accepted)),
       callerFinishes: true,
       recover: () =>
         this.recoverFailedGatewaySwap({

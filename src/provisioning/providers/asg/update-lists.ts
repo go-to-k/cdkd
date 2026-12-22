@@ -297,7 +297,8 @@ async function runListSwap<T>(
   swap: ListSwap<T> | undefined,
   // Members this list hands to `TrafficSources`, attached there in the same
   // swap (go-to-k/cdkd#8837).
-  attachMovedIn?: () => Promise<unknown>
+  attachMovedIn?: () => Promise<unknown>,
+  maskSecrets: SecretMasker = (text) => text
 ): Promise<void> {
   if (swap === undefined) return;
   const taken: T[] = [];
@@ -309,9 +310,17 @@ async function runListSwap<T>(
         taken.push(...batch);
         accepted();
       }),
+    // Each forward write checks the deadline first; once a detach was
+    // accepted the check reads not expired (the swap runs on).
     second: async () => {
-      if (swap.toAttach.length > 0) await swap.attach(swap.toAttach);
-      await attachMovedIn?.();
+      if (swap.toAttach.length > 0) {
+        throwIfDeadlineExpired();
+        await swap.attach(swap.toAttach);
+      }
+      if (attachMovedIn !== undefined) {
+        throwIfDeadlineExpired();
+        await attachMovedIn();
+      }
     },
     recover: async () => {
       if (taken.length === 0) return;
@@ -319,7 +328,9 @@ async function runListSwap<T>(
         await swap.attach(taken);
       } catch {
         provider.logger.warn(
-          safeMsg`${what} did not complete and putting back what it detached failed too; re-run the deploy to attach them again`
+          maskSecrets(
+            safeMsg`${what} did not complete and putting back what it detached failed too; re-run the deploy to attach them again`
+          )
         );
       }
     },
@@ -471,13 +482,15 @@ export async function applyLoadBalancerNamesDiff(
   nextNames: string[],
   prevNames: string[],
   // `TrafficSources` entries moving in from this list (trafficSourcesMovedIn).
-  movedIn: TrafficSourceEntry[] = []
+  movedIn: TrafficSourceEntry[] = [],
+  maskSecrets?: SecretMasker
 ): Promise<void> {
   await runListSwap(
     this,
     `AutoScalingGroup ${physicalId} load balancer change`,
     loadBalancerNamesSwap.call(this, physicalId, nextNames, prevNames),
-    attachMovedIn.call(this, physicalId, movedIn)
+    attachMovedIn.call(this, physicalId, movedIn),
+    maskSecrets
   );
 }
 
@@ -506,7 +519,8 @@ export async function applyTargetGroupArnsDiff(
     this,
     `AutoScalingGroup ${physicalId} target group change`,
     swap,
-    attachMovedIn.call(this, physicalId, movedIn)
+    attachMovedIn.call(this, physicalId, movedIn),
+    maskSecrets
   );
   // AttachLoadBalancerTargetGroups is async — the target group starts in
   // 'Adding' state and only becomes visible in
@@ -519,9 +533,14 @@ export async function applyTargetGroupArnsDiff(
   // caller's next read is consistent. It confirms the swap's last write,
   // so it runs after the swap, under the deadline and Ctrl-C.
   if (swap !== undefined) {
+    // A target group moved to `TrafficSources` is attached again in this
+    // swap, and AWS lists it under `TargetGroupARNs` too.
+    const movedTargetGroups = movedIn
+      .filter((e) => e.Type === 'elbv2' || (e.Type === undefined && isTargetGroupArn(e.Identifier)))
+      .map((e) => e.Identifier as string);
     await this.waitForTargetGroupArnsConvergence(
       physicalId,
-      new Set([...nextArns, ...retainedArns]),
+      new Set([...nextArns, ...retainedArns, ...movedTargetGroups]),
       maskSecrets
     );
   }
@@ -696,13 +715,20 @@ export async function applyTrafficSourcesDiff(
   this: ASGProvider,
   physicalId: string,
   next: unknown[],
-  prev: unknown[]
+  prev: unknown[],
+  maskSecrets?: SecretMasker
 ): Promise<void> {
   await runListSwap(
     this,
     `AutoScalingGroup ${physicalId} traffic source change`,
-    trafficSourcesSwap.call(this, physicalId, next, prev)
+    trafficSourcesSwap.call(this, physicalId, next, prev),
+    undefined,
+    maskSecrets
   );
+}
+
+function isTargetGroupArn(identifier: string | undefined): boolean {
+  return identifier !== undefined && identifier.includes(':targetgroup/');
 }
 
 export async function applyNotificationConfigurationsDiff(

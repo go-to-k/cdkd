@@ -192,9 +192,19 @@ function commandOwnsInterrupts(): void {
 describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
   const OLD_DOC = { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:GetObject', Resource: '*' }] };
   const NEW_DOC = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:*', Resource: '*' }] });
+  // X8-1: an explicit Deny an absent policy would drop.
+  const LIVE_DENY = JSON.stringify({
+    Version: '2012-10-17',
+    Statement: [{ Effect: 'Deny', Action: 's3:DeleteObject', Resource: '*' }],
+  });
   const respell = (
     calls: string[],
-    over: { newDocument?: string; oldDocument?: unknown; put?: (n: string, d: string) => Promise<unknown> } = {}
+    over: {
+      newDocument?: string;
+      oldDocument?: unknown;
+      put?: (n: string, d: string) => Promise<unknown>;
+      read?: (n: string) => Promise<string | undefined>;
+    } = {}
   ) =>
     putRespelledInlinePolicy({
       what: 'respell',
@@ -206,10 +216,18 @@ describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
         await later(5_000, () => undefined);
         calls.push(`remove ${name}`);
       },
+      read:
+        over.read ??
+        (async (name) => {
+          calls.push(`read ${name}`);
+          return encodeURIComponent(LIVE_DENY);
+        }),
       put:
         over.put ??
         (async (name, document) => {
-          calls.push(`put ${name} ${document === NEW_DOC ? 'new' : document === JSON.stringify(OLD_DOC) ? 'old' : 'other'}`);
+          const which =
+            document === NEW_DOC ? 'new' : document === JSON.stringify(OLD_DOC) ? 'old' : document === LIVE_DENY ? 'live' : 'other';
+          calls.push(`put ${name} ${which}`);
         }),
       debug: () => undefined,
       warn: (message) => calls.push(`warn ${message}`),
@@ -224,23 +242,58 @@ describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
     expect(calls[2]).toMatch(/^warn The resource timeout passed/);
   });
 
-  // X7-3: a secret-derived (or unrecorded) old document cannot be put back,
-  // and the broader new one is never put past the deadline.
+  // X7-3 / X8-1: a secret-derived (or unrecorded) old document cannot be put
+  // back, so the live one is read before the delete and put back past the
+  // deadline: never the broader new document, never an absent policy.
   for (const [label, oldDocument] of [
     ['a dynamic reference', { Statement: [{ Effect: 'Allow', Action: 's3:GetObject', Resource: '{{resolve:secretsmanager:arn}}' }] }],
     ['no recorded document', undefined],
+    ['the mask', '***'],
   ] as const) {
-    it(`leaves the policy absent past the deadline when the old document holds ${label}`, async () => {
+    it(`puts the live old document back past the deadline when the record holds ${label}`, async () => {
       const calls: string[] = [];
       const { inner } = await underDeadline(1_000, () => respell(calls, { oldDocument }));
       expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
-      expect(calls.filter((c) => c.startsWith('put'))).toEqual([]);
-      expect(calls).toEqual([
-        'remove readpolicy',
-        expect.stringMatching(/^warn Could not put inline policy readpolicy back.*cdkd drift/),
-      ]);
+      expect(calls.slice(0, 3)).toEqual(['read readpolicy', 'remove readpolicy', 'put readpolicy live']);
+      expect(calls[3]).toMatch(/^warn The resource timeout passed/);
+      expect(calls.join('\n')).not.toContain('Deny');
     });
   }
+
+  it('reads nothing when the recorded document can be put back', async () => {
+    const calls: string[] = [];
+    await unbounded(() => respell(calls));
+    expect(calls.filter((c) => c.startsWith('read'))).toEqual([]);
+  });
+
+  it('refuses before the delete when the live document cannot be read', async () => {
+    const calls: string[] = [];
+    const error = await unbounded(() =>
+      respell(calls, {
+        oldDocument: undefined,
+        read: async () => {
+          throw refusal('AccessDenied', 'no iam:GetRolePolicy');
+        },
+      })
+    );
+    expect(String(error)).toMatch(/Could not read inline policy readpolicy .*AccessDenied.*deleted nothing/);
+    expect(String(error)).not.toContain('no iam:GetRolePolicy');
+    expect(calls).toEqual([]);
+  });
+
+  it('a live document IAM no longer holds deletes nothing to restore and puts the new one', async () => {
+    const calls: string[] = [];
+    const { NoSuchEntityException: Gone } = await import('@aws-sdk/client-iam');
+    await unbounded(() =>
+      respell(calls, {
+        oldDocument: undefined,
+        read: async () => {
+          throw new Gone({ $metadata: {}, message: 'gone' });
+        },
+      })
+    );
+    expect(calls).toEqual(['remove readpolicy', 'put ReadPolicy new']);
+  });
 
   it('finishes the respelling when the document is unchanged', async () => {
     const calls: string[] = [];
@@ -284,6 +337,7 @@ describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
           await later(5_000, () => undefined);
           throw new NoSuchEntityException({ message: 'gone', $metadata: {} });
         },
+        read: async () => undefined,
         put: async (name) => {
           calls.push(`put ${name}`);
         },
@@ -606,9 +660,9 @@ describe('VPN gateway swap whose detach is answered past the deadline (X6-5)', (
     ec2Send.mockImplementation(async (cmd: unknown) => {
       if (cmd instanceof DetachVpnGatewayCommand) throw refusal('IncorrectState', 'detaching');
       if (cmd instanceof DescribeVpnGatewaysCommand) {
-        // The earlier detach settles, but only after the deadline.
+        // The earlier detach is still under way when the deadline passes.
         return later(5_000, () => ({
-          VpnGateways: [{ VpnGatewayId: 'vgw-old', VpcAttachments: [{ VpcId: 'vpc-1', State: 'detached' }] }],
+          VpnGateways: [{ VpnGatewayId: 'vgw-old', VpcAttachments: [{ VpcId: 'vpc-1', State: 'detaching' }] }],
         }));
       }
       return {};
@@ -622,6 +676,54 @@ describe('VPN gateway swap whose detach is answered past the deadline (X6-5)', (
     });
     expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
     expect(sent(ec2Send, AttachVpnGatewayCommand)).toHaveLength(0);
+  });
+
+  it('once the gateway refused as detaching reads detached, the swap finishes past the deadline (C8-1)', async () => {
+    const attached: Record<string, string> = { 'vgw-old': 'attached', 'vgw-new': 'detached' };
+    let reads = 0;
+    ec2Send.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof DetachVpnGatewayCommand) throw refusal('IncorrectState', 'detaching');
+      if (cmd instanceof AttachVpnGatewayCommand) attached[cmd.input.VpnGatewayId!] = 'attached';
+      if (cmd instanceof DescribeVpnGatewaysCommand) {
+        const id = cmd.input.VpnGatewayIds![0]!;
+        reads += 1;
+        // The preflight answers at once; the wait's read settles the earlier
+        // detach after the deadline.
+        if (id === 'vgw-old' && reads > 1) {
+          return later(5_000, () => {
+            attached['vgw-old'] = 'detached';
+            return { VpnGateways: [{ VpnGatewayId: id, VpcAttachments: [{ VpcId: 'vpc-1', State: 'detached' }] }] };
+          });
+        }
+        return { VpnGateways: [{ VpnGatewayId: id, VpcAttachments: [{ VpcId: 'vpc-1', State: attached[id] }] }] };
+      }
+      return {};
+    });
+    const { inner } = await underDeadline(1_000, swap);
+    expect(await inner).toMatchObject({ physicalId: expect.stringContaining('vgw-new') });
+    expect(attached).toEqual({ 'vgw-old': 'detached', 'vgw-new': 'attached' });
+  });
+
+  it('an old gateway already off, a new attach accepted and its confirmation failing: the new one is detached and the old put back (X8-2)', async () => {
+    const attached: Record<string, string> = { 'vgw-old': 'detached', 'vgw-new': 'detached' };
+    let confirmFails = true;
+    ec2Send.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof DetachVpnGatewayCommand) attached[cmd.input.VpnGatewayId!] = 'detached';
+      if (cmd instanceof AttachVpnGatewayCommand) attached[cmd.input.VpnGatewayId!] = 'attached';
+      if (cmd instanceof DescribeVpnGatewaysCommand) {
+        const id = cmd.input.VpnGatewayIds![0]!;
+        if (id === 'vgw-new' && attached[id] === 'attached' && confirmFails) {
+          confirmFails = false;
+          throw refusal('UnauthorizedOperation', 'describe denied');
+        }
+        return { VpnGateways: [{ VpnGatewayId: id, VpcAttachments: [{ VpcId: 'vpc-1', State: attached[id] }] }] };
+      }
+      return {};
+    });
+    const error = await unbounded(swap);
+    expect(String(error)).toContain('describe denied');
+    expect(sent(ec2Send, DetachVpnGatewayCommand).map((c) => c.input.VpnGatewayId)).toEqual(['vgw-new']);
+    expect(attached).toEqual({ 'vgw-old': 'attached', 'vgw-new': 'detached' });
   });
 });
 
@@ -731,6 +833,46 @@ describe('AutoScalingGroup traffic lists (X6-7, X7-1, X7-2)', () => {
     expect(sent(send, AttachTrafficSourcesCommand).map((c) => c.input['TrafficSources'])).toEqual([
       moved,
     ]);
+  });
+
+  it('with nothing detached, the moved-in attach after a slow attach stops at the deadline (X7-2)', async () => {
+    const absent = refusal('ValidationError', 'Trying to remove Target Groups that are not part of the group: tg-1');
+    const send = vi.fn(async (cmd: unknown) => {
+      if (cmd instanceof DetachLoadBalancerTargetGroupsCommand) throw absent;
+      if (cmd instanceof AttachLoadBalancerTargetGroupsCommand) return later(5_000, () => ({}));
+      return {};
+    });
+    const moved = [{ Identifier: 'tg-1', Type: 'elbv2' }];
+    const { inner } = await underDeadline(1_000, () =>
+      asg(send).applyTargetGroupArnsDiff('asg', ['tg-2'], ['tg-1'], undefined, [], moved)
+    );
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(sent(send, AttachLoadBalancerTargetGroupsCommand)).toHaveLength(1);
+    expect(sent(send, AttachTrafficSourcesCommand)).toHaveLength(0);
+  });
+
+  it("masks the group name in the failed put-back warning with the update's masker (X8-4)", async () => {
+    const send = vi.fn(async (cmd: unknown) => {
+      if (cmd instanceof AttachLoadBalancersCommand) throw refusal('ValidationError', 'attach refused');
+      return {};
+    });
+    const warnings: string[] = [];
+    const provider = asg(send);
+    const logger = (provider as unknown as { logger: { warn: (m: string) => void } }).logger;
+    const spy = vi.spyOn(logger, 'warn').mockImplementation((m) => {
+      warnings.push(m);
+    });
+    try {
+      await unbounded(() =>
+        provider.applyLoadBalancerNamesDiff('secret-asg', ['lb-new'], ['lb-old'], [], (t) =>
+          t.split('secret-asg').join('***')
+        )
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(warnings.join('\n')).toMatch(/AutoScalingGroup \*\*\* load balancer change did not complete/);
+    expect(warnings.join('\n')).not.toContain('secret-asg');
   });
 
   it('counts a member moved in from another list as attached at the TrafficSources step', async () => {

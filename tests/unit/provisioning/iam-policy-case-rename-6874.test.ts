@@ -47,7 +47,7 @@ let calls: Array<{ op: string; input: Record<string, unknown> }>;
 
 const ops = (): string[] =>
   calls
-    .filter((c) => /^(Put|Delete)(Role|Group|User)Policy$/.test(c.op))
+    .filter((c) => /^(Put|Delete|Get)(Role|Group|User)Policy$/.test(c.op))
     .map(
       (c) =>
         `${c.op} ${String(c.input['RoleName'] ?? c.input['GroupName'] ?? c.input['UserName'])} ${String(c.input['PolicyName'])}`
@@ -157,9 +157,16 @@ describe('AWS::IAM::Policy case-only PolicyName rename (go-to-k/cdkd#6874)', () 
   it.each([
     ['a {{resolve:}} reference', '{{resolve:secretsmanager:vpce:SecretString:id}}'],
     ['the mask', '***'],
-  ])('a recorded document holding %s is not put back after a failed put (warned instead)', async (_what, secret) => {
+  ])('a recorded document holding %s puts the live document back after a failed put (#8837)', async (_what, secret) => {
+    const live = JSON.stringify({
+      Version: '2012-10-17',
+      Statement: [{ Effect: 'Deny', Action: 's3:DeleteObject', Resource: '*' }],
+    });
     mockSend.mockImplementation(async (command: Cmd) => {
       calls.push({ op: command.constructor.name.replace(/Command$/, ''), input: command.input });
+      if (command.constructor.name === 'GetRolePolicyCommand') {
+        return { PolicyDocument: encodeURIComponent(live) };
+      }
       if (command.constructor.name === 'PutRolePolicyCommand' && command.input['PolicyName'] === 'casepol') {
         throw new Error('Throttling');
       }
@@ -185,7 +192,13 @@ describe('AWS::IAM::Policy case-only PolicyName rename (go-to-k/cdkd#6874)', () 
         { PolicyName: 'CasePol', PolicyDocument: recorded, Roles: ['r'] }
       )
     ).rejects.toThrow(/Throttling/);
-    expect(ops()).toEqual(['DeleteRolePolicy r CasePol', 'PutRolePolicy r casepol']);
+    expect(ops()).toEqual([
+      'GetRolePolicy r CasePol',
+      'DeleteRolePolicy r CasePol',
+      'PutRolePolicy r casepol',
+      'PutRolePolicy r CasePol',
+    ]);
+    expect(calls.at(-1)!.input['PolicyDocument']).toBe(live);
   });
 
   it('an old spelling already gone (NoSuchEntity) still gets the new one put', async () => {

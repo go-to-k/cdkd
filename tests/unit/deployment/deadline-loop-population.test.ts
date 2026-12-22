@@ -415,10 +415,10 @@ const SWAPS: Record<string, { count: number; reason: string }> = {
  * `null` with the reason none is due. A missing finish leaves Ctrl-C and the
  * deadline unchecked before the caller's next step.
  */
-const CALLER_FINISHES: Record<string, { finisher: string | null; reason: string }> = {
-  'src/provisioning/providers/ec2/gateway-attachment.ts': { finisher: null, reason: 'reports the whole change done: only its result records the new gateway' },
-  'src/provisioning/providers/ec2/instance-apply.ts': { finisher: 'src/provisioning/providers/ec2/instance-apply.ts', reason: 'checks after the start, before the next step' },
-  'src/provisioning/providers/ec2/subnet-attributes.ts': { finisher: 'src/provisioning/providers/ec2/subnet.ts', reason: 'the subnet update turns the cleared attributes back on, then checks' },
+const CALLER_FINISHES: Record<string, { count: number; finisher: string | null; reason: string }> = {
+  'src/provisioning/providers/ec2/gateway-attachment.ts': { count: 1, finisher: null, reason: 'reports the whole change done: only its result records the new gateway' },
+  'src/provisioning/providers/ec2/instance-apply.ts': { count: 1, finisher: 'src/provisioning/providers/ec2/instance-apply.ts', reason: 'checks after the start, before the next step' },
+  'src/provisioning/providers/ec2/subnet-attributes.ts': { count: 1, finisher: 'src/provisioning/providers/ec2/subnet.ts', reason: 'the subnet update turns the cleared attributes back on, then checks' },
 };
 
 /** `finishSwap` / `finishCallerSwap` calls by file: each finishes a CALLER_FINISHES swap. */
@@ -1516,11 +1516,20 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
   it('every caller-finished swap is finished, and only such a swap is (go-to-k/cdkd#8837)', () => {
     // `finishCallerSwap` runs its step with Ctrl-C deferred and the deadline
     // hidden: only the last step of a `callerFinishes` swap may.
-    const owners = sourceFiles()
-      .filter((file) => /\bcallerFinishes:\s*true\b/.test(stripComments(readFileSync(file, 'utf8'))))
-      .map(rel)
-      .sort();
-    expect(owners).toEqual(Object.keys(CALLER_FINISHES).sort());
+    // Counted per file: a second such swap in an owner file needs its finish too.
+    const owners = Object.fromEntries(
+      sourceFiles()
+        .map((file) => [rel(file), [...stripComments(readFileSync(file, 'utf8')).matchAll(/\bcallerFinishes:\s*true\b/g)].length] as const)
+        .filter(([, count]) => count > 0)
+        .sort(([a], [b]) => a.localeCompare(b))
+    );
+    expect(owners).toEqual(
+      Object.fromEntries(
+        Object.entries(CALLER_FINISHES)
+          .map(([file, { count }]) => [file, count] as const)
+          .sort(([a], [b]) => a.localeCompare(b))
+      )
+    );
     const finishers = new Set(Object.values(CALLER_FINISHES).map((v) => v.finisher));
     const mentions = new Map<string, number>();
     const aliased: string[] = [];

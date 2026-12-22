@@ -535,9 +535,17 @@ export class ASGProvider implements ResourceProvider {
     physicalId: string,
     nextNames: string[],
     prevNames: string[],
-    movedIn: TrafficSourceEntry[] = []
+    movedIn: TrafficSourceEntry[] = [],
+    maskSecrets?: SecretMasker
   ): Promise<void> {
-    return applyLoadBalancerNamesDiff.call(this, physicalId, nextNames, prevNames, movedIn);
+    return applyLoadBalancerNamesDiff.call(
+      this,
+      physicalId,
+      nextNames,
+      prevNames,
+      movedIn,
+      maskSecrets
+    );
   }
 
   applyTargetGroupArnsDiff(
@@ -641,8 +649,13 @@ export class ASGProvider implements ResourceProvider {
     return applyLifecycleHooksDiff.call(this, physicalId, next, prev);
   }
 
-  applyTrafficSourcesDiff(physicalId: string, next: unknown[], prev: unknown[]): Promise<void> {
-    return applyTrafficSourcesDiff.call(this, physicalId, next, prev);
+  applyTrafficSourcesDiff(
+    physicalId: string,
+    next: unknown[],
+    prev: unknown[],
+    maskSecrets?: SecretMasker
+  ): Promise<void> {
+    return applyTrafficSourcesDiff.call(this, physicalId, next, prev, maskSecrets);
   }
 
   applyNotificationConfigurationsDiff(

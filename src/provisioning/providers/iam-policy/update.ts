@@ -6,6 +6,9 @@ import {
   DeleteGroupPolicyCommand,
   PutUserPolicyCommand,
   DeleteUserPolicyCommand,
+  GetGroupPolicyCommand,
+  GetRolePolicyCommand,
+  GetUserPolicyCommand,
   NoSuchEntityException,
 } from '@aws-sdk/client-iam';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -197,6 +200,12 @@ export async function update(
           this.iamClient.send(
             new DeleteRolePolicyCommand({ RoleName: name, PolicyName: policyName })
           ),
+        read: async (name: string, policyName: string) =>
+          (
+            await this.iamClient.send(
+              new GetRolePolicyCommand({ RoleName: name, PolicyName: policyName })
+            )
+          ).PolicyDocument,
       },
       {
         kind: 'group',
@@ -214,6 +223,12 @@ export async function update(
           this.iamClient.send(
             new DeleteGroupPolicyCommand({ GroupName: name, PolicyName: policyName })
           ),
+        read: async (name: string, policyName: string) =>
+          (
+            await this.iamClient.send(
+              new GetGroupPolicyCommand({ GroupName: name, PolicyName: policyName })
+            )
+          ).PolicyDocument,
       },
       {
         kind: 'user',
@@ -231,6 +246,12 @@ export async function update(
           this.iamClient.send(
             new DeleteUserPolicyCommand({ UserName: name, PolicyName: policyName })
           ),
+        read: async (name: string, policyName: string) =>
+          (
+            await this.iamClient.send(
+              new GetUserPolicyCommand({ UserName: name, PolicyName: policyName })
+            )
+          ).PolicyDocument,
       },
     ] as const;
 
@@ -360,7 +381,7 @@ export async function update(
       (name) => name !== newPolicyName && name.toLowerCase() === newPolicyName.toLowerCase()
     );
     const recordedDocument = previousProperties['PolicyDocument'];
-    for (const { kind, desired, recorded, put, remove } of kinds) {
+    for (const { kind, desired, recorded, put, remove, read } of kinds) {
       const held = new Set([...recorded].map((name) => name.toLowerCase()));
       for (const name of desired) {
         const respell = held.has(name.toLowerCase()) ? respelled : [];
@@ -371,6 +392,7 @@ export async function update(
           newDocument: policyDoc,
           oldDocument: recordedDocument,
           remove: (policyName) => remove(name, policyName),
+          read: (policyName) => read(name, policyName),
           put: (policyName, document) => put(name, policyName, document),
           debug: (message) => log.debug(`${message} (${kind} ${v(name)})`),
           warn: (message) => log.warn(`${message} (${kind} ${v(name)})`),

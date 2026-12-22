@@ -9,6 +9,7 @@ import {
   ListAttachedGroupPoliciesCommand,
   PutGroupPolicyCommand,
   DeleteGroupPolicyCommand,
+  GetGroupPolicyCommand,
   ListGroupPoliciesCommand,
   RemoveUserFromGroupCommand,
   NoSuchEntityException,
@@ -897,6 +898,12 @@ export async function updateGroupInlinePolicies(
         this.iamClient.send(
           new DeleteGroupPolicyCommand({ GroupName: groupName, PolicyName: name })
         ),
+      read: async (name) =>
+        (
+          await this.iamClient.send(
+            new GetGroupPolicyCommand({ GroupName: groupName, PolicyName: name })
+          )
+        ).PolicyDocument,
       put: (name, document) =>
         this.iamClient.send(
           new PutGroupPolicyCommand({

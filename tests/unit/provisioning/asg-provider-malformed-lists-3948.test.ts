@@ -349,9 +349,17 @@ describe('ASGProvider update — malformed lists are refused before any call (#3
   // go-to-k/cdkd#8837: a target group moved to TrafficSources is attached
   // there right after its detach, in the target group step, and not again.
   it('a target group moved to TrafficSources is attached once, right after its detach', async () => {
+    // AWS lists an ELBv2 traffic source under TargetGroupARNs too (X8-3).
+    const live = new Set([TG_A]);
     mockSend.mockImplementation((command: unknown) => {
       if (command instanceof DescribeAutoScalingGroupsCommand) {
-        return Promise.resolve({ AutoScalingGroups: [{ TargetGroupARNs: [] }] });
+        return Promise.resolve({ AutoScalingGroups: [{ TargetGroupARNs: [...live] }] });
+      }
+      if (command instanceof DetachLoadBalancerTargetGroupsCommand) {
+        for (const arn of command.input.TargetGroupARNs ?? []) live.delete(arn);
+      }
+      if (command instanceof AttachTrafficSourcesCommand) {
+        for (const t of command.input.TrafficSources ?? []) live.add(t.Identifier!);
       }
       return Promise.resolve({});
     });
@@ -372,6 +380,30 @@ describe('ASGProvider update — malformed lists are refused before any call (#3
       [{ Identifier: TG_A, Type: 'elbv2' }],
     ]);
     expect(sent(DetachTrafficSourcesCommand)).toHaveLength(0);
+    // The convergence poll expected the moved target group: one read, no warning.
+    expect(sent(DescribeAutoScalingGroupsCommand).length).toBeLessThanOrEqual(2);
+  });
+
+  it("passes the update's masker to the load balancer and traffic source swaps (X8-4)", async () => {
+    const lb = vi.spyOn(provider, 'applyLoadBalancerNamesDiff').mockResolvedValue(undefined);
+    const ts = vi.spyOn(provider, 'applyTrafficSourcesDiff').mockResolvedValue(undefined);
+    try {
+      await provider.update(
+        'MyAsg',
+        'my-asg',
+        TYPE,
+        { AutoScalingGroupName: 'my-asg', LoadBalancerNames: ['lb-b'], TrafficSources: [{ Identifier: TG_A, Type: 'elbv2' }] },
+        { AutoScalingGroupName: 'my-asg', LoadBalancerNames: ['lb-a'] },
+        { maskSecrets: (t: string) => t.split('lb-secret').join('***') }
+      );
+      const lbMask = lb.mock.calls[0]![4] as (t: string) => string;
+      const tsMask = ts.mock.calls[0]![3] as (t: string) => string;
+      expect(lbMask('x lb-secret y')).toBe('x *** y');
+      expect(tsMask('x lb-secret y')).toBe('x *** y');
+    } finally {
+      lb.mockRestore();
+      ts.mockRestore();
+    }
   });
 
   // test-M1: each entry-list helper is wired to its own property on BOTH

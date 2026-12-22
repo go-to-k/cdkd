@@ -265,7 +265,8 @@ export async function update(
       physicalId,
       nextLbs,
       prev.LoadBalancerNames as string[],
-      lbsMovedIn
+      lbsMovedIn,
+      mask
     );
     await this.applyTargetGroupArnsDiff(
       physicalId,
@@ -285,11 +286,12 @@ export async function update(
       next.LifecycleHookSpecificationList,
       prev.LifecycleHookSpecificationList
     );
-    await this.applyTrafficSourcesDiff(physicalId, next.TrafficSources, [
-      ...prev.TrafficSources,
-      ...lbsMovedIn,
-      ...tgsMovedIn,
-    ]);
+    await this.applyTrafficSourcesDiff(
+      physicalId,
+      next.TrafficSources,
+      [...prev.TrafficSources, ...lbsMovedIn, ...tgsMovedIn],
+      mask
+    );
     await this.applyNotificationConfigurationsDiff(
       physicalId,
       next.NotificationConfigurations,

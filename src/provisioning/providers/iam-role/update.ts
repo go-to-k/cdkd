@@ -8,6 +8,7 @@ import {
   GetRoleCommand,
   PutRolePolicyCommand,
   DeleteRolePolicyCommand,
+  GetRolePolicyCommand,
   AttachRolePolicyCommand,
   DetachRolePolicyCommand,
   TagRoleCommand,
@@ -615,6 +616,12 @@ export async function updateInlinePolicies(
       oldDocument: respelled[0] === undefined ? undefined : oldMap.get(respelled[0]),
       remove: (name) =>
         this.iamClient.send(new DeleteRolePolicyCommand({ RoleName: roleName, PolicyName: name })),
+      read: async (name) =>
+        (
+          await this.iamClient.send(
+            new GetRolePolicyCommand({ RoleName: roleName, PolicyName: name })
+          )
+        ).PolicyDocument,
       put: (name, document) =>
         this.iamClient.send(
           new PutRolePolicyCommand({

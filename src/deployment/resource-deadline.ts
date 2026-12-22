@@ -353,12 +353,15 @@ export interface DeadlineSwap<T> {
   /**
    * What makes the change whole: the settle waits between the halves, then
    * the final write. A wait CONFIRMING that final write belongs after the
-   * swap, under the deadline and Ctrl-C.
+   * swap, under the deadline and Ctrl-C. After a `first` that changed
+   * nothing, it runs as ordinary work; calling `accepted()` there, after a
+   * write AWS took, still has a later failure run `recover`.
    */
-  second: (first: T) => Promise<unknown>;
+  second: (first: T, accepted: () => void) => Promise<unknown>;
   /**
    * Puts the first half back: after an accepted `first` failed, after `second`
-   * failed, or on Ctrl-C before `second`. It warns about what it could not
+   * failed (once either half's write was accepted), or on Ctrl-C before
+   * `second`. It warns about what it could not
    * restore; a throw of its own replaces the error it was given.
    */
   recover?: (error: unknown) => Promise<void>;
@@ -415,17 +418,27 @@ export async function runSwap<T>(swap: DeadlineSwap<T>): Promise<T> {
         return recover(error);
       }
       if (!accepted) {
-        // Nothing changed: the second half is ordinary forward work.
+        // Nothing changed: the second half is ordinary forward work, until
+        // a write of its own was accepted (then a failure is recovered).
         if (watch.isInterrupted()) throw watch.onInterrupted();
         throwIfDeadlineExpired();
-        await swap.second(first);
+        let secondAccepted = false;
+        try {
+          await swap.second(first, () => {
+            secondAccepted = true;
+            cell.exempt = true;
+          });
+        } catch (error) {
+          if (!secondAccepted) throw error;
+          return recover(error);
+        }
         return first;
       }
       if (watch.isInterrupted() && swap.recover !== undefined) {
         return recover(watch.onInterrupted());
       }
       try {
-        await deferInterrupts(() => swap.second(first));
+        await deferInterrupts(() => swap.second(first, () => undefined));
       } catch (error) {
         return recover(error);
       }

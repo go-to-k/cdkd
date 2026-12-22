@@ -435,6 +435,29 @@ describe('subnet update: restore what the block change cleared before other writ
     expect(isResourceDeadlineStop(stop)).toBe(true);
   });
 
+  it('sends no further enable once the deadline passed during an earlier one (X8-5)', async () => {
+    const writes = armSubnet(false);
+    const answer = ec2Send.getMockImplementation() as (cmd: unknown) => Promise<unknown>;
+    ec2Send.mockImplementation(async (cmd: unknown) =>
+      cmd instanceof ModifySubnetAttributeCommand && 'EnableDns64' in cmd.input
+        ? later(5_000, () => answer(cmd))
+        : answer(cmd)
+    );
+    const off = { ...base, Ipv6CidrBlock: OLD, AssignIpv6AddressOnCreation: false, EnableDns64: false };
+    const { inner } = await underDeadline(1_000, () =>
+      new EC2Provider().update(
+        'Subnet',
+        'subnet-1',
+        'AWS::EC2::Subnet',
+        { ...off, AssignIpv6AddressOnCreation: true, EnableDns64: true },
+        off
+      )
+    );
+    const stop = await caught(inner);
+    expect(writes).toEqual([['EnableDns64', true]]);
+    expect(isResourceDeadlineStop(stop)).toBe(true);
+  });
+
   it('past the deadline, puts back what it cleared and stops before the other enables', async () => {
     const writes = armSubnet(false, true);
     const { inner } = await underDeadline(1_000, update);

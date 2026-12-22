@@ -7,6 +7,7 @@ import {
 } from '../../../deployment/resource-deadline.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
+import { policyContentKey } from '../../policy-document-content.js';
 
 /**
  * One inline policy put on one principal, whose name changes only in case
@@ -20,9 +21,12 @@ import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
  * recorded document: when the put fails, on Ctrl-C before it, and when the
  * deadline passed by then and the new document grants something else (the
  * operation then stops where it began rather than granting what it failed to
- * finish). Only a recorded document that is what AWS held is put back: a
- * `{{resolve:` reference or a mask kept in state is not, so with such a
- * document nothing is put once the deadline passed.
+ * finish). A recorded document is put back only when it is what AWS held;
+ * for a `{{resolve:` reference, a mask kept in state or no record, the live
+ * document is read before the delete and held in memory only (never logged
+ * or recorded: it may hold resolved secrets). An absent policy is not the
+ * narrower end: it drops the old document's explicit `Deny`. A read that
+ * fails refuses the respelling before anything is deleted.
  */
 export async function putRespelledInlinePolicy(opts: {
   /** Names the swap in the interrupt error. */
@@ -34,6 +38,8 @@ export async function putRespelledInlinePolicy(opts: {
   /** The recorded document of `oldNames[0]`. */
   oldDocument: unknown;
   remove: (policyName: string) => Promise<unknown>;
+  /** The live document of `policyName` as IAM returns it (URL-encoded). */
+  read: (policyName: string) => Promise<string | undefined>;
   put: (policyName: string, document: string) => Promise<unknown>;
   debug: (message: string) => void;
   warn: (message: string) => void;
@@ -48,12 +54,19 @@ export async function putRespelledInlinePolicy(opts: {
     return;
   }
   const oldDocument = opts.oldDocument;
-  const restoreDocument =
+  let restoreDocument =
     oldDocument === undefined || oldDocument === null || holdsSecretDerivedEntry(oldDocument)
       ? undefined
       : typeof oldDocument === 'string'
         ? oldDocument
         : JSON.stringify(oldDocument);
+  if (restoreDocument === undefined) {
+    throwIfDeadlineExpired();
+    restoreDocument = await readLiveDocument(opts.read, restoreName, newName, v);
+  }
+  const differs =
+    restoreDocument !== undefined &&
+    policyContentKey(restoreDocument) !== policyContentKey(newDocument);
   await runSwap({
     what: opts.what,
     first: async (accepted) => {
@@ -68,17 +81,13 @@ export async function putRespelledInlinePolicy(opts: {
       }
     },
     second: async () => {
-      // An old document cdkd cannot put back (secret-derived or unrecorded)
-      // may grant less than the new one: past the deadline the policy stays
-      // absent, the narrower end, and the stop is reported (recover warns).
+      // No document to put back: IAM answered that the old spelling was not
+      // held, yet a delete went out (a concurrent put). Past the deadline
+      // nothing is put and the stop is reported (recover warns).
       if (restoreDocument === undefined && swapDeadlinePassed()) {
         throw new ResourceDeadlineStoppedError();
       }
-      if (
-        restoreDocument !== undefined &&
-        restoreDocument !== newDocument &&
-        swapDeadlinePassed()
-      ) {
+      if (restoreDocument !== undefined && differs && swapDeadlinePassed()) {
         await opts.put(restoreName, restoreDocument);
         opts.warn(
           `The resource timeout passed while inline policy ${v(restoreName)} was respelled as ${v(newName)} with a new document; cdkd put the old spelling and document back`
@@ -102,4 +111,37 @@ export async function putRespelledInlinePolicy(opts: {
       );
     },
   });
+}
+
+/**
+ * The live document of the old spelling, read before its delete because the
+ * recorded one cannot be put back. `undefined` when IAM holds no such policy
+ * (nothing to put back); any other failure refuses the respelling.
+ */
+async function readLiveDocument(
+  read: (policyName: string) => Promise<string | undefined>,
+  policyName: string,
+  newName: string,
+  v: (value: string) => string
+): Promise<string | undefined> {
+  const refusal = (cause: string): string =>
+    `Could not read inline policy ${v(policyName)} before respelling it as ${v(newName)} (${cause}); cdkd deleted nothing. Its recorded document cannot be put back if the respelling stops, so cdkd reads the live one first: grant the matching iam:Get*Policy permission and re-run the deploy`;
+  let raw: string | undefined;
+  try {
+    raw = await read(policyName);
+  } catch (error) {
+    if (error instanceof NoSuchEntityException) return undefined;
+    throw new Error(refusal(errorName(error)), { cause: error });
+  }
+  if (raw === undefined || raw === '') throw new Error(refusal('no document returned'));
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function errorName(error: unknown): string {
+  const name = (error as { name?: unknown } | null)?.name;
+  return typeof name === 'string' && name !== '' ? name : 'error';
 }

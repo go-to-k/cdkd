@@ -57,6 +57,7 @@ import {
   continueAfterDeadline,
   finishCallerSwap,
   finishSwap,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
 /** go-to-k/cdkd#5632: reads of a pool-allocated subnet for its IPv6 association (~20 s). */
@@ -878,7 +879,9 @@ async function updateSubnetInPlace(
       });
     } else if (swapped) finishSwap(what);
     for (const [attribute, wanted, write] of turnOn) {
-      if (wanted && !restoreCleared.has(attribute)) await write();
+      if (!wanted || restoreCleared.has(attribute)) continue;
+      throwIfDeadlineExpired();
+      await write();
     }
     await applyPrivateDns('rest', blockless);
 
