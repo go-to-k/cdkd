@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import {
@@ -38,12 +39,138 @@ describe('verbatimEchoDriftKeys (go-to-k/cdkd#6624)', () => {
     ['AWS::SNS::TopicPolicy', 'PolicyDocument'],
     ['AWS::KMS::Key', 'KeyPolicy'],
     ['AWS::SecretsManager::ResourcePolicy', 'ResourcePolicy'],
+    ['AWS::ECR::Repository', 'RepositoryPolicyText'],
+    ['AWS::EFS::FileSystem', 'FileSystemPolicy'],
+    ['AWS::Events::EventBus', 'Policy'],
+    ['AWS::EC2::VPCEndpoint', 'PolicyDocument'],
+    ['AWS::Logs::LogGroup', 'ResourcePolicyDocument'],
+    ['AWS::OpenSearchService::Domain', 'AccessPolicies'],
   ])('lists %s %s, measured to add no key', (type, key) => {
     expect(verbatimEchoDriftKeys(type)).toEqual([key]);
   });
 
-  it('leaves out ECR, whose readback carries no RepositoryPolicyText', () => {
-    expect(verbatimEchoDriftKeys('AWS::ECR::Repository')).toEqual([]);
+  it.each([
+    [
+      'AWS::DynamoDB::Table',
+      [
+        'ResourcePolicy',
+        'ResourcePolicy.PolicyDocument',
+        'StreamSpecification.ResourcePolicy.PolicyDocument',
+      ],
+    ],
+    [
+      'AWS::Logs::DeliveryDestination',
+      ['DeliveryDestinationPolicy', 'DeliveryDestinationPolicy.DeliveryDestinationPolicy'],
+    ],
+  ])('lists the documents %s nests', (type, paths) => {
+    expect(verbatimEchoDriftKeys(type)).toEqual(paths);
+  });
+
+  it.each([
+    ['AWS::ECR::Repository', 'RepositoryPolicyText', (d: unknown) => d],
+    ['AWS::DynamoDB::Table', 'ResourcePolicy', (d: unknown) => ({ PolicyDocument: d })],
+    [
+      'AWS::DynamoDB::Table',
+      'StreamSpecification',
+      (d: unknown) => ({ StreamViewType: 'KEYS_ONLY', ResourcePolicy: { PolicyDocument: d } }),
+    ],
+    [
+      'AWS::Logs::DeliveryDestination',
+      'DeliveryDestinationPolicy',
+      (d: unknown) => ({ DeliveryDestinationName: 'n', DeliveryDestinationPolicy: d }),
+    ],
+  ])('compares the whole document of %s against the template', (type, key, hold) => {
+    const drift = (live: Record<string, unknown>) =>
+      calculateResourceDrift(
+        { [key]: hold(doc(S3_DENY)) },
+        { [key]: hold({ Version: '2008-10-17', ...live }) },
+        { unionWalkPaths: verbatimEchoDriftKeys(type) }
+      ).map((d) => d.path.split('.').at(-1));
+    expect(drift(doc([S3_DENY]))).toEqual([]);
+    expect(drift(doc([{ ...S3_DENY, Condition: CONDITION }]))).toEqual(['Statement']);
+    expect(drift({ ...doc([S3_DENY]), Id: 'added' })).toEqual(['Id']);
+  });
+
+  it('sorts every policy-named property of a known type into listed or not an echoed document', () => {
+    // Either not an IAM policy document, or one whose readback is respelled or compared elsewhere.
+    const NOT_LISTED = new Set([
+      'AWS::ApiGateway::RestApi.Policy',
+      'AWS::AutoScaling::AutoScalingGroup.AvailabilityZoneImpairmentPolicy',
+      'AWS::AutoScaling::AutoScalingGroup.InstanceLifecyclePolicy',
+      'AWS::AutoScaling::AutoScalingGroup.InstanceMaintenancePolicy',
+      'AWS::AutoScaling::AutoScalingGroup.MixedInstancesPolicy',
+      'AWS::AutoScaling::AutoScalingGroup.TerminationPolicies',
+      'AWS::CloudFormation::Stack.StackPolicyBody',
+      'AWS::Cognito::UserPool.Policies',
+      'AWS::DLM::LifecyclePolicy.PolicyDetails',
+      'AWS::ECR::Repository.LifecyclePolicy',
+      'AWS::EFS::FileSystem.BackupPolicy',
+      'AWS::EFS::FileSystem.LifecyclePolicies',
+      'AWS::EMR::Cluster.AutoTerminationPolicy',
+      'AWS::EMR::Cluster.ManagedScalingPolicy',
+      'AWS::EMR::InstanceGroupConfig.AutoScalingPolicy',
+      'AWS::ElasticLoadBalancingV2::Listener.AlpnPolicy',
+      'AWS::GameLift::GameServerGroup.AutoScalingPolicy',
+      'AWS::Glue::Crawler.RecrawlPolicy',
+      'AWS::Glue::Crawler.SchemaChangePolicy',
+      'AWS::IAM::Group.ManagedPolicyArns',
+      'AWS::IAM::Group.Policies',
+      'AWS::IAM::Role.ManagedPolicyArns',
+      'AWS::IAM::Role.Policies',
+      'AWS::IAM::User.ManagedPolicyArns',
+      'AWS::IAM::User.Policies',
+      'AWS::Logs::LogGroup.DataProtectionPolicy',
+      'AWS::Logs::LogGroup.FieldIndexPolicies',
+      'AWS::SNS::Subscription.DeliveryPolicy',
+      'AWS::SNS::Subscription.FilterPolicy',
+      'AWS::SNS::Subscription.RedrivePolicy',
+      'AWS::SNS::Subscription.ReplayPolicy',
+      'AWS::SNS::Topic.ArchivePolicy',
+      'AWS::SNS::Topic.DataProtectionPolicy',
+      'AWS::SQS::Queue.RedriveAllowPolicy',
+      'AWS::SQS::Queue.RedrivePolicy',
+      // Nested, by definition: held in a list, which compares whole, or no IAM policy document.
+      'AWS::CodeBuild::Project#ProjectTriggers.PullRequestBuildPolicy',
+      'AWS::Cognito::UserPool#Policies.PasswordPolicy',
+      'AWS::Cognito::UserPool#Policies.SignInPolicy',
+      'AWS::DynamoDB::GlobalTable#CapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration',
+      'AWS::DynamoDB::GlobalTable#ReplicaSpecification.ResourcePolicy',
+      'AWS::DynamoDB::GlobalTable#ReplicaStreamSpecification.ResourcePolicy',
+      'AWS::DynamoDB::GlobalTable#ResourcePolicy.PolicyDocument',
+      'AWS::ECS::TaskDefinition#ContainerDefinition.RestartPolicy',
+      'AWS::EMR::Cluster#InstanceGroupConfig.AutoScalingPolicy',
+      'AWS::EMR::Cluster#ScalingAction.SimpleScalingPolicyConfiguration',
+      'AWS::EMR::InstanceGroupConfig#ScalingAction.SimpleScalingPolicyConfiguration',
+      'AWS::Events::Rule#Target.RetryPolicy',
+      'AWS::IAM::Group#Policy.PolicyDocument',
+      'AWS::IAM::Role#Policy.PolicyDocument',
+      'AWS::IAM::User#Policy.PolicyDocument',
+      'AWS::Scheduler::Schedule#Target.RetryPolicy',
+    ]);
+    const dir = new URL('../../fixtures/cfn-schemas/', import.meta.url);
+    const unsorted: string[] = [];
+    const named = new Set<string>();
+    for (const file of readdirSync(dir).filter((name) => name.endsWith('.json'))) {
+      const schema = JSON.parse(readFileSync(new URL(file, dir), 'utf8')) as {
+        resourceType: string;
+        definitionShapes?: Record<string, Record<string, string>>;
+      };
+      const listed = verbatimEchoDriftKeys(schema.resourceType);
+      for (const [definition, members] of Object.entries(schema.definitionShapes ?? {})) {
+        const top = definition === '#top';
+        for (const [key, shape] of Object.entries(members)) {
+          if (shape === 'scalar' || !/Polic(y|ies)/.test(key)) continue;
+          const name = `${schema.resourceType}${top ? '' : `#${definition}`}.${key}`;
+          named.add(name);
+          const isListed = top
+            ? listed.includes(key)
+            : listed.some((path) => path.split('.').slice(1).includes(key));
+          if (!NOT_LISTED.has(name) && !isListed) unsorted.push(name);
+        }
+      }
+    }
+    expect(unsorted).toEqual([]);
+    expect([...NOT_LISTED].filter((name) => !named.has(name))).toEqual([]);
   });
 });
 

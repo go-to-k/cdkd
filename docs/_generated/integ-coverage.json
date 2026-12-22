@@ -1955,6 +1955,7 @@
         "data-pipeline",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-verbatim-readback",
         "dynamodb-autoscaling",
         "dynamodb-fix-forward-orphan",
         "dynamodb-globaltable",
@@ -2019,6 +2020,10 @@
         ],
         "drift-revert-autoscaling": [
           "l2",
+          "literal"
+        ],
+        "drift-verbatim-readback": [
+          "l1",
           "literal"
         ],
         "dynamodb-autoscaling": [
@@ -2280,6 +2285,7 @@
         "cc-protection-flip-eks",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
         "cc-to-sdk-reroute-ecs-service",
@@ -2439,6 +2445,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -2802,6 +2811,7 @@
         "cc-protection-flip-eks",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -2958,6 +2968,9 @@
           "literal"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -3350,6 +3363,7 @@
         "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -3502,6 +3516,9 @@
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -3850,6 +3867,7 @@
         "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
@@ -4004,6 +4022,9 @@
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
@@ -4354,6 +4375,7 @@
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
@@ -4459,6 +4481,9 @@
         ],
         "cc-rds-omissions": [
           "l1"
+        ],
+        "cc-slow-create-default-timeout": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -4785,6 +4810,7 @@
         "cc-rds-omissions",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-4",
         "cc-to-sdk-reroute-ecs-service",
@@ -4980,6 +5006,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -5431,6 +5460,7 @@
         "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -5580,6 +5610,9 @@
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -5925,6 +5958,7 @@
         "cc-rds-omissions",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -5955,6 +5989,7 @@
         "drift-sg-sibling-rules",
         "drift-sibling-recapture-subnet-ipv6",
         "drift-unapplied-update",
+        "drift-verbatim-readback",
         "ec2-association-replace",
         "ec2-eip-instance-association",
         "ec2-instance",
@@ -6136,6 +6171,9 @@
         "cc-scheduled-action-rhp-revert": [
           "l2"
         ],
+        "cc-slow-create-default-timeout": [
+          "l2"
+        ],
         "cc-to-sdk-reroute-common-types": [
           "l1"
         ],
@@ -6228,6 +6266,9 @@
           "literal"
         ],
         "drift-unapplied-update": [
+          "l1"
+        ],
+        "drift-verbatim-readback": [
           "l1"
         ],
         "ec2-association-replace": [
@@ -6610,10 +6651,15 @@
       "resourceType": "AWS::EC2::VPCEndpoint",
       "integs": [
         "cc-to-sdk-reroute-vpc-endpoint",
+        "drift-verbatim-readback",
         "ec2-vpc-endpoint"
       ],
       "signals": {
         "cc-to-sdk-reroute-vpc-endpoint": [
+          "l1",
+          "literal"
+        ],
+        "drift-verbatim-readback": [
           "l1",
           "literal"
         ],
@@ -6642,6 +6688,7 @@
         "cc-protection-flip-eks",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -6800,6 +6847,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -7161,6 +7211,7 @@
         "created-before-failure-revert",
         "cross-region-concurrent-stacks",
         "destroy-data-guard",
+        "drift-verbatim-readback",
         "ecr",
         "ecr-replication-destroy",
         "ecr-scanning",
@@ -7191,6 +7242,10 @@
         ],
         "destroy-data-guard": [
           "l2"
+        ],
+        "drift-verbatim-readback": [
+          "l1",
+          "literal"
         ],
         "ecr": [
           "l2"
@@ -7597,6 +7652,7 @@
       "integs": [
         "cc-to-sdk-reroute-mount-target",
         "drift-revert-vpc",
+        "drift-verbatim-readback",
         "ecs-fargate",
         "efs-immutable-replacement",
         "efs-lambda",
@@ -7613,6 +7669,10 @@
         ],
         "drift-revert-vpc": [
           "l1"
+        ],
+        "drift-verbatim-readback": [
+          "l1",
+          "literal"
         ],
         "ecs-fargate": [
           "l2"
@@ -8088,6 +8148,7 @@
         "cc-to-sdk-reroute-common-types-12",
         "cc-to-sdk-reroute-common-types-4",
         "cc-update-read-back-defaults",
+        "drift-verbatim-readback",
         "eventbridge",
         "eventbridge-archive",
         "eventbus-policy",
@@ -8115,6 +8176,10 @@
         ],
         "cc-update-read-back-defaults": [
           "l1"
+        ],
+        "drift-verbatim-readback": [
+          "l1",
+          "literal"
         ],
         "eventbridge": [
           "l2"
@@ -11184,6 +11249,7 @@
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
         "drift-sdk-unset-keys",
+        "drift-verbatim-readback",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -11197,6 +11263,10 @@
         ],
         "drift-sdk-unset-keys": [
           "l1"
+        ],
+        "drift-verbatim-readback": [
+          "l1",
+          "literal"
         ],
         "logs-delivery": [
           "l1",
@@ -11244,6 +11314,7 @@
         "cc-kept-removal-omission",
         "cc-protection-flip",
         "cc-read-back-resends",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
         "cloudtrail-trail",
@@ -11260,6 +11331,7 @@
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
+        "drift-verbatim-readback",
         "ec2-vpc",
         "ecs-fargate",
         "ecs-service-update-props",
@@ -11329,6 +11401,9 @@
         "cc-read-back-resends": [
           "literal"
         ],
+        "cc-slow-create-default-timeout": [
+          "l2"
+        ],
         "cc-to-sdk-reroute-common-types-12": [
           "l2"
         ],
@@ -11379,6 +11454,10 @@
           "l1"
         ],
         "drift-sibling-query-logging-archive-rule": [
+          "l1",
+          "literal"
+        ],
+        "drift-verbatim-readback": [
           "l1",
           "literal"
         ],
@@ -15238,6 +15317,8 @@
     "AWS::ElasticLoadBalancingV2::ListenerRule",
     "AWS::ElasticLoadBalancingV2::TrustStore",
     "AWS::Elasticsearch::Domain",
+    "AWS::EventSchemas::Registry",
+    "AWS::EventSchemas::Schema",
     "AWS::Events::ApiDestination",
     "AWS::Events::Connection",
     "AWS::Events::EventBusPolicy",
@@ -15252,6 +15333,7 @@
     "AWS::IAM::RolePolicy",
     "AWS::IAM::UserPolicy",
     "AWS::IAM::VirtualMFADevice",
+    "AWS::IVSChat::LoggingConfiguration",
     "AWS::IVSChat::Room",
     "AWS::ImageBuilder::DistributionConfiguration",
     "AWS::ImageBuilder::ImagePipeline",
@@ -15279,10 +15361,15 @@
     "AWS::Logs::MetricFilter",
     "AWS::Logs::ResourcePolicy",
     "AWS::Logs::SubscriptionFilter",
+    "AWS::MSK::Cluster",
     "AWS::MSK::ClusterPolicy",
+    "AWS::MSK::Configuration",
     "AWS::MSK::ServerlessCluster",
     "AWS::MediaLive::CloudWatchAlarmTemplate",
     "AWS::MediaLive::CloudWatchAlarmTemplateGroup",
+    "AWS::MediaPackageV2::Channel",
+    "AWS::MediaPackageV2::ChannelGroup",
+    "AWS::MediaPackageV2::OriginEndpoint",
     "AWS::MediaTailor::PlaybackConfiguration",
     "AWS::MemoryDB::Cluster",
     "AWS::MemoryDB::SubnetGroup",

@@ -217,6 +217,26 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'remove Theme from a Connect workspace, S3Config from a Connect instance storage config or FillerSlate from a linear MediaTailor channel. For types in earlier batch files, remove EbsOptimized from an EC2 instance, FlowSize from a MediaConnect flow or EngineLifecycleSupport from an RDS global cluster.',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-14',
+    file: 'src/provisioning/cc-top-level-removals-batch-14.ts',
+    subject: 'the fourteenth (types A to H) #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals',
+    kind: 'plan-time',
+    measuredOn: '2026-12-22',
+    evidence: '#8040',
+    remeasure:
+      'remove InstructionsDocuments from a B2BI capability, Description from a DAX subnet group or ModelArn from a Comprehend entity recognizer endpoint. For types in earlier batch files, remove SetIdentifier from a weighted Route 53 record or Description from an EventBridge schema.',
+  },
+  {
+    id: 'cc-top-level-removal-refusals-batch-14b',
+    file: 'src/provisioning/cc-top-level-removals-batch-14b.ts',
+    subject: 'the fourteenth (types I to Z) #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals',
+    kind: 'plan-time',
+    measuredOn: '2026-12-22',
+    evidence: '#8040',
+    remeasure:
+      'remove Status from an IoT topic rule destination, SecurityGroups from an S3 Files mount target or Enabled from a Payment Cryptography key.',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:

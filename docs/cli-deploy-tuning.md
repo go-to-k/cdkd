@@ -36,7 +36,7 @@ cdkd deploy MyStack --strict
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--resource-warn-after <duration>` or `<TYPE>=<duration>` | `5m` | Warn when one resource operation runs longer than this. Repeatable. |
-| `--resource-timeout <duration>` or `<TYPE>=<duration>` | `30m` | Abort one resource operation that runs longer than this. Repeatable. |
+| `--resource-timeout <duration>` or `<TYPE>=<duration>` | `30m`; up to 2h 15m [through Cloud Control](#which-limit-applies-to-a-resource) | Abort one resource operation that runs longer than this. Repeatable. |
 | `--prefix-user-supplied-names` | `false` | Prefix physical names you declared with the stack name. |
 | `--no-capture-observed-state` | capture on | Skip recording each resource's current AWS properties as the drift baseline. |
 | `--update-policy`, `--no-update-policy` | skipped | Honor, or skip, the `UpdatePolicy` attributes cdkd supports. |
@@ -155,16 +155,29 @@ If you lower `--resource-timeout` below `5m` and pass no
 
 ### Which limit applies to a resource
 
-A `TYPE=DURATION` override always wins. Without one, cdkd compares your
-default with a minimum it keeps for certain slow types, and uses the larger of
-the two.
+A `TYPE=DURATION` override always wins. Without one, cdkd compares the default
+with a minimum it keeps for certain slow types, and uses the larger of the
+two. The default is the bare duration you pass. If you pass none, it depends
+on how cdkd runs the operation:
+
+| Operation | Default limit |
+| --- | --- |
+| Through an SDK provider | 30 minutes |
+| Through [Cloud Control](supported-resources.md) | The time the type's schema gives the operation (`timeoutInMinutes`), 2 hours if it gives none; never less than 15 minutes or more than 2 hours. cdkd polls for that long, and the limit on the whole operation is 15 minutes longer. An update gets the longest of its create, update and delete. When it replaces the resource, the create and the delete each get their own time. |
+| A nested stack | None. Every resource in the nested stack has its own limit. |
+
+Any value you pass applies to all three, so `--resource-timeout 1h` also ends
+a nested stack that takes longer than an hour in total. To raise the limit of
+one type and keep these defaults, use the `TYPE=DURATION` form.
+
+These are the minimums:
 
 | Types | Built-in minimum |
 | --- | --- |
 | `AWS::CloudFormation::CustomResource` | 1 hour |
 | `AWS::DynamoDB::Table`, `AWS::DynamoDB::GlobalTable` | 30 minutes; 75 minutes for an update |
 | `AWS::RDS::DBCluster` | 60 minutes; 90 minutes for an update |
-| `AWS::EFS::FileSystem` | 45 minutes for creation and updates, since an update can create a replacement. Cloud Control polls a create for up to 30 minutes. |
+| `AWS::EFS::FileSystem` | 45 minutes for creation and updates, since an update can create a replacement. Under a shorter `--resource-timeout`, cdkd still polls a create for up to 30 minutes. |
 | `AWS::EKS::Cluster` | 30 minutes for creation and deletion |
 | `AWS::EC2::VerifiedAccessEndpoint`, `AWS::DirectoryService::MicrosoftAD` | 60 minutes for creation |
 | Slow types such as `AWS::OpenSearchService::Domain`, Redshift, ElastiCache and MemoryDB clusters, and Image Builder images | 60 minutes |
@@ -191,8 +204,17 @@ The minimums exist for these reasons:
   in-place update that cdkd waits out. RDS applies it to the three instances
   one at a time, with a failover, which can take longer than 30 minutes.
 
-The default is `30m` and not `1h` so that one stuck resource of an ordinary
-type does not hold the stack for an hour.
+The default for an SDK provider is `30m` and not `1h` so that one stuck
+resource of an ordinary type does not hold the stack for an hour. A Cloud
+Control operation gets the longer time CloudFormation gives it, because many
+of those types take 15 to 50 minutes when nothing is wrong. Some schemas allow
+36 hours. cdkd stops at 2 hours, so that a stuck resource there does not hold
+the stack for longer than that.
+
+While a Cloud Control operation runs, cdkd logs a `Still waiting` line every 10
+minutes, after `--resource-warn-after` has passed. It names the operation, the time so far and the limit. To stop
+earlier, pass a shorter `--resource-timeout`, or press Ctrl-C twice: the first
+one lets the operation finish.
 
 #### Edge cases
 
@@ -207,10 +229,13 @@ type does not hold the stack for an hour.
   30-minute minimum exists for deletes, but `--resource-timeout 5m` does not
   shorten a table's create or update limit either. Use
   `--resource-timeout AWS::DynamoDB::Table=5m` for that.
-- **The Cloud Control polling limit depends on the operation.** For an EFS
-  file system, cdkd polls a create for up to 30 minutes, including during
-  replacement. An in-place update keeps the usual 15-minute polling limit.
-  A `--resource-timeout` you set above a polling limit raises it.
+- **A short `--resource-timeout` does not shorten Cloud Control polling below
+  15 minutes or the type's minimum.** The limit on the whole operation still
+  ends the deploy at the value you set. A value above the polling limit raises
+  it.
+- **A rollback has only the polling limits.** `cdkd rollback` and the automatic
+  rollback put no limit on the whole operation. Each Cloud Control operation
+  they run ends at its polling limit.
 - **A Cloud Control create stops polling shortly before its time limit** (30
   seconds, or a quarter of a shorter limit), so the failed deploy can record
   the request. The automatic rollback then checks how the create ended before
@@ -218,7 +243,7 @@ type does not hold the stack for an hour.
   resource it made first, unless its `DeletionPolicy` keeps it.
   If cdkd still cannot tell how the create ended, the rollback journal keeps
   the request, and the next `cdkd deploy`, `cdkd destroy` or `cdkd rollback`
-  checks it again.
+  checks it again. One Ctrl-C stops that check and keeps the request.
 
 ### Waits with a limit of their own
 
@@ -229,7 +254,7 @@ wait does not give up before the limit you raised:
 
 | Wait | Limit |
 | --- | --- |
-| Cloud Control create, update and delete status polling | The larger of 15 minutes (or the type's minimum above) and the resolved `--resource-timeout`. |
+| Cloud Control create, update and delete status polling | The default above, 15 minutes to 2 hours. With an explicit `--resource-timeout`: the larger of 15 minutes (or the type's minimum above) and that value. |
 | An SDK provider's wait for its resource's create, update or delete (a NAT gateway or load balancer becoming available, an RDS, DocumentDB or Neptune cluster or instance being deleted, an FSx file system, an EMR cluster, a DynamoDB table or global table, an ElastiCache cache cluster, a Route 53 zone's Accelerated Recovery) | The larger of the wait's own limit and an explicit `--resource-timeout` for the type, ending shortly before the resource's time limit. |
 | A wait for a deleted resource to disappear, and the AppSync schema, VPC endpoint, EventBridge archive, GameLift game server group, SSM document, Connect instance, EventBridge pipe and event source mapping waits, and the DynamoDB table and replica waits for a delete to finish (within the delete's allowance) | Half of an explicit `--resource-timeout`, lower or higher than the wait's own limit. |
 | ECS service steady state (default and `--full-wait`) | The larger of 600 seconds and the resolved `--resource-timeout`. |

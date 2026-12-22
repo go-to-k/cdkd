@@ -92,7 +92,7 @@ export async function destroyCommand(
   }
 
   validateResourceTimeouts(options);
-  setResolvedResourceTimeouts(options.resourceTimeout);
+  setResolvedResourceTimeouts(options.resourceTimeout, options.resourceWarnAfter);
 
   foldRegionOption(options);
   await applyRoleArnIfSet({ roleArn: options.roleArn, region: options.region });

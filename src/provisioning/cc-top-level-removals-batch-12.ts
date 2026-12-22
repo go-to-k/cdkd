@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-12 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -22,6 +23,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::APS::Workspace',
     {
+      LoggingConfiguration: RESET_14,
+      QueryLoggingConfiguration: RESET_14,
       AlertManagerDefinition: RESET_12,
       Alias: RESET_12,
       Tags: RESET_12,
@@ -50,6 +53,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::BCM::Dashboard',
     {
+      Widgets: refused14(
+        'CloudFormation requires Widgets on update',
+        'keep Widgets in the template'
+      ),
       Description: RESET_12,
       Name: refused12(
         'CloudFormation and Cloud Control both require Name on update',
@@ -71,7 +78,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   ],
   [
     'AWS::CleanRooms::Membership',
-    { DefaultJobResultConfiguration: KEPT_13, DefaultResultConfiguration: KEPT_13, Tags: RESET_12 },
+    {
+      JobLogStatus: KEPT_14,
+      DefaultJobResultConfiguration: KEPT_13,
+      DefaultResultConfiguration: KEPT_13,
+      Tags: RESET_12,
+    },
   ],
   ['AWS::Connect::AgentStatus', { Description: KEPT_12, DisplayOrder: KEPT_12, Tags: RESET_12 }],
   ['AWS::Connect::ContactFlow', { Description: KEPT_12, Tags: RESET_12 }],
@@ -126,6 +138,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::Connect::SecurityProfile',
     {
+      AllowedAccessControlHierarchyGroupId: KEPT_14,
+      AllowedAccessControlTags: refused14(
+        'Connect rejects tag-restricted resources without access control tags, even when both are removed together',
+        'keep AllowedAccessControlTags in the template',
+        { onlyWhileDeclared: ['TagRestrictedResources'] }
+      ),
+      GranularAccessControlConfiguration: KEPT_14,
       HierarchyRestrictedResources: KEPT_13,
       TagRestrictedResources: KEPT_13,
       Description: KEPT_12,
@@ -136,6 +155,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::Connect::Workspace',
     {
+      Pages: RESET_14,
       Associations: RESET_13,
       Theme: refused13(
         'Amazon Connect rejects a workspace theme update without a theme',
@@ -169,9 +189,22 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
       Username: KEPT_12,
     },
   ],
-  ['AWS::DevOpsAgent::AgentSpace', { Description: KEPT_12, Locale: KEPT_12, Tags: RESET_12 }],
+  [
+    'AWS::DevOpsAgent::AgentSpace',
+    { Preferences: RESET_14, Description: KEPT_12, Locale: KEPT_12, Tags: RESET_12 },
+  ],
   ['AWS::EntityResolution::IdNamespace', { Description: KEPT_12, Tags: RESET_12 }],
-  ['AWS::EntityResolution::MatchingWorkflow', { Description: KEPT_12, Tags: RESET_12 }],
+  [
+    'AWS::EntityResolution::MatchingWorkflow',
+    {
+      IncrementalRunConfig: refused14(
+        'Entity Resolution requires IncrementalRunConfig when it updates an incremental workflow',
+        'keep IncrementalRunConfig in the template'
+      ),
+      Description: KEPT_12,
+      Tags: RESET_12,
+    },
+  ],
   [
     'AWS::EventsV2::EventBus',
     { Description: RESET_12, StorageConfiguration: RESET_12, Tags: RESET_12 },
@@ -179,6 +212,21 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::ImageBuilder::ImagePipeline',
     {
+      ContainerRecipeArn: refused14(
+        'an image pipeline needs either ImageRecipeArn or ContainerRecipeArn',
+        'keep ContainerRecipeArn, or declare ImageRecipeArn in the same deploy',
+        { onlyWhileUndeclared: ['ImageRecipeArn'] }
+      ),
+      ImageRecipeArn: refused14(
+        'an image pipeline needs either ImageRecipeArn or ContainerRecipeArn',
+        'keep ImageRecipeArn, or declare ContainerRecipeArn in the same deploy',
+        { onlyWhileUndeclared: ['ContainerRecipeArn'] }
+      ),
+      InfrastructureConfigurationArn: refused14(
+        'CloudFormation requires InfrastructureConfigurationArn on update',
+        'keep InfrastructureConfigurationArn in the template'
+      ),
+      Workflows: RESET_14,
       Description: RESET_12,
       DistributionConfigurationArn: RESET_12,
       EnhancedImageMetadataEnabled: RESET_12,
@@ -199,6 +247,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::IoT::Command',
     {
+      MandatoryParameters: KEPT_14,
       Deprecated: KEPT_13,
       Description: KEPT_12,
       DisplayName: KEPT_12,
@@ -237,16 +286,40 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   ['AWS::IoT::TopicRule', { Tags: RESET_12 }],
   [
     'AWS::IoTTwinMaker::ComponentType',
-    { Description: RESET_12, IsSingleton: RESET_12, PropertyDefinitions: RESET_12, Tags: RESET_12 },
+    {
+      CompositeComponentTypes: RESET_14,
+      Description: RESET_12,
+      IsSingleton: RESET_12,
+      PropertyDefinitions: RESET_12,
+      Tags: RESET_12,
+    },
   ],
-  ['AWS::IoTTwinMaker::Entity', { Description: KEPT_12, Tags: RESET_12 }],
-  ['AWS::IoTTwinMaker::Scene', { Description: KEPT_12, Tags: RESET_12 }],
+  [
+    'AWS::IoTTwinMaker::Entity',
+    {
+      Components: KEPT_14,
+      CompositeComponents: RESET_14,
+      EntityName: refused14(
+        'CloudFormation requires EntityName on update',
+        'keep EntityName in the template'
+      ),
+      ParentEntityId: RESET_14,
+      Description: KEPT_12,
+      Tags: RESET_12,
+    },
+  ],
+  [
+    'AWS::IoTTwinMaker::Scene',
+    { Capabilities: KEPT_14, SceneMetadata: KEPT_14, Description: KEPT_12, Tags: RESET_12 },
+  ],
   ['AWS::IoTTwinMaker::Workspace', { Description: KEPT_12, Tags: RESET_12 }],
   ['AWS::IoTWireless::Destination', { Description: KEPT_12, RoleArn: KEPT_12, Tags: RESET_12 }],
   ['AWS::MediaConnect::DestinationEndpoint', { Description: KEPT_12, Tags: RESET_12 }],
   [
     'AWS::MediaConnect::Flow',
     {
+      MediaStreams: RESET_14,
+      VpcInterfaces: RESET_14,
       EncodingConfig: KEPT_13,
       FlowSize: refused13(
         'MediaConnect cannot change the FlowSize of an existing flow',
@@ -268,6 +341,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::MediaConnect::FlowOutput',
     {
+      RouterIntegrationState: KEPT_14,
+      RouterIntegrationTransitEncryption: KEPT_14,
+      RtmpPushSettings: KEPT_14,
+      VpcInterfaceAttachment: RESET_14,
       CidrAllowList: KEPT_13,
       Destination: KEPT_13,
       Encryption: RESET_13,
@@ -292,6 +369,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_12: ReadonlyArray<
   [
     'AWS::MediaConnect::RouterInput',
     {
+      TransitEncryption: KEPT_14,
       ContentQualityAnalysisConfiguration: KEPT_12,
       MaintenanceConfiguration: KEPT_12,
       Tags: RESET_12,

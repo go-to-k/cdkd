@@ -56,6 +56,10 @@ vi.mock('../../../src/utils/logger.js', () => ({
 }));
 
 import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
+import {
   CloudControlProvider,
   CloudControlOperationFailedError,
   CloudControlWaitAbandonedError,
@@ -126,6 +130,8 @@ function commandNames(): string[] {
 }
 
 describe('CloudControlProvider.waitForOperation transport fence (#3236)', () => {
+  afterEach(() => clearResolvedResourceTimeouts());
+
   let provider: CloudControlProvider;
   let now: number;
   let sleeps: number[];
@@ -948,6 +954,7 @@ describe('CloudControlProvider.waitForOperation transport fence (#3236)', () => 
     it('interpolates the cause on the DEADLINE arm too, when an outage is still open when the budget runs out', async () => {
       // 85 polls leave less than the 120s grace in the 15-min budget, so the outage ends via the
       // deadline arm; the pass window is 82-93.
+      setResolvedResourceTimeouts({ globalMs: 15 * 60_000 });
       const statuses: unknown[] = [];
       for (let i = 0; i < 85; i++) statuses.push({ OperationStatus: 'IN_PROGRESS' });
       statuses.push(neverClears('getaddrinfo EAI_AGAIN cloudcontrolapi', 'EAI_AGAIN'));
@@ -968,6 +975,7 @@ describe('CloudControlProvider.waitForOperation transport fence (#3236)', () => 
     });
 
     it('reports a NON-Error open outage on the deadline arm instead of dropping it', async () => {
+      setResolvedResourceTimeouts({ globalMs: 15 * 60_000 });
       const statuses: unknown[] = [];
       for (let i = 0; i < 85; i++) statuses.push({ OperationStatus: 'IN_PROGRESS' });
       statuses.push(rejectWith({ code: 'EAI_AGAIN', message: 'getaddrinfo EAI_AGAIN secret-host' }));

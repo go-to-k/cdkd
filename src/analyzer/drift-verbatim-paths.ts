@@ -3,7 +3,8 @@ import { sortPolicyValues } from './drift-unordered-policy-normalize.js';
 
 /**
  * Add a type only after measuring that its readback adds no key except the default of an omitted
- * `Version`; entries must be top-level property names.
+ * `Version`. Name a nested document by its path, and the block holding it only
+ * if that block holds nothing AWS may add.
  */
 const VERBATIM_ECHO_DRIFT_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::IAM::Role': ['AssumeRolePolicyDocument'],
@@ -17,6 +18,21 @@ const VERBATIM_ECHO_DRIFT_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::SNS::TopicPolicy': ['PolicyDocument'],
   'AWS::KMS::Key': ['KeyPolicy'],
   'AWS::SecretsManager::ResourcePolicy': ['ResourcePolicy'],
+  'AWS::ECR::Repository': ['RepositoryPolicyText'],
+  'AWS::EFS::FileSystem': ['FileSystemPolicy'],
+  'AWS::Events::EventBus': ['Policy'],
+  'AWS::EC2::VPCEndpoint': ['PolicyDocument'],
+  'AWS::Logs::LogGroup': ['ResourcePolicyDocument'],
+  'AWS::Logs::DeliveryDestination': [
+    'DeliveryDestinationPolicy',
+    'DeliveryDestinationPolicy.DeliveryDestinationPolicy',
+  ],
+  'AWS::OpenSearchService::Domain': ['AccessPolicies'],
+  'AWS::DynamoDB::Table': [
+    'ResourcePolicy',
+    'ResourcePolicy.PolicyDocument',
+    'StreamSpecification.ResourcePolicy.PolicyDocument',
+  ],
 };
 
 const NONE: readonly string[] = [];

@@ -379,9 +379,19 @@ function recordedTargetArn(target: DeleteOrderingResource): string | undefined {
   }
 }
 
+/** The id a holder names when the physical id has another form. */
+function otherTargetId(target: DeleteOrderingResource): string | undefined {
+  if (target.resourceType !== 'AWS::EC2::EIP') return apiGatewayTargetId(target);
+  // <public ip>|<allocation id>, or only the allocation id with the address in PublicIp.
+  const id = target.physicalId;
+  if (typeof id !== 'string') return undefined;
+  const ip = id.includes('|') ? id.slice(0, id.indexOf('|')) : target.attributes?.['PublicIp'];
+  return typeof ip === 'string' ? ip : undefined;
+}
+
 export function projectCleanupTarget(target: DeleteOrderingResource): CleanupTarget {
   const arn = recordedTargetArn(target);
-  const scoped = target[cleanupApiTarget] ?? apiGatewayTargetId(target);
+  const scoped = target[cleanupApiTarget] ?? otherTargetId(target);
   return {
     ...(arn !== undefined && { [cleanupTargetArn]: arn }),
     ...(scoped !== undefined && { [cleanupApiTarget]: scoped }),
@@ -392,8 +402,12 @@ function targetReferenceKeys(target: DeleteOrderingResource): string[] {
   const id = target.physicalId;
   if (typeof id !== 'string') return [];
   const keys = [typedId(target.resourceType, id)];
-  const scoped = target[cleanupApiTarget] ?? apiGatewayTargetId(target);
+  const scoped = target[cleanupApiTarget] ?? otherTargetId(target);
   if (scoped !== undefined) keys.push(typedId(target.resourceType, scoped));
+  // DMS stores a subnet group name in lower case; the record may keep the template's spelling.
+  if (target.resourceType === 'AWS::DMS::ReplicationSubnetGroup' && id !== id.toLowerCase()) {
+    keys.push(typedId(target.resourceType, id.toLowerCase()));
+  }
   const arn = id.startsWith('arn:') ? canonicalArn(id) : recordedTargetArn(target);
   if (arn !== undefined) {
     keys.push(arn);
@@ -412,15 +426,120 @@ export function namesRetainedTarget(
 const SG: readonly [string, RegExp] = ['AWS::EC2::SecurityGroup', /^sg-[a-f0-9]+$/];
 const SUBNET: readonly [string, RegExp] = ['AWS::EC2::Subnet', /^subnet-[a-f0-9]+$/];
 const CERT: readonly [string, RegExp] = ['AWS::Transfer::Certificate', /^cert-[a-f0-9]+$/];
+const DOMAIN: readonly [string, RegExp] = ['AWS::SecurityAgent::TargetDomain', /^td-[a-f0-9-]+$/];
 const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, RegExp]>>([
+  ['AWS::AmazonMQ::Broker', new Map([['SecurityGroups', SG]])],
   ['AWS::DocDB::DBCluster', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::DMS::ReplicationInstance', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::EC2::ClientVpnEndpoint', new Map([['SecurityGroupIds', SG]])],
   ['AWS::ElastiCache::CacheCluster', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::ElastiCache::ServerlessCache', new Map([['SecurityGroupIds', SG]])],
   ['AWS::MemoryDB::Cluster', new Map([['SecurityGroupIds', SG]])],
   ['AWS::RDS::DBProxy', new Map([['VpcSecurityGroupIds', SG]])],
   ['AWS::RDS::DBProxyEndpoint', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::Redshift::Cluster', new Map([['VpcSecurityGroupIds', SG]])],
   ['AWS::SageMaker::Domain', new Map([['SubnetIds', SUBNET]])],
+  ['AWS::SecurityAgent::AgentSpace', new Map([['TargetDomainIds', DOMAIN]])],
   ['AWS::Transfer::Profile', new Map([['CertificateIds', CERT]])],
 ]);
+
+type ArnPath = readonly [targetType: string, ...members: string[]];
+/** Kept properties that hold the ARNs of one type in members, or (no member) in the value itself. */
+const RETAINED_ARN_PATHS = new Map<string, ReadonlyMap<string, readonly ArnPath[]>>([
+  [
+    'AWS::ElasticLoadBalancingV2::Listener',
+    new Map<string, readonly ArnPath[]>([
+      ['MutualAuthentication', [['AWS::ElasticLoadBalancingV2::TrustStore', 'TrustStoreArn']]],
+    ]),
+  ],
+  [
+    'AWS::Elasticsearch::Domain',
+    new Map<string, readonly ArnPath[]>([
+      [
+        'DomainEndpointOptions',
+        [['AWS::CertificateManager::Certificate', 'CustomEndpointCertificateArn']],
+      ],
+    ]),
+  ],
+  [
+    'AWS::OpenSearchService::Domain',
+    new Map<string, readonly ArnPath[]>([
+      [
+        'DomainEndpointOptions',
+        [['AWS::CertificateManager::Certificate', 'CustomEndpointCertificateArn']],
+      ],
+    ]),
+  ],
+  [
+    'AWS::IVSChat::Room',
+    new Map<string, readonly ArnPath[]>([
+      ['LoggingConfigurationIdentifiers', [['AWS::IVSChat::LoggingConfiguration']]],
+    ]),
+  ],
+  [
+    'AWS::MSK::Cluster',
+    new Map<string, readonly ArnPath[]>([
+      ['ConfigurationInfo', [['AWS::MSK::Configuration', 'Arn']]],
+    ]),
+  ],
+  [
+    'AWS::NetworkSecurityManager::Deployment',
+    new Map<string, readonly ArnPath[]>([
+      ['AssociatedPolicyList', [['AWS::NetworkSecurityManager::Policy', 'PolicyArn']]],
+      ['AssociatedScopeList', [['AWS::NetworkSecurityManager::Scope', 'ScopeArn']]],
+    ]),
+  ],
+  [
+    'AWS::NetworkSecurityManager::Policy',
+    new Map<string, readonly ArnPath[]>([
+      [
+        'AssociatedTemplateAndRuleList',
+        [
+          ['AWS::NetworkSecurityManager::Template', 'TemplateArn'],
+          ['AWS::NetworkSecurityManager::Rule', 'RuleArn'],
+        ],
+      ],
+    ]),
+  ],
+  [
+    'AWS::NetworkSecurityManager::Template',
+    new Map<string, readonly ArnPath[]>([
+      ['AssociatedRuleList', [['AWS::NetworkSecurityManager::Rule', 'RuleArn']]],
+    ]),
+  ],
+  [
+    'AWS::Transfer::Connector',
+    new Map<string, readonly ArnPath[]>([
+      [
+        'EgressConfig',
+        [['AWS::VpcLattice::ResourceConfiguration', 'VpcLattice', 'ResourceConfigurationArn']],
+      ],
+    ]),
+  ],
+]);
+
+/** Kept references whose name does not end in Id(s) or Arn(s). */
+const RETAINED_OTHER_KEYS: ReadonlyMap<string, string> = new Map([
+  ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier'],
+  ['AWS::Redshift::Cluster', 'ElasticIp'],
+]);
+
+function addArnsAt(
+  result: Set<string>,
+  type: string,
+  value: unknown,
+  path: readonly string[]
+): void {
+  if (Array.isArray(value)) {
+    for (const item of value) addArnsAt(result, type, item, path);
+  } else if (path.length > 0) {
+    if (typeof value === 'object' && value !== null) {
+      addArnsAt(result, type, (value as Record<string, unknown>)[path[0]!], path.slice(1));
+    }
+  } else if (typeof value === 'string' && value.startsWith('arn:')) {
+    result.add(typedId(type, canonicalArn(value)));
+  }
+}
 
 /** Keep ARNs intact: extracting an id could select another account's or region's key. */
 function addRetainedId(
@@ -436,9 +555,42 @@ function addRetainedId(
     }
     return;
   }
+  const paths = RETAINED_ARN_PATHS.get(resource.resourceType)?.get(key);
+  if (paths) {
+    for (const [type, ...members] of paths) addArnsAt(result, type, value, members);
+    return;
+  }
   if (typeof value !== 'string') return;
   switch (`${resource.resourceType}.${key}`) {
+    // The value is the bare group id; the group records an ARN of the same Connect instance.
+    case 'AWS::Connect::SecurityProfile.AllowedAccessControlHierarchyGroupId': {
+      const instance =
+        /^(arn:[^:]+:connect:[^:]+:[^:]+:instance\/[a-f0-9-]+)\/security-profile\//.exec(
+          resource.physicalId ?? ''
+        )?.[1];
+      if (instance !== undefined && /^[a-f0-9-]{36}$/.test(value)) {
+        result.add(typedId('AWS::Connect::UserHierarchyGroup', `${instance}/agent-group/${value}`));
+      }
+      break;
+    }
+    case 'AWS::DMS::InstanceProfile.SubnetGroupIdentifier':
+      if (/^[a-z0-9._-]+$/i.test(value)) {
+        result.add(typedId('AWS::DMS::ReplicationSubnetGroup', value.toLowerCase()));
+      }
+      break;
+    case 'AWS::Redshift::Cluster.ElasticIp':
+      if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) result.add(typedId('AWS::EC2::EIP', value));
+      break;
+    case 'AWS::EC2::ClientVpnEndpoint.VpcId':
+      if (/^vpc-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::VPC', value));
+      break;
+    case 'AWS::Route53Resolver::ResolverRule.ResolverEndpointId':
+      if (/^rslvr-(?:in|out)-[a-z0-9]+$/.test(value)) {
+        result.add(typedId('AWS::Route53Resolver::ResolverEndpoint', value));
+      }
+      break;
     case 'AWS::EC2::VPNConnection.TransitGatewayId':
+    case 'AWS::NetworkFirewall::Firewall.TransitGatewayId':
       if (/^tgw-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::TransitGateway', value));
       break;
     case 'AWS::EC2::VPNConnection.VpnGatewayId':
@@ -478,10 +630,12 @@ function addRetainedId(
     case 'AWS::EC2::Instance.HostId':
       if (/^h-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::Host', value));
       break;
+    case 'AWS::DocDB::DBCluster.MasterUserSecretKmsKeyId':
     case 'AWS::KinesisVideo::Stream.KmsKeyId':
     case 'AWS::Logs::LogAnomalyDetector.KmsKeyId':
     case 'AWS::RDS::DBCluster.PerformanceInsightsKmsKeyId':
     case 'AWS::RDS::DBInstance.PerformanceInsightsKMSKeyId':
+    case 'AWS::Redshift::Cluster.KmsKeyId':
     case 'AWS::RedshiftServerless::Namespace.KmsKeyId':
     case 'AWS::SecretsManager::Secret.KmsKeyId':
       if (
@@ -519,7 +673,11 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
       result.add(typedId(...child));
       continue;
     }
-    if (/ids?$/i.test(key)) {
+    if (
+      /ids?$|^SecurityGroups$/i.test(key) ||
+      RETAINED_ARN_PATHS.get(resource.resourceType)?.has(key) ||
+      RETAINED_OTHER_KEYS.get(resource.resourceType) === key
+    ) {
       addRetainedId(result, resource, key, value);
       continue;
     }

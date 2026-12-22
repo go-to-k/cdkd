@@ -276,9 +276,10 @@ Two cases are never replayed:
 
 Polling is a different mechanism from the retry above. It waits for an
 accepted operation to finish, on a `1s, 1.5s, 2.25s, 3.4s, 5.1s, 7.6s, 10s`
-schedule (a 1.5x multiplier capped at 10s), against a 15-minute deadline. The
-deadline is longer for known-slow types such as OpenSearch domains and RDS,
-Redshift and ElastiCache clusters.
+schedule (a 1.5x multiplier capped at 10s), for the time the resource type's
+schema gives the operation: 15 minutes to 2 hours, and 2 hours when the schema
+gives none. See
+[which limit applies](cli-deploy-tuning.md#which-limit-applies-to-a-resource).
 
 When cdkd cannot reach Cloud Control, the AWS SDK retries a few times and cdkd
 re-polls the same request token for up to two more minutes. For the

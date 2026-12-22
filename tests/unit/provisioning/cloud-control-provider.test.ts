@@ -2289,7 +2289,7 @@ describe('CloudControlProvider create: failed-create remnant cleanup', () => {
   });
 });
 
-describe('CloudControlProvider waitForOperation timeout cap (slow-type floor)', () => {
+describe('CloudControlProvider waitForOperation timeout cap (#8869)', () => {
   let provider: CloudControlProvider;
 
   beforeEach(() => {
@@ -2319,25 +2319,25 @@ describe('CloudControlProvider waitForOperation timeout cap (slow-type floor)', 
     });
   }
 
-  it('aborts a normal-type DELETE at the 15-min default cap', async () => {
+  it('aborts a DELETE whose handler states no timeout at the 2-hour default', async () => {
     wireDeleteNeverCompletes();
     const rejection = expect(
       provider.delete('MyTopic', 'arn:aws:sns:us-east-1:123:t', 'AWS::SNS::Topic', {}, {
         expectedRegion: 'us-east-1',
       })
-    ).rejects.toThrow(/after 900s/);
-    // Flush the poll loop past the 15-min default cap; advanceTimersByTimeAsync
+    ).rejects.toThrow(/after 7200s/);
+    // Flush the poll loop past the cap; advanceTimersByTimeAsync
     // resolves the interleaved sleep + send microtasks as it advances.
-    await vi.advanceTimersByTimeAsync(15 * 60 * 1000 + 5000);
+    await vi.advanceTimersByTimeAsync(120 * 60 * 1000 + 15_000);
     await rejection;
   });
 
-  it('does NOT abort a slow-type DELETE at 15 min, and aborts at the lifted 60-min floor', async () => {
+  it('waits as long as the handler states when that is under the ceiling', async () => {
     wireDeleteNeverCompletes();
     let settled = false;
     let message = '';
     const p = provider
-      .delete('MyDomain', 'my-domain', 'AWS::OpenSearchService::Domain', {}, {
+      .delete('MyCluster', 'arn:msk', 'AWS::MSK::Cluster', {}, {
         expectedRegion: 'us-east-1',
       })
       .catch((e: Error) => {
@@ -2345,17 +2345,14 @@ describe('CloudControlProvider waitForOperation timeout cap (slow-type floor)', 
         message = e.message;
       });
 
-    // Well past the 15-min default cap but under the 60-min slow-type floor:
-    // the OpenSearch domain delete must still be polling, not timed out.
+    // The MSK cluster's delete handler states 30 minutes.
     await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
     expect(settled).toBe(false);
 
-    // Past the 60-min floor: now it aborts, and the message reflects the
-    // lifted cap (3600s), not the flat 900s default.
-    await vi.advanceTimersByTimeAsync(45 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(11 * 60 * 1000);
     await p;
     expect(settled).toBe(true);
-    expect(message).toMatch(/after 3600s/);
+    expect(message).toMatch(/after 1800s/);
   });
 });
 

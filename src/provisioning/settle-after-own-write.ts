@@ -113,6 +113,23 @@ export function efsPolicyMatchesDeclared(
   );
 }
 
+/** `aws` without the `Resource` EFS added where `baseline` holds a statement without one. */
+export function withoutEfsAddedResource(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  fileSystemId?: string
+): Record<string, unknown> {
+  const answer = aws['FileSystemPolicy'];
+  if (resourceType !== 'AWS::EFS::FileSystem' || typeof answer !== 'object' || answer === null) {
+    return aws;
+  }
+  return {
+    ...aws,
+    FileSystemPolicy: withoutAddedResource(answer, baseline['FileSystemPolicy'], fileSystemId),
+  };
+}
+
 function withoutAddedResource(
   answer: unknown,
   declared: unknown,

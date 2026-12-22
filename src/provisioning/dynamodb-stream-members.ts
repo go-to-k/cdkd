@@ -1,5 +1,6 @@
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { configStringRefusal, requireConfigObject } from './config-shape.js';
+import { policyDocumentMatchesDeclared } from './settle-after-own-write.js';
 
 export const STREAM_SPECIFICATION_KEY = 'StreamSpecification';
 export const STREAM_POLICY_KEY = 'ResourcePolicy';
@@ -192,14 +193,8 @@ export function reverseMapStreamPolicy(
     return { PolicyDocument: livePolicy };
   }
   if (typeof declared !== 'string') return { PolicyDocument: parsed };
-  let declaredParsed: unknown;
-  try {
-    declaredParsed = JSON.parse(declared);
-  } catch {
-    return { PolicyDocument: livePolicy };
-  }
   return {
-    PolicyDocument: canonicalJson(declaredParsed) === canonicalJson(parsed) ? declared : livePolicy,
+    PolicyDocument: policyDocumentMatchesDeclared(livePolicy, declared) ? declared : livePolicy,
   };
 }
 
@@ -210,11 +205,7 @@ export function streamPolicyMatchesDeclared(
 ): boolean {
   const declared = readStreamPolicy(desiredBlock);
   if (declared.kind !== 'usable' || livePolicy === undefined) return false;
-  try {
-    return canonicalJson(JSON.parse(livePolicy)) === canonicalJson(JSON.parse(declared.document));
-  } catch {
-    return false;
-  }
+  return policyDocumentMatchesDeclared(livePolicy, declared.document);
 }
 
 export function declaredStreamPolicyMember(

@@ -243,7 +243,7 @@ listing the bucket's prefixes.
 | `--purge-events` | off | After a clean destroy, also delete the stack's deployment-event history. |
 | `--allow-unsupported-types <types>` | — | Comma-separated resource types to attempt through Cloud Control although cdkd reports them unsupported. |
 | `--resource-warn-after <duration>` | `5m` | Warn when one resource delete runs long. Repeatable, and accepts `TYPE=DURATION`. |
-| `--resource-timeout <duration>` | `30m` | Abort one resource delete that runs long. Repeatable, and accepts `TYPE=DURATION`. |
+| `--resource-timeout <duration>` | [`30m`, longer through Cloud Control](cli-deploy-tuning.md#which-limit-applies-to-a-resource) | Abort one resource delete that runs long. Repeatable, and accepts `TYPE=DURATION`. |
 | `-a`, `--app <command>` | `cdk.json` / `CDKD_APP` | CDK app command, or a pre-synthesized cloud assembly directory. |
 | `--output <path>` | `cdk.out` | Synthesis output directory. |
 | `--state-bucket <bucket>` | `CDKD_STATE_BUCKET` / `cdk.json` | S3 bucket holding the state records. |

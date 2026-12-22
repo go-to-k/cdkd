@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-4 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_14 } from './cc-top-level-removals-batch-14.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -145,6 +146,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
   ['AWS::Location::RouteCalculator', { Description: KEPT, Tags: RESET }],
   [
     'AWS::Location::Tracker',
-    { Description: KEPT, EventBridgeEnabled: KEPT, PositionFiltering: KEPT, Tags: RESET },
+    {
+      KmsKeyEnableGeospatialQueries: KEPT_14,
+      Description: KEPT,
+      EventBridgeEnabled: KEPT,
+      PositionFiltering: KEPT,
+      Tags: RESET,
+    },
   ],
 ];
