@@ -126,7 +126,7 @@ the resource:
 | --- | --- |
 | `reverted` | AWS accepted the update. |
 | `not applied by AWS` | AWS accepted the update, but the re-read still shows the drift on a property the revert sent, and AWS does not hold the value sent there. Also counted in `reverted`. |
-| `withheld by cdkd` | The re-read still differs where cdkd left a value out on purpose (a Redshift cluster's `LoggingProperties` while logging is off, among others); the line names why. Also counted in `reverted`. |
+| `withheld by cdkd` | The re-read still differs, or could not compare the resource, where cdkd left a value out on purpose (a Redshift cluster's `LoggingProperties` while logging is off, or a member AWS cannot clear in place, among others); the line names why. Also counted in `reverted`. |
 | `not verified` | The re-read could not compare the resource. Also counted in `reverted`; does not change the exit code. |
 | `differ where nothing drifted before` | The re-read differs from cdkd state on a property that did not drift before the revert: a value the revert sent that AWS stores differently, or a change made outside cdkd meanwhile. Also counted in `reverted`; does not change the exit code. |
 | `failed` | The AWS update call failed. |
@@ -150,7 +150,9 @@ What to do for each:
   that still differ. The service ignored the value it was sent, so running
   `--revert` again sends the same update. This is usually a cdkd bug; please
   report it. A property that drifted elsewhere on the resource after the
-  revert does not count.
+  revert does not count. The exception is a member of a declared block that was
+  unset when cdkd recorded the resource and has not been measured yet: declare
+  the value you want, or keep the live one with `cdkd drift --accept`.
 - **`not verified`** is printed as
   `? <stack>/<id> (<type>): reverted, but cdkd could not verify it: ...`. Run
   `cdkd drift` to check the resource.
@@ -301,6 +303,33 @@ value out of band, reverting, and reading it back.
   `update-not-supported`; the run exits 2. Declare the value you want in your
   template and deploy, or keep the live value with `cdkd drift --accept`.
   Other resources in the run are still reverted.
+
+The same applies one level down, to a member of a block your template does
+declare, such as `MaxAge` in an HTTP API's `CorsConfiguration`. Most APIs keep
+a member the update leaves out, so removing it is not enough:
+
+- Where a value was measured to clear the member, the revert writes it. An
+  HTTP API's CORS `MaxAge` goes to `0`, an Auto Scaling group's
+  `SpotMaxPrice` to an empty value, and a cache policy's `Comment` to an empty
+  value. If AWS then reads that value back, drift treats it as unset.
+- Where only its own API call clears it, the revert makes that call. For
+  example, cdkd deletes an HTTP API route's settings and sends the recorded
+  ones. The route uses the stage's default settings between the two calls.
+  If the second call fails, cdkd names the route: run `cdkd drift --revert` again.
+- Where AWS cannot clear it in place, or only with a call that disrupts the
+  resource or that cdkd does not make, cdkd leaves the member as it is, reverts
+  the rest of the resource, and reports `withheld by cdkd` with the reason.
+  Firehose cannot turn S3 backup off, and a lifecycle hook's `RoleARN` goes
+  away only when the hook is deleted.
+- Any other member is left out of the update. If AWS keeps it, the revert
+  reports `not applied by AWS`.
+
+Drift does not report every member set outside cdkd, and the revert leaves one it
+does not report. Most of these are compared once your template declares them,
+such as a DynamoDB table's `WarmThroughput` and a REST API stage's
+`MethodSettings` members.
+
+A member your template declares is never cleared this way.
 
 ### When another resource may manage a property
 

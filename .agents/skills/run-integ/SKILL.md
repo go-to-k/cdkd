@@ -90,12 +90,17 @@ verify, clean up.
    (unless `--purge-events`) and its `retained.json` tombstone. **Except a
    `lock.json` whose `expiresAt` is in the future: a LIVE peer on the same
    fixture** — wait, re-scan. Expired: a killed run's orphan. The LAST call
-   before step 5 — its OWN call, read before step 5's launch is sent (chained
-   into the launch, it missed a peer's live `lambda` run, #8042) — re-runs the
+   before step 5 — its OWN call, read before step 5's launch is sent — re-runs the
    S3 listing (earlier scans go stale, #4080) and,
    as a peer between commands or not yet deployed holds no lock, checks this host: a
    `pgrep -f verify.sh` PID whose cwd (`lsof -a -p <pid> -d cwd`) ends
-   in `tests/integration/<test-name>` is a live peer — wait for it to exit.
+   in `tests/integration/<test-name>` is a live peer — wait for it to exit. A
+   peer that keeps re-running it destroys your stack mid-run: take another region
+   the header allows AND your own bucket (below). The region alone is unsafe:
+   `cdkd drift` fails with `state in multiple regions`, and a cleanup's
+   `state destroy` without `--stack-region` can delete the peer's stack. Role hits
+   in the scans may then be the peer's: delete only what your run's state recorded.
+   A fixture that hard-codes a global name (role, bucket) has to wait.
 
    **A fixture whose assertion runs through the journaled-orphan settle,
    `cdkd rollback` or `cdkd destroy` reads EVERY stack's record under its state

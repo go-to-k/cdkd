@@ -257,6 +257,80 @@ describe('cdkd drift --revert verifies each reverted resource (go-to-k/cdkd#7025
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
+  it('a member withheld by sending its live value back is reported as withheld, not as reverted (go-to-k/cdkd#8846)', async () => {
+    const destination = (interval: number, backup?: string) => ({
+      ExtendedS3DestinationConfiguration: {
+        S3BackupMode: backup === undefined ? 'Disabled' : 'Enabled',
+        BufferingHints: { IntervalInSeconds: interval },
+        ...(backup !== undefined && { S3BackupConfiguration: { BucketARN: backup } }),
+      },
+    });
+    const recorded = destination(300);
+    mockGetState.mockResolvedValue(
+      stateWith({
+        physicalId: 'esm-1',
+        resourceType: 'AWS::KinesisFirehose::DeliveryStream',
+        properties: recorded,
+        observedProperties: recorded,
+      })
+    );
+    const provider = providerReading(destination(90, 'arn:b'), destination(300, 'arn:b'));
+    mockRegistryGetProvider.mockReturnValue(provider);
+    await runRevert();
+    expect((provider.update.mock.calls as unknown[][])[0]?.[3]).toEqual(
+      destination(300, 'arn:b')
+    );
+    expect(text(errorSpy)).toContain(
+      'not reverted — cdkd withheld it: Firehose cannot turn S3 backup off once it is on. ' +
+        'Replace the delivery stream to turn it off. A re-read'
+    );
+    expect(text(infoSpy)).toContain('Revert summary: 1 reverted, 1 withheld by cdkd.');
+  });
+
+  it.each([
+    ['fails', undefined],
+    ['holds nothing to compare', {}],
+  ])('a withheld member is reported when the re-read %s (go-to-k/cdkd#8846)', async (how, reread) => {
+    const reason = 'a test reason. Set it by hand.';
+    const provider = providerReading(DRIFTED);
+    provider.readCurrentState.mockImplementationOnce(async () => ({ ...DRIFTED }));
+    provider.readCurrentState.mockImplementation(async () => {
+      if (reread === undefined) throw new Error('denied');
+      return undefined;
+    });
+    provider.update.mockImplementation(async () => ({
+      physicalId: 'esm-1',
+      wasReplaced: false,
+      withheld: [{ path: 'MaximumRetryAttempts', reason }],
+    }));
+    mockRegistryGetProvider.mockReturnValue(provider);
+    await runRevert();
+    expect(text(errorSpy), how).toContain(
+      `not reverted at MaximumRetryAttempts — cdkd withheld it: ${reason} cdkd could not verify the rest:`
+    );
+    expect(text(infoSpy)).toContain('1 withheld by cdkd');
+    expect(text(infoSpy)).not.toContain('not verified');
+    expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
+  it('a withheld member is reported when the whole stack cannot be re-read (go-to-k/cdkd#8846)', async () => {
+    const provider = providerReading(DRIFTED);
+    provider.update.mockImplementation(async () => ({
+      physicalId: 'esm-1',
+      wasReplaced: false,
+      withheld: [{ path: 'MaximumRetryAttempts', reason: 'a test reason.' }],
+    }));
+    mockRegistryGetProvider.mockReturnValue(provider);
+    mockGetState.mockReset();
+    mockGetState.mockResolvedValueOnce(stateWith(record)).mockResolvedValue(null);
+
+    await runRevert();
+
+    expect(text(errorSpy)).toContain('cdkd withheld it: a test reason. cdkd could not verify');
+    expect(text(infoSpy)).toContain('1 withheld by cdkd');
+    expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
   it('a withheld path elsewhere does not excuse a path AWS did not apply', async () => {
     const provider = providerReading(DRIFTED);
     provider.update.mockImplementation(async () => ({
@@ -286,6 +360,7 @@ describe('cdkd drift --revert verifies each reverted resource (go-to-k/cdkd#7025
     await runRevert();
 
     expect(text(errorSpy)).toContain('not applied by AWS');
+    expect(text(errorSpy)).toContain('cdkd withheld part of it: BatchSize withheld.');
     expect(text(errorSpy)).not.toContain('cdkd withheld it');
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
