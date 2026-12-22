@@ -100,7 +100,8 @@ import { withoutSnowflakeCredentials } from './firehose/snowflake.js';
 // (the #8234 population test's WRITE_ONLY_READ_BACK rows: Snowflake
 // go-to-k/cdkd#8458; the other six go-to-k/cdkd#8448). Never
 // `S3DestinationConfiguration`: AWS describes every S3 stream with an
-// `ExtendedS3DestinationDescription` too, and the read reports that one.
+// `ExtendedS3DestinationDescription` too, and the read reports that one, under
+// the legacy key only for a record declaring it (go-to-k/cdkd#8848).
 const DELIVERY_STREAM_READBACK_KEYS = [
   'AmazonOpenSearchServerlessDestinationConfiguration',
   'AmazonopensearchserviceDestinationConfiguration',

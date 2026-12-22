@@ -139,15 +139,18 @@ function describeAs(provider: FirehoseProvider, aws: Bag): void {
 }
 
 function drift(args: string[], properties: Bag, aws: Bag, extra: Bag = {}): Promise<string> {
-  return run(createDriftCommand(), ['TestStack', ...args], properties, aws, extra);
+  return run(properties, aws, extra, async () => {
+    const cmd = createDriftCommand();
+    cmd.exitOverride();
+    await cmd.parseAsync(['TestStack', ...args], { from: 'user' });
+  });
 }
 
 async function run(
-  cmd: ReturnType<typeof createDriftCommand>,
-  args: string[],
   properties: Bag,
   aws: Bag,
-  extra: Bag
+  extra: Bag,
+  command: () => Promise<void>
 ): Promise<string> {
   const resources: Record<string, ResourceState> = {
     Fh: { physicalId: 's', resourceType: TYPE, properties, ...extra } as ResourceState,
@@ -176,9 +179,7 @@ async function run(
     return true;
   }) as typeof process.stdout.write;
   try {
-    cmd.exitOverride();
-    cmd.commands.forEach((sub) => sub.exitOverride());
-    await cmd.parseAsync(args, { from: 'user' });
+    await command();
   } catch {
     // The command exits through the stubbed `process.exit`.
   } finally {
@@ -273,9 +274,12 @@ describe('a legacy S3 Firehose stream with no drift snapshot (go-to-k/cdkd#8848)
   it.each([{}, { observedProperties: live(OLD_SECRET) }])(
     'state refresh-observed records no rotated secret (%#)',
     async (extra) => {
-      const cmd = createStateCommand();
-      const args = ['refresh-observed', '--yes', 'TestStack'];
-      const output = await run(cmd, args, template(REFERENCE), live(OLD_SECRET), extra);
+      const output = await run(template(REFERENCE), live(OLD_SECRET), extra, async () => {
+        const cmd = createStateCommand();
+        cmd.exitOverride();
+        cmd.commands.forEach((sub) => sub.exitOverride());
+        await cmd.parseAsync(['refresh-observed', '--yes', 'TestStack'], { from: 'user' });
+      });
       expect(output).not.toContain(OLD_SECRET);
       expect((savedObserved()?.[LEGACY] as Bag)['Prefix']).toBe(REFERENCE);
       expect(JSON.stringify(mockSaveState.mock.calls)).not.toContain(OLD_SECRET);

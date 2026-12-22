@@ -202,8 +202,18 @@ function keepReadAtIntrinsics(
   for (const path of paths) {
     const segments = objectPathIn(path, declared) ?? [key];
     const held = valueAt(read, segments);
-    if (held === undefined) deleteLeaf(baseline, segments);
-    else setLeaf(baseline, segments, structuredClone(held));
+    if (held !== undefined) {
+      setLeaf(baseline, segments, structuredClone(held));
+      continue;
+    }
+    // With it goes each container seeded only to hold it.
+    deleteLeaf(baseline, segments);
+    for (let at = segments.slice(0, -1); at.length > 0; at = at.slice(0, -1)) {
+      const parent = valueAt(baseline, at);
+      if (!isPlainRecord(parent) || Object.keys(parent).length > 0) break;
+      if (valueAt(read, at) !== undefined) break;
+      deleteLeaf(baseline, at);
+    }
   }
   return !isDeepStrictEqual(baseline[key], read[key]);
 }
