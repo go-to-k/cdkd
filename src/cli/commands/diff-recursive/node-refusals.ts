@@ -2,13 +2,76 @@ import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../../types/state.js';
 import { displayIdent } from '../../../utils/display-safe.js';
+import { DagBuilder } from '../../../analyzer/dag-builder.js';
+import { DependencyError } from '../../../utils/error-handler.js';
 import { previewTemplatePreflightRefusals } from './preflight-refusals.js';
 import {
   type ConditionScope,
+  unsettledConditionOf,
   previewTypeAndServiceTokenRefusals,
   previewUpdatePolicyRefusals,
 } from './refusals.js';
 import type { ComputeStackDiffOptions, NodePreflight } from './types.js';
+
+/** `ssmNameHeal: 'pending'` means the deploy runs no engine for this node. */
+export function deployRunsPreflight(
+  options: Pick<ComputeStackDiffOptions, 'preflight' | 'ssmNameHeal'>
+): boolean {
+  return options.preflight !== undefined && options.ssmNameHeal !== 'pending';
+}
+
+export function underNodeCondition(
+  reasons: readonly string[],
+  preflight: NodePreflight | undefined
+): { blocking: string[]; warnings: string[] } {
+  const under = preflight?.underCondition;
+  return under === undefined
+    ? { blocking: [...reasons], warnings: [] }
+    : {
+        blocking: [],
+        warnings: reasons.map(
+          (reason) => `If condition ${displayIdent(under)} holds on deploy: ${reason}`
+        ),
+      };
+}
+
+function cycleRefusal(template: CloudFormationTemplate, updatePolicy: boolean): string | undefined {
+  try {
+    new DagBuilder({
+      relaxCdkVpcDefensiveDeps: true,
+      quiet: true,
+      ...(updatePolicy && { updatePolicyReferences: true }),
+    }).buildGraph(template);
+    return undefined;
+  } catch (error) {
+    if (error instanceof DependencyError) return error.message;
+    throw error;
+  }
+}
+
+export function previewCycleRefusal(
+  template: CloudFormationTemplate,
+  scope: ConditionScope,
+  updatePolicy: boolean
+): { blocking: string[]; warnings: string[] } {
+  const reason = cycleRefusal(template, updatePolicy);
+  if (reason === undefined) return { blocking: [], warnings: [] };
+  const settled = {
+    ...template,
+    Resources: Object.fromEntries(
+      Object.entries(template.Resources ?? {}).filter(
+        ([logicalId]) => unsettledConditionOf(scope, logicalId) === undefined
+      )
+    ),
+  };
+  const certain = cycleRefusal(settled, updatePolicy);
+  return certain !== undefined
+    ? { blocking: [certain], warnings: [] }
+    : {
+        blocking: [],
+        warnings: [`Depending on a condition this diff could not settle: ${reason}`],
+      };
+}
 
 export async function previewNodeRefusals(args: {
   changes: Map<string, ResourceChange>;
@@ -18,7 +81,10 @@ export async function previewNodeRefusals(args: {
   knownConditions: Record<string, boolean> | undefined;
   maskForLog: MaskerFn;
   scope: ConditionScope;
-  options: Pick<ComputeStackDiffOptions, 'createRouteOf' | 'preflight' | 'ssmNameHeal'>;
+  options: Pick<
+    ComputeStackDiffOptions,
+    'createRouteOf' | 'preflight' | 'ssmNameHeal' | 'updatePolicy'
+  >;
 }): Promise<{ blocking: string[]; warnings: string[] }> {
   const { changes, stateResources, maskForLog, scope, options } = args;
   const plan = previewTypeAndServiceTokenRefusals(
@@ -37,8 +103,7 @@ export async function previewNodeRefusals(args: {
   );
   const blocking = [...plan.blocking, ...updatePolicy.blocking];
   const warnings = [...plan.warnings, ...updatePolicy.warnings];
-  // ssmNameHeal 'pending' means the deploy runs no engine for this node, so skip the pre-flight.
-  if (options.preflight === undefined || options.ssmNameHeal === 'pending') {
+  if (options.preflight === undefined || !deployRunsPreflight(options)) {
     return { blocking, warnings };
   }
   const { registry, inStackRegion = (run) => run() } = options.preflight;
@@ -52,22 +117,12 @@ export async function previewNodeRefusals(args: {
       scope
     )
   );
-  const under = options.preflight.underCondition;
-  return under === undefined
-    ? {
-        blocking: [...blocking, ...preflight.blocking],
-        warnings: [...warnings, ...preflight.warnings],
-      }
-    : {
-        blocking,
-        warnings: [
-          ...warnings,
-          ...preflight.blocking.map(
-            (reason) => `If condition ${displayIdent(under)} holds on deploy: ${reason}`
-          ),
-          ...preflight.warnings,
-        ],
-      };
+  const cycle = previewCycleRefusal(args.template, scope, options.updatePolicy === true);
+  const gated = underNodeCondition([...preflight.blocking, ...cycle.blocking], options.preflight);
+  return {
+    blocking: [...blocking, ...gated.blocking],
+    warnings: [...warnings, ...gated.warnings, ...preflight.warnings, ...cycle.warnings],
+  };
 }
 
 export function childRowRunsEngine(row: ResourceChange | undefined): boolean {

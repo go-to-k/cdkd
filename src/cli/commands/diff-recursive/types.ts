@@ -18,6 +18,7 @@ import type { SecurityDiff } from '../../../analyzer/security-diff.js';
 import type { AllowedChange, ChangeAllowance } from '../../../analyzer/allow-change.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import type { ReferenceProvenance } from '../../../types/state.js';
+import type { MayWriteSsm } from './run-written-ssm.js';
 
 export interface DiffTreeNode {
   /**
@@ -87,6 +88,8 @@ export interface StackDiffResult {
   resolvedParameters: Record<string, unknown> | undefined;
   conditions: Record<string, boolean> | undefined;
   knownConditions: Record<string, boolean> | undefined;
+  /** `knownConditions` without those reading a value only the deploy settles. */
+  settledConditions: Record<string, boolean> | undefined;
   trust: NodeTrust;
 }
 
@@ -131,6 +134,7 @@ export interface ComputeStackDiffOptions {
   attributeHealer?: StaleAttributeHealer;
   readLiveDbInstanceZone?: LiveDbInstanceZoneReader;
   parentUnresolvedParameters?: ReadonlySet<string>;
+  mayWriteSsm?: MayWriteSsm;
   /**
    * Set for the user-named stack only: a child's preview never resolves parent-supplied secrets
    * and could report a false change.

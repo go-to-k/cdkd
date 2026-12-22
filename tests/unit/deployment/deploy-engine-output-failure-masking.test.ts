@@ -585,7 +585,8 @@ describe('DeployEngine - an output resolution failure is reported MASKED (issue 
         expect(echoes[0]).toContain(`${service}:/probe/***`);
         for (const line of lines) expect(line).not.toContain(PASSWORD);
         expect(outputFailureWarn()).toBe(
-          "Failed to resolve output Leak: ParameterNotFound: parameter '/probe/***' not found"
+          "Failed to resolve output Leak: Dynamic reference: SSM parameter '/probe/***' is missing " +
+            `in region us-east-1. Create it there, or fix the {{resolve:${service}:...}} reference.`
         );
       });
 
@@ -674,7 +675,9 @@ describe('DeployEngine - an output resolution failure is reported MASKED (issue 
       expect(retries[0]).toContain('Retrying secretsmanager:***');
       for (const line of lines) expect(line).not.toContain(PASSWORD);
       expect(outputFailureWarn()).toBe(
-        "Failed to resolve output Leak: Secrets Manager can't find the specified secret."
+        "Failed to resolve output Leak: Dynamic reference: secret '***', or the version the " +
+          'reference asks for, is missing in region us-east-1. Create it there, or fix the ' +
+          "{{resolve:secretsmanager:...}} reference. AWS answered: Secrets Manager can't find the specified secret."
       );
     });
 
