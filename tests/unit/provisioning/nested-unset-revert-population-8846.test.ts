@@ -20,7 +20,7 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-
 
 const BASELINE_FILE = 'scripts/nested-unset-revert-unmeasured-baseline.txt';
 /** Lower it with each measurement; a schema refresh that adds members argues its raise in review. */
-const UNMEASURED_MEMBERS = 29_981;
+const UNMEASURED_MEMBERS = 29_975;
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
@@ -79,6 +79,12 @@ const OUTSIDE_THE_TREE: ReadonlySet<string> = new Set([
   'sdk AWS::FSx::FileSystem LustreConfiguration.DataCompressionType',
   'sdk AWS::FSx::FileSystem LustreConfiguration.AutoImportPolicy',
   'sdk AWS::FSx::FileSystem OpenZFSConfiguration.CopyTagsToBackups',
+  'sdk AWS::FSx::FileSystem LustreConfiguration.WeeklyMaintenanceStartTime',
+  'sdk AWS::FSx::FileSystem LustreConfiguration.LogConfiguration.Destination',
+  'sdk AWS::FSx::FileSystem OpenZFSConfiguration.CopyTagsToVolumes',
+  'sdk AWS::FSx::FileSystem OpenZFSConfiguration.WeeklyMaintenanceStartTime',
+  'sdk AWS::FSx::FileSystem LustreConfiguration.AutomaticBackupRetentionDays',
+  'sdk AWS::FSx::FileSystem LustreConfiguration.DailyAutomaticBackupStartTime',
 ]);
 
 const POPULATION = population();

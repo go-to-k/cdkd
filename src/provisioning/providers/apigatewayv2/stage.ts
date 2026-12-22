@@ -12,8 +12,9 @@ import {
   ProvisioningError,
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
-import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, deployReplaceCommand, proseQuoted } from '../../../utils/pasteable-command.js';
 import { markNotGone } from '../../not-gone.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import type {
@@ -374,7 +375,7 @@ export async function updateStage(
   try {
     await this.getClient().send(new UpdateStageCommand(input));
     if (restoreFromAws) {
-      await resetRouteSettings.call(this, apiId, physicalId, properties, previousProperties);
+      await resetRouteSettings.call(this, log, apiId, physicalId, properties, previousProperties);
     }
     await this.applyStageRemovals(apiId, physicalId, accessLogRemoved, droppedRouteSettingKeys);
     await this.applyTagDiff(stageTagPath(apiId, physicalId), tagDiff);
@@ -402,6 +403,7 @@ export async function updateStage(
  */
 async function resetRouteSettings(
   this: ApiGatewayV2Provider,
+  log: MaskedLogSinks,
   apiId: string,
   stageName: string,
   properties: Record<string, unknown>,
@@ -412,7 +414,9 @@ async function resetRouteSettings(
     recorded,
     previousProperties['RouteSettings']
   )) {
+    throwIfDeadlineExpired();
     await this.applyStageRemovals(apiId, stageName, false, [routeKey]);
+    // No deadline check before the resend: stopping here leaves the route without its settings.
     try {
       await this.getClient().send(
         new UpdateStageCommand({
@@ -422,12 +426,11 @@ async function resetRouteSettings(
         })
       );
     } catch (error) {
-      throw new Error(
-        `route "${routeKey}" now uses the stage's default settings, because sending its recorded ` +
-          `ones failed (${error instanceof Error ? error.message : String(error)}). Run ` +
-          '`cdkd drift --revert` again to restore them',
-        { cause: error }
+      log.warn(
+        `Route "${routeKey}" of stage ${stageName} uses the stage's default settings until its ` +
+          `recorded ones are sent again. If this revert fails, run ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} again.`
       );
+      throw error;
     }
   }
 }

@@ -313,6 +313,24 @@ describe('cdkd drift --revert verifies each reverted resource (go-to-k/cdkd#7025
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
+  it('a withheld member is reported when the whole stack cannot be re-read (go-to-k/cdkd#8846)', async () => {
+    const provider = providerReading(DRIFTED);
+    provider.update.mockImplementation(async () => ({
+      physicalId: 'esm-1',
+      wasReplaced: false,
+      withheld: [{ path: 'MaximumRetryAttempts', reason: 'a test reason.' }],
+    }));
+    mockRegistryGetProvider.mockReturnValue(provider);
+    mockGetState.mockReset();
+    mockGetState.mockResolvedValueOnce(stateWith(record)).mockResolvedValue(null);
+
+    await runRevert();
+
+    expect(text(errorSpy)).toContain('cdkd withheld it: a test reason. cdkd could not verify');
+    expect(text(infoSpy)).toContain('1 withheld by cdkd');
+    expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
   it('a withheld path elsewhere does not excuse a path AWS did not apply', async () => {
     const provider = providerReading(DRIFTED);
     provider.update.mockImplementation(async () => ({
@@ -342,6 +360,7 @@ describe('cdkd drift --revert verifies each reverted resource (go-to-k/cdkd#7025
     await runRevert();
 
     expect(text(errorSpy)).toContain('not applied by AWS');
+    expect(text(errorSpy)).toContain('cdkd withheld part of it: BatchSize withheld.');
     expect(text(errorSpy)).not.toContain('cdkd withheld it');
     expect(exitSpy).toHaveBeenCalledWith(2);
   });

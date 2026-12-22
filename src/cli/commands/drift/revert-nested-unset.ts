@@ -1,6 +1,11 @@
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
-import { nestedUnsetVerdictsFor } from '../../../provisioning/nested-unset-revert-verdicts.js';
+import {
+  nestedUnsetVerdictsFor,
+  PROVIDER_CLEARED_PROPERTIES,
+  type NestedUnsetVerdict,
+} from '../../../provisioning/nested-unset-revert-verdicts.js';
 import type { UnsetRevertRoute } from '../../../provisioning/unset-revert-verdicts.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { defineOwnKey, hasOwnKey, ownValue } from '../../../utils/own-keys.js';
 import { isPlainRecord } from './revert-merge.js';
 
@@ -25,24 +30,39 @@ export function withNestedUnsetCleared(
 ): NestedUnsetRevert {
   let desired = bags.desired;
   const withheld: Array<{ path: string; reason: string }> = [];
+  for (const key of route === 'sdk' ? (PROVIDER_CLEARED_PROPERTIES[resourceType] ?? []) : []) {
+    if (!changes.some((change) => covers(change.path, [key])) || !hasOwnKey(desired, key)) continue;
+    const kept: string[] = [];
+    const block = keepDeclared(
+      ownValue(desired, key),
+      ownValue(bags.live, key),
+      ownValue(bags.declared, key),
+      key,
+      kept
+    );
+    if (kept.length > 0) desired = withMember(desired, key, block);
+    withheld.push(...kept.map((path) => ({ path, reason: declaredNotRecorded() })));
+  }
   for (const [path, verdict] of Object.entries(nestedUnsetVerdictsFor(route, resourceType))) {
     if (verdict.verdict !== 'reset-by-value' && verdict.verdict !== 'irreversible') continue;
     const segments = path.split('.');
     if (!changes.some((change) => covers(change.path, segments))) continue;
     const intoEmpty = verdict.verdict === 'reset-by-value' && verdict.intoEmptyBlock === true;
-    const edit: MemberEdit = (held, live, declared) => {
-      if (verdict.verdict === 'irreversible' && verdict.refusedFrom !== undefined) {
-        if (live !== verdict.refusedFrom || held === live) return undefined;
+    const refusesToLeave = refusalOf(verdict);
+    const edit: MemberEdit = (held, live, declared, block) => {
+      if (refusesToLeave !== undefined) {
+        if (!refusesToLeave(live) || held === live) return undefined;
       } else if (!holdsNoValue(held) || !holdsNoValue(declared)) {
         return undefined;
       }
       if (verdict.verdict === 'reset-by-value') {
         if (verdict.readsBackCleared?.(live) === true) return undefined;
-        return { value: verdict.clear(live, declared) };
+        return { value: verdict.clear(live, declared, block) };
       }
       withheld.push({ path: driftPathOf(segments), reason: verdict.reason });
-      const sendsLive = verdict.refusedFrom !== undefined || verdict.sendsLive === true;
-      return sendsLive ? { value: live } : undefined;
+      return refusesToLeave !== undefined || verdict.sendsLive === true
+        ? { value: live }
+        : undefined;
     };
     desired = editMember(desired, bags.live, bags.declared, segments, edit, intoEmpty) as Bag;
   }
@@ -65,6 +85,51 @@ export function withoutClearedNestedMembers(
     out = dropCleared(baseline, out, path.split('.'), verdict.readsBackCleared) as Bag;
   }
   return out;
+}
+
+const declaredNotRecorded = (): string =>
+  'The template declares it, but the recorded state lacks it. If the live value is right, record ' +
+  `it with ${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))}.`;
+
+/** Puts back, as AWS holds it, each member the template declares and `desired` lacks. */
+function keepDeclared(
+  desired: unknown,
+  live: unknown,
+  declared: unknown,
+  path: string,
+  kept: string[]
+): unknown {
+  if (Array.isArray(desired)) {
+    if (!Array.isArray(live) || !Array.isArray(declared)) return desired;
+    const missing = live.filter(
+      (item) =>
+        sameElement(declared, 'Destination', item) !== undefined &&
+        !desired.some((d) => memberOf(d, 'Destination') === memberOf(item, 'Destination'))
+    );
+    if (missing.length === 0) return desired;
+    kept.push(path);
+    return [...(desired as unknown[]), ...(missing as unknown[])];
+  }
+  if (!isPlainRecord(desired) || !isPlainRecord(live) || !isPlainRecord(declared)) return desired;
+  let out: Bag = desired;
+  for (const key of Object.keys(declared)) {
+    const liveMember = ownValue(live, key);
+    if (liveMember === undefined || liveMember === null) continue;
+    const held = ownValue(desired, key);
+    const at = `${path}.${key}`;
+    if (held === undefined) kept.push(at);
+    const next =
+      held === undefined ? liveMember : keepDeclared(held, liveMember, declared[key], at, kept);
+    if (next !== held) out = withMember(out, key, next);
+  }
+  return out;
+}
+
+/** Whether AWS refuses an update that leaves the live value, for a row that names such values. */
+function refusalOf(verdict: NestedUnsetVerdict): ((live: unknown) => boolean) | undefined {
+  if (verdict.verdict !== 'irreversible') return undefined;
+  if (verdict.refusesChange === true) return () => true;
+  return verdict.refusedFrom === undefined ? undefined : (live) => live === verdict.refusedFrom;
 }
 
 /** An empty block or list, at any depth, holds its place but no value. */
@@ -104,7 +169,8 @@ function memberOf(node: unknown, key: string): unknown {
 type MemberEdit = (
   held: unknown,
   live: unknown,
-  declared: unknown
+  declared: unknown,
+  block: Bag
 ) => { value: unknown } | undefined;
 
 function editMember(
@@ -135,7 +201,7 @@ function editMember(
     const child = editMember(held, liveMember, memberOf(declared, segment!), rest, edit, intoEmpty);
     return child === held ? desired : withMember(desired, segment!, child);
   }
-  const edited = edit(held, liveMember, memberOf(declared, segment!));
+  const edited = edit(held, liveMember, memberOf(declared, segment!), live as Bag);
   return edited === undefined ? desired : withMember(desired, segment!, edited.value);
 }
 

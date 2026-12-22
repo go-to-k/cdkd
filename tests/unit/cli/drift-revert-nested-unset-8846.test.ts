@@ -392,7 +392,7 @@ describe('every reset-by-value row round-trips', () => {
       const key = /^\[(.+)\]$/.exec(segment!)?.[1];
       if (key !== undefined) return [{ [key]: 'id', ...(build(rest) as Bag) }];
       if (rest.length > 0) return { [segment!]: build(rest) };
-      return { Sibling: 1, ...(leaf !== undefined && { [segment!]: leaf }) };
+      return { Sibling: 1, AllocatedStorage: 200, ...(leaf !== undefined && { [segment!]: leaf }) };
     };
     return build(path.split('.')) as Bag;
   };
@@ -411,10 +411,10 @@ describe('every reset-by-value row round-trips', () => {
       { desired: unset, live: bagAt(path, live), declared: {} },
       [drift(path.split('.', 1)[0]!)]
     );
-    const cleared = bagAt(path, verdict.clear(live, undefined));
+    const cleared = bagAt(path, verdict.clear(live, undefined, { AllocatedStorage: 200 }));
     expect(out.desired).toEqual(cleared);
     if (verdict.readsBackCleared === undefined) return;
-    expect(verdict.readsBackCleared(verdict.clear(live, undefined))).toBe(true);
+    expect(verdict.readsBackCleared(verdict.clear(live, undefined, { AllocatedStorage: 200 }))).toBe(true);
     expect(verdict.readsBackCleared(live)).toBe(false);
     expect(withoutClearedNestedMembers(route, type, unset, cleared)).toEqual(unset);
     // A recorded value is compared as it is.
@@ -442,7 +442,7 @@ describe('every reset-by-value row round-trips', () => {
         if (segments[depth - 1]!.startsWith('[') || hasRow) continue;
         const recorded = bagAt(parent, {});
         const aws = bagAt(path, live);
-        const cleared = bagAt(path, verdict.clear(live, undefined));
+        const cleared = bagAt(path, verdict.clear(live, undefined, { AllocatedStorage: 200 }));
         const out = withNestedUnsetCleared(route, type, { desired: recorded, live: aws, declared: {} }, [
           drift(parent),
         ]);
@@ -458,6 +458,76 @@ describe('every reset-by-value row round-trips', () => {
       }
     }
     expect(checked).toBeGreaterThan(CLEARS.length);
+  });
+
+  it('keeps the KMS key AWS refuses to change and reverts the rest', () => {
+    const DB = 'AWS::RDS::DBInstance';
+    const at = (KmsKeyId: string, MonitoringInterval: number): Bag => ({
+      MasterUserSecret: { KmsKeyId },
+      MonitoringInterval,
+    });
+    const paths = ['MasterUserSecret.KmsKeyId', 'MonitoringInterval'];
+    const out = clear(DB, at('mine', 0), at('oob', 60), at('mine', 0), paths);
+    expect(out.desired).toEqual(at('oob', 0));
+    expect(out.withheld.map((w) => w.path)).toEqual(['MasterUserSecret.KmsKeyId']);
+    expect(clear(DB, at('mine', 0), at('mine', 60), {}, paths).withheld).toEqual([]);
+  });
+
+  it('keeps a declared member that a refreshed record lacks, where a provider clears the rest', () => {
+    const pairs = (...names: string[]): Bag => ({
+      ResponseParameters: {
+        '200': { ResponseParameters: names.map((n) => ({ Destination: n, Source: n })) },
+      },
+      RequestTemplates: Object.fromEntries(names.map((n) => [n, n])),
+    });
+    const out = clear(
+      'AWS::ApiGatewayV2::Integration',
+      pairs('a'),
+      pairs('a', 'b', 'oob'),
+      pairs('a', 'b'),
+      ['ResponseParameters.200.ResponseParameters', 'RequestTemplates.b', 'RequestTemplates.oob']
+    );
+    expect(out.desired).toEqual(pairs('a', 'b'));
+    expect(out.withheld.map((w) => w.path)).toEqual([
+      'RequestTemplates.b',
+      'ResponseParameters.200.ResponseParameters',
+    ]);
+    expect(out.withheld[0]!.reason).toContain('refresh-observed');
+
+    const route = (settings: Bag): Bag => ({ RouteSettings: { 'GET /a': settings } });
+    const stage = clear(
+      'AWS::ApiGatewayV2::Stage',
+      route({ ThrottlingBurstLimit: 1 }),
+      route({ ThrottlingBurstLimit: 1, DetailedMetricsEnabled: true, LoggingLevel: 'INFO' }),
+      route({ ThrottlingBurstLimit: 1, DetailedMetricsEnabled: true }),
+      ['RouteSettings.GET /a.DetailedMetricsEnabled', 'RouteSettings.GET /a.LoggingLevel']
+    );
+    expect(stage.desired).toEqual(route({ ThrottlingBurstLimit: 1, DetailedMetricsEnabled: true }));
+  });
+
+  it('caps a storage volume at its own live size', () => {
+    const at = (volume: Bag): Bag => ({
+      AdditionalStorageVolumes: [{ VolumeName: 'rdsdbdata2', AllocatedStorage: 200, ...volume }],
+    });
+    const out = clear('AWS::RDS::DBInstance', at({}), at({ MaxAllocatedStorage: 300 }), {}, [
+      'AdditionalStorageVolumes',
+    ]);
+    expect(out.desired).toEqual(at({ MaxAllocatedStorage: 200 }));
+  });
+
+  it('never turns FSx automatic backups off', () => {
+    const at = (lustre: Bag): Bag => ({
+      LustreConfiguration: { DataCompressionType: 'NONE', ...lustre },
+    });
+    const out = clear(
+      'AWS::FSx::FileSystem',
+      at({}),
+      at({ AutomaticBackupRetentionDays: 7, DailyAutomaticBackupStartTime: '08:00' }),
+      {},
+      ['LustreConfiguration.AutomaticBackupRetentionDays', 'LustreConfiguration.DailyAutomaticBackupStartTime']
+    );
+    expect(out.desired).toEqual(at({}));
+    expect(out.withheld).toHaveLength(2);
   });
 
   it('empties each list of a capacity reservation target the record lacks', () => {

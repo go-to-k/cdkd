@@ -17,8 +17,15 @@ export type NestedUnsetVerdict = { readonly measuredOn: string; readonly evidenc
   | {
       /** AWS keeps an omitted member; this value clears it. */
       readonly verdict: 'reset-by-value';
-      /** `declared` is the template's own block when it holds no value, else undefined. */
-      readonly clear: (live: unknown, declared: unknown) => unknown;
+      /**
+       * `declared` is the template's own block when it holds no value, else undefined. `block` is
+       * the live block around the member.
+       */
+      readonly clear: (
+        live: unknown,
+        declared: unknown,
+        block: Readonly<Record<string, unknown>>
+      ) => unknown;
       /** Set only where a cleared member does not read back as absent. */
       readonly readsBackCleared?: (live: unknown) => boolean;
       /** Clear it inside a block recorded as `{}` too: the provider sends nothing for such a block. */
@@ -41,6 +48,8 @@ export type NestedUnsetVerdict = { readonly measuredOn: string; readonly evidenc
        * the member rather than failing the rest of the resource.
        */
       readonly refusedFrom?: unknown;
+      /** As `refusedFrom`, where AWS refuses any change of the member. */
+      readonly refusesChange?: true;
       /** Send the live value: the update needs it beside a refused member. */
       readonly sendsLive?: true;
     }
@@ -60,6 +69,16 @@ export function nestedUnsetVerdictsFor(
 ): Readonly<Record<string, NestedUnsetVerdict>> {
   return NESTED_UNSET_REVERT_VERDICTS[route].get(resourceType) ?? {};
 }
+
+/**
+ * Properties whose SDK provider clears, on a revert, every nested member the desired bag lacks. The
+ * provider cannot see the template, so a declared member must stay in that bag.
+ */
+export const PROVIDER_CLEARED_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
+  'AWS::ApiGateway::Stage': ['AccessLogSetting'],
+  'AWS::ApiGatewayV2::Integration': ['RequestTemplates', 'ResponseParameters'],
+  'AWS::ApiGatewayV2::Stage': ['RouteSettings'],
+};
 
 type Rows = Readonly<Record<string, NestedUnsetVerdict>>;
 
@@ -100,7 +119,7 @@ function byValue(value: unknown, evidence: string, readsBackAs?: unknown): Neste
 function irreversible(
   reason: string,
   evidence: string,
-  sent: { refusedFrom?: unknown; sendsLive?: true } = {}
+  sent: { refusedFrom?: unknown; refusesChange?: true; sendsLive?: true } = {}
 ): NestedUnsetVerdict {
   return { verdict: 'irreversible', measuredOn: MEASURED, evidence, reason, ...sent };
 }
@@ -153,6 +172,10 @@ const SCHEMA_DEFAULT = (member: string, value: string): string =>
 const HOOK_NEEDS_RECREATE =
   'AWS clears it only by deleting the lifecycle hook and creating it again, and an instance ' +
   'launched in between would skip the hook. Run the two calls yourself to clear it.';
+
+const FSX_BACKUPS_ON =
+  'Clearing it turns automatic backups off, and FSx then deletes every automatic backup it took. ' +
+  'To accept that, set AutomaticBackupRetentionDays to 0 in the template.';
 
 const ATHENA_REMOVE = (flag: string): string =>
   'Cloud Control cannot clear it. Clear it with the Athena API: UpdateWorkGroup with ' +
@@ -608,11 +631,25 @@ export const NESTED_UNSET_REVERT_VERDICTS: NestedUnsetVerdictTable = {
     ],
     [
       'AWS::FSx::FileSystem',
-      recorded(
-        'LustreConfiguration.DataCompressionType',
-        'LustreConfiguration.AutoImportPolicy',
-        'OpenZFSConfiguration.CopyTagsToBackups'
-      ),
+      {
+        ...recorded(
+          'LustreConfiguration.DataCompressionType',
+          'LustreConfiguration.AutoImportPolicy',
+          'LustreConfiguration.WeeklyMaintenanceStartTime',
+          'LustreConfiguration.LogConfiguration.Destination',
+          'OpenZFSConfiguration.CopyTagsToBackups',
+          'OpenZFSConfiguration.CopyTagsToVolumes',
+          'OpenZFSConfiguration.WeeklyMaintenanceStartTime'
+        ),
+        'LustreConfiguration.AutomaticBackupRetentionDays': irreversible(
+          FSX_BACKUPS_ON,
+          'kept when omitted; 0 cleared it and the daily start time'
+        ),
+        'LustreConfiguration.DailyAutomaticBackupStartTime': irreversible(
+          FSX_BACKUPS_ON,
+          'kept when omitted; a retention of 0 cleared it'
+        ),
+      },
     ],
     [
       'AWS::RDS::DBCluster',
@@ -623,14 +660,34 @@ export const NESTED_UNSET_REVERT_VERDICTS: NestedUnsetVerdictTable = {
     ],
     [
       'AWS::RDS::DBInstance',
-      neverUnset(
-        'CreateDBInstance refused the volume without it',
-        'AdditionalStorageVolumes.[].StorageType'
-      ),
+      {
+        ...neverUnset(
+          'CreateDBInstance refused the volume without it',
+          'AdditionalStorageVolumes.[].StorageType'
+        ),
+        ...recorded(
+          'AdditionalStorageVolumes.[].Iops',
+          'AdditionalStorageVolumes.[].StorageThroughput'
+        ),
+        'AdditionalStorageVolumes.[VolumeName].MaxAllocatedStorage': {
+          verdict: 'reset-by-value',
+          measuredOn: MEASURED,
+          evidence: 'kept when omitted, 0 refused; the size of the volume reads back as absent',
+          clear: (_live, _declared, volume) => volume['AllocatedStorage'],
+        },
+        'MasterUserSecret.KmsKeyId': irreversible(
+          'RDS changes the KMS key of a managed master password only by turning the managed ' +
+            'password off and on again, which creates a new secret. Run the two calls yourself ' +
+            'to change it.',
+          `ModifyDBInstance: "You can't change an existing master user secret KMS key."`,
+          { refusesChange: true }
+        ),
+      },
     ],
     [
       'AWS::RDS::DBProxy',
       {
+        ...recorded('Auth.[].IAMAuth', 'Auth.[].ClientPasswordAuthType'),
         'Auth.[SecretArn].Description': irreversible(
           'RDS drops it only by pointing the proxy at another secret and back, and connections ' +
             'fail in between. Declare a Description in the template to set it.',

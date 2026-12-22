@@ -126,7 +126,7 @@ the resource:
 | --- | --- |
 | `reverted` | AWS accepted the update. |
 | `not applied by AWS` | AWS accepted the update, but the re-read still shows the drift on a property the revert sent, and AWS does not hold the value sent there. Also counted in `reverted`. |
-| `withheld by cdkd` | The re-read still differs where cdkd left a value out on purpose (a Redshift cluster's `LoggingProperties` while logging is off, or a member AWS cannot clear in place, among others); the line names why. Also counted in `reverted`. |
+| `withheld by cdkd` | The re-read still differs, or could not compare the resource, where cdkd left a value out on purpose (a Redshift cluster's `LoggingProperties` while logging is off, or a member AWS cannot clear in place, among others); the line names why. Also counted in `reverted`. |
 | `not verified` | The re-read could not compare the resource. Also counted in `reverted`; does not change the exit code. |
 | `differ where nothing drifted before` | The re-read differs from cdkd state on a property that did not drift before the revert: a value the revert sent that AWS stores differently, or a change made outside cdkd meanwhile. Also counted in `reverted`; does not change the exit code. |
 | `failed` | The AWS update call failed. |
@@ -323,10 +323,10 @@ a member the update leaves out, so removing it is not enough:
 - Any other member is left out of the update. If AWS keeps it, the revert
   reports `not applied by AWS`.
 
-A few members are not compared unless your template declares them, so drift does
-not report one set outside cdkd and the revert leaves it. Examples are a
-DynamoDB table's `WarmThroughput` and a REST API stage's `MethodSettings`
-members. Declare a member to have it compared.
+Drift does not report every member set outside cdkd, and the revert leaves one it
+does not report. Most of these are compared once your template declares them,
+such as a DynamoDB table's `WarmThroughput` and a REST API stage's
+`MethodSettings` members.
 
 A member your template declares is never cleared this way.
 

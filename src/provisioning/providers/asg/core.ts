@@ -154,23 +154,16 @@ export function buildLaunchTemplate(
 export function mixedInstancesPolicyFromReadback(policy: unknown, live?: unknown): unknown {
   if (!isRecord(policy) || !isRecord(policy['LaunchTemplate'])) return policy;
   const liveTemplate = isRecord(live) ? live['LaunchTemplate'] : undefined;
-  const liveNames = new Map(
-    [liveTemplate, ...overridesOf(liveTemplate)].flatMap((holder) => {
-      const spec = isRecord(holder) ? holder['LaunchTemplateSpecification'] : undefined;
-      return isRecord(spec)
-        ? [[spec['LaunchTemplateId'], spec['LaunchTemplateName']] as const]
-        : [];
-    })
-  );
-  const template = withOneTemplateKey(policy['LaunchTemplate'], liveNames);
+  const liveOverrides = overridesOf(liveTemplate);
+  const template = withOneTemplateKey(policy['LaunchTemplate'], liveTemplate);
   const overrides = template['Overrides'];
   return {
     ...policy,
     LaunchTemplate: {
       ...template,
       ...(Array.isArray(overrides) && {
-        Overrides: overrides.map((o: unknown) =>
-          isRecord(o) ? withOneTemplateKey(o, liveNames) : o
+        Overrides: overrides.map((o: unknown, i) =>
+          isRecord(o) ? withOneTemplateKey(o, liveOverrides[i]) : o
         ),
       }),
     },
@@ -182,21 +175,26 @@ function overridesOf(template: unknown): unknown[] {
   return Array.isArray(overrides) ? overrides : [];
 }
 
+/** Beside the id AWS holds at the same place, another name is the template's own. */
 function withOneTemplateKey(
   holder: Record<string, unknown>,
-  liveNames: ReadonlyMap<unknown, unknown>
+  liveHolder: unknown
 ): Record<string, unknown> {
   const spec = holder['LaunchTemplateSpecification'];
   if (!isRecord(spec) || spec['LaunchTemplateId'] == null || spec['LaunchTemplateName'] == null) {
     return holder;
   }
-  const { LaunchTemplateId: id, LaunchTemplateName: name, ...rest } = spec;
-  const liveName = liveNames.get(id);
-  const named = liveName != null && liveName !== name;
+  const { LaunchTemplateId: id, LaunchTemplateName: templateName, ...rest } = spec;
+  const live = isRecord(liveHolder) ? liveHolder['LaunchTemplateSpecification'] : undefined;
+  const named =
+    isRecord(live) &&
+    live['LaunchTemplateId'] === id &&
+    live['LaunchTemplateName'] != null &&
+    live['LaunchTemplateName'] !== templateName;
   return {
     ...holder,
     LaunchTemplateSpecification: {
-      ...(named ? { LaunchTemplateName: name } : { LaunchTemplateId: id }),
+      ...(named ? { LaunchTemplateName: templateName } : { LaunchTemplateId: id }),
       ...rest,
     },
   };

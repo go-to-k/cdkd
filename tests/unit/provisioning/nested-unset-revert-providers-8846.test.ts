@@ -6,6 +6,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const mockSend = vi.hoisted(() => vi.fn());
+const warn = vi.hoisted(() => vi.fn());
+
+vi.mock('../../../src/utils/logger.js', async (importOriginal) => {
+  const logger = { debug: () => {}, info: () => {}, warn, error: () => {}, child: () => logger };
+  return {
+    ...(await importOriginal<typeof import('../../../src/utils/logger.js')>()),
+    getLogger: () => logger,
+  };
+});
 
 vi.mock('@aws-sdk/client-apigatewayv2', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aws-sdk/client-apigatewayv2')>()),
@@ -153,14 +162,27 @@ describe('AWS::ApiGatewayV2::Stage', () => {
     expect(calls().map((c) => c.name)).toEqual(['UpdateStageCommand']);
   });
 
-  it('names the route left on the defaults when its settings cannot be sent again', async () => {
+  it('names the route left on the defaults and withholds the text of the AWS refusal', async () => {
+    const arn = 'arn:aws:sts::<ACCOUNT_ID>:assumed-role/r/s';
     mockSend
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce({})
-      .mockRejectedValueOnce(new Error('throttled'));
-    await expect(update(REVERT)).rejects.toThrow(
-      /route "GET \/a" now uses the stage's default settings.*throttled.*--revert/
+      .mockRejectedValueOnce(
+        Object.assign(new Error(`User: ${arn} is not authorized`), {
+          name: 'AccessDeniedException',
+          $fault: 'client',
+          $metadata: { httpStatusCode: 403 },
+        })
+      );
+    const error = await update(REVERT).then(
+      () => undefined,
+      (e: unknown) => e as Error
     );
+    expect(error?.message).toContain('AccessDeniedException');
+    expect(error?.message).not.toContain(arn);
+    const warned = warn.mock.calls.map(([m]) => String(m)).join('\n');
+    expect(warned).toMatch(/Route "GET \/a" .*default settings.*--revert/);
+    expect(warned).not.toContain(arn);
   });
 
   it('deletes a route the record lacks once', async () => {
@@ -203,6 +225,36 @@ describe('AWS::AutoScaling::AutoScalingGroup MixedInstancesPolicy (go-to-k/cdkd#
     const base = { MinSize: '0', MaxSize: '1', MixedInstancesPolicy: policy(spec) };
     await new ASGProvider().update('G', 'g', TYPE, base, { ...base, MaxSize: '2' });
     expect(inputOf('UpdateAutoScalingGroupCommand')?.['MixedInstancesPolicy']).toEqual(policy(spec));
+  });
+
+  it('compares each place with the live launch template of the same place', async () => {
+    const at = (main: Bag, override: Bag): Bag => ({
+      LaunchTemplate: {
+        LaunchTemplateSpecification: main,
+        Overrides: [{ LaunchTemplateSpecification: override }],
+      },
+    });
+    const a = { LaunchTemplateId: 'lt-a', LaunchTemplateName: 'a', Version: '1' };
+    const b = { LaunchTemplateId: 'lt-b', LaunchTemplateName: 'b', Version: '1' };
+    const base = { MinSize: '0', MaxSize: '1' };
+    // A template naming lt-a by id, and another by name, each merged over a live lt-b.
+    const desired = at({ ...b, LaunchTemplateId: 'lt-a' }, { ...b, LaunchTemplateName: 'c' });
+    await new ASGProvider().update(
+      'G',
+      'g',
+      TYPE,
+      { ...base, MixedInstancesPolicy: desired },
+      { ...base, MixedInstancesPolicy: at(b, b) },
+      REVERT
+    );
+    const sent = at(
+      { LaunchTemplateId: 'lt-a', Version: '1' },
+      { LaunchTemplateName: 'c', Version: '1' }
+    );
+    expect(inputOf('UpdateAutoScalingGroupCommand')?.['MixedInstancesPolicy']).toEqual(sent);
+    expect(mixedInstancesPolicyFromReadback(desired, at(b, a))).toMatchObject({
+      LaunchTemplate: { LaunchTemplateSpecification: { LaunchTemplateId: 'lt-a' } },
+    });
   });
 
   it('sends the name where the template names another launch template than the live id', () => {

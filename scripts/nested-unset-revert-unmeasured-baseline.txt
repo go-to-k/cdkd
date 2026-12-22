@@ -1590,8 +1590,8 @@ sdk AWS::Neptune::DBInstance 2 071d413b8856d3e8
 sdk AWS::Neptune::DBSubnetGroup 2 071d413b8856d3e8
 sdk AWS::Pipes::Pipe 202 895406cfe1bf4a7c
 sdk AWS::RDS::DBCluster 13 85f7d0ec2ffd8b2a
-sdk AWS::RDS::DBInstance 12 a5299f8efc92bf62
-sdk AWS::RDS::DBProxy 6 3335aa60c899936f
+sdk AWS::RDS::DBInstance 8 4ed46234bafc92f5
+sdk AWS::RDS::DBProxy 4 9664e7c370c7ebc4
 sdk AWS::RDS::DBProxyEndpoint 2 071d413b8856d3e8
 sdk AWS::RDS::DBProxyTargetGroup 7 d180c34660b27fa8
 sdk AWS::RDS::DBSubnetGroup 2 071d413b8856d3e8
