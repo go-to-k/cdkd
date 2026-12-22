@@ -42,13 +42,22 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 empty_bucket_all_versions() { (
   set +eu
   local bucket="$1"
-  local versions
+  local versions out
   versions=$(aws s3api list-object-versions --bucket "${bucket}" --region "${REGION}" \
     --query '{Objects: [Versions[].{Key:Key,VersionId:VersionId}, DeleteMarkers[].{Key:Key,VersionId:VersionId}][] | [0:1000]}' \
     --output json 2>/dev/null)
   if [ -n "${versions}" ] && [ "$(printf '%s' "${versions}" | tr -d '[:space:]')" != '{"Objects":null}' ] && [ "$(printf '%s' "${versions}" | tr -d '[:space:]')" != '{"Objects":[]}' ]; then
-    aws s3api delete-objects --bucket "${bucket}" --region "${REGION}" \
-      --delete "${versions}" >/dev/null 2>&1
+    if ! out="$(aws s3api delete-objects --bucket "${bucket}" --region "${REGION}" --output json \
+      --delete "${versions}" 2>&1)"; then
+      echo "WARN: delete-objects failed on ${bucket}: ${out}" >&2
+      return 1
+    fi
+    case "${out}" in
+      *'"Errors"'*)
+        echo "WARN: delete-objects reported per-object errors on ${bucket}: ${out}" >&2
+        return 1
+        ;;
+    esac
   fi
 ) }
 

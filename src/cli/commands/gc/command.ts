@@ -35,6 +35,8 @@ import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
 import { s3ClientDefaults } from '../../../utils/s3-client-defaults.js';
 import { scanReferencedAssets } from './scan.js';
+import { boundedClient, withDeletionWindow } from './deletion-window.js';
+import type { ListedStateObject } from '../state-file-keys.js';
 import type { AssetReferences } from './asset-references.js';
 import {
   listAgedSignalObjects,
@@ -50,6 +52,7 @@ import {
   promptGcConfirm,
   deleteS3Candidates,
   deleteEcrCandidates,
+  stillCandidates,
   type S3Candidate,
   type EcrCandidate,
 } from './candidates.js';
@@ -165,13 +168,15 @@ export async function gcCommand(options: GcOptions): Promise<void> {
 
     const referencedSignals = new Set<string>();
     let refs: AssetReferences | null = null;
+    const scanListing: { before?: ListedStateObject[] } = {};
     if (marker !== null || agedSignals.length > 0) {
       refs = await scanReferencedAssets(
         stateBackend,
         marker,
         logger,
         { profile: options.profile, stateBucket: bucketName },
-        agedSignals.length > 0 ? { referenced: referencedSignals } : undefined
+        agedSignals.length > 0 ? { referenced: referencedSignals } : undefined,
+        scanListing
       );
     }
     const signalCandidates = agedSignals.filter((c) => !referencedSignals.has(c.key));
@@ -295,18 +300,77 @@ export async function gcCommand(options: GcOptions): Promise<void> {
       return;
     }
 
-    if (marker !== null && s3Candidates.length > 0) {
-      await deleteS3Candidates(awsClients.s3, marker.assetBucket, accountId, s3Candidates);
-      logger.info(
-        `✓ Deleted ${s3Candidates.length} object(s) (${formatBytes(s3Bytes)}) from ` +
-          `${marker.assetBucket}`
-      );
-    }
-    if (marker !== null && ecrCandidates.length > 0) {
-      await deleteEcrCandidates(ecrClient, marker.containerRepo, ecrCandidates);
-      logger.info(
-        `✓ Deleted ${ecrCandidates.length} image(s) (${formatBytes(ecrBytes)}) from ` +
-          `${marker.containerRepo}`
+    let keptBytes = 0;
+    if (marker !== null && refs !== null && (s3Candidates.length > 0 || ecrCandidates.length > 0)) {
+      await withDeletionWindow(
+        {
+          backend: stateBackend,
+          region,
+          scanListing: scanListing.before ?? [],
+          rerun: cdkdRemedy('cdkd gc'),
+          logger,
+        },
+        async (window) => {
+          const s3 = boundedClient(awsClients.s3);
+          const ecr = boundedClient(ecrClient);
+          // Re-list under `running`: an asset uploaded again since the plan (newer than the cutoff)
+          // is kept, rather than deleted under a deploy that would then refuse.
+          const s3Now =
+            s3Candidates.length === 0
+              ? []
+              : stillCandidates(
+                  s3Candidates,
+                  await listS3Candidates(
+                    s3,
+                    marker.assetBucket,
+                    accountId,
+                    refs,
+                    cutoffMs,
+                    logger,
+                    window.assertAlive
+                  ),
+                  (c) => c.key
+                );
+          const ecrNow =
+            ecrCandidates.length === 0
+              ? []
+              : stillCandidates(
+                  ecrCandidates,
+                  await listEcrCandidates(
+                    ecr,
+                    marker.containerRepo,
+                    refs,
+                    cutoffMs,
+                    logger,
+                    window.assertAlive
+                  ),
+                  (c) => c.digest
+                );
+          if (s3Now.length > 0) {
+            await deleteS3Candidates(s3, marker.assetBucket, accountId, s3Now, window.heartbeat);
+            logger.info(
+              `✓ Deleted ${s3Now.length} object(s) ` +
+                `(${formatBytes(s3Now.reduce((sum, c) => sum + c.size, 0))}) from ` +
+                `${marker.assetBucket}`
+            );
+          }
+          if (ecrNow.length > 0) {
+            await deleteEcrCandidates(ecr, marker.containerRepo, ecrNow, window.heartbeat);
+            logger.info(
+              `✓ Deleted ${ecrNow.length} image(s) ` +
+                `(${formatBytes(ecrNow.reduce((sum, c) => sum + c.size, 0))}) from ` +
+                `${marker.containerRepo}`
+            );
+          }
+          keptBytes =
+            s3Bytes + ecrBytes - [...s3Now, ...ecrNow].reduce((sum, c) => sum + c.size, 0);
+          const kept = s3Candidates.length - s3Now.length + ecrCandidates.length - ecrNow.length;
+          if (kept > 0) {
+            logger.info(
+              safeMsg`Kept ${kept} planned object(s) / image(s): uploaded again since the plan was listed.`
+            );
+          }
+        }
       );
     }
     if (responseCandidates.length > 0) {
@@ -359,7 +423,7 @@ export async function gcCommand(options: GcOptions): Promise<void> {
         safeMsg`✓ Deleted ${signalCandidates.length} orphaned wait condition signal object(s) (${formatBytes(signalBytes)}) from ${bucketName}`
       );
     }
-    logger.info(`\n✓ gc completed: ${formatBytes(reclaimBytes)} reclaimed`);
+    logger.info(`\n✓ gc completed: ${formatBytes(reclaimBytes - keptBytes)} reclaimed`);
   } finally {
     ecrClient.destroy();
     markerS3Client.destroy();

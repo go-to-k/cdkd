@@ -32,6 +32,7 @@ STACK="CdkdGcCustomAssetNamesExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 MARKER_KEY="cdkd-bootstrap/${REGION}.json"
+GC_MARKER_KEY="_cdkd-gc/${REGION}.json"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -121,6 +122,7 @@ cleanup() {
     tr '\t' '\n' | while read -r lg; do
       [ -n "${lg}" ] && aws logs delete-log-group --log-group-name "${lg}" --region "${REGION}" >/dev/null 2>&1
     done
+  rm -f "${OUT_FILE:-}" "${SKIP_LOG:-}" "${GC_MARKER_BODY:-}"
   set -eu
 }
 
@@ -420,8 +422,37 @@ fi
 echo "    OK: dry-run plan lists ONLY the unreferenced set (3 S3 objects, 1 ECR image) and deleted nothing"
 
 echo "==> Phase 3b: cdkd gc --yes (real deletion)"
+# Issue #8870: the marker before the run (a previous run of this fixture may have left one), so
+# the assertion below proves THIS gc wrote it.
+GC_MARKER_ETAG_BEFORE="absent"
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}"; then
+  if ! GC_MARKER_ETAG_BEFORE=$(aws s3api head-object --bucket "${STATE_BUCKET}" \
+    --key "${GC_MARKER_KEY}" --query ETag --output text); then
+    echo "FAIL: could not read the gc marker's ETag before gc --yes" >&2
+    exit 1
+  fi
+fi
+echo "    premise: gc marker before the run: ${GC_MARKER_ETAG_BEFORE}"
+
 node "${LOCAL_DIST}" gc --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --older-than 0.0002h --yes
+
+if ! GC_MARKER_AFTER=$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" \
+  --query '[ETag, Metadata."cdkd-gc-state"]' --output text); then
+  echo "FAIL: gc --yes left no marker at s3://${STATE_BUCKET}/${GC_MARKER_KEY}" >&2
+  exit 1
+fi
+GC_MARKER_ETAG_AFTER="${GC_MARKER_AFTER%%[[:space:]]*}"
+GC_MARKER_STATE="${GC_MARKER_AFTER##*[[:space:]]}"
+if [ "${GC_MARKER_ETAG_AFTER}" = "${GC_MARKER_ETAG_BEFORE}" ]; then
+  echo "FAIL: gc --yes did not rewrite the gc marker (ETag ${GC_MARKER_ETAG_AFTER} unchanged)" >&2
+  exit 1
+fi
+if [ "${GC_MARKER_STATE}" != "done" ]; then
+  echo "FAIL: the gc marker reads '${GC_MARKER_STATE}' after gc --yes finished, expected 'done'" >&2
+  exit 1
+fi
+echo "    OK: gc --yes opened and closed its deletion window (${GC_MARKER_KEY} rewritten, reads done)"
 
 assert_gone "seeded garbage object still exists after gc --yes" aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${GARBAGE_KEY}"
 if ! aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}" >/dev/null 2>&1; then
@@ -480,6 +511,97 @@ if [ "${RESP_MARKER}" != "cdkd-gc-custom-asset-names-marker-v1" ]; then
   exit 1
 fi
 echo "    OK: rollback restored the v1 code from s3://${ASSET_BUCKET}/${CODE_KEY}"
+
+echo "==> Phase 3d: a deploy reusing an asset a gc deleted meanwhile refuses before provisioning (issue #8870)"
+if ! CODE_SHA_BEFORE=$(aws lambda get-function-configuration --function-name "${FN_NAME}" \
+  --region "${REGION}" --query CodeSha256 --output text); then
+  echo "FAIL: could not read the function's CodeSha256 before the refused deploy" >&2
+  exit 1
+fi
+if ! STATE_ETAG_BEFORE=$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
+  --query ETag --output text); then
+  echo "FAIL: could not read the state file's ETag before the refused deploy" >&2
+  exit 1
+fi
+# As a gc that ran while a deploy published would leave things: the asset gone, the marker done.
+aws s3api delete-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}" >/dev/null
+assert_gone "premise: the code asset ${CODE_KEY} still exists after its delete" \
+  aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}"
+# Replace only the version Phase 3b's gc wrote and this fixture confirmed: never a marker another
+# run wrote since (its running window would be overwritten). A changed marker fails the run.
+GC_MARKER_CONDITION=(--if-match "${GC_MARKER_ETAG_AFTER}")
+GC_MARKER_BODY="$(mktemp)"
+printf '{"state":"done","runId":"integ-8870"}' >"${GC_MARKER_BODY}"
+if ! GC_MARKER_OWN_ETAG=$(aws s3api put-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" \
+  --body "${GC_MARKER_BODY}" "${GC_MARKER_CONDITION[@]}" \
+  --metadata "cdkd-gc-state=done,cdkd-gc-run-id=integ-8870,cdkd-gc-heartbeat=$(date +%s)000" \
+  --query ETag --output text); then
+  echo "FAIL: the gc marker changed since Phase 3b (${GC_MARKER_ETAG_AFTER}); another gc or teardown wrote it, so this arm will not overwrite it" >&2
+  exit 1
+fi
+rm -f "${GC_MARKER_BODY}"
+GC_MARKER_BODY=""
+
+SKIP_LOG="$(mktemp)"
+if node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --skip-assets --yes >"${SKIP_LOG}" 2>&1; then
+  echo "FAIL: deploy --skip-assets succeeded although the code asset it reuses was deleted. Output:" >&2
+  cat "${SKIP_LOG}" >&2
+  exit 1
+fi
+# Two independent markers on the refusal: the cause, and the asset it names.
+HAS_CAUSE=0
+HAS_ASSET=0
+grep -qF "were deleted by a gc or asset storage teardown" "${SKIP_LOG}" && HAS_CAUSE=1
+grep -qF "s3://${ASSET_BUCKET}/${CODE_KEY}" "${SKIP_LOG}" && HAS_ASSET=1
+if [ "${HAS_CAUSE}" -ne 1 ] || [ "${HAS_ASSET}" -ne 1 ]; then
+  echo "FAIL: the refusal does not name the cause (${HAS_CAUSE}) and the deleted asset (${HAS_ASSET}). Output:" >&2
+  cat "${SKIP_LOG}" >&2
+  exit 1
+fi
+if ! grep -qF 'Re-run the deploy without --skip-assets' "${SKIP_LOG}"; then
+  echo "FAIL: the refusal does not give the --skip-assets remedy. Output:" >&2
+  cat "${SKIP_LOG}" >&2
+  exit 1
+fi
+rm -f "${SKIP_LOG}"
+SKIP_LOG=""
+if ! CODE_SHA_AFTER=$(aws lambda get-function-configuration --function-name "${FN_NAME}" \
+  --region "${REGION}" --query CodeSha256 --output text); then
+  echo "FAIL: could not read the function's CodeSha256 after the refused deploy" >&2
+  exit 1
+fi
+if [ "${CODE_SHA_AFTER}" != "${CODE_SHA_BEFORE}" ]; then
+  echo "FAIL: the refused deploy changed the function's code (${CODE_SHA_BEFORE} -> ${CODE_SHA_AFTER})" >&2
+  exit 1
+fi
+if ! STATE_ETAG_AFTER=$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
+  --query ETag --output text); then
+  echo "FAIL: could not read the state file's ETag after the refused deploy" >&2
+  exit 1
+fi
+if [ "${STATE_ETAG_AFTER}" != "${STATE_ETAG_BEFORE}" ]; then
+  echo "FAIL: the refused deploy rewrote ${STATE_KEY}" >&2
+  exit 1
+fi
+assert_gone "the refused deploy left its lock" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/lock.json"
+echo "    OK: deploy --skip-assets refused with the remedy; function, state and lock untouched"
+
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if ! aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}" >/dev/null 2>&1; then
+  echo "FAIL: a plain deploy did not upload the deleted asset s3://${ASSET_BUCKET}/${CODE_KEY} again" >&2
+  exit 1
+fi
+echo "    OK: the plain deploy uploaded the asset again and succeeded"
+# Remove the marker this phase wrote, and only that version: IfMatch on the ETag of our own write.
+# Where S3 refuses the condition, leave the done marker: it only makes deploys check again.
+if GC_MARKER_DELETE_OUT=$(aws s3api delete-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" \
+  --if-match "${GC_MARKER_OWN_ETAG}" 2>&1); then
+  echo "    removed the gc marker this phase wrote"
+else
+  echo "    left the gc marker in place (not ours any more, or no conditional delete): $(tail -1 <<<"${GC_MARKER_DELETE_OUT}")"
+fi
 
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \

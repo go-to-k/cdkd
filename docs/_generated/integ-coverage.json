@@ -8826,6 +8826,7 @@
         "apigw-stage-props",
         "appsync",
         "asg-update-policy",
+        "asset-bucket-kms",
         "batch",
         "batch-jobdefinition-ref",
         "bedrock-agentcore",
@@ -9032,6 +9033,10 @@
         ],
         "asg-update-policy": [
           "l1"
+        ],
+        "asset-bucket-kms": [
+          "l2",
+          "literal"
         ],
         "batch": [
           "l2"
@@ -10196,6 +10201,7 @@
         "appsync",
         "asset-auto-create",
         "asset-bootstrap",
+        "asset-bucket-kms",
         "asset-migration",
         "bench-cdk-sample",
         "bootstrap-free-region",
@@ -10387,6 +10393,10 @@
         ],
         "asset-bootstrap": [
           "l2"
+        ],
+        "asset-bucket-kms": [
+          "l2",
+          "literal"
         ],
         "asset-migration": [
           "l2"

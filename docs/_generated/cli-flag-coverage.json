@@ -170,6 +170,7 @@
         "asg-rolling-signals",
         "asset-auto-create",
         "asset-bootstrap",
+        "asset-bucket-kms",
         "asset-migration",
         "athena-workgroup-recursive-delete",
         "athena-workgroup-update",
@@ -1054,6 +1055,7 @@
         "asg-update-policy",
         "asset-auto-create",
         "asset-bootstrap",
+        "asset-bucket-kms",
         "asset-migration",
         "athena-workgroup-recursive-delete",
         "athena-workgroup-update",
@@ -1879,6 +1881,7 @@
         "asg-update-policy",
         "asset-auto-create",
         "asset-bootstrap",
+        "asset-bucket-kms",
         "asset-migration",
         "athena-workgroup-recursive-delete",
         "athena-workgroup-update",
@@ -2643,7 +2646,8 @@
       "flag": "--skip-assets",
       "integs": [
         "asset-auto-create",
-        "asset-migration"
+        "asset-migration",
+        "gc-custom-asset-names"
       ]
     },
     {
@@ -2727,6 +2731,7 @@
         "asg-update-policy",
         "asset-auto-create",
         "asset-bootstrap",
+        "asset-bucket-kms",
         "asset-migration",
         "athena-workgroup-recursive-delete",
         "athena-workgroup-update",
@@ -3392,6 +3397,7 @@
         "access-key-cloudmap-fix-forward-orphan",
         "alb-listener-rule-update",
         "apigw-stage-props",
+        "asset-bucket-kms",
         "cc-abandoned-create-resume",
         "cc-api-fallback",
         "cc-to-sdk-reroute-common-types-12",
@@ -3619,6 +3625,7 @@
         "asg-update-policy",
         "asset-auto-create",
         "asset-bootstrap",
+        "asset-bucket-kms",
         "asset-migration",
         "athena-workgroup-recursive-delete",
         "athena-workgroup-update",
@@ -4283,6 +4290,7 @@
     "--blocked-input-messaging",
     "--blocked-outputs-messaging",
     "--body",
+    "--bootstrap-kms-key-id",
     "--branch-name",
     "--browser-id",
     "--bucket",
@@ -4666,6 +4674,7 @@
     "--message-action",
     "--message-body",
     "--message-group-id",
+    "--metadata",
     "--metadata-configuration",
     "--metric-name",
     "--metrics",
