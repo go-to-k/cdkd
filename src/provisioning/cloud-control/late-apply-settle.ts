@@ -25,6 +25,7 @@ import {
   buildClassicElbPolicyClient,
   holdsDesiredAttachments,
   classicElbPoliciesShown,
+  previouslyManagedNames,
   type ClassicElbPolicyClient,
 } from './elb-classic-policy-detach.js';
 
@@ -128,8 +129,7 @@ function showsSent(
   name: string,
   sent: unknown,
   live: Record<string, unknown>,
-  context: UpdateContext | undefined,
-  desired: Readonly<Record<string, unknown>> = {}
+  context: UpdateContext | undefined
 ): boolean {
   // Removed-shape check precedes the snapshot branch, else a snapshot at that shape confirms a
   // re-add of another shape.
@@ -146,9 +146,6 @@ function showsSent(
     ) {
       return true;
     }
-  }
-  if (resourceType === CLASSIC_ELB_RESOURCE_TYPE && name === 'Policies') {
-    return classicElbPoliciesShown({ ...desired, Policies: sent }, live);
   }
   return showsDesired(sent, live[name]);
 }
@@ -182,6 +179,10 @@ export async function confirmLateApplyRevert(
   );
   if (names.length === 0) return input.first;
   const replaying = context?.replayingState === true;
+  const elbPolicies = (name: string) =>
+    name === 'Policies' && input.resourceType === CLASSIC_ELB_RESOURCE_TYPE;
+  // A live policy the previous side never named is kept by the update too (out-of-band).
+  const previouslyManaged = previouslyManagedNames({ ...(input.previous ?? {}) }, { ...desired });
   const bound = boundMs(input.resourceType, replaying);
   const now = input.now ?? Date.now;
   const pause =
@@ -215,9 +216,11 @@ export async function confirmLateApplyRevert(
                   desired[name],
                   live[name]
                 )
-              : removals.has(name)
-                ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsSent(input.resourceType, name, desired[name], live, context, desired)
+              : elbPolicies(name)
+                ? !classicElbPoliciesShown({ ...desired }, live, (n) => !previouslyManaged.has(n))
+                : removals.has(name)
+                  ? !showsRemoved(input.resourceType, name, live[name], context)
+                  : !showsSent(input.resourceType, name, desired[name], live, context)
           );
     // An unread attachment is not held, but no reason to re-send (each re-send detaches again).
     let unread = false;
@@ -317,6 +320,10 @@ export async function confirmedUpdate(
       log: IdLogSink
     ) => Promise<Record<string, unknown> | undefined>;
     sleep: (ms: number) => Promise<void>;
+    noteClassicElbAttachmentsHeld?: (
+      physicalId: string,
+      desired: Record<string, unknown> | undefined
+    ) => void;
     cloudControlClient?: { config: { region: () => Promise<string | undefined> } };
     buildClassicElbClient?: typeof buildClassicElbPolicyClient;
   },
@@ -350,14 +357,19 @@ export async function confirmedUpdate(
           }
           try {
             const live = await (await elb).describe(current);
-            return (
+            const held =
               live !== undefined &&
-              holdsDesiredAttachments({ ...ids.desired }, live, { ...(ids.previous ?? {}) })
+              holdsDesiredAttachments({ ...ids.desired }, live, { ...(ids.previous ?? {}) });
+            provider.noteClassicElbAttachmentsHeld?.(
+              current,
+              held ? { ...ids.desired } : undefined
             );
+            return held;
           } catch (error) {
             ids.log.debug(
               `${ids.logicalId}: could not read the Classic ELB attachments: ${String(error)}`
             );
+            provider.noteClassicElbAttachmentsHeld?.(current, undefined);
             return undefined;
           }
         }

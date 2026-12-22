@@ -425,7 +425,8 @@ export function sentValueUnheld(
   name: string,
   desired: Record<string, unknown>,
   sentDesired: Record<string, unknown>,
-  live: Record<string, unknown>
+  live: Record<string, unknown>,
+  physicalId?: string
 ): boolean {
   if (MERGE_SEMANTICS_KEYS.has(name)) return !tagsHeld(desired[name], live[name]);
   // A name or member the fold drops is never sent: settled only while AWS
@@ -438,7 +439,8 @@ export function sentValueUnheld(
     name,
     desired,
     live[name],
-    live
+    live,
+    physicalId
   );
   if (verdict !== undefined) return !verdict;
   return (
@@ -564,7 +566,8 @@ async function keptAfterUpdate(
         continue;
       }
       if (MERGE_SEMANTICS_KEYS.has(name)) {
-        if (sentValueUnheld(cmp, name, desired, sentDesired, live)) kept.push(name);
+        if (sentValueUnheld(cmp, name, desired, sentDesired, live, args.physicalId))
+          kept.push(name);
         continue;
       }
       if (!Object.hasOwn(live, name)) continue;
@@ -629,7 +632,7 @@ async function keptAfterUpdate(
         }
         continue;
       }
-      if (sentValueUnheld(cmp, name, desired, sentDesired, live)) kept.push(name);
+      if (sentValueUnheld(cmp, name, desired, sentDesired, live, args.physicalId)) kept.push(name);
     }
     return kept.sort();
   } catch {

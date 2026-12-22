@@ -176,7 +176,11 @@ function spellingOf(policy: Bag): string {
  * `[]`, a stickiness policy under its own key, a reference SSL policy expanded, and the ELB's
  * default SSL policy although no template names it. Ports are confirmed against ELB elsewhere.
  */
-export function classicElbPoliciesShown(desired: Bag, live: Bag): boolean {
+export function classicElbPoliciesShown(
+  desired: Bag,
+  live: Bag,
+  tolerated: (name: string) => boolean = () => false
+): boolean {
   const want = new Map<string, string>();
   for (const [name, policy] of declaredPolicies(desired)) want.set(name, spellingOf(policy));
   const elsewhere = new Set<string>();
@@ -187,13 +191,14 @@ export function classicElbPoliciesShown(desired: Bag, live: Bag): boolean {
   for (const entry of arrayOf(live['Policies'])) {
     const name = policyName(entry);
     if (name === undefined) continue;
-    if (!want.has(name) && isDefaultSslPolicy(entry)) continue;
+    if (!want.has(name) && (isDefaultSslPolicy(entry) || tolerated(name))) continue;
     held.set(name, spellingOf(entry as Bag));
   }
   for (const [key, [attribute, type]] of Object.entries(STICKINESS_ATTRIBUTE)) {
     for (const entry of arrayOf(live[key])) {
       const name = policyName(entry);
       if (name === undefined || elsewhere.has(name)) continue;
+      if (!want.has(name) && tolerated(name)) continue;
       const value = (entry as Bag)[attribute];
       held.set(
         name,
@@ -210,6 +215,20 @@ export function classicElbPoliciesShown(desired: Bag, live: Bag): boolean {
 }
 
 /**
+ * The names `previous` manages, less the ELB default SSL policy a read-back side lists although no
+ * template names it.
+ */
+export function previouslyManagedNames(previous: Bag, desired: Bag): Set<string> {
+  const declared = declaredPolicies(desired);
+  const defaults = new Set(
+    [...declaredPolicies(previous)]
+      .filter(([name, entry]) => !declared.has(name) && isDefaultSslPolicy(entry))
+      .map(([name]) => name)
+  );
+  return new Set([...managedNames(previous)].filter((name) => !defaults.has(name)));
+}
+
+/**
  * Whether ELB attaches exactly the template's policies at each port. Names the template never
  * mentions (an HTTPS listener's default SSL policy) are left out of the comparison.
  */
@@ -220,7 +239,7 @@ export function holdsDesiredAttachments(
 ): boolean {
   const want = desiredAttachments(desired);
   const managed = new Set<string>([
-    ...managedNames(previous),
+    ...previouslyManagedNames(previous, desired),
     ...managedNames(desired),
     ...[...want.listener.values()].flatMap((names) => [...names]),
   ]);
@@ -231,6 +250,16 @@ export function holdsDesiredAttachments(
       return have.size === need.size && [...need].every((name) => have.has(name));
     });
   return same(want.backend, live.backend) && same(want.listener, live.listener);
+}
+
+/** What {@link holdsDesiredAttachments} confirmed for `desired`, as one comparable string. */
+export function attachmentsFingerprint(desired: Bag): string {
+  const { backend, listener } = desiredAttachments(desired);
+  const flat = (map: Map<string, Set<string>>) =>
+    [...map]
+      .map(([port, names]) => [port, [...names].sort()] as const)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify([flat(backend), flat(listener), canonical(desired['Policies'] ?? [])]);
 }
 
 export function touchesPolicies(previous: Bag, desired: Bag): boolean {

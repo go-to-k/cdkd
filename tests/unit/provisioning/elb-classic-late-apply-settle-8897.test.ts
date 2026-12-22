@@ -187,6 +187,17 @@ describe('holdsDesiredAttachments', () => {
     expect(holdsDesiredAttachments(desired, live, previous)).toBe(false);
   });
 
+  it('a read-back previous side listing the default SSL policy does not make it managed', () => {
+    const live = {
+      backend: new Map<string, string[]>(),
+      listener: new Map([
+        ['443', ['ssl', DEFAULT_SSL]],
+        ['80', ['stl']],
+      ]),
+    };
+    expect(holdsDesiredAttachments(httpsDesired, live, httpsReadModel)).toBe(true);
+  });
+
   it('ignores a policy nobody names (an HTTPS listener default SSL policy)', () => {
     const live = { ...restored(), listener: new Map([['80', ['st', DEFAULT_SSL]]]) };
     expect(holdsDesiredAttachments(desired, live)).toBe(true);
@@ -246,6 +257,38 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
     expect(run.resend).not.toHaveBeenCalled();
   });
 
+  it('tolerates a live policy neither side names (kept out of band by the update)', async () => {
+    const oob = { PolicyName: 'oob', PolicyType: 'ProxyProtocolPolicyType', Attributes: PP.Attributes };
+    const run = input({
+      previous: desired,
+      read: async () => ({ ...structuredClone(readModel), Policies: [...readModel.Policies, oob] }),
+      attachmentsHeld: async () => true,
+    });
+    await confirmLateApplyRevert(run);
+    expect(run.resend).not.toHaveBeenCalled();
+  });
+
+  it('does not confirm while a policy only the failed update added is live', async () => {
+    const added = { PolicyName: 'added', PolicyType: 'ProxyProtocolPolicyType', Attributes: PP.Attributes };
+    const run = input({
+      previous: { ...desired, Policies: [...desired.Policies, added] },
+      read: async () => ({ ...structuredClone(readModel), Policies: [...readModel.Policies, added] }),
+      attachmentsHeld: async () => true,
+    });
+    await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb.*Policies/);
+  });
+
+  it('a removed Policies is not confirmed while a previous-side policy is still live', async () => {
+    const { Policies: _p, ...withoutPolicies } = desired;
+    const run = input({
+      desired: withoutPolicies,
+      previous: desired,
+      read: async () => structuredClone(readModel),
+      attachmentsHeld: async () => true,
+    });
+    await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb.*Policies/);
+  });
+
   it('reads no attachment while another name is still off', async () => {
     const attachmentsHeld = vi.fn(async () => true);
     const run = input({
@@ -260,21 +303,46 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
 });
 
 describe('CloudControlProvider.unsettledValueSettled', () => {
-  const provider = new CloudControlProvider();
-
-  it('reads the Classic ELB Policies through classicElbPoliciesShown', () => {
-    expect(provider.unsettledValueSettled(TYPE, 'Policies', desired, readModel.Policies, readModel)).toBe(
-      true
-    );
-    expect(
-      provider.unsettledValueSettled(TYPE, 'Policies', desired, [], { ...readModel, Policies: [] })
-    ).toBe(false);
+  it('holds Policies only where its own settle confirmed the attachments, once', () => {
+    const provider = new CloudControlProvider();
+    expect(provider.unsettledValueSettled(TYPE, 'Policies', desired, [], readModel, 'lb-1')).toBeUndefined();
+    provider.noteClassicElbAttachmentsHeld('lb-1', desired);
+    expect(provider.unsettledValueSettled(TYPE, 'Policies', desired, [], readModel, 'lb-2')).toBeUndefined();
+    expect(provider.unsettledValueSettled(TYPE, 'Policies', desired, [], readModel, 'lb-1')).toBe(true);
+    expect(provider.unsettledValueSettled(TYPE, 'Policies', desired, [], readModel, 'lb-1')).toBeUndefined();
   });
 
-  it('gives no verdict for another key, another type or no live bag', () => {
-    expect(provider.unsettledValueSettled(TYPE, 'Listeners', desired, [], readModel)).toBeUndefined();
-    expect(provider.unsettledValueSettled('AWS::SQS::Queue', 'Policies', desired, [], readModel)).toBeUndefined();
-    expect(provider.unsettledValueSettled(TYPE, 'Policies', desired, [])).toBe(false);
+  it('a confirmation of other attachments, or one taken back, does not count', () => {
+    const provider = new CloudControlProvider();
+    provider.noteClassicElbAttachmentsHeld('lb-1', { ...desired, Policies: [{ ...PP, InstancePorts: ['81'] }] });
+    expect(provider.unsettledValueSettled(TYPE, 'Policies', desired, [], readModel, 'lb-1')).toBeUndefined();
+    provider.noteClassicElbAttachmentsHeld('lb-1', desired);
+    provider.noteClassicElbAttachmentsHeld('lb-1', undefined);
+    expect(provider.unsettledValueSettled(TYPE, 'Policies', desired, [], readModel, 'lb-1')).toBeUndefined();
+  });
+
+  it('a caller with no ELB read (drift, the capture) gets no verdict over a shown read model', () => {
+    const provider = new CloudControlProvider();
+    provider.noteClassicElbAttachmentsHeld('lb-1', desired);
+    expect(provider.unsettledValueSettled(TYPE, 'Policies', desired, [], readModel)).toBeUndefined();
+  });
+
+  it('a read model not showing the template is not held', () => {
+    const provider = new CloudControlProvider();
+    provider.noteClassicElbAttachmentsHeld('lb-1', desired);
+    expect(
+      provider.unsettledValueSettled(TYPE, 'Policies', desired, [], { ...readModel, Policies: [] }, 'lb-1')
+    ).toBe(false);
+    provider.noteClassicElbAttachmentsHeld('lb-1', desired);
+    expect(provider.unsettledValueSettled(TYPE, 'Policies', desired, [], undefined, 'lb-1')).toBe(false);
+  });
+
+  it('gives no verdict for another key or type', () => {
+    const provider = new CloudControlProvider();
+    expect(provider.unsettledValueSettled(TYPE, 'Listeners', desired, [], readModel, 'lb-1')).toBeUndefined();
+    expect(
+      provider.unsettledValueSettled('AWS::SQS::Queue', 'Policies', desired, [], readModel, 'lb-1')
+    ).toBeUndefined();
   });
 });
 
@@ -291,6 +359,7 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
         },
         cloudControlClient: { config: { region: async () => 'us-east-1' } },
         buildClassicElbClient: vi.fn(async () => client),
+        noteClassicElbAttachmentsHeld: vi.fn(),
       },
     };
   }
@@ -318,6 +387,7 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
     await expect(confirmedUpdate(p.value, ids(), run)).resolves.toMatchObject({ physicalId: 'lb-1' });
     expect(run).toHaveBeenCalledTimes(1);
     expect(p.value.buildClassicElbClient).toHaveBeenCalledTimes(1);
+    expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', desired);
     expect(p.destroy).toHaveBeenCalledTimes(1);
   });
 
@@ -329,6 +399,19 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
     await expect(confirmedUpdate(p.value, ids(), run)).rejects.toThrow(/Failed to restore Lb/);
     expect(run).toHaveBeenCalledTimes(1);
     expect(p.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('a later failed DescribeLoadBalancers takes back what an earlier one confirmed', async () => {
+    let calls = 0;
+    const p = provider(async () => {
+      calls += 1;
+      if (calls > 1) throw new Error('Throttling');
+      return restored();
+    });
+    const run = vi.fn(async () => ({ physicalId: 'lb-1', wasReplaced: false }));
+    await expect(confirmedUpdate(p.value, ids(), run)).rejects.toThrow(/Failed to restore Lb/);
+    expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenCalledWith('lb-1', desired);
+    expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', undefined);
   });
 
   it('warns once when the ELB client cannot be built', async () => {
@@ -355,20 +438,33 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
 });
 
 describe('the record after the update keeps no Classic ELB Policies unsettled', () => {
-  it('unsettledAfterUpdateWithItems settles the read-model spelling', async () => {
+  const args = (provider: CloudControlProvider) => ({
+    provider,
+    logicalId: 'Lb',
+    physicalId: 'lb-1',
+    resourceType: TYPE,
+    recordedProperties: {},
+    names: new Set(['Policies']),
+    desired,
+  });
+
+  it('settles Policies the settle confirmed with ELB', async () => {
     const provider = new CloudControlProvider();
     vi.spyOn(provider, 'readCurrentState').mockResolvedValue(structuredClone(readModel));
-    const args = {
-      provider,
-      logicalId: 'Lb',
-      physicalId: 'lb-1',
-      resourceType: TYPE,
-      recordedProperties: {},
-      names: new Set(['Policies']),
-      desired,
-    };
-    await expect(unsettledAfterUpdateWithItems(args)).resolves.toMatchObject({ kept: [] });
+    provider.noteClassicElbAttachmentsHeld('lb-1', desired);
+    await expect(unsettledAfterUpdateWithItems(args(provider))).resolves.toMatchObject({ kept: [] });
+  });
+
+  it('keeps Policies unsettled without that confirmation, or when the read model differs', async () => {
+    const provider = new CloudControlProvider();
+    vi.spyOn(provider, 'readCurrentState').mockResolvedValue(structuredClone(readModel));
+    await expect(unsettledAfterUpdateWithItems(args(provider))).resolves.toMatchObject({
+      kept: ['Policies'],
+    });
+    provider.noteClassicElbAttachmentsHeld('lb-1', desired);
     vi.spyOn(provider, 'readCurrentState').mockResolvedValue({ ...readModel, Policies: [] });
-    await expect(unsettledAfterUpdateWithItems(args)).resolves.toMatchObject({ kept: ['Policies'] });
+    await expect(unsettledAfterUpdateWithItems(args(provider))).resolves.toMatchObject({
+      kept: ['Policies'],
+    });
   });
 });
