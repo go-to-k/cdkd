@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 153,
+    "types": 154,
     "typesWithoutCreateCall": 5,
-    "createOperations": 164,
-    "requiredMembersCfnRequired": 178,
+    "createOperations": 165,
+    "requiredMembersCfnRequired": 179,
     "sites": 139,
     "constant": 14,
     "derived": 87,
@@ -694,6 +694,18 @@
         }
       ],
       "note": "association verb"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayMeteringPolicy",
+      "unit": "src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.ts",
+      "mapping": "auto",
+      "operations": [
+        {
+          "client": "ec2",
+          "operation": "CreateTransitGatewayMeteringPolicy"
+        }
+      ],
+      "note": ""
     },
     {
       "type": "AWS::EC2::VPC",

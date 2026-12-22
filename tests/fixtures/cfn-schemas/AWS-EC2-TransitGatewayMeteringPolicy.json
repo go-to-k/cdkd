@@ -1,0 +1,92 @@
+{
+  "resourceType": "AWS::EC2::TransitGatewayMeteringPolicy",
+  "generatedAt": "2026-12-22",
+  "properties": [
+    "MiddleboxAttachmentIds",
+    "State",
+    "Tags",
+    "TransitGatewayId",
+    "TransitGatewayMeteringPolicyId",
+    "UpdateEffectiveAt"
+  ],
+  "readOnlyProperties": [
+    "State",
+    "TransitGatewayMeteringPolicyId",
+    "UpdateEffectiveAt"
+  ],
+  "createOnlyProperties": [
+    "TransitGatewayId"
+  ],
+  "createOnlyPropertyPaths": [
+    [
+      "TransitGatewayId"
+    ]
+  ],
+  "primaryIdentifier": [
+    "TransitGatewayMeteringPolicyId"
+  ],
+  "nestedProperties": {
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  },
+  "nestedPropertyPaths": {
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  },
+  "definitionShapes": {
+    "#top": {
+      "TransitGatewayId": "scalar",
+      "MiddleboxAttachmentIds": "array",
+      "State": "scalar",
+      "UpdateEffectiveAt": "scalar",
+      "TransitGatewayMeteringPolicyId": "scalar",
+      "Tags": "array"
+    },
+    "Tag": {
+      "Value": "scalar",
+      "Key": "scalar"
+    }
+  },
+  "definitionRequired": {
+    "#top": [
+      "TransitGatewayId"
+    ],
+    "Tag": [
+      "Key",
+      "Value"
+    ]
+  },
+  "nestedRequired": {
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  },
+  "propertyShapes": {
+    "MiddleboxAttachmentIds": "array",
+    "Tags": "array",
+    "Tags[]": "object"
+  },
+  "propertyTypes": {
+    "MiddleboxAttachmentIds": "array",
+    "MiddleboxAttachmentIds[]": "string",
+    "State": "string",
+    "Tags": "array",
+    "Tags[]": "object",
+    "Tags[].Key": "string",
+    "Tags[].Value": "string",
+    "TransitGatewayId": "string",
+    "TransitGatewayMeteringPolicyId": "string",
+    "UpdateEffectiveAt": "string"
+  },
+  "closedObjectMembers": {
+    "Tags": [
+      "Key",
+      "Value"
+    ]
+  }
+}

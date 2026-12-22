@@ -12,8 +12,8 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 
 ## Summary
 
-- Provider classes with `update()`: **111**
-- Wrapped: **103**
+- Provider classes with `update()`: **112**
+- Wrapped: **104**
 - No AWS call in update(): **8**
 - **Unwrapped-send gaps (blocks CI): 0**
 - **Unguarded wraps (blocks CI): 0**
@@ -56,6 +56,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `DynamoDBGlobalTableProvider` | `dynamodb-globaltable-provider.ts` | wrapped |
 | `DynamoDBTableProvider` | `dynamodb-table-provider.ts` | wrapped |
 | `EC2Provider` | `ec2-provider.ts` | wrapped |
+| `EC2TransitGatewayMeteringPolicyProvider` | `ec2-transit-gateway-metering-policy-provider.ts` | wrapped |
 | `EC2VPCEndpointProvider` | `ec2-vpc-endpoint-provider.ts` | wrapped |
 | `EC2VPNGatewayRoutePropagationProvider` | `ec2-vpn-gateway-route-propagation-provider.ts` | wrapped |
 | `ECRProvider` | `ecr-provider.ts` | wrapped |

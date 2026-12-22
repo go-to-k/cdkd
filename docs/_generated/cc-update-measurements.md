@@ -28,7 +28,7 @@ Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resou
 - Excluded from measurement (see each row for the missing prerequisite): **10**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
-- Not yet measured (baseline): **1172**
+- Not yet measured (baseline): **1171**
 
 <details><summary>No mutable property, read from the schema</summary>
 

@@ -212,6 +212,11 @@ export const ASYNC_OPERATION_CLASSIFICATION: Readonly<Record<string, AsyncOperat
   'ec2:CreateVpc': byDesign(
     'settled when AWS answers: the response says pending, but DescribeVpcs read right after the call returns available (7 of 7, ~0.4 s read latency) (#7132)'
   ),
+  'ec2:CreateTransitGatewayMeteringPolicy': waits(['waitForAvailable'], ['deleting', 'deleted']),
+  'ec2:ModifyTransitGatewayMeteringPolicy': waits(['waitForAvailable'], ['deleting', 'deleted']),
+  'ec2:DeleteTransitGatewayMeteringPolicy': byDesign(
+    'settled when AWS answers: the first DescribeTransitGatewayMeteringPolicies read answers not found, and the gateway takes a new policy (#8878)'
+  ),
   'ec2:CreateVpcEndpoint': waits(
     ['waitForSettled'],
     ['failed', 'rejected', 'expired', 'partial', 'deleting', 'deleted'],

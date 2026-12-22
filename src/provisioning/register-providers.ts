@@ -66,6 +66,7 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     GameLiftGameServerGroupProvider,
     EC2Provider,
     EC2VPCEndpointProvider,
+    EC2TransitGatewayMeteringPolicyProvider,
     ApiGatewayProvider,
     ApiGatewayV2Provider,
     CloudFrontOAIProvider,
@@ -221,6 +222,10 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
   );
   registry.register('AWS::EC2::SubnetNetworkAclAssociation', ec2Provider);
   registry.register('AWS::EC2::VPCEndpoint', new EC2VPCEndpointProvider());
+  registry.register(
+    'AWS::EC2::TransitGatewayMeteringPolicy',
+    new EC2TransitGatewayMeteringPolicyProvider()
+  );
 
   const apigwProvider = new ApiGatewayProvider();
   registry.register('AWS::ApiGateway::Account', apigwProvider);

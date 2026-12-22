@@ -2933,6 +2933,6 @@
       "AWS::WorkspacesInstances::WorkspaceInstance"
     ],
     "notYetMeasured": [],
-    "unmeasuredBaseline": 1172
+    "unmeasuredBaseline": 1171
   }
 }

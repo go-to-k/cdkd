@@ -792,6 +792,20 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
     },
   ],
   [
+    'AWS::EC2::TransitGatewayMeteringPolicy',
+    {
+      // Cloud Control's create fails, so only `cdkd import` could record the type as cc-api; its
+      // replacement would need that create.
+      mode: 'cc-broken' as const,
+      physicalIdForm:
+        'both layers store the bare `tgw-mp-...` id: the schema primaryIdentifier is ' +
+        'TransitGatewayMeteringPolicyId and EC2TransitGatewayMeteringPolicyProvider.create ' +
+        'records the CreateTransitGatewayMeteringPolicy id',
+      issue: 'https://github.com/go-to-k/cdkd/issues/8878',
+      integFixture: 'ec2-transit-gateway-metering-policy',
+    },
+  ],
+  [
     'AWS::SSM::Document', // Keep the 'AWS::SSM::Document' key as a literal in this map: generators read it as text.
     SSM_DOCUMENT_ENTRY,
   ],
