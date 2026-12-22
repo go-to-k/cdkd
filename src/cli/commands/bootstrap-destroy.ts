@@ -44,6 +44,7 @@ import {
   STATE_KEY_MAX_CODE_POINTS,
   STATE_FILE_SUFFIX,
   DEFAULT_STATE_PREFIX,
+  forceUnlockHint,
 } from './state-file-keys.js';
 import { mentionsAssetStorage } from './gc/asset-references.js';
 import { displayIdent } from '../../utils/display-safe.js';
@@ -112,12 +113,7 @@ export async function scanStateReferences(
         `(a deploy or rollback in flight can reference it before its state says so):\n` +
         `${listKeysForRefusal(heldLocks)}\n` +
         `Wait for the operation(s) to finish, or clear a stale lock with ` +
-        `${
-          pasteableCommand('cdkd force-unlock', [
-            { hole: 'stack' },
-            { flag: '--stack-region', hole: 'region' },
-          ]).command
-        }; --force skips this check.`,
+        `${forceUnlockHint(heldLocks)}; --force skips this check.`,
       'ASSET_STORAGE_LOCKED'
     );
   }

@@ -1,9 +1,12 @@
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import { STACK_REF_MAX_CODE_POINTS, displayIdent } from '../../utils/display-safe.js';
+import { pasteableCommand } from '../../utils/pasteable-command.js';
 
 export const STATE_FILE_SUFFIX = '/state.json';
 
-export { DEFAULT_STATE_PREFIX } from '../../state/state-prefix.js';
+import { DEFAULT_STATE_PREFIX } from '../../state/state-prefix.js';
+
+export { DEFAULT_STATE_PREFIX };
 
 export { CUSTOM_RESOURCE_RESPONSE_PREFIX } from '../../state/state-prefix.js';
 
@@ -94,6 +97,20 @@ export function listKeysForRefusal(keys: string[], max = 10): string {
     .map((k) => `  - ${displayIdent(k, { maxCodePoints: STATE_KEY_MAX_CODE_POINTS })}`);
   if (keys.length > max) shown.push(`  (and ${keys.length - max} more)`);
   return shown.join('\n');
+}
+
+/** The `cdkd force-unlock` command for these lock keys: by region, and without one for a legacy key. */
+export function forceUnlockHint(lockKeys: string[]): string {
+  const regional = pasteableCommand('cdkd force-unlock', [
+    { hole: 'stack' },
+    { flag: '--stack-region', hole: 'region' },
+  ]).command;
+  const legacy = lockKeys.some(
+    (k) => parseStateKey(k, LOCK_FILE_SUFFIX, DEFAULT_STATE_PREFIX).region === undefined
+  );
+  if (!legacy) return regional;
+  const regionless = pasteableCommand('cdkd force-unlock', [{ hole: 'stack' }]).command;
+  return `${regional}; for a lock key with no region segment, ${regionless}`;
 }
 
 export async function listAllLockKeys(
