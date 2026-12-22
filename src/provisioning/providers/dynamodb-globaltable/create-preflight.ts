@@ -18,7 +18,7 @@ import {
 } from './replica-shape.js';
 import { DEFAULT_BILLING_MODE, observedBillingMode } from './billing-removal.js';
 import { unusableGlobalSecondaryIndexes } from './gsi.js';
-import { undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
+import { provisionedTakesRecord, undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 export function wrapReplicaSettingsError(
@@ -98,10 +98,9 @@ export function createPreflight(
     const observed = observedBillingMode(context?.restoredObservedProperties);
     // A create refuses a template PROVISIONED cannot take, so such a record is an older cdkd's, and
     // it created the table on demand.
-    const unobserved =
-      undeclaredBillingCapacityRefusal({ ...properties, BillingMode: undefined }) === undefined
-        ? DEFAULT_BILLING_MODE
-        : 'PAY_PER_REQUEST';
+    const unobserved = provisionedTakesRecord(properties)
+      ? DEFAULT_BILLING_MODE
+      : 'PAY_PER_REQUEST';
     billingMode = requireConfigString(
       properties['BillingMode'],
       billingReplayWarn ? (observed ?? unobserved) : DEFAULT_BILLING_MODE,

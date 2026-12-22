@@ -154,14 +154,16 @@ export async function updatePhasePlan(
     undeclaredMode === undefined ? properties : { ...properties, BillingMode: undeclaredMode };
   const liveCapacityRemoval = statePath
     ? undefined
-    : capacityRemovalRefusal(guardProperties, previousProperties, liveModeForGuards, currentRegion);
+    : capacityRemovalRefusal(guardProperties, recordedPrevious, liveModeForGuards, currentRegion);
   if (liveCapacityRemoval !== undefined) refuseTemplate(liveCapacityRemoval);
   if (undeclaredMode === 'PROVISIONED' && !statePath) {
-    const refusal = undeclaredBillingCapacityRefusal(
-      properties,
-      currentRegion,
-      liveModeForGuards === 'PROVISIONED' ? recordedPrevious : undefined
-    );
+    // A table already PROVISIONED with the same gap keeps deploying, unless the record declared the
+    // on-demand mode that gap was legal in.
+    const known =
+      liveModeForGuards === 'PROVISIONED' && recordedPrevious['BillingMode'] !== 'PAY_PER_REQUEST'
+        ? recordedPrevious
+        : undefined;
+    const refusal = undeclaredBillingCapacityRefusal(properties, currentRegion, known);
     if (refusal !== undefined) refuseTemplate(refusal);
   }
   const literalWriteMoves =

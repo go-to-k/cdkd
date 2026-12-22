@@ -14,6 +14,7 @@ import { ON_DEMAND_LIMIT_RESET } from './throughput.js';
 import { toSdkGlobalSecondaryIndexes, retainUnsendableCapacityMembers } from './gsi.js';
 import { deepEqual, type RawCeiling } from './gsi-diff.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { withoutReplicaCapacity } from './undeclared-billing.js';
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
 
@@ -348,6 +349,14 @@ export async function updatePhaseTable(
       }
     }
     markUnsettled('BillingMode', 'WriteProvisionedThroughputSettings', TABLE_READ_PROVISIONED_KEY);
+    // Another region's read goes out after this switch. The retry of a failure in between finds the
+    // table PROVISIONED, so it must not take the recorded read as applied.
+    if (
+      newBilling === 'PROVISIONED' &&
+      !deepEqual(withoutReplicaCapacity(properties, currentRegion), properties)
+    ) {
+      markUnsettled('Replicas');
+    }
     if (billingUpdate.GlobalSecondaryIndexUpdates !== undefined) {
       markUnsettled('GlobalSecondaryIndexes');
       for (const indexUpdate of billingUpdate.GlobalSecondaryIndexUpdates) {

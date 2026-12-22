@@ -23,11 +23,11 @@ function lacksRead(block: unknown): boolean {
   return block == null || (asRecord(block) !== undefined && !declaresReadCapacity(block));
 }
 
-function onDemandCeilings(properties: Record<string, unknown>): string[] {
-  const out: string[] = [];
+function onDemandCeilings(properties: Record<string, unknown>): Map<string, unknown> {
+  const out = new Map<string, unknown>();
   const take = (path: string, owner: Record<string, unknown>): void => {
     for (const key of ['ReadOnDemandThroughputSettings', 'WriteOnDemandThroughputSettings']) {
-      if (owner[key] != null) out.push(`${path}${key}`);
+      if (owner[key] != null) out.set(`${path}${key}`, owner[key]);
     }
   };
   take('', properties);
@@ -82,7 +82,7 @@ function missingCapacity(
  * table, an index or a replica without the capacity that mode needs, or that sets an on-demand
  * ceiling. A table-level or index-level read reaches the deploy-region replica only; with no
  * `currentRegion` it may cover any, and the caller asks again with the region.
- * Gaps `known` already has are left out: its table exists.
+ * Gaps and unchanged ceilings `known` already has are left out: its table exists.
  */
 export function undeclaredBillingCapacityRefusal(
   properties: Record<string, unknown>,
@@ -90,12 +90,14 @@ export function undeclaredBillingCapacityRefusal(
   known?: Record<string, unknown>
 ): string | undefined {
   if (properties['BillingMode'] !== undefined) return undefined;
-  const fresh = (list: (bag: Record<string, unknown>) => string[]): string[] => {
-    const before = new Set(known === undefined ? [] : list(known));
-    return list(properties).filter((gap) => !before.has(gap));
-  };
-  const missing = fresh((bag) => missingCapacity(bag, currentRegion));
-  const ceilings = fresh(onDemandCeilings);
+  const knownMissing = known === undefined ? [] : missingCapacity(known, currentRegion);
+  const missing = missingCapacity(properties, currentRegion).filter(
+    (gap) => !knownMissing.includes(gap)
+  );
+  const knownCeilings = known === undefined ? undefined : onDemandCeilings(known);
+  const ceilings = [...onDemandCeilings(properties)]
+    .filter(([path, block]) => !deepEqual(block, knownCeilings?.get(path)))
+    .map(([path]) => path);
   // cfn-verdict: ddb-gt-undeclared-mode-capacity (dated in scripts/cfn-verdicts.ts, #8006)
   if (missing.length > 0) {
     return (
@@ -186,4 +188,16 @@ export function withoutReplicaCapacity(
       };
     }),
   };
+}
+
+/**
+ * Whether PROVISIONED takes this record. Which region is the deploy's is not known here, so any one
+ * replica may be the one a table-level or index-level read reaches.
+ */
+export function provisionedTakesRecord(properties: Record<string, unknown>): boolean {
+  const record = { ...properties, BillingMode: undefined };
+  const regions = entries(properties['Replicas']).map((replica) => String(replica['Region']));
+  return (regions.length === 0 ? [undefined] : regions).some(
+    (region) => undeclaredBillingCapacityRefusal(record, region) === undefined
+  );
 }

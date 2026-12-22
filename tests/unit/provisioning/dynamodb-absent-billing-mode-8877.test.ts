@@ -67,6 +67,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
 import { replayingStateCreateContext } from '../../../src/deployment/rollback-executor/messages.js';
+import { withoutReplicaCapacity } from '../../../src/provisioning/providers/dynamodb-globaltable/undeclared-billing.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import type { CreateContext, UpdateContext } from '../../../src/types/resource.js';
 
@@ -279,6 +280,36 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       expect(inputs(CreateTableCommand)).toEqual([]);
     });
 
+    it.each<[string, Rec]>([
+      [
+        'GlobalSecondaryIndexes gsi WriteOnDemandThroughputSettings',
+        indexed(
+          {
+            [READ]: { ReadCapacityUnits: 4 },
+            WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: 11 },
+          },
+          [local]
+        ),
+      ],
+      [
+        'Replicas us-east-1 GlobalSecondaryIndexes gsi ReadOnDemandThroughputSettings',
+        indexed({}, [
+          {
+            ...local,
+            GlobalSecondaryIndexes: [
+              {
+                IndexName: 'gsi',
+                [READ]: { ReadCapacityUnits: 4 },
+                ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 11 },
+              },
+            ],
+          },
+        ]),
+      ],
+    ])('refuses the ceiling %s', (path, bag) => {
+      expect(() => provider.refuseCreate('T', GLOBAL, bag, {})).toThrow(`takes no ${path};`);
+    });
+
     it('refuses an emptied read block and leaves an unresolved one to its own diagnostic', () => {
       const read = (block: unknown): Rec =>
         capacity(3, { Replicas: [{ Region: 'us-east-1', [READ]: block }] });
@@ -403,6 +434,58 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       expect(inputs(UpdateTableCommand)).toEqual([]);
     });
 
+    it('refuses a changed on-demand ceiling on a PROVISIONED table and passes an unchanged one', async () => {
+      const ceiling = (units: number): Rec =>
+        capacity(3, { WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: units } });
+      await expect(update(ceiling(12), ceiling(11))).rejects.toThrow(
+        /takes no WriteOnDemandThroughputSettings/
+      );
+      expect(inputs(UpdateTableCommand)).toEqual([]);
+      await expect(update(ceiling(11), ceiling(11))).resolves.toBeDefined();
+    });
+
+    it('refuses a removed PAY_PER_REQUEST with no capacity on a table switched by hand', async () => {
+      await expect(update(bare(), bare({ BillingMode: 'PAY_PER_REQUEST' }))).rejects.toThrow(
+        /a PROVISIONED table needs/
+      );
+    });
+
+    it('a drift revert restores a recorded on-demand reading over a PROVISIONED table', async () => {
+      await update(bare({ BillingMode: 'PAY_PER_REQUEST' }), bare({ BillingMode: 'PROVISIONED' }), {
+        desiredFromAwsReadback: true,
+      });
+      expect(billingWrites().map((i) => i['BillingMode'])).toEqual(['PAY_PER_REQUEST']);
+    });
+
+    it('refuses an index whose only read is index-level beside another region', async () => {
+      const replica = (Region: string): Rec => ({ Region, [READ]: { ReadCapacityUnits: 7 } });
+      const two = capacity(3, { Replicas: [replica('us-east-1'), replica('us-west-2')] });
+      await expect(
+        update(
+          {
+            ...two,
+            AttributeDefinitions: [
+              { AttributeName: 'pk', AttributeType: 'S' },
+              { AttributeName: 'gpk', AttributeType: 'S' },
+            ],
+            GlobalSecondaryIndexes: [
+              { ...INDEX, [WRITE]: scaling(3), [READ]: { ReadCapacityUnits: 4 } },
+            ],
+          },
+          two
+        )
+      ).rejects.toThrow('needs Replicas us-west-2 GlobalSecondaryIndexes gsi');
+    });
+
+    it('takes a gap as known from the record, not from the reading of an unsettled member', async () => {
+      const gap = capacity(3, { Replicas: [{ Region: 'us-east-1' }] });
+      const context: UpdateContext = {
+        unsettledProperties: new Set(['Replicas']),
+        unsettledRecordedValues: { Replicas: gap['Replicas'] },
+      };
+      await expect(update(gap, capacity(), context)).resolves.toBeDefined();
+    });
+
     it('keeps deploying a PROVISIONED table whose record already had the gap', async () => {
       await expect(update(bare(), bare({ BillingMode: 'PROVISIONED' }))).resolves.toBeDefined();
       expect(billingWrites()).toEqual([]);
@@ -488,6 +571,30 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       ]);
     });
 
+    it("a failure right after the switch leaves another region's read to retry", async () => {
+      live = {
+        ...liveTable('PAY_PER_REQUEST'),
+        Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }],
+      };
+      const replicas = [
+        { Region: 'us-east-1', [READ]: { ReadCapacityUnits: 7 } },
+        { Region: 'us-west-2', [READ]: { ReadCapacityUnits: 20 } },
+      ];
+      vi.spyOn(provider, 'waitForTableActiveAfterUpdate').mockImplementation(async () => {
+        if (billingWrites().length > 0) throw new Error('timed out');
+      });
+      const marked: string[] = [];
+      await expect(
+        update(
+          capacity(3, { Replicas: replicas, BillingMode: 'PROVISIONED' }),
+          capacity(3, { Replicas: replicas }),
+          { markUnsettled: (key) => void marked.push(key) }
+        )
+      ).rejects.toThrow(/timed out/);
+      expect(billingWrites()).toHaveLength(1);
+      expect(marked).toContain('Replicas');
+    });
+
     it('a mode the template declares equal to the live one is not announced', async () => {
       await update(capacity(3, { BillingMode: 'PROVISIONED' }), capacity());
       expect(warned(/declares no BillingMode/)).toBe(false);
@@ -509,6 +616,42 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
         restoredObservedProperties: { BillingMode: 'PROVISIONED' },
       });
       expect(billingWrites().map((i) => i['BillingMode'])).toEqual(['PROVISIONED']);
+    });
+
+    it('the switch refuses a literal write capacity with a region added', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      const replica = (Region: string): Rec => ({ Region, [READ]: { ReadCapacityUnits: 7 } });
+      await expect(
+        update(
+          bare({
+            Replicas: [replica('us-east-1'), replica('us-west-2')],
+            [WRITE]: { WriteCapacityUnits: 5 },
+          }),
+          bare({ BillingMode: 'PAY_PER_REQUEST' })
+        )
+      ).rejects.toThrow(/an auto-scaled write side/);
+      expect(inputs(UpdateTableCommand)).toEqual([]);
+    });
+
+    it("drops another region's table and index read from the previous side of a switch, and nothing else", () => {
+      const replica = (Region: string): Rec => ({
+        Region,
+        Tags: [{ Key: 'k', Value: 'v' }],
+        [READ]: { ReadCapacityUnits: 7 },
+        GlobalSecondaryIndexes: [{ IndexName: 'gsi', [READ]: { ReadCapacityUnits: 4 } }],
+      });
+      const bag = bare({ Replicas: [replica('us-east-1'), replica('us-west-2')] });
+      expect(withoutReplicaCapacity(bag, 'us-east-1')).toEqual({
+        ...bag,
+        Replicas: [
+          replica('us-east-1'),
+          {
+            Region: 'us-west-2',
+            Tags: [{ Key: 'k', Value: 'v' }],
+            GlobalSecondaryIndexes: [{ IndexName: 'gsi' }],
+          },
+        ],
+      });
     });
 
     it('the switch refuses a literal write capacity beside a cross-region replica', async () => {
@@ -535,7 +678,7 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       expect(billingWrites()).toEqual([]);
     });
 
-    it('a removed PAY_PER_REQUEST switches to PROVISIONED, as CloudFormation does', async () => {
+    it('a removed PAY_PER_REQUEST switches to PROVISIONED at MinCapacity', async () => {
       live = liveTable('PAY_PER_REQUEST');
       await update(capacity(), bare({ BillingMode: 'PAY_PER_REQUEST' }));
       expect(billingWrites()).toEqual([
@@ -592,10 +735,19 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
         capacity(3, { Replicas: [{ Region: 'us-east-1' }] }),
         'PAY_PER_REQUEST',
       ],
+      [
+        'one table-level read for two regions is PAY_PER_REQUEST',
+        capacity(3, {
+          [READ]: { ReadCapacityUnits: 7 },
+          Replicas: [{ Region: 'us-east-1' }, { Region: 'us-west-2' }],
+        }),
+        'PAY_PER_REQUEST',
+      ],
     ])('with no reading, %s, with a warning and a whole record', async (_label, record, mode) => {
+      live = { ...live, Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }] };
       const result = await create(record, replayingStateCreateContext(new Map()));
       expect(inputs(CreateTableCommand)[0]?.['BillingMode']).toBe(mode);
-      expect(result.effectiveProperties).toBeUndefined();
+      expect(result.effectiveProperties ?? record).toMatchObject(record);
       expect(warned(new RegExp(`this replay creates the table ${mode}`))).toBe(true);
     });
 

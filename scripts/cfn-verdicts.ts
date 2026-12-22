@@ -983,7 +983,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
   {
     id: 'ddb-gt-undeclared-mode-on-demand-capacity',
     file: 'src/provisioning/providers/dynamodb-globaltable/update-plan.ts',
-    subject: 'AWS::DynamoDB::GlobalTable: provisioned capacity changed with no BillingMode in either template while the live table is PAY_PER_REQUEST',
+    subject: 'AWS::DynamoDB::GlobalTable: provisioned capacity added or changed (write MinCapacity measured) with no BillingMode in either template while the live table is PAY_PER_REQUEST',
     kind: 'plan-time',
     measuredOn: '2026-12-22',
     evidence: '#8877',
