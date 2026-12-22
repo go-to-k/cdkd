@@ -2,7 +2,7 @@
   "name": "cdkd-integ-cc-read-only-block-removals",
   "version": "1.0.0",
   "private": true,
-  "description": "Cloud Control removals of blocks holding read-only members follow the measured verdict or are refused at plan",
+  "description": "Cloud Control removals of blocks holding read-only members follow the measured CloudFormation outcome",
   "scripts": { "build": "tsc", "watch": "tsc -w" },
   "devDependencies": {
     "@types/node": "^20.0.0",
