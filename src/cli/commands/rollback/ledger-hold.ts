@@ -82,7 +82,7 @@ async function nestedStacksHoldRecord(
     logger.debug(safeMsg`Nested stack read failed: ${asIsMessage(String(error))}`);
   }
   logger.warn(
-    safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes up what the nested stack kept. To give it up instead, run ${proseQuoted(cdkdRemedy('cdkd state destroy'))} on the nested stack if it has a state record, then ${proseQuoted(cdkdRemedy('cdkd destroy'))} on this one.`
+    safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes up what a nested stack kept. To give it up instead, run ${proseQuoted(cdkdRemedy('cdkd state destroy'))} on every nested stack below this one that has a state record, and only then ${proseQuoted(cdkdRemedy('cdkd destroy'))} on this one.`
   );
   return true;
 }

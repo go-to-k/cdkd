@@ -136,6 +136,13 @@ describe('removeFullyRolledBackRecord keeps the record that names an import (go-
     expect(log.warns.join()).toContain(why);
   });
 
+  it('when it names only an output read', async () => {
+    const held = backend({ orphans });
+    const outputReads = [{ outputName: 'O', sourceStack: 'P', sourceRegion: 'us-east-1' }];
+    await removeFullyRolledBackRecord(held as never, 'S', 'us-east-1', logger(), true, { outputReads });
+    expect(held.deleteState).not.toHaveBeenCalled();
+  });
+
   it('when the nested stack never saved a record but sent a create', async () => {
     const world = {
       ...backend({}),
