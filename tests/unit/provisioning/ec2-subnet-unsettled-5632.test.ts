@@ -221,9 +221,10 @@ describe('subnet partial-update recovery (#5632)', () => {
       expect((error as Error).message).toContain('Timed out waiting');
       expect(names).toEqual(new Set(['Ipv6CidrBlock']));
       expectOnlyDetach();
-      // Two reads before the deadline, then the recovery's own bounded attempt
-      // (go-to-k/cdkd#8837: it runs on past the deadline): a baseline and 30 reads.
-      expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(33);
+      // go-to-k/cdkd#8837 (runSwap): the detach went out, so its wait runs on
+      // its own bound past the deadline, then the recovery's own bounded
+      // attempt (a baseline and 30 reads).
+      expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(62);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

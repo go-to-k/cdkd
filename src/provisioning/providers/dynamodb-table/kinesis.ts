@@ -180,6 +180,9 @@ export async function applyKinesisStreamingDestination(
   } else if (prevArn) {
     await disable();
     await this.waitForKinesisDisableSettled(tableName, prevArn, maskSecrets);
+    // The wait warns and returns at the deadline: stop before the update's
+    // next write.
+    throwIfDeadlineExpired();
   } else if (newArn) {
     throwIfDeadlineExpired();
     await enable();
