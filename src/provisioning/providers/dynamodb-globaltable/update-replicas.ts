@@ -19,10 +19,13 @@ import {
   diffReplicas,
   deepEqual,
 } from './gsi-diff.js';
+import { ProvisioningError } from '../../../utils/error-handler.js';
+import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
 import type { UpdatePhaseTableResult } from './update-table.js';
+import { applyRegionalTarget } from './scaling-leftovers.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export type UpdatePhaseReplicasResult = Awaited<ReturnType<typeof updatePhaseReplicas>>;
@@ -53,7 +56,13 @@ export async function updatePhaseReplicas(
       | 'deferredSseFromTemplate'
       | 'keylessSseFromTemplate'
     > &
-    Pick<UpdatePhasePlanResult, 'newBilling' | 'tableArn' | 'oldBilling' | 'describeResp'>
+    Pick<
+      UpdatePhasePlanResult,
+      'newBilling' | 'tableArn' | 'oldBilling' | 'describeResp' | 'liveIndexNames'
+    > & {
+      /** Recorded replicas AWS no longer lists: there is nothing to delete. */
+      unlistedRegions: readonly string[];
+    }
 ) {
   const {
     properties,
@@ -74,6 +83,8 @@ export async function updatePhaseReplicas(
     deferredSseUpdate,
     deferredSseFromTemplate,
     keylessSseFromTemplate,
+    unlistedRegions,
+    liveIndexNames,
   } = scope;
   // go-to-k/cdkd#5489: a REMOVED settings replication mode is reset
   // before the replica diff, while the table still has the one replica a
@@ -94,7 +105,7 @@ export async function updatePhaseReplicas(
   for (const replica of replicaDiff.removed) {
     throwIfDeadlineExpired();
     const region = replica['Region'] as string | undefined;
-    if (!region || region === currentRegion) continue;
+    if (!region || region === currentRegion || unlistedRegions.includes(region)) continue;
 
     // Per-replica read auto-scaling teardown (Issue #402). When the
     // removed replica had `ReadCapacityAutoScalingSettings`, the
@@ -109,14 +120,13 @@ export async function updatePhaseReplicas(
     )['ReadCapacityAutoScalingSettings'] as Record<string, unknown> | undefined;
     if (removedReadAutoScaling) {
       const regionalAutoScalingClient = this.getRegionalAutoScalingClient(region);
-      await this.applyAutoScalingDiff(
+      await applyRegionalTarget(
+        this,
         physicalId,
-        'dynamodb:table:ReadCapacityUnits',
+        { region, dimension: 'dynamodb:table:ReadCapacityUnits' },
         removedReadAutoScaling,
         undefined,
         regionalAutoScalingClient,
-        undefined,
-        undefined,
         maskSecrets
       );
       autoScalingApplied.add(
@@ -145,7 +155,7 @@ export async function updatePhaseReplicas(
     // update(); passing the collector again would warn twice.
     await this.addReplica(
       physicalId,
-      replica,
+      withIndexesIn(replica, (name) => liveIndexNames.has(name)),
       region,
       logicalId,
       newBilling,
@@ -183,14 +193,13 @@ export async function updatePhaseReplicas(
     )['ReadCapacityAutoScalingSettings'] as Record<string, unknown> | undefined;
     if (newBilling === 'PROVISIONED' && newReadAutoScaling) {
       const regionalAutoScalingClient = this.getRegionalAutoScalingClient(region);
-      await this.applyAutoScalingDiff(
+      await applyRegionalTarget(
+        this,
         physicalId,
-        'dynamodb:table:ReadCapacityUnits',
+        { region, dimension: 'dynamodb:table:ReadCapacityUnits' },
         undefined,
         newReadAutoScaling,
         regionalAutoScalingClient,
-        undefined,
-        undefined,
         maskSecrets
       );
       autoScalingApplied.add(
@@ -249,14 +258,13 @@ export async function updatePhaseReplicas(
       !deepEqual(oldReadAutoScaling, effectiveNewReadAutoScaling)
     ) {
       const regionalAutoScalingClient = this.getRegionalAutoScalingClient(region);
-      await this.applyAutoScalingDiff(
+      await applyRegionalTarget(
+        this,
         physicalId,
-        'dynamodb:table:ReadCapacityUnits',
+        { region, dimension: 'dynamodb:table:ReadCapacityUnits' },
         oldReadAutoScaling,
         effectiveNewReadAutoScaling,
         regionalAutoScalingClient,
-        undefined,
-        undefined,
         maskSecrets
       );
       autoScalingApplied.add(
@@ -274,8 +282,12 @@ export async function updatePhaseReplicas(
     const updateAction: UpdateReplicationGroupMemberAction = { RegionName: region };
     // Same CFn -> SDK per-replica GSI throughput translation as the
     // create-side `addReplica` (Issue #1387).
+    const unlisted = unlistedRegions.includes(region);
+    const existing = unlisted
+      ? replica
+      : withIndexesIn(replica, (name) => liveIndexNames.has(name));
     const replicaIndexes = toSdkReplicaGlobalSecondaryIndexes(
-      replica['GlobalSecondaryIndexes'],
+      existing['GlobalSecondaryIndexes'],
       newBilling,
       undefined,
       maskSecrets
@@ -365,6 +377,20 @@ export async function updatePhaseReplicas(
           `Update actions). Tags propagation handled above via per-region client.`
       );
       continue;
+    }
+    // Sent, this is a bare ValidationException, and its rollback makes the replica again.
+    if (unlisted) {
+      throw new ProvisioningError(
+        `AWS lists no replica of ${maskSecrets(physicalId)} in ${region}, so its changed ` +
+          `settings cannot be applied. Remove ${region} from Replicas, or make the replica ` +
+          `again and deploy: ` +
+          pasteableAwsCommand(
+            maskSecrets
+          )`aws dynamodb update-table --region ${currentRegion} --table-name ${physicalId} --replica-updates 'Create={RegionName=${region}}'`.render(),
+        resourceType,
+        logicalId,
+        physicalId
+      );
     }
     markUnsettled('Replicas');
     throwIfDeadlineExpired();
@@ -490,6 +516,63 @@ export async function updatePhaseReplicas(
     maskSecrets
   );
   return { addedReplicaRegions, replicaKeepOnRemoval };
+}
+
+/** DynamoDB answers HTTP 500 for a replica read on an index that does not exist yet. */
+function withIndexesIn(
+  replica: Record<string, unknown>,
+  keep: (indexName: string) => boolean
+): Record<string, unknown> {
+  const declared = replica['GlobalSecondaryIndexes'];
+  if (!Array.isArray(declared)) return replica;
+  return {
+    ...replica,
+    GlobalSecondaryIndexes: declared.filter((entry) => {
+      const name = asRecord(entry)?.['IndexName'];
+      return typeof name !== 'string' || keep(name);
+    }),
+  };
+}
+
+/** The reads `updatePhaseReplicas` held back, once the indexes this update created exist. */
+export async function sendNewIndexReads(
+  this: DynamoDBGlobalTableProvider,
+  scope: Pick<
+    UpdateInScopeLocals,
+    'properties' | 'physicalId' | 'logicalId' | 'maskSecrets' | 'currentRegion'
+  > &
+    Pick<UpdatePhasePlanResult, 'newBilling' | 'liveIndexNames'>
+): Promise<void> {
+  const { properties, physicalId, logicalId, maskSecrets, currentRegion, newBilling } = scope;
+  let indexesReady = false;
+  for (const entry of (properties['Replicas'] ?? []) as Array<Record<string, unknown>>) {
+    const region = entry['Region'] as string | undefined;
+    if (!region || region === currentRegion) continue;
+    const replica = withIndexesIn(entry, (name) => !scope.liveIndexNames.has(name));
+    const indexes = toSdkReplicaGlobalSecondaryIndexes(
+      replica['GlobalSecondaryIndexes'],
+      newBilling,
+      undefined,
+      maskSecrets
+    );
+    if (!indexes) continue;
+    const update = { RegionName: region, GlobalSecondaryIndexes: indexes };
+    if (!indexesReady) await this.waitForIndexesActive(physicalId, logicalId, { maskSecrets });
+    indexesReady = true;
+    await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets, { region });
+    markUnsettled('Replicas');
+    throwIfDeadlineExpired();
+    await this.dynamoDBClient.send(
+      new UpdateTableCommand({ TableName: physicalId, ReplicaUpdates: [{ Update: update }] })
+    );
+    const fixed = fixedReplicaReads(replica, update);
+    await this.waitForGlobalTableSettled(
+      physicalId,
+      logicalId,
+      maskSecrets,
+      fixed ? { replicaUpdate: fixed } : { region }
+    );
+  }
 }
 
 /**

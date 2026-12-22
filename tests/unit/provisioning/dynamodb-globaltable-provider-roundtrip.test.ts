@@ -1072,7 +1072,9 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
 
     it('serializes Replica remove via ReplicaUpdates: [{Delete}] + waits for gone', async () => {
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // DescribeTable for ARN
+      mockSend.mockResolvedValueOnce({
+        Table: { TableArn: TABLE_ARN, Replicas: [{ RegionName: 'eu-west-1' }] },
+      }); // DescribeTable for ARN
       mockSend.mockResolvedValueOnce({}); // UpdateTable (replica Delete)
       mockSend.mockResolvedValueOnce({ Table: { Replicas: [{ RegionName: 'us-east-1' }] } }); // waitForReplicaGone
       mockSend.mockRejectedValueOnce(newRnf()); // #5581: the replica's own table, read in eu-west-1

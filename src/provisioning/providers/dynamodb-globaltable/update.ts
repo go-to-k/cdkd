@@ -72,6 +72,7 @@ import {
 } from './gsi-diff.js';
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { applyRegionalTarget, retryLeftTargets } from './scaling-leftovers.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { DEFAULT_BILLING_MODE } from './billing-removal.js';
 import {
@@ -108,6 +109,7 @@ export async function update(
   clearTagWrites('AWS::DynamoDB::GlobalTable', (arn) =>
     isDynamoDBTableArnIn(arn, physicalId, replicaRegions)
   );
+  const left = { names: new Set<string>(), items: new Map<string, Set<string>>() };
   // Async-local scope: only sends inside this update mark unsettled keys, and concurrent updates
   // never share one.
   return unsettledScope.run(
@@ -115,9 +117,10 @@ export async function update(
       mark: (key) => context?.markUnsettled?.(key),
       unsettled: context?.unsettledProperties ?? new Set(),
       attempted: (path, items) => context?.markAttempted?.(path, items),
+      left,
     },
-    () =>
-      warnImmutablesKeptOnRevert(
+    async () => {
+      const result = await warnImmutablesKeptOnRevert(
         GLOBAL_TABLE_IMMUTABLE_PROPERTIES,
         properties,
         previousProperties,
@@ -132,7 +135,18 @@ export async function update(
             previousProperties,
             context
           )
-      )
+      );
+      if (left.names.size === 0) return result;
+      return {
+        ...result,
+        leftUnsettled: [...new Set([...(result.leftUnsettled ?? []), ...left.names])].sort(),
+        ...(left.items.size > 0 && {
+          leftUnsettledItems: Object.fromEntries(
+            [...left.items].map(([path, items]) => [path, [...items].sort()])
+          ),
+        }),
+      };
+    }
   );
 }
 
@@ -525,13 +539,12 @@ export async function updateInScope(
       );
       for (const target of deployRegionWrites(properties, recorded, currentRegion, live)) {
         throwIfDeadlineExpired();
-        await this.applyAutoScalingDiff(
+        await applyRegionalTarget(
+          this,
           physicalId,
-          target.dimension,
+          { ...target, region: currentRegion },
           undefined,
           target.settings,
-          undefined,
-          target.indexName,
           undefined,
           maskSecrets
         );
@@ -543,10 +556,13 @@ export async function updateInScope(
       for (const region of unlisted) {
         warn(
           `AWS lists no replica of ${physicalId} in ${region}, so this update leaves the ` +
-            `auto-scaling targets there alone. To make the replica again, run: ` +
-            pasteableAwsCommand(
-              maskSecrets
-            )`aws dynamodb update-table --region ${currentRegion} --table-name ${physicalId} --replica-updates 'Create={RegionName=${region}}'`.render()
+            `auto-scaling targets there alone` +
+            (declaredCrossRegions(properties, currentRegion).includes(region)
+              ? `. To make the replica again, run: ` +
+                pasteableAwsCommand(
+                  maskSecrets
+                )`aws dynamodb update-table --region ${currentRegion} --table-name ${physicalId} --replica-updates 'Create={RegionName=${region}}'`.render()
+              : ` and has no replica to delete.`)
         );
       }
     }
@@ -579,6 +595,8 @@ export async function updateInScope(
       deferredSseUpdate: p1.deferredSseUpdate,
       deferredSseFromTemplate: p1.deferredSseFromTemplate,
       keylessSseFromTemplate: p1.keylessSseFromTemplate,
+      unlistedRegions: unlisted,
+      liveIndexNames: p0.liveIndexNames,
     });
     const streamDisabled = await disableRemovedStream.call(this, {
       properties,
@@ -636,6 +654,14 @@ export async function updateInScope(
     const replicated =
       p0.liveHasCrossRegionReplica ||
       [...p2.addedReplicaRegions].some((region) => region !== currentRegion);
+    const removedRegions = declaredCrossRegions(previousProperties, currentRegion).filter(
+      (region) => !declaredCrossRegions(properties, currentRegion).includes(region)
+    );
+    const liveRegions = new Set(
+      [...listed, ...p2.addedReplicaRegions].filter(
+        (region) => !removedRegions.includes(region as string)
+      )
+    );
     const leftUnsettled =
       (replicated || retry) && targetMode
         ? await settleRegionalTargets(this, targetMode, {
@@ -646,10 +672,19 @@ export async function updateInScope(
             retry,
             everReplicated: replicated || declaredCrossRegions(recorded, currentRegion).length > 0,
             currentRegion,
-            liveRegions: new Set([...listed, ...p2.addedReplicaRegions]),
+            liveRegions,
             maskSecrets,
           })
         : [];
+    await retryLeftTargets(this, {
+      physicalId,
+      items: context?.unsettledItems,
+      properties,
+      onDemand: p0.newBilling === 'PAY_PER_REQUEST',
+      currentRegion,
+      liveRegions,
+      maskSecrets,
+    });
     return {
       ...result,
       ...(streamDisabled && { attributes: { ...result.attributes, StreamArn: undefined } }),

@@ -1,0 +1,593 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+
+/** Replica reads of a new index, a replica deleted by hand, and targets AWS would not remove. */
+
+const { mockSend, mockAutoScalingSend, warnSpy } = vi.hoisted(() => ({
+  mockSend: vi.fn(),
+  mockAutoScalingSend: vi.fn(),
+  warnSpy: vi.fn(),
+}));
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    dynamoDB: { send: (c: unknown) => mockSend(c, 'us-east-1'), config: { region: () => Promise.resolve('us-east-1') } },
+  }),
+}));
+
+vi.mock('@aws-sdk/client-dynamodb', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-dynamodb')>();
+  return {
+    ...actual,
+    DynamoDBClient: vi.fn((cfg: { region?: string } | undefined) => ({
+      send: (c: unknown) => mockSend(c, cfg?.region ?? 'us-east-1'),
+      config: { region: () => Promise.resolve(cfg?.region ?? 'us-east-1') },
+    })),
+  };
+});
+
+vi.mock('@aws-sdk/client-application-auto-scaling', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-application-auto-scaling')>();
+  return {
+    ...actual,
+    ApplicationAutoScalingClient: vi.fn((cfg: { region?: string } | undefined) => ({
+      send: (command: unknown) => mockAutoScalingSend(command, cfg?.region ?? 'us-east-1'),
+    })),
+  };
+});
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const childLogger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: warnSpy,
+    error: vi.fn(),
+    child: vi.fn(function (this: unknown) {
+      return this;
+    }),
+  };
+  return {
+    getLogger: () => ({
+      child: () => childLogger,
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: warnSpy,
+      error: vi.fn(),
+    }),
+  };
+});
+
+import { ResourceNotFoundException } from '@aws-sdk/client-dynamodb';
+import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import { autoScalingRetryDelays } from '../../../src/provisioning/providers/dynamodb-globaltable/capacity.js';
+import {
+  interruptWatchTestSeam,
+  resetInterruptWatchLatch,
+} from '../../../src/provisioning/interrupt-watch.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { recordAfterRollbackUpdate } from '../../../src/deployment/rollback-executor/replay-retry.js';
+import { unsettledContextOf } from '../../../src/state/unsettled-properties.js';
+import type { ResourceUpdateResult, UpdateContext } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+type Rec = Record<string, unknown>;
+const GLOBAL = 'AWS::DynamoDB::GlobalTable';
+const TABLE = 'replica-scaling-table';
+const EAST = 'us-east-1';
+const WEST = 'us-west-2';
+const READ = 'ReadProvisionedThroughputSettings';
+const WRITE = 'WriteProvisionedThroughputSettings';
+const CEILING = 'ReadOnDemandThroughputSettings';
+const auto = (min: number, max: number): Rec => ({
+  MinCapacity: min,
+  MaxCapacity: max,
+  TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
+});
+const fixed = (units: number): Rec => ({ [READ]: { ReadCapacityUnits: units } });
+const scaled = (min: number, max: number): Rec => ({
+  [READ]: { ReadCapacityAutoScalingSettings: auto(min, max) },
+});
+const INDEX = {
+  IndexName: 'gsi',
+  KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
+  Projection: { ProjectionType: 'ALL' },
+};
+/** `west` undefined: one region. `index`: the index's read, per region. */
+const template = (west?: Rec, index?: { east: Rec; west?: Rec }, extra: Rec = {}): Rec => ({
+  TableName: TABLE,
+  BillingMode: 'PROVISIONED',
+  KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
+  AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }],
+  [WRITE]: { WriteCapacityAutoScalingSettings: auto(3, 6) },
+  ...(index && {
+    GlobalSecondaryIndexes: [
+      { ...INDEX, [WRITE]: { WriteCapacityAutoScalingSettings: auto(3, 6) } },
+    ],
+  }),
+  Replicas: [
+    {
+      Region: EAST,
+      ...fixed(7),
+      ...(index && { GlobalSecondaryIndexes: [{ IndexName: 'gsi', ...index.east }] }),
+    },
+    ...(west
+      ? [
+          {
+            Region: WEST,
+            ...west,
+            ...(index && { GlobalSecondaryIndexes: [{ IndexName: 'gsi', ...index.west }] }),
+          },
+        ]
+      : []),
+  ],
+  ...extra,
+});
+
+interface Regional {
+  read: number;
+  write: number;
+  indexes: Record<string, { read: number; write: number }>;
+}
+interface Aws {
+  mode: string;
+  tables: Record<string, Regional>;
+  /** `<region> <index|table> <Read|Write>` to `<min>-<max>`. */
+  targets: Map<string, string>;
+}
+let aws: Aws;
+/** What an auto-scaling call answers with instead, by `<command> <target key>`. */
+let refuse: (call: string) => Error | undefined;
+let sent: string[];
+
+const named = (name: string, message = name): Error => Object.assign(new Error(message), { name });
+const denied = (): Error => named('AccessDeniedException', 'not authorized');
+
+const describeTable = (region: string): Rec => {
+  const own = aws.tables[region];
+  if (own === undefined) throw new ResourceNotFoundException({ message: 'none', $metadata: {} });
+  const others = Object.keys(aws.tables).filter((name) => name !== EAST);
+  return {
+    TableName: TABLE,
+    TableStatus: 'ACTIVE',
+    TableArn: `arn:aws:dynamodb:${region}:0:table/${TABLE}`,
+    BillingModeSummary: { BillingMode: aws.mode },
+    ProvisionedThroughput: { ReadCapacityUnits: own.read, WriteCapacityUnits: own.write },
+    Replicas: others.map((RegionName) => ({ RegionName, ReplicaStatus: 'ACTIVE' })),
+    GlobalSecondaryIndexes: Object.entries(own.indexes).map(([IndexName, units]) => ({
+      ...INDEX,
+      IndexName,
+      IndexStatus: 'ACTIVE',
+      ProvisionedThroughput: { ReadCapacityUnits: units.read, WriteCapacityUnits: units.write },
+    })),
+  };
+};
+
+const applyReplica = (verb: string, action: Rec): void => {
+  const region = action['RegionName'] as string;
+  const indexes = (action['GlobalSecondaryIndexes'] ?? []) as Rec[];
+  sent.push([verb, region, ...indexes.map((index) => String(index['IndexName']))].join(' '));
+  if (verb === 'Create') {
+    // Measured: an override on a Create is taken and dropped.
+    aws.tables[region] = structuredClone(aws.tables[EAST]!);
+  }
+  const table = aws.tables[region];
+  if (table === undefined) throw named('ValidationException', `no replica in ${region}`);
+  for (const index of indexes) {
+    const own = table.indexes[index['IndexName'] as string];
+    // Measured: HTTP 500 for an index the table does not have yet.
+    if (own === undefined) throw named('ValidationException', 'InternalServerError');
+    if (verb === 'Update') {
+      own.read =
+        (index['ProvisionedThroughputOverride'] as Rec | undefined)?.['ReadCapacityUnits'] as number ??
+        own.read;
+    }
+  }
+  if (verb === 'Update') {
+    const units = (action['ProvisionedThroughputOverride'] as Rec | undefined)?.['ReadCapacityUnits'];
+    if (units !== undefined) table.read = units as number;
+  }
+  if (verb === 'Delete') delete aws.tables[region];
+};
+
+beforeEach(() => {
+  sent = [];
+  refuse = () => undefined;
+  aws = {
+    mode: 'PROVISIONED',
+    tables: { [EAST]: { read: 7, write: 3, indexes: {} } },
+    targets: new Map(),
+  };
+  warnSpy.mockReset();
+  mockSend.mockReset().mockImplementation(async (command: { input: Rec }, region: string) => {
+    if (command.constructor.name === 'DescribeTableCommand') return { Table: describeTable(region) };
+    if (command.constructor.name !== 'UpdateTableCommand') return {};
+    for (const entry of (command.input['ReplicaUpdates'] ?? []) as Rec[]) {
+      for (const [verb, action] of Object.entries(entry)) applyReplica(verb, action as Rec);
+    }
+    for (const entry of (command.input['GlobalSecondaryIndexUpdates'] ?? []) as Rec[]) {
+      for (const [verb, action] of Object.entries(entry) as [string, Rec][]) {
+        const name = action['IndexName'] as string;
+        sent.push(`${verb} index ${name}`);
+        const units = action['ProvisionedThroughput'] as Record<string, number> | undefined;
+        for (const table of Object.values(aws.tables)) {
+          if (verb === 'Create') {
+            table.indexes[name] = {
+              read: units?.['ReadCapacityUnits'] ?? 0,
+              write: units?.['WriteCapacityUnits'] ?? 0,
+            };
+          }
+          if (verb === 'Delete') delete table.indexes[name];
+        }
+      }
+    }
+    return {};
+  });
+  mockAutoScalingSend
+    .mockReset()
+    .mockImplementation(async (command: { input: Rec }, region: string) => {
+      const name = command.constructor.name.replace('Command', '');
+      const { input } = command;
+      if (name.startsWith('Describe')) {
+        const refused = refuse(`${name} ${region}`);
+        if (refused) throw refused;
+        const found = [...aws.targets]
+          .filter(([key]) => key.startsWith(`${region} `))
+          .map(([key, bounds]) => {
+            const [, scope, side] = key.split(' ');
+            const id = `table/${TABLE}${scope === 'table' ? '' : `/index/${scope}`}`;
+            const [min, max] = bounds.split('-').map(Number);
+            return {
+              ResourceId: id,
+              ScalableDimension: `dynamodb:${scope === 'table' ? 'table' : 'index'}:${side}CapacityUnits`,
+              MinCapacity: min,
+              MaxCapacity: max,
+              PolicyName: `DynamoDB${side}CapacityUtilization:${id}`,
+              PolicyType: 'TargetTrackingScaling',
+              RoleARN:
+                'arn:aws:iam::0:role/x/AWSServiceRoleForApplicationAutoScaling_DynamoDBTable',
+            };
+          })
+          .filter(
+            ({ ResourceId }) =>
+              input['ResourceIds'] === undefined ||
+              (input['ResourceIds'] as string[]).includes(ResourceId)
+          );
+        return { ScalableTargets: found, ScalingPolicies: found };
+      }
+      const scope = String(input['ResourceId']).split('/index/')[1] ?? 'table';
+      const side = String(input['ScalableDimension']).includes('Read') ? 'Read' : 'Write';
+      const key = `${region} ${scope} ${side}`;
+      sent.push(`${name} ${key}`);
+      const refused = refuse(`${name} ${key}`);
+      if (refused) throw refused;
+      if (name === 'RegisterScalableTarget') {
+        aws.targets.set(key, `${input['MinCapacity']}-${input['MaxCapacity']}`);
+      }
+      if (name === 'DeregisterScalableTarget' && !aws.targets.delete(key)) {
+        throw named('ObjectNotFoundException');
+      }
+      return {};
+    });
+});
+
+const update = (desired: Rec, previous: Rec, context?: UpdateContext) =>
+  new DynamoDBGlobalTableProvider().update('T', TABLE, GLOBAL, desired, previous, context);
+const twoRegions = (indexes: Regional['indexes'] = {}): void => {
+  aws.tables[EAST]!.indexes = structuredClone(indexes);
+  aws.tables[WEST] = { read: 9, write: 3, indexes: structuredClone(indexes) };
+};
+const GSI = { gsi: { read: 7, write: 3 } };
+const warned = (pattern: RegExp): number =>
+  warnSpy.mock.calls.filter((c) => pattern.test(String(c[0]))).length;
+
+/** The record `result` leaves, as the engine and a rollback write it, given to the next update. */
+const nextContext = (properties: Rec, result: ResourceUpdateResult): UpdateContext => {
+  const record = recordAfterRollbackUpdate(
+    { physicalId: TABLE, resourceType: GLOBAL, properties, attributes: {} } as ResourceState,
+    result
+  );
+  return unsettledContextOf(JSON.parse(JSON.stringify(record)));
+};
+
+describe('a new index whose replicas declare a read (#8889)', () => {
+  it.each<[string, Rec, number]>([
+    ['a fixed read', fixed(5), 5],
+    ['a scaled read', scaled(8, 12), 8],
+  ])('%s is sent after the index exists', async (_l, read, units) => {
+    twoRegions();
+    await update(template(fixed(9), { east: fixed(6), west: read }), template(fixed(9)));
+
+    expect(sent.filter((call) => /index gsi|^Update /.test(call))).toEqual([
+      'Update us-west-2',
+      'Create index gsi',
+      'Update us-west-2 gsi',
+    ]);
+    expect(aws.tables[WEST]!.indexes['gsi']!.read).toBe(units);
+    expect(aws.tables[EAST]!.indexes['gsi']!.read).toBe(6);
+  });
+
+  it('so is one of a region the same update adds', async () => {
+    await update(template(fixed(9), { east: fixed(6), west: fixed(5) }), template());
+
+    expect(sent.filter((call) => /index gsi|^(Create|Update) us/.test(call))).toEqual([
+      'Create us-west-2',
+      'Update us-west-2',
+      'Create index gsi',
+      'Update us-west-2 gsi',
+    ]);
+    expect(aws.tables[WEST]).toMatchObject({ read: 9, indexes: { gsi: { read: 5 } } });
+  });
+
+  it('on demand, a read ceiling takes the same order', async () => {
+    twoRegions();
+    aws.mode = 'PAY_PER_REQUEST';
+    const onDemand = (index: boolean): Rec => ({
+      ...template(),
+      BillingMode: 'PAY_PER_REQUEST',
+      [WRITE]: undefined,
+      ...(index && { GlobalSecondaryIndexes: [INDEX] }),
+      Replicas: [EAST, WEST].map((Region) => ({
+        Region,
+        ...(index &&
+          Region === WEST && {
+            GlobalSecondaryIndexes: [{ IndexName: 'gsi', [CEILING]: { MaxReadRequestUnits: 11 } }],
+          }),
+      })),
+    });
+    await update(onDemand(true), onDemand(false));
+    expect(sent.filter((call) => /gsi/.test(call))).toEqual([
+      'Create index gsi',
+      'Update us-west-2 gsi',
+    ]);
+  });
+
+  it('an existing index keeps its one replica update', async () => {
+    twoRegions(GSI);
+    const reads = (west: number) => template(fixed(9), { east: fixed(7), west: fixed(west) });
+    await update(reads(8), reads(7));
+    expect(sent.filter((call) => /^Update us/.test(call))).toEqual(['Update us-west-2 gsi']);
+  });
+});
+
+describe('a replica deleted by hand (#8889)', () => {
+  it('can be taken out of the template, and its region is left alone', async () => {
+    aws.targets.set(`${WEST} table Read`, '5-10');
+    const result = await update(template(), template(scaled(5, 10)));
+
+    expect(sent.filter((call) => call.includes(WEST))).toEqual([]);
+    expect(aws.targets.get(`${WEST} table Read`)).toBe('5-10');
+    expect(warned(/lists no replica of .* in us-west-2.*has no replica to delete/)).toBe(1);
+    expect(warned(/To make the replica again/)).toBe(0);
+    expect(result.leftUnsettled).toBeUndefined();
+  });
+
+  it('a new index read there is refused before the index is made', async () => {
+    await expect(
+      update(template(fixed(9), { east: fixed(6), west: fixed(5) }), template(fixed(9)))
+    ).rejects.toThrow(/lists no replica/);
+    expect(sent).toEqual([]);
+  });
+
+  it('a listed one is still deleted', async () => {
+    twoRegions();
+    await update(template(), template(fixed(9)));
+    expect(sent).toContain('Delete us-west-2');
+  });
+});
+
+describe('a scaling target AWS would not remove (#8894)', () => {
+  const both = { east: fixed(7), west: fixed(7) };
+  const cases: [string, () => void, Rec, Rec, string, string, string][] = [
+    [
+      'the target of a removed index',
+      () => twoRegions(GSI),
+      template(fixed(9)),
+      template(fixed(9), both),
+      `${EAST} gsi Write`,
+      'GlobalSecondaryIndexes',
+      'GlobalSecondaryIndexes.ScalableTargets.us-east-1.Write',
+    ],
+    [
+      'the same in another region',
+      () => twoRegions(GSI),
+      template(fixed(9)),
+      template(fixed(9), both),
+      `${WEST} gsi Write`,
+      'GlobalSecondaryIndexes',
+      'GlobalSecondaryIndexes.ScalableTargets.us-west-2.Write',
+    ],
+    [
+      'the read target of a replica',
+      () => twoRegions(),
+      template(fixed(9)),
+      template(scaled(5, 10)),
+      `${WEST} table Read`,
+      'Replicas',
+      'Replicas.ScalableTargets.us-west-2.Read',
+    ],
+    [
+      "the deploy region's read target",
+      () => twoRegions(),
+      template(fixed(9)),
+      template(fixed(9), undefined, {
+        Replicas: [
+          { Region: EAST, ...scaled(5, 10) },
+          { Region: WEST, ...fixed(9) },
+        ],
+      }),
+      `${EAST} table Read`,
+      'Replicas',
+      'Replicas.ScalableTargets.us-east-1.Read',
+    ],
+    [
+      'the target of a removed replica',
+      () => twoRegions(),
+      template(),
+      template(fixed(9)),
+      `${WEST} table Write`,
+      'Replicas',
+      'Replicas.ScalableTargets.us-west-2.All',
+    ],
+  ];
+
+  it.each(cases)(
+    '%s stays recorded, and the next update removes it',
+    async (_l, arrange, desired, previous, target, key, path) => {
+      arrange();
+      aws.targets.set(target, '5-10');
+      refuse = (call) => (call === `DeregisterScalableTarget ${target}` ? denied() : undefined);
+      const first = await update(desired, previous);
+      expect(aws.targets.has(target)).toBe(true);
+      expect(first.leftUnsettled).toContain(key);
+      expect(Object.keys(first.leftUnsettledItems ?? {})).toContain(path);
+
+      refuse = () => undefined;
+      const second = await update(desired, desired, nextContext(desired, first));
+      expect(aws.targets.has(target)).toBe(false);
+      expect(second.leftUnsettled).toBeUndefined();
+      expect(second.leftUnsettledItems).toBeUndefined();
+    }
+  );
+
+  it.each(cases)('%s that is already gone is a success', async (_l, arrange, desired, previous) => {
+    arrange();
+    const result = await update(desired, previous);
+    expect(result.leftUnsettled).toBeUndefined();
+  });
+
+  it('the next update keeps a target the template declares again', async () => {
+    twoRegions(GSI);
+    const items = new Map([
+      ['GlobalSecondaryIndexes.ScalableTargets.us-west-2.Write', new Set(['gsi'])],
+    ]);
+    const desired = template(fixed(9), both);
+    await update(desired, desired, {
+      unsettledProperties: new Set(['GlobalSecondaryIndexes']),
+      unsettledItems: items,
+    });
+    expect(sent.filter((call) => call.startsWith('Deregister'))).toEqual([]);
+  });
+
+  it('a secret index name is recorded masked', async () => {
+    twoRegions(GSI);
+    refuse = (call) => (call.startsWith('Deregister') ? denied() : undefined);
+    const result = await update(template(fixed(9)), template(fixed(9), both), {
+      maskSecrets: (text) => text.replaceAll('gsi', '***'),
+    });
+    expect(JSON.stringify(result.leftUnsettledItems)).toContain('***');
+    expect(JSON.stringify(result.leftUnsettledItems)).not.toContain('gsi');
+  });
+
+  it('a masked index name is never used', async () => {
+    twoRegions();
+    const desired = template(fixed(9));
+    await update(desired, desired, {
+      unsettledProperties: new Set(['GlobalSecondaryIndexes']),
+      unsettledItems: new Map([
+        ['GlobalSecondaryIndexes.ScalableTargets.us-west-2.Write', new Set(['***'])],
+      ]),
+    });
+    expect(sent.filter((call) => call.startsWith('Deregister'))).toEqual([]);
+  });
+
+  it('a removed replica whose targets could not be listed is looked at again', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Write`, '3-6');
+    refuse = (call) => (call === `DescribeScalableTargets ${WEST}` ? denied() : undefined);
+    const first = await update(template(), template(fixed(9)));
+    expect(first.leftUnsettled).toEqual(['Replicas']);
+    refuse = () => undefined;
+    await update(template(), template(), nextContext(template(), first));
+    expect(aws.targets.has(`${WEST} table Write`)).toBe(false);
+  });
+
+  it('a table made again in that region under the same name ends the retry', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Write`, '3-6');
+    refuse = (call) => (call.startsWith('Deregister') ? denied() : undefined);
+    const first = await update(template(), template(fixed(9)));
+    const context = nextContext(template(), first);
+    refuse = () => undefined;
+    const answer = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (command: { input: Rec }, region: string) =>
+      command.constructor.name === 'DescribeTableCommand' && region === WEST
+        ? { Table: { ...describeTable(EAST), Replicas: [] } }
+        : answer(command, region)
+    );
+    const second = await update(template(), template(), context);
+    expect(aws.targets.has(`${WEST} table Write`)).toBe(true);
+    expect(second.leftUnsettled).toBeUndefined();
+  });
+
+  it('a switch whose listing failed in one region looks again on the next update', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Read`, '7-40000');
+    refuse = (call) => (call === `DescribeScalableTargets ${WEST}` ? denied() : undefined);
+    const provisioned = template(fixed(9));
+    const onDemand = { ...provisioned, BillingMode: 'PAY_PER_REQUEST' };
+    const first = await update(onDemand, provisioned);
+    expect(first.leftUnsettled).toEqual(['BillingMode']);
+    expect(aws.targets.has(`${WEST} table Read`)).toBe(true);
+    refuse = () => undefined;
+    aws.mode = 'PAY_PER_REQUEST';
+    const second = await update(onDemand, onDemand, nextContext(onDemand, first));
+    expect(aws.targets.has(`${WEST} table Read`)).toBe(false);
+    expect(second.leftUnsettled).toBeUndefined();
+  });
+
+  it('a refused policy of a declared target is tried again too', async () => {
+    twoRegions();
+    refuse = (call) => (call === `PutScalingPolicy ${WEST} table Read` ? denied() : undefined);
+    const first = await update(template(scaled(5, 10)), template(fixed(9)));
+    expect(first.leftUnsettled).toEqual(['Replicas']);
+    expect(first.leftUnsettledItems).toBeUndefined();
+  });
+});
+
+describe('a stop between the two writes of one target', () => {
+  const keep = (): void => {};
+  afterEach(() => {
+    delete interruptWatchTestSeam.commandOwnsInterrupts;
+    delete autoScalingRetryDelays.sleep;
+    process.off('SIGINT', keep);
+    resetInterruptWatchLatch();
+  });
+  const pairs: [string, string, Rec, Rec, string][] = [
+    ['register', 'RegisterScalableTarget', template(scaled(5, 10)), template(fixed(9)), 'PutScalingPolicy'],
+    ['policy delete', 'DeleteScalingPolicy', template(fixed(9)), template(scaled(5, 10)), 'DeregisterScalableTarget'],
+  ];
+
+  it.each(pairs)('Ctrl-C during the %s ends it', async (_l, first, desired, previous, second) => {
+    twoRegions();
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    process.on('SIGINT', keep);
+    refuse = (call) => {
+      if (call === `${first} ${WEST} table Read`) process.emit('SIGINT');
+      return undefined;
+    };
+    await expect(update(desired, previous)).rejects.toThrow();
+    expect(sent).toContain(`${first} ${WEST} table Read`);
+    expect(sent).not.toContain(`${second} ${WEST} table Read`);
+  });
+
+  it.each(pairs)('--resource-timeout during the %s ends it', async (_l, first, desired, previous, second) => {
+    twoRegions();
+    const answer = mockAutoScalingSend.getMockImplementation()!;
+    mockAutoScalingSend.mockImplementation(async (command: { input: Rec }, region: string) => {
+      const result = await answer(command, region);
+      if (sent.at(-1) === `${first} ${WEST} table Read`) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      return result;
+    });
+    let work: Promise<unknown> | undefined;
+    await expect(
+      withResourceDeadline(() => (work = update(desired, previous)), {
+        warnAfterMs: 100,
+        timeoutMs: 300,
+        onTimeout: () => new Error('timed out'),
+      })
+    ).rejects.toThrow('timed out');
+    await expect(work).rejects.toThrow();
+    expect(sent).not.toContain(`${second} ${WEST} table Read`);
+  });
+});

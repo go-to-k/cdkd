@@ -22,6 +22,7 @@ import {
   type AutoScalingTargetSpec,
 } from './capacity.js';
 import { deepEqual } from './gsi-diff.js';
+import { applyRegionalTarget, scalingPropertyKey } from './scaling-leftovers.js';
 
 const READ = 'ReadProvisionedThroughputSettings';
 const WRITE_DIMENSION = 'WriteCapacityUnits';
@@ -245,6 +246,7 @@ export async function settleRegionalTargets(
   const previous = collectAutoScalingTargets(previousProperties, currentRegion);
   const recorded = collectAutoScalingTargets(args.recorded, currentRegion);
   const left = new Set<string>();
+  const watch = startInterruptWatch(maskSecrets(`DynamoDB auto-scaling for ${physicalId}`));
 
   const put = async (
     region: string,
@@ -252,21 +254,18 @@ export async function settleRegionalTargets(
     settings: Record<string, unknown> | undefined
   ): Promise<void> => {
     const client = await provider.autoScalingClientForRegion(region, currentRegion);
+    if (watch.isInterrupted()) throw watch.onInterrupted();
     throwIfDeadlineExpired();
-    const applied = await provider.applyAutoScalingDiff(
+    const applied = await applyRegionalTarget(
+      provider,
       physicalId,
-      target.dimension,
+      { region, dimension: target.dimension, indexName: target.indexName },
       settings === undefined ? {} : undefined,
       settings,
       client,
-      target.indexName,
-      undefined,
       maskSecrets
     );
-    if (settings === undefined || applied !== undefined) return;
-    if (!target.dimension.endsWith(WRITE_DIMENSION)) left.add('Replicas');
-    else if (target.indexName === undefined) left.add('WriteProvisionedThroughputSettings');
-    else left.add('GlobalSecondaryIndexes');
+    if (settings !== undefined && applied === undefined) left.add(scalingPropertyKey(target));
   };
 
   const writes = desired.filter(
@@ -322,7 +321,6 @@ export async function settleRegionalTargets(
       ? [properties, previousProperties, args.recorded]
       : [properties, ...(args.retry ? [previousProperties] : [])];
   const registeredTargets = async (region: string): Promise<ScalableTarget[]> => {
-    const watch = startInterruptWatch(maskSecrets(`DynamoDB auto-scaling for ${physicalId}`));
     try {
       const client = await provider.autoScalingClientForRegion(region, currentRegion);
       const found: ScalableTarget[] = [];
@@ -351,6 +349,8 @@ export async function settleRegionalTargets(
         );
         found.push(...(page.ScalableTargets ?? []));
         NextToken = page.NextToken;
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+        throwIfDeadlineExpired();
       } while (NextToken !== undefined);
       return found;
     } catch (error) {
@@ -363,26 +363,24 @@ export async function settleRegionalTargets(
             `capacity the template does not scale stays there.`
         )
       );
+      // The next deploy must look again, and only a retried switch looks.
+      left.add('BillingMode');
       return [];
-    } finally {
-      watch.dispose();
     }
   };
   const elsewhere = regionsOf(properties).filter(
     (region) => region !== currentRegion && args.liveRegions.has(region)
   );
-  for (const region of mode === 'switched' || mode === 'on-demand' || args.retry
-    ? [currentRegion, ...elsewhere]
-    : elsewhere) {
+  const settleRegion = async (region: string): Promise<void> => {
     for (const target of removed) await put(region, target, undefined);
     if (mode === 'on-demand') {
       await dropOwn(region, [...every('Read'), ...every('Write')].filter(remains));
-      continue;
+      return;
     }
     if (mode === 'switched' || region !== currentRegion) {
       for (const target of writes) await put(region, target, target.settings);
     }
-    if (mode !== 'switched') continue;
+    if (mode !== 'switched') return;
     const reads = desired.filter(
       (target) => target.region === region && !target.dimension.endsWith(WRITE_DIMENSION)
     );
@@ -396,6 +394,14 @@ export async function settleRegionalTargets(
           (indexesUsable || read.indexName === undefined)
       )
     );
+  };
+  try {
+    const here = mode === 'switched' || mode === 'on-demand' || args.retry;
+    for (const region of here ? [currentRegion, ...elsewhere] : elsewhere) {
+      await settleRegion(region);
+    }
+  } finally {
+    watch.dispose();
   }
   return [...left];
 }

@@ -25,6 +25,7 @@ import {
   stillUnsettledFields,
   unsettledItemsOf,
   unsettledPropertiesOf,
+  leftUnsettledItemsOf,
   withLeftUnsettled,
 } from '../../state/unsettled-properties.js';
 import {
@@ -637,7 +638,11 @@ export async function updateInPlace(
     ...customResourceStackIdField(currentResource.customResourceStackId),
     ...(recordedUnsettled.length > 0 && {
       unsettledProperties: recordedUnsettled,
-      ...stillUnsettledFields(currentResource, recordedUnsettled, heldItems),
+      ...stillUnsettledFields(
+        currentResource,
+        recordedUnsettled,
+        new Map<string, Iterable<string>>([...heldItems, ...leftUnsettledItemsOf(result)])
+      ),
     }),
     ...(keepsParameterRefusal && {
       observedBaselineRefused: true as const,

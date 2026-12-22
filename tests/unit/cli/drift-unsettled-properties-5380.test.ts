@@ -443,6 +443,17 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     expect(logLines.join('\n')).not.toContain('properties are settled');
   });
 
+  it('--revert keeps what the next update needs to finish such a name', async () => {
+    const path = `${ENC}.Targets.us-west-2`;
+    const { saved } = await runDrift(stateWith({}), ['--revert', '--yes'], async () => ({
+      physicalId: 'drifted',
+      attributes: {},
+      leftUnsettled: [ENC],
+      leftUnsettledItems: { [path]: ['gone-index'] },
+    }));
+    expect(saved?.resources['Drifted']?.unsettledItems).toEqual({ [path]: ['gone-index'] });
+  });
+
   it('--revert that settles one name and leaves another says both', async () => {
     logLines.length = 0;
     const { saved } = await runDrift(

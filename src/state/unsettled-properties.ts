@@ -135,6 +135,16 @@ export function withLeftUnsettled(
   return [...new Set([...names, ...left])].sort();
 }
 
+/** The items of {@link withLeftUnsettled}'s names; every writer records both. */
+export function leftUnsettledItemsOf(
+  result:
+    | { wasReplaced?: boolean; leftUnsettledItems?: Readonly<Record<string, readonly string[]>> }
+    | undefined
+): ReadonlyMap<string, readonly string[]> {
+  if (result === undefined || result.wasReplaced === true) return new Map();
+  return new Map(Object.entries(result.leftUnsettledItems ?? {}));
+}
+
 export function unsettledContextOf(...records: unknown[]): {
   unsettledProperties?: ReadonlySet<string>;
   unsettledItems?: ReadonlyMap<string, ReadonlySet<string>>;

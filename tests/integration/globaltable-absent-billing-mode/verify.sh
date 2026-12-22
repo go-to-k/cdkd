@@ -38,6 +38,8 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 LOG_DIR="$(mktemp -d)"
+DENY_ROLE="${STACK}-no-deregister"
+DENY_ROLE_CREATED=""
 
 # DynamoDB refuses to delete a table that is UPDATING, as an exit during a mode switch leaves it.
 delete_table() { # usage: delete_table <table> [region]
@@ -66,9 +68,16 @@ drop_targets() { # usage: drop_targets <table> <region>
       echo "WARN: cleanup could not deregister ${id} ${dimension} in $2" >&2
   done
 }
+delete_deny_role() { ( # usage: delete_deny_role
+  set +e
+  aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_ROLE}" >/dev/null 2>&1
+  aws iam delete-role --role-name "${DENY_ROLE}" >/dev/null 2>&1
+  return 0
+); }
 cleanup() {
   echo "==> Cleanup"
   set +eu
+  [ -z "${DENY_ROLE_CREATED}" ] || delete_deny_role
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   # The source region's table cannot go before its replica.
   delete_table "${REPLICATED}" "${REPLICA_REGION}"
@@ -146,8 +155,8 @@ assert_log() { # usage: assert_log <phase> <log> <needle>
   grep -qF -- "$3" "$2" || { tail -40 "$2" >&2; echo "FAIL: $1: the output does not say '$3'" >&2; exit 1; }
 }
 
-assert_switched() { # usage: assert_switched <phase>
-  local r resource index_capacity replica_read
+assert_switched() { # usage: assert_switched <phase> [replica index read]
+  local r resource index_capacity replica_read want
   assert_capacity "$1" "${REPLICATED}" "PROVISIONED 7 4"
   # DynamoDB registers targets up to 40000 of its own when it switches a replicated table.
   for r in "${REGION}" "${REPLICA_REGION}"; do
@@ -158,7 +167,11 @@ assert_switched() { # usage: assert_switched <phase>
     index_capacity="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${r}" \
       --query 'Table.GlobalSecondaryIndexes[0].ProvisionedThroughput.[ReadCapacityUnits, WriteCapacityUnits]' \
       --output text | tr -s '[:space:]' ' ')" || return 1
-    [ "${index_capacity% }" = "5 4" ] || { echo "FAIL: $1: the index in ${r} reads '${index_capacity}', expected '5 4'" >&2; exit 1; }
+    want="5 4"
+    [ "${r}" = "${REGION}" ] || want="${2:-5} 4"
+    # A new index starts at its write minimum, not at the seed.
+    [ -z "${2:-}" ] || want="${want% *} 3"
+    [ "${index_capacity% }" = "${want}" ] || { echo "FAIL: $1: the index in ${r} reads '${index_capacity}', expected '${want}'" >&2; exit 1; }
   done
   replica_read="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}" \
     --query Table.ProvisionedThroughput.ReadCapacityUnits --output text)" || return 1
@@ -275,8 +288,85 @@ echo "==> Phase 7d: one deploy switches the table and adds its first other regio
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_switched "Phase 7d"
 
+BASE_MODES=min5,tag,declare,remove-mode,replicated,switch
+deploy_modes() { # usage: deploy_modes <modes>
+  CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+}
+echo "==> Phase 7e: a scaling target AWS refuses to remove is removed by the next deploy"
+ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+CALLER_USERID="$(aws sts get-caller-identity --query UserId --output text)"
+TRUST="$(node -e 'process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Principal:{AWS:`arn:aws:iam::${process.argv[1]}:root`},Action:"sts:AssumeRole",Condition:{StringEquals:{"aws:userid":process.argv[2]}}}]}))' "${ACCOUNT_ID}" "${CALLER_USERID}")"
+DENY_POLICY="$(node -e 'const [bucket,stack,acct]=process.argv.slice(1);process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:`arn:aws:s3:::${bucket}/cdkd/${stack}/*`},{Effect:"Allow",Action:"dynamodb:*",Resource:`arn:aws:dynamodb:*:${acct}:table/${stack}-*`},{Effect:"Allow",Action:["ssm:GetParameter","ssm:GetParameters"],Resource:`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`},{Effect:"Allow",Action:["kms:Decrypt","kms:GenerateDataKey"],Resource:`arn:aws:kms:*:${acct}:key/*`,Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},{Effect:"Allow",Action:["application-autoscaling:*","cloudwatch:PutMetricAlarm","cloudwatch:DescribeAlarms","cloudwatch:DeleteAlarms","cloudformation:Describe*","cloudformation:List*","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Deny",Action:"application-autoscaling:DeregisterScalableTarget",Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}" "${ACCOUNT_ID}")"
+assert_gone "Phase 7e premise: role ${DENY_ROLE} already exists (left by an earlier run); delete it first" \
+  aws iam get-role --role-name "${DENY_ROLE}"
+aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" >/dev/null
+DENY_ROLE_CREATED=1
+aws iam put-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_ROLE}" --policy-document "${DENY_POLICY}"
+DENY_CREDS=""
+for _ in $(seq 1 24); do
+  DENY_CREDS="$(aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${DENY_ROLE}" \
+    --role-session-name cdkd-integ --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' \
+    --output text 2>/dev/null)" && break
+  DENY_CREDS=""
+  sleep 5
+done
+[ -n "${DENY_CREDS}" ] || { echo "FAIL: Phase 7e premise: could not assume ${DENY_ROLE} within 2 minutes" >&2; exit 1; }
+read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
+unset DENY_CREDS
+as_deny_role() { (
+  unset AWS_PROFILE AWS_DEFAULT_PROFILE
+  export AWS_ACCESS_KEY_ID="${DENY_AK}" AWS_SECRET_ACCESS_KEY="${DENY_SK}" AWS_SESSION_TOKEN="${DENY_ST}"
+  "$@"
+); }
+# Before the policy propagates every call is refused, so wait for the explicit deny and an allow.
+DENY_READY=""
+for _ in $(seq 1 24); do
+  DENY_PROBE="$(as_deny_role aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
+    --resource-id "table/${STACK}-none" --scalable-dimension dynamodb:table:ReadCapacityUnits --region "${REGION}" 2>&1 || true)"
+  if grep -qi 'explicit deny' <<<"${DENY_PROBE}" &&
+    as_deny_role aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REGION}" >/dev/null 2>&1; then
+    DENY_READY=1
+    break
+  fi
+  sleep 5
+done
+[ -n "${DENY_READY}" ] || { echo "FAIL: Phase 7e premise: the policy of ${DENY_ROLE} never bound (last answer: ${DENY_PROBE})" >&2; exit 1; }
+as_deny_role deploy_modes "${BASE_MODES},no-index" >"${LOG_DIR}/phase7e.log" 2>&1 ||
+  { tail -40 "${LOG_DIR}/phase7e.log" >&2; echo "FAIL: Phase 7e: the deploy failed" >&2; exit 1; }
+delete_deny_role
+for _ in $(seq 1 12); do
+  if gone_probe aws iam get-role --role-name "${DENY_ROLE}"; then break; fi
+  sleep 5
+done
+assert_gone "Phase 7e: role ${DENY_ROLE} remains" aws iam get-role --role-name "${DENY_ROLE}"
+DENY_ROLE_CREATED=""
+for r in "${REGION}" "${REPLICA_REGION}"; do
+  assert_target "Phase 7e: the refused deploy" "${REPLICATED}/index/gsi" "3 6" "${r}"
+done
+deploy_modes "${BASE_MODES},no-index"
+for r in "${REGION}" "${REPLICA_REGION}"; do
+  assert_target "Phase 7e: the next deploy" "${REPLICATED}/index/gsi" "None" "${r}"
+  assert_target "Phase 7e: the next deploy" "${REPLICATED}" "3 6" "${r}"
+done
+echo "==> Phase 7f: an index is added to a replicated table, with its own read in the other region"
+deploy_modes "${BASE_MODES},index-read6"
+assert_switched "Phase 7f" 6
+echo "==> Phase 7g: a replica deleted by hand is taken out of the template"
+aws dynamodb update-table --table-name "${REPLICATED}" --region "${REGION}" \
+  --replica-updates "Delete={RegionName=${REPLICA_REGION}}" >/dev/null
+aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
+deploy_modes "${BASE_MODES},no-index,one-region" >"${LOG_DIR}/phase7g.log" 2>&1 ||
+  { tail -40 "${LOG_DIR}/phase7g.log" >&2; echo "FAIL: Phase 7g: the deploy failed" >&2; exit 1; }
+assert_log "Phase 7g" "${LOG_DIR}/phase7g.log" "has no replica to delete"
+# Like CloudFormation, cdkd leaves the targets of a replica somebody else deleted.
+drop_targets "${REPLICATED}" "${REPLICA_REGION}"
+assert_no_targets "Phase 7g" "${REPLICATED}" "${REPLICA_REGION}"
+echo "==> Phase 7h: one deploy adds the region and an index with its own read there"
+deploy_modes "${BASE_MODES},index-read6"
+assert_switched "Phase 7h" 6
+
 echo "==> Phase 8: destroy"
-CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_UPDATE="${BASE_MODES},index-read6" node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 assert_gone "replica of ${REPLICATED} remains" aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 for t in "${SCALED}" "${ONDEMAND}" "${REPLICATED}"; do

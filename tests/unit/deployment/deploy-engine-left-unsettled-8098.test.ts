@@ -63,7 +63,10 @@ interface Call {
   context: UpdateContext | undefined;
 }
 
-async function deploy(options: Record<string, unknown> = {}): Promise<{
+async function deploy(
+  options: Record<string, unknown> = {},
+  only?: { record: ResourceState; result: Record<string, unknown> }
+): Promise<{
   thrown: unknown;
   calls: Call[];
   saved: StackState | undefined;
@@ -82,6 +85,7 @@ async function deploy(options: Record<string, unknown> = {}): Promise<{
         context?: UpdateContext
       ) => {
         calls.push({ id, props, prev, context });
+        if (only) return { physicalId: pid, wasReplaced: false, ...only.result };
         if (id === 'F') throw markNonRetryable(new Error('F refused'));
         // The forward update of Mw: sent, read back unapplied (#7099).
         if (calls.filter((c) => c.id === 'Mw').length === 1) {
@@ -110,14 +114,14 @@ async function deploy(options: Record<string, unknown> = {}): Promise<{
     version: 13,
     stackName: 's',
     region: 'us-east-1',
-    resources: { Mw: record(BEFORE), F: record({ Name: 'f' }) },
+    resources: only ? { Mw: only.record } : { Mw: record(BEFORE), F: record({ Name: 'f' }) },
     outputs: {},
     lastModified: 0,
   } as StackState;
   const template = {
     Resources: {
       Mw: { Type: TYPE, Properties: FAILED },
-      F: { Type: TYPE, Properties: { Name: 'f2' } },
+      ...(!only && { F: { Type: TYPE, Properties: { Name: 'f2' } } }),
     },
   } as CloudFormationTemplate;
   const engine = new DeployEngine(
@@ -139,7 +143,7 @@ async function deploy(options: Record<string, unknown> = {}): Promise<{
     { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
     {
       buildGraph: vi.fn().mockReturnValue({}),
-      getExecutionLevels: vi.fn().mockReturnValue([['Mw'], ['F']]),
+      getExecutionLevels: vi.fn().mockReturnValue(only ? [['Mw']] : [['Mw'], ['F']]),
       getDirectDependencies: vi.fn(() => []),
     } as never,
     new DiffCalculator(),
@@ -180,6 +184,36 @@ describe('a successful update that left names unsettled (go-to-k/cdkd#8098)', ()
       'Duration',
       'Schedule',
     ]);
+  });
+});
+
+describe('a removal AWS refused, which the update only warned about (go-to-k/cdkd#8894)', () => {
+  const PATH = 'Gone.Targets.us-west-2';
+  const record = {
+    physicalId: 'w',
+    resourceType: TYPE,
+    properties: BEFORE,
+    attributes: {},
+    dependencies: [],
+  } as unknown as ResourceState;
+
+  it('is recorded with its names, and a deploy with no change hands them back', async () => {
+    const first = await deploy(
+      {},
+      { record, result: { leftUnsettled: ['Gone'], leftUnsettledItems: { [PATH]: ['old'] } } }
+    );
+    expect(first.thrown).toBeUndefined();
+    const saved = first.saved?.resources['Mw'] as ResourceState;
+    expect(saved.properties).toEqual(FAILED);
+    expect(saved.unsettledProperties).toEqual(['Gone']);
+    expect(saved.unsettledItems).toEqual({ [PATH]: ['old'] });
+
+    const again = await deploy({}, { record: saved, result: {} });
+    expect(again.calls).toHaveLength(1);
+    expect([...(again.calls[0]!.context?.unsettledItems?.get(PATH) ?? [])]).toEqual(['old']);
+    const settled = again.saved?.resources['Mw'];
+    expect(settled).not.toHaveProperty('unsettledProperties');
+    expect(settled).not.toHaveProperty('unsettledItems');
   });
 });
 

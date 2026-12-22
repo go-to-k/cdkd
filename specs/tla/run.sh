@@ -66,6 +66,8 @@ CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"
 BUG_CONFIGS="$BUG_CONFIGS esm-residue/E-prefix:NoSgFailure esm-residue/E-wait-prefix:NoSgFailure esm-residue/E-clean-prefix:NoStrandedEni esm-residue/E-late-foreign-prefix:NoStrandedEniAnywhere esm-residue/E-cc-prefix:NoStrandedEniAnywhere"
 CI_CONFIGS="$CI_CONFIGS global-table-capacity/C global-table-capacity/R"
 BUG_CONFIGS="$BUG_CONFIGS global-table-capacity/C-prefix:CapacityOrder global-table-capacity/R-prefix:ReplicaBaseline"
+CI_CONFIGS="$CI_CONFIGS replica-scaling/I replica-scaling/L"
+BUG_CONFIGS="$BUG_CONFIGS replica-scaling/I-prefix:ReadAfterIndex replica-scaling/L-prefix:NoForgottenTarget"
 CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
 CI_CONFIGS="$CI_CONFIGS table-tags/T"
@@ -174,6 +176,7 @@ module_for() {
     delete-in-flight) echo CdkdDeleteInFlight.tla ;;
     esm-residue) echo CdkdEsmResidue.tla ;;
     global-table-capacity) echo CdkdGlobalTableCapacity.tla ;;
+    replica-scaling) echo CdkdReplicaScaling.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
     nat-clear) echo CdkdNatClear.tla ;;

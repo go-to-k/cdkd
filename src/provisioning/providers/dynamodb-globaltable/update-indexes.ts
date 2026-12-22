@@ -43,7 +43,7 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
 import type { UpdatePhaseTableResult } from './update-table.js';
-import type { UpdatePhaseReplicasResult } from './update-replicas.js';
+import { sendNewIndexReads, type UpdatePhaseReplicasResult } from './update-replicas.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
@@ -617,6 +617,17 @@ export async function updatePhaseIndexes(
         `per-index targets are derived from it, so reconciling would deregister ` +
         `the live indexes' scalable targets. Existing targets are left untouched.`
     );
+  }
+  if (!desiredGsiUnusable) {
+    await sendNewIndexReads.call(this, {
+      properties,
+      physicalId,
+      logicalId,
+      maskSecrets,
+      currentRegion,
+      newBilling,
+      liveIndexNames,
+    });
   }
   if (autoScalingMeaningfulForIndexes) {
     // A GSI created by step 6 above leaves the TABLE ACTIVE while the

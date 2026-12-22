@@ -1270,30 +1270,20 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       expect(inputs(UpdateTableCommand).filter((i) => i['ReplicaUpdates'] !== undefined)).toEqual([]);
     });
 
-    it.each<[string, Rec, string]>([
-      ['a changed read bound', westScaled('PROVISIONED', 12), 'Update'],
-      ['a read made fixed', replicated(6, 6, { BillingMode: 'PROVISIONED' }), 'Update'],
-      [
-        'a removed region',
-        {
-          ...westScaled('PROVISIONED'),
-          Replicas: (westScaled('PROVISIONED')['Replicas'] as Rec[]).slice(0, 1),
-        },
-        'Delete',
-      ],
-    ])('%s of a replica AWS does not list fails before any scaling call there', async (_l, desired, action) => {
+    it.each<[string, Rec]>([
+      ['a changed read bound', westScaled('PROVISIONED', 12)],
+      ['a read made fixed', replicated(6, 6, { BillingMode: 'PROVISIONED' })],
+    ])('%s of a replica AWS does not list is refused before any call there', async (_l, desired) => {
       liveReplicated('PROVISIONED');
       delete live['Replicas'];
-      const send = mockSend.getMockImplementation()!;
-      mockSend.mockImplementation(async (command: unknown) => {
-        if (command instanceof UpdateTableCommand && command.input.ReplicaUpdates !== undefined) {
-          expect(Object.keys(command.input.ReplicaUpdates[0]!)).toEqual([action]);
-          throw new Error('no such replica');
-        }
-        return send(command);
-      });
-      await expect(update(desired, westScaled('PROVISIONED'))).rejects.toThrow(/no such replica/);
+      const marked: string[] = [];
+      await expect(
+        update(desired, westScaled('PROVISIONED'), { markUnsettled: (name) => marked.push(name) })
+      ).rejects.toThrow(/lists no replica of .* in us-west-2.*Remove us-west-2 from Replicas, or make/);
       expect(mockAutoScalingSend.mock.calls.filter(([, region]) => region === 'us-west-2')).toEqual([]);
+      expect(inputs(UpdateTableCommand).filter((i) => i['ReplicaUpdates'] !== undefined)).toEqual([]);
+      // An unsettled `Replicas` would make the rollback create the replica again.
+      expect(marked).not.toContain('Replicas');
     });
 
     it('an on-demand retry removes a read target only in the region that declared it', async () => {
@@ -1424,11 +1414,16 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       liveReplicated('PAY_PER_REQUEST');
       delete live['Replicas'];
       mockAutoScalingSend.mockResolvedValue({ ScalableTargets: [], ScalingPolicies: [] });
-      const had: Rec = { ...replicated(6, 6), GlobalSecondaryIndexes: [INDEX] };
+      const full = replicated(6, 6);
+      const had: Rec = {
+        ...full,
+        GlobalSecondaryIndexes: [INDEX],
+        Replicas: (full['Replicas'] as Rec[]).slice(0, 1),
+      };
       const desired: Rec = {
         ...without(had, 'GlobalSecondaryIndexes'),
         BillingMode: 'PROVISIONED',
-        Replicas: REGIONS.map((Region) => ({ Region, [READ]: { ReadCapacityUnits: 7 } })),
+        Replicas: REGIONS.slice(0, 1).map((Region) => ({ Region, [READ]: { ReadCapacityUnits: 7 } })),
       };
       await update(desired, had, { replayingState: true });
       expect(targetCalls().filter((call) => call.startsWith('put') && call.includes('index:'))).toEqual([]);

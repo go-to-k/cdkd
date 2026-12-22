@@ -188,6 +188,7 @@ export const unsettledScope = new AsyncLocalStorage<{
   mark: (key: string) => void;
   unsettled: ReadonlySet<string>;
   attempted?: (path: string, items: readonly string[]) => void;
+  left?: { names: Set<string>; items: Map<string, Set<string>> };
 }>();
 
 export const REGION_SEGMENT = /^[a-z]{2}(-[a-z]+)+-\d+$/;
@@ -204,6 +205,15 @@ export function markUnsettled(...keys: string[]): void {
   const scope = unsettledScope.getStore();
   if (scope === undefined) return;
   for (const key of keys) scope.mark(key);
+}
+
+/** For a refusal the update only warns about: it succeeds, and the next deploy tries again. */
+export function leaveUnsettled(key: string, path?: string, items: readonly string[] = []): void {
+  const left = unsettledScope.getStore()?.left;
+  if (left === undefined) return;
+  left.names.add(key);
+  if (path === undefined) return;
+  left.items.set(path, new Set([...(left.items.get(path) ?? []), ...items]));
 }
 
 export function isUnsettled(key: string): boolean {

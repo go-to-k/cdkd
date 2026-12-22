@@ -33,7 +33,9 @@ import {
 import {
   unsettledPropertiesOf,
   unsettledItemsOf,
+  leftUnsettledItemsOf,
   withLeftUnsettled,
+  withUnsettledItems,
   withUnsettledProperties,
   withoutUnsettledProperties,
 } from '../../../state/unsettled-properties.js';
@@ -294,7 +296,10 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     const left = withLeftUnsettled([], updateResult);
     if (left.length > 0) {
       const base = settledByRevert.get(outcome.logicalId) ?? stateResource;
-      settledByRevert.set(outcome.logicalId, withUnsettledProperties(base, left));
+      settledByRevert.set(
+        outcome.logicalId,
+        withUnsettledItems(withUnsettledProperties(base, left), leftUnsettledItemsOf(updateResult))
+      );
     }
     const revertPartial = updatePartialReason(updateResult);
     if (revertPartial !== undefined) {
