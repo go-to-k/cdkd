@@ -302,17 +302,20 @@ assert_gone "Phase 7e premise: role ${DENY_ROLE} already exists (left by an earl
 aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" >/dev/null
 DENY_ROLE_CREATED=1
 aws iam put-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_ROLE}" --policy-document "${DENY_POLICY}"
-DENY_CREDS=""
-for _ in $(seq 1 24); do
-  DENY_CREDS="$(aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${DENY_ROLE}" \
-    --role-session-name cdkd-integ --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' \
-    --output text 2>/dev/null)" && break
+assume_deny_role() { # usage: assume_deny_role <phase>
   DENY_CREDS=""
-  sleep 5
-done
-[ -n "${DENY_CREDS}" ] || { echo "FAIL: Phase 7e premise: could not assume ${DENY_ROLE} within 2 minutes" >&2; exit 1; }
-read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
-unset DENY_CREDS
+  for _ in $(seq 1 24); do
+    DENY_CREDS="$(aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${DENY_ROLE}" \
+      --role-session-name cdkd-integ --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' \
+      --output text 2>/dev/null)" && break
+    DENY_CREDS=""
+    sleep 5
+  done
+  [ -n "${DENY_CREDS}" ] || { echo "FAIL: $1 premise: could not assume ${DENY_ROLE} within 2 minutes" >&2; exit 1; }
+  read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
+  unset DENY_CREDS
+}
+assume_deny_role "Phase 7e"
 as_deny_role() { (
   unset AWS_PROFILE AWS_DEFAULT_PROFILE
   export AWS_ACCESS_KEY_ID="${DENY_AK}" AWS_SECRET_ACCESS_KEY="${DENY_SK}" AWS_SESSION_TOKEN="${DENY_ST}"
@@ -333,13 +336,6 @@ done
 [ -n "${DENY_READY}" ] || { echo "FAIL: Phase 7e premise: the policy of ${DENY_ROLE} never bound (last answer: ${DENY_PROBE})" >&2; exit 1; }
 as_deny_role deploy_modes "${BASE_MODES},no-index" >"${LOG_DIR}/phase7e.log" 2>&1 ||
   { tail -40 "${LOG_DIR}/phase7e.log" >&2; echo "FAIL: Phase 7e: the deploy failed" >&2; exit 1; }
-delete_deny_role
-for _ in $(seq 1 12); do
-  if gone_probe aws iam get-role --role-name "${DENY_ROLE}"; then break; fi
-  sleep 5
-done
-assert_gone "Phase 7e: role ${DENY_ROLE} remains" aws iam get-role --role-name "${DENY_ROLE}"
-DENY_ROLE_CREATED=""
 for r in "${REGION}" "${REPLICA_REGION}"; do
   assert_target "Phase 7e: the refused deploy" "${REPLICATED}/index/gsi" "3 6" "${r}"
 done
@@ -364,9 +360,23 @@ assert_no_targets "Phase 7g" "${REPLICATED}" "${REPLICA_REGION}"
 echo "==> Phase 7h: one deploy adds the region and an index with its own read there"
 deploy_modes "${BASE_MODES},index-read6"
 assert_switched "Phase 7h" 6
+echo "==> Phase 7i: AWS refuses to remove the targets of an index, and the next command is the destroy"
+assume_deny_role "Phase 7i"
+as_deny_role deploy_modes "${BASE_MODES},no-index" >"${LOG_DIR}/phase7i.log" 2>&1 ||
+  { tail -40 "${LOG_DIR}/phase7i.log" >&2; echo "FAIL: Phase 7i: the deploy failed" >&2; exit 1; }
+delete_deny_role
+for _ in $(seq 1 12); do
+  if gone_probe aws iam get-role --role-name "${DENY_ROLE}"; then break; fi
+  sleep 5
+done
+assert_gone "Phase 7i: role ${DENY_ROLE} remains" aws iam get-role --role-name "${DENY_ROLE}"
+DENY_ROLE_CREATED=""
+for r in "${REGION}" "${REPLICA_REGION}"; do
+  assert_target "Phase 7i: the refused deploy" "${REPLICATED}/index/gsi" "3 6" "${r}"
+done
 
 echo "==> Phase 8: destroy"
-CDKD_TEST_UPDATE="${BASE_MODES},index-read6" node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_UPDATE="${BASE_MODES},no-index" node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 assert_gone "replica of ${REPLICATED} remains" aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 for t in "${SCALED}" "${ONDEMAND}" "${REPLICATED}"; do
