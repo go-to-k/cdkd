@@ -15,6 +15,7 @@ const { mockS3Send, mockStsSend, mockEcrSend, mockQuestion, stateBackendMocks, l
       // own matrix lives in `gc-custom-resource-responses.test.ts`.
       listRawObjects: vi.fn(),
       deleteRawObjects: vi.fn(),
+      purgeNoncurrentVersions: vi.fn(async () => undefined),
     },
     // Hoisted rather than created per `getLogger()` call so what gc PRINTS is
     // assertable: the not-opted-in message is the whole user-visible outcome of
@@ -27,6 +28,12 @@ const { mockS3Send, mockStsSend, mockEcrSend, mockQuestion, stateBackendMocks, l
       error: vi.fn(),
     },
   }));
+
+vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/state/gc-marker.js')>()),
+  readGcMarker: vi.fn(async () => null),
+  writeGcMarker: vi.fn(async () => ({ etag: '"gc-marker"' })),
+}));
 
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
@@ -1026,11 +1033,9 @@ describe('cdkd gc', () => {
 
   describe('pagination', () => {
     it('threads ContinuationToken across ListObjectsV2 pages', async () => {
-      let listCall = 0;
       mockS3Send.mockImplementation(async (command: object) => {
         if (command instanceof ListObjectsV2Command) {
-          listCall += 1;
-          if (listCall === 1) {
+          if (command.input.ContinuationToken === undefined) {
             return {
               Contents: [{ Key: 'page1-garbage.zip', Size: 1, LastModified: OLD }],
               IsTruncated: true,
@@ -1048,20 +1053,21 @@ describe('cdkd gc', () => {
 
       await runGc(['--yes']);
 
+      // The plan's listing, then its re-listing under the gc marker (go-to-k/cdkd#8870).
       const listInputs = s3Inputs(ListObjectsV2Command.name);
-      expect(listInputs).toHaveLength(2);
-      expect(listInputs[0]).not.toHaveProperty('ContinuationToken');
-      expect(listInputs[1]).toMatchObject({ ContinuationToken: 'tok-1' });
+      expect(listInputs).toHaveLength(4);
+      for (const at of [0, 2]) {
+        expect(listInputs[at]).not.toHaveProperty('ContinuationToken');
+        expect(listInputs[at + 1]).toMatchObject({ ContinuationToken: 'tok-1' });
+      }
       expect(deletedS3Keys()).toEqual(['page1-garbage.zip', 'page2-garbage.zip']);
     });
 
     it('threads nextToken across DescribeImages pages', async () => {
       const digest2 = `sha256:${'e'.repeat(64)}`;
-      let describeCall = 0;
       mockEcrSend.mockImplementation(async (command: object) => {
         if (command instanceof DescribeImagesCommand) {
-          describeCall += 1;
-          if (describeCall === 1) {
+          if (command.input.nextToken === undefined) {
             return {
               imageDetails: [
                 { imageDigest: GARBAGE_DIGEST, imageSizeInBytes: 1, imagePushedAt: OLD },
@@ -1082,10 +1088,13 @@ describe('cdkd gc', () => {
 
       await runGc(['--yes']);
 
+      // The plan's listing, then its re-listing under the gc marker (go-to-k/cdkd#8870).
       const describeInputs = ecrInputs(DescribeImagesCommand.name);
-      expect(describeInputs).toHaveLength(2);
-      expect(describeInputs[0]).not.toHaveProperty('nextToken');
-      expect(describeInputs[1]).toMatchObject({ nextToken: 'tok-ecr' });
+      expect(describeInputs).toHaveLength(4);
+      for (const at of [0, 2]) {
+        expect(describeInputs[at]).not.toHaveProperty('nextToken');
+        expect(describeInputs[at + 1]).toMatchObject({ nextToken: 'tok-ecr' });
+      }
       expect(deletedDigests()).toEqual([GARBAGE_DIGEST, digest2]);
     });
   });

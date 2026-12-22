@@ -1,5 +1,5 @@
 import { AssetPublisher } from '../../../assets/asset-publisher.js';
-import { AssetModeResolver } from '../../../assets/asset-storage.js';
+import { AssetModeResolver, type AssetMode } from '../../../assets/asset-storage.js';
 import {
   buildAssetRedirectMap,
   loadPublishableAssetManifest,
@@ -12,6 +12,7 @@ import {
   prepareLegacyStackAssets,
 } from '../../../assets/legacy-synthesizer-assets.js';
 import { WorkGraph } from '../../../deployment/work-graph.js';
+import { noteManifestAssets, usedAssetLedgerFor } from '../../../assets/used-assets.js';
 import { deployStackRegion } from '../cross-prefix-gate.js';
 import type { DeployCommandOptions } from './types.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
@@ -101,6 +102,14 @@ export async function addStacksToWorkGraph(args: {
           } else {
             redirect = undefined;
           }
+          const ledger = usedAssetLedgerFor(stack, assetMode.marker);
+          if (options.skipAssets) ledger.publishSkipped = true;
+          noteManifestAssets(ledger, manifest, {
+            accountId,
+            region: assetRegion,
+            redirect,
+            manifestPath: stack.assetManifestPath,
+          });
         }
         if (!options.skipAssets) {
           const nodeIds = assetPublisher.addAssetsToGraph(workGraph, stack.assetManifestPath, {
@@ -122,11 +131,13 @@ export async function addStacksToWorkGraph(args: {
 
     if (stack.legacyAssets) {
       const assetRegion = stackRegions.get(stack) ?? deployStackRegion(stack, baseRegion);
+      let legacyMode: AssetMode | undefined;
       const plan = await prepareLegacyStackAssets(stack, {
         assetMode: async () => {
           const mode = await assetModeResolver.resolve(
             stack.region || rawNamedRegion || assetRegion
           );
+          legacyMode = mode;
           return mode.mode === 'legacy' && dryRunPredictsAutoCreatedStorage
             ? predictedAutoCreatedAssetMode(accountId, assetRegion)
             : mode;
@@ -134,6 +145,13 @@ export async function addStacksToWorkGraph(args: {
         accountId,
         region: assetRegion,
       });
+      // Assigned inside the callback, which control-flow narrowing does not follow.
+      const mode = legacyMode as AssetMode | undefined;
+      if (plan && mode?.mode === 'cdkd-assets') {
+        const ledger = usedAssetLedgerFor(stack, mode.marker);
+        if (options.skipAssets) ledger.publishSkipped = true;
+        noteManifestAssets(ledger, plan.manifest, { accountId, region: assetRegion });
+      }
       if (plan && !options.skipAssets && legacyPlanAssetCount(plan) > 0) {
         const nodeIds = assetPublisher.addManifestToGraph(workGraph, plan.manifest, {
           accountId,

@@ -186,6 +186,19 @@ arn:aws:s3:::cdkd-state-123456789012/_cdkd-registry/*
 Without that grant, cdkd warns and falls back to a check that needs
 `s3:ListBucket` on the whole bucket.
 
+Grant the same three actions on the gc marker too:
+
+```text
+arn:aws:s3:::cdkd-state-123456789012/_cdkd-gc/*
+```
+
+- [`cdkd gc`](cli-gc.md#deploys-that-use-the-storage) and
+  `cdkd bootstrap --destroy` need `s3:PutObject` there to delete anything.
+- A deploy that uses cdkd asset storage reads the marker with `s3:GetObject`.
+  The grant is recommended, not required: without it the deploy warns and
+  continues, unprotected against a gc that runs at the same time. Without
+  `s3:ListBucket` on the bucket, a missing marker also reads as denied.
+
 ## Earlier versions of deleted objects
 
 On a versioned bucket, deleting an object only adds a delete marker. Every
@@ -204,6 +217,7 @@ for.
 | `cdkd-migrate-tmp/` templates | A template body |
 | `deployments/` event streams | Event text, which cdkd treats as sensitive |
 | `cdkd-bootstrap/{region}.json` | Bucket and repository names; no secret |
+| `_cdkd-gc/{region}.json` | A run state, a run id and a time; no secret |
 | `lock.json` | The lock holder; no secret |
 | `stack-instance.json` | The stack's lifetime id; no secret |
 | `state.json` | Every resource's recorded properties and attributes |
@@ -219,6 +233,8 @@ Each object is purged by the commands that delete it:
   `cdkd destroy --purge-events`, and the pruning cdkd does when it writes
   events.
 - `cdkd-bootstrap/{region}.json`: `cdkd bootstrap --destroy`.
+- `_cdkd-gc/{region}.json`: `cdkd gc` and `cdkd bootstrap --destroy`, after
+  each run rewrites it.
 - `lock.json`: every lock release, a takeover of an expired lock, and
   `cdkd force-unlock`.
 - `stack-instance.json`: the first deploy of a stack, once its record is
@@ -303,6 +319,7 @@ If you narrow the rule, these are the prefixes to exclude:
 | `custom-resource-responses/` | Handler responses | None |
 | `cdkd-migrate-tmp/` | Transient templates | None |
 | `cdkd-bootstrap/` | The asset-storage marker | None |
+| `_cdkd-gc/` | The gc marker | None |
 
 The first prefix is whatever `--state-prefix` you use, so read the prefixes
 from your own bucket before you write a rule.

@@ -12,6 +12,7 @@ import {
   assetSourceSuffixOf,
   unsettledDuringScan,
   listKeysForRefusal,
+  type ListedStateObject,
 } from '../state-file-keys.js';
 import { displayIdent, displaySafe, safeMsg, UNRENDERABLE } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
@@ -119,7 +120,9 @@ export async function scanReferencedAssets(
   marker: BootstrapMarker | null,
   logger: Logger,
   account: { profile?: string | undefined; stateBucket: string },
-  signals?: { referenced: Set<string> }
+  signals?: { referenced: Set<string> },
+  /** Receives the listing taken before the reads, for the re-list before deleting. */
+  listing?: { before?: ListedStateObject[] }
 ): Promise<AssetReferences> {
   const refs: AssetReferences = {
     s3Keys: new Set(),
@@ -214,6 +217,7 @@ export async function scanReferencedAssets(
     // A deploy or rollback that ran mid-scan rewrote a state.json; any such run can hide an asset.
     const { changed, locked } = unsettledDuringScan(before, await stateBackend.listRawObjects(''));
     if (changed.length > 0 || locked.length > 0) throw sourcesUnsettledRefusal(changed, locked);
+    if (listing !== undefined) listing.before = before;
   }
   if (signals !== undefined) {
     await collectRetainedReferences(stateBackend, account.stateBucket, signals.referenced, logger);
