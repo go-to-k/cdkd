@@ -1,0 +1,59 @@
+import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
+import type { Logger } from '../types/config.js';
+import { safeMsg } from '../utils/display-safe.js';
+import type { ProtectionFlipRecord } from './providers/deletion-protection-compensation.js';
+import { deniedIdentityReadRefusal } from './identity-read-denied.js';
+import { assertRecordedIdentity, recordedIdentityId } from './recorded-identity.js';
+import type { DeleteContext } from './region-check.js';
+
+/**
+ * Compare the recorded id with the live resource's before a delete's first write. `read` throws
+ * the service's own not-found for a resource that is gone; the caller's handling of it stands.
+ */
+export async function confirmRecordedIdentity<T>(target: {
+  label: string;
+  permission: string;
+  resourceType: string;
+  logicalId: string;
+  physicalId: string;
+  context: DeleteContext | undefined;
+  replacedBy?: string | undefined;
+  read: () => Promise<T>;
+  identityOf: (live: T) => string | undefined;
+}): Promise<T | undefined> {
+  if (recordedIdentityId(target.resourceType, target.context) === undefined) return undefined;
+  const read = async (): Promise<T> => {
+    try {
+      return await target.read();
+    } catch (error) {
+      throw deniedIdentityReadRefusal(error, target) ?? error;
+    }
+  };
+  let latest = await read();
+  await assertRecordedIdentity({
+    ...target,
+    liveId: target.identityOf(latest),
+    reread: async () => {
+      latest = await read();
+      return target.identityOf(latest);
+    },
+  });
+  throwIfDeadlineExpired();
+  return latest;
+}
+
+/** Protection is turned back on by name, and the resource under it is not proven ours. */
+export function keepFlippedProtectionOff(
+  flip: ProtectionFlipRecord,
+  logger: Pick<Logger, 'warn'>,
+  label: string,
+  logicalId: string
+): void {
+  if (!flip.flippedOffByThisRun || flip.deleteAccepted) return;
+  flip.flippedOffByThisRun = false;
+  logger.warn(
+    safeMsg`${label} ${logicalId}: an earlier attempt of this delete turned its deletion protection off, ` +
+      safeMsg`and cdkd did not turn it back on because it cannot confirm the ${label} now under the ` +
+      `name is the one it recorded; check the deletion protection of the one you keep.`
+  );
+}

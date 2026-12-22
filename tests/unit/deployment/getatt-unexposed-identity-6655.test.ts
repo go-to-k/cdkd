@@ -3,7 +3,7 @@ import {
   IntrinsicFunctionResolver,
   type ResolverContext,
 } from '../../../src/deployment/intrinsic-function-resolver.js';
-import { SURVIVOR_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-identity-attributes.js';
+import { DELETE_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-identity-attributes.js';
 import { getPropertyCoverage } from '../../../src/provisioning/property-coverage.js';
 import { WRITABLE_GETATT_ATTRIBUTES } from '../../../src/provisioning/getatt-attributes.generated.js';
 import { IntrinsicResolutionRefusalError } from '../../../src/utils/error-handler.js';
@@ -45,6 +45,16 @@ const CFN_EXPOSES: Readonly<Record<string, readonly [string, boolean]>> = {
   'AWS::Logs::LogGroup': ['LogGroupIdentity', false],
   'AWS::StepFunctions::StateMachine': ['CreationDate', false],
   'AWS::ECR::Repository': ['CreatedAt', false],
+  'AWS::DocDB::DBCluster': ['ClusterResourceId', true],
+  'AWS::Neptune::DBCluster': ['ClusterResourceId', true],
+  'AWS::S3Tables::Table': ['TableARN', true],
+  'AWS::S3Vectors::VectorBucket': ['CreationTime', true],
+  'AWS::RDS::DBProxy': ['DBProxyArn', true],
+  'AWS::RDS::DBProxyEndpoint': ['DBProxyEndpointArn', true],
+  'AWS::Pipes::Pipe': ['CreationTime', true],
+  'AWS::Lambda::MicrovmImage': ['CreatedAt', true],
+  'AWS::Lambda::WebFunctionEndpoint': ['CreatedAt', true],
+  'AWS::Scheduler::Schedule': ['cdkd:CreationDate', false],
 };
 
 const resolveAttr = (
@@ -77,7 +87,7 @@ const committedLists = (type: string, attribute: string): boolean =>
 
 describe('Fn::GetAtt of a recorded identity id CloudFormation does not expose (#6655)', () => {
   it('every recorded identity attribute is classified, and the committed schema agrees', () => {
-    for (const [type, attribute] of Object.entries(SURVIVOR_IDENTITY_ATTRIBUTES)) {
+    for (const [type, attribute] of Object.entries(DELETE_IDENTITY_ATTRIBUTES)) {
       expect(CFN_EXPOSES[type]?.[0], type).toBe(attribute);
     }
     for (const [type, [attribute, exposed]] of Object.entries(CFN_EXPOSES)) {
@@ -87,7 +97,7 @@ describe('Fn::GetAtt of a recorded identity id CloudFormation does not expose (#
   });
 
   // Both polarities, over every entry of the table as it stands.
-  const entries = Object.entries(SURVIVOR_IDENTITY_ATTRIBUTES);
+  const entries = Object.entries(DELETE_IDENTITY_ATTRIBUTES);
   it.each(entries.filter(([type]) => CFN_EXPOSES[type]?.[1] === false))(
     '%s.%s is refused although the record holds it, with and without --strict-getatt',
     async (type, attribute) => {

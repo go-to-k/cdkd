@@ -1,3 +1,5 @@
+import { confirmRecordedIdentity, keepFlippedProtectionOff } from '../../recorded-identity-read.js';
+import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { DocDBProvider } from '../docdb-provider.js';
 import { sdkWaitCapMs, withinEnclosingDeadlineMs } from '../../resource-timeout-registry.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
@@ -117,6 +119,17 @@ export async function deleteDBClusterOnce(
   const progress: DeleteProgress = { stripped: false };
 
   try {
+    const identityRead = await confirmRecordedIdentity({
+      label: 'DocDB DBCluster',
+      permission: 'rds:DescribeDBClusters',
+      replacedBy: 'a restore from a snapshot or to a point in time under the same identifier',
+      resourceType,
+      logicalId,
+      physicalId,
+      context,
+      read: () => this.describeDBCluster(physicalId),
+      identityOf: (cluster) => cluster?.DbClusterResourceId,
+    });
     if (context?.removeProtection === true) {
       try {
         await observeThenDisableProtection({
@@ -126,7 +139,8 @@ export async function deleteDBClusterOnce(
           mask: context?.maskSecrets,
           guardName: 'DeletionProtection',
           observe: async () =>
-            (await this.describeDBCluster(physicalId))?.DeletionProtection === true,
+            (identityRead ?? (await this.describeDBCluster(physicalId)))?.DeletionProtection ===
+            true,
           // AWS refuses the flip while the cluster is in a transient status (`backing-up` right
           // after create).
           disable: async () => {
@@ -240,6 +254,10 @@ export async function deleteDBClusterOnce(
     await this.waitForClusterDeleted(logicalId, physicalId);
     flip.deleteAccepted = true;
   } catch (error) {
+    if (error instanceof RecordedIdentityError) {
+      keepFlippedProtectionOff(flip, this.logger, 'DocDB DBCluster', logicalId);
+      throw error;
+    }
     if (error instanceof GlobalClusterDetachError) {
       // `markNotGone`: an AWS "not found" here must not read as the cluster being gone. The detach
       // already retried.

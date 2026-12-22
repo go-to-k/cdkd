@@ -17,7 +17,11 @@ import {
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { carriesSecretMask } from './secret-redaction.js';
-import { isUsableIdentityValue } from './recorded-identity-attributes.js';
+import {
+  SURVIVOR_IDENTITY_ATTRIBUTES,
+  isSameIdentityValue,
+  isUsableIdentityValue,
+} from './recorded-identity-attributes.js';
 import { recordedIdentityId } from '../provisioning/recorded-identity.js';
 import { stateOrphanRecordRemedy } from '../provisioning/state-orphan-remedy.js';
 import { RESOURCE_NOT_FOUND } from '../types/resource.js';
@@ -282,7 +286,9 @@ async function orphanIdentityVerdict(
   const recorded = recordedIdentityId(state.resourceType, {
     recordedAttributes: isReadableBag(state.attributes) ? state.attributes : undefined,
   });
-  if (recorded === undefined) return { verdict: 'none' };
+  if (recorded === undefined || !Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, state.resourceType)) {
+    return { verdict: 'none' };
+  }
   let live: unknown =
     importedAttributes !== undefined && Object.hasOwn(importedAttributes, recorded.key)
       ? importedAttributes[recorded.key]
@@ -301,7 +307,7 @@ async function orphanIdentityVerdict(
   if (live === RESOURCE_NOT_FOUND || !isUsableIdentityValue(live)) {
     return { verdict: 'unverified', attribute: recorded.key };
   }
-  return live === recorded.value
+  return isSameIdentityValue(recorded.value, live)
     ? { verdict: 'match' }
     : { verdict: 'differs', attribute: recorded.key };
 }

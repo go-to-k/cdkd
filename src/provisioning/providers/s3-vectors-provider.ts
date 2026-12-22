@@ -1,3 +1,5 @@
+import { confirmRecordedIdentity } from '../recorded-identity-read.js';
+import { RecordedIdentityError } from '../recorded-identity.js';
 import {
   S3VectorsClient,
   CreateVectorBucketCommand,
@@ -501,6 +503,22 @@ export class S3VectorsProvider implements ResourceProvider {
     // Like CloudFormation, never delete indexes on bucket delete unless forceDataDelete is set.
     const allowEmpty = context?.forceDataDelete === true;
 
+    try {
+      await confirmRecordedIdentity({
+        label: 'S3 vector bucket',
+        permission: 's3vectors:GetVectorBucket',
+        resourceType,
+        logicalId,
+        physicalId,
+        context,
+        read: () =>
+          this.getClient().send(new GetVectorBucketCommand({ vectorBucketName: physicalId })),
+        identityOf: (live) => isoTimestampAttribute(live.vectorBucket?.creationTime),
+      });
+    } catch (error) {
+      if (error instanceof RecordedIdentityError) throw error;
+      return this.failVectorBucketDelete(logicalId, physicalId, resourceType, error, context);
+    }
     if (allowEmpty) {
       try {
         await this.emptyVectorBucket(logicalId, physicalId);

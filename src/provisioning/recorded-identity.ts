@@ -1,6 +1,7 @@
 import { markNonRetryable } from '../deployment/retryable-errors.js';
 import {
-  SURVIVOR_IDENTITY_ATTRIBUTES,
+  DELETE_IDENTITY_ATTRIBUTES,
+  isSameIdentityValue,
   isUsableIdentityValue,
 } from '../deployment/recorded-identity-attributes.js';
 import { ProvisioningError } from '../utils/error-handler.js';
@@ -16,8 +17,8 @@ export function recordedIdentityId(
   resourceType: string,
   context: DeleteContext | undefined
 ): { key: string; value: string } | undefined {
-  if (!Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, resourceType)) return undefined;
-  const key = SURVIVOR_IDENTITY_ATTRIBUTES[resourceType]!;
+  if (!Object.hasOwn(DELETE_IDENTITY_ATTRIBUTES, resourceType)) return undefined;
+  const key = DELETE_IDENTITY_ATTRIBUTES[resourceType]!;
   const value = context?.recordedAttributes?.[key];
   return isUsableIdentityValue(value) ? { key, value } : undefined;
 }
@@ -121,7 +122,7 @@ export async function assertRecordedIdentity(params: {
   if (recorded === undefined) return;
   const { label, resourceType, logicalId, physicalId, context } = params;
   let liveId = params.liveId;
-  if (typeof liveId === 'string' && liveId !== '' && liveId !== recorded.value) {
+  if (typeof liveId === 'string' && liveId !== '' && !isSameIdentityValue(recorded.value, liveId)) {
     await deadlineSleep(RECORDED_IDENTITY_REREAD_DELAY_MS);
     liveId = await params.reread();
   }
@@ -137,7 +138,7 @@ export async function assertRecordedIdentity(params: {
       )
     );
   }
-  if (liveId === recorded.value) return;
+  if (isSameIdentityValue(recorded.value, liveId)) return;
   throw new RecordedIdentityMismatchError({
     label,
     resourceType,

@@ -238,8 +238,7 @@ export async function deleteInIdLogScope(
     );
   }
 
-  // Must run before any request below, including the RDS hand-off: that SDK provider does not
-  // compare the recorded id.
+  // Must run before any request below.
   if (!removeProtectionDelegateComparesIdentity(resourceType, context)) {
     await assertRecordedIdentityBeforeCcDelete.call(
       this,

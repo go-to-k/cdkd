@@ -1,3 +1,5 @@
+import { confirmRecordedIdentity, keepFlippedProtectionOff } from '../../recorded-identity-read.js';
+import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { NeptuneProvider } from '../neptune-provider.js';
 import {
   DeleteDBClusterCommand,
@@ -89,6 +91,17 @@ export async function deleteDBClusterOnce(
   this.logger.debug(`Deleting Neptune DBCluster ${logicalId}`);
 
   try {
+    const identityRead = await confirmRecordedIdentity({
+      label: 'Neptune DBCluster',
+      permission: 'rds:DescribeDBClusters',
+      replacedBy: 'a restore from a snapshot or to a point in time under the same identifier',
+      resourceType,
+      logicalId,
+      physicalId,
+      context,
+      read: () => this.describeDBCluster(physicalId),
+      identityOf: (cluster) => cluster?.DbClusterResourceId,
+    });
     if (context?.removeProtection === true) {
       try {
         await observeThenDisableProtection({
@@ -98,7 +111,8 @@ export async function deleteDBClusterOnce(
           mask: context?.maskSecrets,
           guardName: 'DeletionProtection',
           observe: async () =>
-            (await this.describeDBCluster(physicalId))?.DeletionProtection === true,
+            (identityRead ?? (await this.describeDBCluster(physicalId)))?.DeletionProtection ===
+            true,
           disable: async () => {
             await modifyDbInstanceWhenAvailable({
               send: () =>
@@ -200,6 +214,10 @@ export async function deleteDBClusterOnce(
     await this.waitForClusterDeleted(logicalId, physicalId);
     flip.deleteAccepted = true;
   } catch (error) {
+    if (error instanceof RecordedIdentityError) {
+      keepFlippedProtectionOff(flip, this.logger, 'Neptune DBCluster', logicalId);
+      throw error;
+    }
     if (this.isNotFoundError(error, 'DBClusterNotFoundFault')) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
