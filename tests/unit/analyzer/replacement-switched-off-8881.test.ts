@@ -266,6 +266,7 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
       { [member]: { 'Fn::Sub': '${Child.Outputs.Flag}' } },
       { [member]: { 'Fn::If': ['Yes', read, false] } },
       { [member]: { 'Fn::If': ['Unsettled', false, read] } },
+      { [member]: { 'Fn::If': ['Unsettled', false, true] }, Note: { Ref: 'Encrypt' } },
       { 'Fn::If': ['Yes', { [member]: read }, { [member]: false }] },
     ]) {
       const { row, impact } = await run(waits, 'false');
@@ -304,11 +305,16 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
       { [member]: false, Note: read },
       { [member]: { 'Fn::If': ['Yes', 'false', read] } },
       { [member]: { Ref: 'Encrypt' }, Note: read },
+      { [member]: { Ref: 'Encrypt' }, Note: computed },
       { 'Fn::If': ['Yes', { [member]: false }, { [member]: read }] },
     ]) {
       const { row, impact } = await run(stated, 'false');
       expect(isCertainReplacement(row), JSON.stringify(stated)).toBe(true);
       expect(impact, JSON.stringify(stated)).toBe('WILL_REPLACE');
+      // A rule for the flag alone must not approve what another member reads.
+      if (JSON.stringify(stated).includes('"Note"')) {
+        expect(row.newValueKnownAfterDeploy, JSON.stringify(stated)).toBe(true);
+      }
     }
   });
 
