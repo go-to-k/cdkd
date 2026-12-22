@@ -97,6 +97,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'esm-residue/CdkdEsmResidue.tla',
       'failed-create-recovery/CdkdFailedCreateRecovery.tla',
       'failed-update-revert/CdkdFailedUpdateRevert.tla',
+      'gc-scan/CdkdGcScan.tla',
       'global-table-capacity/CdkdGlobalTableCapacity.tla',
       'journal/CdkdJournal.tla',
       'kms-pending-deletion/CdkdKmsPendingDeletion.tla',
