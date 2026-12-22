@@ -471,6 +471,12 @@ function nothingRecorded(value: unknown): boolean {
   return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
 }
 
+const MANAGED_PASSWORD_FLAGS: ReadonlySet<string> = new Set([
+  'ManageMasterUserPassword',
+  'ManageMasterPassword',
+  'ManageAdminPassword',
+]);
+
 function isObjectLiteral(value: unknown): boolean {
   return (
     typeof value === 'object' &&
@@ -493,7 +499,14 @@ function siblingDeclared(
   const top = sibling.split('.')[0]!;
   const pc = change.propertyChanges?.find((row) => row.path === top);
   // The template spells the object out, so only its members wait for the producer.
-  if (kind === 'swap' && sibling === top && isObjectLiteral(pc?.newValueTemplate)) return true;
+  if (
+    kind === 'swap' &&
+    sibling === top &&
+    !MANAGED_PASSWORD_FLAGS.has(top) &&
+    isObjectLiteral(pc?.newValueTemplate)
+  ) {
+    return true;
+  }
   // A changing producer may still expose its old value, which proves neither presence nor absence.
   if (
     pc?.newValueKnownAfterDeploy ||
@@ -587,12 +600,7 @@ export function swapKeyDeclared(
   }
   if (kind === 'present') return !isNoValue(value);
   if (kind === 'source') return !mayVanish(value);
-  if (
-    path === 'ManageMasterUserPassword' ||
-    path === 'ManageMasterPassword' ||
-    path === 'ManageAdminPassword'
-  )
-    return coerceCfnBoolean(value) === true;
+  if (MANAGED_PASSWORD_FLAGS.has(path)) return coerceCfnBoolean(value) === true;
   return value !== undefined && value !== null && coerceCfnBoolean(value) !== false;
 }
 
@@ -743,7 +751,7 @@ export function ccWriteOnlyRemovalText(
       measured?.nextStep.replace('<LogicalId>', () => displayIdent(logicalId)) ??
       `keep ${name} declared with the value AWS should hold` +
         (row?.verdict === 'no-op-cfn-parity' && row.onlyWhileDeclared !== undefined
-          ? `, declare ${row.onlyWhileDeclared.map((key) => displayIdent(key)).join(' or ')} in its place`
+          ? `, declare ${row.onlyWhileDeclared.map((key) => displayIdent(key) + (MANAGED_PASSWORD_FLAGS.has(key) ? ': true' : '')).join(' or ')} in its place`
           : '') +
         `, or replace the resource ` +
         `(--replace-resource ${displayIdent(logicalId)}, with --force-stateful-recreation ` +

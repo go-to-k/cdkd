@@ -639,11 +639,13 @@ export async function applyUpdateInIdLogScope(
               updateSent = true;
               live.invalidate();
               sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
-              return resendWhileSecretNameHeld(resourceType, ops, () => submit(ops), {
+              return resendWhileSecretNameHeld(resourceType, ops, submit, {
                 owner: idLog,
                 logicalId,
                 sleep: (ms) => this.sleep(ms),
                 info: (message) => idLog.info(message),
+                warn: (message) => idLog.warn(message),
+                declaresKmsKey: cleanProperties['CmkSecretConfig'] !== undefined,
               });
             },
           }),

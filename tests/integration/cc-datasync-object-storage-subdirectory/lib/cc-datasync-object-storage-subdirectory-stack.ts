@@ -78,6 +78,8 @@ export class CcDatasyncObjectStorageSubdirectoryStack extends cdk.Stack {
         SecretKey: `{{resolve:secretsmanager:${secret.ref}:SecretString}}`,
         CmkSecretConfig: { KmsKeyArn: key.getAtt('Arn') },
       },
+      // AWS keeps the KMS key of a block the template drops.
+      dropped: { SecretKey: `{{resolve:secretsmanager:${secret.ref}:SecretString}}` },
       custom: {
         CustomSecretConfig: { SecretArn: secret.ref, SecretAccessRoleArn: role.getAtt('Arn') },
       },

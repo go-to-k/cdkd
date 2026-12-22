@@ -166,24 +166,25 @@ secret_kind() {
             (if .CustomSecretConfig.SecretArn then "custom" else empty end),
             (if .ManagedSecretConfig.SecretArn then "managed" else empty end)] | join("+")'
 }
-assert_kind() { # usage: assert_kind <kind> <phase>
-  local kind recorded
+assert_kind() { # usage: assert_kind <kind> <phase> [recorded kind, default <kind>]
+  local kind recorded want="${3-$1}"
   kind="$(secret_kind)"
   test "${kind}" = "$1" || { echo "FAIL: $2: AWS holds a '${kind}' secret, expected '$1'" >&2; exit 1; }
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/state.json" >/dev/null
   recorded="$(jq -r '.resources.Loc.properties | [(if .CmkSecretConfig then "cmk" else empty end), (if .CustomSecretConfig then "custom" else empty end)] | join("+")' "${WORK}/state.json")"
-  test "${recorded}" = "$1" || { echo "FAIL: $2: the record holds '${recorded}', expected '$1'" >&2; exit 1; }
+  test "${recorded}" = "${want}" || { echo "FAIL: $2: the record holds '${recorded}', expected '${want}'" >&2; exit 1; }
   test "$(jq -r .resources.Loc.physicalId "${WORK}/state.json")" = "${ARN}" ||
     { echo "FAIL: $2 replaced the location" >&2; exit 1; }
 }
 SECRET_VALUE=""
 # Compares over stdin, so the value reaches neither the output nor a process argument.
 assert_no_secret() { # usage: assert_no_secret <phase>; scans the logs, the state and the journal
-  local found
+  local found rc=0
   test "${#SECRET_VALUE}" -ge 32 || { echo "FAIL: $1: the secret value was not read" >&2; exit 1; }
   rm -rf "${WORK}/bucket"
   aws s3 cp --recursive --quiet "s3://${STATE_BUCKET}/${STATE_PREFIX}" "${WORK}/bucket"
-  found="$(printf '%s\n' "${SECRET_VALUE}" | grep -rlF -f - "${WORK}" || true)"
+  found="$(printf '%s\n' "${SECRET_VALUE}" | grep -rlF -f - "${WORK}")" || rc=$?
+  test "${rc}" -le 1 || { echo "FAIL: $1: the scan for the secret value failed" >&2; exit 1; }
   test -z "${found}" || { echo "FAIL: $1: $(basename -a ${found} | tr '\n' ' ')holds the secret value" >&2; exit 1; }
 }
 location_key() {
@@ -205,7 +206,7 @@ move_to() { # usage: move_to <kind> <phase>
   assert_no_secret "$2"
   assert_kind "$1" "$2"
 }
-fail_move_to() { # usage: fail_move_to <kind> <kind it goes back to> <phase>
+fail_move_to() { # usage: fail_move_to <kind> <kind it goes back to> <phase> [recorded kind]
   local log="${WORK}/fail-$1.log"
   if CDKD_TEST_SECRET="$1" CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true deploy --verbose >"${log}" 2>&1; then
     echo "FAIL: $3: the deploy succeeded, but the failing queue should have failed it" >&2
@@ -217,12 +218,13 @@ fail_move_to() { # usage: fail_move_to <kind> <kind it goes back to> <phase>
     echo "FAIL: $3: the rollback did not report Loc restored" >&2
     exit 1
   fi
-  assert_kind "$2" "$3"
+  assert_kind "$2" "$3" "${4-$2}"
 }
 
 echo "==> Phase 3: DataSync manages the secret under a KMS key"
+# The value is not known yet, so nothing can scan this log: a failure names it without printing it.
 CDKD_TEST_SECRET=cmk CDKD_TEST_REMOVAL=true deploy >"${WORK}/cmk.log" 2>&1 ||
-  { tail -40 "${WORK}/cmk.log" >&2; echo "FAIL: phase 3: the deploy failed" >&2; exit 1; }
+  { echo "FAIL: phase 3: the deploy failed; its unscanned log is ${WORK}/cmk.log" >&2; exit 1; }
 SECRET_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r .resources.Secret.physicalId)"
 SECRET_VALUE="$(aws secretsmanager get-secret-value --region "${REGION}" --secret-id "${SECRET_ARN}" --query SecretString --output text)"
 KEY_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r .resources.Key.physicalId)"
@@ -233,6 +235,13 @@ assert_no_secret "phase 3"
 echo "==> Phase 3b: move to the customer-managed secret beside a failing queue: rolled back"
 fail_move_to custom cmk "phase 3b"
 assert_key "phase 3b"
+
+echo "==> Phase 3c: drop CmkSecretConfig, whose key AWS keeps, then fail a move: the key comes back"
+CDKD_TEST_SECRET=dropped CDKD_TEST_REMOVAL=true deploy >"${WORK}/dropped.log" 2>&1 ||
+  { assert_no_secret "phase 3c"; tail -40 "${WORK}/dropped.log" >&2; echo "FAIL: phase 3c: the deploy failed" >&2; exit 1; }
+assert_kind cmk "phase 3c" ""
+fail_move_to custom cmk "phase 3c" ""
+assert_key "phase 3c"
 
 echo "==> Phase 4: move to the customer-managed secret"
 move_to custom "phase 4"
@@ -256,11 +265,10 @@ assert_empty
 assert_gone "location still present" aws datasync describe-location-object-storage --region "${REGION}" --location-arn "${ARN}"
 assert_gone "the role ${ROLE_NAME} still present" aws iam get-role --role-name "${ROLE_NAME}"
 # A secret waiting out its recovery window counts as deleted.
-DELETED="$(aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}" --query DeletedDate --output text 2>&1 || true)"
-case "${DELETED}" in
-  *ResourceNotFoundException*) ;;
-  None | *rror*) echo "FAIL: this run's secret is not deleted" >&2; exit 1 ;;
-esac
+if ! gone_probe aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}"; then
+  DELETED="$(aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}" --query DeletedDate --output text)"
+  test "${DELETED}" != None || { echo "FAIL: this run's secret is not deleted" >&2; exit 1; }
+fi
 KEY_STATE="$(aws kms describe-key --region "${REGION}" --key-id "${KEY_ID}" --query KeyMetadata.KeyState --output text)"
 test "${KEY_STATE}" = PendingDeletion || { echo "FAIL: the KMS key is ${KEY_STATE}, expected PendingDeletion" >&2; exit 1; }
 trap - EXIT INT TERM

@@ -76,26 +76,38 @@ const resendsUsed = new WeakMap<object, number>();
 export async function resendWhileSecretNameHeld<T>(
   resourceType: string,
   patch: readonly JsonPatchOp[],
-  send: () => Promise<T>,
+  send: (patch: readonly JsonPatchOp[]) => Promise<T>,
   options: {
     readonly owner: object;
     readonly logicalId: string;
     readonly sleep: (ms: number) => Promise<void>;
     readonly info: (message: string) => void;
+    readonly warn: (message: string) => void;
+    /** False when a revert added the KMS key back although the template does not declare it. */
+    readonly declaresKmsKey: boolean;
   }
 ): Promise<T> {
-  if (!MEASURED_LOCATIONS.has(resourceType) || !leavesCustomSecret(patch)) return send();
+  if (!MEASURED_LOCATIONS.has(resourceType) || !leavesCustomSecret(patch)) return send(patch);
   for (;;) {
     try {
-      return await send();
+      return await send(patch);
     } catch (error) {
       const used = resendsUsed.get(options.owner) ?? 0;
       const delay = SECRET_RESEND_DELAYS_MS[used];
-      if (
-        delay === undefined ||
-        !(error instanceof Error && SECRET_NAME_HELD.test(error.message)) ||
-        enclosingDeadlineRemainingMs() <= delay
-      ) {
+      if (!(error instanceof Error && SECRET_NAME_HELD.test(error.message))) throw error;
+      const withoutKey = patch.filter((op) => op.path !== '/CmkSecretConfig');
+      if (delay === undefined && !options.declaresKmsKey && withoutKey.length < patch.length) {
+        // The key may be gone since the template dropped it: the declared secret still goes back.
+        throwIfDeadlineExpired(error);
+        const event = await send(withoutKey);
+        options.warn(
+          safeMsg`  ${options.logicalId}: DataSync could not use the KMS key its secret had before this ` +
+            `deploy, which the template does not declare, so the secret is stored under the ` +
+            `AWS managed key. Declare CmkSecretConfig with a usable key to encrypt it with your own.`
+        );
+        return event;
+      }
+      if (delay === undefined || enclosingDeadlineRemainingMs() <= delay) {
         throw error;
       }
       resendsUsed.set(options.owner, used + 1);
