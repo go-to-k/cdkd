@@ -5,12 +5,7 @@ import {
   UpdateTableCommand,
 } from '@aws-sdk/client-dynamodb';
 
-/**
- * go-to-k/cdkd#8877: a template with no `BillingMode` is PROVISIONED, as
- * CloudFormation makes it (measured in us-east-1 on 2026-12-22, table on the
- * PR). An update where neither template declares a mode keeps the live one, so
- * a table an older cdkd created on demand is never switched silently.
- */
+/** With no `BillingMode`: PROVISIONED on create, the live mode on an update that declares none. */
 
 const { mockSend, mockAutoScalingSend, warnSpy } = vi.hoisted(() => ({
   mockSend: vi.fn(),
@@ -811,7 +806,7 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
         'PAY_PER_REQUEST',
         { unsettledProperties: new Set(['BillingMode']) },
       ],
-    ])('%s leaves no target in another region', async (_l, liveMode, context) => {
+    ])('%s leaves no write target, and none at all in another region', async (_l, liveMode, context) => {
       liveReplicated(liveMode);
       await update(
         replicated(6, 6, { BillingMode: 'PAY_PER_REQUEST' }),
@@ -826,6 +821,9 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
         'drop us-west-2 table:Write',
       ]);
       expect(targetCalls().filter((call) => call.startsWith('put'))).toEqual([]);
+      expect(targetCalls()).toEqual(
+        expect.arrayContaining(['drop us-east-1 index:Write gsi', 'drop us-east-1 table:Write'])
+      );
     });
 
     it('a single-region switch to on demand leaves no replica read to retry', async () => {
@@ -944,6 +942,79 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       ]);
     });
 
+    it('the retry after an index was deleted clears its target in both regions', async () => {
+      liveReplicated('PROVISIONED');
+      delete live['GlobalSecondaryIndexes'];
+      const had = { ...replicated(6, 6), BillingMode: 'PROVISIONED' };
+      const desired: Rec = {
+        ...without(had, 'GlobalSecondaryIndexes'),
+        Replicas: REGIONS.map((Region) => ({ Region, [READ]: { ReadCapacityUnits: 7 } })),
+      };
+      await update(desired, desired, {
+        unsettledProperties: new Set(['GlobalSecondaryIndexes']),
+        unsettledRecordedValues: { GlobalSecondaryIndexes: had['GlobalSecondaryIndexes' as never] },
+      });
+      expect(targetCalls().filter((call) => call.startsWith('drop'))).toEqual([
+        'drop us-east-1 index:Write gsi',
+        'drop us-west-2 index:Write gsi',
+      ]);
+    });
+
+    it('an unusable index list in a restored record removes no target', async () => {
+      liveReplicated('PROVISIONED');
+      const had: Rec = { ...replicated(6, 6), BillingMode: 'PROVISIONED' };
+      await update({ ...had, GlobalSecondaryIndexes: 'junk' }, had, { replayingState: true });
+      expect(targetCalls().filter((call) => call.startsWith('drop'))).toEqual([]);
+    });
+
+    it('the retry of a single-region switch to on demand clears its targets', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      const desired = capacity(3, { BillingMode: 'PAY_PER_REQUEST' });
+      await update(desired, desired, { unsettledProperties: new Set(['BillingMode']) });
+      expect(targetCalls()).toEqual(['drop us-east-1 table:Read', 'drop us-east-1 table:Write']);
+    });
+
+    it('a single-region switch registers its write bounds once', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      await update(capacity(3, { BillingMode: 'PROVISIONED' }), capacity());
+      const registered = mockAutoScalingSend.mock.calls.filter(
+        ([c]) => c.constructor.name === 'RegisterScalableTargetCommand'
+      );
+      expect(registered).toHaveLength(1);
+    });
+
+    it.each<[string, boolean, string[]]>([
+      [
+        'and those of its index',
+        true,
+        ['put us-east-1 index:Write gsi 3-6', 'put us-east-1 table:Write 3-6'],
+      ],
+      ['but not those of an index still to be created', false, ['put us-east-1 table:Write 3-6']],
+    ])('a switch registers the write bounds before it adds the first region, %s', async (_l, indexed, expected) => {
+      liveReplicated('PAY_PER_REQUEST');
+      delete live['Replicas'];
+      const indexes = live['GlobalSecondaryIndexes'];
+      if (!indexed) delete live['GlobalSecondaryIndexes'];
+      mockAutoScalingSend.mockResolvedValue({ ScalableTargets: [], ScalingPolicies: [] });
+      const send = mockSend.getMockImplementation()!;
+      let beforeReplica: string[] | undefined;
+      mockSend.mockImplementation(async (command: unknown) => {
+        if (
+          command instanceof UpdateTableCommand &&
+          command.input.ReplicaUpdates?.[0]?.Create !== undefined
+        ) {
+          beforeReplica = targetCalls();
+          live = { ...live, GlobalSecondaryIndexes: indexes, Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }] };
+        }
+        return send(command);
+      });
+      const desired = replicated(6, 6);
+      const had: Rec = { ...desired, Replicas: (desired['Replicas'] as Rec[]).slice(0, 1) };
+      if (!indexed) delete had['GlobalSecondaryIndexes'];
+      await update({ ...desired, BillingMode: 'PROVISIONED' }, had);
+      expect(beforeReplica).toEqual(expected);
+    });
+
     it('a drift revert sends the write bounds to the other region again', async () => {
       liveReplicated('PROVISIONED');
       const same = replicated(6, 6, { BillingMode: 'PROVISIONED' });
@@ -968,10 +1039,12 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
         ],
       };
       const calls: string[] = [];
+      let reply: { minCapacity: number; maxCapacity: number } | undefined;
       const fake = {
         autoScalingClientForRegion: async (region: string) => region,
         applyAutoScalingDiff: async (...args: unknown[]) => {
           calls.push(`${args[4]} ${args[1]} ${args[5]} ${args[3] === undefined ? 'drop' : 'put'}`);
+          return reply;
         },
       } as unknown as DynamoDBGlobalTableProvider;
       const settle = (mode: 'switched' | 'on-demand', previousProperties: Rec) =>
@@ -979,11 +1052,17 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
           physicalId: TABLE,
           properties: desired,
           previousProperties,
+          recordedIndexes: undefined,
+          retry: false,
           currentRegion: 'us-east-1',
           liveRegions: new Set(['us-west-2']),
           maskSecrets: (text) => text,
         });
-      expect(await settle('switched', {})).toEqual([WRITE]);
+      expect(await settle('switched', {})).toEqual([WRITE, 'Replicas']);
+      reply = { minCapacity: 1, maxCapacity: 2 };
+      expect(await settle('switched', {})).toEqual([]);
+      reply = undefined;
+      calls.splice(0, calls.length / 2);
       expect(calls.filter((call) => call.startsWith('us-west-2 dynamodb:index:Read'))).toEqual([
         'us-west-2 dynamodb:index:ReadCapacityUnits a drop',
         'us-west-2 dynamodb:index:ReadCapacityUnits b put',

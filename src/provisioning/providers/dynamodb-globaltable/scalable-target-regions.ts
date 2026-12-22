@@ -33,16 +33,25 @@ export function withoutReplicaReads(properties: Record<string, unknown>): Record
 }
 
 /**
- * - `switched`: DynamoDB registers its own target, up to 40000, on every dimension in every region.
- *   CloudFormation leaves the declared bounds, and no target on a fixed read.
- * - `changed` / `resend`: the changed (or all) write bounds, in the regions the update's own steps
- *   leave out.
- * - `on-demand`: no target may stay in those regions.
- * A removed index keeps none in any mode.
+ * `switched`: DynamoDB registers a target of its own on every dimension of a replicated table.
+ * `resend`: every write bound, not only a changed one.
  */
 export type RegionalTargetMode = 'switched' | 'changed' | 'resend' | 'on-demand';
 
-/** Returns the property names whose write bounds a region did not take. */
+/** The write targets AWS needs before it takes a table's first replica. */
+export function deployRegionWrites(
+  properties: Record<string, unknown>,
+  currentRegion: string,
+  liveIndexNames: ReadonlySet<unknown>
+): AutoScalingTargetSpec[] {
+  return collectAutoScalingTargets(properties, currentRegion).filter(
+    (target) =>
+      target.dimension.endsWith(WRITE_DIMENSION) &&
+      (target.indexName === undefined || liveIndexNames.has(target.indexName))
+  );
+}
+
+/** Returns the property names whose bounds a region did not take. */
 export async function settleRegionalTargets(
   provider: DynamoDBGlobalTableProvider,
   mode: RegionalTargetMode,
@@ -50,6 +59,9 @@ export async function settleRegionalTargets(
     physicalId: string;
     properties: Record<string, unknown>;
     previousProperties: Record<string, unknown>;
+    /** A retry's previous side is AWS's, which no longer names an index already deleted. */
+    recordedIndexes: unknown;
+    retry: boolean;
     currentRegion: string;
     /** Where AWS says a replica is: elsewhere the name may be an unrelated table's. */
     liveRegions: ReadonlySet<unknown>;
@@ -57,8 +69,6 @@ export async function settleRegionalTargets(
   }
 ): Promise<string[]> {
   const { physicalId, properties, previousProperties, currentRegion, maskSecrets } = args;
-  const isWrite = (target: AutoScalingTargetSpec): boolean =>
-    target.dimension.endsWith(WRITE_DIMENSION);
   const desired = collectAutoScalingTargets(properties, currentRegion);
   const previous = collectAutoScalingTargets(previousProperties, currentRegion);
   const left = new Set<string>();
@@ -78,25 +88,28 @@ export async function settleRegionalTargets(
       undefined,
       maskSecrets
     );
-    if (settings !== undefined && applied === undefined && target.dimension.includes('Write')) {
-      left.add(
-        target.indexName === undefined
-          ? 'WriteProvisionedThroughputSettings'
-          : 'GlobalSecondaryIndexes'
-      );
-    }
+    if (settings === undefined || applied !== undefined) return;
+    if (!target.dimension.endsWith(WRITE_DIMENSION)) left.add('Replicas');
+    else if (target.indexName === undefined) left.add('WriteProvisionedThroughputSettings');
+    else left.add('GlobalSecondaryIndexes');
   };
 
   const writes = desired.filter(
     (target) =>
-      isWrite(target) && (mode !== 'changed' || !previous.some((known) => deepEqual(known, target)))
+      target.dimension.endsWith(WRITE_DIMENSION) &&
+      (mode !== 'changed' || !previous.some((known) => deepEqual(known, target)))
   );
-  const indexNames = new Set(
-    [previousProperties, properties]
-      .flatMap((side) => records(side['GlobalSecondaryIndexes']))
+  const namesOf = (indexes: unknown): string[] =>
+    records(indexes)
       .map((index) => index['IndexName'])
-      .filter((name): name is string => typeof name === 'string')
-  );
+      .filter((name): name is string => typeof name === 'string');
+  const declared = properties['GlobalSecondaryIndexes'];
+  const kept = new Set(namesOf(declared));
+  const indexNames = new Set([
+    ...namesOf(previousProperties['GlobalSecondaryIndexes']),
+    ...namesOf(args.recordedIndexes),
+    ...kept,
+  ]);
   const every = (
     side: 'Read' | 'Write'
   ): Pick<AutoScalingTargetSpec, 'dimension' | 'indexName'>[] => [
@@ -106,30 +119,35 @@ export async function settleRegionalTargets(
       indexName,
     })),
   ];
-  const kept = new Set(records(properties['GlobalSecondaryIndexes']).map((i) => i['IndexName']));
+  // The index phase leaves every index alone under an unusable list.
+  const indexesUsable = declared === undefined || Array.isArray(declared);
   const removedWrites = every('Write').filter(
-    ({ indexName }) => indexName !== undefined && !kept.has(indexName)
+    ({ indexName }) => indexesUsable && indexName !== undefined && !kept.has(indexName)
   );
   const elsewhere = regionsOf(properties).filter(
     (region) => region !== currentRegion && args.liveRegions.has(region)
   );
-  for (const region of mode === 'switched' ? [currentRegion, ...elsewhere] : elsewhere) {
+  for (const region of mode === 'switched' || args.retry
+    ? [currentRegion, ...elsewhere]
+    : elsewhere) {
     if (mode === 'on-demand') {
       for (const target of [...every('Read'), ...every('Write')])
         await put(region, target, undefined);
       continue;
     }
     for (const target of removedWrites) await put(region, target, undefined);
-    for (const target of writes) await put(region, target, target.settings);
+    if (mode === 'switched' || region !== currentRegion) {
+      for (const target of writes) await put(region, target, target.settings);
+    }
     if (mode !== 'switched') continue;
     for (const read of every('Read')) {
-      const declared = desired.find(
+      const own = desired.find(
         (target) =>
           target.region === region &&
           target.dimension === read.dimension &&
           target.indexName === read.indexName
       );
-      await put(region, read, declared?.settings);
+      await put(region, read, own?.settings);
     }
   }
   return [...left];

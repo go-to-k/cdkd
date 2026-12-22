@@ -227,6 +227,10 @@ for r in "${REGION}" "${REPLICA_REGION}"; do
     assert_target "Phase 7" "${resource}" "3 6" "${r}"
     assert_target "Phase 7" "${resource}" "None" "${r}" Read
   done
+  INDEX_CAPACITY="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${r}" \
+    --query 'Table.GlobalSecondaryIndexes[0].ProvisionedThroughput.[ReadCapacityUnits, WriteCapacityUnits]' \
+    --output text | tr -s '[:space:]' ' ')"
+  [ "${INDEX_CAPACITY% }" = "5 4" ] || { echo "FAIL: Phase 7: the index in ${r} reads '${INDEX_CAPACITY}', expected '5 4'" >&2; exit 1; }
 done
 REPLICA_READ="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}" \
   --query Table.ProvisionedThroughput.ReadCapacityUnits --output text)"

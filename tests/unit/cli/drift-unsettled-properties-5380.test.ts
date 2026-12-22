@@ -425,6 +425,19 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     expect(saved).toBeUndefined();
   });
 
+  it('--revert keeps the names its own update left unsettled', async () => {
+    logLines.length = 0;
+    const { saved } = await runDrift(stateWith({}), ['--revert', '--yes'], async () => ({
+      physicalId: 'drifted',
+      attributes: {},
+      leftUnsettled: [ENC],
+    }));
+    expect(saved?.resources['Drifted']?.unsettledProperties).toEqual([ENC]);
+    expect(saved?.resources['Settled']?.unsettledProperties).toBeUndefined();
+    expect(logLines.join('\n')).toContain('left for the next deploy to send again on 1 resource');
+    expect(logLines.join('\n')).not.toContain('properties are settled');
+  });
+
   it('a successful --revert of a resource with nothing unsettled writes no state', async () => {
     const { saved, updates } = await runDrift(stateWith({}), ['--revert', '--yes']);
     expect(updates).toBe(1);

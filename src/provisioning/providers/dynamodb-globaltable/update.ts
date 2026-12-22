@@ -52,7 +52,7 @@ import {
   extractLocalDeletionProtection,
   replicaKeyBlocks,
 } from './replica-shape.js';
-import { collectDesiredKeyAttributeNames, asRecord } from './capacity.js';
+import { collectDesiredKeyAttributeNames, declaredCrossRegions, asRecord } from './capacity.js';
 import { globalSecondaryIndexesShapeDetail } from './throughput.js';
 
 import {
@@ -64,7 +64,11 @@ import {
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { DEFAULT_BILLING_MODE } from './billing-removal.js';
-import { settleRegionalTargets, withoutReplicaReads } from './scalable-target-regions.js';
+import {
+  deployRegionWrites,
+  settleRegionalTargets,
+  withoutReplicaReads,
+} from './scalable-target-regions.js';
 import { updatePhasePlan } from './update-plan.js';
 import { updatePhaseTable } from './update-table.js';
 import { updatePhaseReplicas } from './update-replicas.js';
@@ -491,6 +495,26 @@ export async function updateInScope(
       staysReplicated: p0.staysReplicated,
     });
     const switched = p0.oldBilling === 'PAY_PER_REQUEST' && p0.newBilling === 'PROVISIONED';
+    if (switched && !p0.liveHasCrossRegionReplica) {
+      // The record's equal bounds hide that an on-demand table holds none, and AWS refuses a first
+      // replica without them.
+      const adding = declaredCrossRegions(properties, currentRegion).length > 0;
+      const live = p0.describeResp.Table?.GlobalSecondaryIndexes ?? [];
+      for (const target of adding
+        ? deployRegionWrites(properties, currentRegion, new Set(live.map((i) => i.IndexName)))
+        : []) {
+        await this.applyAutoScalingDiff(
+          physicalId,
+          target.dimension,
+          undefined,
+          target.settings,
+          undefined,
+          target.indexName,
+          undefined,
+          maskSecrets
+        );
+      }
+    }
     const p2 = await updatePhaseReplicas.call(this, {
       properties,
       previousProperties: switched ? withoutReplicaReads(previousProperties) : previousProperties,
@@ -565,12 +589,15 @@ export async function updateInScope(
               context?.desiredFromAwsReadback === true
             ? 'resend'
             : 'changed';
+    const retry = unsettled('BillingMode') || unsettled('GlobalSecondaryIndexes');
     const leftUnsettled =
-      p0.liveHasCrossRegionReplica && targetMode
+      (p0.liveHasCrossRegionReplica || retry) && targetMode
         ? await settleRegionalTargets(this, targetMode, {
             physicalId,
             properties,
             previousProperties,
+            recordedIndexes: context?.unsettledRecordedValues?.['GlobalSecondaryIndexes'],
+            retry,
             currentRegion,
             liveRegions: new Set([
               ...(p0.describeResp.Table?.Replicas ?? []).map((replica) => replica.RegionName),
