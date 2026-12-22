@@ -220,6 +220,78 @@ describe('a mixed update of an environment, whose generated prefix decides the o
     expect(assurance).not.toHaveBeenCalled();
     expect(model).toMatchObject(env('new', '2'));
   });
+
+  /** Reverts to `desired` while the update it undoes lands once more, 20 s after the first send. */
+  const revertUndoneLate = async (
+    desired: Bag,
+    previous: Bag,
+    unsettled: readonly string[],
+    undo: () => void
+  ) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.now();
+    let undone = false;
+    provider.sleep = (ms) => {
+      vi.setSystemTime(Date.now() + ms);
+      if (!undone && Date.now() - start >= 20_000) {
+        undone = true;
+        undo();
+      }
+      return Promise.resolve();
+    };
+    const note = vi.spyOn(provider, 'noteClassicElbAttachmentsHeld');
+    try {
+      const result = await provider.update('R', arn, type, desired, previous, {
+        replayingState: true,
+        unsettledProperties: new Set(unsettled),
+      });
+      expect(undone).toBe(true);
+      expect(note).not.toHaveBeenCalled();
+      return result;
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it('a revert whose tags the failed update undoes late sends them through the tag step again', async () => {
+    environment('4f03c11f-9d97-47a7-bba3-d9a1dfcb99f5');
+    assurance.mockImplementation(({ input }: Command) => {
+      const next = new Map((model['Tags'] as Bag[]).map((tag) => [tag['Key'], tag['Value']]));
+      for (const tag of (input['tags'] as Bag[]) ?? []) next.set(tag['key'], tag['value']);
+      for (const key of (input['tagKeys'] as string[]) ?? []) next.delete(key);
+      model['Tags'] = [...next].map(([Key, Value]) => ({ Key, Value }));
+      return Promise.resolve({});
+    });
+    const untagged = { EnvironmentName: 'n', Description: 'old' };
+    model['Tags'] = [];
+    const result = await revertUndoneLate(env('old', '1'), untagged, ['Tags'], () => {
+      model['Tags'] = [];
+    });
+    expect(result.leftUnsettled).toBeUndefined();
+    expect(assurance).toHaveBeenCalledTimes(2);
+    expect(updates()).toEqual([]);
+    expect(model).toMatchObject(env('old', '1'));
+  });
+
+  it('a revert of another property beside the tags is sent through Cloud Control again, never the tag step', async () => {
+    environment('bd1276f7-9d97-47a7-bba3-d9a1dfcb99f5');
+    const failed = { EnvironmentName: 'n', Tags: [{ Key: 'P', Value: '2' }] };
+    delete model['Description'];
+    model['Tags'] = failed.Tags;
+    const result = await revertUndoneLate(
+      env('old', '1'),
+      failed,
+      ['Description', 'Tags'],
+      () => {
+        delete model['Description'];
+        model['Tags'] = failed.Tags;
+      }
+    );
+    expect(result.leftUnsettled).toBeUndefined();
+    expect(updates()).toHaveLength(2);
+    expect(assurance).not.toHaveBeenCalled();
+    expect(model).toMatchObject(env('old', '1'));
+  });
 });
 
 it('returns the list it confirmed from an update of a target group (#8873)', async () => {

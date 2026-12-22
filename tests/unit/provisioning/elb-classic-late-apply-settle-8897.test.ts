@@ -356,6 +356,53 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
     expect(attachmentsHeld).toHaveBeenCalled();
   });
 
+  describe('with Tags unsettled beside Policies', () => {
+    const Tags = [{ Key: 'team', Value: 'a' }];
+    // AWS adds its own tags, with more members than a key and a value.
+    const system = { Key: 'aws:cloudformation:stack-name', Value: 'S', PropagateAtLaunch: true };
+    const both = new Set(['Policies', 'Tags']);
+    const tagged = (value: string) => ({
+      ...structuredClone(readModel),
+      Tags: [{ Key: 'team', Value: value }, system],
+    });
+
+    it('re-sends for the tags, and confirms only from an attachment read after that send', async () => {
+      let sent = 0;
+      const reads: number[] = [];
+      const run = input({
+        context: { replayingState: true, unsettledProperties: both },
+        desired: { ...desired, Tags },
+        read: async () => tagged(sent === 0 ? 'b' : 'a'),
+        resend: vi.fn(async () => {
+          sent += 1;
+          return { physicalId: 'lb-1', wasReplaced: false, leftUnsettled: ['Policies', 'Tags'] };
+        }),
+        attachmentsHeld: async () => {
+          reads.push(sent);
+          return true;
+        },
+      });
+      const result = await confirmLateApplyRevert(run);
+      expect(run.resend).toHaveBeenCalledTimes(1);
+      expect(reads.at(-1)).toBe(1);
+      expect(result.leftUnsettled).toBeUndefined();
+      // Neither list may skip the engine's own check on this ground.
+      expect(result.confirmedLists).toBeUndefined();
+    });
+
+    it('keeps only Policies at the bound when AWS holds the tags but not the attachments', async () => {
+      const run = input({
+        context: { unsettledProperties: both },
+        desired: { ...desired, Tags },
+        read: async () => tagged('a'),
+        attachmentsHeld: async () => false,
+      });
+      const result = await confirmLateApplyRevert(run);
+      expect(result.leftUnsettled).toEqual(['Policies']);
+      expect(result.confirmedLists).toBeUndefined();
+    });
+  });
+
   it('an unread attachment still lets another off name be re-sent', async () => {
     const run = input({
       context: { replayingState: true, unsettledProperties: new Set(['Policies', 'Scheme']) },
