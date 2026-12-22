@@ -55,7 +55,8 @@ async function markerSend(cmd: { constructor: { name: string }; input: Record<st
 }
 
 async function assetSend(cmd: { constructor: { name: string }; input: Record<string, unknown> }) {
-  await w.step();
+  // Interleave only where another process can change the outcome.
+  if (cmd.constructor.name !== 'GetCallerIdentityCommand') await w.step();
   switch (cmd.constructor.name) {
     case 'GetCallerIdentityCommand':
       return { Account: '123456789012' };
@@ -124,7 +125,6 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
       ...markerBackend,
       destroyClient: () => undefined,
       getRawObject: async (key: string) => {
-        await w.step();
         if (key === 'cdkd-bootstrap/us-east-1.json') {
           return JSON.stringify({
             assetBucket: BUCKET,
@@ -133,14 +133,15 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
             createdAt: '2026-01-01T00:00:00.000Z',
           });
         }
+        await w.step();
         return w.state.get(key) ?? null;
       },
       listRawKeys: async (prefix: string) => {
-        await w.step();
+        if (prefix === '') await w.step();
         return [...w.state.keys()].filter((k) => k.startsWith(prefix));
       },
       listRawObjects: async (prefix: string) => {
-        await w.step();
+        if (prefix === '') await w.step();
         return [...w.state.entries()]
           .filter(([k]) => k.startsWith(prefix))
           .map(([key, body]) => ({ key, lastModified: new Date(0), size: 1, etag: etag(body) }));
