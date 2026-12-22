@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   images: 0,
   versionPages: 1,
   onDelete: undefined as (() => void) | undefined,
+  onList: undefined as (() => void) | undefined,
 }));
 
 vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
@@ -42,6 +43,7 @@ const s3Send = vi.fn(async (cmd: { constructor: { name: string }; input: Record<
   const name = cmd.constructor.name;
   h.calls.push(`s3:${name}`);
   if (name === 'ListObjectsV2Command') {
+    h.onList?.();
     return {
       Contents: Array.from({ length: h.assetObjects }, (_, i) => ({
         Key: `garbage-${i}.bin`,
@@ -171,6 +173,7 @@ beforeEach(() => {
   h.images = 0;
   h.versionPages = 1;
   h.onDelete = undefined;
+  h.onList = undefined;
   h.objects.set('cdkd-bootstrap/us-east-1.json', { body: MARKER_BODY, ver: 1 });
   h.objects.set(STATE, { body: JSON.stringify({ resources: {}, lastModified: 1 }), ver: 1 });
 });
@@ -288,6 +291,17 @@ describe('the deletion heartbeats between chunks (go-to-k/cdkd#8870)', () => {
     };
   });
   const beats = () => h.calls.filter((c) => c.startsWith('marker:running:"'));
+
+  it('gc renews running after a long candidate re-list, before its first delete', async () => {
+    let lists = 0;
+    h.onList = () => {
+      if (++lists === 2) offset += 2 * 60 * 1000;
+    };
+    await runGc();
+    const beat = h.calls.indexOf('marker:running:"running"');
+    expect(beat).toBeGreaterThan(h.calls.lastIndexOf('s3:ListObjectsV2Command'));
+    expect(beat).toBeLessThan(h.calls.indexOf('s3:DeleteObjectsCommand'));
+  });
 
   it('gc renews running between S3 delete chunks', async () => {
     h.assetObjects = 1001;

@@ -336,8 +336,6 @@ export async function gcCommand(options: GcOptions): Promise<void> {
                   await listEcrCandidates(ecrClient, marker.containerRepo, refs, cutoffMs, logger),
                   (c) => c.digest
                 );
-          // The re-list can be long: renew (or stop) before the first delete.
-          await window.heartbeat();
           if (s3Now.length > 0) {
             await deleteS3Candidates(
               awsClients.s3,
