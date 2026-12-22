@@ -99,12 +99,16 @@ describe('the inert Secrets Manager arm of a rollback revert (go-to-k/cdkd#8832)
     noEchoLeaves: [['SecretString']],
     maskedPropertyFingerprints: { SecretString: maskedPropertyFingerprint(source) },
   });
-  async function substitute(source: unknown): Promise<unknown> {
+  async function substitute(
+    source: unknown,
+    liveSource: unknown = source,
+    liveRecord: (record: ResourceState) => ResourceState = (record) => record
+  ): Promise<unknown> {
     const readCurrentState = vi.fn().mockResolvedValue({ Description: 'd2' });
     return substituteMarkedNoEchoLeaves({
       desired: { SecretString: '***', Description: 'd1' },
       baseline: secret(source, 'd1'),
-      live: secret(source, 'd2'),
+      live: liveRecord(secret(liveSource, 'd2')),
       logicalId: 'Secret',
       ctx: {
         region: 'us-east-1',
@@ -122,6 +126,24 @@ describe('the inert Secrets Manager arm of a rollback revert (go-to-k/cdkd#8832)
       inert: unknown;
     };
     expect(out.inert).toEqual([['SecretString']]);
+  });
+
+  it('refuses when the live record has no fingerprint and no dependency on the key', async () => {
+    await expect(
+      substitute({ 'Fn::GetAtt': ['Key', 'SecretAccessKey'] }, undefined, (record) => {
+        const { maskedPropertyFingerprints: _f, ...rest } = record;
+        return { ...rest, dependencies: [] };
+      })
+    ).rejects.toThrow();
+  });
+
+  it("refuses when the saved forward record's SecretString source differs (another key)", async () => {
+    await expect(
+      substitute(
+        { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] },
+        { 'Fn::GetAtt': ['OtherKey', 'SecretAccessKey'] }
+      )
+    ).rejects.toThrow();
   });
 
   it('refuses when SecretString comes from a NoEcho parameter (its value may have changed)', async () => {

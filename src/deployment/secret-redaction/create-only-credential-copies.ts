@@ -156,7 +156,9 @@ function plaintextCredentialsIn(node: unknown): Set<string> {
     const holdsRecords = 'resources' in record || 'operations' in record;
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
       if (isRecord && !RECORD_CHILD_KEYS.has(key)) continue;
-      if (holdsRecords && OUTPUT_BAG_KEYS.has(key)) continue;
+      // A record-shaped child is a record whatever its key (a logical id
+      // `outputs` beside one named `resources`).
+      if (holdsRecords && OUTPUT_BAG_KEYS.has(key) && !isRecordShaped(child)) continue;
       walk(child);
     }
   };
@@ -234,7 +236,11 @@ export function containsCreateOnlyCredential(text: string): boolean {
  * record can hold one. Returns the same object when nothing matched, and the
  * number of leaves masked.
  */
-export function maskCreateOnlyCredentialCopiesCounted<T>(node: T): { value: T; masked: number } {
+export function maskCreateOnlyCredentialCopiesCounted<T>(
+  node: T,
+  /** `node` is itself a value bag (an outputs bag): nothing in it is a record. */
+  valueBag = false
+): { value: T; masked: number } {
   if (needles.size === 0) return { value: node, masked: 0 };
   let masked = 0;
   // `spared`: this leaf is a RECORD's own `physicalId`. A record inside a
@@ -259,7 +265,7 @@ export function maskCreateOnlyCredentialCopiesCounted<T>(node: T): { value: T; m
         const childInBag =
           inBag ||
           (isRecord && !RECORD_CHILD_KEYS.has(childKey)) ||
-          (holdsRecords && OUTPUT_BAG_KEYS.has(childKey));
+          (holdsRecords && OUTPUT_BAG_KEYS.has(childKey) && !isRecordShaped(child));
         const next = walk(child, isRecord && childKey === RECORD_PHYSICAL_ID, childInBag);
         if (next !== child) {
           out ??= { ...(value as Record<string, unknown>) };
@@ -270,12 +276,20 @@ export function maskCreateOnlyCredentialCopiesCounted<T>(node: T): { value: T; m
     }
     return value;
   };
-  return { value: walk(node, false, false) as T, masked };
+  return { value: walk(node, false, valueBag) as T, masked };
 }
 
 /** {@link maskCreateOnlyCredentialCopiesCounted} without the count. */
 export function maskCreateOnlyCredentialValues<T>(node: T): T {
   return maskCreateOnlyCredentialCopiesCounted(node).value;
+}
+
+/**
+ * Mask an OUTPUTS bag (the deploy's printed outputs, a scrubbed index): a
+ * value shaped like a record keeps no `physicalId` exemption there.
+ */
+export function maskCreateOnlyCredentialOutputs<T>(outputs: T): T {
+  return maskCreateOnlyCredentialCopiesCounted(outputs, true).value;
 }
 
 /**

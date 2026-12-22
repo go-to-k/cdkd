@@ -400,7 +400,9 @@ export function rememberRecoverableMaskedOutputs(
   deps: MaskingDeps,
   stackName: string,
   resolved: Record<string, unknown>,
-  redacted: Record<string, unknown>
+  redacted: Record<string, unknown>,
+  /** go-to-k/cdkd#8832: keys whose resolution read a masked value. */
+  maskReadOutputs: ReadonlySet<string> = new Set()
 ): void {
   if (resolved === redacted) return;
   // Recorded UNDER the identity that produced it (go-to-k/cdkd#3691): the
@@ -411,10 +413,11 @@ export function rememberRecoverableMaskedOutputs(
     if (!carriesSecretMask(redactedValue)) continue;
     const plaintext = resolved[key];
     if (plaintext === undefined || carriesSecretMask(plaintext)) continue;
-    // go-to-k/cdkd#8832: a value DERIVED from a mask (`prefix-***`, or the
-    // mask's base64) is no plaintext: serving it would send the mask to AWS.
+    // go-to-k/cdkd#8832: a value DERIVED from a mask (its resolution read a
+    // masked value; or text holding `***`, or its base64) is no plaintext:
+    // serving it would send the mask to AWS.
     // Not recorded, so an in-process consumer is refused (the fail-safe way).
-    if (derivedFromMask(plaintext)) continue;
+    if (maskReadOutputs.has(key) || derivedFromMask(plaintext)) continue;
     recordRecoverableMaskedOutput(identity, stackName, deps.stackRegion, key, plaintext);
   }
 }
@@ -422,7 +425,14 @@ export function rememberRecoverableMaskedOutputs(
 /** Whether `value` embeds the mask, as text or base64-encoded. */
 function derivedFromMask(value: unknown): boolean {
   if (typeof value !== 'string') return false;
-  return mentionsMask(value) || mentionsMask(Buffer.from(value, 'base64').toString('utf8'));
+  if (mentionsMask(value)) return true;
+  // Decoded only when the WHOLE value is base64, so a real plaintext merely
+  // containing the mask's encoding is still remembered.
+  return (
+    value.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]*={0,2}$/.test(value) &&
+    mentionsMask(Buffer.from(value, 'base64').toString('utf8'))
+  );
 }
 
 /**

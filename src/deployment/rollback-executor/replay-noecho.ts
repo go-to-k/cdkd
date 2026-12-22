@@ -598,10 +598,12 @@ function readsAccessKeySecretAlone(
   // save writes it); a saved one (`cdkd rollback`) must match.
   const after = maskedPropertyFingerprintsOf(live).get('SecretString');
   if (before === undefined || (after !== undefined && before !== after)) return false;
-  const producers = new Set([
-    ...(Array.isArray(baseline.dependencies) ? baseline.dependencies : []),
-    ...(Array.isArray(live.dependencies) ? live.dependencies : []),
-  ]);
+  // The producer must be a dependency of BOTH records: a live record with no
+  // fingerprint proves its source only through its own dependency.
+  const liveDependencies = Array.isArray(live.dependencies) ? live.dependencies : [];
+  const producers = (Array.isArray(baseline.dependencies) ? baseline.dependencies : []).filter(
+    (producer) => liveDependencies.includes(producer)
+  );
   for (const producer of producers) {
     if (typeof producer !== 'string' || !Object.hasOwn(resources, producer)) continue;
     for (const attribute of createOnlyCredentialAttributesOf(resources[producer]?.resourceType)) {

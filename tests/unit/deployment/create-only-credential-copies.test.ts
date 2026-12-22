@@ -9,6 +9,7 @@ import {
   resetCreateOnlyCredentialNeedles,
 } from '../../../src/deployment/secret-redaction/create-only-credential-copies.js';
 import { MIN_NEEDLE_LENGTH } from '../../../src/deployment/secret-redaction/rules.js';
+import { buildDisplayOutputs } from '../../../src/deployment/deploy-engine/outputs/resolve.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 // An obvious fake of an access key secret's length (40).
@@ -207,6 +208,28 @@ describe('needle spellings (go-to-k/cdkd#8832)', () => {
     expect(value.resources.R.physicalId).toBe('p');
   });
 
+  it('masks a record-shaped output value whole, physicalId included (the printed outputs)', () => {
+    noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
+    const display = buildDisplayOutputs(
+      { Resources: {}, Outputs: { O: { Value: 'x' } } } as never,
+      { O: { resourceType: 't', physicalId: EMBED } }
+    );
+    expect(display).toEqual({ O: { resourceType: 't', physicalId: '***' } });
+  });
+
+  it("spares the physicalId of a record whose logical id is outputs, beside one named resources", () => {
+    noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
+    const node = {
+      resources: {
+        resources: { physicalId: 'r', resourceType: 'AWS::SNS::Topic', properties: {} },
+        outputs: { physicalId: EMBED, resourceType: 'AWS::SSM::Parameter', properties: { V: EMBED } },
+      },
+    };
+    const { value } = maskCreateOnlyCredentialCopiesCounted(node);
+    expect(value.resources.outputs.physicalId).toBe(EMBED);
+    expect(value.resources.outputs.properties.V).toBe('***');
+  });
+
   it('masks the physicalId of a record-shaped object inside a value bag', () => {
     noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
     const node = {
@@ -358,6 +381,12 @@ describe('the no-credential fast path (go-to-k/cdkd#8832 performance)', () => {
     ],
     ['a resources value wrapping the record', (key: ResourceState) => ({ resources: { K: { record: key } } })],
     ['a key whose logical id is outputs', (key: ResourceState) => ({ resources: { outputs: key } })],
+    [
+      'a key whose logical id is outputs beside one named resources',
+      (key: ResourceState) => ({
+        resources: { resources: { physicalId: 'r', resourceType: 'AWS::SNS::Topic', properties: {} }, outputs: key },
+      }),
+    ],
   ])('still finds a plaintext key record in %s', (_label, shape) => {
     expect(holdsPlaintextCreateOnlyCredential(shape(keyRecord(SECRET)))).toBe(true);
   });

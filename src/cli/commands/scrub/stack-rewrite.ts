@@ -2,7 +2,7 @@ import { mentionsDynamicReference } from '../../../deployment/secret-redaction/r
 import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
 import {
   maskCreateOnlyCredentialCopiesCounted,
-  maskCreateOnlyCredentialValues,
+  maskCreateOnlyCredentialOutputs,
 } from '../../../deployment/secret-redaction/create-only-credential-copies.js';
 import { withoutLapsedStaleShapeStamp } from '../../../deployment/intrinsic-resolver/getatt-stale-shape.js';
 import { isSupersededResourceRecord } from '../../../deployment/superseded-resources.js';
@@ -985,7 +985,7 @@ export async function scrubStackRewritePass({
     ...(malformedOrphanRows ? { malformedOrphanRows } : {}),
     ...(malformedResourceRows ? { malformedResourceRows } : {}),
     // As the save writes them (go-to-k/cdkd#8832): the index converges onto `***`.
-    outputs: maskCreateOnlyCredentialValues(newOutputs),
+    outputs: maskCreateOnlyCredentialOutputs(newOutputs),
     holdsCredential: credentialValueJudgeOf(state),
     exportNameDisplay: exportNameDisplayOver(
       outputSecrets,

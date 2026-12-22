@@ -365,6 +365,12 @@ print_if_keyless() { # usage: print_if_keyless <label> <file>; returns 1 (output
     return 1
   fi
   grep -vF '.KeySecretExport = ' "$2" >"${CMD_SHOWN}" || true
+  # The exclusion covers that one row only: a second matching line would be
+  # an unchecked copy.
+  if [ "$(grep -cF '.KeySecretExport = ' "$2" || true)" -gt 1 ]; then
+    echo "FAIL: $1 printed more than one KeySecretExport line (output withheld)" >&2
+    exit 1
+  fi
   if holds_key "${CMD_SHOWN}"; then
     echo "FAIL: $1 printed a SecretAccessKey in clear text (output withheld)" >&2
     exit 1
@@ -581,11 +587,13 @@ assert_state_shape "Phase 1d: the consumer's ImportedKeyParam / ImportedJoinPara
   '.resources.ImportedKeyParam.properties.Value == "***" and .resources.ImportedJoinParam.properties.Value == "***"'
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" >/dev/null ||
   { echo "FAIL: no nested child state at s3://${STATE_BUCKET}/${CHILD_STATE_KEY} (premise)" >&2; exit 1; }
-# The deploy marks the row's Output carrying the child's key (names only).
+# The row's Output carrying the child's key persists as the mask (#8832: the
+# child holds the key only as `***`, so there is no plaintext to name in
+# secretNamedAttributes; the attribute itself is masked).
 MARKED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
-  jq -r '[.resources.NestedKeyChild.secretNamedAttributes[]? | select(startswith("Outputs.") and endswith("SecretAccessKey"))] | length')
-if [ "${MARKED}" != "1" ]; then
-  echo "FAIL: the NestedKeyChild row names ${MARKED:-no} credential-carrying Outputs in secretNamedAttributes, expected 1" >&2
+  jq -r '[.resources.NestedKeyChild.attributes // {} | to_entries[] | select((.key | startswith("Outputs.")) and (.key | endswith("SecretAccessKey")))] | (length == 1 and all(.value == "***"))') || exit 1
+if [ "${MARKED}" != "true" ]; then
+  echo "FAIL: the NestedKeyChild row's credential-carrying Outputs attribute is not exactly one masked value (got ${MARKED:-nothing})" >&2
   exit 1
 fi
 for stack in "${STACK}" "${CONSUMER}"; do

@@ -102,7 +102,12 @@ function legacyState(): StackState {
     stackName: STACK,
     region: REGION,
     resources: { Key: legacyKey(), Secret: legacySecret(), Inst: legacyInstance() },
-    outputs: { K: OLD, J: `x=${OLD}`, B: Buffer.from(OLD).toString('base64') },
+    outputs: {
+      K: OLD,
+      J: `x=${OLD}`,
+      B: Buffer.from(OLD).toString('base64'),
+      X: `x=${Buffer.from(OLD).toString('base64')}`,
+    },
     orphans: [{ logicalId: 'Gone', state: legacySecret() }],
     lastModified: 1,
   } as unknown as StackState;
@@ -119,6 +124,7 @@ const template = (keyProps: Record<string, unknown> = KEY_PROPS): CloudFormation
       K: { Value: GETATT },
       J: { Value: { 'Fn::Join': ['', ['x=', GETATT]] } },
       B: { Value: { 'Fn::Base64': GETATT } },
+      X: { Value: { 'Fn::Join': ['', ['x=', { 'Fn::Base64': GETATT }]] } },
     },
   }) as unknown as CloudFormationTemplate;
 
@@ -338,14 +344,23 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
     expect(stateSaves().length).toBeLessThanOrEqual(2);
     const settled = stateSaves().length;
     resetCreateOnlyCredentialNeedles();
-    await engine().deploy(STACK, template());
+    const last = engine();
+    await last.deploy(STACK, template());
     expect(stateSaves()).toHaveLength(settled);
+    // Each output read the key held only as `***`: none is a plaintext the
+    // recoverable-output store may serve (`x=Kioq` would be sent as a value).
+    expect([...last.outputsRun.maskReadOutputs].sort()).toEqual(['B', 'J', 'K', 'X']);
     expect(leaks(OLD)).toEqual([]);
     // An output joining or encoding the key persists `***` whole, never
     // `x=***` or `Kioq` (the mask's base64): a later consumer would send it
     // to AWS as a value.
     for (const save of stateSaves()) {
-      expect((JSON.parse(save.body) as StackState).outputs).toEqual({ K: '***', J: '***', B: '***' });
+      expect((JSON.parse(save.body) as StackState).outputs).toEqual({
+        K: '***',
+        J: '***',
+        B: '***',
+        X: '***',
+      });
     }
     // The masked leaves never reach AWS as a value.
     expect(provider.create).not.toHaveBeenCalled();
