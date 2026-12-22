@@ -1259,7 +1259,7 @@ describe('replayRollback', () => {
       .mockResolvedValue({ physicalId: 'phys-old' });
     const del = vi.fn().mockResolvedValue(undefined);
     const { ctx } = makeCtx({ create, delete: del });
-    const prev = res({ resourceType: 'AWS::SQS::Queue', physicalId: 'phys-old', properties: { QueueName: 'q', a: 1 } });
+    const prev = res({ resourceType: 'AWS::SQS::Queue', physicalId: 'phys-old', properties: { QueueName: 'q', a: 1 }, observedProperties: { a: 1, seen: true } });
     const ops: CompletedOperation[] = [
       {
         logicalId: 'B',
@@ -1281,7 +1281,11 @@ describe('replayRollback', () => {
       // Exact key set, so a future field added to the rollback create context
       // still trips this fence -- but `maskSecrets` is admitted, since issue
       // #1932 item 3 makes it universal across every create call site.
-      expect(call[3]).toEqual({ replayingState: true, maskSecrets: expect.any(Function) });
+      expect(call[3]).toEqual({
+        replayingState: true,
+        maskSecrets: expect.any(Function),
+        restoredObservedProperties: { a: 1, seen: true },
+      });
     }
   });
 

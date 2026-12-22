@@ -16,7 +16,9 @@ import {
   disassociationProtectionRefusal,
   replicaSettingsShapeRefusal,
 } from './replica-shape.js';
+import { DEFAULT_BILLING_MODE, observedBillingMode } from './billing-removal.js';
 import { unusableGlobalSecondaryIndexes } from './gsi.js';
+import { modeOfUnreadRecord, undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 export function wrapReplicaSettingsError(
@@ -42,7 +44,8 @@ export interface GlobalTableCreatePreflight {
   attributeDefinitions: AttributeDefinition[];
   billingMode: string;
   billingModeSubstituted: boolean;
-  billingModeAbsentOnReplay: boolean;
+  /** A replay whose record holds neither a usable mode nor a reading of it. */
+  billingModeUnread: boolean;
   stream: { viewType: string; substituted: boolean } | undefined;
 }
 
@@ -92,12 +95,15 @@ export function createPreflight(
 
   let billingMode: string;
   let billingModeSubstituted = false;
-  let billingModeAbsentOnReplay = false;
+  let billingModeUnread: boolean;
   try {
     const billingReplayWarn = replayWarn(log, context).onUnusable;
+    const observed = observedBillingMode(context?.restoredObservedProperties);
+    // An estimate: `createRequestPlan` knows the region and settles it.
+    const unobserved = modeOfUnreadRecord(properties);
     billingMode = requireConfigString(
       properties['BillingMode'],
-      'PAY_PER_REQUEST',
+      billingReplayWarn ? (observed ?? unobserved) : DEFAULT_BILLING_MODE,
       'AWS::DynamoDB::GlobalTable BillingMode',
       billingReplayWarn
         ? {
@@ -108,16 +114,10 @@ export function createPreflight(
           }
         : {}
     );
-    if (billingReplayWarn && properties['BillingMode'] === undefined) {
-      // Strip the unsent capacity blocks, but do not record a `BillingMode` the state record
-      // lacks.
-      billingModeAbsentOnReplay = true;
-      warn(
-        `AWS::DynamoDB::GlobalTable ${logicalId}: the state record declares no BillingMode, ` +
-          `so this replay creates the table PAY_PER_REQUEST. If it was PROVISIONED, set the ` +
-          `mode in the template and redeploy.`
-      );
-    }
+    billingModeUnread =
+      billingReplayWarn !== undefined &&
+      observed === undefined &&
+      (billingModeSubstituted || properties['BillingMode'] === undefined);
   } catch (error) {
     throw new ProvisioningError(
       log.mask(describeAwsFailure(error).detail),
@@ -178,6 +178,13 @@ export function createPreflight(
     }
   }
 
+  if (context?.replayingState !== true) {
+    const undeclaredRefusal = undeclaredBillingCapacityRefusal(properties);
+    if (undeclaredRefusal !== undefined) {
+      throw wrapReplicaSettingsError(log.mask, logicalId, resourceType, undeclaredRefusal);
+    }
+  }
+
   // Refuse a non-boolean `SSEEnabled`: the fallback would ENABLE encryption. Only a state replay,
   // which the user cannot edit, warns and takes it.
   const sseEnabledRefusal = configBooleanRefusal(
@@ -229,7 +236,7 @@ export function createPreflight(
     attributeDefinitions,
     billingMode,
     billingModeSubstituted,
-    billingModeAbsentOnReplay,
+    billingModeUnread,
     stream,
   };
 }

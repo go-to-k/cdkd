@@ -719,6 +719,12 @@ export const refused: (RemovalCase & { cause: string; next: string })[] = [
 export const allowed: RemovalCase[] = [
   ...acceptedInputs,
   {
+    type: 'AWS::SES::ReceiptRule',
+    key: 'After',
+    val: 'First',
+    base: { RuleSetName: 'rules', Rule: { Name: 'second', Enabled: false } }
+  },
+  {
     type: 'AWS::EC2::Instance',
     key: 'PropagateTagsToVolumeOnCreation',
     val: true,
