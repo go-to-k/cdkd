@@ -102,7 +102,7 @@ echo "==> Phase 2: the create outlived the old cap"
 # the poll's start, which is 10 minutes or a little more before the first 'Still waiting' line.
 FINISHED="$(aws cloudcontrol list-resource-requests --region "${REGION}" \
   --resource-request-status-filter Operations=CREATE,OperationStatuses=SUCCESS \
-  --query "ResourceRequestStatusSummaries[?Identifier=='${INFLUX_ID}'].EventTime | [0]" --output text)"
+  --query "ResourceRequestStatusSummaries[?Identifier=='${INFLUX_ID}'].EventTime" --output json | jq -r '.[]' | head -1)"
 FINISHED_AT="$(python3 -I -c 'import sys,datetime;v=sys.argv[1];print(int(float(v)) if v.replace(".","",1).isdigit() else int(datetime.datetime.fromisoformat(v.replace("Z","+00:00")).timestamp()))' "${FINISHED}")" || {
   echo "FAIL: phase 2: Cloud Control names no finish time for the create of ${INFLUX_ID} ('${FINISHED}')" >&2; exit 1; }
 TEN_MINUTES_AT="$(sed -n "s/^\([0-9]*\) .*Still waiting for the CREATE of ${INFLUX_LID} .* after 10m.*/\1/p" <<<"${CLEAN}" | head -1)"
