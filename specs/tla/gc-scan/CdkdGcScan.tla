@@ -17,15 +17,15 @@
      src/cli/commands/bootstrap-destroy.ts
 
    Code map:
-     Begin        command.ts:153 refuseWhileLocked (bootstrap-destroy.ts:110,
+     Begin        command.ts#refuseWhileLocked (bootstrap-destroy.ts#scanStateReferences's
                   ASSET_STORAGE_LOCKED), then the listing with ETags before any
-                  read (scan.ts:129; bootstrap-destroy.ts:108)
-     ReadState    the state.json reads (scan.ts:142)
-     ReadJournal  the journal reads (scan.ts:213), absent before #8864:
-                  `ReadJournals`
-     Check        unsettledDuringScan (state-file-keys.ts:72) over a second
-                  listing (scan.ts:215; bootstrap-destroy.ts:144): a lock in
-                  either listing, or a state file or journal whose ETag
+                  read (scan.ts#scanReferencedAssets; bootstrap-destroy.ts#scanStateReferences)
+     ReadState    the state.json reads (scan.ts#scanReferencedAssets)
+     ReadJournal  the journal reads (scan.ts#collectOtherSourceReferences), absent
+                  before #8864: `ReadJournals`
+     Check        state-file-keys.ts#unsettledDuringScan over a second listing
+                  (scan.ts#scanReferencedAssets; bootstrap-destroy.ts#scanStateReferences):
+                  a lock in either listing, or a state file or journal whose ETag
                   changed, refuses; absent before #8864's review: `Settle`
      Delete       the reclaim of every unreferenced asset
      DeployStart .. RollbackDone  the other process, under the stack lock
