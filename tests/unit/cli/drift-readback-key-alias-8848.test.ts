@@ -327,6 +327,8 @@ describe('a legacy S3 Firehose stream with no drift snapshot (go-to-k/cdkd#8848)
     );
     expect(out.observedProperties).toEqual(underLegacy(live('a/')));
     expect(out.observedMaskedLeaves).toEqual([[LEGACY, 'Prefix'], ['Tags', 0], 'odd']);
+    const bare = withSnapshotUnderDeclaredKeys(record({ observedMaskedLeaves: leaves as never }));
+    expect(bare.observedMaskedLeaves).toEqual([[LEGACY, 'Prefix'], ['Tags', 0], 'odd']);
     for (const odd of [null, 'x', [], {}, record(), record({ observedProperties: null as never })]) {
       expect(withSnapshotUnderDeclaredKeys(odd)).toBe(odd);
     }

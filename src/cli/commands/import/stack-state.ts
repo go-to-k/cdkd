@@ -1,3 +1,4 @@
+import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction/off-template-echo.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { conditionFingerprint } from '../../../deployment/condition-verdicts.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
@@ -601,6 +602,15 @@ export function buildStackState(
           observedBaselineRefusalReason: 'unverifiable-parameter' as const,
         }),
     };
+    if (prior && prior.physicalId === row.physicalId && prior.resourceType === row.resourceType) {
+      // The capture masks a removed secret AWS kept at these positions.
+      resources[row.logicalId] = withOffTemplateEchoesMasked(
+        resources[row.logicalId]!,
+        {},
+        undefined,
+        [prior]
+      );
+    }
   }
   if (namesParameter?.failedClosed !== undefined) {
     // The cause CLASS only: never a template value or an error's text.

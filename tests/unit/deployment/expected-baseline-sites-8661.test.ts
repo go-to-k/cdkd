@@ -126,6 +126,7 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     ['a member', { P: { Arn: { 'Fn::GetAtt': ['B', 'Arn'] }, N: 1 } }, { P: { Arn: 'arn', N: 2 } }, { P: { Arn: 'arn', N: 1 } }],
     ['a member the read lacks', { P: { Arn: { Ref: 'B' }, N: 1 } }, { P: { N: 2 } }, { P: { N: 1 } }],
     ['a block the read lacks', { P: { I: { Arn: { Ref: 'B' } } }, N: 1 }, { N: 2 }, { N: 1 }],
+    ['a block the read holds empty', { P: { D: { Arn: { Ref: 'B' } } }, N: 1 }, { P: { D: {} }, N: 2 }, { P: { D: {} }, N: 1 }],
     ['a nested block the read lacks', { P: { I: { Arn: { Ref: 'B' } }, N: 1 } }, { P: { N: 2 } }, { P: { N: 1 } }],
     [
       'one tag',
@@ -134,7 +135,20 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       { Tags: [{ Key: 'a', Value: 'live' }, { Key: 'b', Value: 'want' }] },
     ],
     ['the whole key', { P: { Ref: 'B' }, N: 1 }, { P: 'arn', N: 2 }, { P: 'arn', N: 1 }],
-    ['a list item', { P: { L: ['x', { Ref: 'B' }], N: 1 } }, { P: { L: ['b', 'x'], N: 2 } }, { P: { L: ['b', 'x'], N: 1 } }],
+    ['a list item', { P: { L: ['x', { Ref: 'B' }], N: 1 } }, { P: { L: ['b', 'x'], N: 2 } }, { P: { L: ['x', 'b'], N: 1 } }],
+    [
+      'a list item beside one added outside cdkd',
+      { D: { S: [{ P: { AWS: { 'Fn::GetAtt': ['R', 'Arn'] } }, A: 'x' }] } },
+      { D: { S: [{ P: { AWS: 'arn' }, A: 'x' }, { P: '*', A: 'x' }] } },
+      { D: { S: [{ P: { AWS: 'arn' }, A: 'x' }] } },
+    ],
+    [
+      'a list item two of AWS\'s could be (kept, so drift reports it)',
+      { D: { S: [{ P: { Ref: 'R' }, A: 'x' }] } },
+      { D: { S: [{ P: 'a', A: 'x' }, { P: 'b', A: 'x' }] } },
+      { D: { S: [{ P: { Ref: 'R' }, A: 'x' }] } },
+    ],
+    ['every tag', { Tags: { 'Fn::GetAtt': ['B', 'Tags'] }, N: 1 }, { Tags: [{ Key: 'a', Value: 'v' }], N: 2 }, { Tags: [{ Key: 'a', Value: 'v' }], N: 1 }],
   ])('an unresolved intrinsic stays as read (go-to-k/cdkd#8854): %s', async (_n, properties, live, want) => {
     const out = await baselineHoldingExpected({
       logicalId: ID,

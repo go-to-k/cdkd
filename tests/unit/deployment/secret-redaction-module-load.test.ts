@@ -32,13 +32,10 @@ const MODULES = readdirSync(DIR, { recursive: true, encoding: 'utf8' })
 const LOAD_TIMEOUT_MS = 30_000;
 
 /**
- * The ONE module outside the directory the split imports at runtime:
- * `display-safe.ts`, an import-free leaf (go-to-k/cdkd#2676), so copying it
- * beside the split cannot reintroduce a cycle. The copy keeps the source
- * layout (`<root>/deployment/secret-redaction`, `<root>/utils`) so the
- * relative specifiers resolve unchanged.
+ * The modules outside the directory the split imports at runtime. Each must stay import-free, so
+ * copying it beside the split cannot hide a cycle.
  */
-const LEAF_DEPENDENCIES = ['utils/display-safe.ts'];
+const LEAF_DEPENDENCIES = ['utils/display-safe.ts', 'provisioning/readback-key-aliases.ts'];
 
 let root = '';
 let out = '';

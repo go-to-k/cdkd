@@ -236,32 +236,42 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   const unrevertablePaths = outcome.changes
     .map((c) => c.path)
     .filter((path) => mentionsMask(path.split('.', 1)[0] ?? ''));
-  // Gate on no `observedProperties`: a readback baseline can hold a real `Ref`/`Fn::*` key. Keep
-  // before the warnings and preserve passes.
-  if (stateResource.observedProperties === undefined) {
-    const driftedTopLevelKeys = new Set<string>();
-    for (const change of outcome.changes) {
-      const topLevelKey = change.path.split('.', 1)[0];
-      if (topLevelKey) driftedTopLevelKeys.add(topLevelKey);
-    }
-    const intrinsicObjectPaths = collectUnresolvedIntrinsicObjectPaths(
-      desiredProperties,
-      driftedTopLevelKeys
+  // Keep before the warnings and preserve passes.
+  const driftedTopLevelKeys = new Set<string>();
+  for (const change of outcome.changes) {
+    const topLevelKey = change.path.split('.', 1)[0];
+    if (topLevelKey) driftedTopLevelKeys.add(topLevelKey);
+  }
+  const held = collectUnresolvedIntrinsicObjectPaths(desiredProperties, driftedTopLevelKeys);
+  // A readback can hold a real `Ref` / `Fn::*` key: in an observed baseline only the record's own
+  // intrinsic, which AWS does not hold, is unresolved.
+  const observed = stateResource.observedProperties !== undefined;
+  const inTemplate = new Set(
+    observed && held.length > 0
+      ? collectUnresolvedIntrinsicObjectPaths(stateResource.properties ?? {}, driftedTopLevelKeys)
+      : []
+  );
+  const inAws = new Set(
+    observed && held.length > 0
+      ? collectUnresolvedIntrinsicObjectPaths(outcome.awsProperties ?? {}, driftedTopLevelKeys)
+      : []
+  );
+  const intrinsicObjectPaths = observed
+    ? held.filter((path) => inTemplate.has(path) && !inAws.has(path))
+    : held;
+  if (intrinsicObjectPaths.length > 0) {
+    tally.totalUnresolvable++;
+    logger.error(
+      `  ✗ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+        `refused to revert ` +
+        `${maskSecretsInText(intrinsicObjectPaths.join(', '), secrets)} — the recorded ` +
+        `baseline holds an unresolved CloudFormation intrinsic there (e.g. Fn::Join, ` +
+        `Ref), which cdkd cannot resolve outside a deploy; writing it would set the ` +
+        `live property to the raw intrinsic object instead of its value. Run ` +
+        `${proseQuoted(cdkdRemedy('cdkd deploy'))} for this stack — the deploy resolves the template and records ` +
+        `a resolvable baseline — then re-run the revert if drift remains.`
     );
-    if (intrinsicObjectPaths.length > 0) {
-      tally.totalUnresolvable++;
-      logger.error(
-        `  ✗ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
-          `refused to revert ` +
-          `${maskSecretsInText(intrinsicObjectPaths.join(', '), secrets)} — the recorded ` +
-          `baseline holds an unresolved CloudFormation intrinsic there (e.g. Fn::Join, ` +
-          `Ref), which cdkd cannot resolve outside a deploy; writing it would set the ` +
-          `live property to the raw intrinsic object instead of its value. Run ` +
-          `${proseQuoted(cdkdRemedy('cdkd deploy'))} for this stack — the deploy resolves the template and records ` +
-          `a resolvable baseline — then re-run the revert if drift remains.`
-      );
-      return;
-    }
+    return;
   }
   if (unrevertablePaths.length > 0) {
     logger.warn(

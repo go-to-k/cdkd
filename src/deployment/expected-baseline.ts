@@ -24,7 +24,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 const TAGS = 'Tags';
 
-type UnseededReason = 'secret' | 'tags-shape';
+type UnseededReason = 'secret' | 'tags-shape' | 'unresolved';
 
 export interface ExpectedBaseline {
   baseline: Record<string, unknown>;
@@ -112,7 +112,9 @@ async function seedExpected(
       const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
       if (outcome !== 'wrote') continue;
-      if (!keepReadAtIntrinsics(baseline, read, declared, key)) continue;
+      const { differs, standsIn } = keepReadAtIntrinsics(baseline, read, declared, key);
+      if (standsIn) unseeded.push({ key, reason: 'unresolved' });
+      if (!differs) continue;
     }
     seeded.add(key);
   }
@@ -124,18 +126,30 @@ async function seedExpected(
   };
 }
 
-/** The record knows no value at an unresolved intrinsic; a snapshot holding the object would be reported and sent as one. */
+/**
+ * The record knows no value at an unresolved intrinsic, so AWS's stands there. A list AWS's items
+ * do not pair with keeps the intrinsic: taking AWS's list would hide an item added outside cdkd.
+ */
 function keepReadAtIntrinsics(
   baseline: Record<string, unknown>,
   read: Record<string, unknown>,
   declared: Record<string, unknown>,
   key: string
-): boolean {
-  const paths = collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
-  if (paths.length === 0 || key === TAGS) return true;
+): { differs: boolean; standsIn: boolean } {
+  const paths = key === TAGS ? [] : collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
+  let standsIn = false;
   for (const path of paths) {
     const segments = objectPathIn(path, declared) ?? [key];
     const held = valueAt(read, segments);
+    const expected = valueAt(declared, segments);
+    if (Array.isArray(expected)) {
+      const filled = filledFromRead(expected, held);
+      if (filled === UNPAIRED) continue;
+      standsIn = true;
+      setLeaf(baseline, segments, filled);
+      continue;
+    }
+    standsIn = true;
     if (held !== undefined) {
       setLeaf(baseline, segments, structuredClone(held));
       continue;
@@ -148,7 +162,55 @@ function keepReadAtIntrinsics(
       deleteLeaf(baseline, at);
     }
   }
-  return !isDeepStrictEqual(baseline[key], read[key]);
+  return { differs: !isDeepStrictEqual(baseline[key], read[key]), standsIn };
+}
+
+const UNPAIRED = Symbol('unpaired');
+
+const holdsIntrinsic = (value: unknown): boolean =>
+  collectUnresolvedIntrinsicObjectPaths({ value }, new Set(['value'])).length > 0;
+
+const isIntrinsic = (value: unknown): boolean =>
+  collectUnresolvedIntrinsicObjectPaths({ value }, new Set(['value']))[0] === 'value';
+
+/** `expected` with AWS's value at each intrinsic, or `UNPAIRED` unless exactly one reading fits. */
+function filledFromRead(expected: unknown, live: unknown): unknown {
+  if (isIntrinsic(expected)) return live === undefined ? UNPAIRED : structuredClone(live);
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(live)) return UNPAIRED;
+    const rest = [...(live as unknown[])];
+    for (const item of expected) {
+      const at = holdsIntrinsic(item) ? -1 : rest.findIndex((l) => isDeepStrictEqual(l, item));
+      if (at >= 0) rest.splice(at, 1);
+    }
+    const out: unknown[] = [];
+    for (const item of expected as unknown[]) {
+      if (!holdsIntrinsic(item)) {
+        out.push(structuredClone(item));
+        continue;
+      }
+      const fits = rest
+        .map((l, at) => ({ at, value: filledFromRead(item, l) }))
+        .filter((fit) => fit.value !== UNPAIRED);
+      if (fits.length !== 1) return UNPAIRED;
+      out.push(fits[0]!.value);
+      rest.splice(fits[0]!.at, 1);
+    }
+    return out;
+  }
+  if (isPlainRecord(expected)) {
+    if (!isPlainRecord(live)) return UNPAIRED;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(expected)) {
+      const filled = filledFromRead(value, hasOwnKey(live, key) ? live[key] : undefined);
+      if (filled === UNPAIRED) return UNPAIRED;
+      setOwn(out, key, filled);
+    }
+    return out;
+  }
+  return live !== null && typeof live !== 'object' && String(live) === String(expected)
+    ? expected
+    : UNPAIRED;
 }
 
 function readsKeyWhenSet(
@@ -186,6 +248,7 @@ function seedKey(
 ): 'wrote' | 'same' | 'tags-shape' {
   if (key === TAGS) {
     const held = hasOwnKey(live, TAGS) ? live[TAGS] : undefined;
+    if (isIntrinsic(declared[TAGS])) return 'same';
     const tags = expectedTagsOverLive(resolvedTagsOf(declared[TAGS]), held);
     if (tags === undefined) return 'tags-shape';
     if (isDeepStrictEqual(tags, held)) return 'same';
@@ -474,11 +537,9 @@ export function tagMap(value: unknown): Map<string, unknown> | undefined {
 }
 
 function resolvedTagsOf(declared: unknown): unknown {
-  const unresolved = (value: unknown): boolean =>
-    collectUnresolvedIntrinsicObjectPaths({ value }, new Set(['value'])).length > 0;
-  if (Array.isArray(declared)) return declared.filter((tag) => !unresolved(tag));
-  if (!isPlainRecord(declared) || unresolved(declared) === false) return declared;
-  return Object.fromEntries(Object.entries(declared).filter(([, value]) => !unresolved(value)));
+  if (Array.isArray(declared)) return declared.filter((tag) => !holdsIntrinsic(tag));
+  if (!isPlainRecord(declared)) return declared;
+  return Object.fromEntries(Object.entries(declared).filter(([, value]) => !holdsIntrinsic(value)));
 }
 
 function expectedTagsOverLive(declared: unknown, live: unknown): unknown {

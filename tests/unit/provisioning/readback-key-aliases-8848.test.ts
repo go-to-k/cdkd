@@ -24,6 +24,7 @@ vi.mock('@aws-sdk/client-firehose', async () => {
 });
 
 import {
+  buildStackState,
   captureObservedForImportedResources,
   ObservedBaselineRefusals,
 } from '../../../src/cli/commands/import.js';
@@ -37,6 +38,7 @@ import { updateWithConflictResend } from '../../../src/provisioning/cloud-contro
 import { readCurrentState as ccRead } from '../../../src/provisioning/cloud-control/read.js';
 import { FirehoseProvider } from '../../../src/provisioning/providers/firehose-provider.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { TemplateParser } from '../../../src/analyzer/template-parser.js';
 import { STATE_SCHEMA_VERSION_CURRENT, type ResourceState } from '../../../src/types/state.js';
 
 type Bag = Record<string, unknown>;
@@ -287,6 +289,22 @@ describe('a template that switches the spelling', () => {
     expect(out.observedMaskedLeaves).toEqual([[to, 'Prefix']]);
   });
 
+  it.each(['noEchoLeaves', 'observedMaskedLeaves'])(
+    'and drops a member only the earlier %s names as secret',
+    (field) => {
+      const observed = { [EXTENDED]: block(OLD_SECRET) };
+      const properties = field === 'noEchoLeaves' ? { [LEGACY]: block('plain') } : without(LEGACY);
+      const out = withOffTemplateEchoesMasked(
+        record(without(EXTENDED), { observedProperties: observed }),
+        { readback: observed },
+        new Set(),
+        [{ properties, [field]: [[LEGACY, 'Prefix']] }]
+      );
+      expect(JSON.stringify(out)).not.toContain(OLD_SECRET);
+      expect(out.observedMaskedLeaves).toEqual([[EXTENDED, 'Prefix']]);
+    }
+  );
+
   it.each([
     [LEGACY, EXTENDED],
     [EXTENDED, LEGACY],
@@ -396,4 +414,30 @@ it('an import of another resource keeps a kept value of a removed secret masked'
   await importCapture(resources, []);
   expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
   expect(resources.Fh.observedMaskedLeaves).toEqual([[EXTENDED, 'Prefix']]);
+});
+
+it.each([
+  ['the same stream', 's', true],
+  ['another stream', 'other', false],
+])('a re-import of %s keeps what its record knew to be secret', async (_n, physicalId, kept) => {
+  const { Prefix: _removed, ...rest } = block('');
+  const prior = record({ [EXTENDED]: block(REFERENCE) });
+  const { resources } = buildStackState(
+    'S',
+    'us-east-1',
+    [{ logicalId: 'Fh', resourceType: TYPE, outcome: 'imported', physicalId }],
+    new TemplateParser(),
+    { Resources: { Fh: { Type: TYPE, Properties: { [EXTENDED]: rest } } } },
+    {
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      stackName: 'S',
+      region: 'us-east-1',
+      resources: { Fh: prior },
+      outputs: {},
+      lastModified: 0,
+    },
+    false
+  );
+  await importCapture(resources, ['Fh']);
+  expect(JSON.stringify(resources).includes(OLD_SECRET)).toBe(!kept);
 });

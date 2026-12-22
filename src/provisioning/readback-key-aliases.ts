@@ -87,12 +87,15 @@ export function withSnapshotUnderDeclaredKeys<T>(record: T): T {
   let next: Bag = record;
   for (const [name, other] of spellingsDeclared(record['resourceType'], record['properties'])) {
     const snapshot = next['observedProperties'];
-    if (!isBag(snapshot)) return record;
-    const bag = renamed(snapshot, other, name);
-    if (bag === snapshot) continue;
-    next = { ...next, ['observedProperties']: bag };
-    if (next['observedMaskedLeaves'] !== undefined) {
-      next['observedMaskedLeaves'] = repointed(next['observedMaskedLeaves'], other, name);
+    if (isBag(snapshot) && Object.hasOwn(snapshot, other)) {
+      const bag = renamed(snapshot, other, name);
+      if (bag === snapshot) continue;
+      next = { ...next, ['observedProperties']: bag };
+    }
+    // Without a snapshot too: the positions are where the next capture masks a kept secret.
+    const leaves = next['observedMaskedLeaves'];
+    if (Array.isArray(leaves) && leaves.some((leaf) => Array.isArray(leaf) && leaf[0] === other)) {
+      next = { ...next, observedMaskedLeaves: repointed(leaves, other, name) };
     }
   }
   return next as T;
