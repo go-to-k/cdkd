@@ -102,7 +102,7 @@ import {
   replaceResourcesForStack,
 } from './deploy/replace-resource-checks.js';
 import { withDependencyStacks } from './deploy/dependency-closure.js';
-import { nestedTemplatesUnder, templatesMayWriteSsm } from './diff-recursive/run-written-ssm.js';
+import { otherStacksMayWriteSsm } from './diff-recursive/run-written-ssm.js';
 import { producerLookupOver } from '../../deployment/intrinsic-resolver/cdk-cross-account-ref.js';
 
 function treeNodes(node: DiffTreeNode): DiffTreeNode[] {
@@ -488,6 +488,7 @@ async function runDiff(
       targetStacks.map((s) => s.stackName).filter((name, i, names) => names.indexOf(name) !== i)
     );
     const keptFor = keptOldCopiesReaders(diffTreeBackend, targetStacks, allStacks, regionForStack);
+    const mayWriteSsmBefore = otherStacksMayWriteSsm(targetStacks, allStacks);
     for (const stackInfo of targetStacks) {
       const shownName = sharedNames.has(stackInfo.stackName)
         ? describeStack(stackInfo)
@@ -543,14 +544,7 @@ async function runDiff(
             }),
           },
           ...(assetRedirect && { assetRedirect }),
-          mayWriteSsm: templatesMayWriteSsm(() =>
-            targetStacks
-              .filter((stack) => stack !== stackInfo)
-              .flatMap((stack) => [
-                stack.template,
-                ...nestedTemplatesUnder(stack.nestedTemplates ?? {}),
-              ])
-          ),
+          mayWriteSsm: mayWriteSsmBefore(stackInfo),
           ...(deployBoundParameters && { parentUnresolvedParameters: deployBoundParameters }),
           ...(options.cfnFallback === false && { cfnFallback: false }),
           ...(resolveUpdatePolicy(options.updatePolicy) === true && { updatePolicy: true }),

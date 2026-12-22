@@ -424,7 +424,9 @@ Eight cases are warnings and do not exit `3`:
 - Any refusal above, of a resource whose `Condition` the diff could not
   settle (it reads a parameter the diff cannot bind, or a secret). The deploy
   skips such a resource when the condition is false, so the warning starts
-  with `If condition <name> holds on deploy:`.
+  with `If condition <name> holds on deploy:`, or for a circle with
+  `Depending on a condition this diff could not settle:`. A `Fn::Select` past
+  the end of a list only the deploy settles gets a warning too.
 
 The full rules are in
 [cdkd diff internals](cli-diff-internals.md#exit-3-the-conditions-and-the-nodes-that-raise-them).

@@ -24,6 +24,7 @@ import {
   parentSuppliedValues,
   readRecordedConditionVerdicts,
 } from '../../../deployment/condition-verdicts.js';
+import { collectReferencedParameterNames } from '../../../deployment/intrinsic-resolver/support.js';
 import { logger } from './logger.js';
 import { STABLE_PSEUDO_PARAMETERS } from './trust.js';
 import { previewBindingRefusals } from './binding-refusals.js';
@@ -76,10 +77,10 @@ function unknownConditionNames(
     const parameterRefs = new Set<string>();
     collectRefTargets(definition, parameterRefs);
     for (const ref of parser.extractReferences(definition)) parameterRefs.add(ref);
-    // The parser skips a pseudo parameter inside an `Fn::Sub`, so search the text for one.
+    // The parser skips a pseudo parameter inside an `Fn::Sub`.
     const text = JSON.stringify(definition) ?? '';
     const readsUnknown = [...unknownParameterNames].some(
-      (ref) => parameterRefs.has(ref) || (ref.startsWith('AWS::') && text.includes(ref))
+      (ref) => parameterRefs.has(ref) || (ref.startsWith('AWS::') && text.includes(`\${${ref}}`))
     );
     if (readsUnknown) unknown.add(name);
     const conditionRefs = new Set<string>();
@@ -172,6 +173,7 @@ export async function bindParametersAndConditions({
   const templateParameters = nullPrototypeRecord<unknown>();
   const declaredParameters =
     template.Parameters && typeof template.Parameters === 'object' ? template.Parameters : {};
+  let referencedNames: ReadonlySet<string> | undefined;
   const runWrittenParameters = new Set(
     Object.entries(declaredParameters)
       .filter(([name, definition]) => {
@@ -184,6 +186,8 @@ export async function bindParametersAndConditions({
           type.startsWith(SSM_VALUE_PARAMETER_PREFIX) &&
           typeof path === 'string' &&
           !Object.hasOwn(userParameters, name) &&
+          // CDK declares an unread BootstrapVersion in every stack; spare those the scan.
+          (referencedNames ??= collectReferencedParameterNames(template)).has(name) &&
           mayWriteSsm?.(path) === true
         );
       })
@@ -299,10 +303,14 @@ export async function bindParametersAndConditions({
       mismatchedRecords.push(name);
     }
   }
+  const maskedParameters = Object.entries(parameters ?? {})
+    .filter(([, value]) => holdsMaskLeaf(value))
+    .map(([name]) => name);
   // Bound here on a value the deploy may replace.
   const laterValues = new Set([
     ...(parentUnresolvedParameters ?? []),
     ...runWrittenParameters,
+    ...maskedParameters,
     // A first deploy mints the id; a recorded stack keeps its own.
     ...(currentState.stackInstanceId !== undefined || Object.keys(currentState.resources).length > 0
       ? []
@@ -355,7 +363,9 @@ export async function bindParametersAndConditions({
     if (certain !== undefined) {
       refusals.push(certain.message);
     } else if (isSelectOutOfBounds(error)) {
-      logger.warn(`${message}. \`cdkd deploy\` refuses this template.`);
+      logger.warn(
+        `${message}. \`cdkd deploy\` refuses this template${deployBinds ? ' unless a value it settles later changes the list' : ''}.`
+      );
     } else {
       logger.debug(message);
     }
@@ -380,7 +390,7 @@ export async function bindParametersAndConditions({
       ...tokenParameterNames,
       ...laterValues,
       ...Object.entries(parameters ?? {})
-        .filter(([name, value]) => !Object.hasOwn(userParameters, name) || holdsMaskLeaf(value))
+        .filter(([name]) => !Object.hasOwn(userParameters, name))
         .map(([name]) => name),
     ]);
     refusals.push(
@@ -391,6 +401,7 @@ export async function bindParametersAndConditions({
         suppliedParameters: userParameters,
         parameterValues: mergedParameters,
         unsettledParameters,
+        runWrittenParameters,
         resolvePseudo: (name) =>
           intrinsicResolver.resolve(
             { Ref: name },
@@ -400,6 +411,7 @@ export async function bindParametersAndConditions({
               stateBackend,
               stackName,
               stackIdTail: () => stackIdTailOf(currentState, stackName),
+              stackIdOverride: () => currentState?.signalReceiverStackId,
               bestEffort: true,
             }
           ),

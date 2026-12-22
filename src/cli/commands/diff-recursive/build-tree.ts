@@ -515,8 +515,9 @@ export async function buildDiffTree(args: {
       parentRecords: stateAfterAdoption.resources,
       parentTemplate: effectiveTemplate,
     });
+    // Unpruned: a condition this diff settles as false may hold on deploy.
     const rowsBesideMayWriteSsm = templatesMayWriteSsm(() => [
-      effectiveTemplate,
+      template,
       ...nestedTemplatesUnder(nestedTemplates, logicalId),
     ]);
     const buildChild = (): Promise<DiffTreeNode> =>

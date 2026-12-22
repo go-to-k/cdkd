@@ -28,7 +28,10 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
   },
 }));
 
-import { templatesMayWriteSsm } from '../../../src/cli/commands/diff-recursive/run-written-ssm.js';
+import {
+  otherStacksMayWriteSsm,
+  templatesMayWriteSsm,
+} from '../../../src/cli/commands/diff-recursive/run-written-ssm.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { buildDiffTree, computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
@@ -80,6 +83,11 @@ const REFUSED: Record<RefusalId, Record<string, unknown>[]> = {
       Conditions: { C: equals('a', 'b') },
       Resources: { T: topic() },
       Outputs: { O: { Value: { 'Fn::If': ['C', 'x', { Ref: 'AWS::NoValue' }] } } },
+    },
+    {
+      Conditions: { C: equals('AWS::StackId', 'AWS::StackId') },
+      Resources: { T: topic() },
+      Outputs: { O: { Value: { 'Fn::If': ['C', { Ref: 'AWS::NoValue' }, 'x'] } } },
     },
   ],
   'parameter-constraints': [
@@ -160,6 +168,13 @@ const ACCEPTED: Record<string, Record<string, unknown>> = {
     },
     Resources: { T: topic() },
     Outputs: { O: { Value: { 'Fn::If': ['C', { Ref: 'AWS::NoValue' }, 'ok'] } } },
+  },
+  'a reference to a row a false condition prunes': {
+    Conditions: { C: equals('a', 'b') },
+    Resources: {
+      X: topic({}, { Condition: 'C' }),
+      T: topic({ DisplayName: { 'Fn::If': ['C', { Ref: 'X' }, 'n'] } }),
+    },
   },
   'a cycle a false condition prunes': {
     Conditions: { C: equals('a', 'b') },
@@ -384,7 +399,7 @@ describe('cdkd diff does not block on what it cannot know (#8903)', () => {
       as({ ...onP, Conditions: { ...onP.Conditions, S: selectPast(list) }, Resources: { T: topic() } });
     expect((await diff(template('only'), UNSETTLED_P)).blocking).toHaveLength(1);
     expect((await diff(template({ Ref: 'P' }), UNSETTLED_P)).blocking).toEqual([]);
-    expect(warns.join('\n')).toContain('`cdkd deploy` refuses this template.');
+    expect(warns.join('\n')).toContain('`cdkd deploy` refuses this template unless a value it settles later');
   });
 
   it('judges an output by the stack id a recorded stack keeps', async () => {
@@ -399,6 +414,40 @@ describe('cdkd diff does not block on what it cannot know (#8903)', () => {
       { preflight: { registry } }
     );
     expect(result.blocking).toHaveLength(1);
+  });
+
+  it('judges a rule by the stack id a signal receiver recorded', async () => {
+    const receiver = 'arn:aws:cloudformation:us-east-1:123456789012:stack/receiver/1';
+    const judged = async (expected: string) =>
+      computeStackDiff(
+        {
+          ...emptyState(),
+          stackInstanceId: '11111111-1111-4111-8111-111111111111',
+          signalReceiverStackId: receiver,
+        } as StackState,
+        as({
+          Rules: { R: { Assertions: [{ Assert: equals({ Ref: 'AWS::StackId' }, expected) }] } },
+          Resources: { T: topic() },
+        }),
+        'us-east-1',
+        'S',
+        backend,
+        new DiffCalculator(),
+        { preflight: { registry } }
+      );
+    expect((await judged(receiver)).blocking).toEqual([]);
+    expect((await judged('other')).blocking).toHaveLength(1);
+  });
+
+  it('decides no condition by a masked value', async () => {
+    const template = as({
+      ...onP,
+      Conditions: { C: equals({ Ref: 'P' }, 'real') },
+      Resources: { T: topic() },
+      Outputs: { O: { Value: { 'Fn::If': ['C', 'ok', { Ref: 'AWS::NoValue' }] } } },
+    });
+    expect((await diff(template, { parameters: { P: '***' } })).blocking).toEqual([]);
+    expect((await diff(template, { parameters: { P: 'x' } })).blocking).toHaveLength(1);
   });
 
   it('does not judge an output by a verdict recorded from a secret', async () => {
@@ -452,6 +501,8 @@ describe('an SSM parameter this run may write before the stack binds is no refus
       { Type: 'Custom::AWS', Properties: { Create: '{"action":"putParameter","Name":"/gone"}' } },
       true,
     ],
+    'the unslashed spelling of the name': [parameter({ Name: 'gone' }), true],
+    'a longer name': [parameter({ Name: '/gone-away' }), false],
     'another name': [parameter({ Name: '/other' }), false],
     'a generated name': [parameter({}), false],
   };
@@ -478,6 +529,43 @@ describe('an SSM parameter this run may write before the stack binds is no refus
     expect((await diff(template, { mayWriteSsm: () => true })).blocking).toEqual([]);
   });
 
+  it('still judges the path of one by its constraint', async () => {
+    const template = as({
+      Parameters: { P: { Type: SSM, Default: '/here', AllowedValues: ['/other'] } },
+      Resources: { T: topic({ DisplayName: { Ref: 'P' } }) },
+    });
+    expect((await diff(template, { mayWriteSsm: () => true })).blocking).toHaveLength(1);
+  });
+
+  it('counts templates it cannot read as writers', () => {
+    const load = (): never => {
+      throw new Error('unreadable');
+    };
+    expect(templatesMayWriteSsm(load)('/gone')).toBe(true);
+  });
+
+  it('scans nothing for a parameter the template does not read, or one it is supplied', async () => {
+    const mayWriteSsm = vi.fn(() => true);
+    await diff(as(ACCEPTED['an unreferenced missing SSM parameter']!), { mayWriteSsm });
+    await diff(reader, { mayWriteSsm, parameters: { P: 'supplied' } });
+    expect(mayWriteSsm).not.toHaveBeenCalled();
+  });
+
+  it('counts the dependency stacks the deploy adds, and never the reader itself', () => {
+    const stack = (stackName: string, name: string, dependencyNames: string[] = []) => ({
+      stackName,
+      displayName: stackName,
+      artifactId: stackName,
+      dependencyNames,
+      template: as({ Resources: { W: parameter({ Name: name }) } }),
+    });
+    const writer = stack('Writer', '/gone');
+    const readerStack = stack('Reader', '/own', ['Writer']);
+    const all = [writer, readerStack, stack('Unrelated', '/unrelated')];
+    const mayWrite = otherStacksMayWriteSsm([readerStack], all)(readerStack);
+    expect(['/gone', '/own', '/unrelated'].map(mayWrite)).toEqual([true, false, false]);
+  });
+
   describe('in a nested tree', () => {
     let dir: string;
     beforeEach(() => {
@@ -491,7 +579,9 @@ describe('an SSM parameter this run may write before the stack binds is no refus
     });
     const childBlocking = async (
       resources: Record<string, unknown>,
-      templates: Record<string, unknown>
+      templates: Record<string, unknown>,
+      template: Record<string, unknown> = {},
+      nestedRow: Record<string, unknown> = {}
     ) => {
       for (const [name, template] of Object.entries(templates)) {
         writeFileSync(join(dir, `${name}.json`), JSON.stringify(template));
@@ -501,9 +591,12 @@ describe('an SSM parameter this run may write before the stack binds is no refus
         displayName: 'S',
         region: 'us-east-1',
         template: as({
+          ...template,
           Resources: {
             ...resources,
-            ...Object.fromEntries(Object.keys(templates).map((n) => [n, row(`${n}.json`)])),
+            ...Object.fromEntries(
+              Object.keys(templates).map((n) => [n, { ...row(`${n}.json`), ...nestedRow }])
+            ),
           },
         }),
         nestedTemplates: Object.fromEntries(
@@ -515,7 +608,9 @@ describe('an SSM parameter this run may write before the stack binds is no refus
         isNestedChild: false,
         preflight: { registry },
       });
-      return tree.children.flatMap((child) => child.blocking);
+      const under = (node: typeof tree): string[] =>
+        node.children.flatMap((child) => [...child.blocking, ...under(child)]);
+      return under(tree);
     };
     const writer = { Resources: { W: parameter({ Name: '/gone' }) } };
 
@@ -527,6 +622,33 @@ describe('an SSM parameter this run may write before the stack binds is no refus
     });
     it('accepts one a sibling writes', async () => {
       expect(await childBlocking({}, { Reader: reader, Sibling: writer })).toEqual([]);
+    });
+    it('accepts one the top-level stack writes for a grandchild', async () => {
+      writeFileSync(join(dir, 'Grandchild.json'), JSON.stringify(reader));
+      const middle = { Resources: { Grandchild: row('Grandchild.json') } };
+      expect(await childBlocking({}, { Middle: middle })).toHaveLength(1);
+      expect(await childBlocking(writer.Resources, { Middle: middle })).toEqual([]);
+    });
+    const firstDeployOnly = {
+      Conditions: {
+        New: {
+          'Fn::Not': [
+            equals({ 'Fn::Select': [2, { 'Fn::Split': ['/', { Ref: 'AWS::StackId' }] }] }, 'cdkd'),
+          ],
+        },
+      },
+    };
+    it('accepts one the parent writes under a condition only the deploy settles', async () => {
+      const resources = { W: { ...writer.Resources.W, Condition: 'New' } };
+      expect(await childBlocking(resources, { Reader: reader }, firstDeployOnly)).toEqual([]);
+    });
+    it('only warns below a row on a condition only the deploy settles', async () => {
+      const settled = { Conditions: { New: equals('a', 'a') } };
+      const on = { Condition: 'New' };
+      expect(await childBlocking({}, { Reader: reader }, settled, on)).toHaveLength(1);
+      const Conditions = { New: { 'Fn::Not': [firstDeployOnly.Conditions.New] } };
+      expect(await childBlocking({}, { Reader: reader }, { Conditions }, on)).toEqual([]);
+      expect(warns.join('\n')).toContain('If condition New holds on deploy: ');
     });
     it('blocks when only the child itself writes it', async () => {
       const own = { ...reader, Resources: { ...reader.Resources, ...writer.Resources } };

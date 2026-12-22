@@ -95,6 +95,7 @@ vi.mock('../../../src/provisioning/provider-registry.js', () => ({
   })),
 }));
 
+import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { createDiffCommand } from '../../../src/cli/commands/diff.js';
 
 let lastExitCode: number | undefined;
@@ -257,5 +258,42 @@ describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () =
     const reported = await runDiff(['--fail-on', 'destructive']);
     expect(lastExitCode).toBeUndefined();
     expect(reported).toBe('');
+  });
+});
+
+describe('cdkd diff reads an SSM parameter a dependency stack writes first (go-to-k/cdkd#8903)', () => {
+  const SSM_PATH = '/app/written-by-the-dependency';
+  const reader = (dependencyNames: string[]) =>
+    appStack(
+      'Reader',
+      {
+        Parameters: { P: { Type: 'AWS::SSM::Parameter::Value<String>', Default: SSM_PATH } },
+        Resources: { T: { Type: 'AWS::SNS::Topic', Properties: { DisplayName: { Ref: 'P' } } } },
+      },
+      dependencyNames
+    );
+  const writer = appStack('Writer', {
+    Resources: {
+      W: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Name: SSM_PATH, Value: 'v' } },
+    },
+  });
+
+  it.each([
+    ['a dependency writes it', ['Writer'], undefined],
+    ['an unrelated stack writes it', [], 3],
+  ])('%s', async (_name, dependencyNames, exitCode) => {
+    mockLoggerError.mockReset();
+    warned.mockReset();
+    state.current = null;
+    vi.spyOn(IntrinsicFunctionResolver.prototype, 'resolveSSMParameter').mockRejectedValue(
+      Object.assign(new Error('UnknownError'), { name: 'ParameterNotFound' })
+    );
+    mockSynthesize.mockResolvedValue({
+      stacks: [reader(dependencyNames), writer],
+      manifest: {},
+      assemblyDir: '/tmp/cdk.out',
+    });
+    await runDiff(['Reader']);
+    expect(lastExitCode).toBe(exitCode);
   });
 });

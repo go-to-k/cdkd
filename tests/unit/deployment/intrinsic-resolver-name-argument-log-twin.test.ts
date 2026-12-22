@@ -3120,7 +3120,7 @@ describe('go-to-k/cdkd#3171: SDK text quoting a name assembled around a sub-floo
     it('the rejection re-thrown out of the lookup', async () => {
       const error = await rejectionOf(inline('{{resolve:ssm:missing-${P}}}'));
       expect(error.message).toBe(missingParameter('missing-***'));
-      // The CLONE keeps the class the classifiers and the renderers read.
+      // The CAUSE keeps the class the classifiers and the renderers read.
       expect((error.cause as Error).name).toBe('ParameterNotFound');
       expectNowhere(`missing-${PIN}`, ...everyTextOf(error));
     });

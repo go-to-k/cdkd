@@ -1,4 +1,5 @@
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { withDependencyStacks } from '../deploy/dependency-closure.js';
 import { indexNestedChildTemplates, readNestedTemplate } from './nested-template.js';
 
 /** Whether something this run deploys before the stack binds may create or change the SSM path. */
@@ -32,14 +33,19 @@ export function templatesMayWriteSsm(load: () => Iterable<CloudFormationTemplate
       return true;
     }
     if (found.computedName) return true;
-    const needle = JSON.stringify(parameterNameOf(path)).slice(1, -1);
-    return found.texts.some((text) => text.includes(needle));
+    const mentions = mentionOf(path);
+    return found.texts.some((text) => mentions.test(text));
   };
 }
 
-function parameterNameOf(path: string): string {
-  const name = path.startsWith('arn:') ? path.slice(path.indexOf(':parameter/') + 10) : path;
-  return name.replace(/:[^:/]+$/, '');
+/** SSM treats `x` and `/x` as one parameter, and an ARN spells both the same way. */
+function mentionOf(path: string): RegExp {
+  const name = (path.startsWith('arn:') ? path.slice(path.indexOf(':parameter/') + 10) : path)
+    .replace(/:[^:/]+$/, '')
+    .replace(/^\/(?=[^/]+$)/, '');
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const start = name.startsWith('/') ? '' : '(?<![\\w.-])';
+  return new RegExp(`${start}${escaped}(?![\\w.-])`);
 }
 
 /** Every template under these nested rows, without the rows in `except`. */
@@ -58,4 +64,29 @@ export function* nestedTemplatesUnder(
     yield template;
     pending.push(...Object.values(indexNestedChildTemplates(template, next)));
   }
+}
+
+type RunStack = Parameters<typeof withDependencyStacks>[0][number] & {
+  template: CloudFormationTemplate;
+  nestedTemplates?: Record<string, string> | undefined;
+};
+
+/** Per stack, whether another stack `cdkd deploy` of this selection includes may write a path. */
+export function otherStacksMayWriteSsm<T extends RunStack>(
+  selected: readonly T[],
+  allStacks: readonly T[]
+): (reader: T) => MayWriteSsm {
+  let writers: Map<T, MayWriteSsm> | undefined;
+  return (reader) => (path) => {
+    writers ??= new Map(
+      withDependencyStacks(selected, allStacks).map((stack) => [
+        stack,
+        templatesMayWriteSsm(() => [
+          stack.template,
+          ...nestedTemplatesUnder(stack.nestedTemplates ?? {}),
+        ]),
+      ])
+    );
+    return [...writers].some(([stack, mayWrite]) => stack !== reader && mayWrite(path));
+  };
 }

@@ -48,6 +48,7 @@ export async function previewBindingRefusals(args: {
   suppliedParameters: Record<string, string>;
   parameterValues: Record<string, unknown>;
   unsettledParameters: ReadonlySet<string>;
+  runWrittenParameters: ReadonlySet<string>;
   resolvePseudo: BindingCheckInput['resolvePseudo'];
 }): Promise<string[]> {
   const { template, unsettledConditions, unsettledParameters } = args;
@@ -57,9 +58,10 @@ export async function previewBindingRefusals(args: {
   );
   recordAssumedConditions(conditions, conditionsAssumedFalse(bag));
 
+  // A constraint judges an SSM-typed parameter's path, which is settled whatever writes its value.
   const rawParameters = new Map(
     [...rawParameterValues(template, args.suppliedParameters)].filter(
-      ([name]) => !unsettledParameters.has(name)
+      ([name]) => !unsettledParameters.has(name) || args.runWrittenParameters.has(name)
     )
   );
   const input: BindingCheckInput = {
