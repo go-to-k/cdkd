@@ -35,7 +35,10 @@ import {
   USER_NAME_MAX_LENGTH,
 } from './shared.js';
 import { maxSigninSessionDurationToSend } from './login-profile-restore.js';
-import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * `createUser`'s pre-flight: every check it makes on the bag before any AWS
@@ -267,6 +270,7 @@ export async function createUser(
       const managedPolicyArns = properties['ManagedPolicyArns'] as string[] | undefined;
       if (managedPolicyArns && Array.isArray(managedPolicyArns)) {
         for (const policyArn of managedPolicyArns) {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new AttachUserPolicyCommand({
               UserName: userName,
@@ -281,6 +285,7 @@ export async function createUser(
       const userGroups = groups.lists.Groups;
       if (userGroups) {
         for (const groupName of userGroups) {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new AddUserToGroupCommand({
               UserName: userName,
@@ -301,6 +306,7 @@ export async function createUser(
             typeof policy.PolicyDocument === 'string'
               ? policy.PolicyDocument
               : JSON.stringify(policy.PolicyDocument);
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new PutUserPolicyCommand({
               UserName: userName,

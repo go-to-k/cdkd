@@ -62,6 +62,7 @@ import {
   recordSetGroupCreatePreflight,
   refuseCfnGroupZoneShape,
 } from './create-preflight.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::Route53::RecordSetGroup ──────────────────────────────────
 //
@@ -654,6 +655,7 @@ export async function deleteRecordSetGroup(
       );
       for (const { set } of deletes) {
         try {
+          throwIfDeadlineExpired();
           await sendSettled([set]);
         } catch (perRecordError) {
           if (!isRecordNotFoundRefusal(perRecordError)) throw perRecordError;

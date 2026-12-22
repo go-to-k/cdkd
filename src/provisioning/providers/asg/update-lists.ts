@@ -434,6 +434,7 @@ export async function applyMetricsCollectionDiff(
   }
   for (const metrics of disables) await disable(metrics);
   for (const [granularity, metrics] of nextBy) {
+    throwIfDeadlineExpired();
     if (disables.length > 0 || changed.has(granularity)) await enable(granularity, metrics);
   }
 }
@@ -463,6 +464,7 @@ export async function applyLifecycleHooksDiff(
   // Delete hooks no longer in `next`.
   for (const e of prevEntries) {
     if (e.LifecycleHookName && !nextNames.has(e.LifecycleHookName)) {
+      throwIfDeadlineExpired();
       await removeMembers([e.LifecycleHookName], ([name]) =>
         this.getClient().send(
           new DeleteLifecycleHookCommand({
@@ -579,6 +581,7 @@ export async function applyNotificationConfigurationsDiff(
   }
   for (const topic of prevByTopic.keys()) {
     if (!nextByTopic.has(topic)) {
+      throwIfDeadlineExpired();
       await removeMembers([topic], ([arn]) =>
         this.getClient().send(
           new DeleteNotificationConfigurationCommand({

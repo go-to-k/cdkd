@@ -109,6 +109,8 @@ async function recycleAndRestoreWithinBudget(
   const remaining = (cap: number): number =>
     Math.min(cap, Math.floor((deadline - Date.now()) / 1000));
   const original = await this.readOriginalDescription(serviceToken, key, logicalId, mask);
+  // go-to-k/cdkd#8837: no marker written once the read crossed the deadline.
+  if (enclosingDeadlineExpired()) return;
   const rejections = new WaiterRejections();
   try {
     await this.lambdaClient.send(

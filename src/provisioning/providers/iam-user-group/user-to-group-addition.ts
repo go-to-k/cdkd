@@ -112,6 +112,7 @@ export async function createUserToGroupAddition(
   try {
     await compareAdditionCreate.call(this, logicalId, groupName, users, log);
     for (const userName of users) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new AddUserToGroupCommand({
           GroupName: groupName,
@@ -266,6 +267,7 @@ export async function updateUserToGroupAddition(
         }
       }
       for (const userName of newUsers) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new AddUserToGroupCommand({
             GroupName: groupName,
@@ -276,6 +278,7 @@ export async function updateUserToGroupAddition(
     } else {
       // Same group: add new users, remove old users
       for (const userName of added) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new AddUserToGroupCommand({
             GroupName: groupName,

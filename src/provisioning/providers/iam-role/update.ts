@@ -44,7 +44,10 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
 import { REVERT_RECREATE_REMEDY } from '../../revert-no-replace.js';
-import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import {
+  throwIfDeadlineExpired,
+  continueAfterDeadline,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Update an IAM role
@@ -518,6 +521,7 @@ export async function updateManagedPolicies(
   // Attach new policies
   for (const policyArn of newSet) {
     if (!oldSet.has(policyArn)) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new AttachRolePolicyCommand({
           RoleName: roleName,
@@ -531,6 +535,7 @@ export async function updateManagedPolicies(
   // Detach removed policies
   for (const policyArn of oldSet) {
     if (!newSet.has(policyArn)) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new DetachRolePolicyCommand({
           RoleName: roleName,
@@ -639,12 +644,15 @@ export async function updateInlinePolicies(
         let restored = false;
         if (oldDoc !== undefined && oldDoc !== null && !holdsSecretDerivedEntry(oldDoc)) {
           try {
-            await this.iamClient.send(
-              new PutRolePolicyCommand({
-                RoleName: roleName,
-                PolicyName: restoreName,
-                PolicyDocument: typeof oldDoc === 'string' ? oldDoc : JSON.stringify(oldDoc),
-              })
+            // go-to-k/cdkd#8837: the restore runs on past the deadline.
+            await continueAfterDeadline(() =>
+              this.iamClient.send(
+                new PutRolePolicyCommand({
+                  RoleName: roleName,
+                  PolicyName: restoreName,
+                  PolicyDocument: typeof oldDoc === 'string' ? oldDoc : JSON.stringify(oldDoc),
+                })
+              )
             );
             restored = true;
           } catch {

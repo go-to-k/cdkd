@@ -203,6 +203,46 @@ describe('Cloud Control delete under --resource-timeout (#8837)', () => {
     expect(flip.deleteAccepted).toBe(true);
   });
 
+  it.each([
+    ['FAILED', 'InvalidRequest'],
+    ['FAILED', 'AccessDenied'],
+  ])(
+    'a terminal %s (%s) read after the deadline does not latch deleteAccepted',
+    async (status, code) => {
+      ccSend.mockImplementation(async (cmd: unknown) => {
+        if (cmd instanceof DeleteResourceCommand) return { ProgressEvent: { RequestToken: 't' } };
+        // The status read is in flight when the deadline fires and answers after it.
+        return later(60_000, () => ({
+          ProgressEvent: {
+            Operation: 'DELETE',
+            OperationStatus: status,
+            ErrorCode: code,
+            StatusMessage: 'refused',
+          },
+        }));
+      });
+      const provider = new CloudControlProvider();
+      const flip = { flippedOffByThisRun: true, deleteAccepted: false };
+      const { inner } = await underDeadline(30_000, () =>
+        deleteThroughCloudControl.call(
+          provider,
+          'Db',
+          'db-1',
+          DSQL,
+          { removeProtection: true, expectedRegion: 'us-east-1' },
+          undefined,
+          flip as never,
+          undefined,
+          undefined
+        )
+      );
+      expect(await caught(inner)).not.toBe('resolved');
+      expect(sent(ccSend, DeleteResourceCommand)).toHaveLength(1);
+      // A definitive refusal: the compensation puts the protection back.
+      expect(flip.deleteAccepted).toBe(false);
+    }
+  );
+
   it('disableCcProtection answers true when the deadline fired during its wait', async () => {
     ccSend.mockImplementation(async (cmd: unknown) => {
       if (cmd instanceof UpdateResourceCommand) return { ProgressEvent: { RequestToken: 't' } };
@@ -299,6 +339,33 @@ describe('custom resources under --resource-timeout (#8837)', () => {
     // The wait for the restore to settle runs past the deadline (it is what
     // keeps the next recycle from a conflict), so it reads the function.
     expect(calls.slice(restoreAt + 1).length).toBeGreaterThan(0);
+  });
+
+  it('recycleAndRestore writes no marker when its Description read crosses the deadline', async () => {
+    lambdaRecycling();
+    const provider = newCr();
+    provider['readOriginalDescription'] = vi.fn(() => later(5_000, () => 'original'));
+    const { inner } = await underDeadline(1_000, () =>
+      provider['recycleAndRestore'](TOKEN, TOKEN, 'Cr', undefined)
+    );
+    await inner;
+    expect(updates()).toEqual([]);
+  });
+
+  it('the first invoke is not sent when preparing its response object crosses the deadline', async () => {
+    const provider = invokingCr();
+    provider['prepareInvocation'] = vi.fn(() =>
+      later(5_000, () => ({ requestId: 'r', responseKey: 'k', responseURL: 'https://example.invalid' }))
+    );
+    const sendRequest = vi.fn(async () => ({ response: { Status: 'SUCCESS' } }));
+    provider['sendRequest'] = sendRequest;
+    const { inner } = await underDeadline(1_000, () =>
+      provider['invokeCustomResourceWithRetry'](TOKEN, 'Cr', 'Create', () => ({}), undefined)
+    );
+    await expect(inner).rejects.toBeInstanceOf(ResourceDeadlineStoppedError);
+    expect(sendRequest).not.toHaveBeenCalled();
+    // The placeholder the attempt minted is swept.
+    expect(provider['cleanupResponseObject']).toHaveBeenCalledWith('k');
   });
 
   it('a transient-authz FAILED response is not re-invoked once the deadline fired', async () => {

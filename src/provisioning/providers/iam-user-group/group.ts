@@ -144,6 +144,7 @@ export async function createGroup(
       const managedPolicyArns = properties['ManagedPolicyArns'] as string[] | undefined;
       if (managedPolicyArns && Array.isArray(managedPolicyArns)) {
         for (const policyArn of managedPolicyArns) {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new AttachGroupPolicyCommand({
               GroupName: groupName,
@@ -164,6 +165,7 @@ export async function createGroup(
             typeof policy.PolicyDocument === 'string'
               ? policy.PolicyDocument
               : JSON.stringify(policy.PolicyDocument);
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new PutGroupPolicyCommand({
               GroupName: groupName,
@@ -798,6 +800,7 @@ export async function updateGroupManagedPolicies(
   // Attach new policies
   for (const policyArn of newSet) {
     if (!oldSet.has(policyArn)) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new AttachGroupPolicyCommand({
           GroupName: groupName,
@@ -811,6 +814,7 @@ export async function updateGroupManagedPolicies(
   // Detach removed policies
   for (const policyArn of oldSet) {
     if (!newSet.has(policyArn)) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new DetachGroupPolicyCommand({
           GroupName: groupName,
@@ -916,12 +920,15 @@ export async function updateGroupInlinePolicies(
         let restored = false;
         if (oldDoc !== undefined && oldDoc !== null && !holdsSecretDerivedEntry(oldDoc)) {
           try {
-            await this.iamClient.send(
-              new PutGroupPolicyCommand({
-                GroupName: groupName,
-                PolicyName: restoreName,
-                PolicyDocument: typeof oldDoc === 'string' ? oldDoc : JSON.stringify(oldDoc),
-              })
+            // go-to-k/cdkd#8837: the restore runs on past the deadline.
+            await continueAfterDeadline(() =>
+              this.iamClient.send(
+                new PutGroupPolicyCommand({
+                  GroupName: groupName,
+                  PolicyName: restoreName,
+                  PolicyDocument: typeof oldDoc === 'string' ? oldDoc : JSON.stringify(oldDoc),
+                })
+              )
             );
             restored = true;
           } catch {

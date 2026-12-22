@@ -220,6 +220,7 @@ export async function deleteAllAccessKeys(
     const keys = response.AccessKeyMetadata || [];
     for (const key of keys) {
       if (key.AccessKeyId) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new DeleteAccessKeyCommand({
             UserName: userName,

@@ -373,6 +373,7 @@ export async function convergeReplicaDeletionProtection(
             `to false explicitly to silence this warning.`
         );
       }
+      throwIfDeadlineExpired();
       await this.setReplicaDeletionProtection(tableName, region, newDpe, logicalId, maskSecrets);
       continue;
     }
@@ -394,6 +395,7 @@ export async function convergeReplicaDeletionProtection(
       );
     }
     if (typeof live === 'boolean' && live !== newDpe) {
+      throwIfDeadlineExpired();
       await this.setReplicaDeletionProtection(tableName, region, newDpe, logicalId, maskSecrets);
     }
   }
@@ -518,6 +520,7 @@ export async function convergeReplicaDisassociationProtection(
             `last deployed), so nothing is sent. Declare it to change it.`
         );
       } else if (origin === 'replay' && previous === false && (await readLive()) === false) {
+        throwIfDeadlineExpired();
         await this.setReplicaDisassociationProtection(
           tableName,
           region,
@@ -537,6 +540,7 @@ export async function convergeReplicaDisassociationProtection(
     const live = await readLive();
     if (live === declared) continue;
     if (live === undefined && !changed) continue;
+    throwIfDeadlineExpired();
     await this.setReplicaDisassociationProtection(
       tableName,
       region,

@@ -19,7 +19,10 @@ import { iamEntityLeftByThisCreate } from '../iam-replay-adopt.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { roleIdentityToken } from './shared.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
-import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -190,6 +193,7 @@ export async function create(
       const managedPolicyArns = properties['ManagedPolicyArns'] as string[] | undefined;
       if (managedPolicyArns && Array.isArray(managedPolicyArns)) {
         for (const policyArn of managedPolicyArns) {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new AttachRolePolicyCommand({
               RoleName: roleName,
@@ -211,6 +215,7 @@ export async function create(
               ? policy.PolicyDocument
               : JSON.stringify(policy.PolicyDocument);
 
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new PutRolePolicyCommand({
               RoleName: roleName,

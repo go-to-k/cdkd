@@ -443,6 +443,7 @@ export async function syncVPCAssociations(
       if (!currentVpcIds.has(vpcId)) {
         this.logger.debug(`Associating VPC ${vpcId} with hosted zone ${zoneId}`);
         marks?.markUnsettled?.('VPCs');
+        throwIfDeadlineExpired();
         const associated = await this.getClient().send(
           new AssociateVPCWithHostedZoneCommand({
             HostedZoneId: zoneId,
@@ -466,6 +467,7 @@ export async function syncVPCAssociations(
       if (vpc.VPCId && previousVpcIds.has(vpc.VPCId) && !desiredVpcIds.has(vpc.VPCId)) {
         this.logger.debug(`Disassociating VPC ${vpc.VPCId} from hosted zone ${zoneId}`);
         marks?.markUnsettled?.('VPCs');
+        throwIfDeadlineExpired();
         const disassociated = await this.getClient().send(
           new DisassociateVPCFromHostedZoneCommand({
             HostedZoneId: zoneId,

@@ -62,6 +62,7 @@ import {
   policyDocumentMatchesDeclared,
   reReadUntilSettled,
 } from '../settle-after-own-write.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 /**
  * The skip reasons of a failed create's delete (go-to-k/cdkd#4612): a failure
@@ -172,6 +173,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     const applied: string[] = [];
     try {
       for (const topicArn of topics) {
+        throwIfDeadlineExpired();
         await this.setTopicPolicy(
           topicArn,
           policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
@@ -260,6 +262,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
 
     try {
       for (const topicArn of topics) {
+        throwIfDeadlineExpired();
         await this.setTopicPolicy(
           topicArn,
           policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
@@ -268,6 +271,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
 
       // Then reset the dropped ones, after the new set holds the policy.
       for (const topicArn of removed) {
+        throwIfDeadlineExpired();
         await this.resetTopicPolicy(
           topicArn,
           resourceType,
@@ -371,6 +375,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     let clearedAny = false;
     for (const topicArn of topicArns) {
       try {
+        throwIfDeadlineExpired();
         const shared = await this.settleSharedTopic(
           topicArn,
           logicalId,
@@ -384,6 +389,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
         }
         if (shared === 'restored') clearedAny = true;
         if (shared !== 'clear') continue;
+        throwIfDeadlineExpired();
         await this.resetTopicPolicy(topicArn, resourceType, logicalId, context?.expectedRegion);
         clearedAny = true;
       } catch (error) {
@@ -500,6 +506,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       // topic another surviving record holds.
       let shared: SharedPolicySettlement;
       try {
+        throwIfDeadlineExpired();
         shared = await this.settleSharedTopic(
           topicArn,
           logicalId,
@@ -564,6 +571,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       // reset writes only the default.
       if (live === undefined || live === reference) {
         try {
+          throwIfDeadlineExpired();
           await this.resetTopicPolicy(topicArn, resourceType, logicalId, context.expectedRegion);
         } catch (error) {
           if (error instanceof ProvisioningError) throw error;
@@ -805,11 +813,9 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
    * every topic in `Topics`, so the body is the same on each. A future
    * enhancement could verify per-topic that the policy matches; most drift
    * involves one topic, and the body is what users care about.
-   *
    * Returns `undefined` when no topics are listed in the physical id, and
    * `RESOURCE_NOT_FOUND` when the first listed topic is gone
    * (`NotFoundException`).
-   *
    * The baseline capture right after cdkd's own write (`afterOwnWrite`,
    * go-to-k/cdkd#6609): a just-set `Policy` can still read back as the one it
    * replaced (the topic's default, on a create). It is re-asked until it is
@@ -894,7 +900,6 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
 
   /**
    * Adopt an existing SNS topic policy into cdkd state.
-   *
    * The operational identifier for a `TopicPolicy` is the **comma-joined
    * list of SNS topic ARNs** the policy is attached to — every AWS SDK
    * call (`SetTopicAttributes` / `GetTopicAttributes`) takes a topic ARN
@@ -904,9 +909,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
    * topic(s). A `TopicPolicy` has no standalone identity, no taggable
    * ARN, and no `aws:cdk:path` lookup — only the parent topics are
    * taggable.
-   *
    * Resolution order (closes [#356](https://github.com/go-to-k/cdkd/issues/356)):
-   *
    * 1. **`knownPhysicalId` if it is a comma-joined list of SNS topic ARNs.**
    *    An operator's (`--resource <logicalId>=<topic-arns>`) is used as is;
    *    CloudFormation's (`--migrate-from-cloudformation`) is ONE topic ARN
@@ -925,7 +928,6 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
    *    explicit `--resource <logicalId>=<non-arn>` typos. Pointing the
    *    user at `--resource <logicalId>=<topic-arns>` is the recovery
    *    path that always works.
-   *
    * Intrinsic-valued `Topics` entries (e.g. `{Ref: <MyTopic>}`) fall into
    * branch 3 here even when the referenced sibling has been imported in
    * the same run — `import()` is called BEFORE
@@ -962,7 +964,6 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     //    CFn-generated name into cdkd state for any caller passing
     //    `knownPhysicalId`. Naming the explicit override is the
     //    load-bearing recovery hint.
-    //
     //    This line carries a `--resource` remedy, so the logical id, the
     //    supplied id and the template's Topics value are each shown only when
     //    plain and described otherwise, and the fragment holes a logical id

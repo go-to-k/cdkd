@@ -287,7 +287,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
       }
       reportCreatedResource(logicalId, resourceType, arn); // go-to-k/cdkd#5511
       const instanceId = response.Id ?? connectInstanceIdOf(arn);
-
       const deadline = this.deadline();
       const written = [...attributes].filter(([key]) => !CREATE_CALL_ATTRIBUTES.has(key));
       // Only a `false` for one of CONNECT_INSTANCE_ASYNC_DEFAULTS can be

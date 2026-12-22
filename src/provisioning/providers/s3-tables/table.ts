@@ -31,6 +31,7 @@ import {
   type TableMaintenanceWrite,
   TABLE_MAINTENANCE,
 } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::S3Tables::Table ─────────────────────────────────────────
 
@@ -207,6 +208,7 @@ export async function createTable(
 
     // CreateTable has no maintenance member.
     for (const write of maintenance) {
+      throwIfDeadlineExpired();
       await this.getClient().send(
         new PutTableMaintenanceConfigurationCommand({ tableBucketARN, namespace, name, ...write })
       );

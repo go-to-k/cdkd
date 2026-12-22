@@ -44,7 +44,10 @@ import {
   putIntegrationResponseInput,
   methodChildCalls,
 } from './shared.js';
-import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ApiGateway::Method ──────────────────────────────────────
 
@@ -307,6 +310,7 @@ export async function createMethod(
         | undefined;
       if (methodResponses) {
         for (const resp of methodResponses) {
+          throwIfDeadlineExpired();
           await this.apiGatewayClient.send(
             new PutMethodResponseCommand(
               putMethodResponseInput({ restApiId, resourceId, httpMethod }, resp)
@@ -327,6 +331,7 @@ export async function createMethod(
           | undefined;
         if (integrationResponses) {
           for (const ir of integrationResponses) {
+            throwIfDeadlineExpired();
             await this.apiGatewayClient.send(
               new PutIntegrationResponseCommand(
                 putIntegrationResponseInput({ restApiId, resourceId, httpMethod }, ir)

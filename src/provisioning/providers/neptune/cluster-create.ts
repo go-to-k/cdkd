@@ -5,7 +5,10 @@ import {
   RestoreDBClusterFromSnapshotCommand,
   RestoreDBClusterToPointInTimeCommand,
 } from '@aws-sdk/client-neptune';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
@@ -325,6 +328,7 @@ export async function sendRestoreFollowUp(
     // AWS refuses a call whole: one group at a time finds what it refused.
     const keys: string[] = [];
     for (const group of declared) {
+      throwIfDeadlineExpired();
       if (declared.length === 1 || (await refused(group))) keys.push(...Object.keys(group));
     }
     // Not a template key: the flag beside a declared EngineVersion.

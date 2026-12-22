@@ -7,7 +7,10 @@ import {
   type ModifyDBClusterCommandInput,
 } from '@aws-sdk/client-neptune';
 import { DescribeSecurityGroupsCommand } from '@aws-sdk/client-ec2';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { markNonRetryable, markRedactedCause } from '../../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -420,6 +423,7 @@ export async function applyClusterRoles(
     // (a lost response, a replay's not-found), and the mark only matters
     // for a role AWS no longer lists, so a detach that did nothing is inert.
     marks?.markAttempted?.('AssociatedRoles', [associatedRoleKey(role)]);
+    throwIfDeadlineExpired();
     await whenAvailable(() =>
       this.getClient().send(
         new RemoveRoleFromDBClusterCommand({ DBClusterIdentifier: physicalId, ...role })
@@ -427,6 +431,7 @@ export async function applyClusterRoles(
     );
   }
   for (const role of toAdd) {
+    throwIfDeadlineExpired();
     await whenAvailable(() =>
       this.getClient().send(
         new AddRoleToDBClusterCommand({ DBClusterIdentifier: physicalId, ...role })

@@ -23,6 +23,10 @@ import {
 import { DELETE_ACCOUNT_LOOKUP_RETRY_DELAYS_MS } from './retry-policy.js';
 import { syntheticStackId, respondedPhysicalId } from './response-body.js';
 import { recordedCustomResourceStackIdOf } from '../../custom-resource-stack-id.js';
+import {
+  ResourceDeadlineStoppedError,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Self-reported minimum per-resource timeout.
@@ -202,7 +206,13 @@ export async function resolveSyntheticStackId(
           `known: ${error.message} Asking again in ${delayMs / 1000}s ` +
           `(attempt ${attempt + 1}/${retryDelays.length + 1}).`
       );
-      await this.sleepInterruptibly(delayMs, watch);
+      try {
+        await this.sleepInterruptibly(delayMs, watch);
+      } catch (stop) {
+        // go-to-k/cdkd#8837: past the deadline, the refusal is the outcome.
+        if (stop instanceof ResourceDeadlineStoppedError) throwIfDeadlineExpired(error);
+        throw stop;
+      }
     }
   }
 }

@@ -23,6 +23,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { plainOrDescribed } from '../../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
+import { deadlineRetrySleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * The attribute key under which cdkd records a schedule's AWS creation date
@@ -343,7 +344,7 @@ export async function creationDateBestEffort(
       const transient = error instanceof ResourceNotFoundException || isThrottlingError(error);
       const delay = this.readBackDelaysMs[attempt];
       if (transient && delay !== undefined) {
-        await this.sleep(delay);
+        await deadlineRetrySleep(delay, error, (ms) => this.sleep(ms));
         continue;
       }
       const failureClass =

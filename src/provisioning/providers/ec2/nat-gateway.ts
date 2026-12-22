@@ -46,6 +46,7 @@ import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.
 import {
   deadlineWaiterConfig,
   rethrowIfDeadlineStopped,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::EC2::NatGateway ─────────────────────────────────────────
@@ -529,6 +530,7 @@ export async function applyNatGatewayZoneAddresses(
     );
   }
   for (const entry of plan.associate) {
+    throwIfDeadlineExpired();
     await this.ec2Client.send(
       new AssociateNatGatewayAddressCommand({
         NatGatewayId: physicalId,

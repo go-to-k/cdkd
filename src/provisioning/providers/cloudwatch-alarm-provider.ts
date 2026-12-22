@@ -49,7 +49,7 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, deadlineRetrySleep } from '../../deployment/resource-deadline.js';
 
 /**
  * A throttled alarm write (go-to-k/cdkd#4774, #4781): the SDK error by name or
@@ -388,7 +388,7 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
         this.logger.debug(
           safeMsg`${label} for ${logicalId} was throttled; retrying in ${delay}ms (retry ${retry + 1}/${this.throttleDelaysMs.length})`
         );
-        await this.throttleSleep(delay);
+        await deadlineRetrySleep(delay, error, (ms) => this.throttleSleep(ms));
       }
     }
   }

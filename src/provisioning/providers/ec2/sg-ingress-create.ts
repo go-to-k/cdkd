@@ -35,7 +35,10 @@ import {
   stackIngressRuleHolder,
 } from './sg-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import {
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::EC2::SecurityGroupIngress ───────────────────────────────
 
@@ -322,7 +325,9 @@ export async function sendAuthorizeIngress(
       this.logger.debug(
         safeMsg`SecurityGroupIngress ${logicalId}: Authorize failed on the socket (${describeAwsFailure(error).summary}); re-sending`
       );
-      await this.sleep(AUTHORIZE_SOCKET_RESEND_DELAY_MS * (resend + 1));
+      await deadlineRetrySleep(AUTHORIZE_SOCKET_RESEND_DELAY_MS * (resend + 1), error, (ms) =>
+        this.sleep(ms)
+      );
     }
   }
 }

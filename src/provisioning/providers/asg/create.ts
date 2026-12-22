@@ -28,7 +28,10 @@ import {
 } from './shared.js';
 import { launchTemplateRefusal } from './core.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -258,6 +261,7 @@ export async function create(
         Granularity: string;
         Metrics?: string[] | null;
       }>) {
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new EnableMetricsCollectionCommand({
             AutoScalingGroupName: groupName,
@@ -272,6 +276,7 @@ export async function create(
         TopicARN: string;
         NotificationTypes?: string[] | null;
       }>) {
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new PutNotificationConfigurationCommand({
             AutoScalingGroupName: groupName,

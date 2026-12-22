@@ -7,8 +7,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 const waiter = vi.hoisted(() => ({
-  calls: [] as { signalAborted: () => boolean; ownDeadline: boolean }[],
+  calls: [] as { signalAborted: () => boolean; ownDeadline: boolean; abortedByCaller: () => boolean }[],
   durationMs: 5_000,
+  watches: [] as { interrupted: boolean; disposed: boolean }[],
 }));
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -25,25 +26,39 @@ vi.mock('../../../src/utils/logger.js', () => {
 vi.mock('../../../src/provisioning/providers/custom-resource/lambda-waiter.js', async () => {
   const deadline = await import('../../../src/deployment/resource-deadline.js');
   return {
-    waitForLambdaFunctionActive: vi.fn(async () => {
+    waitForLambdaFunctionActive: vi.fn(async (_client: unknown, _arn: string, abort?: AbortSignal) => {
       // What the shared waiter sees of a deadline: none, since it runs
       // outside the starter's.
       const signal = deadline.enclosingDeadlineSignal();
       waiter.calls.push({
         signalAborted: () => signal?.aborted ?? false,
         ownDeadline: signal !== undefined,
+        abortedByCaller: () => abort?.aborted ?? false,
       });
-      await new Promise((r) => setTimeout(r, waiter.durationMs));
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, waiter.durationMs);
+        abort?.addEventListener('abort', () => {
+          clearTimeout(t);
+          reject(new Error('aborted'));
+        });
+      });
     }),
   };
 });
 
 vi.mock('../../../src/provisioning/interrupt-watch.js', () => ({
-  startInterruptWatch: () => ({
-    isInterrupted: () => false,
-    onInterrupted: () => new Error('interrupted'),
-    dispose: () => undefined,
-  }),
+  // A Ctrl-C reaches only the watches still live, as in the real module.
+  startInterruptWatch: () => {
+    const state = { interrupted: false, disposed: false };
+    waiter.watches.push(state);
+    return {
+      isInterrupted: () => state.interrupted,
+      onInterrupted: () => new Error('interrupted'),
+      dispose: () => {
+        state.disposed = true;
+      },
+    };
+  },
 }));
 
 import {
@@ -68,6 +83,7 @@ describe('the shared Pending-function wait under per-resource deadlines (#8837)'
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     waiter.calls.length = 0;
     waiter.durationMs = 5_000;
+    waiter.watches.length = 0;
     resetPendingLambdaFunctionsForTest();
     notePendingLambdaFunction({} as never, 'Fn', NAME, ARN);
   });
@@ -126,6 +142,22 @@ describe('the shared Pending-function wait under per-resource deadlines (#8837)'
     await outerSettled;
     // A returned at its deadline (2 s), long before the 30 s wait ended.
     expect(await innerSettled).toMatch(/the call was not sent/);
+    await vi.advanceTimersByTimeAsync(40_000);
+  });
+
+  it('a Ctrl-C after the starter stopped at its deadline still ends the shared wait', async () => {
+    waiter.durationMs = 30_000;
+    const outer = withResourceDeadline(
+      () => awaitPendingLambdaFunctionsReferencedBy('A', VERSION, { FunctionName: NAME }),
+      opts(2_000)
+    ).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await outer;
+    // The starter's own watch is gone with it; the shared wait's is live.
+    for (const w of waiter.watches) if (!w.disposed) w.interrupted = true;
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(waiter.calls).toHaveLength(1);
+    expect(waiter.calls[0]!.abortedByCaller()).toBe(true);
     await vi.advanceTimersByTimeAsync(40_000);
   });
 });

@@ -159,7 +159,7 @@ export async function awaitPendingLambdaFunctionsReferencedBy(
         // Shared by every resource waiting for this function, so no one
         // resource's deadline may end it (go-to-k/cdkd#8837): it runs outside
         // the starter's, and each waiter stops at its own instead.
-        fn.wait ??= outsideEnclosingDeadlines(() => waitForActive(fn, watch.isInterrupted));
+        fn.wait ??= outsideEnclosingDeadlines(() => waitForActive(fn));
         await untilOwnDeadline(fn.wait);
       })
     );
@@ -195,7 +195,12 @@ async function untilOwnDeadline(wait: Promise<void>): Promise<void> {
   }
 }
 
-async function waitForActive(fn: PendingFunction, isInterrupted: () => boolean): Promise<void> {
+async function waitForActive(fn: PendingFunction): Promise<void> {
+  // Its own watch, alive for the shared wait's whole lifetime: a waiter that
+  // stops at its own deadline disposes of ITS watch, and a Ctrl-C must still
+  // end this wait (go-to-k/cdkd#8837).
+  const watch = startInterruptWatch(`Lambda function ${fn.logicalId} waiting to leave Pending`);
+  const isInterrupted = watch.isInterrupted;
   const abort = new AbortController();
   const poll = setInterval(() => {
     if (isInterrupted()) abort.abort();
@@ -224,6 +229,7 @@ async function waitForActive(fn: PendingFunction, isInterrupted: () => boolean):
       );
   } finally {
     clearInterval(poll);
+    watch.dispose();
   }
 }
 

@@ -242,6 +242,22 @@ const UNCHECKED_WRITE_LOOPS: Record<string, { count: number; reason: string }> =
   },
 };
 
+const LOOP_HEAD = /^[ \t]*(for\s*\(|while\s*\(|do\s*\{)/gm;
+
+/** An awaited sleep or backoff. */
+const CATCH_SLEEP = /await\s+(?:this\.)?(?:\w*[sS]leep\w*|\w*[dD]elay|\w*[bB]ackoff\w*|wait)\(/g;
+
+/**
+ * Sleeps in a loop's catch that are neither `deadlineRetrySleep(ms, error)`
+ * nor `sleepWithinDeadline` (whose caller reports its own refusal), by file.
+ */
+const CATCH_SLEEP_EXCEPTIONS: Record<string, { count: number; reason: string }> = {
+  'src/deployment/retry.ts': { count: 1, reason: "the engine's own retry (stops through its #8836 deadline check)" },
+  'src/provisioning/cloud-control/create.ts': { count: 1, reason: "a failed create's remnant delete, which runs on past the deadline" },
+  'src/provisioning/providers/custom-resource/create-update.ts': { count: 1, reason: 'an interruptible sleep whose own catch rethrows the refusal at the deadline' },
+  'src/provisioning/providers/custom-resource/invoke-retry.ts': { count: 1, reason: 'an interruptible sleep whose own catch rethrows the refusal at the deadline' },
+};
+
 /** Files calling `retractCreatedResource` with no keep-going wrap of their own. */
 const RETRACT_WITHOUT_KEEP_GOING: Record<string, string> = {
   'src/provisioning/created-resource-sink.ts': 'defines it',
@@ -315,6 +331,11 @@ const UNSTOPPED_WITH_RETRY: Record<string, { count: number; reason: string }> = 
 
 /** Cleanups that run on past the deadline (`continueAfterDeadline`), by file. */
 const KEEP_GOING: Record<string, { count: number; reason: string }> = {
+  'src/provisioning/providers/asg/instance-refresh.ts': { count: 3, reason: 'cancels the instance refresh on Ctrl-C or a signal failure' },
+  'src/provisioning/providers/ec2/instance-ssm.ts': { count: 1, reason: "a terminated instance's SSM association cleanup" },
+  'src/provisioning/providers/ec2/subnet-attributes.ts': { count: 1, reason: 'puts back the subnet attributes this run cleared' },
+  'src/provisioning/providers/iam-role/update.ts': { count: 1, reason: 'the inline policy restore after a failed re-put' },
+  'src/provisioning/providers/iam-user-group/user-update.ts': { count: 1, reason: 'the inline policy restore after a failed re-put' },
   'src/provisioning/cloud-control/copied-nested-tags.ts': { count: 1, reason: "a failed create's remnant delete" },
   'src/provisioning/cloud-control/create.ts': { count: 2, reason: "a failed create's remnant delete and its companions' sweep" },
   'src/provisioning/cloud-control/ec2-instance-restart.ts': { count: 1, reason: 'starts again an instance a failed update stopped' },
@@ -355,7 +376,7 @@ const KEEP_GOING: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/iam-managed-policy/create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/iam-policy/create.ts': { count: 1, reason: "detaches a failed create's policy from the principals it reached" },
   'src/provisioning/providers/iam-role/create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
-  'src/provisioning/providers/iam-user-group/group.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
+  'src/provisioning/providers/iam-user-group/group.ts': { count: 2, reason: "a failed create's cleanup (#2169); the inline policy restore after a failed re-put" },
   'src/provisioning/providers/iam-user-group/user-create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/lambda-function/create.ts': { count: 1, reason: "a failed create's function delete retry" },
   'src/provisioning/providers/lambda-web-function-revision-provider.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
@@ -399,6 +420,158 @@ function blockText(text: string, open: number): string {
   return text.slice(open);
 }
 
+/** Comments blanked to spaces (offsets kept), so their words read as nothing. */
+function stripComments(text: string): string {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+    .replace(/(^|[^:'"`\\])\/\/[^\n]*/g, (c, lead: string) => lead + ' '.repeat(c.length - lead.length));
+}
+
+/** An await that itself throws once the deadline fired. */
+const STOPPING_AWAIT = /^await\s+(?:deadlineSleep|deadlineRetrySleep)\(/;
+
+/** The text of the expression or `{...}` block starting at `at`. */
+function bodyAt(text: string, at: number): string {
+  const rest = text.slice(at);
+  const lead = rest.length - rest.trimStart().length;
+  if (rest.trimStart().startsWith('{')) return blockText(text, at + lead);
+  let depth = 0;
+  for (let i = at; i < text.length; i++) {
+    const c = text[i];
+    if (c === '(' || c === '{' || c === '[') depth++;
+    else if (c === ')' || c === '}' || c === ']') {
+      if (depth === 0) return text.slice(at, i);
+      depth--;
+    } else if ((c === ';' || c === ',') && depth === 0) return text.slice(at, i);
+  }
+  return rest;
+}
+
+/** `[start, end)` of every `continueAfterDeadline(...)` argument list in `body`. */
+function keepGoingRanges(body: string): Array<[number, number]> {
+  return [...body.matchAll(/\bcontinueAfterDeadline\(/g)].map((m) => {
+    const open = m.index + m[0].length - 1;
+    return [open, open + argumentText(body, open).length];
+  });
+}
+
+const inRanges = (at: number, ranges: Array<[number, number]>): boolean =>
+  ranges.some(([a, b]) => at >= a && at < b);
+
+const hasDirectWrite = (body: string): boolean => {
+  const keep = keepGoingRanges(body);
+  return [...body.matchAll(SEND_COMMAND)].some(
+    (w) => !READ_VERB.test(w[1]) && !inRanges(w.index, keep)
+  );
+};
+
+/**
+ * File-local functions that send a write, directly or through another such
+ * function: closures (`const f = () => ...`), methods and functions.
+ */
+function writeFunctions(text: string): Set<string> {
+  const defs = new Map<string, string>();
+  for (const m of text.matchAll(/\bconst (\w+)\s*=\s*(?:async\s*)?(?:\([^()]*\)|\w+)\s*(?::[^=;]+)?=>/g))
+    defs.set(m[1], bodyAt(text, m.index + m[0].length));
+  for (const m of text.matchAll(
+    /^[ \t]*(?:export\s+)?(?:private\s+|protected\s+|public\s+|static\s+|async\s+|function\s+)*(\w+)\s*(?:<[^>]*>)?\(/gm
+  )) {
+    if (/^(if|for|while|switch|catch|return|await|new|super|function)$/.test(m[1])) continue;
+    const params = argumentText(text, m.index + m[0].length - 1);
+    const after = text.slice(m.index + m[0].length - 1 + params.length);
+    const open = after.search(/\S/);
+    const head = after.slice(open);
+    let brace = -1;
+    if (head.startsWith('{')) brace = open;
+    else if (head.startsWith(':')) {
+      const k = after.search(/\{\s*\n/);
+      if (k >= 0 && !/[;=]/.test(after.slice(0, k))) brace = k;
+    }
+    if (brace < 0) continue;
+    defs.set(m[1], blockText(text, m.index + m[0].length - 1 + params.length + brace));
+  }
+  // A writer whose body checks the deadline before its first await is
+  // self-checking: a call of it needs no check of its own.
+  const selfChecking = (b: string): boolean => {
+    const first = b.search(/\bawait\b/);
+    return (first < 0 ? b : b.slice(0, first)).includes('throwIfDeadlineExpired(');
+  };
+  const writers = new Set(
+    [...defs].filter(([, b]) => hasDirectWrite(b) && !selfChecking(b)).map(([n]) => n)
+  );
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [name, b] of defs) {
+      if (writers.has(name) || selfChecking(b)) continue;
+      const keep = keepGoingRanges(b);
+      const callsWriter = [...writers].some((w) =>
+        [...b.matchAll(new RegExp(`\\b(?:this\\.)?${w}(?:\\.call)?\\(`, 'g'))].some(
+          (c) => !inRanges(c.index, keep)
+        )
+      );
+      if (callsWriter) {
+        writers.add(name);
+        grew = true;
+      }
+    }
+  }
+  return writers;
+}
+
+/**
+ * Offsets in `body` of each write: `.send(new <Write>Command`, `.send(<ident>)`
+ * where `<ident>` was assigned a `new <Write>Command`, and a call of a
+ * file-local function that sends a write.
+ */
+function writeOffsets(body: string, writers: Set<string>): number[] {
+  const out: number[] = [];
+  for (const w of body.matchAll(SEND_COMMAND)) if (!READ_VERB.test(w[1])) out.push(w.index);
+  const writeIdents = new Set(
+    [...body.matchAll(/\b(\w+)\s*=\s*new (\w+)Command\(/g)]
+      .filter((m) => !READ_VERB.test(m[2]))
+      .map((m) => m[1])
+  );
+  for (const w of body.matchAll(/\.send\(\s*(\w+)\s*[,)]/g)) if (writeIdents.has(w[1])) out.push(w.index);
+  for (const w of body.matchAll(/(?<![\w.])(?:this\.)?(\w+)(?:\.call)?\(/g))
+    if (writers.has(w[1])) out.push(w.index);
+  // A write a keep-going scope runs on past the deadline needs no check.
+  const keep = keepGoingRanges(body);
+  return out.filter((at) => !inRanges(at, keep)).sort((a, b) => a - b);
+}
+
+/**
+ * Where the statement holding offset `at` begins: back over balanced
+ * brackets to a `;`, an unmatched `{`, or a block's closing `}`.
+ */
+function statementStart(body: string, at: number): number {
+  let depth = 0;
+  for (let k = at - 1; k >= 0; k--) {
+    const c = body[k];
+    if (c === ')' || c === ']') depth++;
+    else if (c === '(' || c === '[') depth = Math.max(0, depth - 1);
+    else if (c === '}') {
+      if (depth === 0 && !/^\s*[),.;:\]]/.test(body.slice(k + 1))) return k + 1;
+      depth++;
+    } else if (c === '{') {
+      if (depth === 0) return k + 1;
+      depth--;
+    } else if (c === ';' && depth === 0) return k + 1;
+  }
+  return 0;
+}
+
+/**
+ * Whether the write at `at` has a deadline check after the last await before
+ * its statement (or, with no such await, anywhere before it in the loop
+ * body): `throwIfDeadlineExpired(`, or that await being a stopping sleep.
+ */
+function writeIsChecked(body: string, at: number): boolean {
+  const prior = body.slice(0, statementStart(body, at));
+  const prev = prior.search(/await(?![\s\S]*\bawait\b)/);
+  if (prev >= 0 && STOPPING_AWAIT.test(prior.slice(prev))) return true;
+  return (prev < 0 ? prior : prior.slice(prev)).includes('throwIfDeadlineExpired(');
+}
+
 const asCounts = (table: Record<string, { count: number }>): Record<string, number> =>
   Object.fromEntries(Object.entries(table).map(([k, v]) => [k, v.count]));
 
@@ -426,28 +599,73 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', () => {
     );
   });
 
-  it('every retry loop re-sending a write checks the deadline before it, or is listed', () => {
+  it('every write a loop sends checks the deadline after its last await, or is listed', () => {
     const found = new Map<string, number>();
-    let loops = 0;
+    const kinds = { f: 0, w: 0, d: 0 };
+    const writeShapes = { send: 0, ident: 0, helper: 0 };
     for (const file of sourceFiles()) {
-      const text = readFileSync(file, 'utf8');
-      for (const m of text.matchAll(/^[ \t]*(for\s*\(|while\s*\(|do\s*\{)/gm)) {
+      const text = stripComments(readFileSync(file, 'utf8'));
+      const writers = writeFunctions(text);
+      const keepGoing = keepGoingRanges(text);
+      for (const m of text.matchAll(LOOP_HEAD)) {
+        const brace = loopBodyOpen(text, m.index + m[0].length - 1, m[1].startsWith('do'));
+        if (brace === undefined) continue;
+        // A loop a keep-going scope runs on past the deadline needs no check.
+        if (inRanges(brace, keepGoing)) continue;
+        const body = blockText(text, brace);
+        const writes = writeOffsets(body, writers);
+        if (writes.length === 0) continue;
+        kinds[m[1][0] as 'f' | 'w' | 'd']++;
+        for (const at of writes) {
+          const head = body.slice(at, at + 80);
+          if (/^\.send\(\s*new /.test(head)) writeShapes.send++;
+          else if (head.startsWith('.send(')) writeShapes.ident++;
+          else writeShapes.helper++;
+        }
+        const unchecked = writes.filter((at) => !writeIsChecked(body, at)).length;
+        if (unchecked > 0) found.set(rel(file), (found.get(rel(file)) ?? 0) + unchecked);
+      }
+    }
+    // The scan sees each loop kind and each write shape (floors).
+    expect(kinds.f).toBeGreaterThanOrEqual(150);
+    expect(kinds.w).toBeGreaterThanOrEqual(3);
+    expect(kinds.d).toBeGreaterThanOrEqual(1);
+    expect(writeShapes.send).toBeGreaterThanOrEqual(150);
+    // No `.send(<ident>)` write is in a loop today; the parser still reads one.
+    expect(writeOffsets('{ const c = new PutXCommand({}); await x.send(c); }', new Set())).toHaveLength(1);
+    expect(writeShapes.helper).toBeGreaterThanOrEqual(10);
+    expect(Object.fromEntries([...found].sort())).toEqual(
+      Object.fromEntries(Object.entries(asCounts(UNCHECKED_WRITE_LOOPS)).sort())
+    );
+  });
+
+  it('every sleep in a loop\'s catch keeps the refusal it backs off from, or is listed', () => {
+    const found = new Map<string, number>();
+    let seen = 0;
+    for (const file of sourceFiles()) {
+      const text = stripComments(readFileSync(file, 'utf8'));
+      const counted = new Set<number>();
+      for (const m of text.matchAll(LOOP_HEAD)) {
         const brace = loopBodyOpen(text, m.index + m[0].length - 1, m[1].startsWith('do'));
         if (brace === undefined) continue;
         const body = blockText(text, brace);
-        const writes = [...body.matchAll(SEND_COMMAND)].filter((w) => !READ_VERB.test(w[1]));
-        if (writes.length === 0) continue;
-        if (!/[sS]leep\w*\(|setTimeout|waitFor\w*\(|waitUntil|\bcontinue\b|catch/.test(body))
-          continue;
-        loops++;
-        if (body.includes('throwIfDeadlineExpired(')) continue;
-        found.set(rel(file), (found.get(rel(file)) ?? 0) + 1);
+        for (const c of body.matchAll(/\bcatch\s*(?:\([^)]*\))?\s*\{/g)) {
+          const open = c.index + c[0].length - 1;
+          const block = blockText(body, open);
+          for (const sl of block.matchAll(CATCH_SLEEP)) {
+            const at = brace + open + sl.index;
+            if (counted.has(at)) continue;
+            counted.add(at);
+            seen++;
+            if (/^await\s+(?:deadlineRetrySleep|sleepWithinDeadline)\(/.test(sl[0])) continue;
+            found.set(rel(file), (found.get(rel(file)) ?? 0) + 1);
+          }
+        }
       }
     }
-    // The scan sees retry loops at all, per shape.
-    expect(loops).toBeGreaterThanOrEqual(100);
+    expect(seen).toBeGreaterThanOrEqual(35);
     expect(Object.fromEntries([...found].sort())).toEqual(
-      Object.fromEntries(Object.entries(asCounts(UNCHECKED_WRITE_LOOPS)).sort())
+      Object.fromEntries(Object.entries(asCounts(CATCH_SLEEP_EXCEPTIONS)).sort())
     );
   });
 

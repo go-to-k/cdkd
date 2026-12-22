@@ -10,6 +10,7 @@ import { isThrottlingError } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { CfnTagEntry } from '../../tag-list.js';
 import { isUserTagKey } from './shared.js';
+import { deadlineRetrySleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Backoff between attempts of a post-create tag call (go-to-k/cdkd#2762); its
@@ -52,7 +53,7 @@ export async function sendCreateTagCallWithRetry<T>(
       debug(
         safeMsg`Post-create tag call failed transiently (${describeAwsFailure(error).summary}); retrying in ${delay}ms`
       );
-      await sleep(delay);
+      await deadlineRetrySleep(delay, error, (ms) => sleep(ms));
     }
   }
 }

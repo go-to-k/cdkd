@@ -22,6 +22,10 @@ import {
   rollingUpdatePolicy,
   willReplaceGroup,
 } from './update-policy.js';
+import {
+  throwIfDeadlineExpired,
+  continueAfterDeadline,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#6437: `UpdatePolicy.AutoScalingRollingUpdate` and
@@ -502,6 +506,7 @@ export async function runInstanceRefresh(
   const start = async (): Promise<string> => {
     for (let attempt = 1; ; attempt++) {
       try {
+        throwIfDeadlineExpired();
         return await startOnce();
       } catch (error) {
         const transient = error instanceof Error && isRetryableTransientError(error, error.message);
@@ -574,13 +579,18 @@ export async function runInstanceRefresh(
     for (let poll = 0; poll < maxPolls; poll++) {
       for (let slept = 0; slept < INSTANCE_REFRESH_POLL_MS; slept += 1_000) {
         if (watch.isInterrupted()) {
-          await cancelIfActive(provider, logicalId, physicalId, refreshId, mask, true);
+          await continueAfterDeadline(() =>
+            cancelIfActive(provider, logicalId, physicalId, refreshId, mask, true)
+          );
           throw watch.onInterrupted();
         }
         await provider.sleep(1_000);
       }
       if (watch.isInterrupted()) {
-        await cancelIfActive(provider, logicalId, physicalId, refreshId, mask, true);
+        // go-to-k/cdkd#8837: the cancel stops the refresh past the deadline too.
+        await continueAfterDeadline(() =>
+          cancelIfActive(provider, logicalId, physicalId, refreshId, mask, true)
+        );
         throw watch.onInterrupted();
       }
       const read = await readRefresh(provider, physicalId, refreshId);
@@ -612,7 +622,10 @@ export async function runInstanceRefresh(
       }
       const signalFailure = await signals?.failure();
       if (signalFailure !== undefined) {
-        await cancelIfActive(provider, logicalId, physicalId, refreshId, mask, true);
+        // go-to-k/cdkd#8837: the cancel stops the refresh past the deadline too.
+        await continueAfterDeadline(() =>
+          cancelIfActive(provider, logicalId, physicalId, refreshId, mask, true)
+        );
         throw wrapRefreshError(`instance refresh ${refreshId} stopped: ${signalFailure}`);
       }
       if (read.status !== undefined && !ACTIVE_STATUSES.has(read.status)) {

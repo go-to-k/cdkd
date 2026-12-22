@@ -290,7 +290,6 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         //    entry), so it would be served SILENTLY under an `*Arn` name. That
         //    is the same hazard the `import` arm refuses on, and review round 1
         //    found this arm had not applied it.
-        //
         // `definedAttributes` drops the key when the test fails, leaving the
         // previous behaviour — resolve through the physical id — for that path.
         attributes: definedAttributes({
@@ -352,7 +351,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     // clears the held policy first; a later call failing leaves it unfiltered.
     let policyCleared = false;
     for (const [index, [name, value]] of plan.entries()) {
-      throwIfDeadlineExpired();
+      // go-to-k/cdkd#8837: stop, unless a cleared policy awaits its new one.
+      if (!policyCleared) throwIfDeadlineExpired();
       try {
         await this.snsClient.send(
           new SetSubscriptionAttributesCommand({

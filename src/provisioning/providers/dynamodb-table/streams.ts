@@ -24,6 +24,7 @@ import { type StreamMemberOp, planStreamMemberOps } from '../../dynamodb-stream-
 import type { SecretMasker } from '../../../types/resource.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { waitForContributorInsightsSettled } from '../dynamodb-settle-waits.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Apply `StreamSpecification.ResourcePolicy` / `.Tags` (issue
@@ -82,6 +83,7 @@ export async function applyStreamMembers(
     );
   }
   for (const op of ops) {
+    throwIfDeadlineExpired();
     await this.sendStreamMemberOp(streamArn, op, freshStream, maskSecrets);
     debug(`Applied ${op.kind} to the stream of DynamoDB table ${tableName}`);
   }
@@ -272,6 +274,7 @@ export async function applyIndexContributorInsights(
     // go-to-k/cdkd#5487: per-index insights live inside the index entries,
     // so a failure from this call on leaves GlobalSecondaryIndexes unsettled.
     beforeSend();
+    throwIfDeadlineExpired();
     await this.sendContributorInsightsOp(tableName, op, maskSecrets);
   }
 }

@@ -124,6 +124,7 @@ export async function waitForCertificateIssued(
       // `ResourceRecord`, there is no copy at all, which is why the message
       // below tells them to re-run rather than to look further up.
       if (status === 'PENDING_VALIDATION') {
+        throwIfDeadlineExpired();
         // A record whose domain has a `HostedZoneId` is written here, on the poll
         // that first carries it; only the rest is left for the user to add.
         await this.writeValidationRecords(

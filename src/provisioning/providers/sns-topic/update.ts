@@ -171,6 +171,7 @@ export async function applyUpdate(
       } else {
         value = stringifyValue(newVal);
       }
+      throwIfDeadlineExpired();
       await this.snsClient.send(
         new SetTopicAttributesCommand({
           TopicArn: physicalId,
@@ -371,6 +372,7 @@ export async function reconcileInlineSubscriptions(
   // Additions: in new, not in old.
   for (const sub of newSubs) {
     if (!oldKeys.has(key(sub['Protocol'], sub['Endpoint']))) {
+      throwIfDeadlineExpired();
       await this.subscribeInline(topicArn, sub, logicalId, mask);
     }
   }

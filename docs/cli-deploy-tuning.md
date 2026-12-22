@@ -102,13 +102,22 @@ wakes up after the timeout.
 
 What can still reach AWS after the timeout: an AWS call already in flight
 when the timeout fired (it may finish on the AWS side), and one call a step
-sends right after a read that returned just as the timeout fired. A cleanup
-that must finish runs to its end after the timeout: deleting what a failed
-create left behind, putting back a protection `--remove-protection` turned off,
-a setting a failed update already changed (a Cognito user pool's MFA, an EC2
-instance the failed update stopped), a function setting a custom resource
-re-run changed, and the custom resource's response object. A rollback that
-follows keeps its own retries.
+sends right after a call that returned just as the timeout fired. A loop that
+sends a write per round (a retry, or one call per tag, policy or page of
+objects) checks the timeout before each write, so it sends none of its later
+ones. A custom resource handler still running when the timeout fired may
+write its response afterwards; the state bucket's lifecycle rule and
+`cdkd gc` remove that object.
+
+A cleanup that must finish runs to its end after the timeout: deleting what a
+failed create left behind, putting back a protection `--remove-protection`
+turned off, a setting a failed update already changed (a Cognito user pool's
+MFA, an EC2 instance the failed update stopped, an inline IAM policy whose
+re-put failed, a subnet's cleared IP auto-assign settings), cancelling an Auto
+Scaling instance refresh, a terminated instance's SSM associations, the rest
+of an SNS subscription's attribute update once it cleared the filter policy,
+a function setting a custom resource re-run changed, and the custom
+resource's response object. A rollback that follows keeps its own retries.
 
 ### Value format
 

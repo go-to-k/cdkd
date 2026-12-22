@@ -40,7 +40,10 @@ import {
   isHolderReadFailure,
   type InlinePolicyPrincipal,
 } from './existing-holder.js';
-import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -133,6 +136,7 @@ export async function create(
     // Note: AWS::IAM::Policy in CloudFormation is actually an inline policy
     if (roles) {
       for (const roleName of roles) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new PutRolePolicyCommand({
             RoleName: roleName,
@@ -148,6 +152,7 @@ export async function create(
     // Attach policy to all groups
     if (groups) {
       for (const groupName of groups) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new PutGroupPolicyCommand({
             GroupName: groupName,
@@ -163,6 +168,7 @@ export async function create(
     // Attach policy to all users
     if (users) {
       for (const userName of users) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new PutUserPolicyCommand({
             UserName: userName,

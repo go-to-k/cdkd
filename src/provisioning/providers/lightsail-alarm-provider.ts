@@ -44,7 +44,7 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, deadlineRetrySleep } from '../../deployment/resource-deadline.js';
 
 const READBACK_KEYS: readonly string[] = [
   'AlarmName',
@@ -236,7 +236,7 @@ export class LightsailAlarmProvider implements ResourceProvider {
         this.logger.debug(
           safeMsg`${api} for ${logicalId} was throttled; retrying in ${delay}ms (retry ${retry + 1}/${this.throttleDelaysMs.length})`
         );
-        await this.throttleSleep(delay);
+        await deadlineRetrySleep(delay, error, (ms) => this.throttleSleep(ms));
       }
     }
   }

@@ -15,6 +15,7 @@ import {
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
   throwIfDeadlineExpired,
+  continueAfterDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { canonicalizeIpv6Cidr } from '../../../utils/ipv6-cidr.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -110,6 +111,7 @@ export async function updateSubnetIpv6CidrBlock(
           continue;
         }
         markUnsettled?.(blocker.unsettledKey);
+        throwIfDeadlineExpired();
         await this.writeSubnetAttribute(physicalId, blocker.attribute, false);
         cleared.add(blocker.attribute);
       }
@@ -170,9 +172,12 @@ export async function updateSubnetIpv6CidrBlock(
           false,
           markUnsettled
         );
-        for (const attribute of cleared) {
-          await this.writeSubnetAttribute(physicalId, attribute, true);
-        }
+        // go-to-k/cdkd#8837: the recovery puts back what this run cleared.
+        await continueAfterDeadline(async () => {
+          for (const attribute of cleared) {
+            await this.writeSubnetAttribute(physicalId, attribute, true);
+          }
+        });
       } catch {
         this.logger.warn(
           safeMsg`Subnet ${logicalId}: IPv6 association recovery failed; inspect DescribeSubnets and redeploy before using the subnet`

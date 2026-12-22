@@ -67,8 +67,9 @@ import { ipamPoolCidrReleaseBudgetMs, MAX_IPAM_RECHECKS } from '../ipam-pool-cid
 import { awaitIpamPoolCidrRelease, isCidrHasAllocationsRefusal } from './delete-ipam-release.js';
 import { confirmDeleteNotFound } from './delete-false-not-found.js';
 import {
-  enclosingDeadlineExpired,
+  isResourceDeadlineStop,
   throwIfDeadlineExpired,
+  deadlineRetrySleep,
 } from '../../deployment/resource-deadline.js';
 
 /**
@@ -733,6 +734,7 @@ export async function deleteThroughCloudControl(
 
       // Issue #2204: see this method's JSDoc.
       if (flip !== undefined) priorMayBeDeleting ||= flip.deleteAccepted;
+      throwIfDeadlineExpired();
       // Start resource deletion
       const deleteResponse = await this.cloudControlClient.send(
         new DeleteResourceCommand({
@@ -784,8 +786,9 @@ export async function deleteThroughCloudControl(
         flip !== undefined &&
         (ccDeleteMayHaveActed(error, protectedEc2 !== undefined, priorMayBeDeleting) ||
           // go-to-k/cdkd#8837: the deadline stopped the wait on an accepted
-          // delete: it may still be deleting, so the guard stays off.
-          (deleteSentThisAttempt && enclosingDeadlineExpired()))
+          // delete with no verdict: it may still be deleting, so the guard
+          // stays off. A terminal answer read after the deadline is not that.
+          (deleteSentThisAttempt && isResourceDeadlineStop(error)))
       ) {
         flip.deleteAccepted = true;
       }
@@ -859,7 +862,11 @@ export async function deleteThroughCloudControl(
           this.logger
         );
         // go-to-k/cdkd#8063: a `NotStabilized` re-send is not a race attempt.
-        await this.sleep(3000 * (attempt - unsettledResends - falseNotFoundResends));
+        await deadlineRetrySleep(
+          3000 * (attempt - unsettledResends - falseNotFoundResends),
+          error,
+          (ms) => this.sleep(ms)
+        );
         continue;
       }
       // go-to-k/cdkd#5975: the pool refuses to deprovision this CIDR while a

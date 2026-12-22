@@ -37,7 +37,10 @@ import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { generateResourceName } from '../resource-name.js';
 import { refuseMalformedDesiredTags } from '../tag-list.js';
 import type { RDSProvider } from './rds-provider.js';
-import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 const CLUSTER = 'AWS::RDS::DBClusterParameterGroup';
 const INSTANCE = 'AWS::RDS::DBParameterGroup';
@@ -278,12 +281,18 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
         }));
         if (type === CLUSTER) {
           const input = { DBClusterParameterGroupName: name, Parameters };
-          if (reset) await client.send(new ResetDBClusterParameterGroupCommand(input));
-          else await client.send(new ModifyDBClusterParameterGroupCommand(input));
+          // go-to-k/cdkd#8837: no further batch once the deadline fired.
+          throwIfDeadlineExpired();
+          await (reset
+            ? client.send(new ResetDBClusterParameterGroupCommand(input))
+            : client.send(new ModifyDBClusterParameterGroupCommand(input)));
         } else {
           const input = { DBParameterGroupName: name, Parameters };
-          if (reset) await client.send(new ResetDBParameterGroupCommand(input));
-          else await client.send(new ModifyDBParameterGroupCommand(input));
+          // go-to-k/cdkd#8837: no further batch once the deadline fired.
+          throwIfDeadlineExpired();
+          await (reset
+            ? client.send(new ResetDBParameterGroupCommand(input))
+            : client.send(new ModifyDBParameterGroupCommand(input)));
         }
       }
     }

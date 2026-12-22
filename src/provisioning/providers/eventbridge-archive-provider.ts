@@ -47,7 +47,11 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
-import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineSleep,
+  deadlineRetrySleep,
+} from '../../deployment/resource-deadline.js';
 
 const RESOURCE_TYPE = 'AWS::Events::Archive';
 
@@ -424,7 +428,7 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
           if (Date.now() >= deadline) throw error;
           this.logger.debug(mask(`EventBridge archive ${name}: state read failed transiently`));
           if (watch.isInterrupted()) throw watch.onInterrupted();
-          await sleep(pollIntervalMs);
+          await deadlineRetrySleep(pollIntervalMs, error, (ms) => sleep(ms));
           continue;
         }
         const state = resp.State;

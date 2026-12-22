@@ -35,7 +35,10 @@ import {
 } from './shared.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import { hostedZoneCreatePreflight, wrapHostedZoneCreateError } from './create-preflight.js';
-import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::Route53::HostedZone ──────────────────────────────────────
 export async function createHostedZone(
@@ -141,6 +144,7 @@ export async function createHostedZone(
         this.logger.debug(
           `Associating additional VPC ${String(additionalVpc['VPCId'])} with hosted zone ${zoneId}`
         );
+        throwIfDeadlineExpired();
         const associated = await this.getClient().send(
           new AssociateVPCWithHostedZoneCommand({
             HostedZoneId: zoneId,

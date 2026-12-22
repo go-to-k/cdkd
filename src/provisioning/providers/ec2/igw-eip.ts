@@ -43,7 +43,11 @@ import {
 import { markDeleteStarted } from '../../delete-started.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { awaitDeferredResource } from '../../deferred-readiness.js';
-import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::EC2::InternetGateway ────────────────────────────────────
 
@@ -709,6 +713,8 @@ export async function deleteEip(
       // path) and only for the association this EIP's own `InstanceId`
       // made, never one another resource owns.
       if (!isNamedError(error, EIP_IN_USE_NAMES)) throw error;
+      // go-to-k/cdkd#8837: no disassociation once the deadline fired.
+      throwIfDeadlineExpired(error);
       const freed = await disassociateOwnAssociation.call(
         this,
         logicalId,
@@ -721,12 +727,13 @@ export async function deleteEip(
         // same refusal a bounded number of times, any other error at once.
         for (let attempt = 1; ; attempt++) {
           try {
+            throwIfDeadlineExpired();
             await release();
             break;
           } catch (retryError) {
             if (attempt >= EIP_RELEASE_AFTER_DISASSOCIATE_ATTEMPTS) throw retryError;
             if (!isNamedError(retryError, EIP_IN_USE_NAMES)) throw retryError;
-            await this.sleep(2000);
+            await deadlineRetrySleep(2000, retryError, (ms) => this.sleep(ms));
           }
         }
       } catch (retryError) {

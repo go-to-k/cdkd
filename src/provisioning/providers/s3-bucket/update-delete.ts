@@ -893,13 +893,11 @@ export async function importImpl(
 /**
  * Delete a bucket, emptying it first if not empty — but ONLY when
  * `allowAutoEmpty` is set (issue #1340).
- *
  * With `allowAutoEmpty` (CDK `autoDeleteObjects` tag present, or
  * `--force-stateful-recreation` consent via
  * {@link DeleteContext.forceDataDelete}), the retry loop handles the race
  * condition where objects (e.g., ALB logs) are written after
  * CustomResource cleanup but before bucket deletion.
- *
  * Without it, a not-empty bucket refuses deletion with an actionable
  * error — matching CloudFormation's DELETE_FAILED, which is the safety
  * net users rely on to keep `cdkd destroy` from silently destroying data
@@ -937,13 +935,15 @@ export async function deleteBucketWithEmptyRetry(
         this.logger.info(
           `Bucket ${displaySafe(bucketName)} not empty (attempt ${attempt}/${maxAttempts}), emptying (auto-delete opt-in present)...`
         );
+        throwIfDeadlineExpired();
         await this.emptyBucket(bucketName);
         continue;
       }
       throw error;
     }
   }
-  // Final attempt after emptying
+  // Final attempt after emptying (go-to-k/cdkd#8837: not past the deadline).
+  throwIfDeadlineExpired();
   await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
   this.logger.debug(`Successfully deleted S3 bucket ${displaySafe(logicalId)}`);
 }
@@ -982,6 +982,7 @@ export async function emptyBucket(this: S3BucketProvider, bucketName: string): P
     }
 
     if (objects.length > 0) {
+      throwIfDeadlineExpired();
       await this.s3Client.send(
         new DeleteObjectsCommand({
           Bucket: bucketName,

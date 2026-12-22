@@ -336,6 +336,20 @@ export class ResourceDeadlineStoppedError extends Error {
   }
 }
 
+/**
+ * Whether `error` (or an error in its `cause` chain) is the deadline stopping
+ * a wait or loop with no verdict of its own, as opposed to an AWS answer that
+ * arrived after the deadline fired (go-to-k/cdkd#8837).
+ */
+export function isResourceDeadlineStop(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  for (let e = error; e instanceof Error && !seen.has(e); e = e.cause) {
+    seen.add(e);
+    if (e instanceof ResourceDeadlineStoppedError) return true;
+  }
+  return false;
+}
+
 const plainSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**

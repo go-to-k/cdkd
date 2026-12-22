@@ -40,7 +40,10 @@ import {
 import { planInlinePolicyNames, sameInlinePolicyName } from '../iam-role/update.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
-import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import {
+  throwIfDeadlineExpired,
+  continueAfterDeadline,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#6609: each removal below is noted once its call succeeds (a
@@ -376,6 +379,7 @@ export async function updateUserManagedPolicies(
   // Attach new policies
   for (const policyArn of newSet) {
     if (!oldSet.has(policyArn)) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new AttachUserPolicyCommand({
           UserName: userName,
@@ -422,6 +426,7 @@ export async function updateUserGroups(
 
   // Add to new groups
   for (const groupName of added) {
+    throwIfDeadlineExpired();
     await this.iamClient.send(
       new AddUserToGroupCommand({
         UserName: userName,
@@ -504,12 +509,15 @@ export async function updateUserInlinePolicies(
         let restored = false;
         if (oldDoc !== undefined && oldDoc !== null && !holdsSecretDerivedEntry(oldDoc)) {
           try {
-            await this.iamClient.send(
-              new PutUserPolicyCommand({
-                UserName: userName,
-                PolicyName: restoreName,
-                PolicyDocument: typeof oldDoc === 'string' ? oldDoc : JSON.stringify(oldDoc),
-              })
+            // go-to-k/cdkd#8837: the restore runs on past the deadline.
+            await continueAfterDeadline(() =>
+              this.iamClient.send(
+                new PutUserPolicyCommand({
+                  UserName: userName,
+                  PolicyName: restoreName,
+                  PolicyDocument: typeof oldDoc === 'string' ? oldDoc : JSON.stringify(oldDoc),
+                })
+              )
             );
             restored = true;
           } catch {

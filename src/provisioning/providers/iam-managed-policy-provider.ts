@@ -514,6 +514,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     const { value: v } = log;
     if (groups && Array.isArray(groups)) {
       for (const groupName of groups) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new AttachGroupPolicyCommand({ GroupName: groupName, PolicyArn: policyArn })
         );
@@ -522,6 +523,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     }
     if (roles && Array.isArray(roles)) {
       for (const roleName of roles) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new AttachRolePolicyCommand({ RoleName: roleName, PolicyArn: policyArn })
         );
@@ -530,6 +532,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     }
     if (users && Array.isArray(users)) {
       for (const userName of users) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new AttachUserPolicyCommand({ UserName: userName, PolicyArn: policyArn })
         );
@@ -566,6 +569,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     const roles = diffPrincipalNames(newRoles, oldRoles);
     const users = diffPrincipalNames(newUsers, oldUsers);
     for (const g of groups.added) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new AttachGroupPolicyCommand({ GroupName: g, PolicyArn: policyArn })
       );
@@ -586,6 +590,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     }
 
     for (const r of roles.added) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(new AttachRolePolicyCommand({ RoleName: r, PolicyArn: policyArn }));
       log.debug(`Attached ${v(policyArn)} to role ${v(r)}`);
     }
@@ -604,6 +609,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     }
 
     for (const u of users.added) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(new AttachUserPolicyCommand({ UserName: u, PolicyArn: policyArn }));
       log.debug(`Attached ${v(policyArn)} to user ${v(u)}`);
     }

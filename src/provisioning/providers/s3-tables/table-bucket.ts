@@ -397,6 +397,7 @@ export async function applyTableMaintenanceUpdate(
   }
   for (const { key, type, value } of writes) {
     markUnsettled(key);
+    throwIfDeadlineExpired();
     await this.getClient().send(
       new PutTableMaintenanceConfigurationCommand({ ...table, type, value })
     );

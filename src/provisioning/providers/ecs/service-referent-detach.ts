@@ -14,6 +14,7 @@ import {
   type ServiceReferent,
 } from './service-removal-keep.js';
 import { isEcsErrorNamed, recordedServiceNames } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#7538: an ECS service keeps a target group or Cloud Map service
@@ -57,6 +58,7 @@ export async function detachStackServices(
   let detached = 0;
   try {
     for (const service of holding) {
+      throwIfDeadlineExpired();
       const sent = await oneAtATime(service.physicalId, () =>
         detachOne(client, service, referent, log)
       );

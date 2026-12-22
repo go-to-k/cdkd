@@ -19,6 +19,7 @@ import {
   rethrowIfDeadlineStopped,
   sleepWithinDeadline,
   throwIfDeadlineExpired,
+  deadlineRetrySleep,
 } from '../../../deployment/resource-deadline.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -384,7 +385,7 @@ export async function applyInstanceProfileChange(
         this.logger.debug(
           safeMsg`IAM instance profile not yet propagated for ${logicalId} (${physicalId}) (attempt ${attempt}/${maxAttempts}: ${msg}), retrying in ${attempt}s...`
         );
-        await this.sleep(attempt * 1000);
+        await deadlineRetrySleep(attempt * 1000, error, (ms) => this.sleep(ms));
         continue;
       }
       throw error;
@@ -592,7 +593,7 @@ export async function terminateInstance(
           observedOn,
           this.logger
         );
-        await this.sleep(3000 * attempt);
+        await deadlineRetrySleep(3000 * attempt, error, (ms) => this.sleep(ms));
         continue;
       }
       const cause = error instanceof Error ? error : undefined;

@@ -224,6 +224,7 @@ export async function deleteBucketWithEmptyRetry(
             `Directory bucket ${mask(bucketName)} not empty (attempt ${attempt}/${maxAttempts}), emptying (auto-delete opt-in present)...`
           )
         );
+        throwIfDeadlineExpired();
         await this.emptyBucket(bucketName, mask);
         continue;
       }
@@ -259,6 +260,7 @@ export async function emptyBucket(
 
     const objects = listResponse.Contents;
     if (objects && objects.length > 0) {
+      throwIfDeadlineExpired();
       await this.s3Client.send(
         new DeleteObjectsCommand({
           Bucket: bucketName,

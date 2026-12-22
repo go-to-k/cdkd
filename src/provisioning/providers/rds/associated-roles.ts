@@ -4,7 +4,10 @@ import {
   AddRoleToDBInstanceCommand,
   RemoveRoleFromDBInstanceCommand,
 } from '@aws-sdk/client-rds';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
@@ -153,6 +156,7 @@ export async function applyAssociatedRoles(
     // (a lost response, a replay's not-found), and the mark only matters
     // for a role AWS no longer lists, so a detach that did nothing is inert.
     marks?.markAttempted?.('AssociatedRoles', [associatedRoleKey(role)]);
+    throwIfDeadlineExpired();
     await whenAvailable(() =>
       target === 'cluster'
         ? this.getClient().send(
@@ -168,6 +172,7 @@ export async function applyAssociatedRoles(
     );
   }
   for (const role of toAdd) {
+    throwIfDeadlineExpired();
     await whenAvailable(() =>
       target === 'cluster'
         ? this.getClient().send(

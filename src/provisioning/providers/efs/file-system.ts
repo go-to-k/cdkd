@@ -32,6 +32,7 @@ import {
   deadlineSleep,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -539,6 +540,7 @@ export async function deleteFileSystem(
           await sleepUnlessInterrupted(Math.min(REPLICATION_TEARDOWN_WAIT.intervalMs, left), watch);
           if (enclosingDeadlineExpired()) break;
           try {
+            throwIfDeadlineExpired();
             await send();
             lastRefusal = undefined;
             break;

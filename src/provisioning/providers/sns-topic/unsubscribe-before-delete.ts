@@ -12,7 +12,7 @@ import { markNotGone } from '../../not-gone.js';
 import { markDeleteStarted } from '../../delete-started.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { DeleteContext } from '../../region-check.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#8229: unsubscribe every subscription of a topic BEFORE its
@@ -77,6 +77,7 @@ export async function unsubscribeTopicSubscriptions(input: {
       }
       if (pass > 0) await sleep(VERIFY_DELAY_MS * pass);
       for (let i = 0; i < todo.length; i += UNSUBSCRIBE_CONCURRENCY) {
+        throwIfDeadlineExpired();
         // Settled, not `Promise.all`: a failure must not hide a sibling's
         // removal (the delete-started mark counts it) nor leave it running.
         const outcomes = await Promise.allSettled(

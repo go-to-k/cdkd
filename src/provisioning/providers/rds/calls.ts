@@ -20,7 +20,11 @@ import {
   relayedNameCollision,
   wrapMaskedAwsError,
 } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../../deployment/resource-deadline.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -350,7 +354,7 @@ export async function sendHttpEndpointChange(
       this.logger.debug(
         safeMsg`DBCluster ${logicalId}: the Data API call was refused as busy (${name}); retrying`
       );
-      await this.sleep(delay);
+      await deadlineRetrySleep(delay, error, (ms) => this.sleep(ms));
       delay = Math.min(delay * 2, 10_000);
     }
   }
@@ -446,7 +450,7 @@ async function sendReplicationCall<T>(
       this.logger.debug(
         safeMsg`${logicalId}: automated backup replication call refused as busy (${awsErrorName(error)}); waiting to resend`
       );
-      await this.sleep(15_000);
+      await deadlineRetrySleep(15_000, error, (ms) => this.sleep(ms));
       const budgetMs = Math.min(1_800_000, enclosingDeadlineRemainingMs() - 30_000);
       if (budgetMs <= 0) throw error;
       await this.waitForInstanceAvailable(
@@ -529,6 +533,7 @@ export async function applyBackupReplication(
   const live = liveBackupReplicationRegions(instance);
   for (const region of live) {
     this.logger.debug(safeMsg`Stopping automated backup replication of ${logicalId} to ${region}`);
+    throwIfDeadlineExpired();
     await sendReplicationCall.call(this, logicalId, physicalId, region, (client) =>
       client.send(
         new StopDBInstanceAutomatedBackupsReplicationCommand({ SourceDBInstanceArn: arn })

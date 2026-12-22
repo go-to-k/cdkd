@@ -2,6 +2,7 @@ import type { UpdateContext } from '../../../types/resource.js';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
 import { shouldRetainResource } from '../../../types/state.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
+import { rethrowIfDeadlineStopped } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#7538: the `LoadBalancers` / `ServiceRegistries` an
@@ -280,6 +281,9 @@ export async function detachKeptServiceHolders(
     const { detachStackServices } = await import('./service-referent-detach.js');
     return await detachStackServices(referent, await client.config.region(), log);
   } catch (error) {
+    // go-to-k/cdkd#8837: a deadline stop ends the delete, never a warning
+    // the delete goes on after.
+    rethrowIfDeadlineStopped(error);
     log.warn(
       `Could not detach the ECS service still holding the ` +
         `${referent.kind === 'target-group' ? 'target group' : 'Cloud Map service'} before ` +

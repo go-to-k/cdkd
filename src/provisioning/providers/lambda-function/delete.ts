@@ -17,6 +17,7 @@ import {
   deadlineSleep,
   enclosingDeadlineRemainingMs,
   throwIfDeadlineExpired,
+  deadlineRetrySleep,
 } from '../../../deployment/resource-deadline.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -317,7 +318,11 @@ export async function deleteEniWithRetry(
         );
         return;
       }
-      await this.sleep(Math.min(this.eniDeleteRetryIntervalMs, giveUpAt - now));
+      await deadlineRetrySleep(
+        Math.min(this.eniDeleteRetryIntervalMs, giveUpAt - now),
+        error,
+        (ms) => this.sleep(ms)
+      );
     }
   }
 }

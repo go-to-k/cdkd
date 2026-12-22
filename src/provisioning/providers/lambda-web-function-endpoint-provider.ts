@@ -47,6 +47,7 @@ import {
   LAMBDA_WEB_MAX_POLL_ATTEMPTS,
   READ_AFTER_CREATE_GRACE_POLLS,
 } from './lambda-web-function-arns.js';
+import { deadlineRetrySleep } from '../../deployment/resource-deadline.js';
 
 const ENDPOINT_READBACK_KEYS = [
   'AuthType',
@@ -635,7 +636,7 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
           attempt <= READ_AFTER_CREATE_GRACE_POLLS &&
           error instanceof ResourceNotFoundException
         ) {
-          await sleep(LAMBDA_WEB_POLL_INTERVAL_MS);
+          await deadlineRetrySleep(LAMBDA_WEB_POLL_INTERVAL_MS, error, (ms) => sleep(ms));
           continue;
         }
         throw error;

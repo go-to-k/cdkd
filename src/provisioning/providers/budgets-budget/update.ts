@@ -25,6 +25,7 @@ import {
   removableRecorded,
   type BudgetListKind,
 } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Update a budget: `UpdateBudget` for the budget definition, then
@@ -215,6 +216,7 @@ export async function addNotificationsOnly(
   list: NotificationWithSubscribers[]
 ): Promise<void> {
   for (const nws of list) {
+    throwIfDeadlineExpired();
     await this.createNotificationOrSubscribers(accountId, budgetName, nws);
   }
 }
@@ -361,6 +363,7 @@ export async function reconcileNotifications(
   // already exists gets its desired subscribers instead).
   for (const [key, nws] of newByKey) {
     if (oldByKey.has(key)) continue;
+    throwIfDeadlineExpired();
     await this.createNotificationOrSubscribers(accountId, budgetName, nws);
     this.logger.debug(`Created notification ${key} on budget ${budgetName}`);
   }

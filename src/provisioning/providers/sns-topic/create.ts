@@ -23,7 +23,10 @@ import {
   declaresArchivePolicy,
   unsubscribeTopicSubscriptions,
 } from './unsubscribe-before-delete.js';
-import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * The failure `create()`'s catch throws, shared with `createPreflight` so a
@@ -281,6 +284,7 @@ export async function create(
       // Apply DeliveryStatusLogging: `createPreflight` built (and refused or,
       // on a state replay, warned about) the per-protocol attributes.
       for (const [attributeName, attributeValue] of deliveryStatusAttributes) {
+        throwIfDeadlineExpired();
         await this.snsClient.send(
           new SetTopicAttributesCommand({
             TopicArn: topicArn,

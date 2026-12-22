@@ -34,7 +34,11 @@ import type {
   ResourceNotFound,
   ResourceDeleteResult,
 } from '../../types/resource.js';
-import { deadlineSleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../deployment/resource-deadline.js';
 
 const TYPE = 'AWS::EC2::VPNGatewayRoutePropagation';
 
@@ -201,7 +205,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
           this.logger.debug(
             safeMsg`VPNGatewayRoutePropagation ${logicalId}: the gateway is not attached yet, retrying`
           );
-          await this.sleep(delay);
+          await deadlineRetrySleep(delay, error, (ms) => this.sleep(ms));
           delay = Math.min(delay * 2, 10000);
         }
       }
@@ -289,6 +293,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     let enabled = false;
     try {
       for (const routeTableId of routeTableIds) {
+        throwIfDeadlineExpired();
         await this.enable(gatewayId, routeTableId, logicalId);
         enabled = true;
       }
@@ -358,9 +363,11 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     try {
       // Enables first, so no table the template keeps loses its routes.
       for (const routeTableId of enables) {
+        throwIfDeadlineExpired();
         await this.enable(gatewayId, routeTableId, logicalId);
       }
       for (const routeTableId of disables) {
+        throwIfDeadlineExpired();
         await this.disable(disableGateway, routeTableId);
       }
       return { physicalId, wasReplaced: false, attributes: {} };
@@ -428,6 +435,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
           );
           continue;
         }
+        throwIfDeadlineExpired();
         await this.disable(gatewayId, routeTableId);
         disabledAny = true;
       }
