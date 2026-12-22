@@ -698,7 +698,7 @@ cc-api AWS::EC2::TransitGatewayAttachment Options SubnetIds TransitGatewayId Vpc
 cc-api AWS::EC2::TransitGatewayAttachmentNatConfiguration NatGatewayRules NatGatewaySupport NatSystemRouteSupport TransitGatewayAttachmentId
 cc-api AWS::EC2::TransitGatewayConnect Options TransportTransitGatewayAttachmentId
 cc-api AWS::EC2::TransitGatewayConnectPeer ConnectPeerConfiguration TransitGatewayAttachmentId
-cc-api AWS::EC2::TransitGatewayMeteringPolicy MiddleboxAttachmentIds Tags TransitGatewayId
+cc-api AWS::EC2::TransitGatewayMeteringPolicy MiddleboxAttachmentIds TransitGatewayId
 cc-api AWS::EC2::TransitGatewayMeteringPolicyEntry DestinationCidrBlock DestinationPortRange DestinationTransitGatewayAttachmentId DestinationTransitGatewayAttachmentType MeteredAccount PolicyRuleNumber Protocol SourceCidrBlock SourcePortRange SourceTransitGatewayAttachmentId SourceTransitGatewayAttachmentType TransitGatewayMeteringPolicyId
 cc-api AWS::EC2::TransitGatewayMulticastDomain Options TransitGatewayId
 cc-api AWS::EC2::TransitGatewayMulticastDomainAssociation SubnetId TransitGatewayAttachmentId TransitGatewayMulticastDomainId
@@ -1546,6 +1546,7 @@ cc-api AWS::Rekognition::StreamProcessor BoundingBoxRegionsOfInterest ConnectedH
 cc-api AWS::ResilienceHub::App AppAssessmentSchedule AppTemplateBody Description EventSubscriptions Name PermissionModel ResiliencyPolicyArn ResourceMappings
 cc-api AWS::ResilienceHub::ResiliencyPolicy DataLocationConstraint Policy PolicyDescription PolicyName Tier
 cc-api AWS::ResilienceHubV2::Policy AvailabilitySlo DataRecovery Description MultiAz MultiRegion Name SharingEnabled
+cc-api AWS::ResilienceHubV2::ScoringConfiguration Scope ScoreThresholds Signals
 cc-api AWS::ResilienceHubV2::Service Assertions AssociatedSystems DependencyDiscovery Description DevOpsAgentConfiguration InputSources Name PermissionModel PolicyArn Regions ReportConfiguration Tags
 cc-api AWS::ResilienceHubV2::ServiceFunction Criticality Description Name ServiceArn
 cc-api AWS::ResilienceHubV2::System Description Name SharingEnabled

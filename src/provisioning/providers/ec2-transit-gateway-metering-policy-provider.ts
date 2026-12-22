@@ -15,7 +15,8 @@ import { getAwsClients } from '../../utils/aws-clients.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
-import { deployReplaceCommand } from '../../utils/pasteable-command.js';
+import { logicalIdShown } from '../composite-id.js';
+import { cdkdRemedy, deployReplaceCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import {
   isThrottlingError,
   isTransientServerError,
@@ -23,6 +24,9 @@ import {
   markRedactedCause,
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
+import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
+import { getStackRecords } from '../../deployment/stack-records-scope.js';
+import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
 import { definedAttributes } from '../attribute-map.js';
 import { isoTimestampAttribute } from '../attribute-timestamp.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
@@ -68,6 +72,11 @@ function policyAttributes(
   });
 }
 
+function usableIds(value: unknown): readonly string[] {
+  const read = readIdList(value);
+  return 'ids' in read ? read.ids : [];
+}
+
 function isGone(policy: TransitGatewayMeteringPolicy | undefined): boolean {
   return policy === undefined || policy.State === 'deleted' || policy.State === 'deleting';
 }
@@ -110,10 +119,11 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
   }
 
   /**
-   * CreateTransitGatewayMeteringPolicy has no idempotency token: an SDK retry of a succeeded 5xx
-   * would be refused for the policy it had just made.
+   * EC2 refuses a second create on the gateway, and a repeated add or remove of an id: an SDK
+   * retry of a succeeded 5xx would fail on its own first attempt. An engine retry of an update
+   * reads the policy again.
    */
-  private getCreateClient(): Promise<EC2Client> {
+  private getSingleSendClient(): Promise<EC2Client> {
     const shared = this.ec2Client;
     if (!(shared instanceof EC2Client)) return Promise.resolve(shared);
     this.createClient ??= shared.config.region().then(
@@ -211,7 +221,7 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
     this.logger.debug(safeMsg`Creating transit gateway metering policy ${logicalId}`);
     let policyId: string | undefined;
     try {
-      const client = await this.getCreateClient();
+      const client = await this.getSingleSendClient();
       const response = await client.send(new CreateTransitGatewayMeteringPolicyCommand(input));
       policyId = response.TransitGatewayMeteringPolicy?.TransitGatewayMeteringPolicyId;
       if (!policyId) {
@@ -250,6 +260,8 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
         );
       }
       if (policyId !== undefined) {
+        // A second create would only be refused for this policy, hiding what failed.
+        if (thrown instanceof Error) markNonRetryable(thrown);
         markCreatedBeforeFailure(thrown, logicalId, resourceType, policyId);
       }
       throw thrown;
@@ -275,10 +287,34 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
       const holder = response.TransitGatewayMeteringPolicies?.find((p) => !isGone(p));
       const id = holder?.TransitGatewayMeteringPolicyId;
       if (id === undefined) return lead;
-      const command = importRemedyCommand(
-        getCurrentStackName(),
-        `${remedyLogicalId(logicalId)}=${id}`
-      );
+      const stackName = getCurrentStackName();
+      const nested = stackName?.includes('~') === true;
+      const own = [...(getStackRecords()?.live() ?? [])]
+        .filter(([, record]) => record.resourceType === RESOURCE_TYPE && record.physicalId === id)
+        .map(([ownId]) => ownId);
+      const other = own.find((ownId) => ownId !== logicalId);
+      if (other !== undefined) {
+        // Imported under a second logical id, it would be deleted with the first.
+        const shown = logicalIdShown(other);
+        return (
+          lead +
+          ` It is ${shown} of this same stack: a construct moved or renamed gets a new logical id, ` +
+          `which is created before the old one is deleted. ` +
+          (nested
+            ? 'Deploy'
+            : `Move the record with ${proseQuoted(cdkdRemedy('cdkd refactor'))}, or deploy`) +
+          ` the removal of ${shown} first. Do not delete or import the policy.`
+        );
+      }
+      if (own.length > 0) {
+        return (
+          lead +
+          ' It is the policy this stack records under the same logical id, so its replacement on' +
+          ' that gateway cannot be created first. Deploy its removal, then add it again.'
+        );
+      }
+      if (nested) return lead + safeMsg` It is ${id}: delete it if nothing uses it.`;
+      const command = importRemedyCommand(stackName, `${remedyLogicalId(logicalId)}=${id}`);
       return (
         lead + safeMsg` It is ${id}: delete it if nothing uses it, or adopt it with \`${command}\`.`
       );
@@ -393,7 +429,7 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
       const policy = await this.applyMiddleboxes(
         logicalId,
         physicalId,
-        desired.kind === 'usable' ? desired.ids : [],
+        usableIds(properties['MiddleboxAttachmentIds']),
         readIdList(previousProperties['MiddleboxAttachmentIds']),
         mask,
         context
@@ -460,12 +496,8 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
     context: UpdateContext | undefined
   ): Promise<TransitGatewayMeteringPolicy | undefined> {
     const have = recorded.kind === 'usable' ? recorded.ids : [];
-    // After a failed change the policy may hold ids the record does not name.
-    const unsettled =
-      recorded.kind !== 'malformed' &&
-      context?.unsettledProperties?.has('MiddleboxAttachmentIds') === true;
     if (
-      !unsettled &&
+      context?.unsettledProperties?.has('MiddleboxAttachmentIds') !== true &&
       recorded.kind !== 'malformed' &&
       want.length === have.length &&
       want.every((id) => have.includes(id))
@@ -476,7 +508,7 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
     // A policy that is gone takes the recorded change, so that EC2's not-found fails the update.
     const live = policy === undefined ? have : (policy.MiddleboxAttachmentIds ?? []);
     const add = want.filter((id) => !live.includes(id));
-    const remove = live.filter((id) => !want.includes(id) && (unsettled || have.includes(id)));
+    const remove = have.filter((id) => !want.includes(id) && live.includes(id));
     if (recorded.kind === 'malformed') {
       const left = live.filter((id) => !want.includes(id));
       if (left.length > 0) {
@@ -490,13 +522,15 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
       return this.waitForAvailable(physicalId, logicalId, mask);
     }
     context?.markUnsettled?.('MiddleboxAttachmentIds');
-    await this.ec2Client.send(
+    const client = await this.getSingleSendClient();
+    await client.send(
       new ModifyTransitGatewayMeteringPolicyCommand({
         TransitGatewayMeteringPolicyId: physicalId,
         ...(add.length > 0 && { AddMiddleboxAttachmentIds: add }),
         ...(remove.length > 0 && { RemoveMiddleboxAttachmentIds: remove }),
       })
     );
+    if (add.length > 0) context?.markAttempted?.('MiddleboxAttachmentIds', add);
     return this.waitForAvailable(physicalId, logicalId, mask);
   }
 
@@ -583,6 +617,49 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
     const tags = readbackEc2Tags(policy.Tags, properties, undefined);
     if (tags !== undefined) result['Tags'] = tags;
     return result;
+  }
+
+  /** Leaves out the attachments no template of this stack named, so convergence keeps them. */
+  async readUnsettled(
+    physicalId: string,
+    logicalId: string,
+    resourceType: string,
+    names: ReadonlySet<string>,
+    recordedProperties?: Record<string, unknown>,
+    desiredProperties?: Record<string, unknown>,
+    attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>
+  ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
+    const key = 'MiddleboxAttachmentIds';
+    const live = await this.readCurrentState(physicalId, logicalId, resourceType, {
+      ...recordedProperties,
+      [key]: [],
+    });
+    if (live === undefined || live === RESOURCE_NOT_FOUND || !names.has(key)) return live;
+    const named = new Set([
+      ...[...(attemptedItems?.get(key) ?? [])].filter(isUsableAttemptedName),
+      ...usableIds(recordedProperties?.[key]),
+      ...usableIds(desiredProperties?.[key]),
+    ]);
+    const held = usableIds((live as Record<string, unknown>)[key]);
+    return { ...live, [key]: held.filter((id) => named.has(id)) };
+  }
+
+  /** A failed read keeps the list unsettled. Tags do not move with `State`. */
+  async unsettledInTransition(
+    physicalId: string,
+    _logicalId: string,
+    _resourceType: string,
+    names: ReadonlySet<string>
+  ): Promise<ReadonlySet<string>> {
+    const key = 'MiddleboxAttachmentIds';
+    if (!names.has(key)) return new Set();
+    try {
+      const policy = await this.describe(physicalId);
+      return policy === undefined || policy.State === 'available' ? new Set() : new Set([key]);
+    } catch (error) {
+      rethrowIfThrottled(error);
+      return new Set([key]);
+    }
   }
 
   async readResourceAbsence(

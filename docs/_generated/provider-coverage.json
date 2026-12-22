@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T13:34:08.936Z",
+  "generatedAt": "2026-12-22T11:59:12.550Z",
   "summary": {
     "tier1Count": 154,
-    "tier2Count": 1714,
+    "tier2Count": 1715,
     "tier3Count": 324,
-    "totalCount": 2192
+    "totalCount": 2193
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -1504,6 +1504,7 @@
     "AWS::ResilienceHub::App",
     "AWS::ResilienceHub::ResiliencyPolicy",
     "AWS::ResilienceHubV2::Policy",
+    "AWS::ResilienceHubV2::ScoringConfiguration",
     "AWS::ResilienceHubV2::Service",
     "AWS::ResilienceHubV2::ServiceFunction",
     "AWS::ResilienceHubV2::System",

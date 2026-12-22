@@ -3935,6 +3935,11 @@
       "evidence": "ServiceIdentifier minted per create within EnvironmentIdentifier, ApplicationIdentifier; many per parent, no shared slot (inferred)"
     },
     {
+      "type": "AWS::ResilienceHubV2::ScoringConfiguration",
+      "verdict": "refuses",
+      "evidence": "Id is AccountId; one per account and Region, and a second create is refused AlreadyExists with the held values unchanged (measured, #8891)"
+    },
+    {
       "type": "AWS::ResilienceHubV2::ServiceFunction",
       "verdict": "minted-id",
       "evidence": "ServiceFunctionId minted per create within ServiceArn; many per parent, no shared slot (inferred)"

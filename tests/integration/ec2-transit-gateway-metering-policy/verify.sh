@@ -81,10 +81,6 @@ cleanup() {
   set -eu
 }
 
-trap cleanup EXIT
-trap '(exit 130); cleanup; exit 130' INT
-trap '(exit 143); cleanup; exit 143' TERM
-
 if [ -z "${STATE_BUCKET:-}" ]; then
   echo "FAIL: STATE_BUCKET env var is required" >&2
   exit 1
@@ -93,6 +89,10 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   echo "FAIL: local binary not built at ${LOCAL_DIST} — run 'vp run build' from repo root first" >&2
   exit 1
 fi
+
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
 
 echo "==> Installing fixture deps"
 if [ ! -d node_modules ]; then
@@ -112,10 +112,10 @@ policy() { # usage: policy <policy id> <JMESPath under the policy>
     --transit-gateway-metering-policy-ids "$1" \
     --query "TransitGatewayMeteringPolicies[0].$2" --output text
 }
-user_tags() { # sorted Key=Value list of the policy's own tags
+user_tags() { # sorted Key=Value list of the policy's own tags, `none` when there is none
   aws ec2 describe-transit-gateway-metering-policies --region "${REGION}" \
     --transit-gateway-metering-policy-ids "$1" --output json |
-    jq -r '[.TransitGatewayMeteringPolicies[0].Tags[]? | select(.Key | startswith("aws:") | not) | "\(.Key)=\(.Value)"] | sort | join(",")'
+    jq -r '[.TransitGatewayMeteringPolicies[0].Tags[]? | select(.Key | startswith("aws:") | not) | "\(.Key)=\(.Value)"] | sort | if length == 0 then "none" else join(",") end'
 }
 entry_payer() { # MeteredAccount of rule 10 on the policy
   aws ec2 get-transit-gateway-metering-policy-entries --region "${REGION}" \
@@ -128,6 +128,30 @@ record() { # usage: record <jq path under the Policy record>
 output() { state_json | jq -r --arg key "$1" '.outputs[$key] // ""'; }
 expect() { # usage: expect <what> <actual> <expected>
   [ "$2" = "$3" ] || { echo "FAIL: $1 is '$2', expected '$3'" >&2; exit 1; }
+}
+deleted_or_gone() {
+  local desc="$1" query="$2" out state i
+  shift 2
+  [ "${1:-}" = "aws" ] || { echo "FAIL: deleted_or_gone: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  for i in $(seq 1 60); do
+    if out="$("$@" --query "${query}" --output text 2>&1)"; then
+      state="${out}"
+      case "${state}" in
+        deleted | None) echo "    ${desc}: state=${state} (gone)"; return 0 ;;
+      esac
+      echo "    ${desc}: state=${state}, waiting (${i}/60)"
+    else
+      if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+        echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+        exit 1
+      fi
+      echo "    ${desc}: NotFound (gone)"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "FAIL: ${desc} still exists after destroy (last state: ${state})" >&2
+  exit 1
 }
 expect_drift_rc() { # usage: expect_drift_rc <rc> <when>
   local rc=0
@@ -172,6 +196,8 @@ expect "the policy id after the update" "$(record physicalId)" "${ID}"
 expect "the layer after the update" "$(record provisionedBy)" sdk
 expect "the live middlebox list" "$(policy "${ID}" 'MiddleboxAttachmentIds')" "${ATTACHMENT_TWO}"
 expect "the live tags" "$(user_tags "${ID}")" "added=yes,stage=updated"
+LIVE_EFFECTIVE="$(policy "${ID}" UpdateEffectiveAt)"
+expect "output PolicyEffectiveAt after the update" "$(output PolicyEffectiveAt | cut -c1-19)" "$(cut -c1-19 <<<"${LIVE_EFFECTIVE}")"
 
 echo "==> Phase 2b: a middlebox attachment removed out of band is drift, and --revert puts it back"
 aws ec2 modify-transit-gateway-metering-policy --region "${REGION}" \
@@ -187,7 +213,7 @@ echo "==> Phase 3: remove MiddleboxAttachmentIds and Tags"
 deploy_phase removal
 expect "the policy id after the removal" "$(record physicalId)" "${ID}"
 expect "the middlebox count after the removal" "$(policy "${ID}" 'length(MiddleboxAttachmentIds)')" 0
-expect "the tags after the removal" "$(user_tags "${ID}")" ""
+expect "the tags after the removal" "$(user_tags "${ID}")" none
 expect "output PolicyState" "$(output PolicyState)" available
 expect_drift_rc 0 "after the removal"
 
@@ -196,12 +222,13 @@ aws ec2 modify-transit-gateway-metering-policy --region "${REGION}" \
   --transit-gateway-metering-policy-id "${ID}" \
   --add-middlebox-attachment-ids "${ATTACHMENT_ONE}" >/dev/null
 aws ec2 create-tags --region "${REGION}" --resources "${ID}" --tags Key=manual,Value=yes
+expect "the tags set out of band" "$(user_tags "${ID}")" manual=yes
 expect "the middlebox list set out of band" "$(policy "${ID}" 'MiddleboxAttachmentIds')" "${ATTACHMENT_ONE}"
 expect_drift_rc 1 "after the out-of-band additions"
 CDKD_TEST_PHASE=removal node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 expect "the middlebox count after the revert" "$(policy "${ID}" 'length(MiddleboxAttachmentIds)')" 0
-expect "the tags after the revert" "$(user_tags "${ID}")" ""
+expect "the tags after the revert" "$(user_tags "${ID}")" none
 
 echo "==> Phase 4: move the policy to the second gateway (a replacement, its entry included)"
 deploy_phase replace
@@ -218,12 +245,12 @@ CDKD_TEST_PHASE=replace node "${LOCAL_DIST}" destroy "${STACK}" \
 assert_gone "policy ${NEW_ID} still exists after destroy" \
   aws ec2 describe-transit-gateway-metering-policies --region "${REGION}" --transit-gateway-metering-policy-ids "${NEW_ID}"
 for GATEWAY in "${GATEWAY_A}" "${GATEWAY_B}"; do
-  # EC2 lists a deleted gateway for a while.
-  if ! gone_probe aws ec2 describe-transit-gateways --region "${REGION}" --transit-gateway-ids "${GATEWAY}"; then
-    expect "gateway ${GATEWAY} after destroy" "$(aws ec2 describe-transit-gateways --region "${REGION}" \
-      --transit-gateway-ids "${GATEWAY}" --query 'TransitGateways[0].State' --output text)" deleted
-  fi
+  deleted_or_gone "transit gateway ${GATEWAY}" 'TransitGateways[0].State' \
+    aws ec2 describe-transit-gateways --transit-gateway-ids "${GATEWAY}" --region "${REGION}"
 done
+VPCS_LEFT="$(aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Values=${STACK}-vpc" \
+  --query 'length(Vpcs)' --output text)"
+expect "the count of VPCs left after destroy" "${VPCS_LEFT}" 0
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 echo "[verify] PASS — metering policy created, updated, cleared, replaced and destroyed through the SDK provider"

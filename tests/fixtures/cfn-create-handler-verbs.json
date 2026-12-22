@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-19",
+  "generatedAt": "2026-12-22",
   "createVerbs": {
     "AWS::ACMPCA::Certificate": ["acm-pca:Issue"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:Create"],
@@ -1463,6 +1463,7 @@
     "AWS::ResilienceHub::App": ["iam:Pass","resiliencehub:Add","resiliencehub:Create","resiliencehub:Publish","resiliencehub:Put"],
     "AWS::ResilienceHub::ResiliencyPolicy": ["resiliencehub:Create"],
     "AWS::ResilienceHubV2::Policy": ["kms:Create","kms:Decrypt","kms:Encrypt","kms:Generate","kms:Retire","resiliencehub:Create"],
+    "AWS::ResilienceHubV2::ScoringConfiguration": ["resiliencehub:Put"],
     "AWS::ResilienceHubV2::Service": ["iam:Pass","kms:Create","kms:Decrypt","kms:Encrypt","kms:Generate","kms:Retire","resiliencehub:Create"],
     "AWS::ResilienceHubV2::ServiceFunction": ["resiliencehub:Create"],
     "AWS::ResilienceHubV2::System": ["kms:Create","kms:Decrypt","kms:Encrypt","kms:Generate","kms:Retire","resiliencehub:Create"],

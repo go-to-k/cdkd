@@ -5,15 +5,19 @@ import {
   DeleteTagsCommand,
   DeleteTransitGatewayMeteringPolicyCommand,
   DescribeTransitGatewayMeteringPoliciesCommand,
+  EC2Client,
   ModifyTransitGatewayMeteringPolicyCommand,
 } from '@aws-sdk/client-ec2';
 
 const mockSend = vi.hoisted(() => vi.fn());
 const mockRegion = vi.hoisted(() => vi.fn());
 const mockWarn = vi.hoisted(() => vi.fn());
+const realClient = vi.hoisted(() => ({ current: undefined as unknown }));
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
-  getAwsClients: () => ({ ec2: { send: mockSend, config: { region: mockRegion } } }),
+  getAwsClients: () => ({
+    ec2: realClient.current ?? { send: mockSend, config: { region: mockRegion } },
+  }),
 }));
 vi.mock('../../../src/utils/logger.js', async (original) => {
   const logger = { debug: () => {}, info: () => {}, warn: mockWarn, error: () => {} };
@@ -27,6 +31,20 @@ import { EC2TransitGatewayMeteringPolicyProvider } from '../../../src/provisioni
 import { hasCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { isNameCollisionError } from '../../../src/deployment/retryable-errors.js';
 import { RESOURCE_NOT_FOUND, type UpdateContext } from '../../../src/types/resource.js';
+import {
+  CreatedResourceSink,
+  collectCreatedResources,
+  reportedCreatedResource,
+} from '../../../src/provisioning/created-resource-sink.js';
+import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+  isInterruptedWaitError,
+} from '../../../src/provisioning/interrupt-watch.js';
+import { withRetry } from '../../../src/deployment/retry.js';
+import { withStackRecords } from '../../../src/deployment/stack-records-scope.js';
+import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
+import type { ResourceState } from '../../../src/types/state.js';
 import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
 
 const TYPE = 'AWS::EC2::TransitGatewayMeteringPolicy';
@@ -57,6 +75,15 @@ const shape = (State: string) => ({
 });
 
 function fakeEc2(command: unknown): unknown {
+  const input = (command as { input: Record<string, unknown> }).input;
+  const named = [
+    input['TransitGatewayMeteringPolicyId'],
+    (input['TransitGatewayMeteringPolicyIds'] as string[] | undefined)?.[0],
+    (input['Resources'] as string[] | undefined)?.[0],
+  ].find((id) => id !== undefined);
+  const filtered = command instanceof DescribeTransitGatewayMeteringPoliciesCommand && named === undefined;
+  const creating = command instanceof CreateTransitGatewayMeteringPolicyCommand;
+  if (!creating && !filtered && named !== ID) throw notFound();
   if (command instanceof CreateTransitGatewayMeteringPolicyCommand) {
     if (live !== undefined) throw awsError('MeteringPolicyLimitExceeded', 'already exists');
     live = {
@@ -190,6 +217,92 @@ describe('create', () => {
     });
   });
 
+  const collide = (records: [string, string][], logicalId = 'Policy') => {
+    live = { middleboxes: [], tags: {} };
+    const view = records.map(
+      ([id, physicalId]) => [id, { resourceType: TYPE, physicalId } as ResourceState] as const
+    );
+    return withStackRecords({ live: () => view, survivors: () => view }, () =>
+      provider()
+        .create(logicalId, TYPE, { TransitGatewayId: GATEWAY })
+        .then(
+          () => '',
+          (e: unknown) => (e as Error).message
+        )
+    );
+  };
+
+  it("never offers this stack's own policy for deletion or import", async () => {
+    const renamed = await collide([['OldPolicy', ID]]);
+    expect(renamed).toContain('It is OldPolicy of this same stack');
+    expect(renamed).toContain('Do not delete or import the policy.');
+    const replaced = await collide([['Policy', ID]]);
+    expect(replaced).toContain('Deploy its removal, then add it again.');
+    for (const text of [renamed, replaced]) expect(text).not.toContain('--resource');
+    expect(await collide([['Other', 'tgw-mp-1']])).toContain(`--resource Policy=${ID}`);
+  });
+
+  it('keeps the refusal when the holder is on its way out or cannot be looked up', async () => {
+    states = ['deleting'];
+    expect(await collide([])).toMatch(/allows only one\.$/);
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof DescribeTransitGatewayMeteringPoliciesCommand) throw awsError('Other');
+      return fakeEc2(command);
+    });
+    expect(await collide([])).toMatch(/MeteringPolicyLimitExceeded.* allows only one\.$/);
+  });
+
+  it('is not created twice when only the read after it is denied', async () => {
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof DescribeTransitGatewayMeteringPoliciesCommand) {
+        throw awsError('UnauthorizedOperation', 'You are not authorized to perform this operation.');
+      }
+      return fakeEc2(command);
+    });
+    await expect(
+      withRetry(
+        () => provider().create('Policy', TYPE, { TransitGatewayId: GATEWAY }),
+        'Policy',
+        { maxRetries: 2, initialDelayMs: 0 }
+      )
+    ).rejects.toThrow('UnauthorizedOperation');
+    expect(sent(CreateTransitGatewayMeteringPolicyCommand)).toHaveLength(1);
+  });
+
+  it('reports the id before the wait, so an interrupted deploy keeps it', async () => {
+    let reported: unknown;
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof DescribeTransitGatewayMeteringPoliciesCommand) {
+        reported = reportedCreatedResource('Policy', TYPE);
+      }
+      return fakeEc2(command);
+    });
+    await collectCreatedResources(new CreatedResourceSink('Policy', TYPE), () =>
+      provider().create('Policy', TYPE, { TransitGatewayId: GATEWAY })
+    );
+    expect(JSON.stringify(reported)).toContain(ID);
+  });
+
+  it('stops the wait on Ctrl-C, the policy marked as created', async () => {
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    try {
+      states = ['pending', 'pending', 'pending'];
+      const p = provider();
+      p.policyWait.sleep = () => {
+        process.emit('SIGINT');
+        return Promise.resolve();
+      };
+      const error = await p
+        .create('Policy', TYPE, { TransitGatewayId: GATEWAY })
+        .catch((e: unknown) => e);
+      expect(isInterruptedWaitError(error)).toBe(true);
+      expect(hasCreatedBeforeFailure(error)).toBe(true);
+    } finally {
+      disarmInterruptWatchForTests();
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+    }
+  });
+
   it('marks the policy as created when the wait fails', async () => {
     states = ['deleting'];
     const error = await provider()
@@ -208,12 +321,15 @@ describe('create', () => {
     );
   });
 
-  it('keeps polling through a throttled read', async () => {
+  it.each([
+    ['a throttled read', () => awsError('RequestLimitExceeded', 'Request limit exceeded.')],
+    ['a 5xx', () => Object.assign(awsError('InternalError'), { $metadata: { httpStatusCode: 500 } })],
+  ])('keeps polling through %s', async (_name, failure) => {
     let first = true;
     mockSend.mockImplementation(async (command: unknown) => {
       if (command instanceof DescribeTransitGatewayMeteringPoliciesCommand && first) {
         first = false;
-        throw awsError('RequestLimitExceeded', 'Request limit exceeded.');
+        throw failure();
       }
       return fakeEc2(command);
     });
@@ -269,11 +385,51 @@ describe('update', () => {
     expect(live.middleboxes).toEqual(['att-manual']);
   });
 
-  it('after a failed change, makes the live list the declared one', async () => {
-    live = { middleboxes: ['att-1', 'att-new'], tags: {} };
-    const bag = { MiddleboxAttachmentIds: ['att-1'] };
-    await update(bag, bag, { unsettledProperties: new Set(['MiddleboxAttachmentIds']) });
-    expect(live.middleboxes).toEqual(['att-1']);
+  it('converges a failed change without touching an attachment added by hand (#5498)', async () => {
+    live = { middleboxes: ['att-1', 'att-manual'], tags: {} };
+    const attempted: [string, readonly string[]][] = [];
+    await update(
+      { MiddleboxAttachmentIds: ['att-new'] },
+      { MiddleboxAttachmentIds: ['att-1'] },
+      { markAttempted: (path, items) => attempted.push([path, items]) }
+    );
+    expect(attempted).toEqual([['MiddleboxAttachmentIds', ['att-new']]]);
+    // The deploy failed later; the next one goes back to att-1.
+    const recorded = { TransitGatewayId: GATEWAY, MiddleboxAttachmentIds: ['att-1'] };
+    const names = new Set(['MiddleboxAttachmentIds']);
+    const previous = await settleUnsettledPrevious({
+      provider: provider(),
+      logicalId: 'Policy',
+      physicalId: ID,
+      resourceType: TYPE,
+      recordedProperties: recorded,
+      previous: recorded,
+      desired: recorded,
+      names,
+      attemptedItems: new Map([['MiddleboxAttachmentIds', new Set(['att-new'])]]),
+    });
+    expect(previous['MiddleboxAttachmentIds']).toEqual(['att-new']);
+    const result = await provider().update('Policy', ID, TYPE, recorded, previous, {
+      unsettledProperties: names,
+    });
+    expect(live.middleboxes).toEqual(['att-manual', 'att-1']);
+    expect(result.attributes).toMatchObject({ State: 'available' });
+  });
+
+  it('refuses to converge while EC2 is still changing the list, or it cannot be read', async () => {
+    live = { middleboxes: [], tags: {} };
+    const moving = (...names: string[]) =>
+      provider().unsettledInTransition(ID, 'Policy', TYPE, new Set(names));
+    states = ['modifying'];
+    expect(await moving('MiddleboxAttachmentIds', 'Tags')).toEqual(
+      new Set(['MiddleboxAttachmentIds'])
+    );
+    expect(await moving('MiddleboxAttachmentIds')).toEqual(new Set());
+    expect(await moving('Tags')).toEqual(new Set());
+    mockSend.mockRejectedValueOnce(awsError('UnauthorizedOperation'));
+    expect(await moving('MiddleboxAttachmentIds')).toEqual(new Set(['MiddleboxAttachmentIds']));
+    mockSend.mockRejectedValueOnce(awsError('RequestLimitExceeded', 'Request limit exceeded.'));
+    await expect(moving('MiddleboxAttachmentIds')).rejects.toThrow('Request limit exceeded');
   });
 
   it('only adds, and says so, when the recorded list is unreadable', async () => {
@@ -351,6 +507,47 @@ describe('update', () => {
   });
 });
 
+it('sends create and modify through a client that does not repeat a 5xx', async () => {
+  const shared = new EC2Client({ region: 'eu-west-1' });
+  const via = new Map<string, EC2Client>();
+  const send = vi.spyOn(EC2Client.prototype, 'send').mockImplementation(async function (
+    this: EC2Client,
+    command: unknown
+  ) {
+    via.set((command as object).constructor.name, this);
+    return fakeEc2(command);
+  } as never);
+  realClient.current = shared;
+  try {
+    const p = provider();
+    await p.create('Policy', TYPE, { TransitGatewayId: GATEWAY });
+    const bag = { TransitGatewayId: GATEWAY };
+    await p.update('Policy', ID, TYPE, { ...bag, MiddleboxAttachmentIds: ['att-1'] }, bag);
+  } finally {
+    realClient.current = undefined;
+    send.mockRestore();
+  }
+  expect(via.get('DescribeTransitGatewayMeteringPoliciesCommand')).toBe(shared);
+  for (const name of ['Create', 'Modify']) {
+    const client = via.get(`${name}TransitGatewayMeteringPolicyCommand`)!;
+    expect(client).not.toBe(shared);
+    expect(await client.config.region()).toBe('eu-west-1');
+    const strategy = (await client.config.retryStrategy()) as unknown as {
+      acquireInitialRetryToken: (scope: string) => Promise<unknown>;
+      refreshRetryTokenForRetry: (token: unknown, info: unknown) => Promise<unknown>;
+    };
+    const token = await strategy.acquireInitialRetryToken('');
+    const serverError = Object.assign(new Error('InternalError'), {
+      name: 'InternalError',
+      $fault: 'server',
+      $metadata: { httpStatusCode: 500 },
+    });
+    await expect(
+      strategy.refreshRetryTokenForRetry(token, { error: serverError, errorType: 'SERVER_ERROR' })
+    ).rejects.toThrow('no SDK retry of a 5xx');
+  }
+});
+
 describe('delete', () => {
   const remove = (expectedRegion = 'us-east-1') =>
     provider().delete('Policy', ID, TYPE, undefined, { expectedRegion });
@@ -403,6 +600,14 @@ describe('reads', () => {
     live = { middleboxes: [], tags: {} };
     states = ['available', 'deleting', 'deleted'];
     expect([await absent(ID), await absent(ID), await absent(ID)]).toEqual([false, false, true]);
+    mockSend.mockResolvedValueOnce({});
+    expect(await absent(ID)).toBeUndefined();
+    mockSend.mockResolvedValueOnce({ TransitGatewayMeteringPolicies: [] });
+    expect(await absent(ID)).toBe(true);
+    mockSend.mockResolvedValueOnce({
+      TransitGatewayMeteringPolicies: [{ TransitGatewayMeteringPolicyId: 'tgw-mp-1' }],
+    });
+    expect(await absent(ID)).toBeUndefined();
   });
 
   it('imports only a live policy named by --resource', async () => {
