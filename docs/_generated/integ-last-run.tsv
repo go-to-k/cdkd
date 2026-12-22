@@ -291,7 +291,7 @@ export	2026-12-21T12:07:15Z	PASS	872	verify.sh	#8816 sha 8a307fb21 masked ApiKey
 export-common-shapes	2026-12-15T13:42:43Z	PASS	315	verify.sh	862a2ecf9 rc ok, orph clean
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
 export-nested-stack	2026-12-20T15:49:55Z	PASS	230	verify.sh	CFn deleted child and parent, orph clean
-fallback-recreate-children	2026-12-22T05:48:41Z	PASS	152	verify.sh	rc ok, orph clean
+fallback-recreate-children	2026-12-22T06:16:03Z	PASS	150	verify.sh	rc ok, destroy 0 errors, orph clean
 fifo-sqs-event-source	2026-12-20T02:04:30Z	PASS	205	verify.sh	rc ok, orph clean; removed MaximumMessageSize reads 1048576 (#8686)
 final-snapshot-delete-parameters	2026-12-09T05:52:32Z	FAIL	7321	verify.sh	rc=143 watchdog fired during cleanup after deploy failed: ElastiCache serverless Cache/RemovedCache NotStabilized (create-failed, AWS side) twice (runs 6939s, 7321s); 0 orphans after manual state purge; destroy arm not reached; RDS-only copy (no ElastiCache/MemoryDB/Redshift) PASS 1788s with every Source/Replica assert, main-src probe RED at the Source refusal
 firehose-iceberg-destination	2026-12-22T04:33:40Z	PASS	196	verify.sh	rc ok, orph clean
