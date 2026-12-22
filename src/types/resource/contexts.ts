@@ -90,6 +90,9 @@ export interface UpdateContext extends SecretMaskingContext {
 
   unsettledItems?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
 
+  /** The previous side is what a failed update meant to send, not what AWS took. */
+  previousIsAttempted?: true | undefined;
+
   unsettledProperties?: ReadonlySet<string> | undefined;
 
   /** Unsettled only through an earlier failed update: the template still asks for the recorded value. */

@@ -378,8 +378,8 @@ export async function applyUpdateInIdLogScope(
       );
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
-    if (hasCcReadBackDefaultPaths(resourceType, patch)) {
-      const stale = staleCopiesPurpose(resourceType, patch);
+    if (hasCcReadBackDefaultPaths(resourceType, patch, cleanProperties)) {
+      const stale = staleCopiesPurpose(resourceType, patch, cleanProperties);
       if (stale !== undefined) await requireModelBeforeSend(idLog, stale);
       patch = withCcReadBackDefaultRemovals(
         resourceType,

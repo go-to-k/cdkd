@@ -223,6 +223,7 @@ describe('AWS::SSM::Document VersionName (#8876)', () => {
     expect(withCcReadBackDefaultRemovals(type, tags, {}, live)).toEqual(tags);
     expect(hasCcReadBackDefaultPaths(type, tags)).toBe(false);
     expect(hasCcReadBackDefaultPaths(type, content)).toBe(true);
+    expect(hasCcReadBackDefaultPaths(type, content, { VersionName: 'v2' })).toBe(false);
     expect(hasCcReadBackDefaultPaths('AWS::Connect::User', tags)).toBe(true);
   });
 });

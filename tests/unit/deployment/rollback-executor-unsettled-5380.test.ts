@@ -84,6 +84,8 @@ describe('--revert-failed converges what a failed deploy left unsettled (go-to-k
     expect(result.failures).toBe(0);
     expect(update).toHaveBeenCalledOnce();
     expect([...(seen?.unsettledProperties ?? [])]).toEqual([ENC]);
+    // go-to-k/cdkd#8876: the previous side is what the failed update meant to send.
+    expect(seen?.previousIsAttempted).toBe(true);
     expect(state.S).not.toHaveProperty('unsettledProperties');
   });
 
@@ -129,6 +131,7 @@ describe('the revert of a completed UPDATE converges what its previous record na
     const result = await replayRollback(ops, state, 'stack', ctxWith(update));
     expect(result.failures).toBe(0);
     expect([...(seen?.unsettledProperties ?? [])]).toEqual([ENC]);
+    expect(seen).not.toHaveProperty('previousIsAttempted');
     expect(state.S).not.toHaveProperty('unsettledProperties');
   });
 });

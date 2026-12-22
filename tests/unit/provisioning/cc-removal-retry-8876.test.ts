@@ -111,6 +111,13 @@ describe('removing EncryptionInfo again after a failed update (#8876)', () => {
     expect(result.leftUnsettled).toBeUndefined();
   });
 
+  it('withdraws an addition that failed after AWS took it, which no record holds', async () => {
+    await provider.update('R', 'id', TYPE, { ClusterName: 'c' }, live, {
+      unsettledProperties: new Set(['EncryptionInfo']),
+    });
+    expect((sent[0] as Array<{ op: string }>)[0]!.op).toBe('replace');
+  });
+
   it('leaves the removal plain when the template declared a create-only member', async () => {
     await retry({ EncryptionInTransit: { InCluster: true } });
     expect((sent[0] as unknown[])[0]).toEqual({ op: 'remove', path: '/EncryptionInfo' });
@@ -137,6 +144,25 @@ describe('removing PhoneConfig when the read model cannot be read (#8876)', () =
     const update = provider.update('R', 'id', TYPE, { Username: 'u' }, { Username: 'u', ...phone });
     await expect(update).rejects.toThrow('leave out AfterContactWorkConfigs');
     expect(sent).toEqual([]);
+  });
+
+  it('sends a PhoneConfig beside every copy the template declares', async () => {
+    const copies = {
+      AfterContactWorkConfigs: [],
+      AutoAcceptConfigs: [],
+      PersistentConnectionConfigs: [],
+      PhoneNumberConfigs: [],
+    };
+    const phone = { PhoneConfig: { PhoneType: 'SOFT_PHONE' } };
+    await provider.update('R', 'id', TYPE, { ...copies, ...phone }, copies);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('sends new content of an SSM document, whose stale name AWS refuses by itself', async () => {
+    const document = 'AWS::SSM::Document';
+    schema(['Id', 'Content', 'VersionName'], []);
+    await provider.update('R', 'id', document, { Content: { a: 2 } }, { Content: { a: 1 } });
+    expect(sent).toHaveLength(1);
   });
 
   it('sends an update of another property', async () => {

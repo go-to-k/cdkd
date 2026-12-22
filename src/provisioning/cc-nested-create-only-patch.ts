@@ -36,7 +36,10 @@ function isUnder(path: readonly string[], parent: readonly string[]): boolean {
   return path.length > parent.length && parent.every((segment, i) => path[i] === segment);
 }
 
-type RecordedValues = Pick<UpdateContext, 'unsettledRecordedValues' | 'unsettledForwardValues'>;
+type RecordedValues = Pick<
+  UpdateContext,
+  'unsettledProperties' | 'unsettledRecordedValues' | 'unsettledForwardValues'
+>;
 
 /** What AWS leaves beside the create-only members after the removal, measured on real AWS. */
 const REMOVED_HOLDER_DEFAULTS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
@@ -78,13 +81,14 @@ function markRemovedHolder(
     isUnder(path, tokens)
   );
   if (under.length === 0) return op;
-  // After a failed update the previous side holds what AWS answers, which nobody declared.
+  // After a failed update the previous side holds what AWS answers, not what a template declared.
   const key = tokens[0]!;
-  const declared = [context?.unsettledForwardValues, context?.unsettledRecordedValues].find(
-    (bag) => bag !== undefined && Object.hasOwn(bag, key)
-  );
-  if (under.some((path) => path.includes('*') || valueAt(declared ?? previous, path) !== undefined))
-    return op;
+  const declared = context?.unsettledProperties?.has(key)
+    ? [context.unsettledForwardValues, context.unsettledRecordedValues].find(
+        (bag) => bag !== undefined && Object.hasOwn(bag, key)
+      )
+    : previous;
+  if (under.some((path) => path.includes('*') || valueAt(declared, path) !== undefined)) return op;
   const marked = { ...op };
   REMOVED_HOLDERS.set(marked, tokens);
   return marked;

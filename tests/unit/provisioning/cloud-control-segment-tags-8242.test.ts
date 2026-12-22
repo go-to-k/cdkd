@@ -153,6 +153,16 @@ describe('Customer Profiles tag-only updates (#8242)', () => {
     }
   }
 
+  it("keeps another owner's tag when a rollback undoes a refused tag call (#8876)", async () => {
+    const mine = { Key: 'other', Value: 'mine' };
+    await provider.update('Segment', id, type, { ...base, Tags: [oldTag] }, { ...base, Tags: [oldTag, mine] }, {
+      replayingState: true,
+      previousIsAttempted: true,
+      unsettledProperties: new Set(['Tags']),
+    });
+    expect(tags.get('other')).toBe('keep');
+  });
+
   it('resends the desired tags when the previous write is unsettled', async () => {
     const same = { ...base, Tags: [oldTag] };
     native.mockRejectedValueOnce(new Error('resend rejected'));

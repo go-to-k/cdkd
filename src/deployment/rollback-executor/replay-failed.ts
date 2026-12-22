@@ -630,6 +630,7 @@ export async function replayFailedOperationsUnbound(
                   maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
                   expectedRegion: ctx.region,
                   replayingState: true,
+                  ...(attemptedBag !== undefined && { previousIsAttempted: true as const }),
                   recordedAttributes: current.attributes,
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),

@@ -17,6 +17,8 @@ export interface CcReadBackDefault {
   };
   readonly value?: unknown;
   readonly anyValueWhenUndeclared?: true;
+  /** Left in the patched model, AWS reports success and puts the old values back. */
+  readonly silentWhenKept?: true;
   /**
    * `pruneWhateverLive` is only for always-refused placeholders; else a prune can drop a real
    * value the template is changing to.
@@ -91,6 +93,7 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
       path: [key],
       anyValueWhenUndeclared: true as const,
       onlyWhenPatched: 'PhoneConfig',
+      silentWhenKept: true as const,
     })),
   ],
   'AWS::DynamoDB::GlobalTable': [
@@ -203,32 +206,37 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
 /** With a patch, false also where no entry applies to it, so the update needs no live read. */
 export function hasCcReadBackDefaultPaths(
   resourceType: string,
-  patch?: readonly JsonPatchOp[]
+  patch?: readonly JsonPatchOp[],
+  desired: Readonly<Record<string, unknown>> = {}
 ): boolean {
   if (!Object.prototype.hasOwnProperty.call(CC_READ_BACK_DEFAULT_PATHS, resourceType)) return false;
   return (
     patch === undefined ||
-    CC_READ_BACK_DEFAULT_PATHS[resourceType]!.some((entry) => appliesToPatch(entry, patch))
+    CC_READ_BACK_DEFAULT_PATHS[resourceType]!.some((entry) => appliesToPatch(entry, patch, desired))
   );
 }
 
-function appliesToPatch(entry: CcReadBackDefault, patch: readonly JsonPatchOp[]): boolean {
+function appliesToPatch(
+  entry: CcReadBackDefault,
+  patch: readonly JsonPatchOp[],
+  desired: Readonly<Record<string, unknown>>
+): boolean {
   const key = entry.onlyWhenPatched;
+  if (key === undefined) return true;
   return (
-    key === undefined || patch.some((op) => op.path === `/${key}` || op.path.startsWith(`/${key}/`))
+    desired[entry.path[0]!] === undefined &&
+    patch.some((op) => op.path === `/${key}` || op.path.startsWith(`/${key}/`))
   );
 }
 
-/**
- * For an entry a patch triggers, why the update needs the read model: without it the stale members
- * stay, and AWS can report success and put the old values back.
- */
+/** Why the update needs the read model, for an entry whose stale members AWS would keep silently. */
 export function staleCopiesPurpose(
   resourceType: string,
-  patch: readonly JsonPatchOp[]
+  patch: readonly JsonPatchOp[],
+  desired: Readonly<Record<string, unknown>>
 ): string | undefined {
   const entries = (CC_READ_BACK_DEFAULT_PATHS[resourceType] ?? []).filter(
-    (entry) => entry.onlyWhenPatched !== undefined && appliesToPatch(entry, patch)
+    (entry) => entry.silentWhenKept === true && appliesToPatch(entry, patch, desired)
   );
   if (entries.length === 0) return undefined;
   const members = entries.map((entry) => entry.path.join('.')).join(', ');
@@ -294,7 +302,7 @@ export function withCcReadBackDefaultRemovals(
   let requestModel: Record<string, unknown> | undefined;
   const extra: JsonPatchOp[] = [];
   for (const listed of defaults) {
-    if (!appliesToPatch(listed, patch)) continue;
+    if (!appliesToPatch(listed, patch, desired)) continue;
     const condition = listed.onlyWhen;
     if (condition) {
       requestModel ??= appliedModel(liveModel, patch);

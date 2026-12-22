@@ -262,23 +262,40 @@ describe('an attachment whose tags Cloud Control cannot change (#8876)', () => {
       expect(ga).not.toHaveBeenCalled();
     });
 
-    it("keeps another owner's tag when a rollback undoes an update that never set it", async () => {
+    // `rollback --revert-failed`: the previous side is what the failed update meant to send.
+    it.each([
+      ['another value', 'external', ['Name', 'Tags']],
+      ['the same value', 'mine', ['Name', 'Tags']],
+      ['another value, and the Cloud Control half failed', 'external', ['Name']],
+      ['the same value, and the Cloud Control half failed', 'mine', ['Name']],
+    ])("keeps another owner's tag with %s", async (_, owner, unsettled) => {
       const previous = bag('new', { a: 'old', owner: 'mine' });
-      live = { Name: 'new', tags: { a: 'old', owner: 'external' } };
+      live = { Name: 'new', tags: { a: 'old', owner } };
       await provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), previous, {
         replayingState: true,
-        unsettledProperties: new Set(['Name', 'Tags']),
+        previousIsAttempted: true,
+        unsettledProperties: new Set(unsettled),
       });
-      expect(live).toEqual({ Name: 'old', tags: { a: 'old', owner: 'external' } });
+      expect(live).toEqual({ Name: 'old', tags: { a: 'old', owner } });
     });
 
-    it('removes a tag the failed update did set', async () => {
+    it('removes a tag the failed update is recorded as having set', async () => {
       const previous = bag('new', { a: 'old', owner: 'mine' });
       live = { Name: 'new', tags: { a: 'old', owner: 'mine' } };
       await provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), previous, {
         replayingState: true,
+        previousIsAttempted: true,
         unsettledProperties: new Set(['Name', 'Tags']),
+        unsettledItems: new Map([['Tags', new Set(['owner'])]]),
       });
+      expect(live).toEqual({ Name: 'old', tags: { a: 'old' } });
+    });
+
+    it('removes the tags a successful update set, also one changed since', async () => {
+      live = { Name: 'new', tags: { a: 'old', owner: 'changed' } };
+      const previous = bag('new', { a: 'old', owner: 'mine' });
+      const context = { replayingState: true };
+      await provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), previous, context);
       expect(live).toEqual({ Name: 'old', tags: { a: 'old' } });
     });
 
