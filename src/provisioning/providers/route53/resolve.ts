@@ -86,7 +86,7 @@ export async function resolveHostedZoneId(
           : zones.length > 0 || response.IsTruncated !== true);
     } catch (error) {
       lookupFailed = true;
-      // The thrown message is persisted to deployments.jsonl, so it shows only the class of an
+      // The thrown message is persisted to deployments/*.jsonl, so it shows only the class of an
       // AWS-authored failure.
       const failure = describeAwsFailure(error);
       lookupErrorMessage = failure.detail;
