@@ -753,17 +753,8 @@ export interface ResourceProvider {
    * direction, but do not strip anything you would be unwilling to see removed
    * from the state record.
    *
-   * Same CC-API-fallback caveat as {@link getDriftUnknownPaths} and
-   * {@link getDriftUnorderedPaths}: when the type has no `readCurrentState`,
-   * the AWS side comes from the Cloud Control fallback while THIS method is
-   * still the registry provider's, so the bag may not be the shape the
-   * provider's own readback would produce. Shape-guard before descending
-   * rather than assume — an `Array.isArray` / `typeof` test on the value you
-   * intend to rewrite is the whole guard.
-   *
-   * @param resourceType e.g. `AWS::DynamoDB::Table`
-   * @param properties one comparison side (baseline or AWS-current)
-   * @returns the canonicalized bag, or the input unchanged
+   * Same CC-API-fallback caveat as {@link getDriftUnknownPaths}: shape-guard
+   * (`Array.isArray` / `typeof`) before descending.
    */
   canonicalizeDriftProperties?(
     resourceType: string,
@@ -803,13 +794,8 @@ export interface ResourceProvider {
    * NOTHING, leaving the difference visible: the GlobalTable provider's KMS
    * `DescribeKey` for a replica key on the AWS managed key (issue #5790).
    *
-   * @param resourceType e.g. `AWS::DynamoDB::GlobalTable`
-   * @param baseline the drift baseline (`observedProperties`, else `properties`)
-   * @param aws the AWS-current readback
-   * @param properties the resource's recorded `properties` (the template
-   *   intent), the same bag `getDriftUnknownPaths` and `readCurrentState`
-   *   receive, for a rule keyed on what the template declared. May be `{}`.
-   * @returns the two canonicalized bags
+   * @param baseline `observedProperties`, else `properties`
+   * @param properties the recorded template intent; may be `{}`
    */
   canonicalizeDriftPair?(
     resourceType: string,
@@ -819,15 +805,12 @@ export interface ResourceProvider {
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }>;
 
   /**
-   * The readback with each member that is UNSET on both sides spelled as the
-   * baseline spells it (go-to-k/cdkd#8845): a service that cannot delete a
-   * member reads a cleared one back as a value (`''`, a default, a disabled
-   * block), not as absent. Decide from BOTH sides: a member the baseline sets
-   * must stay compared, since a template baseline is walked by its own members
-   * only and dropping one there hides the drift. Never rewrites the baseline.
-   * PURE, non-mutating, by identity when nothing applies. Applied last, after
-   * {@link canonicalizeDriftPair}, and again when `drift --revert` checks what
-   * AWS holds against what it sent.
+   * `aws` with each member that is UNSET on both sides spelled as `baseline`
+   * spells it (go-to-k/cdkd#8845), for a service that reads a cleared member
+   * back as a value (`''`, a default, a disabled block). A member the baseline
+   * sets must stay compared. PURE, non-mutating, by identity when nothing
+   * applies. Applied after {@link canonicalizeDriftPair}, and when
+   * `drift --revert` checks what AWS holds against what it sent.
    */
   spellUnsetAsBaseline?(
     resourceType: string,

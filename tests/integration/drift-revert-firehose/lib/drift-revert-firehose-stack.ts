@@ -106,14 +106,6 @@ export class DriftRevertFirehoseStack extends cdk.Stack {
       });
       splunk.node.addDependency(legacyRole);
 
-      // go-to-k/cdkd#8848: the legacy S3 shape recorded without a snapshot; AWS
-      // reads it back as ExtendedS3.
-      const bare = new firehose.CfnDeliveryStream(this, 'LegacyBare', {
-        deliveryStreamType: 'DirectPut',
-        s3DestinationConfiguration: { ...legacyDest, prefix: 'bare/' },
-      });
-      bare.node.addDependency(legacyRole);
-
       // The HttpEndpoint readback dropped the S3 backup outright (same issue).
       const http = new firehose.CfnDeliveryStream(this, 'HttpEndpoint', {
         deliveryStreamType: 'DirectPut',

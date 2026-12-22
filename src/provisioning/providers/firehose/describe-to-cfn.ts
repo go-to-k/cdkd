@@ -224,31 +224,6 @@ export function moveLegacyS3DescriptionInBaseline(
 }
 
 /**
- * go-to-k/cdkd#8848: AWS describes every S3 stream with both shapes and the
- * read reports the extended one, so a TEMPLATE baseline (no observed snapshot)
- * declaring the legacy `S3DestinationConfiguration` holds a key no readback
- * returns. Move it to the key the readback uses: every legacy member exists
- * there under the same name. Applied to the drift BASELINE, so
- * `drift --revert` sends it as that shape too. Returns the input by identity
- * when nothing applies.
- */
-export function asExtendedS3Baseline(
-  baseline: Record<string, unknown>,
-  aws: Record<string, unknown>
-): Record<string, unknown> {
-  const { S3DestinationConfiguration: legacy, ...rest } = baseline;
-  if (
-    !isPlainRecord(legacy) ||
-    baseline['ExtendedS3DestinationConfiguration'] !== undefined ||
-    aws['S3DestinationConfiguration'] !== undefined ||
-    !isPlainRecord(aws['ExtendedS3DestinationConfiguration'])
-  ) {
-    return baseline;
-  }
-  return { ...rest, ExtendedS3DestinationConfiguration: legacy };
-}
-
-/**
  * Map RedshiftDestinationDescription → CFn RedshiftDestinationConfiguration.
  *
  * Redshift carries a nested S3DestinationDescription (deprecated shape)

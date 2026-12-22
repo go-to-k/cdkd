@@ -132,6 +132,10 @@ function merge(live: Bag, update: Bag): Bag {
     const name = CFN_NAME[key] ?? key;
     const held = out[name];
     out[name] = isBag(value) && isBag(held) ? merge(held, value) : value;
+    // Measured: a processing block switched off keeps no processor.
+    if (name === 'ProcessingConfiguration' && isBag(value) && value['Enabled'] === false) {
+      out[name] = { Enabled: false, Processors: [] };
+    }
   }
   return out;
 }
@@ -221,6 +225,14 @@ describe('drift --revert clears a Firehose member set outside cdkd (#8845)', () 
     for (const destination of DESTINATIONS) {
       expect(s3Blocks(destination).length).toBeGreaterThan(0);
     }
+    const members = (paths: string[]): Set<string> => new Set(paths.map((p) => p.split('.').pop()!));
+    expect(members(CASES.map((c) => c.path))).toEqual(
+      new Set([...Object.keys(S3_MEMBERS), ...Object.keys(LOGGING_MEMBERS)])
+    );
+    const logging = DESTINATIONS.flatMap((destination) =>
+      SCHEMA.nestedPropertyPaths[destination]!.filter((p) => /CloudWatchLoggingOptions\./.test(p))
+    );
+    expect(members(logging)).toEqual(new Set(['Enabled', ...Object.keys(LOGGING_MEMBERS)]));
   });
 
   it('knows every member of every S3 block: cleared, always read back, or a placeholder block', () => {
@@ -295,10 +307,63 @@ describe('drift --revert clears a Firehose member set outside cdkd (#8845)', () 
     });
     expect(sent['ProcessingConfiguration']).toEqual({ Enabled: false });
     const after = merge(live, sent);
-    // Measured: AWS keeps the disabled block, with no processor left.
-    after['ProcessingConfiguration'] = { Enabled: false, Processors: [] };
     expect(await driftPaths(destination, after, { observed: desired })).toEqual([]);
     expect(unapplied(destination, desired, after)).toEqual([]);
+  });
+
+  it.each(CASES)(
+    'a $destination $path the template declares and the baseline lacks is not cleared',
+    async ({ destination, path, value }) => {
+      const desired = baseline(destination);
+      const live = setAt(desired, path, value);
+      const sent = await sentUpdate(destination, desired, live, {
+        desiredFromAwsReadback: true,
+        revertTemplateProperties: { [destination]: live },
+      });
+      expect(merge(live, sent)).toEqual(live);
+    }
+  );
+
+  it('does not turn off logging or processing the template declares and the baseline lacks', async () => {
+    const destination = 'SplunkDestinationConfiguration';
+    const desired = baseline(destination);
+    delete desired['CloudWatchLoggingOptions'];
+    const live = {
+      ...desired,
+      CloudWatchLoggingOptions: { Enabled: true, ...LOGGING_MEMBERS },
+      ProcessingConfiguration: { Enabled: true, Processors: [{ Type: 'Lambda' }] },
+    };
+    const sent = await sentUpdate(destination, desired, live, {
+      desiredFromAwsReadback: true,
+      revertTemplateProperties: { [destination]: live },
+    });
+    expect(merge(live, sent)).toEqual(live);
+  });
+
+  it('sends no processing block for one already off, nor its own spelling on ExtendedS3', async () => {
+    const off = { ProcessingConfiguration: { Enabled: false, Processors: [] } };
+    const on = { ProcessingConfiguration: { Enabled: true, Processors: [{ Type: 'Lambda' }] } };
+    for (const [destination, processing] of [
+      ['SplunkDestinationConfiguration', off],
+      ['ExtendedS3DestinationConfiguration', on],
+    ] as const) {
+      mockSend.mockClear();
+      const desired = baseline(destination);
+      const live = { ...desired, ...processing };
+      const sent = await sentUpdate(destination, desired, live, { desiredFromAwsReadback: true });
+      expect(sent['ProcessingConfiguration']).toBeUndefined();
+    }
+  });
+
+  it('writes nothing into an S3 backup the baseline records as empty (#7019)', async () => {
+    const destination = 'ExtendedS3DestinationConfiguration';
+    const desired = { ...baseline(destination), S3BackupConfiguration: {} };
+    const live = {
+      ...baseline(destination),
+      S3BackupConfiguration: { ...structuredClone(S3_BLOCK), Prefix: 'oob/' },
+    };
+    const sent = await sentUpdate(destination, desired, live, { desiredFromAwsReadback: true });
+    expect(sent['S3BackupUpdate']).toBeUndefined();
   });
 
   it('never clears a member the template declares and an older baseline lacks', async () => {
@@ -349,6 +414,20 @@ describe('a declared unset value stays compared (#8845)', () => {
     expect(await driftPaths(destination, off, { observed: baseline(destination) })).toEqual([]);
   });
 
+  it('reads a disabled block rebuilt without a prototype as unset', async () => {
+    const destination = 'ExtendedS3DestinationConfiguration';
+    const bare = (bag: Bag): Bag => Object.assign(Object.create(null) as Bag, bag);
+    const template = {
+      ...baseline(destination),
+      DynamicPartitioningConfiguration: bare({
+        Enabled: false,
+        RetryOptions: bare({ DurationInSeconds: 300 }),
+      }),
+    };
+    const live = { ...baseline(destination), DynamicPartitioningConfiguration: {} };
+    expect(await driftPaths(destination, live, { observed: template })).toEqual([]);
+  });
+
   it('reads a baseline from before go-to-k/cdkd#7734 without phantom drift', async () => {
     const destination = 'SplunkDestinationConfiguration';
     const live = setAt(baseline(destination), 'S3Configuration.Prefix', '');
@@ -356,45 +435,6 @@ describe('a declared unset value stays compared (#8845)', () => {
     for (const s3 of [S3Configuration, { ...(S3Configuration as Bag), Prefix: '' }]) {
       const rawObserved = { [destination]: { ...rest, S3DestinationDescription: s3 } };
       expect(await driftPaths(destination, live, { rawObserved })).toEqual([]);
-    }
-  });
-});
-
-describe('a template declaring the legacy S3 shape, read back as ExtendedS3 (#8848)', () => {
-  const EXTENDED = 'ExtendedS3DestinationConfiguration';
-  const block = { ...S3_BLOCK, Prefix: 'a/' };
-  const properties = { S3DestinationConfiguration: block };
-
-  const legacyDrift = async (live: Bag): Promise<string[]> => {
-    const changes = await computeDriftChanges({
-      resource: { resourceType: TYPE, physicalId: 'my-stream', properties },
-      logicalId: 'Fh',
-      provider: new FirehoseProvider(),
-      comparisonBaseline: properties,
-      aws: { [EXTENDED]: live },
-      readContext: {},
-    } as unknown as Parameters<typeof computeDriftChanges>[0]);
-    return changes.map((change) => change.path);
-  };
-
-  it('is clean while unchanged, and names a changed member', async () => {
-    expect(await legacyDrift({ ...block, ProcessingConfiguration: {} })).toEqual([]);
-    expect(await legacyDrift({ ...block, Prefix: 'x/' })).toEqual([`${EXTENDED}.Prefix`]);
-  });
-
-  it('hands the revert the block under the key AWS reports, and only then', async () => {
-    const provider = new FirehoseProvider();
-    const aws = { [EXTENDED]: { ...block, Prefix: 'x/' } };
-    expect((await provider.canonicalizeDriftPair(TYPE, properties, aws)).baseline).toEqual({
-      [EXTENDED]: block,
-    });
-    for (const [baselineBag, live] of [
-      [properties, { S3DestinationConfiguration: block }],
-      [properties, { HttpEndpointDestinationConfiguration: {} }],
-      [{ ...properties, [EXTENDED]: block }, aws],
-    ]) {
-      const pair = await provider.canonicalizeDriftPair(TYPE, baselineBag!, live!);
-      expect(pair.baseline).toBe(baselineBag);
     }
   });
 });

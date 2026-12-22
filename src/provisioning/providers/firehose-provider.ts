@@ -91,7 +91,6 @@ import {
 } from './firehose/read-state.js';
 import {
   completeLegacyHttpEndpointBaseline,
-  asExtendedS3Baseline,
   moveLegacyS3DescriptionInBaseline,
 } from './firehose/describe-to-cfn.js';
 import { withUnsetSpelledAsBaseline } from './firehose/revert-clears.js';
@@ -552,8 +551,7 @@ export class FirehoseProvider implements ResourceProvider {
    * S3 configuration as `S3DestinationDescription`; it is moved to
    * `S3Configuration` ({@link moveLegacyS3DescriptionInBaseline}). An
    * HttpEndpoint baseline from then has none, and is completed from the
-   * readback ({@link completeLegacyHttpEndpointBaseline}). A template baseline's
-   * legacy S3 block takes the readback's key ({@link asExtendedS3Baseline}).
+   * readback ({@link completeLegacyHttpEndpointBaseline}).
    */
   canonicalizeDriftPair(
     _resourceType: string,
@@ -563,7 +561,7 @@ export class FirehoseProvider implements ResourceProvider {
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     return Promise.resolve({
       baseline: completeLegacyHttpEndpointBaseline(
-        asExtendedS3Baseline(moveLegacyS3DescriptionInBaseline(baseline), aws),
+        moveLegacyS3DescriptionInBaseline(baseline),
         aws,
         properties
       ),

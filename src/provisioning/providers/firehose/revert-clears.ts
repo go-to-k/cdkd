@@ -165,6 +165,11 @@ const DISABLED_BLOCK_FILLS: Readonly<Record<string, Readonly<Bag>>> = {
   DynamicPartitioningConfiguration: { RetryOptions: { DurationInSeconds: 300 } },
 };
 
+/** Equal by content: a side whose secrets were resolved is rebuilt without a prototype. */
+function sameValue(a: unknown, b: unknown): boolean {
+  return isDeepStrictEqual(structuredClone(a), structuredClone(b));
+}
+
 /** Absent, `{}`, or `Enabled: false` with nothing but AWS's fills. */
 function isUnsetBlock(value: unknown, fills: Readonly<Bag>): boolean {
   if (value === undefined) return true;
@@ -174,8 +179,7 @@ function isUnsetBlock(value: unknown, fills: Readonly<Bag>): boolean {
     value['Enabled'] === false &&
     Object.entries(value).every(
       ([member, held]) =>
-        member === 'Enabled' ||
-        (Object.hasOwn(fills, member) && isDeepStrictEqual(held, fills[member]))
+        member === 'Enabled' || (Object.hasOwn(fills, member) && sameValue(held, fills[member]))
     )
   );
 }
@@ -183,7 +187,7 @@ function isUnsetBlock(value: unknown, fills: Readonly<Bag>): boolean {
 /** Give `aws[key]` the baseline's spelling when `isUnset` holds for both sides. */
 function align(baseline: Bag, aws: Bag, key: string, isUnset: (value: unknown) => boolean): Bag {
   const recorded = baseline[key];
-  if (!isUnset(recorded) || !isUnset(aws[key]) || isDeepStrictEqual(recorded, aws[key])) return aws;
+  if (!isUnset(recorded) || !isUnset(aws[key]) || sameValue(recorded, aws[key])) return aws;
   const out = { ...aws };
   if (recorded === undefined) delete out[key];
   else out[key] = recorded;

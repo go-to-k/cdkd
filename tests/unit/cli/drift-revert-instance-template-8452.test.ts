@@ -133,6 +133,8 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
 
   it.each([
     [INSTANCE, { BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT }, 'ami-1'],
+    // go-to-k/cdkd#8845: the whole template, whose declared members are never cleared.
+    ['AWS::KinesisFirehose::DeliveryStream', record('').properties, undefined],
     ['AWS::EC2::Volume', undefined, undefined],
   ])('%s', async (resourceType, expected, expectedImage) => {
     const update = vi.fn().mockResolvedValue({ physicalId: 'i-1' });
