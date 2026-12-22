@@ -287,7 +287,7 @@ AWS::FraudDetector::EventType Description Tags
 AWS::GameLift::ContainerFleet Description GameServerContainerGroupsPerInstance GameSessionCreationLimitPolicy InstanceConnectionPortRange InstanceInboundPermissions Locations LogConfiguration MetricGroups NewGameSessionProtectionPolicy ScalingPolicies Tags
 AWS::GameLift::ContainerGroupDefinition TotalVcpuLimit
 AWS::GameLift::Fleet DesiredEC2Instances EC2InboundPermissions Locations MaxSize MinSize NewGameSessionProtectionPolicy ResourceCreationLimitPolicy RuntimeConfiguration ScalingPolicies Tags
-AWS::GameLift::GameServerGroup BalancingStrategy GameServerGroupName GameServerProtectionPolicy InstanceDefinitions RoleArn Tags
+AWS::GameLift::GameServerGroup BalancingStrategy GameServerProtectionPolicy Tags
 AWS::GameLift::MatchmakingConfiguration CreationTime
 AWS::GameLiftStreams::Application ApplicationLogOutputUri ApplicationLogPaths Description Tags
 AWS::GameLiftStreams::StreamGroup DefaultApplication Description LocationConfigurations Tags
