@@ -30,6 +30,7 @@ import {
 } from '../../../src/provisioning/register-providers.js';
 import { ASGProvider } from '../../../src/provisioning/providers/asg-provider.js';
 import { EMRClusterProvider } from '../../../src/provisioning/providers/emr-cluster-provider.js';
+import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import type { DeleteContext } from '../../../src/provisioning/region-check.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -44,12 +45,14 @@ const OPENS: Record<CcDeleteHandOff, DeleteContext> = {
   'no-snapshot': { deletionPolicy: 'Delete' },
   'remove-protection': { deletionPolicy: 'Delete', removeProtection: true },
   'mrsc-global-table': { deletionPolicy: 'Delete' },
+  'iam-user': { deletionPolicy: 'Delete' },
 };
 
 /** The delegate the branch builds, as `delete.ts` builds it. */
 async function delegateOf(branch: CcDeleteHandOff, type: string): Promise<ResourceProvider> {
   if (branch === 'asg') return new ASGProvider();
   if (branch === 'emr') return new EMRClusterProvider();
+  if (branch === 'iam-user') return new IAMUserGroupProvider();
   return new CloudControlProvider().sdkDeleteDelegateInCcRegion(type, 'R', 'r-1');
 }
 

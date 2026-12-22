@@ -14,7 +14,8 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
  * secret, then its tag write is rejected, so it fails after it landed. CDKD_TEST_SECRET_PLAIN=true
  * makes both values literals, so neither reads the key. CDKD_TEST_FN_TAG_REJECTED=true rejects
  * only the function's tag, so the secret's update completes. CDKD_TEST_USER2=true moves the key to a
- * second user (a replacement). CDKD_TEST_USER_NAME names the users per run.
+ * second user (a replacement). CDKD_TEST_NO_USER=true removes the user and its key, both readers
+ * literals. CDKD_TEST_USER_NAME names the users per run.
  */
 export class SchemaV18ToV19MigrationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -24,22 +25,25 @@ export class SchemaV18ToV19MigrationStack extends cdk.Stack {
     if (userName === undefined || !userName.startsWith('cdkd-schema-v18-v19-')) {
       throw new Error('CDKD_TEST_USER_NAME must name this run\'s user (cdkd-schema-v18-v19-*)');
     }
-    const user = new iam.User(this, 'User', { userName });
-    (user.node.defaultChild as cdk.CfnResource).overrideLogicalId('User');
-    let keyUser = user;
-    if (process.env['CDKD_TEST_USER2'] === 'true') {
-      keyUser = new iam.User(this, 'User2', { userName: `${userName}-2` });
-      (keyUser.node.defaultChild as cdk.CfnResource).overrideLogicalId('User2');
+    const noUser = process.env['CDKD_TEST_NO_USER'] === 'true';
+    let key: iam.AccessKey | undefined;
+    if (!noUser) {
+      const user = new iam.User(this, 'User', { userName });
+      (user.node.defaultChild as cdk.CfnResource).overrideLogicalId('User');
+      let keyUser = user;
+      if (process.env['CDKD_TEST_USER2'] === 'true') {
+        keyUser = new iam.User(this, 'User2', { userName: `${userName}-2` });
+        (keyUser.node.defaultChild as cdk.CfnResource).overrideLogicalId('User2');
+      }
+      const serial = Number(process.env['CDKD_TEST_SERIAL'] ?? '1');
+      key = new iam.AccessKey(this, 'Key', { user: keyUser, serial });
+      (key.node.defaultChild as cdk.CfnResource).overrideLogicalId('Key');
     }
 
-    const serial = Number(process.env['CDKD_TEST_SERIAL'] ?? '1');
-    const key = new iam.AccessKey(this, 'Key', { user: keyUser, serial });
-    (key.node.defaultChild as cdk.CfnResource).overrideLogicalId('Key');
-
-    const plain = process.env['CDKD_TEST_SECRET_PLAIN'] === 'true';
+    const plain = key === undefined || process.env['CDKD_TEST_SECRET_PLAIN'] === 'true';
     const secret = new secretsmanager.Secret(this, 'Secret', {
       secretStringValue:
-        plain
+        plain || key === undefined
           ? cdk.SecretValue.unsafePlainText('not-a-key')
           : key.secretAccessKey,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -61,7 +65,7 @@ export class SchemaV18ToV19MigrationStack extends cdk.Stack {
       runtime: lambda.Runtime.NODEJS_20_X,
       handler: 'index.handler',
       code: lambda.Code.fromInline('exports.handler = async () => ({});'),
-      environment: { KEY: plain ? 'not-a-key' : key.secretAccessKey.unsafeUnwrap() },
+      environment: { KEY: plain || key === undefined ? 'not-a-key' : key.secretAccessKey.unsafeUnwrap() },
     });
     const cfnFn = fn.node.defaultChild as lambda.CfnFunction;
     cfnFn.overrideLogicalId('Fn');

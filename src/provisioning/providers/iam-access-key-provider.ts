@@ -41,13 +41,14 @@ import type {
   ResourceImportResult,
   ResourceNotFound,
   ResourceIdentityVerdict,
+  ResourceDeleteResult,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { replayFollowedAmbiguousAttempt } from './ambiguous-create.js';
 import { createOnlyCredentialAttributesOf } from '../create-only-credential-attributes.js';
-import { heldKeyDeleteSkip } from '../held-key-delete-guard.js';
-import type { ResourceDeleteResult } from '../../types/resource.js';
+import { heldAccessKeyDeleteSkip } from '../held-key-delete-guard.js';
+import { noteOwnAccessKey, stackRecordsAccessKey } from '../../deployment/stack-access-keys.js';
 import {
   continueAfterDeadline,
   throwIfDeadlineExpired,
@@ -377,6 +378,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         }
       }
 
+      noteOwnAccessKey(accessKeyId);
       return {
         physicalId: accessKeyId,
         attributes: {
@@ -526,13 +528,11 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     for (const key of current) {
       throwIfDeadlineExpired();
       const accessKeyId = key.accessKeyId;
-      if (baseline.has(accessKeyId) || this.accessKeyIdsCreatedByThisProcess.has(accessKeyId)) {
-        continue;
-      }
+      // A key the operating stack records (one it keeps for readers included) is no orphan.
+      const known = this.accessKeyIdsCreatedByThisProcess.has(accessKeyId);
+      if (baseline.has(accessKeyId) || known || stackRecordsAccessKey(accessKeyId)) continue;
       if (key.createDateMs === undefined || key.createDateMs < attemptStartMs) {
-        // Newer than the baseline but not attributable to this attempt. Say
-        // exactly that -- claiming it as "created by an earlier attempt at
-        // <logicalId>" would assert an attribution nothing here established.
+        // Not attributable to this attempt: never claim it was.
         log.warn(
           `IAM access key ${v(accessKeyId)} appeared on user ${v(userName)} while creating ${logicalId}, but cdkd cannot attribute it to this attempt (created ${key.createDateMs === undefined ? 'at an unknown time' : new Date(key.createDateMs).toISOString()}, attempt started ${new Date(attemptStartMs).toISOString()}). Leaving it in place. If it is an orphan of a failed cdkd deploy, delete it with: ${aws`aws iam delete-access-key --user-name ${userName} --access-key-id ${accessKeyId}`.render()}`
         );
@@ -749,13 +749,8 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
-    const heldSkip = await heldKeyDeleteSkip(
-      () => this.iamClient,
-      resourceType,
-      physicalId,
-      (m) => this.logger.warn(m)
-    );
-    if (heldSkip !== undefined) return heldSkip;
+    const held = heldAccessKeyDeleteSkip(resourceType, physicalId, properties, this.logger);
+    if (held !== undefined) return held;
     this.logger.debug(`Deleting IAM access key ${logicalId}: ${physicalId}`);
 
     try {

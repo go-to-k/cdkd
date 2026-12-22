@@ -5,7 +5,6 @@ import { extractTemplateAttributes } from '../record-shape.js';
 import { dropFailedUpdateMacs } from '../noecho-macs.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import { CreatedResourceSink } from '../../../provisioning/created-resource-sink.js';
-import { credentialReadsField } from '../../credential-reads.js';
 import { ResourceTimeoutError } from '../../../utils/error-handler.js';
 import {
   orphanNeedsIdentity,
@@ -161,7 +160,6 @@ export function replacementOrphanOpFor(
     ...(engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
       replacedResourceDeleted: true,
     }),
-    ...credentialReadsField(template, logicalId, 'CREATE'),
     ...(!refused && {
       attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
     }),

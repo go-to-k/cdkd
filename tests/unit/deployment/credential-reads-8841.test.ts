@@ -4,10 +4,9 @@
  */
 import { describe, it, expect } from 'vite-plus/test';
 import {
-  credentialReadsField,
   credentialReadsOf,
-  journaledCredentialReads,
   outputsReadingCredentialOf,
+  templateReadsCredentialOf,
 } from '../../../src/deployment/credential-reads.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
@@ -96,33 +95,11 @@ describe('outputsReadingCredentialOf', () => {
   });
 });
 
-describe('credentialReadsField', () => {
-  it('present (even empty) when the template has the resource; [] for a DELETE; absent otherwise', () => {
-    expect(credentialReadsField(template({ Value: SECRET }), 'Reader', 'UPDATE')).toEqual({
-      credentialReads: [READ],
-    });
-    expect(credentialReadsField(template({ Value: SECRET }), 'Reader', 'CREATE')).toEqual({
-      credentialReads: [READ],
-    });
-    expect(credentialReadsField(template({}), 'Reader', 'UPDATE')).toEqual({ credentialReads: [] });
-    expect(credentialReadsField(template({}), 'Missing', 'DELETE')).toEqual({ credentialReads: [] });
-    expect(credentialReadsField(template({}), 'Missing', 'UPDATE')).toEqual({});
-  });
-});
-
-describe('journaledCredentialReads', () => {
-  it('reads a well-formed field', () => {
-    expect(journaledCredentialReads({ credentialReads: [READ] })).toEqual([READ]);
-    expect(journaledCredentialReads({ credentialReads: [] })).toEqual([]);
-  });
-
-  it.each([
-    ['absent', undefined],
-    ['not an array', { producer: 'Key' }],
-    ['a null entry', [null]],
-    ['no producer', [{ attribute: 'SecretAccessKey' }]],
-    ['a numeric attribute', [{ producer: 'Key', attribute: 1 }]],
-  ])('%s is unknown (undefined)', (_label, field) => {
-    expect(journaledCredentialReads({ credentialReads: field })).toBeUndefined();
+describe('templateReadsCredentialOf', () => {
+  it('true when any other resource reads the producer; false for none or a non-credential read', () => {
+    expect(templateReadsCredentialOf(template({ Value: SECRET }), 'Key')).toBe(true);
+    expect(templateReadsCredentialOf(template({ Value: 'x' }), 'Key')).toBe(false);
+    expect(templateReadsCredentialOf(template({ Value: { Ref: 'Key' } }), 'Key')).toBe(false);
+    expect(templateReadsCredentialOf(undefined, 'Key')).toBe(false);
   });
 });

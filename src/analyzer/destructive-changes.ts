@@ -16,7 +16,7 @@ import {
   supersededResourcesOf,
 } from '../deployment/superseded-resources.js';
 import { replacesDeleteFirst } from '../deployment/delete-first-replacement-types.js';
-import { heldKeysOfUser } from '../deployment/rollback-executor/credential-hold.js';
+import { keptKeyOwnerTest } from '../deployment/rollback-executor/credential-hold.js';
 import {
   plannedEarlyDeleteNote,
   type PlannedEarlyDelete,
@@ -135,16 +135,14 @@ function oldCopiesOf(state: OldCopiesState): SupersededResourceRecord[] {
   if (rows === undefined) return [];
   const resources = state?.resources ?? {};
   const entries = supersededResourcesOf({ supersededResources: rows });
-  // A kept rotated key, and an IAM user owning one, are never deleted by a deploy.
+  const ownsKeptKey = keptKeyOwnerTest(entries);
+  // A kept rotated key, and an IAM user that may own one, are never deleted by a deploy.
   return entries.filter(
     (entry) =>
       !IGNORED_RESOURCE_TYPES.has(entry.state.resourceType) &&
       !isSupersededHeld(entry, resources) &&
       entry.heldForCredentialReaders === undefined &&
-      !(
-        entry.state.resourceType === 'AWS::IAM::User' &&
-        heldKeysOfUser(entries, entry.state.physicalId).length > 0
-      )
+      !(entry.state.resourceType === 'AWS::IAM::User' && ownsKeptKey(entry.state.physicalId))
   );
 }
 

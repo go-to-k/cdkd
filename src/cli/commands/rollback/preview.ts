@@ -124,8 +124,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       completedOps.replay,
       planStateView,
       orphanLogicalIds,
-      replayMovesOf(moves),
-      { failed: segment.failedOperations }
+      replayMovesOf(moves)
     );
     for (const item of plan) {
       logger.info(actionLabel(item, options.skipFinalSnapshot === true));
@@ -183,7 +182,6 @@ export async function previewNestedChildRevert(
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
       const childPlan = planRollback(childOps.replay, view, new Set<string>(), undefined, {
-        failed: segments[s]!.failedOperations,
         outputsPublished: true,
       });
       for (const item of childPlan) lines.push(`    ${actionLabel(item, skipFinalSnapshot)}`);

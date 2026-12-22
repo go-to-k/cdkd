@@ -5,6 +5,10 @@ import {
   supersededResourcesOf,
   withoutSuperseded,
 } from '../../../deployment/superseded-resources.js';
+import {
+  recordStackAccessKeys,
+  withStackAccessKeys,
+} from '../../../deployment/stack-access-keys.js';
 import { applyCrossPrefixScan } from '../../../state/cross-prefix-stack-scan.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
 import { isIamRoleArn } from '../../../utils/role-arn.js';
@@ -136,7 +140,12 @@ export interface RollbackReplayContext {
   skipConfirmation: boolean;
 }
 
-export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
+/** A user delete strips only the keys this stack's state records; a kept one never. */
+export function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
+  return withStackAccessKeys(false, () => runRollbackReplayScoped(ctx));
+}
+
+async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void> {
   const {
     providerClasses,
     setup,
@@ -182,6 +191,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
 
   try {
     const stateData = await setup.stateBackend.getState(stackName, region);
+    recordStackAccessKeys(stateData?.state);
     const stackInstanceId = stackInstanceIdOf(stateData?.state, displayStackName(stackName));
     let journal = await setup.stateBackend.loadRollbackJournal(stackName, region);
     if (interrupted) throw interruptedError();
@@ -627,7 +637,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                 const passes = laterFailedOpPasses(
                   failedOpScope,
                   { ...failedOpOptions, newCopyOf: firstPassNewCopyOf },
-                  completedOps,
+                  completedOps.length > 0,
                   (counts) => {
                     failedOpFailures += counts.failures;
                     failedOpWarnings += counts.warnings;

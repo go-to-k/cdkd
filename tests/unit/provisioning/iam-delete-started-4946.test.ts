@@ -10,6 +10,7 @@
  * client and reads the thrown error through both `isDeleteStarted` and the
  * consumer, `replacedDeleteFailureVerdict`.
  */
+import { noteOwnAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { NoSuchEntityException } from '@aws-sdk/client-iam';
 
@@ -285,7 +286,12 @@ describe('AWS::IAM::ManagedPolicy delete (go-to-k/cdkd#4946)', () => {
 });
 
 describe('AWS::IAM::User delete (go-to-k/cdkd#4946)', () => {
-  const del = () => new IAMUserGroupProvider().delete('U', 'alice', 'AWS::IAM::User');
+  // The stack owns the listed key, so the user delete may strip it.
+  const del = () =>
+    withStackAccessKeys(false, () => {
+      noteOwnAccessKey('AKIAEXAMPLE');
+      return new IAMUserGroupProvider().delete('U', 'alice', 'AWS::IAM::User');
+    });
   const empty: Record<string, Handler> = {
     GetUserCommand: () => ({ User: { UserName: 'alice' } }),
     ListGroupsForUserCommand: () => ({ Groups: [] }),

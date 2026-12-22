@@ -90,35 +90,18 @@ export function outputsReadingCredentialOf(
     .sort();
 }
 
-/**
- * The journal field for a failed or in-flight op of `logicalId`: its template's reads, `[]` for a
- * DELETE (it sends nothing), absent when the template lacks its definition (unknown).
- */
-export function credentialReadsField(
+/** Whether any resource of `template` reads `producer`'s create-only credential. */
+export function templateReadsCredentialOf(
   template: CloudFormationTemplate | undefined,
-  logicalId: string,
-  changeType: 'CREATE' | 'UPDATE' | 'DELETE',
+  producer: string,
   evaluation: TemplateEvaluation = {}
-): { credentialReads?: CredentialRead[] } {
-  if (changeType === 'DELETE') return { credentialReads: [] };
-  const reads = credentialReadsOf(template, logicalId, evaluation);
-  return reads === undefined ? {} : { credentialReads: reads };
-}
-
-/** The journaled field, `undefined` when absent or malformed. */
-export function journaledCredentialReads(op: {
-  credentialReads?: unknown;
-}): CredentialRead[] | undefined {
-  const field = op.credentialReads;
-  if (!Array.isArray(field)) return undefined;
-  const reads: CredentialRead[] = [];
-  for (const entry of field as unknown[]) {
-    if (entry === null || typeof entry !== 'object') return undefined;
-    const { producer, attribute } = entry as Record<string, unknown>;
-    // A logical id is alphanumeric; anything else names no producer cdkd can rule out.
-    if (typeof producer !== 'string' || !/^[A-Za-z0-9]+$/.test(producer)) return undefined;
-    if (typeof attribute !== 'string' || attribute === '') return undefined;
-    reads.push({ producer, attribute });
-  }
-  return reads;
+): boolean {
+  const resources = resourcesOf(template);
+  if (resources === undefined) return false;
+  return Object.keys(resources).some(
+    (id) =>
+      id !== producer &&
+      (credentialReadsOf(template, id, evaluation)?.some((read) => read.producer === producer) ??
+        false)
+  );
 }

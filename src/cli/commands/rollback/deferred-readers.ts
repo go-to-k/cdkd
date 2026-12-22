@@ -18,7 +18,6 @@ import {
   readsRegeneratingSecret,
 } from '../../../deployment/rollback-executor/regenerated-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { readsRotation } from '../../../deployment/rollback-executor/started-credential-readers.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import {
   movesRecord,
@@ -74,13 +73,6 @@ export function remainingAfterFailedReplay(
     // Keep handled delete-first replacements while completed ops remain (re-run guard), and those
     // whose re-create moved an id (re-point rebuild).
     ...failedToReplay.filter((op) => keptAfterHandled(op, failedResult, completedOps.length > 0)),
-    // The rotation's step reads it to decide that the new copy is kept.
-    ...failedToReplay.filter(
-      (op) =>
-        !failedResult.remainingFailedOps.includes(op) &&
-        !keptAfterHandled(op, failedResult, completedOps.length > 0) &&
-        readsRotation(op, completedOps)
-    ),
   ];
 }
 
@@ -132,7 +124,7 @@ export async function replayDeferredReaders(
     journal: FailedOpsJournal;
   },
   options: NonNullable<Parameters<typeof replayFailedOperations>[4]>,
-  completedOps: readonly CompletedOperation[] = []
+  completedOpsRemain = false
 ): Promise<{
   failures: number;
   warnings: number;
@@ -152,10 +144,7 @@ export async function replayDeferredReaders(
   );
   const handled = deferred.filter(
     (op) =>
-      !result.remainingFailedOps.includes(op) &&
-      !keptAfterHandled(op, result, completedOps.length > 0) &&
-      // The rotation's step reads it to decide that the new copy is kept.
-      !readsRotation(op, completedOps)
+      !result.remainingFailedOps.includes(op) && !keptAfterHandled(op, result, completedOpsRemain)
   );
   await stripFailedOpsJournal(
     scope.journal,
@@ -172,7 +161,7 @@ export async function replayDeferredReaders(
 export function laterFailedOpPasses(
   scope: Parameters<typeof replayDeferredReaders>[2],
   options: Parameters<typeof replayDeferredReaders>[3],
-  completedOps: readonly CompletedOperation[],
+  completedOpsRemain: boolean,
   tally: (counts: { failures: number; warnings: number }) => void
 ): {
   late: (ops: FailedOperation[]) => Promise<{ interrupted: boolean; movedUpstreams: string[] }>;
@@ -180,13 +169,13 @@ export function laterFailedOpPasses(
 } {
   return {
     late: async (ops) => {
-      const late = await replayDeferredReaders(ops, {}, scope, options, completedOps);
+      const late = await replayDeferredReaders(ops, {}, scope, options, completedOpsRemain);
       tally(late);
       return late;
     },
     deferred: async (ops, completed) => {
       const { newCopyOf: _late, ...rest } = options;
-      const result = await replayDeferredReaders(ops, completed, scope, rest, completedOps);
+      const result = await replayDeferredReaders(ops, completed, scope, rest, completedOpsRemain);
       tally(result);
       return result.interrupted;
     },

@@ -42,7 +42,6 @@ import {
   STATE_RECORD_OBJECT_DESCRIPTION,
   isNoSuchKey,
 } from './shared.js';
-import { registerHeldCredentials } from '../../deployment/held-credential-registry.js';
 
 export async function verifyBucketExists(
   this: S3StateBackend,
@@ -136,23 +135,11 @@ export async function rawObjectExists(this: S3StateBackend, key: string): Promis
 }
 
 /** ETags keep their surrounding quotes: IfMatch requires them. */
-/** Every kept access key a loaded record holds is registered, so no delete of this run takes it. */
 export async function getState(
   this: S3StateBackend,
   stackName: string,
   region: string,
   options: StateReadOptions = {}
-): Promise<Awaited<ReturnType<typeof readStateRecord>>> {
-  const result = await readStateRecord.call(this, stackName, region, options);
-  registerHeldCredentials(stackName, region, result?.state.supersededResources);
-  return result;
-}
-
-async function readStateRecord(
-  this: S3StateBackend,
-  stackName: string,
-  region: string,
-  options: StateReadOptions
 ): Promise<{
   state: StackState;
   etag: string;
@@ -310,7 +297,6 @@ export async function saveState(
     deferCleanup?: (cleanup: Promise<void>) => void;
   } = {}
 ): Promise<string> {
-  registerHeldCredentials(stackName, region, state.supersededResources);
   const newerVersion = readOnlyStateVersionOf(state);
   if (newerVersion !== undefined) {
     throw new StateError(

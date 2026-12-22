@@ -28,8 +28,9 @@
      src/deployment/deploy-engine/credential-held-superseded.ts
      src/deployment/held-copy-gone.ts
      src/deployment/rollback-executor/readopt-keep.ts
-     src/deployment/held-credential-registry.ts
+     src/deployment/stack-access-keys.ts
      src/provisioning/held-key-delete-guard.ts
+     src/provisioning/providers/iam-user-group/user-delete.ts
 
    Code map:
      Revert(r)   a reader's step (replay-single.ts arms).  Not orphaned: its
@@ -77,8 +78,8 @@
                  copy existed (`started`: completed, or failed whatever AWS
                  applied, `landed`) may hold its secret, which no read can
                  rule out.  The copy's step counts each a holder
-                 (`startedCredentialReaders`, from the journaled
-                 `credentialReads`), whatever its revert does.
+                 (`startedCredentialReaders`, from the rotation op's
+                 `readerStarted` mark), whatever its revert does.
      HoldCheck   (go-to-k/cdkd#8841) the kept copy is a superseded entry a
                  later deploy's cleanup would delete (`NextDeploy`).  It
                  carries `heldForCredentialReaders`, so no cleanup sends its
@@ -86,13 +87,14 @@
                  `RemoveReader`) releases nothing.  Only the key deleted in
                  IAM (`DeleteInIam`) drops the entry, sending nothing
                  (`credentialHeldCopies`, held-copy-gone.ts).
-     RegistryGuard (go-to-k/cdkd#8841) any other delete of a deploy or
-                 rollback (a removal, replacement or nested child removal)
-                 of the IAM user owning the kept copy deletes the copy with
-                 it (`UserCascade`).  Every kept key is registered
-                 (held-credential-registry.ts) and the user's delete skips
-                 one it lists (held-key-delete-guard.ts); only an explicit
-                 destroy of the owning stack, outside this model, bypasses.
+     StripRule   (go-to-k/cdkd#8841, #8902) a delete of the IAM user owning
+                 the kept copy (`UserCascade`), by the owning stack's deploy
+                 or rollback, another stack's operation, or a run with no
+                 stack scope, strips every key with it.  The user delete
+                 strips only keys the operating stack records as its own and
+                 does not hold (stack-access-keys.ts, user-delete.ts), and
+                 refuses the delete otherwise; the owning stack's explicit
+                 destroy takes the copy with the stack (`destroyed`).
 
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);
    `OrphanFromStart = FALSE` counts an orphan only after its step ran (the
@@ -104,12 +106,13 @@
    FALSE`, which also holds a credential reader), `StartedKeeps =
    FALSE` main before #8841 (the `O-landed-prefix` witness), and `HoldCheck =
    FALSE` lets the next deploy delete a kept copy its readers still hold (the
-   `O-held-prefix` witness), and `RegistryGuard = FALSE` lets a removal of the
-   owning user take the kept copy with it (the `O-user-prefix` witness). *)
+   `O-held-prefix` witness), and `StripRule = FALSE` (main) lets any delete of
+   the owning user strip the kept copy, another stack's included (the
+   `O-user-prefix` witness). *)
 EXTENDS FiniteSets
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
-          StartedKeeps, HoldCheck, RegistryGuard
+          StartedKeeps, HoldCheck, StripRule
 
 Readers == {"R1", "R2"}
 
@@ -211,13 +214,16 @@ RemoveReader(r) ==
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
                  rotation, fwdFailed, landed, held>>
 
-\* A deploy or rollback deletes the IAM user owning the kept copy: IAM deletes
-\* the user's keys with it.
-UserCascade ==
+\* An operation deletes the IAM user owning the kept copy.  `owner`: the owning
+\* stack's deploy or rollback; `other`: another stack's; `none`: no stack scope.
+\* Main strips every key; the rule strips only an own, unheld one.
+UserCascade(op) ==
   /\ rotation
   /\ copy = "kept"
   /\ ran = Readers
-  /\ copy' = IF RegistryGuard /\ held # {} THEN "kept" ELSE "deleted"
+  /\ copy' = IF op = "ownerDestroy" THEN "destroyed"
+             ELSE IF StripRule /\ (op # "owner" \/ held # {}) THEN "kept"
+             ELSE IF op = "owner" THEN "deleted" ELSE "foreign"
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
                  rotation, fwdFailed, landed, held>>
 
@@ -233,7 +239,8 @@ DeleteInIam ==
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
 Next == (\E r \in Readers : Revert(r) \/ MoveOff(r) \/ RemoveReader(r))
-          \/ Remove \/ NextDeploy \/ UserCascade \/ DeleteInIam \/ Done
+          \/ Remove \/ NextDeploy \/ DeleteInIam \/ Done
+          \/ (\E op \in {"owner", "other", "none", "ownerDestroy"} : UserCascade(op))
 
 Spec == Init /\ [][Next]_vars
 
@@ -243,7 +250,7 @@ TypeOK ==
   /\ newer \subseteq orphaned /\ ran \subseteq Readers
   /\ rotation \in BOOLEAN /\ landed \subseteq fwdFailed
   /\ on \in [Readers -> {"copy", "old", "moved", "gone"}]
-  /\ copy \in {"live", "deleted", "kept", "refused", "gone", "dropped"}
+  /\ copy \in {"live", "deleted", "kept", "refused", "gone", "dropped", "destroyed", "foreign"}
   /\ held \subseteq Readers
 
 \* No reader `--orphan` left in AWS is on a copy the rollback deleted.
@@ -254,7 +261,10 @@ NoReaderOnDeletedCopy == copy = "deleted" => \A r \in orphaned : on[r] # "copy"
 NoLandedReaderOnDeletedCopy == copy = "deleted" => \A r \in fwdFailed : on[r] # "copy"
 
 \* cdkd never deletes a rotated copy it kept for its readers: only IAM does.
-NoHeldCopyDeleted == copy = "deleted" => held = {}
+NoHeldCopyDeleted == copy \in {"deleted", "foreign"} => held = {}
+
+\* No user delete strips a key its operating stack does not own.
+NoForeignStrip == copy # "foreign"
 
 \* Where the copy can be kept, no reader at all (a failed one too, #7736) is
 \* left on it deleted.

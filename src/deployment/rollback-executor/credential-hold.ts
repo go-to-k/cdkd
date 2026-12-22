@@ -1,5 +1,5 @@
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
-import { deleteKeptKeyCommand } from '../held-credential-registry.js';
+import { deleteKeptKeyCommand } from '../stack-access-keys.js';
 import { shownLogicalId } from './messages.js';
 import type {
   HeldCredentialHolder,
@@ -29,7 +29,27 @@ function userNameOf(key: { properties?: unknown }): unknown {
     : undefined;
 }
 
-export { deleteKeptKeyCommand } from '../held-credential-registry.js';
+export { deleteKeptKeyCommand } from '../stack-access-keys.js';
+
+/**
+ * Whether an IAM user may own a kept key among `rows`, built once: by name, or for every user
+ * when a kept key's owner name is unreadable (masked or not a plain string).
+ */
+export function keptKeyOwnerTest(
+  rows: readonly { state: ResourceState; heldForCredentialReaders?: unknown }[]
+): (userName: unknown) => boolean {
+  const names = new Set<string>();
+  let unreadable = false;
+  for (const row of rows) {
+    if (row.heldForCredentialReaders === undefined) continue;
+    if (row.state?.resourceType !== 'AWS::IAM::AccessKey') continue;
+    const owner = userNameOf(row.state);
+    if (typeof owner === 'string' && /^[\w+=,.@-]+$/.test(owner)) names.add(owner.toLowerCase());
+    else unreadable = true;
+  }
+  if (unreadable) return () => true;
+  return (userName) => typeof userName === 'string' && names.has(userName.toLowerCase());
+}
 
 /** The remedy for a kept rotated key; no trailing period. */
 export function heldCopyRemedy(

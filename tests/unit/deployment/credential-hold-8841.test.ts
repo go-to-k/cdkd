@@ -1,6 +1,6 @@
 /**
- * go-to-k/cdkd#8841: which readers keep a rotated key's new copy (any whose op started after it
- * existed, by every journaled source), and what its kept entry and remedy say.
+ * go-to-k/cdkd#8841: a rotated key's new copy is kept iff the rotation itself is marked as read by an
+ * op that started (or carries no marks: an older journal), and what its kept entry and remedy say.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import {
@@ -9,26 +9,27 @@ import {
   heldCopyReaderNames,
   heldCopyRemedy,
   heldKeysOfUser,
+  keptKeyOwnerTest,
   mergeHolds,
 } from '../../../src/deployment/rollback-executor/credential-hold.js';
 import {
   isCredentialRotation,
-  readsRotation,
+  markReaderStarted,
   startedCredentialReaders,
+  UNNAMED_READER,
 } from '../../../src/deployment/rollback-executor/started-credential-readers.js';
 import type { CompletedOperation, FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { planRollback } from '../../../src/deployment/rollback-executor/plan.js';
 import { actionLabel } from '../../../src/cli/commands/rollback/render.js';
 
-const READ = { producer: 'Key', attribute: 'SecretAccessKey' };
 const KEY: CompletedOperation = {
   logicalId: 'Key',
   changeType: 'UPDATE',
   resourceType: 'AWS::IAM::AccessKey',
   physicalId: 'AKIANEWEXAMPLE',
   previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
-  credentialReadersJournaled: true,
+  readersPresent: true,
 } as CompletedOperation;
 const op = (logicalId: string, extra: Partial<CompletedOperation> = {}): CompletedOperation =>
   ({ logicalId, changeType: 'UPDATE', resourceType: 'AWS::SSM::Parameter', physicalId: `/app/${logicalId}`, ...extra }) as CompletedOperation;
@@ -38,117 +39,79 @@ const rec = (dependencies: string[] = []): ResourceState =>
   ({ physicalId: '/app/x', resourceType: 'AWS::SSM::Parameter', properties: {}, dependencies }) as ResourceState;
 
 describe('startedCredentialReaders (go-to-k/cdkd#8841)', () => {
-  const started = (
-    completed: CompletedOperation[],
-    failed: FailedOperation[] = [],
-    state: Record<string, ResourceState> = {},
-    outputs = false,
-    target: CompletedOperation = KEY
-  ): string[] => startedCredentialReaders(target, completed, failed, state, outputs);
-
-  it('only a create-first replacement of a credential producer has started readers', () => {
+  it('only a create-first replacement of a credential producer has readers', () => {
     expect(isCredentialRotation(KEY)).toBe(true);
     expect(isCredentialRotation({ ...KEY, physicalId: 'AKIAOLDEXAMPLE' })).toBe(false);
     expect(isCredentialRotation({ ...KEY, changeType: 'CREATE' })).toBe(false);
-    expect(isCredentialRotation({ ...KEY, resourceType: 'AWS::IAM::Role' })).toBe(false);
-    const role = { ...KEY, resourceType: 'AWS::IAM::Role' };
-    expect(started([role, op('R', { credentialReads: [READ] })], [], {}, false, role)).toEqual([]);
+    const role = { ...KEY, resourceType: 'AWS::IAM::Role', readerStarted: true } as CompletedOperation;
+    expect(startedCredentialReaders(role, false)).toEqual([]);
   });
 
-  it('a completed op after the rotation journaling a read of it started, whatever its kind', () => {
+  it('a marked rotation keeps the copy, naming its readers; an unmarked one with readers present does not', () => {
+    expect(startedCredentialReaders({ ...KEY, readerStarted: true, startedReaders: ['Fn', 'Secret'] }, false)).toEqual(['Fn', 'Secret']);
+    expect(startedCredentialReaders({ ...KEY, readerStarted: true }, false)).toEqual([UNNAMED_READER]);
+    expect(startedCredentialReaders(KEY, false)).toEqual([]);
+    expect(startedCredentialReaders({ ...KEY, readersPresent: false }, false)).toEqual([]);
+  });
+
+  it('an older journal (no readersPresent) or malformed marks keep the copy', () => {
+    const { readersPresent: _p, ...legacy } = KEY;
+    expect(startedCredentialReaders(legacy as CompletedOperation, false)).toEqual([UNNAMED_READER]);
+    expect(startedCredentialReaders({ ...KEY, readersPresent: 'yes' as never }, false)).toEqual([UNNAMED_READER]);
+    expect(startedCredentialReaders({ ...KEY, readerStarted: false as never }, false)).toEqual([UNNAMED_READER]);
     expect(
-      started([
-        KEY,
-        op('Upd', { credentialReads: [READ] }),
-        op('Created', { changeType: 'CREATE', credentialReads: [READ] }),
-        op('Replaced', { previousState: rec(), physicalId: '/app/new', credentialReads: [READ] }),
-        op('OtherKey', { credentialReads: [{ producer: 'Other', attribute: 'SecretAccessKey' }] }),
-        op('Plain'),
-      ])
-    ).toEqual(['Created', 'Replaced', 'Upd']);
+      startedCredentialReaders({ ...KEY, readerStarted: true, startedReaders: ['x y', 7] as never }, false)
+    ).toEqual([UNNAMED_READER]);
   });
 
-  it('a completed op before the rotation cannot have read the new copy', () => {
-    expect(started([op('Early', { credentialReads: [READ] }), KEY])).toEqual([]);
+  it("a nested child's published Outputs reading it keep it; outside a nested revert they do not", () => {
+    const withOutputs = { ...KEY, newCredentialOutputReads: ['Leak'] } as CompletedOperation;
+    expect(startedCredentialReaders(withOutputs, true)).toEqual(['Outputs.Leak']);
+    expect(startedCredentialReaders(withOutputs, false)).toEqual([]);
+    expect(startedCredentialReaders({ ...KEY, newCredentialOutputReads: 'x' as never }, true)).toEqual(['Outputs']);
+  });
+});
+
+describe('markReaderStarted (go-to-k/cdkd#8841)', () => {
+  it('marks each rotation the reader reads, once per reader, and nothing else', () => {
+    const key = { ...KEY };
+    const other = { ...KEY, logicalId: 'Other' } as CompletedOperation;
+    const notRotation = op('Param');
+    const ops = [key, other, notRotation];
+    markReaderStarted(ops, 'Fn', new Set(['Key', 'Param']));
+    markReaderStarted(ops, 'Fn', new Set(['Key']));
+    markReaderStarted(ops, 'Secret', new Set(['Key']));
+    expect(key.readerStarted).toBe(true);
+    expect(key.startedReaders).toEqual(['Fn', 'Secret']);
+    expect(other.readerStarted).toBeUndefined();
+    expect(notRotation.readerStarted).toBeUndefined();
+    markReaderStarted(ops, 'Key', new Set(['Key']));
+    expect(key.startedReaders).toEqual(['Fn', 'Secret']);
   });
 
-  it('a journaled rotation: a completed op without the field read nothing, though its record names the key', () => {
-    expect(started([KEY, op('Dep')], [], { Dep: rec(['Key']) })).toEqual([]);
+  // Codex M36/M37/M38: the mark is on the rotation, so dropping the reader's own entry loses nothing.
+  it('the mark survives the reader entry being filtered, dropped or an older-shaped record', () => {
+    const key = { ...KEY };
+    markReaderStarted([key], 'ImportedReader', new Set(['Key']));
+    const journal = JSON.parse(JSON.stringify([key])) as CompletedOperation[];
+    expect(startedCredentialReaders(journal[0]!, false)).toEqual(['ImportedReader']);
   });
+});
 
-  it('an older journal (no marker): a completed op whose record names the key, or with no record, started', () => {
-    const legacy = { ...KEY, credentialReadersJournaled: undefined };
-    expect(
-      started([legacy, op('Dep'), op('Orphaned'), op('Unrelated')], [], {
-        Dep: rec(['Key']),
-        Unrelated: rec(['Other']),
-      }, false, legacy)
-    ).toEqual(['Dep', 'Orphaned']);
+describe('keptKeyOwnerTest (go-to-k/cdkd#8841)', () => {
+  const kept = (userName: unknown) => ({
+    state: { physicalId: 'AKIA1', resourceType: 'AWS::IAM::AccessKey', properties: { UserName: userName } } as ResourceState,
+    heldForCredentialReaders: { holders: [] },
   });
-
-  it('a malformed journaled list is unknown, so the op started', () => {
-    expect(started([KEY, op('Bad', { credentialReads: 'x' as never })])).toEqual(['Bad']);
+  it('matches a kept key owner by name, case-insensitively, and nothing without kept keys', () => {
+    const owns = keptKeyOwnerTest([kept('Alice')]);
+    expect(owns('alice')).toBe(true);
+    expect(owns('bob')).toBe(false);
+    expect(keptKeyOwnerTest([])('alice')).toBe(false);
   });
-
-  it('every failed op of any kind reading it started: UPDATE, CREATE, a recovered or orphan CREATE', () => {
-    expect(
-      started(
-        [KEY],
-        [
-          failedOp('Upd', { credentialReads: [READ] }),
-          failedOp('Fn', {
-            changeType: 'CREATE',
-            physicalIdRecoveredFromError: true,
-            deletionPolicy: 'Retain',
-            credentialReads: [READ],
-          }),
-          failedOp('Swap', { replacementOrphaned: 'create-first', credentialReads: [] }),
-          failedOp('Swap', { changeType: 'CREATE', replacedPhysicalId: 'old', credentialReads: [READ] }),
-          failedOp('Gone', { changeType: 'DELETE', credentialReads: [] }),
-          failedOp('Plain', { credentialReads: [] }),
-        ]
-      )
-    ).toEqual(['Fn', 'Swap', 'Upd']);
-  });
-
-  it('a failed op without the field started, whatever its old record names', () => {
-    expect(
-      started(
-        [KEY],
-        [failedOp('Dep', { previousState: rec(['Key']) }), failedOp('New', { changeType: 'CREATE' }), failedOp('Unrelated', { previousState: rec(['X']) })]
-      )
-    ).toEqual(['Dep', 'New', 'Unrelated']);
-  });
-
-  it('a malformed producer or attribute name counts as a read', () => {
-    for (const read of [
-      { producer: '', attribute: 'SecretAccessKey' },
-      { producer: 'Key.Other', attribute: 'SecretAccessKey' },
-      { producer: 'Other', attribute: '' },
-    ]) {
-      expect(started([KEY], [failedOp('Odd', { credentialReads: [read] as never })])).toEqual(['Odd']);
-    }
-  });
-
-  it("an older nested journal's Outputs, with no list, may read it; a marked one without a list did not", () => {
-    const { credentialReadersJournaled: _m, ...legacy } = KEY;
-    expect(started([legacy as CompletedOperation], [], {}, true, legacy as CompletedOperation)).toEqual(['Outputs']);
-    expect(started([KEY], [], {}, true, KEY)).toEqual([]);
-  });
-
-  it("a nested child's published Outputs reading it started; outside a nested revert they did not", () => {
-    const key = { ...KEY, newCredentialOutputReads: ['Leak'] };
-    expect(started([key], [], {}, true, key)).toEqual(['Outputs.Leak']);
-    expect(started([key], [], {}, false, key)).toEqual([]);
-    const bad = { ...KEY, newCredentialOutputReads: 'Leak' as never };
-    expect(started([bad], [], {}, true, bad)).toEqual(['Outputs']);
-  });
-
-  it('readsRotation keeps a failed reader journaled while a rotation it reads remains', () => {
-    expect(readsRotation(failedOp('R', { credentialReads: [READ] }), [KEY])).toBe(true);
-    expect(readsRotation(failedOp('R', { credentialReads: [] }), [KEY])).toBe(false);
-    expect(readsRotation(failedOp('R'), [KEY])).toBe(true);
-    expect(readsRotation(failedOp('R', { credentialReads: [READ] }), [op('Plain')])).toBe(false);
+  it('a masked or unreadable owner name keeps every user', () => {
+    expect(keptKeyOwnerTest([kept('***')])('bob')).toBe(true);
+    expect(keptKeyOwnerTest([kept({ Ref: 'U' })])('bob')).toBe(true);
   });
 });
 
@@ -240,20 +203,22 @@ describe('the cdkd rollback preview (go-to-k/cdkd#8841)', () => {
     Key: { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: { UserName: 'u' } } as ResourceState,
     Reader: rec(['Key']),
   };
-  const label = (failed: FailedOperation[]): string => {
-    const [item] = planRollback([KEY], state, new Set(), undefined, { failed });
+  const label = (key: CompletedOperation): string => {
+    const [item] = planRollback([key], state, new Set());
     return actionLabel(item!, false);
   };
 
-  it('says the new key is kept, with its delete command, when a reader started', () => {
-    expect(label([failedOp('Reader', { credentialReads: [READ] })])).toContain(
+  it('says the new key is kept, with its delete command and the two-key limit, when a reader started', () => {
+    const shown = label({ ...KEY, readerStarted: true, startedReaders: ['Reader'] });
+    expect(shown).toContain(
       'KEEP the new key, which a resource this deploy started updating may hold — delete it once nothing uses it: ' +
         'aws iam delete-access-key --user-name u --access-key-id AKIANEWEXAMPLE'
     );
+    expect(shown).toContain('IAM allows two keys per user, so the next rotation fails until it is deleted');
   });
 
   it('says the new key is deleted when no reader started', () => {
-    const shown = label([failedOp('Reader', { credentialReads: [] })]);
+    const shown = label(KEY);
     expect(shown).toContain('delete new');
     expect(shown).not.toContain('KEEP');
   });

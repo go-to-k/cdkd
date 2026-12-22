@@ -1,5 +1,4 @@
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
-import { heldKeyDeleteSkip } from '../../held-key-delete-guard.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import {
@@ -203,14 +202,7 @@ export async function deleteImpl(
 ): Promise<void | ResourceDeleteResult> {
   switch (resourceType) {
     case 'AWS::IAM::User':
-      return (
-        (await heldKeyDeleteSkip(
-          () => this.iamClient,
-          resourceType,
-          physicalId,
-          (m) => this.logger.warn(m)
-        )) ?? this.deleteUser(logicalId, physicalId, resourceType, context)
-      );
+      return this.deleteUser(logicalId, physicalId, resourceType, context);
     case 'AWS::IAM::Group':
       return this.deleteGroup(logicalId, physicalId, resourceType, context);
     case 'AWS::IAM::UserToGroupAddition':

@@ -278,16 +278,17 @@ later `--revert-failed` that finds its resource gone re-creates it, as the
 automatic rollback does on the run's marks. An absent value (an older binary's
 journal) leaves the record's unsettled names to decide. A create-first
 replacement of a resource with a create-only credential (an access key rotated
-by `Serial`) records `credentialReadersJournaled: true`, and its Outputs
-reading the credential as `newCredentialOutputReads`. Every failed op records
-`credentialReads` (`[]` for a DELETE), and a completed op after the rotation
-records it when it reads that credential: producer and attribute only, never a
-value. The rollback keeps the new copy when any of them reads it; with the
-marker, a completed op without the field read nothing, and without it (an
-older binary's journal) every op whose record names the producer, or with no
-record, counts, as does a malformed field. All additive, no `journalVersion`
-bump: a bump makes an older binary refuse every journal; that binary instead
-ignores these fields and deletes the new copy as it did before.
+by `Serial`) records `readersPresent` (whether anything in the template or
+state reads it), and its Outputs reading the credential as
+`newCredentialOutputReads`. Before any op that reads the credential is sent,
+the same journal write marks the rotation op `readerStarted: true` and adds
+the reader's logical id to `startedReaders`: names only, never a value. The
+mark sits on the rotation op, so filtering or dropping the reader's own entry
+loses nothing. The rollback keeps the new copy when the mark is set, or when
+`readersPresent` is absent or any mark is malformed (an older binary's
+journal). All additive, no `journalVersion` bump: a bump makes an older binary
+refuse every journal; that binary instead ignores these fields and deletes the
+new copy as it did before.
 It is deliberately **not** part of the state
 schema (its own `journalVersion` field, no `StackState.version` bump) and
 **not** under the `deployments/` prefix (that layer survives destroy by

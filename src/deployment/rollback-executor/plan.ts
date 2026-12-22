@@ -1,8 +1,8 @@
 import type { ResourceState } from '../../types/state.js';
 import type { Logger } from '../../types/config.js';
-import { type CompletedOperation, type FailedOperation, type RollbackPlanItem } from './types.js';
+import { type CompletedOperation, type RollbackPlanItem } from './types.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
-import { deleteKeptKeyCommand } from '../held-credential-registry.js';
+import { deleteKeptKeyCommand } from '../stack-access-keys.js';
 import { effectiveProvisionedBy, rollbackRetainsNewResource } from './messages.js';
 import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import {
@@ -61,7 +61,7 @@ export function planRollback(
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string> = new Set(),
   moves?: ReplayMoves,
-  readers: { failed?: readonly FailedOperation[] | undefined; outputsPublished?: boolean } = {}
+  readers: { outputsPublished?: boolean } = {}
 ): RollbackPlanItem[] {
   const operations =
     moves === undefined
@@ -78,14 +78,7 @@ export function planRollback(
     const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
     const reverses = action === 'reverse-replacement' || action === 'reverse-replacement-readopt';
     const keepsNewKey =
-      reverses &&
-      startedCredentialReaders(
-        op,
-        operations,
-        readers.failed,
-        stateResources,
-        readers.outputsPublished === true
-      ).length > 0;
+      reverses && startedCredentialReaders(op, readers.outputsPublished === true).length > 0;
     return {
       ...(keepsNewKey && {
         keptNewKeyCommand: deleteKeptKeyCommand({

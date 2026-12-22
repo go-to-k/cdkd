@@ -35,6 +35,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
 import { withRetry } from '../../../src/deployment/retry.js';
+import { noteHeldAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import { markReplayFollowedAmbiguous } from '../../../src/provisioning/providers/ambiguous-create.js';
 
 const transient500 = (): Error =>
@@ -365,6 +366,17 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
         .map(([c]) => (c as { input: Record<string, unknown> }).input['AccessKeyId']);
       expect(deleted).toEqual(['AKIA0001']);
       expect(warnings()).toContain('AKIA0001 was minted on user ci-user by the CreateAccessKey attempt for Key that the AWS SDK then sent again');
+    });
+
+    it('never deletes a minted key the operating stack records as its own', async () => {
+      aws.replayNextCreate = true;
+      const result = await withStackAccessKeys(false, () => {
+        noteHeldAccessKey('AKIA0001');
+        return create();
+      });
+      expect(result.physicalId).toBe('AKIA0002');
+      expect([...aws.keys.keys()].sort()).toEqual(['AKIA0001', 'AKIA0002']);
+      expect(calls()).not.toContain('DeleteAccessKeyCommand');
     });
 
     it('never logs the returned key\'s secret nor the deleted key\'s, on any channel', async () => {

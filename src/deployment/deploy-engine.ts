@@ -1,4 +1,5 @@
 import { getLogger } from '../utils/logger.js';
+import { withStackAccessKeys } from './stack-access-keys.js';
 import type { GeneratedNameGuard } from './generated-name-guard.js';
 import type { SignalReceiver } from './deploy-engine/signal-receiver.js';
 import { IntrinsicFunctionResolver } from './intrinsic-function-resolver.js';
@@ -405,7 +406,7 @@ export class DeployEngine {
   }
 
   deploy(stackName: string, template: CloudFormationTemplate): Promise<DeployResult> {
-    return deploy.call(this, stackName, template);
+    return withStackAccessKeys(false, () => deploy.call(this, stackName, template));
   }
 
   /** @internal Body in `deploy-engine/masking.ts` (#4200). */

@@ -1,4 +1,6 @@
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
+import { noteOwnAccessKey } from '../../stack-access-keys.js';
+import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
 import { awaitCreationSignals, refuseUnservedSignalWait } from '../signal-receiver-run.js';
 import { replaceDeadIdentity } from '../../recorded-identity-attributes.js';
 import {
@@ -54,8 +56,8 @@ import { withoutVersionAttestation } from '../../reference-provenance-record.js'
 import { nameTakenCreateFields } from './name-taken-create.js';
 import { createOnlyCredentialAttributesOf } from '../../../provisioning/create-only-credential-attributes.js';
 import {
-  credentialReadsField,
   credentialReadsOf,
+  templateReadsCredentialOf,
   outputsReadingCredentialOf,
 } from '../../credential-reads.js';
 
@@ -132,6 +134,7 @@ export async function provisionCreateUpdateNode(
     },
   };
   run.inFlightCreatedSinks.set(logicalId, createdSink);
+  markRotationsThisOpReads(run, logicalId);
   const signalWaitStart = Date.now();
   const physicalIdBefore = newResources[logicalId]?.physicalId;
   try {
@@ -268,10 +271,6 @@ export async function provisionCreateUpdateNode(
       }),
       ...(!refused && {
         attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
-      }),
-      ...credentialReadsField(template, logicalId, change.changeType as 'CREATE' | 'UPDATE', {
-        conditions,
-        parameters: parameterValues,
       }),
       ...(change.changeType === 'CREATE' &&
         nameTakenCreateFields({
@@ -437,6 +436,9 @@ export async function provisionCreateUpdateNode(
       }),
   };
   completedOperations.push(completedOp);
+  // Any route's new key (Cloud Control's included) is the stack's own for a later user delete.
+  if (change.resourceType === 'AWS::IAM::AccessKey' && typeof completedOp.physicalId === 'string')
+    noteOwnAccessKey(completedOp.physicalId);
   // A rotation's rollback keeps the new copy when any later op of a reader started.
   const evaluation = { conditions, parameters: parameterValues };
   if (
@@ -445,17 +447,15 @@ export async function provisionCreateUpdateNode(
     completedOp.physicalId !== previousState.physicalId &&
     createOnlyCredentialAttributesOf(change.resourceType).length > 0
   ) {
-    completedOp.credentialReadersJournaled = true;
     const outputReads = outputsReadingCredentialOf(template, logicalId, evaluation);
     if (outputReads.length > 0) completedOp.newCredentialOutputReads = outputReads;
+    completedOp.readersPresent =
+      outputReads.length > 0 ||
+      templateReadsCredentialOf(template, logicalId, evaluation) ||
+      Object.entries(currentState.resources).some(
+        ([id, record]) => id !== logicalId && record.dependencies?.includes(logicalId) === true
+      );
     engine.replacementRun.rotatedCredentialProducers.add(logicalId);
-  }
-  const rotated = engine.replacementRun.rotatedCredentialProducers;
-  if (rotated.size > 0 && !rotated.has(logicalId)) {
-    const reads = credentialReadsOf(template, logicalId, evaluation)?.filter((read) =>
-      rotated.has(read.producer)
-    );
-    if (reads !== undefined && reads.length > 0) completedOp.credentialReads = reads;
   }
 
   engine.deferredReadiness.record(
@@ -489,6 +489,23 @@ function journaledUpdatePolicyField(
     resolved
   );
   return updatePolicy !== undefined ? { updatePolicy } : {};
+}
+
+/**
+ * Before the op sends: marks each rotation it may read (any, when its reads are unknown). The mark
+ * rides the op's own journal write, and no later filter of the reader's entry loses it.
+ */
+function markRotationsThisOpReads(run: DeployRun, logicalId: string): void {
+  const rotated = run.engine.replacementRun.rotatedCredentialProducers;
+  if (rotated.size === 0 || rotated.has(logicalId)) return;
+  const reads = credentialReadsOf(run.template, logicalId, {
+    conditions: run.conditions,
+    parameters: run.parameterValues,
+  });
+  const producers = new Set(
+    reads === undefined ? rotated : reads.map((read) => read.producer).filter((p) => rotated.has(p))
+  );
+  if (producers.size > 0) markReaderStarted(run.completedOperations, logicalId, producers);
 }
 
 export async function awaitUpstreamDeferredReadiness(
@@ -569,7 +586,6 @@ export function pendingReplacementOpFor(
       extractTemplateAttributes(template, logicalId).deletionPolicy
     ),
     ...(nameGeneration !== undefined && { nameGeneration }),
-    ...credentialReadsField(template, logicalId, 'CREATE'),
     ...(!refused && {
       attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
     }),

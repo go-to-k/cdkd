@@ -48,7 +48,7 @@ import {
   takePreDeleteSnapshot,
 } from './delete-context.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
-import { HELD_KEY_SKIP_REASON } from '../../held-credential-registry.js';
+import { ACCESS_KEY_SKIP_REASON } from '../../stack-access-keys.js';
 
 /** A failed or skipped delete of the old resource only warns: its replacement already exists. */
 export async function deleteReplacedAfterCreate(
@@ -253,7 +253,7 @@ export async function deleteReplacedAfterCreate(
   }
   const recorded = isRetry ? run.supersededEntries.get(logicalId) : undefined;
   // A user owning a kept key: tracked as an old copy, kept until the key is gone.
-  if (deleteSkipReason(deleteResult) === HELD_KEY_SKIP_REASON) {
+  if (deleteSkipReason(deleteResult) === ACCESS_KEY_SKIP_REASON) {
     if (!isRetry) {
       recordSupersededForDeferral(run, deps, logicalId, currentResource, {
         updateReplacePolicy,

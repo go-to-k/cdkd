@@ -45,10 +45,10 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
 import {
-  HELD_KEY_SKIP_REASON,
-  registerHeldCredentials,
-  resetHeldCredentialsForTests,
-} from '../../../src/deployment/held-credential-registry.js';
+  ACCESS_KEY_SKIP_REASON,
+  stackRecordsAccessKey,
+  strippableAccessKey,
+} from '../../../src/deployment/stack-access-keys.js';
 
 const REGION = 'us-east-1';
 const user: SupersededResourceRecord = {
@@ -60,13 +60,13 @@ const user: SupersededResourceRecord = {
 describe('a destroy over a superseded user owning a kept key', () => {
   const providerDelete = vi.fn();
 
-  function run(stackName: string, stackDestroy: boolean) {
+  function run(stackName: string, stackDestroy: boolean, extra: SupersededResourceRecord[] = []) {
     const s: StackState = {
       version: 8,
       stackName,
       region: REGION,
       resources: {},
-      supersededResources: [user],
+      supersededResources: [user, ...extra],
       outputs: {},
       lastModified: 1,
     };
@@ -98,9 +98,19 @@ describe('a destroy over a superseded user owning a kept key', () => {
   }
 
   beforeEach(() => {
-    resetHeldCredentialsForTests();
     providerDelete.mockReset();
-    registerHeldCredentials('Owner', REGION, [
+  });
+
+  it.each([
+    ['an explicit destroy', true, true],
+    ['a destroy without stackDestroy', false, false],
+  ])("%s's user delete sees the stack's kept key as its own, strippable only on the explicit destroy", async (_l, stackDestroy, strip) => {
+    const seen: boolean[][] = [];
+    providerDelete.mockImplementation(() => {
+      seen.push([stackRecordsAccessKey('AKIAHELDEXAMPLE'), strippableAccessKey('AKIAHELDEXAMPLE')]);
+      return Promise.resolve(undefined);
+    });
+    const { result } = run('Owner', stackDestroy, [
       {
         logicalId: 'Key',
         supersededAt: 1,
@@ -108,10 +118,12 @@ describe('a destroy over a superseded user owning a kept key', () => {
         heldForCredentialReaders: { holders: [] },
       } as SupersededResourceRecord,
     ]);
+    await result;
+    expect(seen[0]).toEqual([true, strip]);
   });
 
   it("another stack's destroy keeps the record and the state", async () => {
-    providerDelete.mockResolvedValue({ outcome: 'skipped', reason: HELD_KEY_SKIP_REASON });
+    providerDelete.mockResolvedValue({ outcome: 'skipped', reason: ACCESS_KEY_SKIP_REASON });
     const { result, saveState, deleteState } = run('Other', true);
     expect((await result).skippedCount).toBe(1);
     expect(deleteState).not.toHaveBeenCalled();

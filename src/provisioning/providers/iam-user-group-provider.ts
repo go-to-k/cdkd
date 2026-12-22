@@ -231,7 +231,7 @@ export class IAMUserGroupProvider implements ResourceProvider {
     physicalId: string,
     resourceType: string,
     context?: DeleteContext
-  ): Promise<void> {
+  ): Promise<void | ResourceDeleteResult> {
     return deleteUser.call(this, logicalId, physicalId, resourceType, context);
   }
 
@@ -249,10 +249,11 @@ export class IAMUserGroupProvider implements ResourceProvider {
 
   deleteAllAccessKeys(
     userName: string,
+    keyIds: readonly string[],
     log: MaskedLogSinks,
     progress?: DeleteProgress
   ): Promise<void> {
-    return deleteAllAccessKeys.call(this, userName, log, progress);
+    return deleteAllAccessKeys.call(this, userName, keyIds, log, progress);
   }
 
   detachAllUserPolicies(

@@ -20,7 +20,7 @@ import {
   retryDeferredReplacedDeletes,
 } from '../../../src/deployment/deploy-engine/replacement.js';
 import { carriedSupersededRetrier } from '../../../src/deployment/deploy-engine/superseded-retry.js';
-import { HELD_KEY_SKIP_REASON } from '../../../src/deployment/held-credential-registry.js';
+import { ACCESS_KEY_SKIP_REASON } from '../../../src/deployment/stack-access-keys.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../../src/types/state.js';
 
@@ -31,7 +31,7 @@ describe('a skipped delete of a user owning a kept key keeps its record', () => 
   let provider: ResourceProvider;
 
   beforeEach(() => {
-    reason = HELD_KEY_SKIP_REASON;
+    reason = ACCESS_KEY_SKIP_REASON;
     provider = {
       create: vi.fn(),
       update: vi.fn(),
@@ -82,7 +82,7 @@ describe('a skipped delete of a user owning a kept key keeps its record', () => 
   });
 
   it.each([
-    [HELD_KEY_SKIP_REASON, 1],
+    [ACCESS_KEY_SKIP_REASON, 1],
     ['some other reason', 0],
   ])('a carried old user skipped for %s stays recorded: %i', async (why, kept) => {
     reason = why;

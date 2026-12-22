@@ -132,6 +132,10 @@ export const CC_DELETE_HAND_OFFS = {
     types: new Set(['AWS::DynamoDB::GlobalTable']),
     when: (c: DeleteContext | undefined) => c?.deletionPolicy !== 'Retain',
   },
+  'iam-user': {
+    types: new Set(['AWS::IAM::User']),
+    when: (c: DeleteContext | undefined) => c?.deletionPolicy !== 'Retain',
+  },
   'remove-protection': {
     types: new Set(REMOVE_PROTECTION_SDK_DELETE_FAMILIES.keys()),
     when: (c: DeleteContext | undefined) => c?.removeProtection === true,

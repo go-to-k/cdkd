@@ -2,6 +2,7 @@
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
  */
+import { recordStackAccessKeys, withStackAccessKeys } from './stack-access-keys.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { withPrintingSecrets } from './resource-secrets-scope.js';
 import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
@@ -475,7 +476,14 @@ function warnUncleared(logger: Pick<Logger, 'warn'>, child: string, error: unkno
  * Never restore by re-deploying a template: the current synth diffs NO_CHANGE over the failed
  * config. Throws rather than fake a restore.
  */
-export async function revertNestedChildFromJournal(args: {
+/** The child's revert strips only the child's own keys. */
+export function revertNestedChildFromJournal(
+  args: Parameters<typeof revertNestedChildScoped>[0]
+): Promise<{ warnings: number }> {
+  return withStackAccessKeys(false, () => revertNestedChildScoped(args));
+}
+
+async function revertNestedChildScoped(args: {
   ctx: NestedStackProviderContext;
   logicalId: string;
   childStackName: string;
@@ -512,6 +520,7 @@ export async function revertNestedChildFromJournal(args: {
       refuse("its state record's region field disagrees with the key it is stored under.");
     }
     const base: StackState = stateData!.state;
+    recordStackAccessKeys(base);
     const refusalRecovery = {
       profile: ctx.destroyOptions?.profile,
       stateBucket: ctx.stateBucket,

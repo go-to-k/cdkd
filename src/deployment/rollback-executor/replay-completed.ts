@@ -61,7 +61,7 @@ import { replaySingle } from './replay-single.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser } from './credential-hold.js';
-import { registerHeldCredentials } from '../held-credential-registry.js';
+import { noteHeldAccessKey } from '../stack-access-keys.js';
 import type { HeldCredentialReaders } from '../../types/state.js';
 export { replaySingle } from './replay-single.js';
 
@@ -165,17 +165,13 @@ export async function replayRollbackUnbound(
   const startedOf = (target: CompletedOperation): string[] => {
     let readers = startedReaders.get(target);
     if (readers === undefined) {
-      readers = startedCredentialReaders(
-        target,
-        operations,
-        options.failedOperations,
-        stateResources,
-        ctx.nestedChildRevert === true
-      );
+      readers = startedCredentialReaders(target, ctx.nestedChildRevert === true);
       startedReaders.set(target, readers);
     }
     return readers;
   };
+  // Before any arm runs: whichever op later reaches the key's user, it is guarded.
+  for (const op of operations) if (startedOf(op).length > 0) noteHeldAccessKey(op.physicalId!);
   const regenerated = new Map<string, Set<string>>();
   const pendingRegenerating = new Map(
     steps
@@ -246,20 +242,7 @@ export async function replayRollbackUnbound(
   function newCopyReaders(target: CompletedOperation, peek = false): NewCopyReaders {
     const started = startedOf(target);
     // A started reader keeps the new key on every arm, recorded or refused: guard it at once.
-    if (started.length > 0) {
-      registerHeldCredentials(stackName, ctx.region, [
-        {
-          logicalId: target.logicalId,
-          supersededAt: 0,
-          state: {
-            resourceType: target.resourceType,
-            physicalId: target.physicalId!,
-            properties: stateResources[target.logicalId]?.properties ?? {},
-          },
-          heldForCredentialReaders: { holders: [] },
-        },
-      ]);
-    }
+    if (started.length > 0) noteHeldAccessKey(target.physicalId!);
     const heldKeys = heldKeysOf(target);
     const blocking = failedReadersOf(target);
     if (blocking.length > 0 && !peek) keptForReaders.add(target);

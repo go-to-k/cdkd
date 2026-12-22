@@ -177,15 +177,25 @@ things are outside its reach:
   4. Rotate the key again only then: IAM allows two access keys per user, so a
      rotation fails while the kept key exists.
 
-  No delete of a deploy or rollback reaches the kept key or its IAM user, by
-  any route: deleting such a user, or the key itself, is skipped with the same
-  warning and the record stays. That includes a parent stack's deploy that
-  removes the nested stack holding the key. The kept key is not listed by
+  No delete of a deploy or rollback reaches the kept key, by any route: deleting
+  the key itself is skipped with the same warning and the record stays, and so
+  is deleting the IAM user that owns it (see below). That includes a parent
+  stack's deploy that removes the nested stack holding the key: the child's
+  state is kept and the deploy exits 2. The kept key is not listed by
   `cdkd diff` as a pending delete, and a deploy that keeps nothing makes no
-  extra AWS call. Only `cdkd destroy` of the stack holding the key (its nested
-  stacks included) deletes it, as CloudFormation deletes every resource of a
-  deleted stack. A stack holding such a key writes state schema version 19, which an
-  older cdkd refuses (`Upgrade cdkd`) until the key is gone.
+  extra AWS call. Only `cdkd destroy` or `cdkd state destroy` of the stack
+  holding the key (its nested stacks included) deletes it, as CloudFormation
+  deletes every resource of a deleted stack. A stack holding such a key writes
+  state schema version 19, which an older cdkd refuses (`Upgrade cdkd`) until
+  the key is gone.
+
+  Deleting an `AWS::IAM::User` deletes only the access keys the stack being
+  deployed, rolled back or destroyed records as its own `AWS::IAM::AccessKey`
+  resources. A user that has any other key (a kept key outside its stack's
+  destroy, another stack's key, or one created outside cdkd) is not deleted:
+  cdkd warns with each key's `aws iam delete-access-key` command, keeps the
+  record and exits 2, as CloudFormation fails such a delete with
+  `DeleteConflict`. Delete or move those keys, then run the command again.
 
 ### Resources with a `DeletionPolicy`
 

@@ -59,7 +59,7 @@ function scenario(target: Target, readers: readonly Reader[]) {
   const state: Record<string, ResourceState> = { Target: rec(NEW, ROLE, { AssumeRolePolicyDocument: DOC }) };
   // A rotated access key: a reader journaled reading its secret keeps the copy, its revert aside.
   const rotation = readers.some((r) => r.fate === 'started');
-  if (rotation) Object.assign(ops[0]!, { resourceType: 'AWS::IAM::AccessKey', credentialReadersJournaled: true });
+  if (rotation) Object.assign(ops[0]!, { resourceType: 'AWS::IAM::AccessKey', readersPresent: true });
   // Only a create-only credential producer (an access key) counts, so the copy must take that
   // type.
   if (rotation || readers.some((r) => r.fate === 'credential')) {
@@ -90,8 +90,8 @@ function scenario(target: Target, readers: readonly Reader[]) {
                 : rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [OLD] }, ['Target']),
           } as CompletedOperation)
     );
-    if (rotation) {
-      ops.at(-1)!.credentialReads = r.fate === 'started' ? [{ producer: 'Target', attribute: 'SecretAccessKey' }] : [];
+    if (r.fate === 'started') {
+      Object.assign(ops[0]!, { readerStarted: true, startedReaders: [...(ops[0]!.startedReaders ?? []), `R${i}`] });
     }
     state[`R${i}`] = rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [NEW] }, ['Target']);
   });

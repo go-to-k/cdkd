@@ -11,9 +11,11 @@ import {
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { stateSchemaVersionFor } from '../../../src/types/state.js';
 import {
-  heldKeyRefusal,
-  resetHeldCredentialsForTests,
-} from '../../../src/deployment/held-credential-registry.js';
+  heldAccessKeyRefusal,
+  stackRecordsAccessKey,
+  strippableAccessKey,
+  withStackAccessKeys,
+} from '../../../src/deployment/stack-access-keys.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -427,7 +429,12 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
     return { ops, failed, state: structuredClone(saves.at(-1)!.resources) };
   }
 
-  const READ = [{ producer: 'Key', attribute: 'SecretAccessKey' }];
+  /** What the deploy sets on the rotation when `reader`'s op starts. */
+  function markRead(ops: CompletedOperation[], reader: string): void {
+    const key = ops[0]!;
+    key.readerStarted = true;
+    key.startedReaders = [...(key.startedReaders ?? []), reader];
+  }
   const KEPT = /may have read its new credential/;
 
   function heldEntry(entries: StackState['supersededResources']) {
@@ -461,7 +468,8 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
   function laterReader(
     ops: CompletedOperation[],
     state: Record<string, ResourceState>,
-    extra: Partial<CompletedOperation> = {}
+    extra: Partial<CompletedOperation> = {},
+    mark = true
   ): void {
     ops.push({
       logicalId: 'Later',
@@ -470,7 +478,6 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       provisionedBy: 'sdk',
       physicalId: '/app/later-failed-deploy',
       wasReplaced: true,
-      credentialReads: READ,
       previousState: {
         physicalId: '/app/later-before',
         resourceType: 'AWS::SSM::Parameter',
@@ -480,6 +487,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       },
       ...extra,
     } as CompletedOperation);
+    if (mark) markRead(ops, 'Later');
     state['Later'] = {
       physicalId: '/app/later-replaced',
       resourceType: 'AWS::SSM::Parameter',
@@ -508,26 +516,25 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       await deploy(['Param', 'Cond', 'Joined'], { noRollback: true });
       const ops = segments.flatMap((s) => s.operations) as CompletedOperation[];
       const failed = segments.flatMap((s) => s.failedOperations ?? []) as FailedOperation[];
-      expect(ops[0]!.credentialReadersJournaled).toBe(true);
-      const readsOf = (id: string) => failed.find((f) => f.logicalId === id)?.credentialReads;
-      expect(readsOf('Param')).toEqual(READ);
-      expect(readsOf('Joined')).toEqual(READ);
+      expect(ops[0]!.readersPresent).toBe(true);
+      expect(ops[0]!.readerStarted).toBe(true);
       // An Fn::If branch the deploy does not take reads nothing.
-      expect(readsOf('Cond')).toEqual([]);
+      expect(ops[0]!.startedReaders?.slice().sort()).toEqual(['Joined', 'Param']);
+      expect(failed.map((f) => f.logicalId).sort()).toEqual(['Cond', 'Joined', 'Param']);
       for (const seg of segments) expect(JSON.stringify(seg)).not.toContain(NEW);
     });
 
-    it('a completed reader of the rotated key journals its reads', async () => {
+    it('a completed reader of the rotated key marks the rotation too', async () => {
       await deploy(['Ok', 'Param'], { noRollback: true });
       const ops = segments.flatMap((s) => s.operations) as CompletedOperation[];
-      expect(ops.find((o) => o.logicalId === 'Ok')?.credentialReads).toEqual(READ);
+      expect(ops[0]!.startedReaders).toContain('Ok');
     });
 
     it('a deploy with no rotation scans no template for credential reads', async () => {
       readScans.count = 0;
       await deploy(['Plain'], { noRollback: true, rotate: false });
       const ops = segments.flatMap((seg) => seg.operations) as CompletedOperation[];
-      expect(ops.every((op) => op.credentialReads === undefined)).toBe(true);
+      expect(ops.every((op) => op.readerStarted === undefined)).toBe(true);
       expect(readScans.count).toBe(0);
     });
   });
@@ -573,53 +580,78 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
     });
   });
 
-  describe('every kept key is registered, so no delete of this process takes it or its owner', () => {
-    beforeEach(() => resetHeldCredentialsForTests());
+  describe("the rollback's scope holds every kept key, so no delete of the operation takes it", () => {
+    const inScope = <T>(fn: () => Promise<T>): Promise<T> => withStackAccessKeys(false, fn);
+    const held = (): boolean => heldAccessKeyRefusal('AKIANEWEXAMPLE', 'u') !== undefined;
 
-    it('a deploy over a kept key, before any step', async () => {
-      await deploy(['Param'], { held: true, failPlan: true });
-      expect(heldKeyRefusal('AKIAHELDEXAMPLE')).toBeDefined();
-    });
-
-    it('a deploy with none registers nothing', async () => {
-      await deploy(['Param'], { failPlan: true });
-      expect(heldKeyRefusal('AKIAHELDEXAMPLE')).toBeUndefined();
-    });
-
-    it('a rollback registers the key it keeps as it records the hold', async () => {
+    it('a rollback holds the key it keeps, before any arm runs', async () => {
       const { ops, failed, state } = await journaled(['Param']);
-      await replay(ops, state, failed);
-      expect(heldKeyRefusal('AKIANEWEXAMPLE')).toBeDefined();
+      expect(await inScope(async () => (await replay(ops, state, failed), held()))).toBe(true);
     });
 
-    it('with nowhere to record it, the key it keeps is still registered', async () => {
+    it('with nowhere to record it, the key it keeps is still held', async () => {
       const { ops, failed, state } = await journaled(['Param']);
-      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+      const h = await inScope(async () => {
+        await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+        return held();
+      });
       expect(deletedNewKey()).toBe(false);
-      expect(heldKeyRefusal('AKIANEWEXAMPLE')).toBeDefined();
+      expect(h).toBe(true);
     });
 
     it.each([
       ['re-adopting the old key', false],
       ['re-creating the old key', true],
-    ])('a new key UpdateReplacePolicy: Retain leaves in AWS is registered, %s', async (_l, gone) => {
+    ])('a new key UpdateReplacePolicy: Retain leaves in AWS is held, %s', async (_l, gone) => {
       const { ops, failed, state } = await journaled(['Param']);
       if (gone) await oldKeyGone(ops);
       state['Key']!.updateReplacePolicy = 'Retain';
       upFront.refuses = false;
+      let h = false;
       try {
-        await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+        h = await inScope(async () => {
+          await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+          return held();
+        });
       } finally {
         upFront.refuses = true;
       }
       expect(deletedNewKey()).toBe(false);
-      expect(heldKeyRefusal('AKIANEWEXAMPLE')).toBeDefined();
+      expect(h).toBe(true);
     });
 
-    it('a rollback that keeps nothing registers nothing', async () => {
+    it("a deploy's deletes see its state's keys and the key it created, the kept one held", async () => {
+      const seen: boolean[][] = [];
+      provider.delete!.mockImplementation(() => {
+        seen.push([
+          strippableAccessKey('AKIAOLDEXAMPLE'),
+          strippableAccessKey('AKIAHELDEXAMPLE'),
+          stackRecordsAccessKey('AKIAHELDEXAMPLE'),
+          stackRecordsAccessKey('AKIANEWEXAMPLE'),
+        ]);
+        return Promise.resolve(undefined);
+      });
+      await deploy(['Ok'], { held: true });
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen[0]).toEqual([true, false, true, true]);
+    });
+
+    it('a pre-noted kept key is held before an earlier arm runs (an --orphan of the key)', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      const h = await inScope(async () => {
+        await replayRollback(ops, state, STACK, replayCtx(), {
+          failedOperations: failed,
+          orphanLogicalIds: new Set(['Key']),
+        });
+        return held();
+      });
+      expect(deletedNewKey()).toBe(false);
+      expect(h).toBe(true);
+    });
+
+    it('a rollback that keeps nothing holds nothing', async () => {
       const { ops, failed, state } = await journaled(['Cond']);
-      await replay(ops, state, failed);
-      expect(heldKeyRefusal('AKIANEWEXAMPLE')).toBeUndefined();
+      expect(await inScope(async () => (await replay(ops, state, failed), held()))).toBe(false);
     });
   });
 
@@ -714,7 +746,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
 
     it('a completed op before the key cannot read the new copy', async () => {
       const { ops, failed, state } = await journaled(['Cond']);
-      laterReader(ops, state);
+      laterReader(ops, state, {}, false);
       ops.unshift(ops.pop()!);
       // Its own dependency still orders it, but it is no started reader of the new copy.
       await replay(ops, state, failed);
@@ -729,8 +761,8 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         resourceType: 'AWS::SSM::Parameter',
         provisionedBy: 'sdk',
         physicalId: '/app/made',
-        credentialReads: READ,
       } as CompletedOperation);
+      markRead(ops, 'Made');
       state['Made'] = {
         physicalId: '/app/made',
         resourceType: 'AWS::SSM::Parameter',
@@ -761,38 +793,42 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         resourceType: 'AWS::Lambda::Function',
         provisionedBy: 'sdk',
         physicalId: 'fn-1',
-        credentialReads: READ,
         ...extra,
       } as FailedOperation;
+      markRead(ops, 'Fn');
       expectKept((await replay(ops, state, [...failed, fn])).supersededResources, ['Fn']);
     });
 
-    it('an older journal: a failed reader with no reads field whose record names the key keeps it', async () => {
-      const { ops, failed, state } = await journaled(['Param']);
-      delete ops[0]!.credentialReadersJournaled;
-      for (const f of failed) delete f.credentialReads;
-      expectKept((await replay(ops, state, failed)).supersededResources, ['Param']);
+    // Codex M38: an older journal carries no marks, whatever its readers' records say.
+    it('an older journal (no marks) keeps it, even with no reader record naming the key', async () => {
+      const { ops, failed, state } = await journaled(['Cond']);
+      delete ops[0]!.readersPresent;
+      delete ops[0]!.readerStarted;
+      delete ops[0]!.startedReaders;
+      laterReader(ops, state, {}, false);
+      delete ops.at(-1)!.previousState!.dependencies;
+      expectKept((await replay(ops, state, failed)).supersededResources, ['UnrecordedReader']);
     });
 
-    it('an older journal: a completed op with no reads field whose record names the key keeps it', async () => {
+    it('an unmarked rotation: a later op that started no read of it keeps nothing, though its record names the key', async () => {
       const { ops, failed, state } = await journaled(['Cond']);
-      delete ops[0]!.credentialReadersJournaled;
-      laterReader(ops, state);
-      delete ops.at(-1)!.credentialReads;
-      expectKept((await replay(ops, state, failed)).supersededResources, ['Later']);
-    });
-
-    it('a journaled rotation: a completed op without the field read nothing, though its record names the key', async () => {
-      const { ops, failed, state } = await journaled(['Cond']);
-      laterReader(ops, state);
-      delete ops.at(-1)!.credentialReads;
+      laterReader(ops, state, {}, false);
       await replay(ops, state, failed);
       expect(logs.lines.some((l) => KEPT.test(l))).toBe(false);
     });
 
-    it('a malformed reads field keeps it', async () => {
+    it('a malformed mark keeps it', async () => {
       const { ops, failed, state } = await journaled(['Cond']);
-      laterReader(ops, state, { credentialReads: 'Key' as never });
+      laterReader(ops, state, {}, false);
+      ops[0]!.readerStarted = 'yes' as never;
+      expectKept((await replay(ops, state, failed)).supersededResources, ['UnrecordedReader']);
+    });
+
+    // Codex M36/M37: the reader's own entry gone (an import filter, --drop-failed) loses no mark.
+    it('the mark keeps it with the reader entry dropped from the replayed ops', async () => {
+      const { ops, failed, state } = await journaled(['Cond']);
+      laterReader(ops, state);
+      ops.pop();
       expectKept((await replay(ops, state, failed)).supersededResources, ['Later']);
     });
 
@@ -859,6 +895,38 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         logicalId: 'User',
         userName: 'u2',
       });
+    });
+
+    it("with nowhere to record it, a replaced user owning an earlier run's kept key is not deleted", async () => {
+      const userProvider = new IAMUserGroupProvider();
+      const userOp = {
+        logicalId: 'User',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::IAM::User',
+        provisionedBy: 'sdk',
+        physicalId: 'u2',
+        wasReplaced: true,
+        previousState: { physicalId: 'u', resourceType: 'AWS::IAM::User', provisionedBy: 'sdk', properties: {} },
+      } as CompletedOperation;
+      const state: Record<string, ResourceState> = {
+        User: { physicalId: 'u2', resourceType: 'AWS::IAM::User', provisionedBy: 'sdk', properties: {} } as ResourceState,
+      };
+      const ctx = replayCtx({
+        supersededResources: [
+          {
+            logicalId: 'Key',
+            supersededAt: 1,
+            state: { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: { UserName: 'u2' } },
+            heldForCredentialReaders: { holders: [{ logicalId: 'Param' }] },
+          } as never,
+        ],
+      });
+      ctx.providerRegistry.getProviderFor = (() => ({ provider: userProvider, provisionedBy: 'sdk' })) as never;
+      ctx.providerRegistry.getProvider = (() => userProvider) as never;
+      await replayRollback([userOp], state, STACK, ctx, {});
+      expect(logs.lines.join('\n')).toContain('which this reversal cannot keep');
+      expect(iam.calls).not.toContain('DeleteUserCommand');
+      expect(iam.calls).not.toContain('DeleteAccessKeyCommand');
     });
   });
 });

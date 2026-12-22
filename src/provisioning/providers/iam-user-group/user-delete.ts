@@ -21,6 +21,9 @@ import { markDeleteStarted, type DeleteProgress } from '../../delete-started.js'
 import { safeMsg } from '../../../utils/display-safe.js';
 import { assertRecordedIdentity, RecordedIdentityError } from '../../recorded-identity.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import { strippableAccessKey } from '../../../deployment/stack-access-keys.js';
+import { userAccessKeysDeleteSkip } from '../../held-key-delete-guard.js';
+import type { ResourceDeleteResult } from '../../../types/resource.js';
 
 export async function deleteUser(
   this: IAMUserGroupProvider,
@@ -28,7 +31,7 @@ export async function deleteUser(
   physicalId: string,
   resourceType: string,
   context?: DeleteContext
-): Promise<void> {
+): Promise<void | ResourceDeleteResult> {
   const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
   const { value: v } = log;
   log.debug(`Deleting IAM user ${logicalId}: ${v(physicalId)}`);
@@ -76,6 +79,11 @@ export async function deleteUser(
       throw error;
     }
 
+    // Before any strip: a key this stack does not own refuses the delete, as IAM's DeleteConflict.
+    const keyIds = await listAllAccessKeyIds.call(this, physicalId);
+    const skip = userAccessKeysDeleteSkip(physicalId, keyIds, log);
+    if (skip !== undefined) return skip;
+
     await this.removeUserFromAllGroups(physicalId, log, progress);
 
     await this.detachAllUserPolicies(physicalId, log, progress);
@@ -92,7 +100,7 @@ export async function deleteUser(
       }
     }
 
-    await this.deleteAllAccessKeys(physicalId, log, progress);
+    await this.deleteAllAccessKeys(physicalId, keyIds, log, progress);
 
     try {
       await this.iamClient.send(new DeleteUserPermissionsBoundaryCommand({ UserName: physicalId }));
@@ -181,35 +189,60 @@ export async function removeUserFromAllGroups(
   }
 }
 
+/** Every key id of `userName`, all pages; `[]` when the user is gone. Never a partial list. */
+export async function listAllAccessKeyIds(
+  this: IAMUserGroupProvider,
+  userName: string
+): Promise<string[]> {
+  const ids: string[] = [];
+  let marker: string | undefined;
+  try {
+    do {
+      const resp = await this.iamClient.send(
+        new ListAccessKeysCommand({ UserName: userName, ...(marker && { Marker: marker }) })
+      );
+      for (const key of resp.AccessKeyMetadata ?? []) {
+        if (typeof key.AccessKeyId !== 'string' || key.AccessKeyId === '') {
+          throw new Error(`IAM listed an access key of user ${userName} without an id`);
+        }
+        ids.push(key.AccessKeyId);
+      }
+      if (resp.IsTruncated === true && (resp.Marker === undefined || resp.Marker === '')) {
+        throw new Error(`IAM's access key listing of user ${userName} is truncated with no marker`);
+      }
+      marker = resp.IsTruncated === true ? resp.Marker : undefined;
+    } while (marker !== undefined);
+  } catch (error) {
+    if (error instanceof NoSuchEntityException) return [];
+    throw error;
+  }
+  return ids;
+}
+
+/** Deletes exactly `keyIds`, each one the operating stack may delete. */
 export async function deleteAllAccessKeys(
   this: IAMUserGroupProvider,
   userName: string,
+  keyIds: readonly string[],
   log: MaskedLogSinks,
   progress?: DeleteProgress
 ): Promise<void> {
   const { value: v } = log;
-  try {
-    const response = await this.iamClient.send(new ListAccessKeysCommand({ UserName: userName }));
-
-    const keys = response.AccessKeyMetadata || [];
-    for (const key of keys) {
-      if (key.AccessKeyId) {
-        throwIfDeadlineExpired();
-        await this.iamClient.send(
-          new DeleteAccessKeyCommand({
-            UserName: userName,
-            AccessKeyId: key.AccessKeyId,
-          })
-        );
-        if (progress) progress.stripped = true;
-        log.debug(`Deleted access key ${key.AccessKeyId} for user ${v(userName)}`);
-      }
+  for (const keyId of keyIds) {
+    if (!strippableAccessKey(keyId)) {
+      throw new Error(`Refusing to delete access key ${keyId}: this stack does not own it`);
     }
-  } catch (error) {
-    if (error instanceof NoSuchEntityException) {
-      return;
+    throwIfDeadlineExpired();
+    try {
+      await this.iamClient.send(
+        new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: keyId })
+      );
+    } catch (error) {
+      if (error instanceof NoSuchEntityException) continue;
+      throw error;
     }
-    throw error;
+    if (progress) progress.stripped = true;
+    log.debug(`Deleted access key ${keyId} for user ${v(userName)}`);
   }
 }
 

@@ -1,11 +1,9 @@
 /**
- * The readers whose operation started in the failed deploy after a rotated credential's new copy
- * was created: any of them may hold its secret, so the rollback never deletes that copy.
+ * Whether a rotated credential's new copy may be held by a reader: the deploy marks the rotation
+ * when such a reader's op starts, so the rollback never deletes that copy.
  */
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
-import { journaledCredentialReads } from '../credential-reads.js';
-import type { ResourceState } from '../../types/state.js';
-import type { CompletedOperation, FailedOperation } from './types.js';
+import type { CompletedOperation } from './types.js';
 
 /** A completed create-first replacement of a type with a create-only credential. */
 export function isCredentialRotation(op: CompletedOperation): boolean {
@@ -17,62 +15,34 @@ export function isCredentialRotation(op: CompletedOperation): boolean {
   );
 }
 
-/**
- * Whether `op` may have read `producer`'s credential. A journaled list answers; a malformed one,
- * or none where the producer's op did not promise one, counts any reference or no record at all.
- */
-function mayRead(
-  op: CompletedOperation | FailedOperation,
-  producer: string,
-  absentMeansNone: boolean,
-  stateResources: Record<string, ResourceState>,
-  failed = false
-): boolean {
-  if (op.credentialReads === undefined) {
-    if (absentMeansNone) return false;
-    // A failed update may have applied a template that newly reads it: its old record proves nothing.
-    if (failed) return true;
-    const current = Object.hasOwn(stateResources, op.logicalId)
-      ? stateResources[op.logicalId]
-      : undefined;
-    const records = [op.previousState, current].filter((r) => r !== undefined);
-    return (
-      records.length === 0 ||
-      records.some((r) => Array.isArray(r.dependencies) && r.dependencies.includes(producer))
-    );
-  }
-  const reads = journaledCredentialReads(op);
-  return reads === undefined || reads.some((read) => read.producer === producer);
-}
+/** Shown for a reader the journal does not name (an older journal, or none recorded). */
+export const UNNAMED_READER = 'UnrecordedReader';
 
 /**
- * Logical ids (and `Outputs.<name>` of a nested child's published Outputs) whose op of any kind,
- * completed or not, may have read `target`'s new copy. Empty for anything but a rotation.
+ * The readers (logical ids, and `Outputs.<name>` of a nested child's published Outputs) that may
+ * hold `target`'s new copy; empty only when the rotation's own marks prove none started.
  */
 export function startedCredentialReaders(
   target: CompletedOperation,
-  completed: readonly CompletedOperation[],
-  failed: readonly FailedOperation[] | undefined,
-  stateResources: Record<string, ResourceState>,
   outputsPublished: boolean
 ): string[] {
   if (!isCredentialRotation(target)) return [];
-  const journaled = target.credentialReadersJournaled === true;
-  const created = completed.indexOf(target);
   const readers = new Set<string>();
-  completed.forEach((op, i) => {
-    // An op that completed before the new copy existed cannot have read it.
-    if (op.logicalId === target.logicalId || (created >= 0 && i < created)) return;
-    if (mayRead(op, target.logicalId, journaled, stateResources)) readers.add(op.logicalId);
-  });
-  for (const op of failed ?? []) {
-    if (op.logicalId === target.logicalId) continue;
-    if (mayRead(op, target.logicalId, false, stateResources, true)) readers.add(op.logicalId);
+  const present: unknown = target.readersPresent;
+  const started: unknown = target.readerStarted;
+  // Absent or malformed marks are an older journal's: keep.
+  if (typeof present !== 'boolean' || (started !== undefined && started !== true)) {
+    readers.add(UNNAMED_READER);
+  } else if (started === true) {
+    const names: unknown = target.startedReaders;
+    for (const name of Array.isArray(names) ? names : []) {
+      if (typeof name === 'string' && /^[A-Za-z0-9]+$/.test(name)) readers.add(name);
+    }
+    if (readers.size === 0) readers.add(UNNAMED_READER);
   }
   if (outputsPublished) {
     const outputs: unknown = target.newCredentialOutputReads;
-    // Without the marker, an absent list is an older journal's: unknown.
-    if (outputs === undefined ? !journaled : !Array.isArray(outputs)) readers.add('Outputs');
+    if (outputs !== undefined && !Array.isArray(outputs)) readers.add('Outputs');
     for (const name of Array.isArray(outputs) ? outputs : []) {
       readers.add(typeof name === 'string' ? `Outputs.${name}` : 'Outputs');
     }
@@ -80,15 +50,16 @@ export function startedCredentialReaders(
   return [...readers].sort();
 }
 
-/** Whether failed `op` reads a rotation among `completed`: its journal entry must outlive it. */
-export function readsRotation(
-  op: FailedOperation,
-  completed: readonly CompletedOperation[]
-): boolean {
-  return completed.some(
-    (target) =>
-      isCredentialRotation(target) &&
-      target.logicalId !== op.logicalId &&
-      mayRead(op, target.logicalId, false, {}, true)
-  );
+/** Marks every rotation among `completed` that `reads` names: a reader's op is starting. */
+export function markReaderStarted(
+  completed: readonly CompletedOperation[],
+  reader: string,
+  reads: ReadonlySet<string>
+): void {
+  for (const op of completed) {
+    if (op.logicalId === reader || !reads.has(op.logicalId) || !isCredentialRotation(op)) continue;
+    op.readerStarted = true;
+    const names = Array.isArray(op.startedReaders) ? op.startedReaders : [];
+    if (!names.includes(reader)) op.startedReaders = [...names, reader];
+  }
 }

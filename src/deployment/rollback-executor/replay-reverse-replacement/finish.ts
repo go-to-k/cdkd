@@ -262,9 +262,9 @@ export async function finishReverseReplacement(
   const readersNow = deletesNew ? s.readersOnNewCopy?.(true) : undefined;
   const firstHold = readersNow?.credentialHold?.();
   if (firstHold !== undefined) superseded.heldForCredentialReaders = firstHold;
-  // A rotated key a reader may hold, or a user owning a kept key: never deleted here.
-  const mustKeep =
-    (readersNow?.settledStarted?.length ?? 0) + (readersNow?.settledHeldKeys?.length ?? 0) > 0;
+  // A rotated key a reader may hold is never deleted here; a user owning a kept key is refused
+  // before this point when it cannot be recorded, and its provider delete skips it.
+  const mustKeep = (readersNow?.settledStarted?.length ?? 0) > 0;
   const hooks = deferral ?? s.movedIdCleanups;
   const canKeep =
     deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});

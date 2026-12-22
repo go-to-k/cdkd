@@ -19,6 +19,11 @@
 #   6b a rotation onto a second user created in the same failed deploy keeps the
 #      key and that user; the key deleted in IAM, the next deploy drops the record
 #      and deletes the user.
+#   6c --no-rollback, then cdkd rollback in a fresh process keeps the key; the
+#      journal marks the rotation with the readers that started.
+#   6d removing the user owning the kept key refuses its delete (exit 2, user,
+#      key and record kept), as CloudFormation's DeleteConflict; once the key is
+#      deleted in IAM, the next deploy drops the record and deletes the user.
 #   7  hold a key again, then cdkd destroy deletes everything, held key included.
 
 set -euo pipefail
@@ -252,6 +257,7 @@ run_cdkd() { # <expect: ok|fail> <label> <binary> <args...>
   AWS_REGION="${REGION}" node "${bin}" "$@" >"${DEPLOY_LOG}" 2>&1
   rc=$?
   set -e
+  LAST_RC="${rc}"
   if [ "${expect}" = "ok" ] && [ "${rc}" -ne 0 ]; then
     tail -40 "${DEPLOY_LOG}" >&2
     fail "${label}: exited ${rc}"
@@ -344,7 +350,7 @@ assert_state_keyless() { # <label>: neither the secret's current value nor the o
 
 deploy_env() { # reset every fixture toggle, then apply the arguments
   unset CDKD_TEST_SERIAL CDKD_TEST_TAG_REJECTED CDKD_TEST_SECRET_PLAIN CDKD_TEST_USER2 \
-    CDKD_TEST_FN_TAG_REJECTED
+    CDKD_TEST_FN_TAG_REJECTED CDKD_TEST_NO_USER
   local kv
   for kv in "$@"; do export "${kv?}"; done
 }
@@ -502,12 +508,12 @@ run_cdkd fail "local rotation (--no-rollback)" "${LOCAL_DIST}" deploy "${STACK}"
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback
 aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" "${JOURNAL_FILE}" >/dev/null
 [ -s "${JOURNAL_FILE}" ] || fail "no rollback journal after the --no-rollback deploy"
-assert_eq "journal: the rotation marks its readers journaled" \
-  "$(jq -r '[.segments[].operations[] | select(.logicalId == "Key") | .credentialReadersJournaled][0] // ""' "${JOURNAL_FILE}")" "true"
-assert_eq "journal: the completed secret update read the key" \
-  "$(jq -r '[.segments[].operations[] | select(.logicalId == "Secret") | .credentialReads[]? | .producer] | unique | join(",")' "${JOURNAL_FILE}")" "Key"
-assert_eq "journal: the failed function update read the key" \
-  "$(jq -r '[.segments[].failedOperations[]? | select(.logicalId == "Fn") | .credentialReads[]? | .producer] | unique | join(",")' "${JOURNAL_FILE}")" "Key"
+assert_eq "journal: the rotation records that readers exist" \
+  "$(jq -r '[.segments[].operations[] | select(.logicalId == "Key") | .readersPresent][0] // ""' "${JOURNAL_FILE}")" "true"
+assert_eq "journal: a reader's start marked the rotation" \
+  "$(jq -r '[.segments[].operations[] | select(.logicalId == "Key") | .readerStarted][0] // ""' "${JOURNAL_FILE}")" "true"
+assert_eq "journal: the rotation names the completed secret and the failed function" \
+  "$(jq -r '[.segments[].operations[] | select(.logicalId == "Key") | .startedReaders[]?] | unique | join(",")' "${JOURNAL_FILE}")" "Fn,Secret"
 KEY_5="$(jq -r '[.segments[].operations[] | select(.logicalId == "Key") | .physicalId][0] // ""' "${JOURNAL_FILE}")"
 [ -n "${KEY_5}" ] && [ "${KEY_5}" != "${KEY_4}" ] || fail "the journal names no new key"
 pass "journal: the rotation names a new key"
@@ -532,6 +538,20 @@ assert_line "local rotation over the kept key: the remedy command" \
 deploy_env CDKD_TEST_SERIAL=4 CDKD_TEST_SECRET_PLAIN=true
 run_cdkd ok "local deploy (readers off the kept key)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+# A user with a key its stack does not strip (the kept one) refuses to delete, as CFn does.
+deploy_env CDKD_TEST_NO_USER=true
+run_cdkd fail "local deploy removing the user owning the kept key" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_eq "local deploy removing the user owning the kept key: exits 2" "${LAST_RC}" "2"
+assert_line "local deploy removing the user owning the kept key: the refusal" \
+  "Not deleting the IAM user ${USER_NAME}: it has access keys this stack does not own" \
+  "--access-key-id ${KEY_5}"
+aws iam get-user --user-name "${USER_NAME}" >/dev/null || fail "the user owning the kept key was deleted"
+pass "the user owning the kept key still exists"
+assert_eq "the kept key alone is left on the user" "$(user_keys)" "${KEY_5}"
+fetch_state "local deploy removing the user owning the kept key"
+assert_eq "local deploy removing the user owning the kept key: state keeps the user" \
+  "$(state_field '.resources.User.physicalId // ""')" "${USER_NAME}"
 aws iam delete-access-key --user-name "${USER_NAME}" --access-key-id "${KEY_5}"
 pass "the kept key ${KEY_5} is deleted in IAM"
 run_cdkd ok "local deploy (kept key deleted, again)" "${LOCAL_DIST}" deploy "${STACK}" \
@@ -539,6 +559,14 @@ run_cdkd ok "local deploy (kept key deleted, again)" "${LOCAL_DIST}" deploy "${S
 assert_line "local deploy (kept key deleted, again)" "${GONE_LINE}" "${GONE_SENTINEL}"
 fetch_state "local deploy (kept key deleted, again)"
 assert_eq "local deploy (kept key deleted, again): no held entry is left" "$(held_count)" "0"
+assert_eq "local deploy (kept key deleted, again): the user left state" \
+  "$(state_field '.resources.User.physicalId // ""')" ""
+assert_gone "user ${USER_NAME} still exists once its kept key was deleted" \
+  aws iam get-user --user-name "${USER_NAME}"
+pass "the user is deleted once the kept key is gone"
+deploy_env CDKD_TEST_SERIAL=4
+run_cdkd ok "local deploy re-creating the user and its key" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 echo "==> Phase 7: hold a key again, then cdkd destroy deletes everything"
 deploy_env CDKD_TEST_SERIAL=3 CDKD_TEST_TAG_REJECTED=true
@@ -584,7 +612,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
 # Exact count maintained by hand: update it when adding or removing an assertion.
-EXPECTED_ASSERTIONS=81
+EXPECTED_ASSERTIONS=90
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2

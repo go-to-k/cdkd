@@ -273,7 +273,8 @@ export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean):
     return (
       `  - reverse-replace ${safe(op.logicalId)} (${replacementTypes(op)}) ` +
       `[restore the old key; KEEP the new key, which a resource this deploy started updating ` +
-      `may hold — delete it once nothing uses it: ${item.keptNewKeyCommand}]`
+      `may hold — delete it once nothing uses it: ${item.keptNewKeyCommand}. IAM allows two ` +
+      `keys per user, so the next rotation fails until it is deleted]`
     );
   }
   switch (action) {

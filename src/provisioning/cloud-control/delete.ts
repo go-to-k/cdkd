@@ -328,6 +328,22 @@ export async function deleteInIdLogScope(
     );
   }
 
+  // Cloud Control's handler deletes every access key of the user; the SDK delete strips only the
+  // keys the operating stack owns and refuses the rest, as CloudFormation's DeleteConflict does.
+  if (ccDeleteHandsOff('iam-user', resourceType, context)) {
+    const { IAMUserGroupProvider } = await import('../providers/iam-user-group-provider.js');
+    return withIndeterminateGuard(
+      await new IAMUserGroupProvider().delete(
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        context
+      ),
+      indeterminateGuard
+    );
+  }
+
   // `--remove-protection` for an `AWS::EMR::Cluster` routed through Cloud
   // Control (#6975: the type gained handlers, so an SDK-unhandled property
   // sends it there). `TerminationProtected` makes `DeleteResource` fail, and

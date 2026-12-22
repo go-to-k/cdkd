@@ -55,6 +55,7 @@ import { IAMPolicyProvider } from '../../../src/provisioning/providers/iam-polic
 import { IAMManagedPolicyProvider } from '../../../src/provisioning/providers/iam-managed-policy-provider.js';
 import { IAMInstanceProfileProvider } from '../../../src/provisioning/providers/iam-instance-profile-provider.js';
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
+import { noteOwnAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import {
   createMaskedLogSinks,
   withDerivedNameMasks,
@@ -357,8 +358,21 @@ describe('the IAM deletes mask with DeleteContext.maskSecrets (go-to-k/cdkd#2007
     ['AWS::IAM::Group', () => new IAMUserGroupProvider()],
   ])('%s: every delete() line, the cleanup helpers included', async (type, make) => {
     answerDelete();
-    await make().delete('Res', SECRET, type, undefined, { maskSecrets });
+    await withStackAccessKeys(false, () => {
+      noteOwnAccessKey('AKIAEXAMPLEKEY');
+      return make().delete('Res', SECRET, type, undefined, { maskSecrets });
+    });
     expect(debugSpy.mock.calls.length).toBeGreaterThan(3);
+    expectTranscriptMasked();
+  });
+
+  it('AWS::IAM::User: the refusal over a key the stack does not own is masked', async () => {
+    answerDelete();
+    const result = await new IAMUserGroupProvider().delete('Res', SECRET, 'AWS::IAM::User', undefined, {
+      maskSecrets,
+    });
+    expect(result).toMatchObject({ outcome: 'skipped' });
+    expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('AKIAEXAMPLEKEY');
     expectTranscriptMasked();
   });
 

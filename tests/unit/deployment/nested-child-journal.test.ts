@@ -11,6 +11,7 @@
  * failed revert, never a silent "restored"), and the LOCK (held for the replay,
  * released on every path).
  */
+import { noteOwnAccessKey, stackRecordsAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -372,6 +373,26 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       REGION,
       expect.objectContaining({ sent: expect.objectContaining({ Q: expect.any(Object) }) })
     );
+  });
+
+  it("replays in a scope owning the child's access keys, never the enclosing one's", async () => {
+    const h = harness({
+      segments: [seg('run-1', ['Q'])],
+      state: childState({ Key: { physicalId: 'AKIACHILDEXAMPLE', resourceType: 'AWS::IAM::AccessKey' } }),
+    });
+    const seen: boolean[] = [];
+    replay.duringReplay = () => {
+      seen.push(stackRecordsAccessKey('AKIACHILDEXAMPLE'), stackRecordsAccessKey('AKIAPARENTEXAMPLE'));
+    };
+    try {
+      await withStackAccessKeys(false, () => {
+        noteOwnAccessKey('AKIAPARENTEXAMPLE');
+        return h.run('run-1');
+      });
+    } finally {
+      replay.duringReplay = undefined;
+    }
+    expect(seen).toEqual([true, false]);
   });
 
   it('runs each replay as the child: its name, no templates, the same run', async () => {

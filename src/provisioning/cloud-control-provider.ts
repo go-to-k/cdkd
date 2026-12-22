@@ -134,7 +134,7 @@ export {
   CC_DELETE_REGION_IDENTITY_GUARD,
   deletesThroughSdkProvider,
 } from './cloud-control/delete-guards.js';
-import { heldKeyDeleteSkip } from './held-key-delete-guard.js';
+import { heldAccessKeyDeleteSkip } from './held-key-delete-guard.js';
 export { RESUME_COMMAND } from './cloud-control/id-log.js';
 
 export class CloudControlProvider implements ResourceProvider {
@@ -372,18 +372,9 @@ export class CloudControlProvider implements ResourceProvider {
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
     enterCcOperation(resourceType, 'DELETE');
-    if (resourceType !== 'AWS::IAM::AccessKey' && resourceType !== 'AWS::IAM::User') {
-      return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
-    }
-    return heldKeyDeleteSkip(
-      () => getAwsClients().iam,
-      resourceType,
-      physicalId,
-      (m) => this.logger.warn(m)
-    ).then(
-      (heldSkip) =>
-        heldSkip ?? deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context)
-    );
+    const held = heldAccessKeyDeleteSkip(resourceType, physicalId, properties, this.logger);
+    if (held !== undefined) return Promise.resolve(held);
+    return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
   }
 
   deleteInIdLogScope(
