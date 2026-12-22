@@ -15,6 +15,7 @@ import { isRefusedBeforeSend } from './update-live-read.js';
 import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES } from './service-tag-types.js';
+import { ENVIRONMENT_TYPE, environmentShows } from './assurance-environment-update.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
@@ -140,6 +141,7 @@ function showsSent(
   if (showsMeasuredRemovedShape(resourceType, name, live[name])) {
     return showsMeasuredRemovedShape(resourceType, name, sent);
   }
+  if (resourceType === ENVIRONMENT_TYPE) return environmentShows(name, sent, live[name]);
   if (context?.restoredReadModelKeys?.has(name) === true) {
     if (live[name] === undefined && !holdsNothing(sent)) return false;
     const restored = context.restoredObservedProperties?.[name];
