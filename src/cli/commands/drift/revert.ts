@@ -520,9 +520,9 @@ export async function runRevert(
               ...unsettledItemsField(settled, unsettledPropertiesOf(settled)),
             };
             const left = unsettledPropertiesOf(settled);
-            if ([...unsettledPropertiesOf(existing)].some((name) => !left.has(name)))
-              settledCount++;
-            else leftCount++;
+            const before = unsettledPropertiesOf(existing);
+            if ([...before].some((name) => !left.has(name))) settledCount++;
+            if ([...left].some((name) => !before.has(name))) leftCount++;
           }
           let recordedCount = 0;
           const liveByLogicalId = new Map<string, Record<string, unknown>>();

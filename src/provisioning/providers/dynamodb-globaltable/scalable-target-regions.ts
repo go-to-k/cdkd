@@ -38,13 +38,22 @@ export function withoutReplicaReads(properties: Record<string, unknown>): Record
  */
 export type RegionalTargetMode = 'switched' | 'changed' | 'resend' | 'on-demand';
 
-/** The write targets AWS needs before it takes a table's first replica. */
+/**
+ * The write targets AWS needs before it takes a table's first replica. An index this update removes
+ * is still live then.
+ */
 export function deployRegionWrites(
   properties: Record<string, unknown>,
+  recorded: Record<string, unknown>,
   currentRegion: string,
   liveIndexNames: ReadonlySet<unknown>
 ): AutoScalingTargetSpec[] {
-  return collectAutoScalingTargets(properties, currentRegion).filter(
+  const desired = collectAutoScalingTargets(properties, currentRegion);
+  const named = new Set(desired.map((target) => target.indexName));
+  const removed = collectAutoScalingTargets(recorded, currentRegion).filter(
+    (target) => target.indexName !== undefined && !named.has(target.indexName)
+  );
+  return [...desired, ...removed].filter(
     (target) =>
       target.dimension.endsWith(WRITE_DIMENSION) &&
       (target.indexName === undefined || liveIndexNames.has(target.indexName))
@@ -59,9 +68,11 @@ export async function settleRegionalTargets(
     physicalId: string;
     properties: Record<string, unknown>;
     previousProperties: Record<string, unknown>;
-    /** A retry's previous side is AWS's, which no longer names an index already deleted. */
-    recordedIndexes: unknown;
+    /** The previous record: a retry's previous side is AWS's, without an index already deleted. */
+    recorded: Record<string, unknown>;
     retry: boolean;
+    /** Only then does DynamoDB register targets itself; else an undeclared one is the user's. */
+    replicated: boolean;
     currentRegion: string;
     /** Where AWS says a replica is: elsewhere the name may be an unrelated table's. */
     liveRegions: ReadonlySet<unknown>;
@@ -107,7 +118,7 @@ export async function settleRegionalTargets(
   const kept = new Set(namesOf(declared));
   const indexNames = new Set([
     ...namesOf(previousProperties['GlobalSecondaryIndexes']),
-    ...namesOf(args.recordedIndexes),
+    ...namesOf(args.recorded['GlobalSecondaryIndexes']),
     ...kept,
   ]);
   const every = (
@@ -121,9 +132,12 @@ export async function settleRegionalTargets(
   ];
   // The index phase leaves every index alone under an unusable list.
   const indexesUsable = declared === undefined || Array.isArray(declared);
-  const removedWrites = every('Write').filter(
+  const removed = [...every('Read'), ...every('Write')].filter(
     ({ indexName }) => indexesUsable && indexName !== undefined && !kept.has(indexName)
   );
+  const onDemandDrops = args.replicated
+    ? [...every('Read'), ...every('Write')]
+    : [...previous, ...collectAutoScalingTargets(args.recorded, currentRegion)];
   const elsewhere = regionsOf(properties).filter(
     (region) => region !== currentRegion && args.liveRegions.has(region)
   );
@@ -131,23 +145,23 @@ export async function settleRegionalTargets(
     ? [currentRegion, ...elsewhere]
     : elsewhere) {
     if (mode === 'on-demand') {
-      for (const target of [...every('Read'), ...every('Write')])
-        await put(region, target, undefined);
+      for (const target of onDemandDrops) await put(region, target, undefined);
       continue;
     }
-    for (const target of removedWrites) await put(region, target, undefined);
+    for (const target of removed) await put(region, target, undefined);
     if (mode === 'switched' || region !== currentRegion) {
       for (const target of writes) await put(region, target, target.settings);
     }
     if (mode !== 'switched') continue;
     for (const read of every('Read')) {
+      if (!indexesUsable && read.indexName !== undefined) continue;
       const own = desired.find(
         (target) =>
           target.region === region &&
           target.dimension === read.dimension &&
           target.indexName === read.indexName
       );
-      await put(region, read, own?.settings);
+      if (own !== undefined || args.replicated) await put(region, read, own?.settings);
     }
   }
   return [...left];

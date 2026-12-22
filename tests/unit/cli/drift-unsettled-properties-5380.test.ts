@@ -322,10 +322,15 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
   it('a --revert whose state write fails says the settling was not recorded', async () => {
     logLines.length = 0;
     mockSaveState.mockRejectedValueOnce(new Error('AccessDenied on PutObject'));
-    await runDrift(stateWith({ drifted: { unsettledProperties: [ENC] } }), ['--revert', '--yes']);
+    await runDrift(
+      stateWith({ drifted: { unsettledProperties: [ENC] } }),
+      ['--revert', '--yes'],
+      async () => ({ physicalId: 'drifted', attributes: {}, leftUnsettled: ['Tags'] })
+    );
     const warned = logLines.filter((l) => l.startsWith('warn ') && l.includes('could not record'));
     expect(warned).toHaveLength(1);
     expect(warned[0]).toContain("that a failed deploy's unsettled properties are settled");
+    expect(warned[0]).toContain('which properties the revert left for the next deploy');
   });
 
   it.each([['--accept', ['--accept', '--yes']]])('%s keeps a key the provider reports still in transition, and clears one it does not', async (_l, flags) => {
@@ -436,6 +441,18 @@ describe('cdkd drift and unsettled properties (go-to-k/cdkd#5380)', () => {
     expect(saved?.resources['Settled']?.unsettledProperties).toBeUndefined();
     expect(logLines.join('\n')).toContain('left for the next deploy to send again on 1 resource');
     expect(logLines.join('\n')).not.toContain('properties are settled');
+  });
+
+  it('--revert that settles one name and leaves another says both', async () => {
+    logLines.length = 0;
+    const { saved } = await runDrift(
+      stateWith({ drifted: { unsettledProperties: ['DeliveryStreamType'] } }),
+      ['--revert', '--yes'],
+      async () => ({ physicalId: 'drifted', attributes: {}, leftUnsettled: [ENC] })
+    );
+    expect(saved?.resources['Drifted']?.unsettledProperties).toEqual([ENC]);
+    expect(logLines.join('\n')).toContain('properties are settled on 1 resource');
+    expect(logLines.join('\n')).toContain('left for the next deploy to send again on 1 resource');
   });
 
   it('a successful --revert of a resource with nothing unsettled writes no state', async () => {

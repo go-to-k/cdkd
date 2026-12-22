@@ -495,14 +495,19 @@ export async function updateInScope(
       staysReplicated: p0.staysReplicated,
     });
     const switched = p0.oldBilling === 'PAY_PER_REQUEST' && p0.newBilling === 'PROVISIONED';
-    if (switched && !p0.liveHasCrossRegionReplica) {
+    const unsettled = (key: string): boolean => context?.unsettledProperties?.has(key) === true;
+    const retry = unsettled('BillingMode') || unsettled('GlobalSecondaryIndexes');
+    const recorded = { ...previousProperties, ...context?.unsettledRecordedValues };
+    if (
+      p0.newBilling === 'PROVISIONED' &&
+      (switched || retry) &&
+      !p0.liveHasCrossRegionReplica &&
+      declaredCrossRegions(properties, currentRegion).length > 0
+    ) {
       // The record's equal bounds hide that an on-demand table holds none, and AWS refuses a first
       // replica without them.
-      const adding = declaredCrossRegions(properties, currentRegion).length > 0;
-      const live = p0.describeResp.Table?.GlobalSecondaryIndexes ?? [];
-      for (const target of adding
-        ? deployRegionWrites(properties, currentRegion, new Set(live.map((i) => i.IndexName)))
-        : []) {
+      const live = new Set(p0.describeResp.Table?.GlobalSecondaryIndexes?.map((i) => i.IndexName));
+      for (const target of deployRegionWrites(properties, recorded, currentRegion, live)) {
         await this.applyAutoScalingDiff(
           physicalId,
           target.dimension,
@@ -576,7 +581,6 @@ export async function updateInScope(
       resourceType,
       effectiveProperties: p1.effectiveProperties,
     });
-    const unsettled = (key: string): boolean => context?.unsettledProperties?.has(key) === true;
     const targetMode =
       p0.newBilling === 'PAY_PER_REQUEST'
         ? (p0.oldBilling === 'PROVISIONED' || unsettled('BillingMode')) && 'on-demand'
@@ -589,15 +593,16 @@ export async function updateInScope(
               context?.desiredFromAwsReadback === true
             ? 'resend'
             : 'changed';
-    const retry = unsettled('BillingMode') || unsettled('GlobalSecondaryIndexes');
+    const replicated = p0.liveHasCrossRegionReplica || p2.addedReplicaRegions.size > 0;
     const leftUnsettled =
-      (p0.liveHasCrossRegionReplica || retry) && targetMode
+      (replicated || retry) && targetMode
         ? await settleRegionalTargets(this, targetMode, {
             physicalId,
             properties,
             previousProperties,
-            recordedIndexes: context?.unsettledRecordedValues?.['GlobalSecondaryIndexes'],
+            recorded,
             retry,
+            replicated,
             currentRegion,
             liveRegions: new Set([
               ...(p0.describeResp.Table?.Replicas ?? []).map((replica) => replica.RegionName),
