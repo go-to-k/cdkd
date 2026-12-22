@@ -59,6 +59,16 @@ export interface EnsureAssetStorageOptions {
   kmsKeyArn?: string;
 }
 
+/** The asset bucket a bootstrap uses: the requested name, else the marker's, else the default. */
+export function effectiveAssetBucketName(
+  requested: string | undefined,
+  marker: Pick<BootstrapMarker, 'assetBucket'> | null,
+  accountId: string,
+  region: string
+): string {
+  return requested ?? marker?.assetBucket ?? getCdkdAssetBucketName(accountId, region);
+}
+
 /**
  * The marker is written last, after both resources exist. Never adopt a bucket this account does
  * not own.
@@ -115,10 +125,12 @@ export async function ensureAssetStorage(
     }
   }
 
-  const assetBucket =
-    options.assetBucketName ??
-    existingMarker?.assetBucket ??
-    getCdkdAssetBucketName(accountId, region);
+  const assetBucket = effectiveAssetBucketName(
+    options.assetBucketName,
+    existingMarker,
+    accountId,
+    region
+  );
   const containerRepo =
     options.containerRepoName ??
     existingMarker?.containerRepo ??

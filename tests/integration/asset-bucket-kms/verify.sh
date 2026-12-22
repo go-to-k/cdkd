@@ -4,16 +4,18 @@
 #
 #   1. create a KMS key + alias
 #   2. a missing key is refused before any bucket is created
-#   3. `cdkd bootstrap --bootstrap-kms-key-id <alias>` into a run-owned state
-#      bucket with run-owned asset storage -> the asset bucket's default is
-#      aws:kms with the resolved KEY ARN; the state bucket stays AES256
+#   3. `cdkd bootstrap` without the flag into a run-owned state bucket with
+#      run-owned asset storage -> the asset bucket is AES256; then the
+#      documented upgrade path, a re-run with `--bootstrap-kms-key-id <alias>`
+#      and no --force -> aws:kms with the resolved KEY ARN and a Bucket Key;
+#      the state bucket stays AES256
 #   4. deploy a Lambda whose code is a file asset -> the asset object is
 #      aws:kms with the key, and the function (created from that object) runs
 #   5. `cdkd bootstrap --force` without the flag keeps the asset bucket's KMS default
 #   6. destroy; then `cdkd bootstrap --destroy` removes the asset storage
-# Cleanup deletes the run's buckets (every version) and ECR repository, the
-# alias, and schedules the key's deletion (7 days, the AWS minimum): a
-# PendingDeletion key is the expected end state.
+# Teardown deletes the run's buckets (every version), ECR repository, role,
+# function and log group, the alias, and schedules the key's deletion
+# (7 days, the AWS minimum): a PendingDeletion key is the expected end state.
 set -euo pipefail
 
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
@@ -52,6 +54,7 @@ RUN_ID="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
 [ "${#RUN_ID}" -eq 12 ] || { echo "[verify] FAIL: could not draw a run id" >&2; exit 1; }
 export CDKD_KMS_IT_RUN_ID="${RUN_ID}"
 FN_NAME="${STACK}-fn-${RUN_ID}"
+ROLE_NAME="${STACK}-role-${RUN_ID}"
 STATE_BUCKET="cdkd-akms-it-${ACCOUNT_ID}-${RUN_ID}"
 ASSET_BUCKET="${STATE_BUCKET}-a"
 CONTAINER_REPO="cdkd-akms-it-${RUN_ID}-r"
@@ -64,28 +67,83 @@ INVOKE_OUT_FILE="$(mktemp)"
 BOOTSTRAP_ARGS=(--state-bucket "${STATE_BUCKET}" --region "${REGION}"
   --asset-bucket "${ASSET_BUCKET}" --container-repo "${CONTAINER_REPO}")
 
-# Every version and delete marker, then the bucket. Best-effort: runs from
-# cleanup too. The bucket name is checked against this run's own prefix first
-# so an empty variable can never widen the sweep.
+# Every version and delete marker, then the bucket. Returns 1 on any failure,
+# including a delete-objects answer that lists per-object Errors (HTTP 200).
+# The bucket name is checked against this run's own prefix first so an empty
+# variable can never widen the sweep.
 empty_and_delete_bucket() { (
   set +eu
-  local b="$1" objs
+  local b="$1" objs out rc=0
   case "${b}" in
     cdkd-akms-it-?*) ;;
-    *) echo "[verify] WARN: teardown sweep refused for bucket '${b}'" >&2; return 0 ;;
+    *) echo "[verify] WARN: teardown sweep refused for bucket '${b}'" >&2; return 1 ;;
   esac
   aws s3api head-bucket --bucket "${b}" >/dev/null 2>&1 || return 0
   for field in Versions DeleteMarkers; do
     while :; do
       objs="$(aws s3api list-object-versions --bucket "${b}" --max-keys 500 \
-        --query "${field}[0:500].{Key:Key,VersionId:VersionId}" --output json)"
+        --query "${field}[0:500].{Key:Key,VersionId:VersionId}" --output json)" || { rc=1; break; }
       if [ -z "${objs}" ] || [ "${objs}" = "null" ] || [ "${objs}" = "[]" ]; then break; fi
-      aws s3api delete-objects --bucket "${b}" \
-        --delete "{\"Objects\": ${objs}, \"Quiet\": true}" >/dev/null || break
+      if ! out="$(aws s3api delete-objects --bucket "${b}" --output json \
+        --delete "{\"Objects\": ${objs}, \"Quiet\": true}" 2>&1)"; then
+        echo "[verify] WARN: delete-objects failed on ${b}: ${out}" >&2
+        rc=1
+        break
+      fi
+      case "${out}" in
+        *'"Errors"'*)
+          echo "[verify] WARN: delete-objects reported per-object errors on ${b}: ${out}" >&2
+          rc=1
+          break
+          ;;
+      esac
     done
   done
-  aws s3api delete-bucket --bucket "${b}"
+  aws s3api delete-bucket --bucket "${b}" || rc=1
+  return "${rc}"
 ) }
+
+# The run-unique role, if a deploy created it and no destroy removed it.
+delete_role() { (
+  set +eu
+  local p rc=0
+  aws iam get-role --role-name "${ROLE_NAME}" >/dev/null 2>&1 || return 0
+  for p in $(aws iam list-attached-role-policies --role-name "${ROLE_NAME}" \
+    --query 'AttachedPolicies[].PolicyArn' --output text); do
+    aws iam detach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${p}" || rc=1
+  done
+  for p in $(aws iam list-role-policies --role-name "${ROLE_NAME}" --query 'PolicyNames[]' --output text); do
+    aws iam delete-role-policy --role-name "${ROLE_NAME}" --policy-name "${p}" || rc=1
+  done
+  aws iam delete-role --role-name "${ROLE_NAME}" || rc=1
+  return "${rc}"
+) }
+
+# Attempts every step whatever the earlier ones did; returns 1 if any failed.
+teardown() {
+  local rc=0
+  if aws lambda get-function --function-name "${FN_NAME}" >/dev/null 2>&1; then
+    aws lambda delete-function --function-name "${FN_NAME}" || rc=1
+  fi
+  delete_role || rc=1
+  if aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/${FN_NAME}" \
+    --query 'logGroups[0].logGroupName' --output text 2>/dev/null | grep -q "${FN_NAME}"; then
+    aws logs delete-log-group --log-group-name "/aws/lambda/${FN_NAME}" || rc=1
+  fi
+  empty_and_delete_bucket "${ASSET_BUCKET}" || rc=1
+  if aws ecr describe-repositories --repository-names "${CONTAINER_REPO}" >/dev/null 2>&1; then
+    aws ecr delete-repository --repository-name "${CONTAINER_REPO}" --force >/dev/null || rc=1
+  fi
+  empty_and_delete_bucket "${STATE_BUCKET}" || rc=1
+  if [ "${ALIAS_CREATED}" -eq 1 ]; then
+    aws kms delete-alias --alias-name "${KEY_ALIAS}" || rc=1
+  fi
+  if [ -n "${KEY_ARN}" ]; then
+    aws kms schedule-key-deletion --key-id "${KEY_ARN}" --pending-window-in-days 7 >/dev/null || rc=1
+  fi
+  rm -f "${INVOKE_OUT_FILE}"
+  return "${rc}"
+}
 
 cleanup() {
   rc=$?
@@ -95,21 +153,9 @@ cleanup() {
     if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
       node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
     fi
-    # Run-unique name: a deploy that created it but failed to write state
-    # leaves it behind with no record for the destroy above.
-    aws lambda delete-function --function-name "${FN_NAME}" >/dev/null 2>&1
   fi
-  aws logs delete-log-group --log-group-name "/aws/lambda/${FN_NAME}" >/dev/null 2>&1
-  empty_and_delete_bucket "${ASSET_BUCKET}"
-  aws ecr delete-repository --repository-name "${CONTAINER_REPO}" --force >/dev/null 2>&1
-  empty_and_delete_bucket "${STATE_BUCKET}"
-  if [ "${ALIAS_CREATED}" -eq 1 ]; then
-    aws kms delete-alias --alias-name "${KEY_ALIAS}" >/dev/null 2>&1
-  fi
-  if [ -n "${KEY_ARN}" ]; then
-    aws kms schedule-key-deletion --key-id "${KEY_ARN}" --pending-window-in-days 7 >/dev/null
-  fi
-  rm -f "${INVOKE_OUT_FILE}"
+  teardown || echo "[verify] WARN: teardown left something behind (see above)" >&2
+  ( gone_probe aws iam get-role --role-name "${ROLE_NAME}" ) || echo "[verify] WARN: role ${ROLE_NAME} still exists" >&2
   exit "${rc}"
 }
 trap cleanup EXIT
@@ -152,10 +198,18 @@ grep -q "was not found in ${REGION}, the asset bucket's region" <<<"${OUT}" ||
 assert_gone "refused bootstrap created ${ASSET_BUCKET}" aws s3api head-bucket --bucket "${ASSET_BUCKET}"
 assert_gone "refused bootstrap created ${STATE_BUCKET}" aws s3api head-bucket --bucket "${STATE_BUCKET}"
 
-echo "==> Phase 3: bootstrap --bootstrap-kms-key-id on fresh asset storage"
+echo "==> Phase 3a: plain bootstrap -> SSE-S3 asset bucket"
+node "${LOCAL_DIST}" bootstrap "${BOOTSTRAP_ARGS[@]}"
+SSE="$(bucket_sse "${ASSET_BUCKET}")"
+[ "$(printf '%s' "${SSE}" | awk '{print $1}')" = "AES256" ] || fail "fresh asset bucket default is '${SSE}', want AES256"
+
+echo "==> Phase 3b: re-run with --bootstrap-kms-key-id on the existing asset bucket (no --force)"
 node "${LOCAL_DIST}" bootstrap "${BOOTSTRAP_ARGS[@]}" --bootstrap-kms-key-id "${KEY_ALIAS}"
 SSE="$(bucket_sse "${ASSET_BUCKET}")"
 [ "${SSE}" = "$(printf 'aws:kms\t%s' "${KEY_ARN}")" ] || fail "asset bucket default is '${SSE}', want aws:kms ${KEY_ARN} (the alias resolved to the key ARN)"
+BUCKET_KEY="$(aws s3api get-bucket-encryption --bucket "${ASSET_BUCKET}" \
+  --query 'ServerSideEncryptionConfiguration.Rules[0].BucketKeyEnabled' --output text)"
+[ "${BUCKET_KEY}" = "True" ] || fail "asset bucket BucketKeyEnabled is '${BUCKET_KEY}', want True"
 SSE="$(bucket_sse "${STATE_BUCKET}")"
 [ "$(printf '%s' "${SSE}" | awk '{print $1}')" = "AES256" ] || fail "the flag changed the state bucket default to '${SSE}'"
 
@@ -183,18 +237,18 @@ SSE="$(bucket_sse "${ASSET_BUCKET}")"
 echo "==> Phase 6: destroy, then tear down the asset storage"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
 assert_gone "function ${FN_NAME} still exists after destroy" aws lambda get-function --function-name "${FN_NAME}"
+assert_gone "role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 node "${LOCAL_DIST}" bootstrap --destroy --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "asset bucket ${ASSET_BUCKET} still exists after bootstrap --destroy" aws s3api head-bucket --bucket "${ASSET_BUCKET}"
 assert_gone "repository ${CONTAINER_REPO} still exists after bootstrap --destroy" aws ecr describe-repositories --repository-names "${CONTAINER_REPO}"
 
 trap - EXIT INT TERM
-cleanup_rc=0
-aws logs delete-log-group --log-group-name "/aws/lambda/${FN_NAME}" >/dev/null 2>&1 || true
-empty_and_delete_bucket "${STATE_BUCKET}" || cleanup_rc=1
-aws kms delete-alias --alias-name "${KEY_ALIAS}"
-aws kms schedule-key-deletion --key-id "${KEY_ARN}" --pending-window-in-days 7 >/dev/null
-rm -f "${INVOKE_OUT_FILE}"
+teardown_rc=0
+teardown || teardown_rc=1
 assert_gone "state bucket ${STATE_BUCKET} still exists" aws s3api head-bucket --bucket "${STATE_BUCKET}"
-[ "${cleanup_rc}" -eq 0 ] || fail "bucket teardown failed"
-echo "[verify] PASS - asset bucket encrypted with the KMS key, Lambda deployed from it, kept under --force"
+LOG_GROUP="$(aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/${FN_NAME}" \
+  --query 'logGroups[0].logGroupName' --output text)"
+[ "${LOG_GROUP}" = "None" ] || fail "log group ${LOG_GROUP} still exists"
+[ "${teardown_rc}" -eq 0 ] || fail "teardown failed (see the warnings above)"
+echo "[verify] PASS - asset bucket moved to the KMS key, Lambda deployed from it, kept under --force"

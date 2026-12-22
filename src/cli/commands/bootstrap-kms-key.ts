@@ -3,19 +3,9 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
 /**
- * Resolve a `cdkd bootstrap` bucket KMS key (`--state-kms-key-id`,
- * `--bootstrap-kms-key-id`) to the key ARN the bucket records, refusing before
- * any bucket write.
- *
- * S3 accepts any string as `KMSMasterKeyID` and only fails at the first
- * `PutObject`, so a key that does not exist, is disabled, is asymmetric or
- * lives in another region would leave a bucket no deploy can write. The key
- * must be an enabled, customer managed, symmetric `ENCRYPT_DECRYPT` key in the
- * bucket's region. Another service's AWS managed key (`alias/aws/ebs`) cannot
- * encrypt S3 objects, and S3's own (`alias/aws/s3`) gives no `kms:Decrypt`
- * control apart from the bucket's, the point of the flags.
- * An alias resolves to its key's ARN, so a later re-point of the alias does
- * not move the bucket's key under it.
+ * Resolve a bootstrap bucket's KMS key to its ARN, refusing before any bucket write: S3 accepts
+ * any `KMSMasterKeyID` and fails only at the first `PutObject`. An AWS managed key is refused
+ * because it grants decryption to every identity that can read the bucket.
  */
 export async function resolveBucketKmsKey(args: {
   kms: Pick<KMSClient, 'send'>;
@@ -25,6 +15,15 @@ export async function resolveBucketKmsKey(args: {
   bucketLabel: 'state bucket' | 'asset bucket';
 }): Promise<string> {
   const { kms, key, bucketRegion, bucketLabel } = args;
+  // The AWS CDK CLI's sentinel for aws/s3; DescribeKey would answer only NotFound.
+  if (key === 'AWS_MANAGED_KEY') {
+    throw new CdkdError(
+      `AWS_MANAGED_KEY (the AWS CDK CLI's value for the aws/s3 key) cannot encrypt the ${bucketLabel}: ` +
+        'cdkd needs a customer managed key. Pass the id, ARN or alias of a key you created, or omit ' +
+        'the flag to keep SSE-S3.',
+      'INVALID_OPTIONS'
+    );
+  }
   // A key or alias ARN names its region: a wrong one is refused by name here,
   // where DescribeKey would only answer NotFound.
   if (key.startsWith('arn:')) {
@@ -95,5 +94,6 @@ export async function resolveBucketKmsKey(args: {
       'INVALID_OPTIONS'
     );
   }
+  // The ARN, not the alias: re-pointing the alias later must not move the bucket's key.
   return arn;
 }

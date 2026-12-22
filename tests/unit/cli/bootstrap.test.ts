@@ -169,6 +169,7 @@ import {
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { CUSTOM_RESOURCE_RESPONSE_LIFECYCLE_RULE_ID } from '../../../src/state/state-bucket-lifecycle.js';
 import { createBootstrapCommand } from '../../../src/cli/commands/bootstrap.js';
+import { ASSET_SUPPORT_VERSION } from '../../../src/assets/asset-storage.js';
 import { KMSClient, DescribeKeyCommand } from '@aws-sdk/client-kms';
 
 const ACCOUNT = '123456789012';
@@ -1130,13 +1131,99 @@ describe('cdkd bootstrap --bootstrap-kms-key-id (go-to-k/cdkd#8831)', () => {
     expect(asked).not.toContain(other);
   });
 
-  it.each([
-    [['--destroy'], /cannot be combined with --destroy/],
-    [['--no-assets'], /cannot be combined with --no-assets/],
-  ])('refuses the flag with %s before any AWS call', async (extra, message) => {
+  describe('when the asset bucket is the state bucket', () => {
+    const SAME = 'shared-cdkd-bucket';
+    function encryptionPuts(): number {
+      return mockS3Send.mock.calls.filter((c) => c[0] instanceof PutBucketEncryptionCommand).length;
+    }
+    function expectNothingWritten(): void {
+      expect(encryptionPuts()).toBe(0);
+      expect(s3CommandNames()).toEqual([HeadBucketCommand.name]);
+      expect(mockEnsureAssetStorage).not.toHaveBeenCalled();
+    }
+
+    it('refuses --asset-bucket naming the state bucket', async () => {
+      scriptStateBucket(true);
+      scriptKey(usableKey);
+      await expect(
+        runBootstrap(['--region', 'us-east-1', '--state-bucket', SAME, '--asset-bucket', SAME, '--bootstrap-kms-key-id', 'alias/a'])
+      ).rejects.toThrow(/asset bucket shared-cdkd-bucket is also the state bucket.*--state-kms-key-id/s);
+      expectNothingWritten();
+    });
+
+    it('refuses with both flags before the state key is written', async () => {
+      scriptStateBucket(true);
+      scriptKey({ ...usableKey, Arn: ASSET_KEY.replace('ap-northeast-1', 'us-east-1') });
+      await expect(
+        runBootstrap([
+          '--region', 'us-east-1', '--state-bucket', SAME, '--asset-bucket', SAME,
+          '--state-kms-key-id', 'alias/s', '--bootstrap-kms-key-id', 'alias/a',
+        ])
+      ).rejects.toThrow(/is also the state bucket/);
+      expectNothingWritten();
+    });
+
+    it("refuses when the region's marker names the state bucket", async () => {
+      scriptStateBucket(true);
+      scriptKey(usableKey);
+      existingMarkers.set(
+        'cdkd-bootstrap/us-east-1.json',
+        JSON.stringify({
+          assetBucket: SAME,
+          containerRepo: 'some-repo',
+          assetSupportVersion: ASSET_SUPPORT_VERSION,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        })
+      );
+      await expect(
+        runBootstrap(['--region', 'us-east-1', '--state-bucket', SAME, '--bootstrap-kms-key-id', 'alias/a'])
+      ).rejects.toThrow(/is also the state bucket/);
+      expect(encryptionPuts()).toBe(0);
+      expect(mockEnsureAssetStorage).not.toHaveBeenCalled();
+    });
+
+    it('refuses a --state-bucket named like the default asset bucket', async () => {
+      scriptStateBucket(false);
+      scriptKey(usableKey);
+      const defaultAsset = `cdkd-assets-${ACCOUNT}-us-east-1`;
+      await expect(
+        runBootstrap(['--region', 'us-east-1', '--state-bucket', defaultAsset, '--bootstrap-kms-key-id', 'alias/a'])
+      ).rejects.toThrow(/is also the state bucket/);
+      expectNothingWritten();
+    });
+
+    it('accepts a marker naming another bucket', async () => {
+      scriptStateBucket(true);
+      scriptKey({ ...usableKey, Arn: ASSET_KEY.replace('ap-northeast-1', 'us-east-1') });
+      existingMarkers.set(
+        'cdkd-bootstrap/us-east-1.json',
+        JSON.stringify({
+          assetBucket: 'other-asset-bucket',
+          containerRepo: 'some-repo',
+          assetSupportVersion: ASSET_SUPPORT_VERSION,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        })
+      );
+      await runBootstrap(['--region', 'us-east-1', '--state-bucket', SAME, '--bootstrap-kms-key-id', 'alias/a']);
+      expect(mockEnsureAssetStorage).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("refuses the AWS CDK CLI's AWS_MANAGED_KEY sentinel by name", async () => {
+    scriptStateBucket(false);
     await expect(
-      runBootstrap(['--region', 'us-east-1', ...extra, '--bootstrap-kms-key-id', ASSET_KEY])
-    ).rejects.toThrow(message);
+      runBootstrap(['--region', 'us-east-1', '--bootstrap-kms-key-id', 'AWS_MANAGED_KEY'])
+    ).rejects.toThrow(/AWS_MANAGED_KEY .*customer managed key/s);
+    expect(mockEnsureAssetStorage).not.toHaveBeenCalled();
+  });
+
+  it('refuses the flag with --destroy or --no-assets before any AWS call', async () => {
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--destroy', '--bootstrap-kms-key-id', ASSET_KEY])
+    ).rejects.toThrow(/cannot be combined with --destroy/);
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--bootstrap-kms-key-id', ASSET_KEY])
+    ).rejects.toThrow(/cannot be combined with --no-assets/);
     expect(mockS3Send).not.toHaveBeenCalled();
     expect(mockStsSend).not.toHaveBeenCalled();
   });

@@ -158,9 +158,12 @@ creates the key and never edits its key policy.
 cdkd bootstrap --region us-west-2 --bootstrap-kms-key-id alias/cdkd-assets
 ```
 
-It cannot be combined with `--no-assets` or `--destroy`. Assets already in the
-bucket keep their encryption: a deploy skips an asset that is already there,
-so only assets uploaded after the switch use the key. A deploy makes
+It cannot be combined with `--no-assets` or `--destroy`, and it is refused
+when the asset bucket is also the state bucket (use `--state-kms-key-id` for
+that one). Assets already in the bucket keep their encryption: a deploy skips
+an asset that is already there, so only assets uploaded after the switch use
+the key. An asset uploaded under an earlier key stays under that key, so keep
+`kms:Decrypt` on the earlier key while a deploy may reuse such an asset. A deploy makes
 no extra AWS call: uploads send no encryption header, so S3 applies the
 bucket's default. A deploy into a region whose asset storage is
 [created on first deploy](#auto-create-on-first-deploy) gets SSE-S3; run
@@ -178,7 +181,9 @@ multipart upload of a file over 5 MiB).
 | Lambda functions and layers (`CreateFunction`, `UpdateFunctionCode`, `PublishLayerVersion` from S3) | The identity running cdkd |
 | Definitions cdkd fetches itself: Step Functions `DefinitionS3Location`, API Gateway `BodyS3Location`, AppSync schema and code locations, CodeCommit initial code | The identity running cdkd |
 | Other resources created through Cloud Control with an S3 location property | The identity running cdkd, or the role the resource names |
-| Glue job scripts, CodeBuild sources, `BucketDeployment`, and anything that reads assets at run time (EC2 user data, ECS environment files, EMR steps) | That resource's role |
+| Glue job scripts, CodeBuild sources, `BucketDeployment`, and anything that reads assets at run time (EC2 user data, EMR steps) | That resource's role |
+| ECS task definition environment files | The task execution role |
+| Nested-stack templates | Nobody: cdkd reads them from `cdk.out` |
 
 The simplest key policy is the one the CDK bootstrap template uses for its
 own key: allow `kms:Decrypt`, `kms:Encrypt`, `kms:ReEncrypt*`,
@@ -200,6 +205,13 @@ account, through S3 only:
   }
 }
 ```
+
+This statement covers calls made through S3 only. `cdkd bootstrap
+--bootstrap-kms-key-id` calls KMS directly, so the identity running it also
+needs `kms:DescribeKey` on the key outside that condition (for example from
+the key policy's statement that enables IAM policies), plus
+`s3:GetEncryptionConfiguration` and `s3:PutEncryptionConfiguration` on the
+asset bucket.
 
 To limit decryption further, grant the key to the identities in the table by
 name instead; a role your stack creates (a Glue job's, a `BucketDeployment`
@@ -544,7 +556,8 @@ the CDK CLI's own prerequisite again.
 | `ASSET_STORAGE_FOREIGN_REGION_BUCKET` | The named asset bucket is owned by this account but is in another region. |
 | `ASSET_STORAGE_FOREIGN_BUCKET` | The named asset bucket is owned by another account, or access to it is denied. |
 | `INVALID_ASSET_STORAGE_NAME` | An `--asset-bucket` / `--container-repo` name fails the validation rules. |
-| `INVALID_OPTIONS` | Contradictory flags: `--asset-bucket` / `--container-repo` with `--destroy` or `--no-assets`, or `--include-state-bucket` without `--destroy`. |
+| `INVALID_OPTIONS` | Contradictory flags: `--asset-bucket` / `--container-repo` / `--bootstrap-kms-key-id` with `--destroy` or `--no-assets`, `--state-kms-key-id` with `--destroy`, or `--include-state-bucket` without `--destroy`. A `--state-kms-key-id` / `--bootstrap-kms-key-id` key that is empty, missing, unreadable, in another region, AWS managed (including `AWS_MANAGED_KEY`), disabled or not a symmetric encryption key. `--bootstrap-kms-key-id` when the asset bucket is also the state bucket. |
+| `STATE_BUCKET_ENCRYPTION_UNREAD` / `ASSET_BUCKET_ENCRYPTION_UNREAD` | `--state-kms-key-id` / `--bootstrap-kms-key-id` on a bucket whose current default encryption cannot be read. |
 | `ASSET_STORAGE_IN_USE` | Teardown: a deployed stack's state still references the region's asset storage. `--force` overrides. |
 | `STATE_BUCKET_MARKER_SCAN_FAILED` | `--destroy --include-state-bucket` could not list the state bucket, so other markers cannot be checked. |
 | `STATE_BUCKET_NOT_EMPTY` | `--include-state-bucket` with stack state still in the bucket. |

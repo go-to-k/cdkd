@@ -20,11 +20,15 @@ import {
 } from '../region-options.js';
 import { getDefaultStateBucketName } from '../config-loader.js';
 import {
+  effectiveAssetBucketName,
   ensureAssetStorage,
   getBootstrapMarkerKey,
+  parseBootstrapMarker,
   validateAssetBucketName,
   validateContainerRepoName,
+  type BootstrapMarker,
 } from '../../assets/asset-storage.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { S3StateBackend } from '../../state/s3-state-backend.js';
 import { rebuildClientForBucketRegion } from '../../utils/bucket-region-client.js';
 import {
@@ -313,10 +317,18 @@ async function bootstrapCommand(options: {
         stateKms.destroy();
       }
     }
-    // go-to-k/cdkd#8831: the asset bucket lives in the bootstrap region (a bucket elsewhere is
-    // refused by ensureAssetStorage), so its key is resolved there, also before any bucket write.
+    // The asset bucket lives in the bootstrap region (ensureAssetStorage refuses one elsewhere).
     let assetKmsKeyArn: string | undefined;
     if (options.bootstrapKmsKeyId !== undefined) {
+      await refuseAssetKeyOnStateBucket({
+        bucketName,
+        bucketExists,
+        accountId,
+        markerRegion: rawRegion ?? region,
+        assetBucketName: options.assetBucket,
+        region,
+        profile: options.profile,
+      });
       const assetKms = new KMSClient({
         ...awsClientDefaults({ profile: options.profile }),
         region,
@@ -478,6 +490,64 @@ async function bootstrapCommand(options: {
   } finally {
     rebuiltStateBucketClient?.destroy();
     awsClients.destroy();
+  }
+}
+
+/**
+ * The asset bucket can be the state bucket (`--asset-bucket`, a marker, or a `--state-bucket`
+ * named like the default asset bucket): `--bootstrap-kms-key-id` would then rewrite the state
+ * bucket's encryption, so it is refused before any write. The name resolves as ensureAssetStorage
+ * resolves it.
+ */
+async function refuseAssetKeyOnStateBucket(args: {
+  bucketName: string;
+  bucketExists: boolean;
+  accountId: string;
+  markerRegion: string;
+  assetBucketName: string | undefined;
+  region: string;
+  profile: string | undefined;
+}): Promise<void> {
+  let marker: BootstrapMarker | null = null;
+  if (args.assetBucketName === undefined && args.bucketExists) {
+    const backend = new S3StateBackend(
+      new S3Client({
+        ...awsClientDefaults({ profile: args.profile }),
+        ...s3ClientDefaults(),
+        region: args.region,
+        ...(args.profile && { profile: args.profile }),
+      }),
+      { bucket: args.bucketName, prefix: DEFAULT_STATE_PREFIX },
+      { region: args.region, ...(args.profile && { profile: args.profile }) }
+    );
+    try {
+      const key = getBootstrapMarkerKey(args.markerRegion);
+      const body = await backend.getRawObject(key);
+      if (body !== null) {
+        try {
+          marker = parseBootstrapMarker(body, key);
+        } catch {
+          // ensureAssetStorage rewrites a malformed marker with the default names.
+          marker = null;
+        }
+      }
+    } finally {
+      backend.destroyClient();
+    }
+  }
+  const assetBucket = effectiveAssetBucketName(
+    args.assetBucketName,
+    marker,
+    args.accountId,
+    args.markerRegion
+  );
+  if (assetBucket === args.bucketName) {
+    throw new CdkdError(
+      safeMsg`The asset bucket ${assetBucket} is also the state bucket, so --bootstrap-kms-key-id ` +
+        "would change the state bucket's encryption. Use --state-kms-key-id for the state bucket, " +
+        'or give the asset storage its own bucket.',
+      'INVALID_OPTIONS'
+    );
   }
 }
 
