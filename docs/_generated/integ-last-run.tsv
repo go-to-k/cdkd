@@ -681,7 +681,7 @@ sqs-fifo-unnamed	2026-11-29T12:56:49Z	PASS	63	verify.sh	rc ok, orph clean; #7208
 ssm-document-replace	2026-12-20T14:45:39Z	PASS	140	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
 ssm-generated-name-grant	2026-12-04T19:47:19Z	PASS	150	verify.sh	rc ok, orph clean (PR #7696)
 ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 rc ok, orph clean
-ssm-typed-parameter-not-found	2026-12-22T15:51:24Z	PASS	175	verify.sh	rc ok, orph clean, #8903
+ssm-typed-parameter-not-found	2026-12-22T17:01:48Z	PASS	351	verify.sh	rc ok, orph clean, #8912
 stack-copy-create-tokens	2026-12-05T01:35:45Z	PASS	1664	verify.sh	rc ok, orph clean (#7710 destroy ledger)
 stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-lock-renewal	2026-11-29T10:36:06Z	PASS	262	verify.sh	rc ok, orph clean; #7208 full sweep

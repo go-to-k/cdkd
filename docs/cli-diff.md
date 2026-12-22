@@ -393,8 +393,9 @@ Eight cases are warnings and do not exit `3`:
 
 - An SSM parameter behind an `AWS::SSM::Parameter::Value<...>` does not exist,
   and another stack of the run, or a nested stack or its parent, may write it
-  first: a resource there mentions its name, or declares an
-  `AWS::SSM::Parameter` with a computed name.
+  first: a resource there mentions its name, declares an
+  `AWS::SSM::Parameter` with a computed name, or is an `AwsCustomResource`
+  calling `putParameter` with a computed name that can match.
 
 - A `ServiceToken` that refers to a resource this deploy creates or replaces
   is not known until that resource exists. The diff warns, and the deploy
