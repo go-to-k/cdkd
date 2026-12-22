@@ -1790,6 +1790,7 @@ describe('update', () => {
         ReadProvisionedThroughputSettings: { ReadCapacityUnits: 5 },
       };
       const sentUpdate = async (replica: Rec): Promise<Rec | undefined> => {
+        live = { ...live, GlobalSecondaryIndexes: [{ IndexName: 'gsi1', IndexStatus: 'ACTIVE' }] };
         const respond = mockSend.getMockImplementation() as (c: unknown) => unknown;
         mockSend.mockImplementation((command: { input: Rec }) => {
           if ((command.input['ReplicaUpdates'] as Rec[] | undefined)?.[0]?.['Create']) {

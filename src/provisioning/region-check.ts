@@ -69,6 +69,9 @@ export interface DeleteContext extends SecretMaskingContext {
 
   recordedCustomResourceStackId?: string | undefined;
 
+  /** What an earlier update left in AWS outside the resource, by name; absent when nothing. */
+  owedItems?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+
   /** In memory only: never persist, log, or put in an error. */
   noEchoDeleteValues?: NoEchoDeleteValues | undefined;
 

@@ -246,7 +246,11 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
         resourceType: TYPE,
         properties: { Name: 'a|b' },
         attributes: recordAttributes,
-        ...(recordDrops !== undefined && { acceptedCreateOnlyDrops: recordDrops }),
+        ...(recordDrops !== undefined && {
+          acceptedCreateOnlyDrops: recordDrops,
+          unsettledProperties: ['Replicas', 'Tags'],
+          unsettledItems: { 'Replicas.ScalableTargets.eu-west-1.All': ['-'], Tags: ['k'] },
+        }),
         dependencies: [],
         provisionedBy: 'sdk',
       },
@@ -545,6 +549,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
   // refuse a same-named resource that is not the recorded one.
   describe('recordedAttributes on every delete site (#4157)', () => {
     const RECORDED = { RepositoryId: 'id-recorded-4157', Arn: 'arn:recorded-4157' };
+    const OWED = new Map([['Replicas.ScalableTargets.eu-west-1.All', new Set(['-'])]]);
 
     function deleteContext(): Record<string, unknown> {
       const del = provider.delete as ReturnType<typeof vi.fn>;
@@ -570,6 +575,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       await invokeTemplateDelete(makeEngine(), freshCounts());
       expect(deleteContext()['recordedAttributes']).toEqual(RECORDED);
       expect(deleteContext()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+      expect(deleteContext()['owedItems']).toEqual(OWED);
     });
 
     it('UPDATE-not-supported replacement', async () => {
@@ -579,12 +585,14 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       await invokeReplacingUpdate(makeEngine({ replace: true }), { requiresReplacement: false });
       expect(deleteContext()['recordedAttributes']).toEqual(RECORDED);
       expect(deleteContext()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+      expect(deleteContext()['owedItems']).toEqual(OWED);
     });
 
     it('create-first cleanup', async () => {
       await invokeReplacingUpdate(makeEngine(), { requiresReplacement: true });
       expect(deleteContext()['recordedAttributes']).toEqual(RECORDED);
       expect(deleteContext()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+      expect(deleteContext()['owedItems']).toEqual(OWED);
     });
 
     it('--recreate-via-cc-api', async () => {
@@ -593,6 +601,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       });
       expect(deleteContext()['recordedAttributes']).toEqual(RECORDED);
       expect(deleteContext()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+      expect(deleteContext()['owedItems']).toEqual(OWED);
     });
 
     it('--replace delete-first fallback', async () => {
@@ -605,6 +614,7 @@ describe('DeployEngine — a provider-reported delete skip (#1762)', () => {
       await invokeReplacingUpdate(makeEngine({ replace: true }), { requiresReplacement: true });
       expect(deleteContext()['recordedAttributes']).toEqual(RECORDED);
       expect(deleteContext()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+      expect(deleteContext()['owedItems']).toEqual(OWED);
       // Reached through the collision: the create-first ran, then the re-create.
       expect(provider.create).toHaveBeenCalledTimes(2);
     });
