@@ -53,7 +53,7 @@ budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 f
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-20T19:21:22Z	PASS	386	verify.sh	rc ok, orph clean, step F ok (#8773)
 cc-aoss-index-refresh-interval	2026-12-17T21:00:30Z	PASS	320	verify.sh	rc ok, orph clean, d3dca6c0b
-cc-api-fallback	2026-12-21T11:51:35Z	PASS	320	verify.sh	rc ok, orph clean
+cc-api-fallback	2026-12-22T07:27:06Z	PASS	302	verify.sh	rc ok, orph clean
 cc-api-fallback-transitions	2026-12-21T03:26:57Z	PASS	105	verify.sh	rc ok, orph clean, PR #8784 ac09188e8
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-capacity-reservation-end-date	2026-12-20T14:59:54Z	PASS	85	verify.sh	rc ok, orph clean (batch11 #8741)
