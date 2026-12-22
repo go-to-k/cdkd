@@ -1010,7 +1010,7 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
   });
 
   describe('the proof that a first deploy was rolled back (#8951)', () => {
-    const failing = (opts: { currentEtag?: string; noRollback?: boolean; reads?: boolean; created?: boolean; refusedAlone?: boolean; nested?: boolean }) => {
+    const failing = (opts: { currentEtag?: string; noRollback?: boolean; reads?: boolean; created?: boolean; refusedAlone?: boolean; nested?: boolean; outputReads?: boolean }) => {
       const engine: DeployEngine = buildEngine({
         changes: new Map([
           ...(opts.refusedAlone ? [] : [['A', makeChange('A')] as const]),
@@ -1023,6 +1023,9 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
         failWith: () => {
           if (opts.reads !== false) {
             engine.recordedImports.push({ exportName: 'E', sourceStack: 'P', sourceRegion: 'us-east-1' });
+          }
+          if (opts.outputReads) {
+            engine.recordedOutputReads.push({ outputName: 'O', sourceStack: 'P', sourceRegion: 'us-east-1' });
           }
           const error = new Error('did not stabilize');
           if (opts.refusedAlone) return markRefusedBeforeApplying(error);
@@ -1059,31 +1062,23 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       expect(written()).toEqual([PROOF]);
     });
 
-    it.each([
-      ['is written', 'holds nothing', [], true],
-      // `cdkd rollback` of the proof would drop the parent's record, the only one with the import.
-      ['is not written', 'kept an orphan', [{ logicalId: 'Q' }], false],
-    ])('%s when a nested stack without a failed operation left %s', async (_is, _left, orphans, proven) => {
+    it('is written for a stack without reads whose nested stack may have them', async () => {
       const engine = failing({ refusedAlone: true, reads: false, nested: true });
-      const backend = (engine as unknown as { stateBackend: { getState: ReturnType<typeof vi.fn> } })
-        .stateBackend;
-      Object.assign(backend, {
-        listStacks: vi.fn().mockResolvedValue([{ stackName: `${stackName}~B`, region: 'us-east-1' }]),
-        loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
-      });
-      backend.getState.mockImplementation(async (name: string) =>
-        name === `${stackName}~B`
-          ? { state: { resources: {}, outputs: {}, orphans }, etag: 'n' }
-          : null
-      );
       await expect(engine.deploy(stackName, template)).rejects.toThrow();
-      expect(written()).toEqual(proven ? [PROOF] : []);
+      expect(written()).toEqual([PROOF]);
+    });
+
+    it('is written for a stack that only reads outputs', async () => {
+      const engine = failing({ refusedAlone: true, reads: false, outputReads: true });
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      expect(written()).toEqual([PROOF]);
     });
 
     it.each([
       ['the stack reads no other stack', { reads: false }],
       ['the stack was deployed before', { currentEtag: 'e0' }],
       ['--no-rollback kept the resources', { noRollback: true }],
+      ['--no-rollback was used and nothing was sent', { noRollback: true, refusedAlone: true }],
     ])('is not written when %s', async (_name, opts) => {
       await expect(failing(opts).deploy(stackName, template)).rejects.toThrow();
       expect(written()).not.toContainEqual(PROOF);
@@ -1094,6 +1089,25 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       journal.appendRollbackJournalSegment
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(new Error('S3 down'));
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      expect(written()).not.toContainEqual(PROOF);
+    });
+
+    it('is not written over a journal that is left', async () => {
+      const engine = failing({ refusedAlone: true });
+      journal.loadRollbackJournal.mockResolvedValue({ segments: [{ ...PROOF, timestamp: 1 }] });
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      expect(written()).toEqual([]);
+    });
+
+    it('is not written when the rollback could not delete a resource', async () => {
+      const engine = failing({});
+      const { providerRegistry } = engine as unknown as {
+        providerRegistry: { getProviderFor: () => { provider: { delete: ReturnType<typeof vi.fn> } } };
+      };
+      providerRegistry.getProviderFor().provider.delete.mockImplementation(async (id: string) => {
+        if (id === 'A') throw new Error('AccessDenied');
+      });
       await expect(engine.deploy(stackName, template)).rejects.toThrow();
       expect(written()).not.toContainEqual(PROOF);
     });

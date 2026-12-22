@@ -26,5 +26,11 @@ if (process.env.CDKD_INTEG_FAILED_CONSUMER === '1') {
   new FailedConsumerStack(app, 'CdkdImportValueFailedConsumer', {
     description: 'Consumer whose first deploy fails and rolls back',
     env: { region },
+    refusedBy: 'sqs',
+  });
+  new FailedConsumerStack(app, 'CdkdImportValueUnsentConsumer', {
+    description: 'Consumer whose first deploy cdkd refuses before it sends the queue',
+    env: { region },
+    refusedBy: 'cdkd',
   });
 }

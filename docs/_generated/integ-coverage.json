@@ -14668,6 +14668,7 @@
           "literal"
         ],
         "import-value-strong-ref": [
+          "l1",
           "l2"
         ],
         "importvalue-chain": [

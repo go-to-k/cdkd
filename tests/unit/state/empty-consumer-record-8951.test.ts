@@ -53,7 +53,7 @@ const refusedCreate: FailedOperation = {
 interface World {
   states?: Array<StackState | null>;
   segments?: RollbackJournalSegment[] | Error;
-  locked?: boolean | Error | boolean[];
+  locked?: boolean | Error | boolean[] | { stack: string };
   /** Create-token ledger entries, by logical id. */
   sent?: string[] | Error;
   /** Records of nested stacks, by stack name. */
@@ -89,8 +89,9 @@ function backendOf({
       const state = queue.length > 1 ? queue.shift()! : queue[0]!;
       return state === null ? null : { state, etag: `e${states.indexOf(state)}` };
     }),
-    lockUnderPrefix: vi.fn(async () => {
+    lockUnderPrefix: vi.fn(async (_prefix: string, name: string) => {
       if (locked instanceof Error) throw locked;
+      if (typeof locked === 'object' && 'stack' in locked) return locked.stack === name;
       return locks ? locks.shift()! : (locked as boolean);
     }),
     loadRollbackJournal: vi.fn(async (name: string) => {
@@ -160,6 +161,7 @@ describe('a consumer that may hold something keeps blocking (#8951)', () => {
   it.each<[string, Partial<StackState>]>([
     ['a resource', { resources: { R: QUEUE } }],
     ['a retained orphan', { orphans: [orphan] }],
+    ['an orphans container cdkd cannot read', { orphans: {} as unknown as StackState['orphans'] }],
     ['a superseded resource', { supersededResources: [superseded] }],
     ['a move in flight', { pendingMovesOut: [move] }],
     ['an output of a resource-free stack', { outputs: { O: 'v' } }],
@@ -213,6 +215,7 @@ describe('a consumer that may hold something keeps blocking (#8951)', () => {
 
   it('starts a deploy while it is being read', async () => {
     expect(await blocks({ locked: [false, true] })).toBe(true);
+    expect(await blocks({ locked: [true, false] })).toBe(true);
   });
 
   it('was deployed again while it was read, even if it is empty again', async () => {
@@ -294,18 +297,36 @@ it('reads no lock and no journal for a consumer that holds a resource', async ()
   expect(backend.getState).toHaveBeenCalledTimes(1);
 });
 
-it('takes the proof for a nested consumer from its top-level stack', async () => {
-  const scan = async (topLevel: RollbackJournalSegment[]) => {
+describe('a nested consumer takes the proof from its top-level stack', () => {
+  const scan = async (world: World): Promise<string[]> => {
     const backend = backendOf({
       states: [emptyRecord({ imports: undefined, outputReads: undefined })],
-      segments: topLevel,
       nested: { 'Consumer~Child': { state: emptyRecord() } },
+      ...world,
     });
-    return scanActiveConsumers('Producer', REGION, {
+    const found = await scanActiveConsumers('Producer', REGION, {
       stateBackend: backend as unknown as S3StateBackend,
       baseRegion: REGION,
     });
+    return found.map((c) => c.consumerStack);
   };
-  expect(await scan(CLEAN)).toEqual([]);
-  expect((await scan([])).map((c) => c.consumerStack)).toEqual(['Consumer~Child']);
+
+  it('does not block when the top-level stack was rolled back', async () => {
+    expect(await scan({ segments: CLEAN })).toEqual([]);
+  });
+
+  const stamped = { supersededJournalSegments: [{}] } as unknown as Partial<StackState>;
+  it.each<[string, World]>([
+    ['has no journal', { segments: [] }],
+    ['has no record', { states: [null] }],
+    ['succeeded once', {
+      states: [emptyRecord({ imports: undefined, outputReads: undefined, ...stamped })],
+    }],
+    ['failed under --no-rollback', { segments: [segment({ reason: 'no-rollback-failure' })] }],
+    ['was interrupted', { segments: [segment({ reason: 'interrupted' })] }],
+    ['is locked', { locked: { stack: 'Consumer' } }],
+    ['is free but the nested stack is locked', { locked: { stack: 'Consumer~Child' } }],
+  ])('blocks when the top-level stack %s', async (_name, world) => {
+    expect(await scan(world)).toEqual(['Consumer~Child']);
+  });
 });

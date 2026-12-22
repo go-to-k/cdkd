@@ -69,8 +69,8 @@ async function neverDeployed(
 ): Promise<boolean> {
   // A success stamps the journal it supersedes, for the case where deleting it then fails.
   if (record === null || !isEmptyList(record.state.supersededJournalSegments)) return false;
-  const journal = await backend.loadRollbackJournal(topLevelStack, region);
-  return journal?.segments[0]?.initialDeploy === true;
+  const segments = (await backend.loadRollbackJournal(topLevelStack, region))?.segments ?? [];
+  return segments[0]?.initialDeploy === true && segments.every(segmentHoldsNothing);
 }
 
 /**
@@ -83,7 +83,7 @@ export async function nestedStacksHoldNothing(
   region: string,
   failedNested: readonly string[]
 ): Promise<boolean> {
-  const listed = (await backend.listStacks())
+  const listed = (await backend.listStacks(`${stackName}~`))
     .filter((ref) => ref.stackName.startsWith(`${stackName}~`) && (ref.region ?? region) === region)
     .map((ref) => ref.stackName);
   const seen = new Set([...listed, ...failedNested]);
