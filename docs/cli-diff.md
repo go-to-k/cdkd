@@ -379,13 +379,16 @@ Running the diff again does not clear exit `3`. One of these has to be fixed:
 | A resource's `Type` changes to or from `AWS::CloudFormation::Stack` | Give the new resource a different logical ID, or remove it in one deploy and add the replacement in the next. |
 | A custom resource's `ServiceToken` changes | Give the custom resource a new logical ID. |
 | The template fails a check `cdkd deploy` runs on it before anything else: a custom resource passing a secure dynamic reference, mutually exclusive properties, a missing required property or member, a value of the wrong kind or scalar type, a property its type does not declare | Fix the template as the reason says. |
+| A template parameter has no value: the SSM parameter behind an `AWS::SSM::Parameter::Value<...>` does not exist, or it has no `Default` and nothing supplies it | Create the SSM parameter, or fix the path; give the parameter a `Default`. |
+| A parameter value breaks the parameter's constraints, a template `Rules` assertion fails, or an output evaluates to `AWS::NoValue` | Fix the value or the template as the reason says. |
+| A condition selects past the end of a list, or resources depend on each other in a circle | Fix the template as the reason says. |
 | A removed property AWS cannot remove, on a type cdkd has measured (an `AWS::VpcLattice::ServiceNetworkVpcAssociation`'s `SecurityGroupIds`) | Follow the next step the reason names, e.g. keep at least one security group. See [Per-Type Behaviour Notes](supported-resources-type-notes.md#vpc-lattice-removing-every-security-group-from-a-vpc-association). |
 
 In CDK, a new logical ID means a new construct ID or a call to
 `overrideLogicalId`. The second and third rows are described under
 [cdkd diff: incomplete or malformed state](cli-diff-state-records.md#when-the-state-record-is-malformed).
 
-Six cases are warnings and do not exit `3`:
+Seven cases are warnings and do not exit `3`:
 
 - A `ServiceToken` that refers to a resource this deploy creates or replaces
   is not known until that resource exists. The diff warns, and the deploy
@@ -409,6 +412,9 @@ Six cases are warnings and do not exit `3`:
   `--force-stateful-recreation`, which the diff does not take, and for a
   resource whose declared name the replacement would reuse, or one with
   deletion protection on, a change to the template or the resource as well.
+- An SSM parameter the diff could not read for a reason other than its absence,
+  such as a missing `ssm:GetParameter` permission. The deploy may run with
+  credentials that can read it.
 - Any refusal above, of a resource whose `Condition` the diff could not
   settle (it reads a parameter the diff cannot bind, or a secret). The deploy
   skips such a resource when the condition is false, so the warning starts

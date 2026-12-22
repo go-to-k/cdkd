@@ -667,6 +667,14 @@ refuses it then, before invoking any handler, and rolls back (a replaced
 backing Lambda is re-created by that rollback, see
 [a changed custom-resource ServiceToken](cli-deploy-custom-resources.md#a-changed-custom-resource-servicetoken)).
 
+**A template the deploy refuses while binding it.** Every deploy first gives
+each parameter a value, evaluates the conditions, and checks the parameter
+constraints, the template `Rules`, outputs that evaluate to `AWS::NoValue` and
+circular dependencies. The diff runs the same checks and reports each refusal in
+the deploy's words, on an unchanged stack too. It leaves out what it cannot
+judge: a check that reads a secret reference, or a value a parent stack knows
+only after it deploys.
+
 **A template the deploy's pre-flight refuses.** Before it reads any value or
 plans any row, `cdkd deploy` runs a fixed list of checks over every resource of
 the template, unchanged ones included: a provider for each type, properties the

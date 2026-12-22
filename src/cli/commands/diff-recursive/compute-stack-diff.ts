@@ -62,7 +62,7 @@ import {
 } from './preview-record-heals.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
-import { previewNodeRefusals } from './node-refusals.js';
+import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
   standInTokensOf,
   credentialAttributeNeedles,
@@ -148,6 +148,7 @@ export async function computeStackDiff(
   });
 
   const {
+    refusals: bindingRefusals,
     mergedParameters,
     unboundParameterNames,
     effectiveTemplate,
@@ -167,6 +168,7 @@ export async function computeStackDiff(
     inheritedSecrets,
     parentUnresolvedParameters,
     attributeHealer,
+    deployBinds: deployRunsPreflight({ ...options, ssmNameHeal }),
   });
 
   // `diffSecrets` log-only needles are for printing only and must not drive decisions.
@@ -505,8 +507,11 @@ export async function computeStackDiff(
     scope: conditionScope,
     options: { ...options, ssmNameHeal },
   });
-  blocking = [...blocking, ...refused.blocking];
-  for (const warning of refused.warnings) logger.warn(printing.mask(warning));
+  const binding = underNodeCondition(bindingRefusals, options.preflight);
+  blocking = [...binding.blocking, ...blocking, ...refused.blocking];
+  for (const warning of [...binding.warnings, ...refused.warnings]) {
+    logger.warn(printing.mask(warning));
+  }
 
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
     template: effectiveTemplate,

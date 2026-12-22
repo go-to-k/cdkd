@@ -26,6 +26,9 @@ import {
 } from '../../../deployment/condition-verdicts.js';
 import { logger } from './logger.js';
 import { STABLE_PSEUDO_PARAMETERS } from './trust.js';
+import { previewBindingRefusals } from './binding-refusals.js';
+import { isMarkedNonRetryable } from '../../../deployment/retryable-errors.js';
+import { carriesSecretMask } from '../../../deployment/secret-redaction.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { isSelectOutOfBounds } from '../../../deployment/intrinsic-resolver/string-functions.js';
 
@@ -115,6 +118,7 @@ export async function bindParametersAndConditions({
   inheritedSecrets,
   parentUnresolvedParameters,
   attributeHealer,
+  deployBinds,
 }: {
   template: CloudFormationTemplate;
   parameters: Record<string, unknown> | undefined;
@@ -126,7 +130,10 @@ export async function bindParametersAndConditions({
   inheritedSecrets: RecordedSecretValues | undefined;
   parentUnresolvedParameters: ReadonlySet<string> | undefined;
   attributeHealer: StaleAttributeHealer | undefined;
+  /** False where the deploy runs no engine for this stack, so its refusals never surface. */
+  deployBinds: boolean;
 }) {
+  const refusals: string[] = [];
   let mergedParameters: Record<string, unknown> | undefined = parameters;
   const unboundParameterNames = new Set<string>();
   // A `{{resolve:...}}` token is not the deployed value: it must not be type-coerced or used to
@@ -171,6 +178,17 @@ export async function bindParametersAndConditions({
       logger.debug(
         `Diff parameter binding for stack ${displayStackName(stackName)} is partial: ${describeAwsFailure(error).detail}`
       );
+      const parentDecides =
+        parentUnresolvedParameters?.has(name) === true ||
+        (parameters !== undefined && Object.hasOwn(parameters, name));
+      if (!deployBinds || parentDecides) continue;
+      if (error instanceof Error && isMarkedNonRetryable(error)) {
+        refusals.push(error.message);
+      } else {
+        logger.warn(
+          safeMsg`Stack ${displayStackName(stackName)}: parameter ${displayIdent(name)} could not be read, so this diff shows its readers as (known after deploy), and \`cdkd deploy\` fails if it cannot read it either: ${describeAwsFailure(error).summary}`
+        );
+      }
     }
   }
   mergedParameters = { ...parameters, ...templateParameters };
@@ -284,7 +302,9 @@ export async function bindParametersAndConditions({
     everyConditionKnown = unboundParameterNames.size === 0 && unknownConditions.size === 0;
   } catch (error) {
     const message = `Diff condition evaluation for stack ${displayStackName(stackName)} skipped: ${describeAwsFailure(error).detail}`;
-    if (isSelectOutOfBounds(error)) {
+    if (isSelectOutOfBounds(error) && deployBinds && !parentUnresolvedParameters?.size) {
+      refusals.push((error as Error).message);
+    } else if (isSelectOutOfBounds(error)) {
       logger.warn(`${message}. \`cdkd deploy\` refuses this template.`);
     } else {
       logger.debug(message);
@@ -304,7 +324,43 @@ export async function bindParametersAndConditions({
       safeMsg`Stack ${displayStackName(stackName)}: condition(s) ${names} depend on a parameter this diff cannot bind or read and have no matching recorded verdict; resources gated on them are not pruned, and an Fn::If on them takes its FALSE branch`
     );
   }
+  if (deployBinds) {
+    const unsettledParameters = new Set([
+      ...unboundParameterNames,
+      ...tokenParameterNames,
+      ...(parentUnresolvedParameters ?? []),
+      ...Object.entries(parameters ?? {})
+        .filter(([name, value]) => !Object.hasOwn(userParameters, name) || carriesSecretMask(value))
+        .map(([name]) => name),
+    ]);
+    refusals.push(
+      ...(await previewBindingRefusals({
+        template,
+        conditions,
+        unsettledConditions: new Set([
+          ...stillUnknown,
+          ...unknownConditionNames(template, parentUnresolvedParameters ?? new Set()),
+        ]),
+        suppliedParameters: userParameters,
+        parameterValues: mergedParameters,
+        unsettledParameters,
+        resolvePseudo: (name) =>
+          intrinsicResolver.resolve(
+            { Ref: name },
+            {
+              template,
+              resources: currentState.resources,
+              stateBackend,
+              stackName,
+              stackIdTail: () => stackIdTailOf(currentState, stackName),
+              bestEffort: true,
+            }
+          ),
+      }))
+    );
+  }
   return {
+    refusals,
     mergedParameters,
     unboundParameterNames,
     effectiveTemplate,
