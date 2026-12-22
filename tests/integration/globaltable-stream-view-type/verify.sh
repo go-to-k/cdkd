@@ -303,6 +303,35 @@ if [ "${AFTER}" != "${OOB}" ]; then
 fi
 echo "    OK: Phase 2g: tag b landed; the out-of-band scaling target 2/3 kept"
 
+echo "==> Phase 2h: a table made by hand under the recorded name survives the destroy"
+RECORDED_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
+  jq -r --arg name "${TABLE}" '.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable" and .physicalId == $name) | .attributes.TableId')"
+OLD_ID="$(aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" --query Table.TableId --output text)"
+[ -n "${RECORDED_ID}" ] && [ "${RECORDED_ID}" = "${OLD_ID}" ] ||
+  { echo "FAIL [#8918] premise: the state records TableId '${RECORDED_ID}', AWS has '${OLD_ID}'" >&2; exit 1; }
+aws dynamodb delete-table --table-name "${TABLE}" --region "${REGION}" >/dev/null
+aws dynamodb wait table-not-exists --table-name "${TABLE}" --region "${REGION}"
+aws dynamodb create-table --table-name "${TABLE}" --region "${REGION}" --billing-mode PAY_PER_REQUEST \
+  --attribute-definitions AttributeName=pk,AttributeType=S --key-schema AttributeName=pk,KeyType=HASH >/dev/null
+aws dynamodb wait table-exists --table-name "${TABLE}" --region "${REGION}"
+aws dynamodb put-item --table-name "${TABLE}" --region "${REGION}" --item '{"pk":{"S":"by-hand"}}'
+HAND_RC=0
+CDKD_TEST_UPDATE=viewtype,micro,back,removals node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${LOG_DIR}/hand-made.log" 2>&1 || HAND_RC=$?
+[ "${HAND_RC}" -ne 0 ] ||
+  { tail -40 "${LOG_DIR}/hand-made.log" >&2; echo "FAIL [#8918]: the destroy succeeded, expected a refusal" >&2; exit 1; }
+grep -q "its TableId differs from the recorded one" "${LOG_DIR}/hand-made.log" ||
+  { tail -40 "${LOG_DIR}/hand-made.log" >&2; echo "FAIL [#8918]: the destroy failed without naming the TableId" >&2; exit 1; }
+HAND_ITEM="$(aws dynamodb get-item --table-name "${TABLE}" --region "${REGION}" --key '{"pk":{"S":"by-hand"}}' --consistent-read --query Item.pk.S --output text)"
+[ "${HAND_ITEM}" = "by-hand" ] || { echo "FAIL [#8918]: the item of the hand-made table reads '${HAND_ITEM}'" >&2; exit 1; }
+LEFT="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
+  jq -r '[.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable") | "\(.physicalId)=\(.attributes.TableId)"] | join(" ")')"
+[ "${LEFT}" = "${TABLE}=${RECORDED_ID}" ] ||
+  { tail -40 "${LOG_DIR}/hand-made.log" >&2; echo "FAIL [#8918]: the state should list only the refused table's record, got '${LEFT}'" >&2; exit 1; }
+echo "    OK: Phase 2h: the hand-made table, its item and the record are kept; the other tables are gone"
+# The destroy below finds the recorded table gone.
+aws dynamodb delete-table --table-name "${TABLE}" --region "${REGION}" >/dev/null
+aws dynamodb wait table-not-exists --table-name "${TABLE}" --region "${REGION}"
+
 echo "==> Phase 3: destroy"
 CDKD_TEST_UPDATE=viewtype,micro,back,removals node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 aws dynamodb wait table-not-exists --table-name "${TABLE}" --region "${REGION}"
