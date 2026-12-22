@@ -108,6 +108,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',
   },
+  'src/deployment/held-copy-gone.ts': {
+    count: 2,
+    reason: "a read timeout and the gap between a kept key's two gone reads; cleanup, sends nothing",
+  },
   'src/deployment/deleted-outside-cdkd.ts': {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',
