@@ -437,6 +437,30 @@ describe('a replica deleted by hand (#8889)', () => {
     expect(west.map(([command]) => command.constructor.name)).not.toContain('UpdateTableCommand');
   });
 
+  it('its replica settings are not corrected on another table of that name', async () => {
+    const answer = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (command: { input: Rec }, region: string) =>
+      region === WEST && command.constructor.name === 'DescribeTableCommand'
+        ? { Table: { TableName: TABLE, TableStatus: 'ACTIVE' } }
+        : region === WEST && command.constructor.name === 'DescribeContributorInsightsCommand'
+          ? { ContributorInsightsStatus: 'ENABLED' }
+          : answer(command, region)
+    );
+    const off = { ContributorInsightsSpecification: { Enabled: false } };
+    const index = {
+      IndexName: 'gsi',
+      ...off,
+    };
+    twoRegions(GSI);
+    delete aws.tables[WEST];
+    const bag = template(fixed(9), { east: {}, west: {} });
+    const replicas = bag['Replicas'] as Rec[];
+    const had = { ...bag, Replicas: [replicas[0], { ...replicas[1], ...off, GlobalSecondaryIndexes: [index] }] };
+    await update({ ...had, [WRITE]: { WriteCapacityAutoScalingSettings: auto(3, 8) } }, had);
+    const west = mockSend.mock.calls.filter(([, region]) => region === WEST);
+    expect(west.map(([command]) => command.constructor.name)).toEqual([]);
+  });
+
   it('a rollback warns, leaves that region alone and does the rest', async () => {
     const wide = { [WRITE]: { WriteCapacityAutoScalingSettings: auto(3, 8) } };
     await update(template(fixed(8), { east: fixed(6), west: fixed(5) }, wide), template(fixed(9)), {
@@ -727,6 +751,20 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     expect(aws.targets.get(`${WEST} table Read`)).toBe('2-4');
   });
 
+  it('names one path holds from the record and from a failed attempt are both tried', async () => {
+    twoRegions();
+    const path = 'GlobalSecondaryIndexes.ScalableTargets.us-west-2.Write';
+    aws.targets.set(`${WEST} old Write`, '3-6').set(`${WEST} new Write`, '3-6');
+    const provider = new DynamoDBGlobalTableProvider();
+    provider.owedByFailedUpdate.set(TABLE, new Map([[path, new Set(['new'])]]));
+    const desired = template(fixed(9));
+    await provider.update('T', TABLE, GLOBAL, desired, desired, {
+      unsettledProperties: new Set(['GlobalSecondaryIndexes']),
+      unsettledItems: new Map([[path, new Set(['old'])]]),
+    });
+    expect([...aws.targets.keys()].filter((key) => / (old|new) /.test(key))).toEqual([]);
+  });
+
   it('a retry in the same run finishes a removal whose update failed later', async () => {
     twoRegions();
     aws.targets.set(`${WEST} table Write`, '3-6');
@@ -748,6 +786,9 @@ describe('a scaling target AWS would not remove (#8894)', () => {
       );
     await expect(attempt()).rejects.toThrow();
     expect(aws.targets.has(`${WEST} table Write`)).toBe(true);
+    // An attempt that ends before it could look keeps what the first one left.
+    mockSend.mockRejectedValueOnce(denied());
+    await expect(attempt()).rejects.toThrow();
     failing = false;
     refuse = () => undefined;
     await attempt();
@@ -904,13 +945,15 @@ describe('a stop between the two writes of one target', () => {
       return { ...result, NextToken: 'more' };
     });
     let work: Promise<unknown> | undefined;
+    const named = new Set<string>();
     await expect(
-      withResourceDeadline(() => (work = update(template(), template(fixed(9)))), {
+      withResourceDeadline(() => (work = update(template(), template(fixed(9)), { markAttempted: (path) => void named.add(path) })), {
         warnAfterMs: 100,
         timeoutMs: 300,
         onTimeout: () => new Error('timed out'),
       })
     ).rejects.toThrow('timed out');
+    expect([...named]).toEqual(['Replicas.ScalableTargets.us-west-2.All']);
     await expect(work).rejects.toThrow();
     expect(warned(/listing them failed/)).toBe(0);
   });
@@ -952,14 +995,23 @@ describe('a stop between the two writes of one target', () => {
       return result;
     });
     let work: Promise<unknown> | undefined;
+    const attempted = new Map<string, readonly string[]>();
+    const context = {
+      markAttempted: (path: string, items: readonly string[]) => void attempted.set(path, items),
+    };
     await expect(
-      withResourceDeadline(() => (work = update(desired, previous)), {
+      withResourceDeadline(() => (work = update(desired, previous, context)), {
         warnAfterMs: 100,
         timeoutMs: 300,
         onTimeout: () => new Error('timed out'),
       })
     ).rejects.toThrow('timed out');
+    const path = 'Replicas.ScalableTargets.us-west-2.Read';
+    // The record of a timed-out update is saved before its work ends; a register in flight
+    // cannot be named yet, for AWS may refuse it.
+    expect(attempted.has(path)).toBe(first === 'DeleteScalingPolicy');
     await expect(work).rejects.toThrow();
+    expect(attempted.get(path)).toEqual(['-']);
     expect(sent).not.toContain(`${second} ${WEST} table Read`);
   });
 });

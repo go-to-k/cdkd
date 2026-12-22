@@ -70,7 +70,11 @@ import {
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { applyRegionalTarget, retryLeftTargets } from './scaling-leftovers.js';
-import { unsettledItemsTopKey } from '../../../state/unsettled-properties.js';
+import {
+  joinedItems,
+  owedAfterFailure,
+  unsettledItemsTopKey,
+} from '../../../state/unsettled-properties.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { DEFAULT_BILLING_MODE } from './billing-removal.js';
 import {
@@ -106,7 +110,7 @@ export async function update(
   const context: UpdateContext | undefined = owed
     ? {
         ...givenContext,
-        unsettledItems: new Map([...(givenContext?.unsettledItems ?? []), ...owed]),
+        unsettledItems: joinedItems(givenContext?.unsettledItems, owed),
       }
     : givenContext;
   const replicaRegions = new Set<string>([
@@ -146,8 +150,9 @@ export async function update(
       );
       const result = await update.catch((error: unknown) => {
         // The failed record keeps marks only, and a retry's AWS-side baseline shows none of these.
-        if (left.items.size > 0) this.owedByFailedUpdate.set(physicalId, left.items);
-        for (const [path, items] of left.items) {
+        const stillOwed = owedAfterFailure(context?.unsettledItems, left.items);
+        if (stillOwed.size > 0) this.owedByFailedUpdate.set(physicalId, stillOwed);
+        for (const [path, items] of stillOwed) {
           context?.markUnsettled?.(unsettledItemsTopKey(path));
           context?.markAttempted?.(path, [...items]);
         }

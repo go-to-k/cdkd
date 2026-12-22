@@ -8,7 +8,13 @@ import {
   collectAutoScalingTargets,
   type DynamoDBScalableDimension,
 } from './capacity.js';
-import { leaveUnsettled, settleItems, wasLeft } from './projection.js';
+import {
+  leaveUnsettled,
+  markAttemptedItems,
+  markUnsettled,
+  settleItems,
+  wasLeft,
+} from './projection.js';
 
 export interface RegionalTarget {
   region: string;
@@ -68,11 +74,22 @@ function recordedName(indexName: string | undefined, maskSecrets: SecretMasker):
   return indexName === undefined ? TABLE : maskSecrets(indexName);
 }
 
+function removedReplicaPath(region: string): string {
+  return `Replicas.ScalableTargets.${region}.All`;
+}
+
+/** Said before the work: past `--resource-timeout` the record is saved before the work ends. */
+function oweIfUpdateFails(key: string, path: string, name: string): void {
+  markUnsettled(key);
+  markAttemptedItems(path, [name]);
+}
+
 /** After the Delete of a replica: whatever ends this early, its targets are still to be removed. */
 export async function removeReplicaTargets(
   region: string,
   run: () => Promise<void>
 ): Promise<void> {
+  oweIfUpdateFails('Replicas', removedReplicaPath(region), TABLE);
   try {
     await run();
   } catch (error) {
@@ -82,7 +99,7 @@ export async function removeReplicaTargets(
 }
 
 export function leaveRemovedReplicaTargets(region: string): void {
-  leaveUnsettled('Replicas', `Replicas.ScalableTargets.${region}.All`, [TABLE]);
+  leaveUnsettled('Replicas', removedReplicaPath(region), [TABLE]);
 }
 
 /**
@@ -101,18 +118,19 @@ export async function applyRegionalTarget(
 ): Promise<
   Exclude<Awaited<ReturnType<typeof applyAutoScalingDiff>>, 'refused' | void> | undefined
 > {
+  const key = scalingPropertyKey(target);
+  const side = target.dimension.includes('Write') ? 'Write' : 'Read';
+  const path = `${key}.ScalableTargets.${target.region}.${side}`;
+  const name = recordedName(target.indexName, maskSecrets);
   const progress = { stripped: false, registered: false };
   const leave = (): void => {
-    const key = scalingPropertyKey(target);
-    const side = target.dimension.includes('Write') ? 'Write' : 'Read';
-    const path = `${key}.ScalableTargets.${target.region}.${side}`;
-    const name = recordedName(target.indexName, maskSecrets);
     if (settings === undefined || progress.registered || wasLeft(path, name)) {
       leaveUnsettled(key, path, [name]);
     } else {
       leaveUnsettled(key);
     }
   };
+  if (settings === undefined && previous) oweIfUpdateFails(key, path, name);
   try {
     const outcome = await provider.applyAutoScalingDiff(
       physicalId,

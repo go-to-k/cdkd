@@ -99,6 +99,21 @@ export function unlistedReplicaRegions(
   );
 }
 
+/** Desired replicas a settings pass may read and correct: not those of an unlisted region. */
+export function withoutReplicasIn(
+  regions: readonly string[],
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  const replicas = properties['Replicas'];
+  if (regions.length === 0 || !Array.isArray(replicas)) return properties;
+  return {
+    ...properties,
+    Replicas: replicas.filter(
+      (entry: unknown) => !regions.includes(String(asRecord(entry)?.['Region']))
+    ),
+  };
+}
+
 export function recreateReplicaCommand(
   maskSecrets: SecretMasker,
   tableName: string,

@@ -24,7 +24,7 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
 import type { UpdatePhaseTableResult } from './update-table.js';
-import { indexNamesOf } from './scalable-target-regions.js';
+import { indexNamesOf, withoutReplicasIn } from './scalable-target-regions.js';
 import { applyRegionalTarget, removeReplicaTargets } from './scaling-leftovers.js';
 import { recordedPreviousOf } from '../../cloud-control/unapplied-update.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
@@ -491,7 +491,7 @@ export async function updatePhaseReplicas(
     physicalId,
     logicalId,
     currentRegion,
-    properties,
+    withoutReplicasIn(unlistedRegions, properties),
     previousProperties,
     addedReplicaRegions,
     !deepEqual(

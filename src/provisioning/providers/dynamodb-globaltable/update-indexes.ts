@@ -1,3 +1,4 @@
+import { withoutReplicasIn } from './scalable-target-regions.js';
 import {
   DescribeTableCommand,
   DescribeTimeToLiveCommand,
@@ -656,7 +657,7 @@ export async function updatePhaseIndexes(
     physicalId,
     logicalId,
     currentRegion,
-    properties,
+    withoutReplicasIn(unlisted, properties),
     previousProperties,
     addedReplicaRegions,
     replicaKeepOnRemoval,

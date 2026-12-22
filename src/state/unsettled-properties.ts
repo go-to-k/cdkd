@@ -142,6 +142,22 @@ export function owedItemsOf(record: unknown): ReadonlyMap<string, ReadonlySet<st
   return new Map([...unsettledItemsOf(record)].filter(([path]) => OWED_PATH.test(path)));
 }
 
+type Items = ReadonlyMap<string, ReadonlySet<string>>;
+
+/** The names of both, per path. */
+export function joinedItems(...lists: readonly (Items | undefined)[]): Map<string, Set<string>> {
+  const joined = new Map<string, Set<string>>();
+  for (const [path, names] of lists.flatMap((items) => [...(items ?? [])])) {
+    joined.set(path, new Set([...(joined.get(path) ?? []), ...names]));
+  }
+  return joined;
+}
+
+/** What a failed `update()` leaves for the next: the owed names it was given, and its own. */
+export function owedAfterFailure(given: Items | undefined, left: Items): Map<string, Set<string>> {
+  return joinedItems(new Map([...(given ?? [])].filter(([path]) => OWED_PATH.test(path))), left);
+}
+
 /**
  * Collects what a failing `update()` still owes, for the callers whose failure keeps no other mark:
  * a drift revert and a rollback. The last attempt speaks for each path.
