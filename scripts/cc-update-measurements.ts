@@ -749,6 +749,14 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::CloudWatch::Domain',
+    probe: 'Name (UpdateDomain): deploy and drift --revert',
+    result: 'clean',
+    issue: 8855,
+    measured: '2026-12-22',
+    note: 'The read model carries an empty IdentityProviderConfiguration, which the update accepted.',
+  },
+  {
     type: 'AWS::CloudWatch::InsightRule',
     probe: 'RuleBody, RuleState (PutInsightRule): deploy and drift --revert',
     result: 'clean',
@@ -761,6 +769,13 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'clean',
     issue: 7798,
     measured: '2026-12-06',
+  },
+  {
+    type: 'AWS::CloudWatch::Space',
+    probe: 'Name (UpdateSpace): deploy and drift --revert',
+    result: 'clean',
+    issue: 8855,
+    measured: '2026-12-22',
   },
   {
     type: 'AWS::CodeArtifact::Domain',
@@ -2012,6 +2027,13 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     issue: 8286,
     measured: '',
     note: 'Creating the source database requires an Oracle Database@AWS subscription.',
+  },
+  {
+    type: 'AWS::ObservabilityAdmin::DatasetIntegration',
+    probe: 'RoleArn (UpdateDatasetIntegration): deploy and drift --revert',
+    result: 'clean',
+    issue: 8855,
+    measured: '2026-12-22',
   },
   {
     type: 'AWS::OpenSearchService::Domain',
