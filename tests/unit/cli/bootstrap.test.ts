@@ -18,16 +18,10 @@ const {
     mockStsSend: vi.fn(),
     mockEnsureAssetStorage: vi.fn(),
     mockRebuildClient: vi.fn(),
-    // What the AWS SDK's own region chain resolves to (the profile's
-    // `region =` line / AWS_DEFAULT_REGION) when `--region` is NOT passed.
-    // Mutable so a test can model a non-commercial profile.
     sdkChain: { region: 'us-east-1' },
-    /** Marker key -> body, for the issue-#2029 reconciliation probe. */
     existingMarkers: new Map<string, string>(),
-    /** The command's own logger, shared so issue #2353's lines are assertable. */
     loggerWarn: vi.fn(),
     loggerInfo: vi.fn(),
-    /** go-to-k/cdkd#7270: bootstrap's KMS calls (DescribeKey only). */
     mockKmsSend: vi.fn(),
     mockListStacks: vi.fn(),
   })
@@ -41,10 +35,6 @@ vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
   };
 });
 
-// The command resolves the state bucket's ACTUAL region before any
-// state-bucket S3 call (the bucket may live in a different region than
-// --region — see the cross-region test below). Default: `null` = "already in
-// the right region, keep the original client".
 vi.mock('../../../src/utils/bucket-region-client.js', () => ({
   rebuildClientForBucketRegion: mockRebuildClient,
 }));
@@ -64,17 +54,8 @@ vi.mock('../../../src/utils/role-arn.js', () => ({
   applyRoleArnIfSet: vi.fn(async () => undefined),
 }));
 
-// `region` is threaded through the client the way the real `AwsClients` does:
-// present only when `--region` was passed, otherwise resolved by the SDK chain
-// (modelled here by `sdkChainRegion`, which stands in for the profile's region).
-// The bucket-policy partition is derived from `s3.config.region()`, so this
-// distinction is load-bearing — see the issue #1794 regression test below.
-// Issue #2029: `resolveEffectiveRegion` builds its OWN `STSClient` to ask the
-// SDK chain what the profile resolves — it does not go through `AwsClients`. So
-// `sdkChain` has to drive BOTH mocks, or a test that names no region reads the
-// developer's real `~/.aws/config`: green on a us-east-1 machine, red on any
-// other. That is the third suite in this change to need this, which is why it
-// is spelled out rather than left as a one-line mock.
+// `resolveEffectiveRegion` builds its own STSClient: without this mock, tests read the developer's
+// real `~/.aws/config`.
 vi.mock('@aws-sdk/client-sts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@aws-sdk/client-sts')>();
   return {
@@ -105,10 +86,6 @@ vi.mock('../../../src/utils/aws-clients.ts', () => ({
   getAwsClients: vi.fn(),
 }));
 
-// The asset-storage creation leg is unit-tested in
-// tests/unit/assets/asset-storage.test.ts — here we only assert the command
-// wires it correctly (called / skipped / force flag / identity args). The
-// name validators stay real so the pre-AWS rejection paths are exercised.
 vi.mock('../../../src/assets/asset-storage.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/assets/asset-storage.js')>();
   return {
@@ -117,10 +94,6 @@ vi.mock('../../../src/assets/asset-storage.js', async (importOriginal) => {
   };
 });
 
-// Let action errors propagate to parseAsync instead of process.exit-ing, so
-// the flag-combination / validation refusal paths are assertable. Every
-// other export stays real (CdkdError, normalizeAwsError are consumed by the
-// code under test).
 vi.mock('../../../src/utils/error-handler.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/utils/error-handler.js')>();
   return {
@@ -132,22 +105,15 @@ vi.mock('../../../src/utils/error-handler.js', async (importOriginal) => {
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     putRawObject: vi.fn(),
-    // Load-bearing since issue #2029: the region reconciliation probes for an
-    // existing bootstrap marker through this. Without it the call is
-    // `undefined(...)`, which the reconciliation's catch arm reads as "no
-    // marker" — so every test would pass through the ERROR path rather than
-    // the real one, and the hold could never be exercised.
+    // Needed: if undefined, the marker probe's catch reads "no marker" and every test silently
+    // takes the error path.
     getRawObject: vi.fn(async (key: string) => existingMarkers.get(key) ?? null),
-    // The probe backend releases its client through the backend, not through
-    // its own reference: the backend OWNS the client and may replace it.
     destroyClient: vi.fn(),
     listStacks: mockListStacks,
     getState: vi.fn(async () => null),
   })),
 }));
 
-// Keep the command classes real — the (partially real) asset-storage module
-// imports them at load time.
 vi.mock('@aws-sdk/client-ecr', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@aws-sdk/client-ecr')>();
   return {
@@ -183,7 +149,6 @@ function s3CommandNames(): string[] {
   return mockS3Send.mock.calls.map((c) => (c[0] as object).constructor.name);
 }
 
-/** Script the state-bucket HeadBucket probe: exists (200) or missing (404). */
 function scriptStateBucket(exists: boolean): void {
   mockS3Send.mockImplementation(async (command: object) => {
     if (command instanceof HeadBucketCommand && !exists) {
@@ -216,12 +181,8 @@ describe('cdkd bootstrap', () => {
     const names = s3CommandNames();
     expect(names).toContain(CreateBucketCommand.name);
     expect(names).toContain(PutBucketVersioningCommand.name);
-    // S3's own SSE-S3 default covers a new bucket: no encryption write.
     expect(names).not.toContain(PutBucketEncryptionCommand.name);
     expect(names).toContain(PutBucketPolicyCommand.name);
-    // Squatting hardening (PR 1015): every state-bucket call carries the
-    // caller account as ExpectedBucketOwner (CreateBucket takes no such
-    // parameter — creating is owner-safe by nature).
     for (const c of mockS3Send.mock.calls) {
       const cmd = c[0] as { constructor: { name: string }; input: Record<string, unknown> };
       if (cmd.constructor.name === CreateBucketCommand.name) {
@@ -247,7 +208,6 @@ describe('cdkd bootstrap', () => {
     await runBootstrap(['--region', 'us-east-1', '--no-assets']);
 
     expect(mockEnsureAssetStorage).not.toHaveBeenCalled();
-    // State bucket setup still ran.
     expect(s3CommandNames()).toContain(CreateBucketCommand.name);
   });
 
@@ -256,14 +216,11 @@ describe('cdkd bootstrap', () => {
 
     await runBootstrap(['--region', 'us-east-1']);
 
-    // State bucket reconfiguration skipped (no versioning/encryption/policy PUTs)...
     const names = s3CommandNames();
     expect(names).not.toContain(CreateBucketCommand.name);
     expect(names).not.toContain(PutBucketVersioningCommand.name);
     expect(names).not.toContain(PutBucketEncryptionCommand.name);
     expect(names).not.toContain(PutBucketPolicyCommand.name);
-    // ...but the asset storage leg still runs — this is the documented way
-    // for an existing user to opt a region in.
     expect(mockEnsureAssetStorage).toHaveBeenCalledTimes(1);
   });
 
@@ -284,8 +241,6 @@ describe('cdkd bootstrap', () => {
     const names = s3CommandNames();
     expect(names).toContain(PutBucketVersioningCommand.name);
     expect(names).toContain(PutBucketPolicyCommand.name);
-    // go-to-k/cdkd#8828: an existing bucket's default encryption is neither
-    // read nor written over without --state-kms-key-id.
     expect(names).not.toContain(PutBucketEncryptionCommand.name);
     expect(names).not.toContain(GetBucketEncryptionCommand.name);
     expect(mockEnsureAssetStorage).toHaveBeenCalledWith(
@@ -294,18 +249,11 @@ describe('cdkd bootstrap', () => {
   });
 
   it('routes state-bucket calls through the bucket-region client when --region differs from the bucket region (upgrade path)', async () => {
-    // Existing state bucket in us-east-1; user opts ap-northeast-1 into
-    // asset storage. Without the bucket-region rebuild, HeadBucket against
-    // the ap-northeast-1 client 301s and bootstrap dies before the asset
-    // storage leg (seen live, 2026-07-16).
     const mockRebuiltSend = vi.fn().mockResolvedValue({});
     const mockRebuiltDestroy = vi.fn();
     mockRebuildClient.mockResolvedValue({
       send: mockRebuiltSend,
       destroy: mockRebuiltDestroy,
-      // The rebuilt client reports the BUCKET's region, not `--region` — that
-      // is the whole point of the rebuild, and it is what the bucket policy's
-      // partition is derived from.
       config: { region: async () => 'us-east-1' },
     });
 
@@ -316,17 +264,13 @@ describe('cdkd bootstrap', () => {
       `cdkd-state-${ACCOUNT}`,
       expect.objectContaining({ profile: 'dev' })
     );
-    // Every STATE-bucket call went through the rebuilt (bucket-region)
-    // client — the --region client made no state-bucket S3 call.
     expect(mockRebuiltSend.mock.calls.map((c) => (c[0] as object).constructor.name)).toContain(
       HeadBucketCommand.name
     );
     expect(mockS3Send).not.toHaveBeenCalled();
-    // The asset-storage leg still runs against --region.
     expect(mockEnsureAssetStorage).toHaveBeenCalledWith(
       expect.objectContaining({ region: 'ap-northeast-1' })
     );
-    // The command owns the rebuilt client and must destroy it on the way out.
     expect(mockRebuiltDestroy).toHaveBeenCalled();
   });
 
@@ -361,11 +305,6 @@ describe('cdkd bootstrap', () => {
   });
 
   it('bootstraps the PROFILE region when the user names none (issue #2029)', async () => {
-    // The WRITE side of the marker pair. `cdkd gc` and `cdkd bootstrap
-    // --destroy` READ the key this command writes, so all three resolve through
-    // one function — a previous attempt moved only the readers and had to be
-    // reverted. Pre-change this wrote `cdkd-bootstrap/us-east-1.json` no matter
-    // what the profile said.
     scriptStateBucket(false);
     sdkChain.region = 'ap-northeast-1';
 
@@ -377,9 +316,6 @@ describe('cdkd bootstrap', () => {
   });
 
   it('HOLDS an existing us-east-1 opt-in rather than creating a second one', async () => {
-    // Without the hold, a user with a non-us-east-1 profile who bootstrapped
-    // under the old default would get a SECOND marker and a second set of
-    // storage on their next `cdkd bootstrap`, while the first set kept billing.
     scriptStateBucket(true);
     sdkChain.region = 'ap-northeast-1';
     existingMarkers.set(
@@ -400,7 +336,6 @@ describe('cdkd bootstrap', () => {
   });
 
   it('counter-case: a NAMED region is obeyed even when a legacy marker exists', async () => {
-    // `--region X` means bootstrap X, never "guess what I meant".
     scriptStateBucket(true);
     sdkChain.region = 'ap-northeast-1';
     existingMarkers.set('cdkd-bootstrap/us-east-1.json', '{"assetSupportVersion":1}');
@@ -413,16 +348,6 @@ describe('cdkd bootstrap', () => {
   });
 
   it('sends the RAW spelling to ensureAssetStorage and the FOLDED one everywhere else', async () => {
-    // Issue #2065's one deliberate exception, and the place a first cut of it
-    // over-applied. `ensureAssetStorage`'s existing-marker READ is paired with
-    // its marker WRITE (`src/assets/asset-storage.ts`), so that ONE argument
-    // keeps the user's exact spelling until issue #1820 aligns the write side.
-    //
-    // Every OTHER reader wants it canonical, and two fail loudly otherwise: the
-    // `CreateBucket` guard compares `region !== 'us-east-1'`, so a raw
-    // `US-EAST-1` would send a `LocationConstraint` for the one region S3
-    // forbids it in (issue #1888's defect), and the ECR / S3 / state-backend
-    // clients would sign for a region SigV4 rejects.
     scriptStateBucket(false);
 
     await runBootstrap(['--region', 'US-EAST-1']);
@@ -434,8 +359,6 @@ describe('cdkd bootstrap', () => {
       .map((c) => c[0] as { constructor: { name: string }; input: Record<string, unknown> })
       .find((c) => c.constructor.name === 'CreateBucketCommand');
     expect(createBucket, 'no CreateBucket issued - anchor drifted?').toBeDefined();
-    // us-east-1 is the API default and passing it explicitly is an error, so
-    // the CANONICAL comparison must win: no constraint at all.
     expect(createBucket!.input).not.toHaveProperty('CreateBucketConfiguration');
   });
 
@@ -451,24 +374,6 @@ describe('cdkd bootstrap', () => {
     expect(createBucket!.input).not.toHaveProperty('CreateBucketConfiguration');
   });
 
-  // Issue [#2322](https://github.com/go-to-k/cdkd/issues/2322).
-  //
-  // Both rows above assert the field is ABSENT, so between them they cannot
-  // fail on a change that stops sending it -- and `src/cli/commands/
-  // bootstrap.ts:274` casts with `as BucketLocationConstraint` just like the S3
-  // provider. This is the POSITIVE polarity, and it deliberately uses a region
-  // the enum omits: a future "soundness fix" filtering the region to enum
-  // members would omit `CreateBucketConfiguration` here, and on a REGIONAL
-  // endpoint that answers `IllegalLocationConstraintException` -- a failed
-  // bootstrap, not a bucket quietly placed in us-east-1 (that default belongs
-  // to the GLOBAL endpoint, which this path does not use). A MEMBER region
-  // would stay green through exactly that change, which is why the region is
-  // not spelled here: this row pinned `ca-west-1` until the SDK enum grew and
-  // took it, leaving the row silently inert (issue #2862). `ENUM_ABSENT_REGION`
-  // carries the choice, and the guard that fails when it stops being absent
-  // lives in `tests/unit/provisioning/`
-  // `s3-bucket-provider-location-constraint-case.test.ts` -- see that module's
-  // doc comment for why it cannot live here.
   it('sends the LocationConstraint for a region ABSENT from the SDK enum (issue #2322)', async () => {
     scriptStateBucket(false);
 
@@ -546,7 +451,6 @@ describe('cdkd bootstrap', () => {
     )![0] as { input: { Bucket: string } };
     expect(createCall.input.Bucket).toBe('my-custom-state');
     expect(mockEnsureAssetStorage).toHaveBeenCalledTimes(1);
-    // The marker-carrying state backend must target the SAME custom bucket.
     expect(vi.mocked(S3StateBackend)).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ bucket: 'my-custom-state' }),
@@ -554,11 +458,6 @@ describe('cdkd bootstrap', () => {
     );
   });
 
-  // Issue #1794: the state-bucket policy hardcoded `arn:aws:s3:::` regardless
-  // of partition. In `aws-cn` the bucket is `arn:aws-cn:s3:::…`, so the Deny
-  // statement matched NO resource — PutBucketPolicy still succeeded and
-  // bootstrap still printed its checkmark, over a bucket with no effective
-  // deny at all.
   it('derives the state-bucket policy ARN partition from --region', async () => {
     scriptStateBucket(false);
 
@@ -576,15 +475,6 @@ describe('cdkd bootstrap', () => {
     expect(policyCall.input.Policy).not.toContain('arn:aws:s3:::');
   });
 
-  // The counter-case BOTH PR reviewers independently found: the first cut of
-  // the #1794 fix derived the partition from the command's `region` variable,
-  // which is `options.region || AWS_REGION || 'us-east-1'` — a HARDCODED
-  // commercial fallback. `AwsClients` meanwhile omits `region` entirely when
-  // `--region` is absent, letting the SDK chain read the profile's region. So a
-  // GovCloud user with `region = us-gov-west-1` in ~/.aws/config, no
-  // AWS_REGION and no --region reproduced #1794 exactly: an `arn:aws:` deny on
-  // an `aws-us-gov` bucket, on the fix's own path. Deriving from the client
-  // that writes the policy is what closes it.
   it('derives the partition from the profile region when --region is absent', async () => {
     sdkChain.region = 'us-gov-west-1';
     scriptStateBucket(false);
@@ -666,7 +556,6 @@ describe('cdkd bootstrap', () => {
       await runBootstrap(['--region', 'us-east-1']);
 
       expect(s3CommandNames()).not.toContain(PutBucketLifecycleConfigurationCommand.name);
-      // The step AFTER the state-bucket configuration still ran.
       expect(mockEnsureAssetStorage).toHaveBeenCalledTimes(1);
       const warnings = loggerWarn.mock.calls.map((c) => String(c[0]));
       const lifecycleWarning = warnings.find((w) => w.includes('expiration lifecycle rule'));
@@ -743,7 +632,6 @@ describe('cdkd bootstrap: the NoEcho value MAC key (go-to-k/cdkd#7270)', () => {
 describe('cdkd bootstrap --state-kms-key-id (go-to-k/cdkd#8829) and kept KMS defaults (go-to-k/cdkd#8828)', () => {
   const STATE_KEY = `arn:aws:kms:us-east-1:${ACCOUNT}:key/aaaaaaaa-0000-0000-0000-000000000000`;
 
-  /** DescribeKey: the NoEcho MAC alias is absent; any other key answers `meta`. */
   function scriptKey(meta: Record<string, unknown> | Error): void {
     mockKmsSend.mockImplementation(async (command: DescribeKeyCommand) => {
       if (command.input.KeyId === 'alias/cdkd-noecho-mac') {
@@ -769,8 +657,6 @@ describe('cdkd bootstrap --state-kms-key-id (go-to-k/cdkd#8829) and kept KMS def
       .map((c) => c.input.ServerSideEncryptionConfiguration?.Rules?.[0]);
   }
 
-  /** S3: HeadBucket per `exists`, GetBucketEncryption answers `current`. */
-  // A new bucket answers S3's own SSE-S3 default.
   function scriptBucket(
     exists: boolean,
     current: unknown = {
@@ -803,8 +689,6 @@ describe('cdkd bootstrap --state-kms-key-id (go-to-k/cdkd#8829) and kept KMS def
         BucketKeyEnabled: true,
       },
     ]);
-    // Even a bucket this run created is read first (a concurrent creator may
-    // have set DSSE-KMS), and the read comes before the write.
     const names = s3CommandNames();
     expect(names.indexOf(GetBucketEncryptionCommand.name)).toBeGreaterThan(-1);
     expect(names.indexOf(GetBucketEncryptionCommand.name)).toBeLessThan(
@@ -953,7 +837,6 @@ describe('cdkd bootstrap --state-kms-key-id (go-to-k/cdkd#8829) and kept KMS def
       runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key-id', STATE_KEY])
     ).rejects.toThrow(/AccessDenied.*s3:GetEncryptionConfiguration/s);
     expect(encryptionPuts()).toEqual([]);
-    // Under --force too: refused before versioning or the policy are touched.
     mockS3Send.mockClear();
     await expect(
       runBootstrap(['--region', 'us-east-1', '--no-assets', '--force', '--state-kms-key-id', STATE_KEY])
@@ -975,8 +858,6 @@ describe('cdkd bootstrap --state-kms-key-id (go-to-k/cdkd#8829) and kept KMS def
 
     await runBootstrap(['--region', 'ap-northeast-1', '--state-kms-key-id', 'alias/state']);
 
-    // The NoEcho report's client is on the bootstrap region; the state key's
-    // must be on the bucket's, or a valid key there reads as NotFound.
     const regions = vi.mocked(KMSClient).mock.calls.map((c) => c[0]?.region);
     expect(regions).toEqual(['ap-northeast-1', 'us-west-2']);
     const put = rebuiltSend.mock.calls

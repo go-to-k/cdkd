@@ -21,7 +21,7 @@ import {
   SPEC_REPLACEMENT_CFN_MEASURED,
 } from '../../../analyzer/replacement-rules/spec-replacement-properties.generated.js';
 import { CdkdError } from '../../../utils/error-handler.js';
-import { keptDeclaredName, replaceFreesKeptName } from './declared-name.js';
+import { keptDeclaredName, nameChangeAdvice, replaceFreesKeptName } from './declared-name.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 
@@ -307,7 +307,7 @@ export function refuseStatefulPropertyReplacement(
               ? safeMsg`${recordedProtectionNote(protection, '--force-stateful-recreation')} ` +
                 (declaredName !== undefined
                   ? safeMsg`The template also declares ${declaredName}, which the replacement ` +
-                    `would reuse and collide on: change or remove it as well. `
+                    safeMsg`would reuse and collide on: ${nameChangeAdvice(resourceType, declaredName)} it as well. `
                   : '') +
                 `Or change the resource's definition to avoid the immutable-property change.`
               : declaredName !== undefined
@@ -315,7 +315,7 @@ export function refuseStatefulPropertyReplacement(
                   safeMsg`declares ${declaredName}, and the replacement, created before the old ` +
                   safeMsg`resource is deleted, would ask for the same ${declaredName} and collide ` +
                   `with the old one, the same shape CloudFormation stops at for a ` +
-                  safeMsg`custom-named resource. Change or remove ${declaredName} as well and re-run with ` +
+                  safeMsg`custom-named resource. To replace it, ${nameChangeAdvice(resourceType, declaredName)} ${declaredName} as well and re-run with ` +
                   `--force-stateful-recreation to confirm the data loss, or change the ` +
                   `resource definition to avoid the immutable-property change.`
                 : keptNames.length > 0

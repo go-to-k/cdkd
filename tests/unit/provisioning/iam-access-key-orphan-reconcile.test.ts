@@ -43,49 +43,26 @@ const transient500 = (): Error =>
     $metadata: { httpStatusCode: 500 },
   });
 
-/**
- * A fake IAM modelling the one thing that matters here: `CreateAccessKey` has NO
- * idempotency token, so a replay really does mint a second key. The fake keeps
- * the live key list so a test can assert what SURVIVES, which is the property
- * the issue cares about — not how many calls were made.
- */
+/** CreateAccessKey has no idempotency token, so a replay really mints a second key. */
 class FakeIam {
   readonly keys = new Map<string, Date>();
   private nextId = 1;
-  /** Make the next CreateAccessKey mint its key and then lose the response. */
   loseNextCreateResponse = false;
   /**
-   * The SDK replayed the next CreateAccessKey inside its `send` (issue #4687):
-   * the first attempt minted a key and lost its response to a socket reset, the
-   * replay minted ANOTHER and returned it with `$metadata.attempts: 2`, an
-   * output the 5xx-refusing client marks as following an ambiguous attempt.
+   * An SDK replay inside one `send`: two keys minted, `attempts: 2`, marked as following an
+   * ambiguous attempt.
    */
   replayNextCreate = false;
-  /**
-   * The SDK retried the next CreateAccessKey after a THROTTLE: IAM did nothing
-   * on the first attempt, so ONE key exists, returned with
-   * `$metadata.attempts: 2` and no ambiguous-attempt mark.
-   */
+  /** An SDK retry after a throttle: one key exists, `attempts: 2`, no ambiguous-attempt mark. */
   throttleNextCreate = false;
-  /** Make DeleteAccessKey fail. */
   failDelete = false;
-  /** Make ListAccessKeys fail (a role without `iam:ListAccessKeys`). */
   failList = false;
   /**
-   * Microtask yields injected inside CreateAccessKey. With no per-user lock a
-   * sibling create runs to completion inside them, which is what reproduces the
-   * concurrent two-key case; with the lock the sibling is queued and these are
-   * simply idle turns, so the test terminates either way and uses no timers.
+   * Microtask yields let an unlocked sibling create finish inside this one; no timers, so a locked
+   * run still terminates.
    */
   yieldsInsideCreate = 0;
-  /**
-   * Per-call override of {@link yieldsInsideCreate}, keyed by 1-based call
-   * order. Lets a test park one create IN FLIGHT — minted but not yet returned
-   * — while a sibling's reconcile runs, which is the only window the
-   * created-by-this-process id set cannot cover.
-   */
   readonly yieldsByCreateIndex = new Map<number, number>();
-  /** Records create() entry/exit so a test can assert they never overlap. */
   readonly createSpans: string[] = [];
 
   private async createAccessKey(userName: string): Promise<unknown> {
@@ -156,14 +133,8 @@ class FakeIam {
 }
 
 /**
- * The retry's sleep, with the clock advanced.
- *
- * Unlike the EC2 / Route 53 suites -- where an advancing clock is what makes a
- * `Date.now()`-derived token discriminate -- nothing here is derived from a
- * clock. What the faked `Date` buys this suite is a DETERMINISTIC comparison
- * between an attempt's start and a key's `CreateDate`, which is the fence for
- * the unattributable-key case; the advance keeps that ordering realistic across
- * a retry rather than collapsing every attempt onto one instant.
+ * Advancing the faked clock keeps attempt start and key `CreateDate` ordering realistic across
+ * retries.
  */
 const advancingSleep = (ms: number): Promise<void> => {
   vi.setSystemTime(Date.now() + Math.max(ms, 1000));
@@ -196,9 +167,6 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
       { sleep: advancingSleep }
     );
 
-    // The recorded key is the one the deploy can actually use; the key minted by
-    // the attempt whose response was lost is unusable (its secret went with the
-    // response) and must not survive the deploy.
     expect([...aws.keys.keys()]).toEqual([result.physicalId]);
     expect(aws.keys.size).toBe(1);
   });
@@ -238,23 +206,11 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
       { sleep: advancingSleep }
     );
 
-    // The create still succeeds — a missing read permission must not turn a
-    // working deploy into a broken one over a safety net.
     expect(result.physicalId).toBeDefined();
     expect(aws.keys.size).toBe(2);
   });
 
-  // --- the two-resource concurrent case (the reviewers' blocker) -------------
-  // One IAM user carrying two `AWS::IAM::AccessKey` resources is the ordinary
-  // two-key rotation shape, and the deploy engine dispatches both at once at
-  // the default --concurrency 10. A single-resource test cannot see any of
-  // this: the sibling IS the discriminator.
-
   it('does not delete a SIBLING resource key when its own attempt fails concurrently', async () => {
-    // KeyA loses its response after minting; while it is inside CreateAccessKey,
-    // KeyB completes. Without the per-user lock, KeyA's reconcile sees KeyB's
-    // key as "appeared since my baseline" and deletes a live credential that is
-    // already in cdkd state and already piped into a downstream secret.
     aws.yieldsInsideCreate = 20;
     aws.loseNextCreateResponse = true;
 
@@ -266,19 +222,14 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
     const keyB = provider.create('KeyB', 'AWS::IAM::AccessKey', { UserName: 'ci-user' });
     const [resultA, resultB] = await Promise.all([keyA, keyB]);
 
-    // Both recorded keys must be alive: the deploy reported both to state.
     expect([...aws.keys.keys()].sort()).toEqual([resultA.physicalId, resultB.physicalId].sort());
     expect(aws.keys.has(resultB.physicalId)).toBe(true);
   });
 
   it('does not delete a sibling key that is still IN FLIGHT when its reconcile runs', async () => {
-    // The window the created-by-this-process id set cannot close: KeyB has
-    // MINTED its key but has not returned yet, so nothing has recorded it as
-    // cdkd-owned, while KeyA's failed attempt reconciles. Only the per-user
-    // lock keeps these two apart.
-    aws.loseNextCreateResponse = true; // consumed by the first create (KeyA)
-    aws.yieldsByCreateIndex.set(1, 0); // KeyA: mint and fail immediately
-    aws.yieldsByCreateIndex.set(2, 30); // KeyB: still inside create()
+    aws.loseNextCreateResponse = true;
+    aws.yieldsByCreateIndex.set(1, 0);
+    aws.yieldsByCreateIndex.set(2, 30);
 
     const keyA = withRetry(
       () => provider.create('KeyA', 'AWS::IAM::AccessKey', { UserName: 'ci-user' }),
@@ -288,19 +239,11 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
     const keyB = provider.create('KeyB', 'AWS::IAM::AccessKey', { UserName: 'ci-user' });
     const [resultA, resultB] = await Promise.all([keyA, keyB]);
 
-    // The id KeyB reports to state must still exist in AWS.
     expect(aws.keys.has(resultB.physicalId)).toBe(true);
     expect([...aws.keys.keys()].sort()).toEqual([resultA.physicalId, resultB.physicalId].sort());
   });
 
   it('never deletes a key cdkd itself created, even when the baseline read missed it', async () => {
-    // The per-user lock closes the in-process sibling race, so this covers what
-    // the lock cannot: a key cdkd owns that is ABSENT from the baseline. IAM's
-    // list calls are eventually consistent, so a key created seconds earlier
-    // can be missing from one page and present in the next — and the same shape
-    // appears when a SECOND cdkd process shares the user. The baseline can only
-    // ever say "newer than my snapshot", which is equally true of my orphan and
-    // of a key that is already recorded in someone's state.
     const owned = await provider.create('KeyA', 'AWS::IAM::AccessKey', { UserName: 'ci-user' });
 
     let hideOwnedKey = true;
@@ -308,7 +251,6 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
     mockSend.mockImplementation(
       (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
         if (command.constructor.name === 'ListAccessKeysCommand' && hideOwnedKey) {
-          // The BASELINE read misses it; the post-failure read sees it.
           hideOwnedKey = false;
           const hidden = new Map(aws.keys);
           hidden.delete(owned.physicalId);
@@ -340,8 +282,6 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
       provider.create('KeyB', 'AWS::IAM::AccessKey', { UserName: 'ci-user' }),
     ]);
 
-    // enter/exit must nest, never interleave. Without the lock the spans read
-    // enter, enter, exit, exit.
     expect(aws.createSpans).toHaveLength(4);
     expect(aws.createSpans[0]).toMatch(/^enter:/);
     expect(aws.createSpans[1]).toMatch(/^exit:/);
@@ -350,8 +290,6 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
   });
 
   it('runs creates for DIFFERENT users concurrently', async () => {
-    // The lock is per user; serializing every access key in the deploy would be
-    // a gratuitous throughput loss.
     aws.yieldsInsideCreate = 20;
 
     await Promise.all([
@@ -364,14 +302,10 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
   });
 
   it('leaves a key it cannot attribute to this attempt, and says so', async () => {
-    // A key whose CreateDate predates the attempt cannot be this attempt's
-    // orphan, however new it is relative to the baseline. The safe direction is
-    // to leave it and report it.
     aws.loseNextCreateResponse = true;
     const planted = 'AKIA-OUT-OF-BAND';
     mockSend.mockImplementation((command: { constructor: { name: string }; input: Record<string, unknown> }) => {
       if (command.constructor.name === 'ListAccessKeysCommand' && aws.keys.size > 0) {
-        // Appears only on the post-failure read, dated well before the attempt.
         aws.keys.set(planted, new Date(Date.now() - 3_600_000));
       }
       return aws.send(command as never);
@@ -392,8 +326,6 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
   it('re-baselines after a successful create instead of reusing a stale snapshot', async () => {
     const first = await provider.create('Key', 'AWS::IAM::AccessKey', { UserName: 'ci-user' });
 
-    // A `--replace` re-create of the same logical id: the key the first create
-    // made is now part of the user's legitimate baseline and must survive.
     aws.loseNextCreateResponse = true;
     const second = await withRetry(
       () => provider.create('Key', 'AWS::IAM::AccessKey', { UserName: 'ci-user' }),
@@ -440,17 +372,13 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
 
       const result = await create();
 
-      // AKIA0001 is the deleted key; its secret (`secret-AKIA0001` in this
-      // fake's naming) left with the lost response.
       expect(aws.keys.has('AKIA0001')).toBe(false);
       const everything = [debugSpy, infoSpy, warnSpy, errorSpy]
         .flatMap((spy) => spy.mock.calls.flat())
         .map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg)))
         .join('\n');
-      // The channels did carry the reconcile, so the absence below is meaningful.
       expect(everything).toContain('AKIA0001');
       expect(result.attributes?.['SecretAccessKey']).toBe('secret-AKIA0002');
-      // go-to-k/cdkd#8832: the secret is declared NoEcho so state stores only the mask.
       expect(result.noEchoAttributeNames).toEqual(['SecretAccessKey']);
       expect(everything).not.toContain('secret-AKIA0002');
       expect(everything).not.toContain('secret-AKIA0001');
@@ -458,8 +386,6 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
     });
 
     it('a replay after a THROTTLE deletes nothing and makes no extra call', async () => {
-      // A key that appears mid-create, dated inside the attempt and unknown to
-      // this process, would pass all three conditions: only the gate keeps it.
       mockSend.mockImplementation(
         (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
           if (command.constructor.name === 'CreateAccessKeyCommand') {
@@ -484,7 +410,6 @@ describe('IAMAccessKeyProvider orphaned-key reconcile (issue #2039)', () => {
       mockSend.mockImplementation(
         (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
           if (command.constructor.name === 'ListAccessKeysCommand' && aws.keys.size > 1) {
-            // Appears only on the post-replay read, dated well before the attempt.
             aws.keys.set(planted, new Date(Date.now() - 3_600_000));
           }
           return aws.send(command as never);

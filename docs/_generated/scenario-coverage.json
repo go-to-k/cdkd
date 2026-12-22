@@ -1819,6 +1819,11 @@
       "scenarios": []
     },
     {
+      "name": "elasticsearch-domain-removal-replace",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "elb-classic-healthcheck-removal",
       "annotated": false,
       "scenarios": []
@@ -3234,6 +3239,11 @@
     },
     {
       "name": "rds-cluster-az-removal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "rds-cluster-endpoint-member-removal",
       "annotated": false,
       "scenarios": []
     },
@@ -5317,6 +5327,7 @@
     "eks-service-omissions",
     "elastic-beanstalk-environment-stack-failure",
     "elasticache-snapshot-arns",
+    "elasticsearch-domain-removal-replace",
     "elb-classic-healthcheck-removal",
     "elb-classic-policy-detach",
     "elbv2-same-name-replacement",
@@ -5465,6 +5476,7 @@
     "pipes-input-template-removal",
     "profile-region-default",
     "rds-cluster-az-removal",
+    "rds-cluster-endpoint-member-removal",
     "rds-dbcluster-pitr-restore",
     "rds-dbinstance-additional-storage-volumes",
     "rds-dbinstance-backfill",

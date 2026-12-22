@@ -2,13 +2,6 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DescribeDeliveryStreamCommand, UpdateDestinationCommand } from '@aws-sdk/client-firehose';
 
-/**
- * go-to-k/cdkd#8845: `UpdateDestination` keeps a member the request omits, so
- * a revert has to send the value that clears a member set outside cdkd. The
- * cases are generated from the CloudFormation schema: every place of every
- * destination that holds a member of an S3 block or of the CloudWatch logging
- * block, driven through `update()` against a stream that merges.
- */
 const mockSend = vi.fn();
 
 vi.mock('@aws-sdk/client-firehose', async () => {
@@ -35,7 +28,6 @@ const SCHEMA = JSON.parse(
   readFileSync('tests/fixtures/cfn-schemas/AWS-KinesisFirehose-DeliveryStream.json', 'utf8')
 ) as { nestedPropertyPaths: Record<string, string[]> };
 
-/** Member -> the value set outside cdkd. */
 const S3_MEMBERS: Record<string, string> = {
   Prefix: 'oob/',
   ErrorOutputPrefix: 'oob-err/',
@@ -44,7 +36,7 @@ const S3_MEMBERS: Record<string, string> = {
 };
 const LOGGING_MEMBERS: Record<string, string> = { LogGroupName: '/oob', LogStreamName: 'oob' };
 
-/** Members of an S3 block AWS reports whether or not they were ever set, so a baseline names them. */
+/** AWS reports these S3 block members whether or not they were ever set. */
 const ALWAYS_READ = new Set([
   'BucketARN',
   'RoleARN',
@@ -53,7 +45,6 @@ const ALWAYS_READ = new Set([
   'EncryptionConfiguration',
   'S3BackupMode',
 ]);
-/** Blocks an ExtendedS3 baseline spells `{}` when unset; go-to-k/cdkd#7019 owns their revert. */
 const PLACEHOLDER_BLOCKS = new Set([
   'ProcessingConfiguration',
   'DataFormatConversionConfiguration',
@@ -65,7 +56,6 @@ const DESTINATIONS = Object.keys(SCHEMA.nestedPropertyPaths).filter((key) =>
   key.endsWith('DestinationConfiguration')
 );
 
-/** The S3 blocks of a destination, as path prefixes (`''` for the destination itself). */
 function s3Blocks(destination: string): string[] {
   return SCHEMA.nestedPropertyPaths[destination]!.filter(
     (path) => path === 'BucketARN' || path.endsWith('.BucketARN')
@@ -95,7 +85,6 @@ const S3_BLOCK = {
   CloudWatchLoggingOptions: { Enabled: false },
 };
 
-/** What a stream that never set an optional member reads back as. */
 function baseline(destination: string): Bag {
   const bag: Bag = { RoleARN: S3_BLOCK.RoleARN, CloudWatchLoggingOptions: { Enabled: false } };
   for (const prefix of s3Blocks(destination)) {
@@ -123,7 +112,7 @@ const CFN_NAME: Record<string, string> = {
   S3BackupUpdate: 'S3BackupConfiguration',
 };
 
-/** The service's merge, as measured: an omitted member keeps its value. */
+/** UpdateDestination merges: an omitted member keeps its value. */
 function merge(live: Bag, update: Bag): Bag {
   const out = { ...live };
   for (const [key, value] of Object.entries(update)) {
@@ -132,7 +121,7 @@ function merge(live: Bag, update: Bag): Bag {
     const name = CFN_NAME[key] ?? key;
     const held = out[name];
     out[name] = isBag(value) && isBag(held) ? merge(held, value) : value;
-    // Measured: a processing block switched off keeps no processor.
+    // AWS keeps no processor on a processing block switched off.
     if (name === 'ProcessingConfiguration' && isBag(value) && value['Enabled'] === false) {
       out[name] = { Enabled: false, Processors: [] };
     }
@@ -167,7 +156,6 @@ async function sentUpdate(
   return inputs[0]![key] as Bag;
 }
 
-/** The paths `cdkd drift` reports, through the command's own comparison. */
 async function driftPaths(
   destination: string,
   live: Bag,
@@ -238,7 +226,6 @@ describe('drift --revert clears a Firehose member set outside cdkd (#8845)', () 
   it('knows every member of every S3 block: cleared, always read back, or a placeholder block', () => {
     const unknown = DESTINATIONS.flatMap((destination) =>
       s3Blocks(destination)
-        // The destination itself holds S3 members only on the two S3 types.
         .filter((prefix) => prefix !== '' || /^(Extended)?S3Dest/.test(destination))
         .flatMap((prefix) =>
           SCHEMA.nestedPropertyPaths[destination]!.filter((path) => path.startsWith(prefix))
@@ -385,13 +372,11 @@ describe('drift --revert clears a Firehose member set outside cdkd (#8845)', () 
 });
 
 describe('a declared unset value stays compared (#8845)', () => {
-  // The value that means "unset", declared in the template.
   const declaredValue = (path: string): string => (path.endsWith('CustomTimeZone') ? 'UTC' : '');
 
   it.each(CASES)('$destination $path', async ({ destination, path, value }) => {
     const template = setAt(baseline(destination), path, declaredValue(path));
     const live = setAt(template, path, value);
-    // No observed baseline: only the template's own members are walked.
     expect(await driftPaths(destination, live, { template })).toEqual([`${destination}.${path}`]);
     expect(await driftPaths(destination, live, { template, observed: template })).toEqual([
       `${destination}.${path}`,
