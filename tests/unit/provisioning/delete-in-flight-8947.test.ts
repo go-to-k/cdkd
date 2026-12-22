@@ -308,7 +308,7 @@ const CLIENTS = [
 
 let deletes: number;
 let reads: number;
-let respond: (command: string) => unknown;
+let respond: (command: string, input: Record<string, unknown>) => unknown;
 
 beforeEach(() => {
   vi.stubEnv('AWS_REGION', 'us-east-1');
@@ -318,7 +318,8 @@ beforeEach(() => {
   for (const client of CLIENTS) {
     vi.spyOn(client.prototype as { send: unknown }, 'send' as never).mockImplementation(((command: {
       constructor: { name: string };
-    }) => Promise.resolve().then(() => respond(command.constructor.name))) as never);
+      input: Record<string, unknown>;
+    }) => Promise.resolve().then(() => respond(command.constructor.name, command.input))) as never);
   }
 });
 afterEach(() => {
@@ -338,12 +339,19 @@ function causeNames(error: unknown): string[] {
   return names;
 }
 
-async function run(type: string, expectedRegion = 'us-east-1'): Promise<unknown> {
+async function run(
+  type: string,
+  expectedRegion = 'us-east-1',
+  removeProtection = false
+): Promise<unknown> {
   const d = DRIVERS[type]!;
   let done = false;
   const result = d
     .provider()
-    .delete('L', d.id, type, d.properties ?? {}, { expectedRegion })
+    .delete('L', d.id, type, d.properties ?? {}, {
+      expectedRegion,
+      ...(removeProtection && { removeProtection }),
+    })
     .then(
       () => undefined,
       (error: unknown) => error ?? new Error('rejected with nothing')
@@ -492,6 +500,33 @@ describe('a refused second delete (go-to-k/cdkd#8947)', () => {
       refused(d, [d.deleting]);
       expect(await run(type)).toBeInstanceOf(Error);
       expect(reads).toBe(0);
+    }
+  );
+});
+
+describe('--remove-protection and a joined delete (go-to-k/cdkd#8947)', () => {
+  it.each([
+    ['joined', true, [false, true]],
+    ['accepted', false, [false]],
+  ])(
+    'a Neptune instance whose %s delete is not confirmed: protection writes',
+    async (_what, isRefused, expected) => {
+      const d = DRIVERS['AWS::Neptune::DBInstance']!;
+      const writes: unknown[] = [];
+      let after = 0;
+      respond = (command, input) => {
+        if (command === 'ModifyDBInstanceCommand') writes.push(input['DeletionProtection']);
+        if (command === d.remove) {
+          deletes++;
+          if (isRefused) throw d.refusal();
+        }
+        if (command !== d.read) return {};
+        if (deletes > 0 && ++after > (isRefused ? 1 : 0)) throw fault('AccessDeniedException');
+        const status = deletes > 0 ? d.deleting : d.live;
+        return { DBInstances: [{ DBInstanceStatus: status, DeletionProtection: true }] };
+      };
+      expect(await run('AWS::Neptune::DBInstance', 'us-east-1', true)).toBeInstanceOf(Error);
+      expect(writes).toEqual(expected);
     }
   );
 });
