@@ -65,6 +65,7 @@ import { convertDeleteBag } from '../../scalar-coerce.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { assertNoUnmeasuredProtection } from '../../../provisioning/unmeasured-protection.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
+import { recreatedAsContext } from '../../../provisioning/inline-parent-holders.js';
 import { verifyRestoreSourceIdentity } from '../../restore-source-identity.js';
 import { maskedInputSources } from '../resolver-context.js';
 import type { ProviderRoutingDecision } from '../../../provisioning/provider-registry.js';
@@ -277,6 +278,7 @@ export async function replaceFallbackFor(
             }),
             ...replacementDeleteContext(engine.replacementDeps(), fallbackUpdateReplacePolicy),
             stackHoldersStillAttached: true,
+            ...recreatedAsContext(resourceType, replProps),
             recordedAttributes: currentResource.attributes,
             recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
             recordedNoEchoLeaves: currentResource.noEchoLeaves,

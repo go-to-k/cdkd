@@ -122,6 +122,9 @@ BUG_CONFIGS="$BUG_CONFIGS secret-attachment/A-prefix:SecretMatchesSurvivor secre
 # secret-slot/CdkdSecretSlot.tla (#8351).
 CI_CONFIGS="$CI_CONFIGS secret-slot/S"
 BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
+# inline-parent/CdkdInlineParent.tla (#8920).
+CI_CONFIGS="$CI_CONFIGS inline-parent/I"
+BUG_CONFIGS="$BUG_CONFIGS inline-parent/I-prefix:ObjectMatchesRecords inline-parent/I-parent-prefix:ObjectMatchesRecords"
 # rule-revert/CdkdRuleRevert.tla (#8391).
 CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
 BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"
@@ -197,6 +200,7 @@ module_for() {
     failed-update-revert) echo CdkdFailedUpdateRevert.tla ;;
     secret-attachment) echo CdkdSecretAttachment.tla ;;
     secret-slot) echo CdkdSecretSlot.tla ;;
+    inline-parent) echo CdkdInlineParent.tla ;;
     rule-revert) echo CdkdRuleRevert.tla ;;
     orphan-reader) echo CdkdOrphanReader.tla ;;
     run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;

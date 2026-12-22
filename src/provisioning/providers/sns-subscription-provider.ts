@@ -29,6 +29,7 @@ import {
 } from './sns-subscription/attribute-plan.js';
 import { confirmTopicMembership } from './sns-subscription/topic-membership.js';
 import { readSubscriptionAbsence } from './sns-subscription/absence.js';
+import { leftToInlineTopic } from './sns-subscription/inline-topic-holder.js';
 import { SNS_SUBSCRIPTION_READBACK_KEYS } from './sns-subscription/readback-keys.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
 import type {
@@ -443,7 +444,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     logicalId: string,
     physicalId: string,
     resourceType: string,
-    _properties?: Record<string, unknown>,
+    properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
     const mask = maskerOrIdentity(context?.maskSecrets);
@@ -465,6 +466,18 @@ export class SNSSubscriptionProvider implements ResourceProvider {
           safeMsg`SNS subscription ${logicalId}: ${mask(physicalId)} is also held by ${holder[0]} of this stack, so it was left in place`
         )
       );
+      return;
+    }
+    if (
+      await leftToInlineTopic({
+        client: this.snsClient,
+        logicalId,
+        subscriptionArn: physicalId,
+        properties,
+        recreatedAs: context?.recreatedAs,
+        logger: this.logger,
+      })
+    ) {
       return;
     }
 

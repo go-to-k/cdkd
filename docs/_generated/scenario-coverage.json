@@ -2397,6 +2397,11 @@
       "scenarios": []
     },
     {
+      "name": "inline-parent-move",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "inplace-attr-propagation",
       "annotated": false,
       "scenarios": []
@@ -5404,6 +5409,7 @@
     "import-pending-change",
     "import-reimport-masked-attrs",
     "import-secret-observed",
+    "inline-parent-move",
     "inplace-attr-propagation",
     "iot-topic-rule-role",
     "kinesis-esm-filter",

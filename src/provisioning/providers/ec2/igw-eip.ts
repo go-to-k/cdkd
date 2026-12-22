@@ -41,6 +41,7 @@ import {
   isNamedError,
 } from './common.js';
 import { markDeleteStarted } from '../../delete-started.js';
+import { ANY_MEMBER, leftToInlineChild } from '../../inline-parent-holders.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { awaitDeferredResource } from '../../deferred-readiness.js';
 import {
@@ -520,7 +521,15 @@ export async function updateEip(
             throw error;
           }
         }
-      } else {
+      } else if (
+        !leftToInlineChild(
+          'AWS::EC2::EIPAssociation',
+          logicalId,
+          physicalId,
+          ANY_MEMBER,
+          this.logger
+        )
+      ) {
         const desc = await this.ec2Client.send(
           new DescribeAddressesCommand({ AllocationIds: [allocationId] })
         );

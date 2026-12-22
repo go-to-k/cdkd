@@ -434,6 +434,8 @@ gates:
       - "src/provisioning/providers/secretsmanager-resource-policy-provider.ts"
       - "src/provisioning/providers/secretsmanager-rotation-schedule-provider.ts"
       - "src/provisioning/providers/secretsmanager-secret-slot.ts"
+      - "src/provisioning/inline-parent-holders.ts"
+      - "src/provisioning/providers/sns-subscription/inline-topic-holder.ts"
       - "src/provisioning/providers/elbv2-listener-rule-emulator-provider.ts"
       - "src/provisioning/providers/elbv2/listener.ts"
       - "src/provisioning/providers/elbv2/oidc-secret.ts"

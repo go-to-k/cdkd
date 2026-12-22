@@ -329,6 +329,11 @@ describe('a gateway attachment or a route table association is replaced delete-f
       });
       // Nothing left for the cleanup phase: the old link went first.
       expect(vi.mocked(provider.delete)).toHaveBeenCalledTimes(1);
+      // go-to-k/cdkd#8920: only a type its parent can hold inline says what is created next.
+      const { recreatedAs } = vi.mocked(provider.delete).mock.calls[0]![4]!;
+      expect(recreatedAs).toEqual(
+        name === 'eip' ? { [shape.holder]: 'h-1', [shape.moved]: 'b' } : undefined
+      );
       expect(
         printed.info.some((l) =>
           l.includes(`${shape.type} allows one link at a time — deleting old Link (link-a) before creating its replacement`)

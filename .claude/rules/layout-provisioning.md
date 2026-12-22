@@ -34,7 +34,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 - **cloud-control/managed-stack-settle.ts** - after CC CREATE SUCCESS, reads the service's stack (EB, #8173): failed = FAILED create; unreadable = kept, warned.
 - **cloud-control/failed-create-recovery.ts** - CC CREATE FAILED, no id, AWS acted (#8179): adopts only its own.
 
-- **licensed-name-holder.ts** / **surviving-holders.ts** - Holder a create takes back (#6655) / a delete leaves (#7371).
+- **licensed-name-holder.ts** / **surviving-holders.ts** / **inline-parent-holders.ts** - Holder a create takes back (#6655) / a delete leaves (#7371) / in a parent's property (#8920).
 
 - **delete-started.ts** - `markDeleteStarted`: a `delete()` that changed the resource (detach, disable) before a refused terminal call marks the error, so a replacement's `replacedDeleteFailureVerdict` reads `'unconfirmed'` and a rollback never re-adopts the stripped survivor (#4946). Mark after a strip whose failure propagates. LEAF.
 

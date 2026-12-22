@@ -33,6 +33,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { definedAttributes } from '../../attribute-map.js';
+import { ANY_MEMBER, leftToInlineChild } from '../../inline-parent-holders.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   SUBNET_CREATE_ONLY_SENT,
@@ -611,7 +612,17 @@ async function updateSubnetInPlace(
     if (
       !keptIpv6 &&
       (prepared['Ipv6CidrBlock'] !== previousProperties['Ipv6CidrBlock'] ||
-        context?.unsettledProperties?.has('Ipv6CidrBlock'))
+        context?.unsettledProperties?.has('Ipv6CidrBlock')) &&
+      !(
+        prepared['Ipv6CidrBlock'] === undefined &&
+        leftToInlineChild(
+          'AWS::EC2::SubnetCidrBlock',
+          logicalId,
+          physicalId,
+          ANY_MEMBER,
+          this.logger
+        )
+      )
     ) {
       const cleared = await this.updateSubnetIpv6CidrBlock(
         logicalId,

@@ -106,6 +106,12 @@ export interface DeleteContext extends SecretMaskingContext {
 
   failedCreateTableId?: string | undefined;
 
+  /**
+   * Set when the same logical id is created with these properties right after this delete. They can
+   * hold plaintext secrets: compare only, never log.
+   */
+  recreatedAs?: Readonly<Record<string, unknown>> | undefined;
+
   resolveAttemptedProperties?: (() => Promise<Record<string, unknown> | undefined>) | undefined;
 
   /**

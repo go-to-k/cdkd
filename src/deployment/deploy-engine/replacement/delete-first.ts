@@ -33,6 +33,7 @@ import {
   unionOfSecretBags,
 } from '../../secret-redaction.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
+import { recreatedAsContext } from '../../../provisioning/inline-parent-holders.js';
 import { replacementDeleteContext, prepareFinalSnapshotForDelete } from './delete-context.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
 
@@ -128,6 +129,7 @@ export async function replaceDeleteFirstAndRecreate(
           ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
           ...replacementDeleteContext(deps, updateReplacePolicy),
           stackHoldersStillAttached: true,
+          ...recreatedAsContext(oldResourceType, replaceProps),
           recordedAttributes: currentResource.attributes,
           recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
           recordedNoEchoLeaves: currentResource.noEchoLeaves,

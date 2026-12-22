@@ -31,6 +31,7 @@ import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { readParentSlot } from './parent-slot.js';
+import { leftToInlineParent } from '../inline-parent-holders.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
@@ -187,6 +188,10 @@ export async function deleteInIdLogScope(
     this.logger.info(
       safeMsg`  ${logicalId}: its ${slot.slot.parent} is on another ${slot.slot.value} now, so it was left as it is`
     );
+    return;
+  }
+
+  if (leftToInlineParent(resourceType, logicalId, properties, context?.recreatedAs, this.logger)) {
     return;
   }
 
