@@ -72,7 +72,7 @@ function sourcesUnsettledRefusal(changed: string[], locked: string[]): CdkdError
       `deleting anything: it can move an asset between a stack's state.json and its rollback ` +
       `journal, and a scan that read them at different times can miss it. Re-run gc once it ` +
       `finished.\n${listing}`,
-    'GC_STATE_CHANGED'
+    changed.length === 0 ? 'GC_LOCKED' : 'GC_STATE_CHANGED'
   );
 }
 
@@ -130,8 +130,8 @@ export async function scanReferencedAssets(
     imageTags: new Set(),
     imageDigests: new Set(),
   };
-  const before = await stateBackend.listRawObjects('');
-  const allKeys = before.map((o) => o.key);
+  const before = marker === null ? null : await stateBackend.listRawObjects('');
+  const allKeys = before?.map((o) => o.key) ?? (await stateBackend.listRawKeys(''));
   const stateKeys = allKeys.filter((k) => k.endsWith(STATE_FILE_SUFFIX));
   const otherSourceKeys = marker === null ? [] : otherAssetSourceKeys(allKeys);
   const purpose =
@@ -213,7 +213,7 @@ export async function scanReferencedAssets(
       if (malformed !== undefined) throw signalScanRefusal(key, malformed);
     }
   }
-  if (marker !== null) {
+  if (marker !== null && before !== null) {
     await collectOtherSourceReferences(stateBackend, otherSourceKeys, marker, refs);
     // A deploy or rollback that ran mid-scan rewrote a state.json; any such run can hide an asset.
     const { changed, locked } = unsettledDuringScan(before, await stateBackend.listRawObjects(''));

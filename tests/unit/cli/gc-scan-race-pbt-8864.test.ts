@@ -117,7 +117,7 @@ describe('gc never loses an asset a deploy or rollback moves mid-scan (#8864)', 
         const outcome = await scanReferencedAssets(store, MARKER, logger, {
           stateBucket: 'cdkd-state-123456789012',
         }).catch((e: { code?: string }) => e);
-        if ('code' in outcome) expect(outcome.code).toBe('GC_STATE_CHANGED');
+        if ('code' in outcome) expect(['GC_STATE_CHANGED', 'GC_LOCKED']).toContain(outcome.code);
         else expect((outcome as { s3Keys: Set<string> }).s3Keys.has(OLD)).toBe(true);
       }),
       { numRuns, ...(seed !== undefined && { seed }) }

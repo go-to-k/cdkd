@@ -162,7 +162,7 @@ describe('gc reads a pending rollback journal for asset references', () => {
     const objects: Record<string, string> = { [STATE]: stateNaming(OLD) };
     const store = racingStore(objects, [() => (objects[LOCK] = '{}')]);
     await expect(scanReferencedAssets(store, MARKER, logger, account)).rejects.toMatchObject({
-      code: 'GC_STATE_CHANGED',
+      code: 'GC_LOCKED',
     });
   });
 

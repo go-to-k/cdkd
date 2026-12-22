@@ -96,7 +96,8 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
 - **A deploy or rollback ran during the scan.** gc lists the state bucket
   before and after reading it. A lock seen in either listing, or a state file or
   rollback journal that appeared, disappeared or was rewritten in between,
-  aborts the run with `GC_STATE_CHANGED`: such a run can move an asset between a
+  aborts the run (`GC_LOCKED` for a lock alone, else `GC_STATE_CHANGED`): such a
+  run can move an asset between a
   stack's state and its journal while gc reads them. Run gc again.
 - **A state file cannot be read.** A state file or rollback journal that is
   not valid JSON aborts the run, because gc cannot know what that file
@@ -296,7 +297,7 @@ checks the locks again after reading the state files.
 
 | Refusal | When |
 | --- | --- |
-| `GC_LOCKED` | A stack in the state bucket holds an active lock. Wait for it, or clear a stale one with [`cdkd force-unlock`](cli-force-unlock.md). |
+| `GC_LOCKED` | A stack in the state bucket holds an active lock, before or right after gc's scan. Wait for it, or clear a stale one with [`cdkd force-unlock`](cli-force-unlock.md). |
 | `GC_STATE_CHANGED` | A deploy or rollback ran while gc scanned the state bucket. Nothing was deleted; run gc again. |
 | `GC_STATE_UNREADABLE` | A state file or rollback journal is not valid JSON, or a wait condition sweep cannot walk it, so its references cannot be read. Repair or remove it, then run again. |
 | `ASSET_STORAGE_FOREIGN_BUCKET` | The asset bucket exists but is not owned by this account, or access is denied. Nothing is touched. |
