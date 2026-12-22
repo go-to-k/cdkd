@@ -240,7 +240,8 @@ export async function deployWithoutChanges(
             engine,
             stackName,
             supersededResourcesOf(currentState).filter(stillOwed),
-            currentState.resources
+            currentState.resources,
+            currentState
           ),
           currentState.resources
         );
@@ -254,7 +255,8 @@ export async function deployWithoutChanges(
             engine,
             stackName,
             supersededResourcesOf(currentState),
-            currentState.resources
+            currentState.resources,
+            currentState
           ),
           currentState.resources
         );

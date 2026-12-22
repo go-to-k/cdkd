@@ -12,8 +12,9 @@
 #   4  the released binary refuses the v19 record without a write.
 #   5  a local deploy with nothing to change keeps the held key (the secret
 #      still holds it) and says so.
-#   6  the secret moves to a literal: the cleanup reads it, deletes the held
-#      key, and the state drops below 19.
+#   6  the named remedy: the secret moves to a literal, so its completed update
+#      proves it off the held key, which the cleanup deletes; the state drops
+#      below 19. Then rotating again (the secret reading the key) succeeds.
 #   7  hold a key again, then cdkd destroy deletes everything, held key included.
 
 set -euo pipefail
@@ -49,9 +50,12 @@ STACK="CdkdSchemaV18ToV19Migration"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
-USER_NAME="cdkd-schema-v18-v19-user"
+# Per run: the teardown deletes this user's keys, so it must never name another run's user.
+USER_NAME="cdkd-schema-v18-v19-$(date +%s)-$$"
+export CDKD_TEST_USER_NAME="${USER_NAME}"
 HOLD_LINE="whose failed update already holds its new credential in AWS"
 KEPT_LINE="The replaced copy of Key was not deleted: Secret may still read its credential."
+REMEDY_SENTINEL="no longer reads the key"
 
 RELEASED_CDKD_PACKAGE="@cdkd/cli"
 RELEASED_CDKD_VERSION="0.384.23"
@@ -114,7 +118,8 @@ cleanup() {
       --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   fi
   case "${USER_NAME}" in
-    cdkd-schema-v18-v19-?*)
+    cdkd-schema-v18-v19-[0-9]*-[0-9]*)
+      # The user is this run's own (a per-run name), so every key on it is one this run created.
       for kid in $(aws iam list-access-keys --user-name "${USER_NAME}" \
         --query 'AccessKeyMetadata[].AccessKeyId' --output text 2>/dev/null); do
         aws iam delete-access-key --user-name "${USER_NAME}" --access-key-id "${kid}" >/dev/null 2>&1
@@ -155,7 +160,11 @@ if [ ! -d node_modules ]; then
 fi
 
 echo "==> Pre-run cleanup"
-cleanup || true
+# A stale state of an earlier run is destroyed by stack name; no user is swept by name.
+if [ -f "${LOCAL_DIST}" ]; then
+  CDKD_TEST_USER_NAME="cdkd-schema-v18-v19-0-0" node "${LOCAL_DIST}" destroy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >/dev/null 2>&1 || true
+fi
 
 STATE_FILE="$(mktemp)"
 DEPLOY_LOG="$(mktemp)"
@@ -276,16 +285,23 @@ secret_value() { # strict
     --query SecretString --output text
 }
 
-assert_state_keyless() { # <label>: the secret's current value never appears in state.json
+state_holds() { # <value>: whether state.json contains it; the value goes on stdin, never argv
+  printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.exit(s!==""&&require("fs").readFileSync(process.argv[1],"utf8").includes(s)?0:1)})' "${STATE_FILE}"
+}
+
+OLD_KEY_SECRET=""
+assert_state_keyless() { # <label>: neither the secret's current value nor the old key's is in state.json
   local raw
   raw="$(secret_value)" || fail "$1: could not read the secret"
-  # Pass the value to node on stdin, never argv (visible to `ps`).
-  if printf '%s' "${raw}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.exit(s!==""&&require("fs").readFileSync(process.argv[1],"utf8").includes(s)?0:1)})' "${STATE_FILE}"; then
+  if state_holds "${raw}"; then
     raw=""
     fail "$1: state.json holds the secret's value"
   fi
   raw=""
-  pass "$1: state.json holds no plaintext"
+  if [ -n "${OLD_KEY_SECRET}" ] && state_holds "${OLD_KEY_SECRET}"; then
+    fail "$1: state.json holds the old key's secret"
+  fi
+  pass "$1: state.json holds no plaintext (current and old key)"
 }
 
 deploy_env() { # reset every fixture toggle, then apply the arguments
@@ -319,6 +335,8 @@ SECRET_ARN="$(state_field '.resources.Secret.physicalId')"
 KEY_1="$(state_field '.resources.Key.physicalId')"
 assert_version "released deploy" "16"
 assert_eq "released deploy: the user holds the one recorded key" "$(user_keys)" "${KEY_1}"
+# The secret holds KEY_1's secret now: kept in memory only, to check no later state holds it.
+OLD_KEY_SECRET="$(secret_value)" || fail "released deploy: could not read the secret"
 VID_RELEASED="$(state_version_id)"
 
 echo "==> Phase 2: the local binary READS the released record"
@@ -362,12 +380,12 @@ echo "==> Phase 5: a deploy with nothing to change keeps the held key: the secre
 deploy_env CDKD_TEST_SERIAL=1
 run_cdkd ok "local deploy (no change)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-assert_line "local deploy (no change)" "${KEPT_LINE}" "rotate it again or update that reader"
+assert_line "local deploy (no change)" "${KEPT_LINE}" "${REMEDY_SENTINEL}"
 fetch_state "local deploy (no change)"
 assert_eq "local deploy (no change): the held entry is kept" "$(held_count)" "1"
 assert_eq "local deploy (no change): both keys are still live" "$(user_keys)" "$(printf '%s\n' "${KEY_1}" "${KEY_2}" | sort | tr '\n' ' ' | sed 's/ $//')"
 
-echo "==> Phase 6: the secret moves off the key: the cleanup deletes the held key"
+echo "==> Phase 6: the named remedy: the secret stops reading the key, so the cleanup deletes the held key"
 deploy_env CDKD_TEST_SERIAL=1 CDKD_TEST_SECRET_PLAIN=true
 run_cdkd ok "local deploy (secret literal)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -382,6 +400,17 @@ V="$(state_field '.version')"
 pass "local deploy (secret literal): state.version ${V} is below 19"
 assert_eq "local deploy (secret literal): no held entry is left" "$(held_count)" "0"
 assert_eq "local deploy (secret literal): only the recorded key is live" "$(user_keys)" "${KEY_1}"
+# The remedy's last step: rotating again (the secret reading the key) now fits IAM's two keys.
+deploy_env CDKD_TEST_SERIAL=4
+run_cdkd ok "local rotation after the remedy" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+fetch_state "local rotation after the remedy"
+KEY_4="$(state_field '.resources.Key.physicalId')"
+[ -n "${KEY_4}" ] && [ "${KEY_4}" != "${KEY_1}" ] || fail "local rotation after the remedy: the key did not rotate"
+pass "local rotation after the remedy: the key rotated"
+assert_eq "local rotation after the remedy: only the new key is live" "$(user_keys)" "${KEY_4}"
+assert_eq "local rotation after the remedy: nothing is held" "$(held_count)" "0"
+assert_state_keyless "local rotation after the remedy"
 
 echo "==> Phase 7: hold a key again, then cdkd destroy deletes everything"
 deploy_env CDKD_TEST_SERIAL=3 CDKD_TEST_TAG_REJECTED=true
@@ -413,6 +442,7 @@ fi
 [ "${SECRET_DELETED}" = "GONE" ] || { [ -n "${SECRET_DELETED}" ] && [ "${SECRET_DELETED}" != "None" ]; } \
   || fail "secret ${SECRET_ARN} is still active after the destroy"
 pass "the secret is deleted after the destroy"
+OLD_KEY_SECRET=""
 
 trap - EXIT INT TERM
 cleanup
@@ -423,7 +453,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
 # Exact count maintained by hand: update it when adding or removing an assertion.
-EXPECTED_ASSERTIONS=38
+EXPECTED_ASSERTIONS=43
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2
@@ -431,5 +461,5 @@ if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
 fi
 
 echo ""
-echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret update landed keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key, moving the secret off it deletes it and drops below 19, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
+echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret update landed keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key, moving the secret off it (the named remedy) deletes it and drops below 19, rotating again then succeeds, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
 echo "[verify] PASS -- schema-v18-to-v19-migration"

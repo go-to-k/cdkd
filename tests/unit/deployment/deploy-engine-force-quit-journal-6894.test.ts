@@ -656,7 +656,11 @@ describe('inFlightOperationsAsFailed', () => {
       [executor]
     );
     const byId = Object.fromEntries(ops.map((op) => [op.logicalId, op.credentialReads]));
-    expect(byId['Reader']).toEqual([{ producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'] }]);
+    expect(byId['Reader']).toEqual([
+      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'], property: 'Value' },
+    ]);
     expect(byId['Other']).toEqual([]);
+    // A write in flight at the force quit may still apply after it.
+    expect(ops.every((op) => op.updateMayStillApply === true)).toBe(true);
   });
 });

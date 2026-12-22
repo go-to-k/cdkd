@@ -71,6 +71,7 @@ export function inFlightOperationsAsFailed(
             conditions: run.conditions,
             parameters: run.parameterValues,
           })),
+        ...(change.changeType === 'UPDATE' && { updateMayStillApply: true as const }),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
             oldDeletedBeforeCreate: true,

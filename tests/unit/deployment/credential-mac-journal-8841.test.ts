@@ -17,7 +17,7 @@ import { remainingAfterFailedReplay } from '../../../src/cli/commands/rollback/d
 const SECRET = 'rotatedSecretValueEXAMPLEonlyForTests0001';
 const KEY_ARN = 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555';
 
-function harness(interrupted: boolean, secret: string = SECRET) {
+function harness(interrupted: boolean | (() => boolean), secret: string = SECRET) {
   let answer!: () => void;
   const answered = new Promise<void>((resolve) => {
     answer = resolve;
@@ -55,7 +55,7 @@ function harness(interrupted: boolean, secret: string = SECRET) {
     options: {},
     stackRegion: 'us-east-1',
     logger,
-    userInterrupted: () => interrupted,
+    userInterrupted: typeof interrupted === 'function' ? interrupted : () => interrupted,
     stateBackend: {
       appendRollbackJournalSegment: vi.fn(async (_s: string, _r: string, segment: { operations: CompletedOperation[] }) => {
         appended.push(segment);
@@ -85,6 +85,17 @@ describe('the journal write and a pending credential MAC (#8841)', () => {
     await expect(writeRollbackJournalSegment(deps, 'S', [op], [], 'no-rollback-failure', false)).resolves.toBe(true);
     expect(client.send).not.toHaveBeenCalled();
     expect(appended[0]!.operations[0]!.newCredentialMacs).toBeUndefined();
+  });
+
+  it('a force quit while the failure write awaits the MAC writes without it, not waiting out KMS', async () => {
+    let quit = false;
+    const { op, deps, answer, appended } = harness(() => quit);
+    const write = writeRollbackJournalSegment(deps, 'S', [op], [], 'no-rollback-failure', false);
+    await Promise.resolve();
+    quit = true;
+    await expect(write).resolves.toBe(true);
+    expect(appended[0]!.operations[0]!.newCredentialMacs).toBeUndefined();
+    answer();
   });
 
   it('an interrupted run writes at once, without the pending MAC', async () => {

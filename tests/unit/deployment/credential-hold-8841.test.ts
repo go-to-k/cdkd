@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { credentialHoldFor } from '../../../src/deployment/rollback-executor/credential-hold.js';
+import { credentialHoldFor, mergeHolds } from '../../../src/deployment/rollback-executor/credential-hold.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const KEY = {
   logicalId: 'Key',
   resourceType: 'AWS::IAM::AccessKey',
   newCredentialMacs: { SecretAccessKey: 'kms-hmac-sha256:arn:aws:kms:us-east-1:123456789012:key/k:AAAA' },
-  newCredentialMacBinding: { stackName: 'S', region: 'us-east-1' },
+  newCredentialMacBinding: { stackName: 'S', region: 'us-east-1', logicalId: 'Key' },
 } as never;
 
 const STATE: Record<string, ResourceState> = {
@@ -14,7 +14,7 @@ const STATE: Record<string, ResourceState> = {
     physicalId: '/app/k',
     resourceType: 'AWS::SSM::Parameter',
     provisionedBy: 'sdk',
-    properties: {},
+    properties: { Name: '/app/k', Type: 'String', Value: '***' },
   } as ResourceState,
 };
 
@@ -28,10 +28,10 @@ describe('credentialHoldFor (go-to-k/cdkd#8841)', () => {
     expect(credentialHoldFor(KEY, [], [], STATE)).toBeUndefined();
   });
 
-  it('a completed reader known only from state is held without a position (unprovable)', () => {
+  it('a completed reader known only from state is held without a position, under its masked properties', () => {
     expect(credentialHoldFor(KEY, ['Param'], [], STATE)).toEqual({
       macs: { SecretAccessKey: expect.stringMatching(/^kms-hmac-sha256:/) },
-      binding: { stackName: 'S', region: 'us-east-1' },
+      binding: { stackName: 'S', region: 'us-east-1', logicalId: 'Key' },
       holders: [
         {
           logicalId: 'Param',
@@ -39,12 +39,39 @@ describe('credentialHoldFor (go-to-k/cdkd#8841)', () => {
           physicalId: '/app/k',
           provisionedBy: 'sdk',
           attribute: 'SecretAccessKey',
+          properties: ['Value'],
         },
       ],
     });
   });
 
-  it('a failed reader journaled reading another producer is still held, without a position', () => {
+  it('a reader whose record holds no masked value holds nothing (a recorded credential is always masked)', () => {
+    const plain = { Param: { ...STATE['Param']!, properties: { Value: 'plain' } } };
+    expect(credentialHoldFor(KEY, ['Param'], [], plain)).toBeUndefined();
+  });
+
+  it('a reader that is no resource of this stack (a nested Output) is held with no type or properties', () => {
+    expect(credentialHoldFor(KEY, ['Outputs.Leak'], [], STATE)?.holders).toEqual([
+      { logicalId: 'Outputs.Leak', attribute: 'SecretAccessKey' },
+    ]);
+  });
+
+  it('an older-journal failed reader is held under the masked properties of its record, previous record and attempt', () => {
+    const failed = [
+      {
+        logicalId: 'Param',
+        resourceType: 'AWS::SSM::Parameter',
+        physicalId: '/app/k',
+        previousState: { properties: { Description: '***' } },
+        attemptedProperties: { Value: '***', Tier: 'Standard' },
+      },
+    ] as never;
+    expect(credentialHoldFor(KEY, ['Param'], failed, STATE)?.holders).toEqual([
+      expect.objectContaining({ logicalId: 'Param', properties: ['Description', 'Value'] }),
+    ]);
+  });
+
+  it('a failed reader journaled reading only another producer holds nothing', () => {
     const failed = [
       {
         logicalId: 'Param',
@@ -53,11 +80,7 @@ describe('credentialHoldFor (go-to-k/cdkd#8841)', () => {
         credentialReads: [{ producer: 'OtherKey', attribute: 'SecretAccessKey', path: ['Value'] }],
       },
     ] as never;
-    const held = credentialHoldFor(KEY, ['Param'], failed, STATE);
-    expect(held?.holders).toEqual([
-      expect.objectContaining({ logicalId: 'Param', attribute: 'SecretAccessKey' }),
-    ]);
-    expect(held?.holders[0]).not.toHaveProperty('path');
+    expect(credentialHoldFor(KEY, ['Param'], failed, STATE)).toBeUndefined();
   });
 
   it("a failed reader's journaled position for this copy is carried", () => {
@@ -70,7 +93,12 @@ describe('credentialHoldFor (go-to-k/cdkd#8841)', () => {
       },
     ] as never;
     expect(credentialHoldFor(KEY, ['Param'], failed, STATE)?.holders).toEqual([
-      expect.objectContaining({ logicalId: 'Param', attribute: 'SecretAccessKey', path: ['Value'] }),
+      expect.objectContaining({
+        logicalId: 'Param',
+        attribute: 'SecretAccessKey',
+        path: ['Value'],
+        properties: ['Value'],
+      }),
     ]);
   });
 
@@ -78,5 +106,17 @@ describe('credentialHoldFor (go-to-k/cdkd#8841)', () => {
     const held = credentialHoldFor(KEY, ['Param'], [], STATE)!;
     held.macs['SecretAccessKey'] = 'x';
     expect((KEY as { newCredentialMacs: Record<string, string> }).newCredentialMacs['SecretAccessKey']).not.toBe('x');
+  });
+});
+
+describe('mergeHolds (go-to-k/cdkd#8841)', () => {
+  it('keeps every earlier holder beside the later ones, once each', () => {
+    const a = credentialHoldFor(KEY, ['Param'], [], STATE)!;
+    const b = credentialHoldFor(KEY, ['Later'], [], {
+      Later: { ...STATE['Param']!, physicalId: '/app/later' },
+    })!;
+    expect(mergeHolds(a, b).holders.map((h) => h.logicalId)).toEqual(['Later', 'Param']);
+    expect(mergeHolds(a, a).holders).toHaveLength(1);
+    expect(mergeHolds(undefined, b)).toBe(b);
   });
 });

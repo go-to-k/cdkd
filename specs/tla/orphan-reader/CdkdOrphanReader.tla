@@ -27,6 +27,8 @@
      src/deployment/credential-holder-read.ts
      src/deployment/rollback-executor/credential-hold.ts
      src/deployment/deploy-engine/credential-held-superseded.ts
+     src/deployment/deploy-engine/credential-sends.ts
+     src/deployment/rollback-executor/readopt-keep.ts
 
    Code map:
      Revert(r)   a reader's step (replay-single.ts arms).  Not orphaned: its
@@ -86,8 +88,17 @@
                  record holds only the mask.  The entry carries the holders
                  (`heldForCredentialReaders`, credential-hold.ts) and the
                  cleanup deletes it only once each is proven off it
-                 (`credentialHeldCopies`); an unreadable one keeps it.
-                 `MoveOff` is a later deploy updating a reader.
+                 (`credentialHeldCopies`), by a proven exit only: a later
+                 deploy's completed write that sent the holding property
+                 (`MoveOffSent`, credential-sends.ts), a verbatim read
+                 showing another value (a failed reader with a journaled
+                 position, not `unreadable`), or the copy deleted in IAM
+                 (`DeleteInIam`: the cleanup drops the entry, sending no
+                 delete).  `MoveOffUnproven` moves a reader without proof (a
+                 patch that did not send the key, an edit outside cdkd).
+     SaveDeferred  holders a deferred keep adds (`late`) are saved before
+                 anything else runs (finish.ts `keep`), so the next deploy
+                 reads them.
 
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);
    `OrphanFromStart = FALSE` counts an orphan only after its step ran (the
@@ -98,19 +109,20 @@
    FALSE` is main before #8832 (the `O-cred-prefix` witness), and `MacCheck =
    FALSE` main before #8841 (the `O-landed-prefix` witness); `HoldCheck =
    FALSE` lets the next deploy delete a kept copy its credential readers still
-   hold (the `O-held-prefix` witness). *)
+   hold (the `O-held-prefix` witness), and `SaveDeferred = FALSE` saves only
+   the first holders (the `O-save-prefix` witness, found in review). *)
 EXTENDS FiniteSets
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
-          MacCheck, HoldCheck
+          MacCheck, HoldCheck, SaveDeferred
 
 Readers == {"R1", "R2"}
 
 VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
-          fwdFailed, landed, unreadable, held
+          fwdFailed, landed, unreadable, held, late, saved, sent
 
 vars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
-          fwdFailed, landed, unreadable, held>>
+          fwdFailed, landed, unreadable, held, late, saved, sent>>
 
 Init ==
   \* Readers whose forward update failed: no completed op, so no step here.
@@ -132,6 +144,11 @@ Init ==
   /\ on = [r \in Readers |-> IF r \in fwdFailed \ landed THEN "old" ELSE "copy"]
   /\ copy = "live"
   /\ held = {}
+  \* Holders only a deferred keep, after other ops settled, adds.
+  /\ late \in SUBSET Readers
+  \* The holders the saved entry names, and those a completed write proved off.
+  /\ saved = {}
+  /\ sent = {}
 
 \* A reader's step.  An orphaned reader stays on the copy; a reverted one
 \* moves to its old configuration unless its revert fails, or it holds the
@@ -146,7 +163,7 @@ Revert(r) ==
                    /\ (r \in revertFails \/ (RefuseUnrestorable /\ r \in credential))
                 THEN failed \cup {r} ELSE failed
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, copy,
-                 fwdFailed, landed, unreadable, held>>
+                 fwdFailed, landed, unreadable, held, late, saved, sent>>
 
 \* The readers the copy's step sees as still using it.
 \* What the replay knows: a failed revert, or an orphaned reader.
@@ -167,32 +184,59 @@ Remove ==
              \* reader: outside #8469 (the PR body's "Not changed").
              ELSE "deleted"
   /\ held' = IF copy' = "kept" THEN Holders ELSE held
+  /\ saved' = IF copy' = "kept" THEN (IF SaveDeferred THEN Holders ELSE Holders \ late) ELSE saved
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
-                 fwdFailed, landed, unreadable>>
+                 fwdFailed, landed, unreadable, late, sent>>
+
+\* A holder proven off the kept copy: a completed write sent another value, or
+\* a verbatim read (a journaled position) shows another one.
+ProvenOff(r) == r \in sent \/ (r \in fwdFailed \ unreadable /\ on[r] # "copy")
 
 \* A later deploy's cleanup of the kept copy.  A non-credential orphaned
 \* reader's record names the copy's physical id; a credential reader's holds
 \* only the mask, so only the hold keeps the copy for it.
 NextDeploy ==
-  /\ copy = "kept"
+  /\ copy \in {"kept", "gone"}
   /\ ran = Readers
-  /\ copy' = IF (\E r \in orphaned \ credential : on[r] = "copy")
-                \/ (HoldCheck /\ \E r \in held : on[r] = "copy" \/ r \in unreadable)
+  /\ copy' = IF copy = "gone" THEN "dropped"
+             ELSE IF (\E r \in orphaned \ credential : on[r] = "copy")
+                \/ (HoldCheck /\ \E r \in saved : ~ProvenOff(r))
              THEN "kept" ELSE "deleted"
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
-                 fwdFailed, landed, unreadable, held>>
+                 fwdFailed, landed, unreadable, held, late, saved, sent>>
 
-\* A later deploy moves a reader off the kept copy.
-MoveOff(r) ==
+\* A later deploy completes a write of the reader that sent its holding property.
+MoveOffSent(r) ==
   /\ copy = "kept"
+  \* A later deploy: the rollback has finished.
+  /\ ran = Readers
+  /\ on[r] = "copy"
+  /\ on' = [on EXCEPT ![r] = "moved"]
+  /\ sent' = sent \cup {r}
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
+                 fwdFailed, landed, unreadable, held, late, saved>>
+
+\* The reader moves off without proof (an unsent property, an edit outside cdkd).
+MoveOffUnproven(r) ==
+  /\ copy = "kept"
+  /\ ran = Readers
   /\ on[r] = "copy"
   /\ on' = [on EXCEPT ![r] = "moved"]
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
-                 fwdFailed, landed, unreadable, held>>
+                 fwdFailed, landed, unreadable, held, late, saved, sent>>
+
+\* The user deletes the kept key in IAM; no reader is moved.
+DeleteInIam ==
+  /\ copy = "kept"
+  /\ ran = Readers
+  /\ copy' = "gone"
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
+                 fwdFailed, landed, unreadable, held, late, saved, sent>>
 
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
-Next == (\E r \in Readers : Revert(r) \/ MoveOff(r)) \/ Remove \/ NextDeploy \/ Done
+Next == (\E r \in Readers : Revert(r) \/ MoveOffSent(r) \/ MoveOffUnproven(r))
+          \/ Remove \/ NextDeploy \/ DeleteInIam \/ Done
 
 Spec == Init /\ [][Next]_vars
 
@@ -202,8 +246,8 @@ TypeOK ==
   /\ newer \subseteq orphaned /\ ran \subseteq Readers
   /\ landed \subseteq fwdFailed /\ unreadable \subseteq fwdFailed
   /\ on \in [Readers -> {"copy", "old", "moved"}]
-  /\ copy \in {"live", "deleted", "kept", "refused"}
-  /\ held \subseteq Readers
+  /\ copy \in {"live", "deleted", "kept", "refused", "gone", "dropped"}
+  /\ held \subseteq Readers /\ saved \subseteq held /\ sent \subseteq Readers
 
 \* No reader `--orphan` left in AWS is on a copy the rollback deleted.
 NoReaderOnDeletedCopy == copy = "deleted" => \A r \in orphaned : on[r] # "copy"
@@ -213,6 +257,11 @@ NoReaderOnDeletedCopy == copy = "deleted" => \A r \in orphaned : on[r] # "copy"
 \* A reader whose failed update may hold the copy's credential is never left
 \* on it deleted, keepable or not: the reversal refuses instead.
 NoLandedReaderOnDeletedCopy == copy = "deleted" => \A r \in fwdFailed : on[r] # "copy"
+
+\* A kept copy is deleted only once every holder is proven off it: never by a
+\* move cdkd cannot prove, never under a holder the saved entry lost.
+NoUnprovenRelease ==
+  (copy = "deleted" /\ held # {}) => \A r \in held : ProvenOff(r)
 
 NoReaderOnDeletedKeepable ==
   (copy = "deleted" /\ keepable) => \A r \in Readers : on[r] # "copy"

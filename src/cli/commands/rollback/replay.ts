@@ -618,7 +618,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                 const passes = laterFailedOpPasses(
                   failedOpScope,
                   { ...failedOpOptions, newCopyOf: firstPassNewCopyOf },
-                  completedOps.length > 0,
+                  completedOps,
                   (counts) => {
                     failedOpFailures += counts.failures;
                     failedOpWarnings += counts.warnings;

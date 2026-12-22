@@ -8,6 +8,8 @@ export interface CredentialRead {
   attribute: string;
   /** The property path holding exactly the credential; absent when it is composed or in a list. */
   path?: string[];
+  /** The top-level property the read is under. */
+  property?: string;
 }
 
 export interface TemplateEvaluation {
@@ -45,6 +47,7 @@ function readsIn(
     producer: site.producer,
     attribute: site.attribute,
     ...(site.bare && { path: [...site.path] }),
+    ...(typeof site.path[0] === 'string' && site.path[0] !== '*' && { property: site.path[0] }),
   }));
 }
 
@@ -60,6 +63,12 @@ export function credentialReadsOf(
   return readsIn(template, definition?.Properties, evaluation);
 }
 
+/** A `Condition` the evaluation proves false: such a resource or Output is not provisioned. */
+function conditionedOff(entry: unknown, evaluation: TemplateEvaluation): boolean {
+  const condition = (entry as { Condition?: unknown } | null)?.Condition;
+  return typeof condition === 'string' && evaluation.conditions?.[condition] === false;
+}
+
 /** Whether any resource of `template` reads a create-only credential of `producer`. */
 export function templateReadsCredentialOf(
   template: CloudFormationTemplate | undefined,
@@ -72,6 +81,7 @@ export function templateReadsCredentialOf(
     Object.keys(resources).some(
       (id) =>
         id !== producer &&
+        !conditionedOff(resources[id], evaluation) &&
         (credentialReadsOf(template, id, evaluation) ?? []).some((r) => r.producer === producer)
     ) || outputsReadingCredentialOf(template, producer, evaluation).length > 0
   );
@@ -86,10 +96,14 @@ export function outputsReadingCredentialOf(
   const outputs = (template as { Outputs?: unknown } | undefined)?.Outputs;
   if (outputs === null || typeof outputs !== 'object') return [];
   return Object.entries(outputs as Record<string, unknown>)
-    .filter(([, output]) =>
-      readsIn(template, { Value: (output as { Value?: unknown } | null)?.Value }, evaluation).some(
-        (r) => r.producer === producer
-      )
+    .filter(
+      ([, output]) =>
+        !conditionedOff(output, evaluation) &&
+        readsIn(
+          template,
+          { Value: (output as { Value?: unknown } | null)?.Value },
+          evaluation
+        ).some((r) => r.producer === producer)
     )
     .map(([name]) => name)
     .sort();
@@ -114,12 +128,18 @@ export function journaledCredentialReads(op: {
   const reads: CredentialRead[] = [];
   for (const entry of field as unknown[]) {
     if (entry === null || typeof entry !== 'object') return undefined;
-    const { producer, attribute, path } = entry as Record<string, unknown>;
+    const { producer, attribute, path, property } = entry as Record<string, unknown>;
     if (typeof producer !== 'string' || typeof attribute !== 'string') return undefined;
     if (path !== undefined && !(Array.isArray(path) && path.every((s) => typeof s === 'string'))) {
       return undefined;
     }
-    reads.push({ producer, attribute, ...(path !== undefined && { path: path as string[] }) });
+    if (property !== undefined && typeof property !== 'string') return undefined;
+    reads.push({
+      producer,
+      attribute,
+      ...(path !== undefined && { path: path as string[] }),
+      ...(property !== undefined && { property }),
+    });
   }
   return reads;
 }

@@ -15,6 +15,8 @@ import type { DeferredReplacedDelete } from './deferred-deletes.js';
 export class ReplacementRunState {
   ccCreateSegments: readonly RollbackJournalSegment[] | null | undefined;
   replacedDeleteSkips = new Map<string, string>();
+  /** go-to-k/cdkd#8841: per logical id, the properties a completed in-place update sent. */
+  completedSends = new Map<string, { physicalId: string; properties: ReadonlySet<string> }>();
   deferredReplacedDeletes: Map<string, DeferredReplacedDelete> | undefined = undefined;
   supersededHost:
     | (Pick<StackState, 'supersededResources'> & Partial<Pick<StackState, 'resources' | 'orphans'>>)

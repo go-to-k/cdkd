@@ -132,8 +132,8 @@ const SITES: Record<string, Site> = {
   [`${ENGINE}/nested-cleanup.ts#persistDropped#engine.withParentInfo(next)`]: { kind: 'redacted', count: 1 },
 
   // The engine's rollback journal: completed and failed operations are redacted
-  // before the segment is built.
-  [`${ENGINE}/rollback/journal-write.ts#writeRollbackJournalSegment#segment`]: {
+  // before the segment is built (inside the tracked write, after a rotated credential's MAC).
+  [`${ENGINE}/rollback/journal-write.ts#write#segment`]: {
     kind: 'scrubbed',
     via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
     count: 1,

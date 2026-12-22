@@ -273,6 +273,10 @@ export async function provisionCreateUpdateNode(
       ...(change.changeType === 'UPDATE' &&
         !refused &&
         credentialReadsField(template, logicalId, { conditions, parameters: parameterValues })),
+      ...(change.changeType === 'UPDATE' &&
+        (engine.inFlightBodies.has(logicalId) || engine.unsettledMarks.has(logicalId)) && {
+          updateMayStillApply: true as const,
+        }),
       ...(change.changeType === 'CREATE' &&
         nameTakenCreateFields({
           error: provisionError,

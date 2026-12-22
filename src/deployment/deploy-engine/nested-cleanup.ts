@@ -65,7 +65,7 @@ export async function runCleanupPhase(
   const sendable =
     carried.length === 0
       ? []
-      : await carriedNotHeldByConsumers(engine, stackName, carried, resources);
+      : await carriedNotHeldByConsumers(engine, stackName, carried, resources, host);
   if (removals !== undefined && sendable.length < carried.length) {
     holdRemovalsOfKeptRows(
       carried.filter((entry) => !sendable.includes(entry)),

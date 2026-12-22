@@ -11,13 +11,18 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
  * gives the secret a tag value over Secrets Manager's 256-character limit:
  * UpdateSecret applies the new key's secret, then TagResource is rejected, so
  * the secret's update fails after it landed. CDKD_TEST_SECRET_PLAIN=true makes
- * the secret a literal, so it no longer reads the key.
+ * the secret a literal, so it no longer reads the key. CDKD_TEST_USER_NAME names the
+ * user per run.
  */
 export class SchemaV18ToV19MigrationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    const user = new iam.User(this, 'User', { userName: 'cdkd-schema-v18-v19-user' });
+    const userName = process.env['CDKD_TEST_USER_NAME'];
+    if (userName === undefined || !userName.startsWith('cdkd-schema-v18-v19-')) {
+      throw new Error('CDKD_TEST_USER_NAME must name this run\'s user (cdkd-schema-v18-v19-*)');
+    }
+    const user = new iam.User(this, 'User', { userName });
     (user.node.defaultChild as cdk.CfnResource).overrideLogicalId('User');
 
     const serial = Number(process.env['CDKD_TEST_SERIAL'] ?? '1');

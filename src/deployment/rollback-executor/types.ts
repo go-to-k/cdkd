@@ -393,6 +393,11 @@ export interface FailedOperation {
    * no `journalVersion` bump: absent (an older binary's journal) is unknown.
    */
   credentialReads?: CredentialRead[] | undefined;
+  /**
+   * On an UPDATE: its write may still apply after the failure (a call the deadline abandoned, a
+   * force quit mid-write, or keys still moving). ADDITIVE: absent is settled.
+   */
+  updateMayStillApply?: true | undefined;
 }
 
 /** Collaborators the executor needs (no synth-side dependencies). */

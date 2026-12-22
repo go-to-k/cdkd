@@ -25,11 +25,12 @@ export async function carriedNotHeldByConsumers(
   engine: DeployEngine,
   stackName: string,
   carried: readonly SupersededResourceRecord[],
-  live: Record<string, ResourceState>
+  live: Record<string, ResourceState>,
+  host?: Pick<StackState, 'supersededResources'>
 ): Promise<SupersededResourceRecord[]> {
   const checked = carried.filter((entry) => entry.heldForConsumers === true);
   const [credentialHeld, consumers] = await Promise.all([
-    credentialHeldCopies(engine, carried, live),
+    credentialHeldCopies(engine, carried, live, host),
     checked.length === 0 ? undefined : consumersNaming(engine, stackName, checked, live),
   ]);
   if (consumers === undefined) return carried.filter((entry) => !credentialHeld.has(entry));

@@ -28,9 +28,9 @@ describe('credentialReadsOf', () => {
     expect(
       credentialReadsOf(template({ Value: SECRET, Env: { K: SECRET }, Tags: [{ Value: SECRET }] }), 'Reader')
     ).toEqual([
-      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'] },
-      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Env', 'K'] },
-      { producer: 'Key', attribute: 'SecretAccessKey' },
+      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'], property: 'Value' },
+      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Env', 'K'], property: 'Env' },
+      { producer: 'Key', attribute: 'SecretAccessKey', property: 'Tags' },
     ]);
   });
 
@@ -38,7 +38,7 @@ describe('credentialReadsOf', () => {
     const value = { 'Fn::If': ['C', 'x', SECRET] };
     expect(credentialReadsOf(template({ Value: value }), 'Reader', { conditions: { C: true } })).toEqual([]);
     expect(credentialReadsOf(template({ Value: value }), 'Reader', { conditions: { C: false } })).toEqual([
-      { producer: 'Key', attribute: 'SecretAccessKey' },
+      { producer: 'Key', attribute: 'SecretAccessKey', property: 'Value' },
     ]);
   });
 
@@ -58,7 +58,7 @@ describe('credentialReadsOf', () => {
 
   it('the dotted GetAtt form reads the same', () => {
     expect(credentialReadsOf(template({ Value: { 'Fn::GetAtt': 'Key.SecretAccessKey' } }), 'Reader')).toEqual([
-      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'] },
+      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'], property: 'Value' },
     ]);
   });
 
@@ -71,14 +71,14 @@ describe('credentialReadsOf', () => {
     ['Fn::Sub text', { 'Fn::Sub': 'p-${Key.SecretAccessKey}' }],
   ])('inside %s the read has no path (composite)', (_label, value) => {
     expect(credentialReadsOf(template({ Value: value }), 'Reader')).toEqual([
-      { producer: 'Key', attribute: 'SecretAccessKey' },
+      { producer: 'Key', attribute: 'SecretAccessKey', property: 'Value' },
     ]);
   });
 
   it('a computed attribute name counts every credential attribute', () => {
     const value = { 'Fn::GetAtt': ['Key', { Ref: 'AttrName' }] };
     expect(credentialReadsOf(template({ Value: value }), 'Reader')).toEqual([
-      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'] },
+      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'], property: 'Value' },
     ]);
   });
 
@@ -122,7 +122,7 @@ describe('journaledCredentialReads', () => {
   it('reads a well-formed field', () => {
     const reads = [
       { producer: 'Key', attribute: 'SecretAccessKey', path: ['Env', 'K'] },
-      { producer: 'Key', attribute: 'SecretAccessKey' },
+      { producer: 'Key', attribute: 'SecretAccessKey', property: 'Env' },
     ];
     expect(journaledCredentialReads({ credentialReads: reads })).toEqual(reads);
     expect(journaledCredentialReads({ credentialReads: [] })).toEqual([]);
@@ -137,7 +137,24 @@ describe('journaledCredentialReads', () => {
     ['a path of objects', [{ producer: 'Key', attribute: 'SecretAccessKey', path: [{}] }]],
     ['a list index', [{ producer: 'Key', attribute: 'SecretAccessKey', path: ['Tags', 0] }]],
     ['a string path', [{ producer: 'Key', attribute: 'SecretAccessKey', path: 'Value' }]],
+    ['a numeric property', [{ producer: 'Key', attribute: 'SecretAccessKey', property: 1 }]],
   ])('%s is unknown (undefined)', (_label, field) => {
     expect(journaledCredentialReads({ credentialReads: field })).toBeUndefined();
+  });
+});
+
+describe('a resource or Output whose Condition is false reads nothing', () => {
+  it('skips only a Condition evaluated false', () => {
+    const t = {
+      Resources: {
+        Key: { Type: 'AWS::IAM::AccessKey', Properties: { UserName: 'u' } },
+        Reader: { Type: 'AWS::SSM::Parameter', Condition: 'C', Properties: { Value: SECRET } },
+      },
+      Outputs: { Leak: { Condition: 'C', Value: SECRET } },
+    } as unknown as CloudFormationTemplate;
+    expect(outputsReadingCredentialOf(t, 'Key', { conditions: { C: false } })).toEqual([]);
+    expect(templateReadsCredentialOf(t, 'Key', { conditions: { C: false } })).toBe(false);
+    expect(outputsReadingCredentialOf(t, 'Key', { conditions: { C: true } })).toEqual(['Leak']);
+    expect(templateReadsCredentialOf(t, 'Key')).toBe(true);
   });
 });

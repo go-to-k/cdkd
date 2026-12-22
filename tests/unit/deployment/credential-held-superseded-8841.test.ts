@@ -53,7 +53,7 @@ async function macsOf(): Promise<Pick<HeldCredentialReaders, 'macs' | 'binding'>
   const op: {
     logicalId: string;
     newCredentialMacs?: Record<string, string>;
-    newCredentialMacBinding?: { stackName: string; region: string };
+    newCredentialMacBinding?: { stackName: string; region: string; logicalId: string };
   } = { logicalId: 'Key' };
   startRotatedCredentialMacs(
     op as never,
@@ -81,6 +81,7 @@ describe('a held credential copy at a later deploy (#8841)', () => {
   let warn: ReturnType<typeof vi.fn>;
   let listStacks: ReturnType<typeof vi.fn>;
   let held: Pick<HeldCredentialReaders, 'macs' | 'binding'>;
+  let sends: Map<string, { physicalId: string; properties: ReadonlySet<string> }>;
 
   beforeEach(async () => {
     setCredentialRereadDelayMs(0);
@@ -96,12 +97,14 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     warn = vi.fn();
     listStacks = vi.fn(async () => []);
     held = await macsOf();
+    sends = new Map();
     kms.calls = 0;
   });
 
   const engine = () =>
     ({
       stackRegion: 'us-east-1',
+      replacementRun: { completedSends: sends },
       logger: { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() },
       stateBackend: { listStacks, getState: vi.fn() },
       providerRegistry: {
@@ -196,10 +199,67 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([])], {})).toEqual([]);
   });
 
-  it('a copy AWS reports gone is released even while a holder is unprovable', async () => {
+  it('a copy AWS reports gone while a holder is unprovable is dropped from state, never sent a delete', async () => {
     copyGone = true;
     const held1 = entry([{ ...param, path: undefined }]);
+    const host = { supersededResources: [held1] };
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {}, host)).toEqual([]);
+    expect(host.supersededResources ?? []).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  describe('a write this deploy completed proves its holder off', () => {
+    const pathless = { ...param, path: undefined, properties: ['Value'] };
+
+    it('a completed send of every holding property releases the copy with no read', async () => {
+      sends.set('Param', { physicalId: '/app/k', properties: new Set(['Value', 'Tier']) });
+      const held1 = entry([pathless]);
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([held1]);
+      expect(reads).not.toHaveBeenCalled();
+      expect(kms.calls).toBe(0);
+    });
+
+    it.each([
+      ['another physical id', { physicalId: '/app/other', properties: new Set(['Value']) }],
+      ['a holding property left unsent', { physicalId: '/app/k', properties: new Set(['Tier']) }],
+    ])('a send to %s proves nothing', async (_label, send) => {
+      sends.set('Param', send);
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([pathless])], {})).toEqual([]);
+    });
+
+    it('a holder without properties (a nested Output reader) is never proven by a send', async () => {
+      sends.set('Param', { physicalId: '/app/k', properties: new Set(['Value']) });
+      const held1 = entry([{ ...param, path: undefined, properties: undefined } as never]);
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([]);
+    });
+  });
+
+  it('a pathless holder AWS reports gone releases the copy', async () => {
+    live['/app/k'] = RESOURCE_NOT_FOUND;
+    const held1 = entry([{ ...param, path: undefined }]);
     expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([held1]);
+  });
+
+  it('a holder read that throws keeps the copy', async () => {
+    live['/app/k'] = OTHER;
+    reads.mockRejectedValue(new Error('throttled'));
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([param])], {})).toEqual([]);
+  });
+
+  it.each([
+    ['a null holder', [null]],
+    ['a holder without a logical id', [{ attribute: 'SecretAccessKey' }]],
+    ['holders not a list', 'x'],
+  ])('%s keeps the copy and warns, never throwing', async (_label, holders) => {
+    live['/app/k'] = OTHER;
+    const held1 = entry(holders as never);
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([]);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('a reader cdkd could not name');
+  });
+
+  it('a renamed producer (`cdkd refactor`) still checks under the id the MAC was taken with', async () => {
+    const renamed = { ...entry([param]), logicalId: 'NewKey' };
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [renamed], {})).toEqual([]);
   });
 
   it('a MAC under another binding proves nothing', async () => {
@@ -215,5 +275,20 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     expect(STATE_SCHEMA_VERSION_CURRENT).toBe(19);
     expect(stateSchemaVersionFor({ resources: {}, supersededResources: [plain] })).toBe(16);
     expect(classifyStateRecordAccess(19, undefined)).toEqual({ kind: 'writable' });
+  });
+
+  it('a held entry beside a v18 attestation stamps 19; the attestation alone 18', () => {
+    const TOKEN = '{{resolve:secretsmanager:s:SecretString:p}}';
+    const attested = {
+      physicalId: 'endpoint-1',
+      resourceType: 'AWS::DMS::Endpoint',
+      provisionedBy: 'cc-api',
+      properties: { Password: TOKEN },
+      referenceProvenance: { [TOKEN]: { region: 'us-east-1', versions: ['v1'], versionsSent: true } },
+    } as unknown as ResourceState;
+    expect(stateSchemaVersionFor({ resources: { R: attested } })).toBe(18);
+    expect(
+      stateSchemaVersionFor({ resources: { R: attested }, supersededResources: [entry([param])] })
+    ).toBe(19);
   });
 });

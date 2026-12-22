@@ -312,6 +312,8 @@ gates:
       - "src/deployment/credential-holder-read.ts"
       - "src/deployment/rollback-executor/credential-hold.ts"
       - "src/deployment/deploy-engine/credential-held-superseded.ts"
+      - "src/deployment/deploy-engine/credential-sends.ts"
+      - "src/deployment/rollback-executor/readopt-keep.ts"
       - "src/deployment/rollback-executor/replay-failed.ts"
       - "src/deployment/rollback-executor/replay-failed-replaced-deleted.ts"
       - "src/deployment/rollback-executor/replay-observed-refresh.ts"

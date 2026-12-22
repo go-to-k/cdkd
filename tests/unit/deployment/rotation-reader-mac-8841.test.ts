@@ -451,9 +451,11 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(mac).toMatch(/^kms-hmac-sha256:arn:aws:kms:/);
       const byId = Object.fromEntries(failed.map((f) => [f.logicalId, f.credentialReads]));
       expect(byId['Secret']).toEqual([
-        { producer: 'Key', attribute: 'SecretAccessKey', path: ['SecretString'] },
+        { producer: 'Key', attribute: 'SecretAccessKey', path: ['SecretString'], property: 'SecretString' },
       ]);
-      expect(byId['Joined']).toEqual([{ producer: 'Key', attribute: 'SecretAccessKey' }]);
+      expect(byId['Joined']).toEqual([
+        { producer: 'Key', attribute: 'SecretAccessKey', property: 'SecretString' },
+      ]);
       for (const segment of segments) expect(JSON.stringify(segment)).not.toContain(NEW);
       for (const state of saves) expect(JSON.stringify(state)).not.toContain(NEW);
       // The MAC binds the new key's id under its own domain.
@@ -461,7 +463,7 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(
         message.startsWith('cdkd-credential-mac/v1\0["rotation-stack","us-east-1","Key","AKIANEWEXAMPLE"]\0')
       ).toBe(true);
-      expect(ops[0]!.newCredentialMacBinding).toEqual({ stackName: STACK, region: 'us-east-1' });
+      expect(ops[0]!.newCredentialMacBinding).toEqual({ stackName: STACK, region: 'us-east-1', logicalId: 'Key' });
     });
   });
 
@@ -485,7 +487,7 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       const entry = final.supersededResources?.find((s) => s.state.physicalId === 'AKIANEWEXAMPLE');
       expect(entry?.heldForCredentialReaders).toEqual({
         macs: { SecretAccessKey: expect.stringMatching(/^kms-hmac-sha256:arn:aws:kms:/) },
-        binding: { stackName: STACK, region: 'us-east-1' },
+        binding: { stackName: STACK, region: 'us-east-1', logicalId: 'Key' },
         holders: [
           {
             logicalId: 'Param',
@@ -493,6 +495,7 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
             physicalId: '/app/k',
             attribute: 'SecretAccessKey',
             path: ['Value'],
+            properties: ['Value'],
           },
         ],
       });
@@ -508,7 +511,7 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       });
       expect(host.supersededResources?.[0]?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual(['Param']);
       const kept = logs.lines.find((l) => l.includes('keeping its new resource'));
-      expect(kept).toContain('only once each reader is shown to read another value');
+      expect(kept).toContain('no longer reads the key');
       expect(kept).not.toContain('deletes it once nothing uses it');
     });
 
@@ -701,9 +704,13 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       await oldKeyGone(ops);
       laterReader(ops, state);
       const { host, firstRecorded } = snapshottingHost();
+      const persisted: Array<StackState['supersededResources']> = [];
       const result = await replayRollback(ops, state, STACK, replayCtx(), {
         failedOperations: failed,
         ...segmentCleanupOptions(true, host),
+        afterOp: () => {
+          persisted.push(structuredClone(host.supersededResources));
+        },
       });
       expect(result.failures).toBe(0);
       expect(deletedNewKey()).toBe(false);
@@ -714,9 +721,11 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       // Recorded at the re-create, before Later's replay settled it; the delete step adds it.
       expect(holdersIn(firstRecorded[0])).toEqual(['Param']);
       expect(holdersIn(host.supersededResources)).toEqual(['Later', 'Param']);
+      // What a kill after the keep leaves in S3: the last save carries every holder.
+      expect(holdersIn(persisted.at(-1))).toEqual(['Later', 'Param']);
       const kept = logs.lines.find((l) => l.includes('was not deleted: Later, Param'));
-      expect(kept).toContain('only once each reader is shown to read another value');
-      expect(kept).toContain('rotate the key again, or update the reader');
+      expect(kept).toContain('no longer reads the key');
+      expect(kept).toContain('delete the kept key in IAM');
       expect(kept).not.toContain('retries the delete');
     });
 
@@ -744,6 +753,22 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
       expect(deletedNewKey()).toBe(true);
       expect(state['Key']!.physicalId).toBe('AKIAOLDEXAMPLE');
+    });
+
+    it('cdkd rollback: a journaled write that may still apply proves nothing (keeps the key)', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      live['/app/k'] = OLD;
+      const moving = failed.map((op) => ({ ...op, updateMayStillApply: true as const }));
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: moving });
+      expect(deletedNewKey()).toBe(false);
+    });
+
+    it('cdkd rollback: a reader record still marked unsettled proves nothing (keeps the key)', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      live['/app/k'] = OLD;
+      state['Param'] = { ...state['Param']!, unsettledProperties: ['Value'] } as never;
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+      expect(deletedNewKey()).toBe(false);
     });
 
     it('--revert-failed: the reader is re-sent what AWS holds, then landed keeps the key', async () => {
@@ -894,6 +919,27 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       live['/app/k'] = OLD;
       const legacy = failed.map(({ credentialReads: _r, ...rest }) => rest as FailedOperation);
       await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: legacy });
+      expect(deletedNewKey()).toBe(false);
+    });
+
+    it('an older journal without positions does not count an update neither depending on the key nor sending a masked value', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      const unrelated = failed.map(({ credentialReads: _r, previousState, ...rest }) => ({
+        ...rest,
+        attemptedProperties: { Name: '/app/k', Type: 'String', Value: 'plain' },
+        previousState: { ...previousState!, dependencies: [] },
+      })) as FailedOperation[];
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: unrelated });
+      expect(logs.lines.some((l) => UNCONFIRMED.test(l))).toBe(false);
+    });
+
+    it('an older journal without positions counts an update newly reading the key (a masked value sent, no edge before)', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      const newly = failed.map(({ credentialReads: _r, previousState, ...rest }) => ({
+        ...rest,
+        previousState: { ...previousState!, dependencies: [] },
+      })) as FailedOperation[];
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: newly });
       expect(deletedNewKey()).toBe(false);
     });
 

@@ -132,7 +132,7 @@ export async function replayDeferredReaders(
     journal: FailedOpsJournal;
   },
   options: NonNullable<Parameters<typeof replayFailedOperations>[4]>,
-  completedOpsRemain = false
+  completedOps: readonly CompletedOperation[] = []
 ): Promise<{
   failures: number;
   warnings: number;
@@ -152,7 +152,10 @@ export async function replayDeferredReaders(
   );
   const handled = deferred.filter(
     (op) =>
-      !result.remainingFailedOps.includes(op) && !keptAfterHandled(op, result, completedOpsRemain)
+      !result.remainingFailedOps.includes(op) &&
+      !keptAfterHandled(op, result, completedOps.length > 0) &&
+      // The rotation's step reads it to decide whether the new copy is held.
+      !readsRotatedCredential(op, completedOps)
   );
   await stripFailedOpsJournal(
     scope.journal,
@@ -169,7 +172,7 @@ export async function replayDeferredReaders(
 export function laterFailedOpPasses(
   scope: Parameters<typeof replayDeferredReaders>[2],
   options: Parameters<typeof replayDeferredReaders>[3],
-  completedOpsRemain: boolean,
+  completedOps: readonly CompletedOperation[],
   tally: (counts: { failures: number; warnings: number }) => void
 ): {
   late: (ops: FailedOperation[]) => Promise<{ interrupted: boolean; movedUpstreams: string[] }>;
@@ -177,13 +180,13 @@ export function laterFailedOpPasses(
 } {
   return {
     late: async (ops) => {
-      const late = await replayDeferredReaders(ops, {}, scope, options, completedOpsRemain);
+      const late = await replayDeferredReaders(ops, {}, scope, options, completedOps);
       tally(late);
       return late;
     },
     deferred: async (ops, completed) => {
       const { newCopyOf: _late, ...rest } = options;
-      const result = await replayDeferredReaders(ops, completed, scope, rest, completedOpsRemain);
+      const result = await replayDeferredReaders(ops, completed, scope, rest, completedOps);
       tally(result);
       return result.interrupted;
     },

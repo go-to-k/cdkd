@@ -3,11 +3,14 @@
  * in AWS (an update can land and still report failure). Equal MACs are `landed`; every doubt is
  * `unconfirmed`. Both keep the new copy. The plaintext read never outlives its MAC.
  */
+import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
+import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 import { journaledCredentialReads, type CredentialRead } from '../credential-reads.js';
 import { credentialHolding } from '../credential-holder-read.js';
 import { isReplacementOp } from './plan/classify.js';
 import type { CompletedOperation, FailedOperation, RollbackExecutorContext } from './types.js';
+import type { ResourceState } from '../../types/state.js';
 import { shownLogicalId } from './messages.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
@@ -56,14 +59,24 @@ function sentUpdate(op: FailedOperation): boolean {
   return op.changeType === 'UPDATE' && op.attemptedProperties !== undefined;
 }
 
-/** The reads of `key` by `reader`; an older journal without positions counts one unknown read. */
+/** The reads of `key` by `reader`; an older journal without positions may count one unknown read. */
 function readsOf(
   reader: FailedOperation,
   key: CompletedOperation
 ): Array<CredentialRead | undefined> {
   if (key.logicalId === reader.logicalId) return [];
   const reads = journaledCredentialReads(reader);
-  return reads === undefined ? [undefined] : reads.filter((r) => r.producer === key.logicalId);
+  if (reads !== undefined) return reads.filter((r) => r.producer === key.logicalId);
+  // Without positions: a read if its previous record depends on the key, or if what it sent holds
+  // a masked value (a credential it newly reads is masked there); unknown either way counts.
+  const dependencies = reader.previousState?.dependencies;
+  if (reader.previousState === undefined || reader.attemptedProperties === undefined) {
+    return [undefined];
+  }
+  return (Array.isArray(dependencies) && dependencies.includes(key.logicalId)) ||
+    mentionsMask(reader.attemptedProperties)
+    ? [undefined]
+    : [];
 }
 
 /**
@@ -85,7 +98,8 @@ export async function landedCredentialReaders(
   operations: readonly CompletedOperation[],
   failedOperations: readonly FailedOperation[] | undefined,
   ctx: RollbackExecutorContext,
-  failedUpdateUnsettled: (logicalId: string) => boolean = () => false
+  failedUpdateUnsettled?: (logicalId: string) => boolean,
+  stateResources: Record<string, ResourceState> = {}
 ): Promise<LandedCredentialReaders> {
   const verdicts: LandedCredentialReaders = new Map();
   const note = (keyId: string, readerId: string, verdict: LandedReaderVerdict): void => {
@@ -105,7 +119,8 @@ export async function landedCredentialReaders(
   const checks: Array<Promise<void>> = [];
   for (const reader of failedOperations ?? []) {
     if (!sentUpdate(reader)) continue;
-    const unsettled = failedUpdateUnsettled(reader.logicalId);
+    const unsettled =
+      failedUpdateUnsettled?.(reader.logicalId) ?? mayStillMove(reader, stateResources);
     for (const key of rotated) {
       for (const read of readsOf(reader, key)) {
         checks.push(
@@ -123,4 +138,15 @@ export async function landedCredentialReaders(
   }
   await Promise.all(checks);
   return verdicts;
+}
+
+/** Without the failing run's in-process knowledge (`cdkd rollback`, a nested journal replay). */
+function mayStillMove(
+  reader: FailedOperation,
+  stateResources: Record<string, ResourceState>
+): boolean {
+  const record = Object.hasOwn(stateResources, reader.logicalId)
+    ? stateResources[reader.logicalId]
+    : undefined;
+  return reader.updateMayStillApply === true || unsettledPropertiesOf(record).size > 0;
 }

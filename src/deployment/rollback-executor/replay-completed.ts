@@ -279,7 +279,8 @@ export async function replayRollbackUnbound(
     operations,
     options.failedOperations,
     ctx,
-    options.failedUpdateUnsettled
+    options.failedUpdateUnsettled,
+    stateResources
   );
   // go-to-k/cdkd#6591: logical id -> addresses of each secret whose revert
   // regenerated its value in this replay.
@@ -296,7 +297,7 @@ export async function replayRollbackUnbound(
     CompletedOperation,
     {
       finish: () => Promise<void>;
-      keep: ((reason: string, held?: HeldCredentialReaders) => void) | undefined;
+      keep: ((reason: string, held?: HeldCredentialReaders) => Promise<void>) | undefined;
     }
   >();
   // The split reversals whose re-create ran ahead, its new copy's delete
@@ -806,7 +807,7 @@ export async function replayRollbackUnbound(
           ...(readers.settledLanded ?? []),
           ...(readers.settledUnconfirmed ?? []),
         ];
-        pending.keep(
+        await pending.keep(
           orphaned.length > 0
             ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
             : credential.length > 0 && readers.blocking.length === 0
@@ -830,9 +831,13 @@ export async function replayRollbackUnbound(
   // deletes it after the ops left unreverted move off it; otherwise deleted
   // now, and an op left unreverted that still names it reverts to the old one
   // on that re-run.
-  for (const pending of pendingNewDeletes.values()) {
-    if (pending.keep !== undefined) pending.keep('the rollback was interrupted');
-    else await pending.finish();
+  for (const [op, pending] of pendingNewDeletes) {
+    if (pending.keep !== undefined) {
+      await pending.keep(
+        'the rollback was interrupted',
+        newCopyReaders(op, true).credentialHold?.()
+      );
+    } else await pending.finish();
   }
   pendingNewDeletes.clear();
 

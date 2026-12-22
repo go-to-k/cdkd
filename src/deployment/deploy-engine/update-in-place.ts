@@ -1,3 +1,4 @@
+import { recordCompletedSend } from './credential-sends.js';
 import { rollingSignalsFor, warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
@@ -363,6 +364,22 @@ export async function updateInPlace(
       updateProvider
     );
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
+    if (
+      result.sentNothing !== true &&
+      result.wasReplaced !== true &&
+      result.outcome !== 'partial' &&
+      result.physicalId === currentResource.physicalId
+    ) {
+      recordCompletedSend(
+        engine,
+        stackName,
+        logicalId,
+        currentResource.physicalId,
+        changedForProvider,
+        unchangedWriteOnlySecrets,
+        result
+      );
+    }
     engine.unsettledMarks.delete(logicalId);
     engine.unsettledItemMarks.delete(logicalId);
     // Only the provider's own partial replacement goes here; the deliberate Retain survivor is

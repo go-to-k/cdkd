@@ -39,7 +39,7 @@ export async function writeRollbackJournalSegment(
   const write = async (): Promise<void> => {
     // An interrupted run writes now: a MAC still pending is left out, which keeps the new copy.
     if (reason !== 'interrupted' && !deps.userInterrupted()) {
-      await settleRotatedCredentialMacs(completedOperations);
+      await settleRotatedCredentialMacs(completedOperations, () => deps.userInterrupted());
     }
     const redactedCompleted = redactOperationsForJournal(deps, completedOperations);
     const redactedFailed = redactOperationsForJournal(deps, failedOperations);

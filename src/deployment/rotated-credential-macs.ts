@@ -23,10 +23,12 @@ export interface CredentialMacScope {
   client?: () => NoEchoMacClient;
 }
 
-/** The stack and region a MAC was taken under, journaled so the rollback re-binds exactly. */
+/** The stack, region and logical id a MAC was taken under, kept so a later check re-binds exactly. */
 export interface CredentialMacBinding {
   stackName: string;
   region: string;
+  /** The producer's logical id at the MAC: a later rename (`cdkd refactor`) must not change it. */
+  logicalId: string;
 }
 
 type MacOp = {
@@ -76,7 +78,11 @@ export function startRotatedCredentialMacs(
     if (typeof value === 'string' && clear.has(value)) values[name] = value;
   }
   if (Object.keys(values).length === 0) return;
-  const binding: CredentialMacBinding = { stackName: scope.stackName, region: scope.region };
+  const binding: CredentialMacBinding = {
+    stackName: scope.stackName,
+    region: scope.region,
+    logicalId: op.logicalId,
+  };
   const done = credentialMacs(binding, scope, op.logicalId, record.physicalId, values)
     .macs({ createKey: true })
     .then((macs) => {
@@ -91,18 +97,42 @@ export function startRotatedCredentialMacs(
   pending.set(op, done);
 }
 
-/** Waits for every MAC {@link startRotatedCredentialMacs} started on `ops`. */
-export async function settleRotatedCredentialMacs(ops: readonly object[]): Promise<void> {
-  await Promise.all(ops.flatMap((op) => pending.get(op) ?? []));
+const STOP_POLL_MS = 50;
+
+/**
+ * Waits for every MAC {@link startRotatedCredentialMacs} started on `ops`, or until `stop()` turns
+ * true (polled), leaving a still-pending MAC out: a missing MAC keeps the copy.
+ */
+export async function settleRotatedCredentialMacs(
+  ops: readonly object[],
+  stop?: () => boolean
+): Promise<void> {
+  const settled = Promise.all(ops.flatMap((op) => pending.get(op) ?? [])).then(() => undefined);
+  if (stop === undefined) return settled;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stopped = new Promise<void>((resolve) => {
+    const poll = (): void => {
+      if (stop()) resolve();
+      else timer = setTimeout(poll, STOP_POLL_MS);
+    };
+    poll();
+  });
+  try {
+    await Promise.race([settled, stopped]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export type CredentialMacMatch = 'equal' | 'differs' | 'unknown';
 
 function journaledBinding(value: unknown): CredentialMacBinding | undefined {
   if (value === null || typeof value !== 'object') return undefined;
-  const { stackName, region } = value as Record<string, unknown>;
-  return typeof stackName === 'string' && typeof region === 'string'
-    ? { stackName, region }
+  const { stackName, region, logicalId } = value as Record<string, unknown>;
+  return typeof stackName === 'string' &&
+    typeof region === 'string' &&
+    typeof logicalId === 'string'
+    ? { stackName, region, logicalId }
     : undefined;
 }
 
@@ -132,7 +162,9 @@ export async function matchCredentialMac(
     return 'unknown';
   }
   const now = (
-    await credentialMacs(binding, scope, op.logicalId, op.physicalId, { [attribute]: value }).macs()
+    await credentialMacs(binding, scope, binding.logicalId, op.physicalId, {
+      [attribute]: value,
+    }).macs()
   )?.get(attribute);
   if (now === undefined || now.keyArn !== before.keyArn || now.mac.length !== HMAC_SHA_256_BYTES) {
     return 'unknown';

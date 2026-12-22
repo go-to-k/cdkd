@@ -22,7 +22,7 @@ up and secure the bucket. The authority for everything here is
 | [Which region a record belongs to](#which-region-a-record-belongs-to) | The key decides; when a destroy or rollback refuses |
 | [Sidecar objects in the state bucket](#sidecar-objects-in-the-state-bucket) | Response placeholders, the create-token ledger, the rollback journal, the bootstrap marker |
 | [Bucket name and region resolution](#bucket-name-and-region-resolution) | The legacy-name fallback and the `GetBucketLocation` probe |
-| [Schema version history](#schema-version-history) | `version: 1` through `version: 18` |
+| [Schema version history](#schema-version-history) | `version: 1` through `version: 19` |
 | [Fields added without a version bump](#fields-added-without-a-version-bump) | `skippedOutputs`, `conditionVerdicts`, the masked-property fingerprints |
 | [Schema reference](#schema-reference) | `StackState`, `ResourceState`, `LockInfo`, malformed-record handling, physical ids |
 | [Lock implementation](#lock-implementation) | Acquire, release, retry, renewal |
@@ -1876,11 +1876,20 @@ keyed MACs and their binding: never a value, never a hash. A credential
 reader's record holds only `***`, so no record names the copy's physical id and
 the ordinary superseded retry would delete it.
 
-At each later deploy's cleanup (only when such an entry exists), cdkd reads
-every recorded reader's live leaf concurrently and MACs it. The copy is deleted
-only once every reader is proven off it (a verbatim read that differs twice, or
-the reader gone) or the copy itself is gone; any other answer keeps it and warns
-with the logical ids. `cdkd destroy` deletes it like any superseded entry.
+Each holder also records `properties`, the top-level keys that may hold the
+secret (its journaled read's key, else every masked key of its records); a
+holder with none is not recorded, and one outside the stack (a parent's reader
+of a nested Output) carries no type and no keys. The MAC binding carries the
+producer's logical id at the MAC, so a later rename does not change it.
+
+At each later deploy's cleanup (only when such an entry exists), each holder is
+proven off the copy, concurrently, by the first of: an in-place update this
+deploy completed on the same physical id that sent every recorded key (no read);
+a verbatim read whose MAC differs twice; AWS reporting the holder gone. Only
+when every holder is proven is the copy deleted. Otherwise, a copy AWS reports
+gone is dropped from state without a delete (a read can miss a live key), and
+any other answer keeps it and warns with the logical ids. `cdkd destroy`
+deletes it like any superseded entry.
 
 A bump, because the field is a protection flag: an older binary ignores it and
 deletes the copy a reader still uses. Conditional like 17 and 18, and with no

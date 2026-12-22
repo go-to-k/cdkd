@@ -188,3 +188,43 @@ export async function credentialHolding(
       ? 'not-held'
       : 'unknown';
 }
+
+/**
+ * Whether AWS reports the resource gone: `false` for any doubt (no reader, an error, a timeout).
+ * A guard read: its `true` lets a held copy be deleted.
+ */
+export async function resourceGone(
+  resource: {
+    logicalId: string;
+    resourceType: string;
+    physicalId: string;
+    provisionedBy?: 'sdk' | 'cc-api' | undefined;
+    properties?: Record<string, unknown> | undefined;
+  },
+  scope: Pick<CredentialHolderScope, 'providerRegistry'>
+): Promise<boolean> {
+  try {
+    const { provider } = scope.providerRegistry.getProviderFor({
+      resourceType: resource.resourceType,
+      ...(resource.provisionedBy !== undefined && { provisionedBy: resource.provisionedBy }),
+    });
+    const readCurrentState = provider.readCurrentState?.bind(provider);
+    if (readCurrentState === undefined) return false;
+    const live = await withTimeout((signal) =>
+      withGuardReadRetry(
+        () =>
+          readCurrentState(
+            resource.physicalId,
+            resource.logicalId,
+            resource.resourceType,
+            resource.properties ?? {}
+          ),
+        resource.logicalId,
+        { signal, silent: true }
+      )
+    );
+    return live === RESOURCE_NOT_FOUND;
+  } catch {
+    return false;
+  }
+}

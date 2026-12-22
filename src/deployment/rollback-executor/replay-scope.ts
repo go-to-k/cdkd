@@ -110,7 +110,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
 export interface ReplayDeferral {
   defer(
     finish: () => Promise<void>,
-    keep?: (reason: string, held?: HeldCredentialReaders) => void
+    keep?: (reason: string, held?: HeldCredentialReaders) => Promise<void>
   ): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   onSupersededSettled?: ((entry: SupersededResourceRecord) => void) | undefined;

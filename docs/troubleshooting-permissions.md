@@ -240,7 +240,9 @@ needed.
 A deploy that replaces an `AWS::IAM::AccessKey` whose secret a resource reads
 calls `kms:GenerateMac` on the same key (creating it as above). Its rollback
 calls `kms:GenerateMac` again, and `secretsmanager:GetSecretValue` on a failed
-`AWS::SecretsManager::Secret` reader. Without them the rollback keeps the new
+`AWS::SecretsManager::Secret` reader (`ssm:GetParameter` on an
+`AWS::SSM::Parameter` one). While a kept key is held, each later deploy makes
+the same calls on its readers. Without them the rollback keeps the new
 key ([What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
 
 ### A CDK context lookup

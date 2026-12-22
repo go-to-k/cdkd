@@ -1,4 +1,4 @@
-import { HELD_COPY_REMEDY } from './credential-hold.js';
+import { keepRemedy, recordKeep, refuseOverCredentialReaders } from './readopt-keep.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -10,7 +10,7 @@ import { revertUpdatePolicyContext } from '../deploy-engine/update-policy.js';
 import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from './replay-scope.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { replacementDeletePolicy } from '../../provisioning/final-snapshot.js';
-import { displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import {
   STATE_RESOURCES_MALFORMED,
@@ -281,21 +281,14 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       holders,
       op.logicalId
     );
-    const credential = new Set([
-      ...(readers?.settledLanded ?? []),
-      ...(readers?.settledUnconfirmed ?? []),
-    ]);
-    if (readers !== undefined && holders.every((id) => credential.has(id))) {
-      throw markNonRetryable(
-        new CdkdError(
-          safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)}: ` +
-            safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...readers, settled: holders })}, ` +
-            safeMsg`still ${one ? 'uses' : 'use'} its new resource (${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), which the re-adopt would delete. ` +
-            safeMsg`State and the rollback journal keep the new resource; re-run with --orphan for ${shownLogicalId(op.logicalId)} to keep it.`,
-          'ROLLBACK_NEW_COPY_IN_USE'
-        )
-      );
-    }
+    refuseOverCredentialReaders({
+      readers,
+      holders,
+      oldKind,
+      logicalId: op.logicalId,
+      current,
+      mask,
+    });
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +
@@ -324,25 +317,12 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       current.resourceType ?? op.resourceType,
       current.physicalId
     );
-    const held = verifiable ? readers.credentialHold?.() : undefined;
-    if (verifiable) {
-      readers.recordSuperseded!({
-        logicalId: op.logicalId,
-        supersededAt: Date.now(),
-        state: current,
-        ...recorded,
-        ...(held !== undefined && { heldForCredentialReaders: held }),
-      });
-    }
+    const held = verifiable ? recordKeep(readers, op.logicalId, current, recorded) : undefined;
     logger.warn(
       safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
         safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
         safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
-        (held !== undefined
-          ? safeMsg`${HELD_COPY_REMEDY}.`
-          : verifiable
-            ? safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
-            : safeMsg`${UNVERIFIED_COPY_REMEDY}.`)
+        safeMsg`${asIsMessage(keepRemedy(held, verifiable))}`
     );
     // Nothing else outlives the terminal to name it.
     if (!verifiable) {

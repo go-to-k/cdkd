@@ -164,11 +164,20 @@ things are outside its reach:
   fails), it keeps the new copy. A nested stack's revert also keeps it when an
   Output reads the secret, since the parent's reader is outside the child's
   rollback.
-  A kept copy stays in state with the readers that may hold it. Each later
-  `cdkd deploy` reads those readers again the same way and deletes the copy
-  once every one is shown to read another value (or is gone); until then it
-  warns, naming the copy and its readers. Rotate the key again, or update the
-  reader. `cdkd destroy` deletes the copy with the stack. A stack holding such
+  A kept copy stays in state with the readers that may hold it. While it is
+  held, each later `cdkd deploy` reads those readers again the same way
+  (`GenerateMac` included) and deletes the copy once every reader is proven
+  off it: that deploy completed an update of the reader that sent the property
+  holding the secret, a verbatim read shows another value twice, or the reader
+  is gone. Until then it warns, naming the copy and its readers. Rotating again
+  does not work while it is held: the user then holds two keys, IAM's limit,
+  and `cdkd deploy` refuses to update a reader that still reads the key. So
+  change each named reader to stop reading the key (or remove it) and deploy,
+  which deletes the kept key; then rotate again. Or delete the kept key in IAM
+  yourself: the next deploy finds it gone and drops it from state without a
+  delete. A reader cdkd cannot check (a parent stack's reader of a nested
+  stack's Output) leaves only that second way. `cdkd destroy` deletes the copy
+  with the stack. A stack holding such
   a copy writes state schema version 19, which an older cdkd refuses
   (`Upgrade cdkd`) until the copy is deleted.
 

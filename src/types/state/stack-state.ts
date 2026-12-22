@@ -158,7 +158,8 @@ export interface StackOrphanRecord {
 export interface HeldCredentialReaders {
   /** attribute -> `kms-hmac-sha256:<keyArn>:<base64>` */
   macs: Record<string, string>;
-  binding?: { stackName: string; region: string };
+  /** The stack, region and producer logical id at the MAC (kept across a rename). */
+  binding?: { stackName: string; region: string; logicalId: string };
   holders: HeldCredentialHolder[];
 }
 
@@ -168,8 +169,10 @@ export interface HeldCredentialHolder {
   physicalId?: string;
   provisionedBy?: 'sdk' | 'cc-api';
   attribute: string;
-  /** Absent: the holder reads it inside a longer value, or where is unknown. */
+  /** The leaf holding exactly the credential; absent when composed, in a list, or unknown. */
   path?: string[];
+  /** The top-level properties that may hold it; absent when unknown (no write can prove it off). */
+  properties?: string[];
 }
 
 export interface SupersededResourceRecord {

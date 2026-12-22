@@ -29,7 +29,7 @@ import {
   retainedSurvivorId,
 } from '../messages.js';
 import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from '../replaced-survivor.js';
-import { HELD_COPY_REMEDY } from '../credential-hold.js';
+import { HELD_COPY_REMEDY, mergeHolds } from '../credential-hold.js';
 import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
@@ -259,7 +259,8 @@ export async function finishReverseReplacement(
     }),
   };
   const holdFor = (held: HeldCredentialReaders | undefined): void => {
-    if (held !== undefined) superseded.heldForCredentialReaders = held;
+    if (held !== undefined)
+      superseded.heldForCredentialReaders = mergeHolds(superseded.heldForCredentialReaders, held);
   };
   const hooks = deferral ?? s.movedIdCleanups;
   const canKeep =
@@ -408,8 +409,10 @@ export async function finishReverseReplacement(
   const keptRemedyPlain = recordSuperseded
     ? supersededKeptRemedy('not-sent')
     : UNVERIFIED_COPY_REMEDY;
-  const keep = (reason: string, held?: HeldCredentialReaders): void => {
+  const keep = async (reason: string, held?: HeldCredentialReaders): Promise<void> => {
     holdFor(held);
+    // Holders added after the entry's first save are persisted before anything else runs.
+    if (held !== undefined && recordSuperseded) await afterOp?.(op.logicalId);
     const keptRemedy =
       verifiable && superseded.heldForCredentialReaders !== undefined
         ? HELD_COPY_REMEDY
@@ -518,7 +521,7 @@ export async function finishReverseReplacement(
     if (verifiable) leftInUse.recordSuperseded(superseded);
     // Save before anything else runs, so a kill leaves it recorded.
     await afterOp?.(op.logicalId);
-    keep(
+    await keep(
       safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...leftInUse, settled: holders })}, still ${holders.length === 1 ? 'uses' : 'use'} it`
     );
     return;

@@ -191,7 +191,8 @@ resolve and hash keeps the warning.
 
 A stack with no `NoEcho` parameter makes no KMS call for this comparison
 (a deploy that rotates an access key whose secret a resource reads takes one
-`GenerateMac` call for it, and its rollback one per failed reader:
+`GenerateMac` call for it, and its rollback one per failed reader, two when the
+first differs:
 [What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
 A stack that has one
 makes one `GenerateMac` call per `NoEcho` parameter per deploy, run in
