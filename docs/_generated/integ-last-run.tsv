@@ -65,13 +65,13 @@ cc-docdb-rotation	2026-12-20T19:42:50Z	PASS	325	verify.sh	PR #8774 dd83cda8d us-
 cc-ec2-dedicated-host-destroy	2026-12-20T09:57:31Z	PASS	220	verify.sh	rc ok, orph clean, host released (#8714 844be5463)
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone
 cc-elbv2-attributes	2026-12-22T15:18:15Z	PASS	641	verify.sh	PR 8895 at 5ce1993a9, us-east-1; rc ok, orph clean
-cc-failed-update-revert	2026-12-22T21:04:49Z	PASS	285	verify.sh	PR 8928 at 32a68e775, us-east-1; rc ok, orph clean
+cc-failed-update-revert	2026-12-22T15:07:11Z	PASS	291	verify.sh	PR 8895 at 5ce1993a9, us-east-1; rc ok, orph clean
 cc-final-snapshot-handlers	2026-12-20T13:52:32Z	PASS	1353	verify.sh	rc ok, orph clean, 0 surviving state versions
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean
 cc-kept-removal-omission	2026-12-22T15:25:14Z	PASS	491	verify.sh	PR 8895 at 5ce1993a9, us-east-1; rc ok, orph clean
-cc-late-apply-rollback	2026-12-22T17:21:14Z	PASS	1382	verify.sh	PR 8895 at 0137a6e4b, us-east-1; rc ok, orph clean
+cc-late-apply-rollback	2026-12-22T15:25:28Z	PASS	1388	verify.sh	PR 8895 at 5ce1993a9, us-east-1; rc ok, orph clean
 cc-model-dependent-deletes	2026-12-12T15:20:23Z	PASS	230	verify.sh	final sha 015bd939f rc 0 orph clean
 cc-mrsc-global-table-destroy	2026-12-20T19:46:18Z	PASS	391	verify.sh	rc ok, orph clean (PR #8767)
 cc-nat-secondary-count	2026-12-16T02:53:16Z	PASS	445	verify.sh	us-east-1; count and explicit zero reverted in place, 5 deleted, 0 errors, 0 orphans; all own S3 versions purged
@@ -89,7 +89,6 @@ cc-read-masked-members	2026-12-20T08:36:08Z	PASS	185	verify.sh	rc ok, orph clean
 cc-read-only-block-removals	2026-12-22T17:46:29Z	PASS	851	verify.sh	#8874 rc ok, orph clean
 cc-readback-omitted-removal	2026-12-22T17:46:29Z	PASS	145	verify.sh	#8874 rc ok, orph clean
 cc-removal-cfn-completes	2026-12-22T18:32:06Z	PASS	892	verify.sh	#8874 rc ok, orph clean
-cc-removal-end-states	2026-12-22T21:06:15Z	PASS	371	verify.sh	PR 8928 at 32a68e775, us-east-1; rc ok, orph clean
 cc-removal-lifted-refusals	2026-12-22T12:59:16Z	PASS	180	verify.sh	PR 8887 at 798795954, us-east-1; rc ok, orph clean
 cc-removal-read-back-groups	2026-12-19T17:44:29Z	PASS	758	verify.sh	rc ok, orph clean (#8677)
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -145,7 +144,7 @@ conditions	2026-11-29T13:02:23Z	PASS	33	verify.sh	rc ok, orph clean; #7208 full 
 conditions-and-if	2026-11-29T12:47:00Z	PASS	68	verify.sh	rc ok, orph clean; #7208 full sweep
 conditions-update-2	2026-11-29T12:56:15Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 connect-campaigns	2026-12-14T14:10:48Z	PASS	591	verify.sh	Initialized journey and Lambda removed before offboarding, 0 errors, 0 orphans
-connect-instance	2026-12-22T18:23:57Z	PASS	285	verify.sh	PR 8928 at d237a4247, us-east-1; rc ok, orph clean
+connect-instance	2026-12-09T00:46:43Z	PASS	301	verify.sh	rc ok, orph clean
 context-test	2026-11-29T13:02:14Z	PASS	29	standard	rc ok, orph clean; #7208 full sweep
 create-only-resolved-move	2026-12-18T23:31:28Z	PASS	350	verify.sh	rc ok, orph clean
 created-before-failure-revert	2026-12-05T09:41:38Z	PASS	210	verify.sh	rc ok, orph clean
