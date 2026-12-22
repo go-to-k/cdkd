@@ -81,6 +81,7 @@ import {
 } from '../../immutable-property-guard.js';
 import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import { clearLifecycleWritesOf } from './lifecycle-baseline.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export const S3_BUCKET_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [{ key: 'BucketName' }];
 
@@ -535,7 +536,7 @@ export async function resourceIdentity(
   for (let attempt = 0; attempt < BUCKET_LIST_IDENTITY_ATTEMPTS; attempt++) {
     if (attempt > 0) {
       if (Date.now() - started > BUCKET_LIST_IDENTITY_BUDGET_MS) return undefined;
-      await new Promise((r) => setTimeout(r, BUCKET_LIST_IDENTITY_DELAY_MS));
+      await deadlineSleep(BUCKET_LIST_IDENTITY_DELAY_MS);
     }
     const listed = await this.listOwnedBucket(physicalId);
     if ('unknown' in listed) return undefined;
@@ -586,6 +587,7 @@ export async function deleteBucketWithEmptyRetry(
 ): Promise<void> {
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
       this.logger.debug(`Successfully deleted S3 bucket ${displaySafe(logicalId)}`);
@@ -607,12 +609,15 @@ export async function deleteBucketWithEmptyRetry(
         this.logger.info(
           `Bucket ${displaySafe(bucketName)} not empty (attempt ${attempt}/${maxAttempts}), emptying (auto-delete opt-in present)...`
         );
+        throwIfDeadlineExpired();
         await this.emptyBucket(bucketName);
         continue;
       }
       throw error;
     }
   }
+  // Final attempt after emptying (go-to-k/cdkd#8837: not past the deadline).
+  throwIfDeadlineExpired();
   await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
   this.logger.debug(`Successfully deleted S3 bucket ${displaySafe(logicalId)}`);
 }
@@ -645,6 +650,7 @@ export async function emptyBucket(this: S3BucketProvider, bucketName: string): P
     }
 
     if (objects.length > 0) {
+      throwIfDeadlineExpired();
       await this.s3Client.send(
         new DeleteObjectsCommand({
           Bucket: bucketName,

@@ -35,7 +35,12 @@ import {
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markRedactedCause } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineSleep,
+  deadlineWaiterConfig,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
@@ -285,7 +290,7 @@ export async function create(
           // above): this waiter never succeeds on it.
           if (capacityProviderConfig === undefined) {
             await waitUntilFunctionActiveV2(
-              {
+              deadlineWaiterConfig({
                 client: this.lambdaClient,
                 maxWaitTime: sdkWaiterSeconds(
                   'AWS::Lambda::Function',
@@ -294,7 +299,7 @@ export async function create(
                 ),
                 minDelay: 1,
                 maxDelay: 5,
-              },
+              }),
               { FunctionName: functionName }
             );
           }
@@ -402,9 +407,13 @@ export async function applyPostCreateConfig(
     // Retry the delete: a still-Pending function answers ResourceConflictException and would be
     // orphaned.
     let cleanupFailure: AwsFailureText | undefined;
+    // go-to-k/cdkd#8837: no deadline check here: a failed create's cleanup
+    // runs on past the --resource-timeout (its sleep is kept going below).
     for (let attempt = 0; attempt < LAMBDA_CLEANUP_DELETE_MAX_ATTEMPTS; attempt++) {
       try {
-        await this.lambdaClient.send(new DeleteFunctionCommand({ FunctionName: ctx.functionName }));
+        await continueAfterDeadline(() =>
+          this.lambdaClient.send(new DeleteFunctionCommand({ FunctionName: ctx.functionName }))
+        );
         cleanupFailure = undefined;
         break;
       } catch (deleteError) {
@@ -413,8 +422,10 @@ export async function applyPostCreateConfig(
         const deleteMessage = cleanupFailure.detail;
         if (!/currently in the following state|ResourceConflict/i.test(deleteMessage)) break;
         if (attempt < LAMBDA_CLEANUP_DELETE_MAX_ATTEMPTS - 1) {
-          await new Promise((resolve) =>
-            setTimeout(resolve, this.cleanupDeleteRetryDelayMs * (attempt + 1))
+          // go-to-k/cdkd#8837: a cleanup that must finish, or the function
+          // is orphaned; the per-resource deadline does not stop it.
+          await continueAfterDeadline(() =>
+            deadlineSleep(this.cleanupDeleteRetryDelayMs * (attempt + 1))
           );
         }
       }
@@ -507,7 +518,7 @@ export async function waitForLatestPublishedSettled(
         functionName
       );
     }
-    await new Promise((resolve) => setTimeout(resolve, this.latestPublishedPollMs));
+    await deadlineSleep(this.latestPublishedPollMs);
   }
 }
 

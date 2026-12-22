@@ -33,6 +33,7 @@ import {
   DEFAULT_STORAGE_CLASS_UNSET,
   readDefaultStorageClass,
 } from './apply-default-storage-class.js';
+import { deadlineRetrySleep } from '../../../deployment/resource-deadline.js';
 
 export async function readCurrentState(
   this: S3BucketProvider,
@@ -59,7 +60,7 @@ export async function readCurrentState(
         // keep answering HEAD 404 for the new bucket.
         if (headAttempts > 1 && (await bucketAnswersGet.call(this, physicalId))) break;
         if (attempt < headAttempts) {
-          await new Promise((r) => setTimeout(r, OWN_WRITE_HEAD_DELAY_MS));
+          await deadlineRetrySleep(OWN_WRITE_HEAD_DELAY_MS, err);
           continue;
         }
         if (headAttempts > 1) {

@@ -44,6 +44,11 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import {
+  deadlineSleep,
+  deadlineRetrySleep,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 const READBACK_KEYS: readonly string[] = [
   'AlarmName',
@@ -83,7 +88,7 @@ export class LightsailTokenBucket {
     size: number,
     refillPerSecond: number,
     now: () => number = () => Date.now(),
-    sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    sleep: (ms: number) => Promise<void> = (ms) => deadlineSleep(ms)
   ) {
     this.size = size;
     this.refillPerSecond = refillPerSecond;
@@ -156,8 +161,7 @@ export class LightsailAlarmProvider implements ResourceProvider {
 
   throttleJitter: () => number = () => Math.random();
 
-  throttleSleep: (ms: number) => Promise<void> = (ms) =>
-    new Promise((resolve) => setTimeout(resolve, ms));
+  throttleSleep: (ms: number) => Promise<void> = (ms) => deadlineSleep(ms);
 
   takeToken: (region: string, api: LightsailAlarmApi) => Promise<void> = (region, api) =>
     bucketFor(region, api).take();
@@ -180,18 +184,22 @@ export class LightsailAlarmProvider implements ResourceProvider {
   ): Promise<T> {
     const client = this.getClient();
     const region = await client.config.region();
+    let lastRefusal: unknown;
     for (let retry = 0; ; retry++) {
       await this.takeToken(region, api);
+      // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the throttle it retried.
+      throwIfDeadlineExpired(lastRefusal);
       try {
         return await call(client);
       } catch (error) {
         const ceiling = this.throttleDelaysMs[retry];
         if (ceiling === undefined || !isThrottlingError(error)) throw error;
+        lastRefusal = error;
         const delay = Math.round(ceiling / 2 + (this.throttleJitter() * ceiling) / 2);
         this.logger.debug(
           safeMsg`${api} for ${logicalId} was throttled; retrying in ${delay}ms (retry ${retry + 1}/${this.throttleDelaysMs.length})`
         );
-        await this.throttleSleep(delay);
+        await deadlineRetrySleep(delay, error, (ms) => this.throttleSleep(ms));
       }
     }
   }

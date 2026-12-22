@@ -4,6 +4,7 @@
  */
 import { memberReadFailure } from './settle-after-own-write.js';
 import { readTagList } from './tag-list.js';
+import { deadlineSleep } from '../deployment/resource-deadline.js';
 
 export const TAGS_BASELINE_REREAD_DELAYS_MS: readonly number[] = [500, 1000, 2000, 4000];
 
@@ -131,7 +132,7 @@ export async function settleWrittenTags<T>(
     firstError = err;
   }
   for (const delayMs of delaysMs) {
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    await deadlineSleep(delayMs);
     let answer: T | ReadTag[];
     try {
       answer = await reRead();

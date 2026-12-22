@@ -20,6 +20,7 @@ import {
   firstRefusalBehind,
   readModelReconcilingSend,
 } from '../../../src/provisioning/cloud-control/read-model-reconcile.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 
 type Bag = Record<string, unknown>;
@@ -580,5 +581,48 @@ describe('measured rows act on the first send', () => {
     expect(gateway.sent).toEqual([toGateway]);
     const other = await drive({ type, live, desired: { VpcEndpointId: 'vpce-1' }, patch: [DESCRIBE] });
     expect(other.sent).toEqual([[DESCRIBE]]);
+  });
+});
+
+describe('under --resource-timeout', () => {
+  it('sends no corrected patch, and reads nothing more, once the deadline fired during the refused send', async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: JsonPatchOp[][] = [];
+      const refusal = validation(INCOMPLETE);
+      const reads = vi.fn(() => Promise.resolve({ Description: 'd1', CodeReviewSettings: {} }));
+      const send = readModelReconcilingSend({
+        resourceType: 'AWS::Test::Type',
+        desired: {},
+        previous: {},
+        readLiveModel: reads,
+        requireModel: (purpose) => Promise.reject(new Error(`unreadable: ${purpose}`)),
+        owner: {},
+        schema: () => Promise.resolve(readModelSchemaOf('AWS::Test::Type', REVIEW_SCHEMA)),
+        send: async (patch) => {
+          sent.push([...patch]);
+          if (sent.length > 1) return 'done';
+          await new Promise((r) => setTimeout(r, 2_000));
+          throw refusal;
+        },
+      });
+      let inner: unknown;
+      const outer = withResourceDeadline(
+        () =>
+          send([DESCRIBE]).then(
+            (v) => (inner = v),
+            (e: unknown) => (inner = e)
+          ),
+        { warnAfterMs: 100, timeoutMs: 1_000, onTimeout: () => new Error('deadline fired') }
+      ).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await outer;
+      expect(sent).toEqual([[DESCRIBE]]);
+      expect(inner).toBe(refusal);
+      expect(reads).not.toHaveBeenCalled();
+      expect(firstRefusalBehind(refusal)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

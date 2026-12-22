@@ -50,6 +50,11 @@ import {
   deferReadiness,
   throwIfReadinessAborted,
 } from '../../deferred-readiness.js';
+import {
+  continueAfterDeadline,
+  deadlineWaiterConfig,
+  rethrowIfDeadlineStopped,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * CloudFormation defaults `DesiredCount` to 1; the ECS API requires it for `REPLICA` and takes
@@ -262,17 +267,21 @@ export async function createService(
         );
       } else {
         try {
-          await client.send(
-            new DeleteServiceCommand({
-              cluster: properties['Cluster'] as string | undefined,
-              service: service.serviceArn,
-              force: true,
-            })
-          );
-          retractCreatedResource(logicalId, resourceType, service.serviceArn);
-          log.warn(
-            `Deleted partially-created ECS service ${logicalId} (${service.serviceArn}) after the steady-state wait failed, so the next deploy's CreateService does not collide on the name. Its stopped tasks remain inspectable for about an hour: ${listStopped.render()}`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          const serviceArnNow = service.serviceArn;
+          await continueAfterDeadline(async () => {
+            await client.send(
+              new DeleteServiceCommand({
+                cluster: properties['Cluster'] as string | undefined,
+                service: serviceArnNow,
+                force: true,
+              })
+            );
+            retractCreatedResource(logicalId, resourceType, serviceArnNow);
+            log.warn(
+              `Deleted partially-created ECS service ${logicalId} (${serviceArnNow}) after the steady-state wait failed, so the next deploy's CreateService does not collide on the name. Its stopped tasks remain inspectable for about an hour: ${listStopped.render()}`
+            );
+          });
         } catch (cleanupError) {
           survivorArn = service.serviceArn;
           const cleanupFailure = describeAwsFailure(cleanupError);
@@ -427,16 +436,19 @@ export async function settleService(
     } as unknown as ECSClient;
     try {
       await waitUntilServicesStable(
-        {
-          client: watchedClient,
-          maxWaitTime,
-          minDelay: 5,
-          maxDelay: 10,
-          abortSignal: breakerVerdict.signal,
-        },
+        deadlineWaiterConfig(
+          {
+            client: watchedClient,
+            maxWaitTime,
+            minDelay: 5,
+            maxDelay: 10,
+          },
+          breakerVerdict.signal
+        ),
         { cluster, services: [serviceRef] }
       );
     } catch (waiterError) {
+      rethrowIfDeadlineStopped(waiterError);
       if (failedRollout !== undefined) {
         log.debug(
           `ECS service ${logicalId} deployment ${failedRollout.id ?? '(no id)'} FAILED: ${failedRollout.rolloutStateReason ?? '(no rollout reason)'}`

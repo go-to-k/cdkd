@@ -6,6 +6,7 @@ import type {
   ConnectionAuthorizationType,
   UpdateConnectionCommandInput,
 } from '@aws-sdk/client-eventbridge';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -92,14 +93,17 @@ export async function clearConnectionConnectivity(input: {
         })
       );
       live.invalidate();
-      const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
       for (let poll = 0; ; poll++) {
         const now = await client.send(new DescribeConnectionCommand({ Name: physicalId }));
         const settled = !MOVING_STATES.has(now.ConnectionState ?? '');
         if (settled && now.InvocationConnectivityParameters === undefined) break;
         if (
           poll === POLLS ||
-          !(await waitUnlessInterrupted(sleep, POLL_MS, 'the connection to leave its endpoint'))
+          !(await waitUnlessInterrupted(
+            deadlineSleep,
+            POLL_MS,
+            'the connection to leave its endpoint'
+          ))
         ) {
           return fail(
             `EventBridge did not confirm the removal of ${PROPERTY}. Check the connection and retry the deploy.`

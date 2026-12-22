@@ -1,7 +1,10 @@
 import { GetChangeCommand, type Route53Client } from '@aws-sdk/client-route-53';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { isThrottlingError, isTransientServerError } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
+} from '../../../deployment/resource-deadline.js';
 import { describeAwsFailure, verboseAwareText } from '../../../utils/aws-failure-text.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -68,9 +71,7 @@ export async function waitForRoute53ChangeInsync(
         );
       }
       if (poll === maxPolls) break;
-      await new Promise((resolve) =>
-        setTimeout(resolve, Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())))
-      );
+      await sleepWithinDeadline(Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())));
     }
   } finally {
     watch.dispose();

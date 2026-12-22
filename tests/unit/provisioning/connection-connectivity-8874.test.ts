@@ -4,6 +4,7 @@
  * an empty resource configuration ARN beside the template's authorization.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 
 const cc = vi.fn();
@@ -212,6 +213,30 @@ describe('removing a connection private endpoint (#8874)', () => {
     expect(refused.error?.message).toContain('EventBridge refused it');
     expect(patches()).toEqual([]);
     expect(`${stuck.error}${refused.error}${logged.join('\n')}`).not.toContain(SECRET);
+  });
+
+  it('stops polling at the resource deadline, with the property marked unsettled', async () => {
+    settling = ['DEAUTHORIZING'];
+    const markUnsettled = vi.fn();
+    let inner: Promise<unknown> = Promise.resolve();
+    const outer = withResourceDeadline(
+      () =>
+        (inner = provider
+          .update('Conn', 'c', TYPE, base, previous, { markUnsettled } as never)
+          .catch((error: unknown) => error)) as Promise<unknown>,
+      { warnAfterMs: 5_000, timeoutMs: 20_000, onTimeout: () => new Error('deadline fired') } as never
+    ).catch((error: Error) => error.message);
+    for (let second = 0; second < 40; second++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      await new Promise((next) => yieldToEventLoop(next));
+    }
+    expect(await outer).toBe('deadline fired');
+    expect(await inner).toBeInstanceOf(Error);
+    const polls = calls('DescribeConnectionCommand').length;
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(calls('DescribeConnectionCommand')).toHaveLength(polls);
+    expect(markUnsettled).toHaveBeenCalledWith(PROPERTY);
+    expect(patches()).toEqual([]);
   });
 
   it('leaves every other connection update to Cloud Control', async () => {

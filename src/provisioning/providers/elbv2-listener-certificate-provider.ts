@@ -34,6 +34,7 @@ import type {
   ResourceDeleteResult,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 const TYPE = 'AWS::ElasticLoadBalancingV2::ListenerCertificate';
 
@@ -206,6 +207,7 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     let added = false;
     try {
       for (const certificateArn of certificates) {
+        throwIfDeadlineExpired();
         await this.addCertificate(listenerArn, certificateArn);
         added = true;
       }
@@ -271,9 +273,11 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     try {
       // Adds go first, so no certificate the template keeps is ever missing.
       for (const certificateArn of additions) {
+        throwIfDeadlineExpired();
         await this.addCertificate(listenerArn, certificateArn);
       }
       for (const certificateArn of removals) {
+        throwIfDeadlineExpired();
         await this.removeCertificate(listenerArn, certificateArn);
       }
       return { physicalId, wasReplaced: false, attributes: {} };
@@ -332,6 +336,7 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
           );
           continue;
         }
+        throwIfDeadlineExpired();
         await this.removeCertificate(listenerArn, certificateArn);
         removedAny = true;
       }

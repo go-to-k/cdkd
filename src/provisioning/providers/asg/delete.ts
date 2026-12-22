@@ -12,6 +12,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import {
@@ -798,6 +799,7 @@ export async function scaleInThenDelete(
     // AWS refuses the update with ScalingActivityInProgress while a launch is
     // still running: retried within the budget.
     for (;;) {
+      throwIfDeadlineExpired();
       if (enclosingDeadlineExpired()) {
         throw new ScaleInRefusal(
           deadlineText(false),
@@ -808,6 +810,7 @@ export async function scaleInThenDelete(
         );
       }
       try {
+        throwIfDeadlineExpired();
         await provider.getClient().send(
           new UpdateAutoScalingGroupCommand({
             AutoScalingGroupName: physicalId,
@@ -833,6 +836,7 @@ export async function scaleInThenDelete(
   let remaining: GroupInstance[] = group.Instances ?? [];
   let raisedPolls = 0;
   while (withinBudget()) {
+    throwIfDeadlineExpired();
     await pause();
     const current = await provider.describeGroup(physicalId);
     if (!current) return;
@@ -874,6 +878,7 @@ export async function scaleInThenDelete(
     }
     if (enclosingDeadlineExpired()) break;
     try {
+      throwIfDeadlineExpired();
       await provider.getClient().send(
         new DeleteAutoScalingGroupCommand({
           AutoScalingGroupName: physicalId,

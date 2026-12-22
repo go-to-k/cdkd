@@ -5,7 +5,12 @@ import {
   DescribeDocumentCommand,
   ListAssociationsCommand,
 } from '@aws-sdk/client-ssm';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+  continueAfterDeadline,
+} from '../../../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { markRedactedCause } from '../../../deployment/retryable-errors.js';
@@ -48,6 +53,7 @@ export async function createInstanceSsmAssociation(
   const capAt = Date.now() + SSM_ASSOCIATION_ROLE_WAIT_CAP_MS;
   try {
     for (let attempt = 1; ; attempt++) {
+      throwIfDeadlineExpired();
       try {
         const resp = await this.awsClients.ssm.send(
           new CreateAssociationCommand({
@@ -68,7 +74,11 @@ export async function createInstanceSsmAssociation(
             `Systems Manager does not see the IAM role of instance ${instanceId} (${logicalId}) yet (CreateAssociation attempt ${attempt}: ${mask(detail)}); retrying`
           )
         );
-        await this.sleep(Math.max(0, Math.min(SSM_ASSOCIATION_ROLE_POLL_MS, remaining)));
+        await deadlineRetrySleep(
+          Math.max(0, Math.min(SSM_ASSOCIATION_ROLE_POLL_MS, remaining)),
+          error,
+          (ms) => this.sleep(ms)
+        );
         if (watch.isInterrupted()) throw watch.onInterrupted();
       }
     }
@@ -180,6 +190,7 @@ export async function applyInstanceSsmAssociationChange(
     for (const a of await this.listInstanceSsmAssociations(physicalId, plan.documentNames, {
       forDelete: true,
     })) {
+      throwIfDeadlineExpired();
       await this.deleteSsmAssociationById(a.AssociationId);
       deleted.push(a.Name);
     }
@@ -217,11 +228,15 @@ export async function deleteInstanceSsmAssociationsBestEffort(
   mask: MaskerFn
 ): Promise<void> {
   try {
-    for (const a of await this.listInstanceSsmAssociations(instanceId, documentNames, {
-      forDelete: true,
-    })) {
-      await this.deleteSsmAssociationById(a.AssociationId);
-    }
+    // go-to-k/cdkd#8837: the instance's terminate was accepted; its
+    // associations' cleanup runs on past the deadline.
+    await continueAfterDeadline(async () => {
+      for (const a of await this.listInstanceSsmAssociations(instanceId, documentNames, {
+        forDelete: true,
+      })) {
+        await this.deleteSsmAssociationById(a.AssociationId);
+      }
+    });
   } catch (error) {
     const head = `Could not delete the SSM association of EC2 Instance ${logicalId} (${instanceId}): `;
     this.logger.warn(

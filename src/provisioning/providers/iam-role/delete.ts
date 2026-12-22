@@ -30,6 +30,7 @@ import { assertRecordedIdentity, RecordedIdentityError } from '../../recorded-id
 import { heldText, isStackOwnHolder, stackOwnHolders } from '../../stack-own-holders.js';
 import { hasPendingMappings, waitForRoleMappingEnis } from '../../esm-role-interface-wait.js';
 import { isInterruptedWaitError } from '../../interrupt-watch.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export async function deleteImpl(
   this: IAMRoleProvider,
@@ -159,6 +160,7 @@ export async function deleteImpl(
     }
 
     for (let attempt = 1; ; attempt++) {
+      throwIfDeadlineExpired();
       try {
         await this.iamClient.send(new DeleteRoleCommand({ RoleName: physicalId }));
         break;
@@ -286,7 +288,7 @@ async function settledInstanceProfiles(
   if (held.names.length === 0) return 'empty';
   let unchanged = 0;
   for (let poll = 0; poll < HELD_MAX_POLLS && unchanged < HELD_STABLE_POLLS; poll++) {
-    await new Promise((resolve) => setTimeout(resolve, HELD_POLL_MS));
+    await deadlineSleep(HELD_POLL_MS);
     const next = await listed();
     if (next.names.length === 0) return 'empty';
     unchanged = key(next) === key(held) ? unchanged + 1 : 0;
@@ -333,6 +335,7 @@ export async function detachAllManagedPolicies(
     }
 
     for (const policy of policies) {
+      throwIfDeadlineExpired();
       if (policy.PolicyArn) {
         try {
           await this.iamClient.send(
@@ -386,6 +389,7 @@ export async function deleteAllInlinePolicies(
     }
 
     for (const policyName of policyNames) {
+      throwIfDeadlineExpired();
       try {
         await this.iamClient.send(
           new DeleteRolePolicyCommand({
@@ -423,6 +427,7 @@ export async function removeFromStackOwnInstanceProfiles(
 ): Promise<void> {
   const { value: v } = log;
   for (const holder of holders) {
+    throwIfDeadlineExpired();
     try {
       await this.iamClient.send(
         new RemoveRoleFromInstanceProfileCommand({

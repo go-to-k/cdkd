@@ -60,6 +60,7 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { CognitoUserPoolProvider } from '../cognito-provider.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * Build the SDK `Policies` input from the CFn `Policies` blob. Both
@@ -470,9 +471,17 @@ export async function create(
       // auxiliary call's, not this pool's name collision (#3826).
       markAuxiliaryFailure(error, logicalId);
       try {
-        await this.getClient().send(new DeleteUserPoolCommand({ UserPoolId: createdUserPoolId }));
-        retractCreatedResource(logicalId, resourceType, createdUserPoolId);
-        this.logger.debug(`Rolled back partially-created Cognito User Pool ${createdUserPoolId}`);
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        const createdUserPoolIdNow = createdUserPoolId;
+        await continueAfterDeadline(async () => {
+          await this.getClient().send(
+            new DeleteUserPoolCommand({ UserPoolId: createdUserPoolIdNow })
+          );
+          retractCreatedResource(logicalId, resourceType, createdUserPoolIdNow);
+          this.logger.debug(
+            `Rolled back partially-created Cognito User Pool ${createdUserPoolIdNow}`
+          );
+        });
       } catch (rollbackError) {
         poolLeftBehind = true;
         // The class at warn, AWS's text at debug (go-to-k/cdkd#2319): a

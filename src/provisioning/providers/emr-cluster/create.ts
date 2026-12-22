@@ -49,6 +49,7 @@ import {
   runJobFlowLatch,
   clustersCreatedByThisProcess,
 } from './shared.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 function wrapEmrClusterCreateError(
   provider: EMRClusterProvider,
@@ -276,15 +277,19 @@ export async function create(
     let survivorId: string | undefined;
     if (clusterId !== undefined) {
       try {
-        await this.getClient().send(
-          new SetTerminationProtectionCommand({
-            JobFlowIds: [clusterId],
-            TerminationProtected: false,
-          })
-        );
-        await this.getClient().send(new TerminateJobFlowsCommand({ JobFlowIds: [clusterId] }));
-        retractCreatedResource(logicalId, resourceType, clusterId);
-        this.logger.warn(`Rolled back partially-created EMR Cluster ${clusterId}`);
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        const clusterIdNow = clusterId;
+        await continueAfterDeadline(async () => {
+          await this.getClient().send(
+            new SetTerminationProtectionCommand({
+              JobFlowIds: [clusterIdNow],
+              TerminationProtected: false,
+            })
+          );
+          await this.getClient().send(new TerminateJobFlowsCommand({ JobFlowIds: [clusterIdNow] }));
+          retractCreatedResource(logicalId, resourceType, clusterIdNow);
+          this.logger.warn(`Rolled back partially-created EMR Cluster ${clusterIdNow}`);
+        });
       } catch (cleanupError) {
         survivorId = clusterId;
         const cleanupHead = `Failed to roll back partially-created EMR Cluster ${clusterId}: `;

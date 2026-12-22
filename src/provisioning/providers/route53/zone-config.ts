@@ -16,6 +16,7 @@ import type { UpdateContext } from '../../../types/resource.js';
 import { declaredVpcIds, sentence } from './shared.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export async function applyHostedZoneTags(
   this: Route53Provider,
@@ -263,6 +264,7 @@ export async function deleteQueryLoggingConfigForZone(
     );
     const configs = listResponse.QueryLoggingConfigs ?? [];
     for (const config of configs) {
+      throwIfDeadlineExpired();
       if (config.Id) {
         // Set before the call: a failure is swallowed and the delete may still have landed.
         const before = progress?.stripped;
@@ -316,6 +318,7 @@ export async function syncVPCAssociations(
       if (!currentVpcIds.has(vpcId)) {
         this.logger.debug(`Associating VPC ${vpcId} with hosted zone ${zoneId}`);
         marks?.markUnsettled?.('VPCs');
+        throwIfDeadlineExpired();
         const associated = await this.getClient().send(
           new AssociateVPCWithHostedZoneCommand({
             HostedZoneId: zoneId,
@@ -338,6 +341,7 @@ export async function syncVPCAssociations(
       if (vpc.VPCId && previousVpcIds.has(vpc.VPCId) && !desiredVpcIds.has(vpc.VPCId)) {
         this.logger.debug(`Disassociating VPC ${vpc.VPCId} from hosted zone ${zoneId}`);
         marks?.markUnsettled?.('VPCs');
+        throwIfDeadlineExpired();
         const disassociated = await this.getClient().send(
           new DisassociateVPCFromHostedZoneCommand({
             HostedZoneId: zoneId,
@@ -361,6 +365,9 @@ export async function syncVPCAssociations(
           log
         );
       }
+      // go-to-k/cdkd#8837: the wait warns and returns at the deadline (its own
+      // outcome); the operation's next write is what stops there.
+      throwIfDeadlineExpired();
     }
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;

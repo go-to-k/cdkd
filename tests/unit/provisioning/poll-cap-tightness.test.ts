@@ -148,7 +148,10 @@ describe('provider poll-loop cap tightness (#1175 / #1176)', () => {
     // not match this regex at all — that evasion is closed by the raw-count
     // reconciliation below, which counts every `waitUntil*(` occurrence and
     // fails when the two counters diverge.
-    const callSite = /waitUntil\w+\(\s*(?:\/\/[^\n]*\n\s*)*\{([\s\S]*?)\}\s*,/g;
+    // The config may also sit inside `deadlineWaiterConfig(` (#8837), closed
+    // by `})` or by `}, <caller signal>)` before the input argument.
+    const callSite =
+      /waitUntil\w+\(\s*(?:\/\/[^\n]*\n\s*)*(?:deadlineWaiterConfig\(\s*(?:\/\/[^\n]*\n\s*)*)?\{([\s\S]*?)\}\s*(?:,\s*[\w.?]+\s*,?\s*\)|\))?\s*,/g;
     const rawCallSite = /waitUntil\w+\(/g;
     let rawCallSites = 0;
 

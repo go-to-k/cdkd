@@ -22,15 +22,25 @@ const { mockSend, deadline, interrupt } = vi.hoisted(() => ({
   mockSend: vi.fn(),
   deadline: { remainingMs: Number.POSITIVE_INFINITY, expired: false },
   // Raised after this many isInterrupted() reads (Infinity: never).
-  interrupt: { after: Number.POSITIVE_INFINITY, reads: 0 },
+  interrupt: { after: Number.POSITIVE_INFINITY, reads: 0, deferred: 0 },
 }));
 
 vi.mock('../../../src/provisioning/interrupt-watch.js', async (importOriginal) => {
   const actual = (await importOriginal()) as typeof import('../../../src/provisioning/interrupt-watch.js');
   return {
     ...actual,
+    // Inside runSwap's deferral a watch never fires, as the real one.
+    deferInterrupts: <T,>(fn: () => T): T => {
+      interrupt.deferred++;
+      const out = fn();
+      // The caller handles `out`'s rejection; this derived one is swallowed.
+      Promise.resolve(out)
+        .finally(() => interrupt.deferred--)
+        .catch(() => undefined);
+      return out;
+    },
     startInterruptWatch: (what: string) => ({
-      isInterrupted: () => ++interrupt.reads > interrupt.after,
+      isInterrupted: () => interrupt.deferred === 0 && ++interrupt.reads > interrupt.after,
       onInterrupted: () => new actual.InterruptedWaitError(what),
       dispose: () => undefined,
     }),
@@ -220,6 +230,7 @@ beforeEach(() => {
   deadline.expired = false;
   interrupt.after = Number.POSITIVE_INFINITY;
   interrupt.reads = 0;
+  interrupt.deferred = 0;
   delete process.env['CDKD_NO_WAIT'];
   world = { states: ['running'] };
   install();
@@ -532,9 +543,10 @@ describe('what counts as a change', () => {
 });
 
 describe('fix round (#5457 review)', () => {
-  it('Ctrl-C during the stop wait passes the InterruptedWaitError through and names the start command', async () => {
-    world.states = ['running', 'running', 'stopping'];
-    interrupt.after = 0; // the first read inside the stop wait
+  // go-to-k/cdkd#8837: the stop, the change and the start are one swap.
+  it('Ctrl-C right after the stop waits it out and starts the instance again, unchanged', async () => {
+    world.states = ['running', 'running', 'stopped', 'pending', 'running'];
+    interrupt.after = 1; // runSwap's check after the stop was accepted
     const err = await update({ ...BASE, InstanceType: 't3.micro' }).then(
       () => undefined,
       (e: unknown) => e
@@ -543,8 +555,62 @@ describe('fix round (#5457 review)', () => {
     // adds no wrap of its own (update()'s shared wrapper keeps the cause).
     expect(isInterruptedWaitError(err)).toBe(true);
     expect((err as Error).message).not.toContain('Failed to update EC2 Instance');
-    expect(mutatingCalls().map((c) => c.name)).toEqual(['StopInstancesCommand']);
-    expect(logs.warn.mock.calls.flat().join('\n')).toContain('aws ec2 start-instances');
+    expect(mutatingCalls().map((c) => c.name)).toEqual(['StopInstancesCommand', 'StartInstancesCommand']);
+    expect(logs.warn.mock.calls.flat().join('\n')).toContain('cdkd started it again');
+  });
+
+  it('Ctrl-C while the change runs finishes it, then passes the interrupt through', async () => {
+    world.states = ['running', 'running', 'stopped', 'pending', 'running'];
+    interrupt.after = 2; // the first read after the swap
+    const err = await update({ ...BASE, InstanceType: 't3.micro' }).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(isInterruptedWaitError(err)).toBe(true);
+    expect(mutatingCalls().map((c) => c.name)).toEqual([
+      'StopInstancesCommand',
+      'ModifyInstanceAttributeCommand',
+      'StartInstancesCommand',
+    ]);
+  });
+
+  // T7-2: the swap's caller checks Ctrl-C once the swap is whole, before the
+  // running-state wait reads anything.
+  it('a Ctrl-C during the swap stops right after the start, before the running wait', async () => {
+    world.states = ['running', 'running', 'stopped', 'pending', 'running'];
+    interrupt.after = 2; // the first read after the swap
+    const err = await update({ ...BASE, InstanceType: 't3.micro' }).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(isInterruptedWaitError(err)).toBe(true);
+    expect(mutatingCalls().map((c) => c.name)).toEqual([
+      'StopInstancesCommand',
+      'ModifyInstanceAttributeCommand',
+      'StartInstancesCommand',
+    ]);
+    const names = mockSend.mock.calls.map((c) => (c[0] as object).constructor.name);
+    const start = names.lastIndexOf('StartInstancesCommand');
+    expect(start).toBeGreaterThan(-1);
+    expect(names.slice(start + 1)).toEqual([]);
+  });
+
+  // With no running wait after the start, only the swap's own finish reports
+  // the Ctrl-C: the update must not read as done.
+  it('under --no-wait, a Ctrl-C during the swap is reported once the swap is whole', async () => {
+    process.env['CDKD_NO_WAIT'] = 'true';
+    world.states = ['running', 'running', 'stopped', 'pending'];
+    interrupt.after = 2; // the first read after the swap
+    const err = await update({ ...BASE, InstanceType: 't3.micro' }).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(isInterruptedWaitError(err)).toBe(true);
+    expect(mutatingCalls().map((c) => c.name)).toEqual([
+      'StopInstancesCommand',
+      'ModifyInstanceAttributeCommand',
+      'StartInstancesCommand',
+    ]);
   });
 
   it('a failed final start warns, and the rollback that follows starts the instance again', async () => {
@@ -789,7 +855,7 @@ describe('parent review round (#5457)', () => {
     ]);
   });
 
-  it('a modify failing at the deadline leaves the instance stopped and says so', async () => {
+  it('a modify failing at the deadline still starts the instance it stopped (#8837)', async () => {
     world.states = ['running', 'running', 'stopped'];
     world.failModify = () => {
       deadline.expired = true;
@@ -800,9 +866,10 @@ describe('parent review round (#5457)', () => {
     expect(mutatingCalls().map((c) => c.name)).toEqual([
       'StopInstancesCommand',
       'ModifyInstanceAttributeCommand',
+      'StartInstancesCommand',
     ]);
     expect(logs.warn.mock.calls.flat().join('\n')).toMatch(
-      /is stopped, with its previous settings; cdkd did not start it again\. Start it with: aws ec2 start-instances/
+      /change failed after instance .* was stopped; cdkd started it again, with its previous settings\./
     );
   });
 

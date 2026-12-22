@@ -43,7 +43,7 @@ export class RdsAuroraStack extends cdk.Stack {
 
     const cluster = new rds.DatabaseCluster(this, 'AuroraCluster', {
       engine: rds.DatabaseClusterEngine.auroraMysql({
-        version: rds.AuroraMysqlEngineVersion.VER_3_08_0,
+        version: rds.AuroraMysqlEngineVersion.VER_3_10_0,
       }),
       serverlessV2MinCapacity: 0.5,
       serverlessV2MaxCapacity: 1,

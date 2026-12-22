@@ -5,6 +5,7 @@
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IdLogSink } from './id-log.js';
 import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifier.js';
@@ -236,6 +237,8 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
+        // go-to-k/cdkd#8837: the read may have crossed --resource-timeout.
+        throwIfDeadlineExpired();
         try {
           result = await input.resend(
             removals.size === 0

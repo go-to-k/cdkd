@@ -61,7 +61,11 @@ import {
   vpcIpamReleaseWait,
 } from './common.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { sleepWithinDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  sleepWithinDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { markNotGone } from '../../not-gone.js';
 import {
   immutablePropertyChange,
@@ -330,11 +334,14 @@ export async function createVpc(
       }
     } catch (innerError) {
       try {
-        await this.ec2Client.send(new DeleteVpcCommand({ VpcId: vpcId }));
-        retractCreatedResource(logicalId, resourceType, vpcId);
-        this.logger.debug(
-          `Cleaned up partially-created VPC ${logicalId} (${vpcId}) after wiring failure`
-        );
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        await continueAfterDeadline(async () => {
+          await this.ec2Client.send(new DeleteVpcCommand({ VpcId: vpcId }));
+          retractCreatedResource(logicalId, resourceType, vpcId);
+          this.logger.debug(
+            `Cleaned up partially-created VPC ${logicalId} (${vpcId}) after wiring failure`
+          );
+        });
       } catch (cleanupError) {
         leftBehindId = vpcId;
         const cleanupHead = `Failed to clean up partially-created VPC ${logicalId} (${vpcId}): `;
@@ -543,6 +550,7 @@ export async function deleteVpc(
 
   const maxAttempts = 10;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.ec2Client.send(new DeleteVpcCommand({ VpcId: physicalId }));
       this.logger.debug(`Successfully deleted VPC ${logicalId}`);

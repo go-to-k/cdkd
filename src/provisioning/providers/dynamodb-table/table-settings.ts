@@ -14,7 +14,11 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { planTagDiff, tagPlanWarning } from '../../tag-list.js';
 import { coerceCfnInteger } from '../../config-shape.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineRetrySleep,
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import {
   isTtlAlreadyDisabled,
@@ -263,7 +267,10 @@ export async function retryOnTransientControlPlane<T>(
   // which every table of the deploy shares: it keeps the doubling backoff,
   // so a busy account is not polled every 2 s.
   let limitBackoffMs = TRANSIENT_CONTROL_PLANE_RETRY_MS;
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
+    // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await op();
     } catch (error) {
@@ -283,10 +290,11 @@ export async function retryOnTransientControlPlane<T>(
         budgetMs - waitedMs
       );
       if (!transient || delayMs <= 0) throw error;
+      lastRefusal = error;
       if (quotaLimited) limitBackoffMs = Math.min(limitBackoffMs * 2, 30000);
       const retryLine = `Transient error on "${label}" (attempt ${attempt}, ${waitedMs / 1000}s of ${budgetMs / 1000}s waited): ${msg} — retrying in ${delayMs}ms`;
       this.logger.debug(options.maskSecrets ? options.maskSecrets(retryLine) : retryLine);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await deadlineRetrySleep(delayMs, error);
       waitedMs += delayMs;
       if (options.stopAtDeadline && enclosingDeadlineRemainingMs() <= 0) throw error;
     }

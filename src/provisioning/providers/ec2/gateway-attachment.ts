@@ -23,6 +23,8 @@ import type {
 import { safeMsg } from '../../../utils/display-safe.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
+import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import { startInterruptWatch } from '../../interrupt-watch.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import { isEc2NotFoundCode, isNamedError } from './common.js';
@@ -162,43 +164,52 @@ export async function waitForVpnGatewayAttachment(
   let redetachSent = false;
   let delay = 2000;
   let last = 'unknown';
-  for (;;) {
-    // Check every entry for this VPC: an old `detached` one can sit beside the current one.
-    let states: string[];
-    try {
-      const resp = await this.ec2Client.send(
-        new DescribeVpnGatewaysCommand({ VpnGatewayIds: [vpnGatewayId] })
-      );
-      states = (resp.VpnGateways?.[0]?.VpcAttachments ?? [])
-        .filter((a) => a.VpcId === vpcId)
-        .map((a) => String(a.State));
-    } catch (error) {
-      if (target === 'detached' && isEc2NotFoundCode(error)) return;
-      throw error;
-    }
-    if (target === 'attached' && states.includes('attached')) return;
-    if (target === 'detached' && states.every((st) => st === 'detached')) return;
-    // A detach refused as `IncorrectState` while `attaching` never took, so resend it once the
-    // state is `attached`.
-    if (target === 'detached' && redetach && !redetachSent && states.includes('attached')) {
-      redetachSent = true;
+  // go-to-k/cdkd#8837: a gateway swap's recovery chains these waits past the
+  // deadline, so Ctrl-C stops each one.
+  const watch = startInterruptWatch(`VPCGatewayAttachment ${logicalId} gateway ${target} wait`);
+  try {
+    for (;;) {
+      if (watch.isInterrupted()) throw watch.onInterrupted();
+      // Check every entry for this VPC: an old `detached` one can sit beside the current one.
+      let states: string[];
       try {
-        await redetach();
+        const resp = await this.ec2Client.send(
+          new DescribeVpnGatewaysCommand({ VpnGatewayIds: [vpnGatewayId] })
+        );
+        states = (resp.VpnGateways?.[0]?.VpcAttachments ?? [])
+          .filter((a) => a.VpcId === vpcId)
+          .map((a) => String(a.State));
       } catch (error) {
-        if (!isNamedError(error, VPN_DETACH_IN_PROGRESS_ERRORS) && !isEc2NotFoundCode(error)) {
-          throw error;
+        if (target === 'detached' && isEc2NotFoundCode(error)) return;
+        throw error;
+      }
+      if (target === 'attached' && states.includes('attached')) return;
+      if (target === 'detached' && states.every((st) => st === 'detached')) return;
+      // A detach refused as `IncorrectState` while `attaching` never took, so resend it once the
+      // state is `attached`.
+      if (target === 'detached' && redetach && !redetachSent && states.includes('attached')) {
+        redetachSent = true;
+        throwIfDeadlineExpired(); // go-to-k/cdkd#8837: the read may have crossed it
+        try {
+          await redetach();
+        } catch (error) {
+          if (!isNamedError(error, VPN_DETACH_IN_PROGRESS_ERRORS) && !isEc2NotFoundCode(error)) {
+            throw error;
+          }
         }
       }
+      last = states.length === 0 ? 'absent' : states.join(', ');
+      if (Date.now() - started >= waitMs) {
+        throw new Error(
+          `VPN gateway ${vpnGatewayId} attachment to ${vpcId} did not reach '${target}' within ` +
+            `${waitMs / 60000} minutes (last state: ${last}) for ${logicalId}`
+        );
+      }
+      await this.sleep(delay);
+      delay = Math.min(delay * 2, 10000);
     }
-    last = states.length === 0 ? 'absent' : states.join(', ');
-    if (Date.now() - started >= waitMs) {
-      throw new Error(
-        `VPN gateway ${vpnGatewayId} attachment to ${vpcId} did not reach '${target}' within ` +
-          `${waitMs / 60000} minutes (last state: ${last}) for ${logicalId}`
-      );
-    }
-    await this.sleep(delay);
-    delay = Math.min(delay * 2, 10000);
+  } finally {
+    watch.dispose();
   }
 }
 
@@ -328,6 +339,8 @@ export async function attachVpcGateway(
   onAttachSent?: () => void
 ): Promise<void> {
   if (!(await this.isGatewayAttached(kind, gatewayId, vpcId))) {
+    // go-to-k/cdkd#8837: the read may have crossed the deadline.
+    throwIfDeadlineExpired();
     if (kind === 'igw') {
       await this.ec2Client.send(
         new AttachInternetGatewayCommand({ VpcId: vpcId, InternetGatewayId: gatewayId })
@@ -353,7 +366,9 @@ export async function detachVpcGateway(
   logicalId: string,
   resourceType: string,
   physicalId: string,
-  expectedRegion: string | undefined
+  expectedRegion: string | undefined,
+  /** Called once the gateway is detaching: the detach went out, or was already under way. */
+  onDetachSent?: () => void
 ): Promise<void> {
   const isVpnGateway = kind === 'vgw';
   let detachRefusedAsIncorrectState = false;
@@ -371,10 +386,13 @@ export async function detachVpcGateway(
         description: `${isVpnGateway ? 'DetachVpnGateway' : 'DetachInternetGateway'} ${logicalId} (${gatewayId} from ${vpcId})`,
       }
     );
+    onDetachSent?.();
   } catch (error) {
     // Match only these errors: a looser match waits out the full cap on a still-attached gateway
     // and hides the real refusal.
     if (isVpnGateway && isNamedError(error, VPN_DETACH_IN_PROGRESS_ERRORS)) {
+      // Nothing this call sent was taken: the detach counts as sent only once
+      // the re-sent one below is (go-to-k/cdkd#8837).
       detachRefusedAsIncorrectState = true;
       this.logger.debug(
         safeMsg`DetachVpnGateway ${logicalId}: attachment not detachable now, waiting`
@@ -399,16 +417,25 @@ export async function detachVpcGateway(
       'detached',
       logicalId,
       detachRefusedAsIncorrectState
-        ? () =>
-            this.ec2Client.send(
+        ? async () => {
+            await this.ec2Client.send(
               new DetachVpnGatewayCommand({ VpnGatewayId: gatewayId, VpcId: vpcId })
-            )
+            );
+            onDetachSent?.();
+          }
         : undefined
     );
+    // The gateway came off after an `IncorrectState` (the re-sent detach
+    // itself refused as in progress): the VPC lost it, so it counts as sent.
+    if (detachRefusedAsIncorrectState) onDetachSent?.();
   }
 }
 
-/** Never throws: the swap's own error is the one the caller reports. */
+/**
+ * Never throws: the swap's own error is the one the caller reports. The caller
+ * runs it past the per-resource `--resource-timeout` (go-to-k/cdkd#8837): it
+ * undoes this swap's changes.
+ */
 export async function recoverFailedGatewaySwap(
   this: EC2Provider,
   swap: {
@@ -531,7 +558,7 @@ export async function updateVpcGatewayAttachment(
         attributes: vpcGatewayAttachmentAttributes(desired.kind),
       };
     }
-    const detachOld = async (): Promise<void> => {
+    const detachOld = async (accepted?: () => void): Promise<void> => {
       if (oldGatewayId === undefined) return;
       // AWS refuses to detach a gateway that is not attached; a VPN gateway still `detaching` is
       // waited out.
@@ -541,6 +568,7 @@ export async function updateVpcGatewayAttachment(
         }
         return;
       }
+      // The detach's retry checks the deadline before it sends (go-to-k/cdkd#8837).
       await this.detachVpcGateway(
         recorded.kind,
         oldGatewayId,
@@ -548,36 +576,43 @@ export async function updateVpcGatewayAttachment(
         logicalId,
         resourceType,
         physicalId,
-        context?.expectedRegion
+        context?.expectedRegion,
+        accepted
       );
     };
     let newAttachSent = false;
-    const attachNew = (): Promise<void> =>
+    const attachNew = (accepted?: () => void): Promise<void> =>
       this.attachVpcGateway(desired.kind, desired.gatewayId, vpcId, logicalId, () => {
         newAttachSent = true;
+        accepted?.();
       });
 
-    try {
-      if (recorded.kind !== desired.kind) {
-        await attachNew();
-        await detachOld();
-      } else {
-        await detachOld();
-        await attachNew();
-      }
-    } catch (swapError) {
-      await this.recoverFailedGatewaySwap({
-        logicalId,
-        resourceType,
-        physicalId: newPhysicalId,
-        vpcId,
-        desired,
-        old: oldGatewayId === undefined ? undefined : { kind: recorded.kind, id: oldGatewayId },
-        newAttachSent,
-        expectedRegion: context?.expectedRegion,
-      });
-      throw swapError;
-    }
+    // go-to-k/cdkd#8837: the VPC holds both gateways, or neither, between
+    // the two steps; once the first went out, the second (or, on a failure
+    // or Ctrl-C, the recovery putting the old gateway back) runs to its end.
+    // A whole swap is reported done even past the deadline or a Ctrl-C: only
+    // the result records the new gateway, which a destroy must detach.
+    const sameKind = recorded.kind === desired.kind;
+    await runSwap({
+      what: `VPCGatewayAttachment ${logicalId} gateway swap`,
+      first: (accepted) => (sameKind ? detachOld(accepted) : attachNew(accepted)),
+      // A first half that changed nothing (the old gateway already off)
+      // leaves the second as ordinary work; its accepted write still has a
+      // failure after it recovered (detach the new one, put the old back).
+      second: (_first, accepted) => (sameKind ? attachNew(accepted) : detachOld(accepted)),
+      callerFinishes: true,
+      recover: () =>
+        this.recoverFailedGatewaySwap({
+          logicalId,
+          resourceType,
+          physicalId: newPhysicalId,
+          vpcId,
+          desired,
+          old: oldGatewayId === undefined ? undefined : { kind: recorded.kind, id: oldGatewayId },
+          newAttachSent,
+          expectedRegion: context?.expectedRegion,
+        }),
+    });
     this.logger.debug(
       safeMsg`Swapped VPCGatewayAttachment ${logicalId} in place: ${physicalId} -> ${newPhysicalId}`
     );

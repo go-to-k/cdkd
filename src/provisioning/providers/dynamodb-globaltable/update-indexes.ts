@@ -44,6 +44,7 @@ import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
 import type { UpdatePhaseTableResult } from './update-table.js';
 import type { UpdatePhaseReplicasResult } from './update-replicas.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * `updateInScope`, phase 4 of 4 (moved verbatim): the GSI diff, the index
@@ -241,6 +242,7 @@ export async function updatePhaseIndexes(
     if (prev.IndexName) previousSdkByName.set(prev.IndexName, prev);
   }
   for (const gsi of gsiDiff.removed) {
+    throwIfDeadlineExpired();
     if (!gsi.IndexName) continue;
     const gsiUpdate: GlobalSecondaryIndexUpdate = {
       Delete: { IndexName: gsi.IndexName },
@@ -250,6 +252,7 @@ export async function updatePhaseIndexes(
       `Sending UpdateTable GlobalSecondaryIndexUpdates Delete for index ` +
         `${maskSecrets(gsi.IndexName)} on ${physicalId}`
     );
+    throwIfDeadlineExpired();
     await this.dynamoDBClient.send(
       new UpdateTableCommand({
         TableName: physicalId,
@@ -265,6 +268,7 @@ export async function updatePhaseIndexes(
     );
   }
   for (const gsi of gsiDiff.added) {
+    throwIfDeadlineExpired();
     if (!gsi.IndexName || !gsi.KeySchema || !gsi.Projection) continue;
     const addedWarmToSend = this.warmThroughputForSend(
       gsi.IndexName,
@@ -304,6 +308,7 @@ export async function updatePhaseIndexes(
       `Sending UpdateTable GlobalSecondaryIndexUpdates Create for index ` +
         `${maskSecrets(gsi.IndexName ?? '')} on ${physicalId}`
     );
+    throwIfDeadlineExpired();
     await this.dynamoDBClient.send(
       new UpdateTableCommand({
         TableName: physicalId,
@@ -322,6 +327,7 @@ export async function updatePhaseIndexes(
     );
   }
   for (const gsi of gsiDiff.modified) {
+    throwIfDeadlineExpired();
     // Explicit `typeof` rather than truthiness: an unresolved-intrinsic
     // `IndexName` is a truthy OBJECT, and everything downstream (the
     // declaration map, `previousSdkByName`) is keyed by string. Such an
@@ -489,6 +495,7 @@ export async function updatePhaseIndexes(
       `Sending UpdateTable GlobalSecondaryIndexUpdates Update for index ` +
         `${maskSecrets(gsi.IndexName ?? '')} on ${physicalId}`
     );
+    throwIfDeadlineExpired();
     await this.dynamoDBClient.send(
       new UpdateTableCommand({
         TableName: physicalId,

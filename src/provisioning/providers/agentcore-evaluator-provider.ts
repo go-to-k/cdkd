@@ -616,6 +616,7 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
         () => this.client.send(new DeleteEvaluatorCommand({ evaluatorId })),
         logicalId,
         {
+          stopAtResourceDeadline: true,
           ...CONCURRENT_DELETE_RETRY,
           isRetryable: (_text, error) => isConcurrentEvaluatorDelete(error),
           logger: createMaskedRetryLogger(this.logger, maskSecrets),
