@@ -194,6 +194,41 @@ describe('reversing a delete-first replacement (go-to-k/cdkd#4690)', () => {
     expect([...m.live]).toEqual(['listener-new']);
   });
 
+  it.each([true, false])(
+    "hands the old record's AWS reading to every create call (delete-first %s, #8877)",
+    async (deleteFirst) => {
+      const m = portModel();
+      const seen: [string, unknown][] = [];
+      const capture =
+        (name: string) =>
+        (...args: unknown[]): void => {
+          seen.push([name, (args[3] as Record<string, unknown>)['restoredObservedProperties']]);
+        };
+      (m.provider as Record<string, unknown>)['refuseCreate'] = capture('refuseCreate');
+      (m.provider as Record<string, unknown>)['refuseCreateAfterReads'] = async (
+        ...args: unknown[]
+      ) => capture('refuseCreateAfterReads')(...args);
+      const create = m.provider.create.getMockImplementation() as () => Promise<never>;
+      m.provider.create.mockImplementation((async (...args: unknown[]) => {
+        capture('create')(...args);
+        return create();
+      }) as never);
+      const reading = { BillingMode: 'PAY_PER_REQUEST' };
+      const replaced = op(deleteFirst);
+      replaced.previousState = { ...replaced.previousState!, observedProperties: reading };
+      await replayRollback(
+        [replaced],
+        { Listener: rec('listener-new', { provisionedBy: 'sdk' }) },
+        'S',
+        m.ctx
+      );
+      expect(seen.map(([name]) => name)).toEqual(
+        deleteFirst ? ['refuseCreate', 'refuseCreateAfterReads', 'create'] : ['create']
+      );
+      for (const [, observed] of seen) expect(observed).toEqual(reading);
+    }
+  );
+
   it('deletes the new resource once the read-side pre-flight passes, in the create scope', async () => {
     const m = portModel();
     const scopes: unknown[] = [];

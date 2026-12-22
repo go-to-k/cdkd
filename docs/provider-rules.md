@@ -1795,6 +1795,11 @@ bundle. cdkd resends both write-only source fields, so this
 removal is allowed only with the S3 bucket and key still declared.
 The same condition applies to the template restored during rollback.
 The Glue data quality ruleset `ClientToken` can be omitted after creation.
+Removing `After` from an SES receipt rule moves the rule to the head of its
+rule set, as CloudFormation does: an `update-step-cfn-parity` row is applied by
+a step after the Cloud Control update, here `ses:SetReceiptRulePosition`
+(`src/provisioning/cloud-control/ses-receipt-rule-position.ts`). If that call
+fails, the update fails.
 A Service Catalog product or constraint can drop its request language
 (`AcceptLanguage`). A product can also drop `ReplaceProvisioningArtifacts`.
 For each product option, adding v2 during removal preserved the v1 artifact ID.
@@ -1929,7 +1934,10 @@ Service Catalog provisioned product's or a virtual MFA device's `Tags`). A
 later read that holds the key wins. A key no entry names whose
 `observedProperties` lacks it only warns: that bag may come from a read after
 an update that never sent the key, or from a refresh, drift accept or import,
-where AWS may simply hold no value. Neither: a recorded value equal to the
+where AWS may simply hold no value. A row of `CC_READBACK_OMITTED_REMOVALS`
+needs no proof from the record: a removal CloudFormation is measured to fail
+is refused, and one it completes while AWS never showed the value deploys with
+a warning that names the read to check (#8874). Neither: a recorded value equal to the
 schema `default` (`TOP_LEVEL_DEFAULTS`), an empty value, a key outside the
 type's registry schema, a reviewed request-only argument
 (`CC_READBACK_OMITTED_ACCEPTED`), and a key a write-only, required or

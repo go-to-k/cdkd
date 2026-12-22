@@ -263,6 +263,28 @@ describe('withPendingRemovalReadds (go-to-k/cdkd#8509)', () => {
   });
 });
 
+// go-to-k/cdkd#8877: the previous side of an unsettled name is a reading of AWS,
+// so a provider needs the record's own value to know what a template declared.
+describe('an SDK-route deploy retrying an unsettled property (go-to-k/cdkd#8877)', () => {
+  it('hands the provider the value the record holds beside the reading that replaces it', async () => {
+    const run = await deploy({
+      record: {
+        provisionedBy: 'sdk',
+        properties: { DeliveryStreamName: 'stream', [TYPE_NOTE]: 'declared' },
+        unsettledProperties: [TYPE_NOTE],
+      } as Partial<ResourceState>,
+      template: templateOf({ DeliveryStreamName: 'stream' }),
+      update: ok,
+      live: () => ({ [TYPE_NOTE]: 'live' }),
+      route: 'sdk',
+    });
+    expect(run.calls[0]?.prev[TYPE_NOTE]).toBe('live');
+    expect(names(run)).toEqual([TYPE_NOTE]);
+    expect(run.calls[0]?.context?.unsettledRecordedValues).toEqual({ [TYPE_NOTE]: 'declared' });
+    expect(keys(run)).toEqual([]);
+  });
+});
+
 describe('stampRemovalShownKeys (go-to-k/cdkd#8509)', () => {
   const target = (type: string, properties: Record<string, unknown>): ResourceState =>
     ({ physicalId: 'p', resourceType: type, properties, attributes: {}, dependencies: [] }) as ResourceState;

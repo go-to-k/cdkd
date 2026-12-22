@@ -81,6 +81,8 @@ const PP_BASE = {
 /** What Cloud Control's GetResource returned for the measured product: no Tags. */
 const PP_READBACK = { ...PP_BASE, ProvisionedProductId: 'pp-1', PathId: 'lpv3-1' };
 const MFA = 'AWS::IAM::VirtualMFADevice';
+/** No measured outcome, so only the record's own proof refuses (a measured failure needs none, #8874). */
+const UNMEASURED = 'AWS::Unmeasured::Type';
 const MFA_BASE = { VirtualMfaDeviceName: 'mfa', Users: ['u'] };
 /** The measured device's whole read model. */
 const MFA_READBACK = { Path: '/', SerialNumber: 'arn:mfa', VirtualMfaDeviceName: 'mfa' };
@@ -231,8 +233,8 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
     ['the record is an SDK provider', { provisionedBy: 'sdk' as const, ccReadModelOmittedKeys: ['Tags'] }],
   ])('deploys the removal when %s', async (_name, extra) => {
     const p = provider();
-    const engine = makeEngine(p, backend({ R: record(MFA, { ...MFA_BASE, Tags: TAGS }, extra) }));
-    await engine.deploy(STACK, template(MFA, MFA_BASE));
+    const engine = makeEngine(p, backend({ R: record(UNMEASURED, { ...MFA_BASE, Tags: TAGS }, extra) }));
+    await engine.deploy(STACK, template(UNMEASURED, MFA_BASE));
     expect(p['update']).toHaveBeenCalledTimes(1);
   });
 
@@ -243,12 +245,12 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
     // A refreshed / drift-accepted / imported read-back: no own-write key list.
     const engine = makeEngine(
       p,
-      backend({ R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK }) })
+      backend({ R: record(UNMEASURED, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK }) })
     );
-    await engine.deploy(STACK, template(MFA, MFA_BASE));
+    await engine.deploy(STACK, template(UNMEASURED, MFA_BASE));
     expect(p['update']).toHaveBeenCalledTimes(1);
     const lines = warn.mock.calls.map((call) => String(call[0]));
-    expect(lines.some((l) => l.includes(`R (${MFA}): Tags is removed from the template`) && l.includes('go-to-k/cdkd#8171'))).toBe(true);
+    expect(lines.some((l) => l.includes(`R (${UNMEASURED}): Tags is removed from the template`) && l.includes('go-to-k/cdkd#8171'))).toBe(true);
     expect(lines.join('\n')).not.toContain('secret-team-name');
   });
 
@@ -303,13 +305,13 @@ describe("cdkd diff blocks on the same rows (#8171)", () => {
   it('warns, never blocks, in the preview when only an unstamped observed bag lacks the key', () => {
     const route = vi.fn().mockReturnValue({ provisionedBy: 'cc-api' });
     const { blocking, warnings } = previewTypeAndServiceTokenRefusals(
-      new Map([['R', change]]),
-      { R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK }) },
+      new Map([['R', { ...change, resourceType: UNMEASURED }]]),
+      { R: record(UNMEASURED, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK }) },
       (t) => t,
       route
     );
     expect(blocking).toEqual([]);
-    expect(warnings.join('\n')).toContain(`R (${MFA}): Tags is removed from the template`);
+    expect(warnings.join('\n')).toContain(`R (${UNMEASURED}): Tags is removed from the template`);
   });
 
   it('blocks through computeStackDiff and the real registry route', async () => {
@@ -388,17 +390,17 @@ describe('the own-write read-back key list (ccReadModelOmittedKeys, #8171)', () 
       Promise.resolve({ physicalId, wasReplaced: false, attributes: {}, sentTopLevelKeys: ['Users'] })
     );
     const b = backend({
-      R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: { ...MFA_READBACK, Users: ['u'] }, ccReadModelOmittedKeys: [] }),
+      R: record(UNMEASURED, { ...MFA_BASE, Tags: TAGS }, { observedProperties: { ...MFA_READBACK, Users: ['u'] }, ccReadModelOmittedKeys: [] }),
     });
     await makeEngine(p, b, { captureObservedState: true }).deploy(
       STACK,
-      template(MFA, { ...MFA_BASE, Users: ['u2'], Tags: TAGS })
+      template(UNMEASURED, { ...MFA_BASE, Users: ['u2'], Tags: TAGS })
     );
     const after = savedRecord(b);
     expect(after.ccReadModelOmittedKeys).toEqual([]);
     // The next deploy removes Tags: deployed, not refused.
     const p2 = provider();
-    await makeEngine(p2, backend({ R: after })).deploy(STACK, template(MFA, { ...MFA_BASE, Users: ['u2'] }));
+    await makeEngine(p2, backend({ R: after })).deploy(STACK, template(UNMEASURED, { ...MFA_BASE, Users: ['u2'] }));
     expect(p2['update']).toHaveBeenCalledTimes(1);
   });
 

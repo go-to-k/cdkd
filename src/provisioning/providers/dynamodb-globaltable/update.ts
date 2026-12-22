@@ -28,7 +28,10 @@ import {
 
 import { guardIndexReplacements } from '../../dynamodb-index-names.js';
 import { vectorIndexesShapeDetail } from '../../dynamodb-vector-indexes.js';
-import { protectedReplacementAdvice } from '../../replacement-protection-advice.js';
+import {
+  pasteableAwsCommand,
+  protectedReplacementAdvice,
+} from '../../replacement-protection-advice.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
 import {
@@ -52,7 +55,13 @@ import {
   extractLocalDeletionProtection,
   replicaKeyBlocks,
 } from './replica-shape.js';
-import { collectDesiredKeyAttributeNames, asRecord } from './capacity.js';
+import {
+  asRecord,
+  autoScalingTargetKey,
+  collectAutoScalingTargets,
+  collectDesiredKeyAttributeNames,
+  declaredCrossRegions,
+} from './capacity.js';
 import { globalSecondaryIndexesShapeDetail } from './throughput.js';
 
 import {
@@ -63,6 +72,15 @@ import {
 } from './gsi-diff.js';
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import { DEFAULT_BILLING_MODE } from './billing-removal.js';
+import {
+  deployRegionWrites,
+  settleRegionalTargets,
+  unlistedReplicaRegions,
+  withoutReadScalingIn,
+  withoutReplicaReads,
+} from './scalable-target-regions.js';
 import { updatePhasePlan } from './update-plan.js';
 import { updatePhaseTable } from './update-table.js';
 import { updatePhaseReplicas } from './update-replicas.js';
@@ -340,7 +358,7 @@ export async function updateInScope(
       try {
         requireConfigString(
           properties['BillingMode'],
-          'PAY_PER_REQUEST',
+          DEFAULT_BILLING_MODE,
           'AWS::DynamoDB::GlobalTable BillingMode'
         );
       } catch (error) {
@@ -488,9 +506,63 @@ export async function updateInScope(
       tableCapacityChange: p0.tableCapacityChange,
       staysReplicated: p0.staysReplicated,
     });
+    const switched = p0.oldBilling === 'PAY_PER_REQUEST' && p0.newBilling === 'PROVISIONED';
+    const unsettled = (key: string): boolean => context?.unsettledProperties?.has(key) === true;
+    const retry = unsettled('BillingMode') || unsettled('GlobalSecondaryIndexes');
+    const recorded = { ...previousProperties, ...context?.unsettledRecordedValues };
+    if (
+      p0.newBilling === 'PROVISIONED' &&
+      (switched || retry) &&
+      !p0.liveHasCrossRegionReplica &&
+      declaredCrossRegions(properties, currentRegion).some(
+        (region) => !declaredCrossRegions(previousProperties, currentRegion).includes(region)
+      )
+    ) {
+      // The record's equal bounds hide that an on-demand table holds none, and AWS refuses a first
+      // replica without them.
+      const live = (p0.describeResp.Table?.GlobalSecondaryIndexes ?? []).flatMap(
+        (i) => i.IndexName ?? []
+      );
+      for (const target of deployRegionWrites(properties, recorded, currentRegion, live)) {
+        throwIfDeadlineExpired();
+        await this.applyAutoScalingDiff(
+          physicalId,
+          target.dimension,
+          undefined,
+          target.settings,
+          undefined,
+          target.indexName,
+          undefined,
+          maskSecrets
+        );
+      }
+    }
+    const listed = new Set((p0.describeResp.Table?.Replicas ?? []).map((r) => r.RegionName));
+    const unlisted = unlistedReplicaRegions(previousProperties, currentRegion, listed);
+    if (p0.newBilling === 'PROVISIONED' || p0.oldBilling === 'PROVISIONED') {
+      for (const region of unlisted) {
+        warn(
+          `AWS lists no replica of ${physicalId} in ${region}, so this update leaves the ` +
+            `auto-scaling targets there alone. To make the replica again, run: ` +
+            pasteableAwsCommand(
+              maskSecrets
+            )`aws dynamodb update-table --region ${currentRegion} --table-name ${physicalId} --replica-updates 'Create={RegionName=${region}}'`.render()
+        );
+      }
+    }
+    for (const side of [previousProperties, properties]) {
+      for (const target of collectAutoScalingTargets(side, currentRegion)) {
+        if (unlisted.includes(target.region)) {
+          p1.autoScalingApplied.add(autoScalingTargetKey(target));
+        }
+      }
+    }
     const p2 = await updatePhaseReplicas.call(this, {
-      properties,
-      previousProperties,
+      ...withoutReadScalingIn(
+        unlisted,
+        properties,
+        switched ? withoutReplicaReads(previousProperties, listed) : previousProperties
+      ),
       physicalId,
       logicalId,
       maskSecrets,
@@ -549,9 +621,40 @@ export async function updateInScope(
       resourceType,
       effectiveProperties: p1.effectiveProperties,
     });
-    return streamDisabled
-      ? { ...result, attributes: { ...result.attributes, StreamArn: undefined } }
-      : result;
+    const targetMode =
+      p0.newBilling === 'PAY_PER_REQUEST'
+        ? (p0.oldBilling === 'PROVISIONED' || unsettled('BillingMode')) && 'on-demand'
+        : switched || unsettled('BillingMode')
+          ? 'switched'
+          : // The previous side of a retry reads the deploy region only.
+            // A drift revert is not told what a deploy left unsettled.
+            unsettled('WriteProvisionedThroughputSettings') ||
+              unsettled('GlobalSecondaryIndexes') ||
+              context?.desiredFromAwsReadback === true
+            ? 'resend'
+            : 'changed';
+    const replicated =
+      p0.liveHasCrossRegionReplica ||
+      [...p2.addedReplicaRegions].some((region) => region !== currentRegion);
+    const leftUnsettled =
+      (replicated || retry) && targetMode
+        ? await settleRegionalTargets(this, targetMode, {
+            physicalId,
+            properties,
+            previousProperties,
+            recorded,
+            retry,
+            everReplicated: replicated || declaredCrossRegions(recorded, currentRegion).length > 0,
+            currentRegion,
+            liveRegions: new Set([...listed, ...p2.addedReplicaRegions]),
+            maskSecrets,
+          })
+        : [];
+    return {
+      ...result,
+      ...(streamDisabled && { attributes: { ...result.attributes, StreamArn: undefined } }),
+      ...(leftUnsettled.length > 0 && { leftUnsettled }),
+    };
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;
