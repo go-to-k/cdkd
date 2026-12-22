@@ -10,6 +10,8 @@ import {
 } from '@aws-sdk/client-sns';
 import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
 import { stringifyValue } from '../../../utils/stringify.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { refuseMalformedInlineSubscription } from './shared.js';
@@ -293,6 +295,13 @@ export async function reconcileInlineSubscriptions(
     if (!arn) {
       this.logger.debug(
         `No confirmed SubscriptionArn for ${String(sub['Protocol'])}:${String(sub['Endpoint'])} on topic ${topicArn} — skipping unsubscribe`
+      );
+      continue;
+    }
+    const holder = survivingHolderOfPhysicalId('AWS::SNS::Subscription', logicalId, arn);
+    if (holder !== undefined) {
+      this.logger.info(
+        safeMsg`SNS topic ${logicalId}: ${holder[0]} of this stack holds a subscription dropped from it, so it was left in place`
       );
       continue;
     }

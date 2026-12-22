@@ -22,6 +22,7 @@ import {
   requireConfigString,
 } from '../../config-shape.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { inlineChildHolds, leftToInlineChild } from '../../inline-parent-holders.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type { UpdateContext, ResourceUpdateResult } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -698,7 +699,18 @@ export function planInstanceVolumes(
       safeMsg`${logicalId} (${resourceType}): the previous record's Volumes is not a list of { Device, VolumeId } entries, so cdkd cannot tell which volumes to detach; it attaches the declared volumes and detaches none.`
     );
   }
-  const detach = previous.filter((v) => !holdsVolume(desired, v));
+  // A volume the instance still declares under another Device must detach before it re-attaches.
+  const detach = previous.filter(
+    (v) =>
+      !holdsVolume(desired, v) &&
+      (desired.some((d) => d.VolumeId === v.VolumeId) ||
+        !leftToInlineChild(
+          'AWS::EC2::VolumeAttachment',
+          logicalId,
+          inlineChildHolds('AWS::EC2::VolumeAttachment', logicalId, physicalId, v),
+          this.logger
+        ))
+  );
   const attach = desired.filter((v) => !holdsVolume(previous, v));
   if (detach.length > 0 || attach.length > 0) plan.volumes = { detach, attach };
 }
