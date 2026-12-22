@@ -426,7 +426,7 @@ describe('LambdaFunctionProvider.delete stripped mark (#4946)', () => {
     const err = await caught(
       new LambdaFunctionProvider().delete('Fn', 'fn-no-vpc', 'AWS::Lambda::Function', {})
     );
-    expect(sentTypes(mockLambdaSend)).toEqual([DeleteFunctionCommand, GetFunctionCommand]);
+    expect(sentTypes(mockLambdaSend)).toEqual([DeleteFunctionCommand]);
     expectUnmarked(err);
   });
 

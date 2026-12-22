@@ -588,6 +588,24 @@ it('a resource timeout during the status re-reads keeps the refusal', async () =
   expect(reads).toBe(1);
 });
 
+it.each(JOINING.filter((type) => !READS_FIRST.has(type)))(
+  '%s: a delete denied or throttled costs no status read',
+  async (type) => {
+    const d = DRIVERS[type]!;
+    for (const name of ['AccessDeniedException', 'ThrottlingException']) {
+      refused(d, []);
+      const answer = respond;
+      respond = (command, input) => {
+        if (command === d.remove) throw fault(name, 'no');
+        return answer(command, input);
+      };
+      reads = 0;
+      expect(causeNames(await run(type))).toContain(name);
+      expect(reads).toBe(0);
+    }
+  }
+);
+
 describe('what is no proof of a delete in flight (go-to-k/cdkd#8947)', () => {
   it.each([
     ['another kind of operation', { Type: 'UPDATE_HTTP_NAMESPACE', Status: 'PENDING' }],

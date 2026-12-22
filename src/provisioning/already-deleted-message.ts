@@ -29,6 +29,21 @@ export function messageReadsAsAlreadyDeleted(
   return needles.some((needle) => message.includes(needle));
 }
 
+/**
+ * Takes out each name that itself spells a needle: a failure naming the resource `NotFoundHandler`
+ * says nothing about it being gone.
+ */
+export function withoutNeedleNames(
+  message: string,
+  names: readonly (string | undefined)[],
+  needles: readonly string[] = ALREADY_DELETED_NEEDLES
+): string {
+  return names
+    .filter((name) => name !== undefined && messageReadsAsAlreadyDeleted(name, needles))
+    .sort((a, b) => b!.length - a!.length)
+    .reduce<string>((text, name) => text.replaceAll(name!, ' '), message);
+}
+
 /** For a delete failure whose caller already handled the resource itself being gone. */
 export function markIfMisreadAsGone<E extends Error>(thrown: E, error: unknown): E {
   const needles = [...ALREADY_DELETED_NEEDLES, ...REPLACEMENT_FALLBACK_NEEDLES];

@@ -1,6 +1,8 @@
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { deadlineRetrySleep } from '../../deployment/resource-deadline.js';
+import { isThrottlingError } from '../../deployment/retryable-errors.js';
+import { isAccessDeniedError } from '../name-lookup.js';
 import { isTransientReadFailure } from '../status-read-again.js';
 import {
   PRE_DELETE_SNAPSHOT_POLL_INTERVAL_MS,
@@ -280,7 +282,11 @@ export async function sendDeleteOrJoin(
     return 'sent';
   } catch (error) {
     if (site.isNotFound(error)) throw error;
-    if (site.faults !== 'any' && !isAwsFault(error, site.faults)) throw error;
+    const mayMeanDeleting =
+      site.faults === 'any'
+        ? !isAccessDeniedError(error) && !isThrottlingError(error)
+        : isAwsFault(error, site.faults);
+    if (!mayMeanDeleting) throw error;
     const readStatus = async (): Promise<string | undefined> => {
       try {
         return await site.readStatus();

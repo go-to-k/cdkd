@@ -197,17 +197,17 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
 
   it('the shared needles are read only behind the guard (go-to-k/cdkd#8790)', () => {
     const readers: string[] = [];
+    let keepers = 0;
     for (const file of tsFiles(SRC_ROOT)) {
       const source = readFileSync(file, 'utf8');
       if (!source.includes('messageReadsAsAlreadyDeleted(')) continue;
       for (const c of candidateExpressions(source, file)) {
         if (!c.text.includes('messageReadsAsAlreadyDeleted(')) continue;
         const rel = file.slice(SRC_ROOT.length + 1);
-        // `markIfMisreadAsGone` reads them the other way round: a match KEEPS the resource.
-        if (
-          rel === 'provisioning/already-deleted-message.ts' &&
-          callsGuard(c.text, 'markNotGone')
-        ) {
+        // `markIfMisreadAsGone` and `withoutNeedleNames` read them the other way round: a match
+        // KEEPS the resource. Counted below, so a new reader in that file is looked at.
+        if (rel === 'provisioning/already-deleted-message.ts') {
+          keepers++;
           continue;
         }
         readers.push(rel);
@@ -217,6 +217,7 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
         ).toBe(true);
       }
     }
+    expect(keepers).toBe(2);
     expect([...new Set(readers)].sort()).toEqual([
       'deployment/already-deleted.ts',
       'deployment/deploy-engine/update-in-place/replace-fallback.ts',

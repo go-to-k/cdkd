@@ -38,6 +38,7 @@ import { mayReadAsAlreadyDeleted } from '../../already-deleted.js';
 import {
   messageReadsAsAlreadyDeleted,
   REPLACEMENT_FALLBACK_NEEDLES,
+  withoutNeedleNames,
 } from '../../../provisioning/already-deleted-message.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
@@ -301,7 +302,14 @@ export async function replaceFallbackFor(
       // and logical ids can contain "NotFound".
       if (
         mayReadAsAlreadyDeleted(deleteError) &&
-        messageReadsAsAlreadyDeleted(deleteMsg, REPLACEMENT_FALLBACK_NEEDLES)
+        messageReadsAsAlreadyDeleted(
+          withoutNeedleNames(
+            deleteMsg,
+            [logicalId, currentResource.physicalId],
+            REPLACEMENT_FALLBACK_NEEDLES
+          ),
+          REPLACEMENT_FALLBACK_NEEDLES
+        )
       ) {
         engine.logger.debug(
           safeMsg`Old resource ${logicalId} already gone, proceeding with CREATE`
