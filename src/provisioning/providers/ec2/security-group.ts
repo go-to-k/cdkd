@@ -44,7 +44,9 @@ import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
 import {
   DEFAULT_EGRESS_FAMILIES,
   defaultEgressRule,
+  noteInlineEgressWrite,
   stackEgressRuleHolder,
+  unreadableDefaultHolder,
 } from '../../sg-egress-holders.js';
 import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
 import {
@@ -316,6 +318,18 @@ export async function updateSecurityGroup(
           defaultEgressRule(family)
         );
         if (holder !== undefined) continue;
+        const unreadable = unreadableDefaultHolder(
+          getStackRecords()?.survivors(),
+          logicalId,
+          physicalId,
+          family
+        );
+        if (unreadable !== undefined) {
+          this.logger.warn(
+            safeMsg`SecurityGroup ${logicalId}: may still hold AWS's default allow-all ${family === 'ipv4' ? 'IPv4' : 'IPv6'} egress rule. cdkd left it, because ${unreadable} declares its address through a secret or a NoEcho value and may be that rule.`
+          );
+          continue;
+        }
         throwIfDeadlineExpired();
         await this.revokeDefaultEgress(physicalId, family);
       }
@@ -750,6 +764,7 @@ export async function applySecurityGroupRuleDiff(
   }
 
   for (const rule of toAuthorize) {
+    if (direction === 'egress') noteInlineEgressWrite(getStackRecords(), groupId, rule);
     throwIfDeadlineExpired();
     try {
       if (direction === 'egress') {

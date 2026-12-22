@@ -283,6 +283,86 @@ describe('separate egress rules replace the default (specs/tla/sg-default-egress
     expect(live.has(slot(V4))).toBe(true);
   });
 
+  it('leaves the default when a masked rule of the stack may be it', async () => {
+    const Masked = egress({ ...V4, CidrIp: '***' }, 'sgr-0ddddddddddddddd');
+    await deployRule(world({ Sg: group(), Masked }), 'R', HTTPS);
+    expect(live.has(slot(V4))).toBe(true);
+    expect(String(log.warn.mock.calls[0]?.[0])).toContain('because Masked declares its address');
+  });
+
+  it('adopts an allow-all rule a masked record may already hold', async () => {
+    const Masked = egress({ ...V4, CidrIp: '***' }, 'sgr-0ddddddddddddddd');
+    await deployRule(world({ Sg: group(), Masked }), 'R', V4);
+    expect(sent('RevokeSecurityGroupEgress').map((c) => JSON.stringify(c.input))).toEqual([
+      expect.stringContaining('::/0'),
+    ]);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('still revokes the default of the family a masked rule is not in', async () => {
+    const Masked = egress({ IpProtocol: '-1', CidrIpv6: '***' }, 'sgr-0ddddddddddddddd');
+    await deployRule(world({ Sg: group(), Masked }), 'R', HTTPS);
+    expect(live.has(slot(V4))).toBe(false);
+    expect(live.has(slot(V6))).toBe(true);
+  });
+
+  it('waits for a revoke already running before it resumes an allow-all create', async () => {
+    const view = world({ Sg: group() }).view;
+    const events: string[] = [];
+    fakeEc2(() => 5);
+    const ec2 = h.ec2Send.getMockImplementation()!;
+    h.ec2Send.mockImplementation(async (command: Command) => {
+      const answer = await ec2(command);
+      if (command.constructor.name.startsWith('Revoke')) events.push('revoked');
+      return answer;
+    });
+    await withStackRecords(view, async () => {
+      let created!: () => void;
+      const started = new Promise<void>((r) => (created = r));
+      const sibling = createSeparateEgressRule(provider, 'S', { GroupId: G, ...HTTPS }, async () => {
+        created();
+        return { physicalId: 'sgr-s' };
+      });
+      await started;
+      await tick(0);
+      await createSeparateEgressRule(
+        provider, 'R', { GroupId: G, ...V4 },
+        async () => (events.push('resumed'), { physicalId: 'sgr-r' }),
+        true
+      );
+      await sibling;
+    });
+    expect(events[0]).toBe('revoked');
+  });
+
+  it('ignores the inline rules of another group', async () => {
+    const Other = { ...group([V4]), physicalId: 'sg-0fffffffffffffff0' };
+    await deployRule(world({ Sg: group(), Other }), 'R', HTTPS);
+    expect(live.has(slot(V4))).toBe(false);
+  });
+
+  it('accepts a family that is not there when it revokes blind', async () => {
+    live = new Map([[slot(V4), '']]);
+    const real = h.ec2Send.getMockImplementation()!;
+    h.ec2Send.mockImplementation(async (command: Command) => {
+      if (command.constructor.name === 'DescribeSecurityGroupsCommand') throw new Error('denied');
+      return real(command);
+    });
+    await deployRule(world({ Sg: group() }), 'R', HTTPS);
+    expect([...live.keys()]).toEqual([slot(HTTPS)]);
+  });
+
+  it('does not revoke the allow-all rule a resumed create already made', async () => {
+    live = new Map([[slot(V4), '']]);
+    h.ccSend.mockResolvedValue({
+      ResourceDescription: { Properties: JSON.stringify({ GroupId: G, ...V4 }) },
+    });
+    await withStackRecords(world({ Sg: group() }).view, () =>
+      new CloudControlProvider().resumeCreatedResource('R', EGRESS, 'sgr-x', { GroupId: G, ...V4 })
+    );
+    expect(live.has(slot(V4))).toBe(true);
+  });
+
   it('makes no EC2 call for a group that declares its egress inline', async () => {
     await deployRule(world({ Sg: group([V4]) }), 'R', HTTPS);
     expect(h.ec2Send).not.toHaveBeenCalled();
@@ -380,19 +460,20 @@ describe('separate egress rules replace the default (specs/tla/sg-default-egress
 });
 
 describe('a rule another record declares outlives the separate record (#8916)', () => {
-  const remove = async (records: Record<string, ResourceState>, rule: Rule): Promise<void> => {
+  const remove = async (records: Record<string, ResourceState>, rule: Rule) => {
     const old = egress(rule);
     const view = deployStackRecordsView({ ...records, Old: old }, { Old: old }, new Set(['Old']));
     const cc = new CloudControlProvider();
     vi.spyOn(cc, 'deleteThroughCloudControl').mockImplementation(async () => {
       live.delete(slot(rule));
     });
-    await withStackRecords(view, () => cc.delete('Old', old.physicalId, EGRESS, old.properties));
+    return withStackRecords(view, () => cc.delete('Old', old.physicalId, EGRESS, old.properties));
   };
 
   it.each([
     ['inline in the group', { Sg: group([{ ...HTTPS, Description: 'new' }]) }, true],
-    ['in another separate record', { New: egress(HTTPS, 'sgr-0bbbbbbbbbbbbbbbb') }, true],
+    ['in another separate record', { New: egress(HTTPS) }, true],
+    ['in another record under another rule id', { New: egress(HTTPS, 'sgr-0bbbbbbbbbbbbbbbb') }, false],
     ['nowhere', { Sg: group() }, false],
     ['only at another port', { Sg: group([{ ...HTTPS, FromPort: 80, ToPort: 80 }]) }, false],
   ])('declared %s: kept=%s', async (_name, records, kept) => {
@@ -401,36 +482,78 @@ describe('a rule another record declares outlives the separate record (#8916)', 
     expect(live.has(slot(HTTPS))).toBe(kept);
   });
 
-  /** A rule whose address state holds redacted, or that was edited outside cdkd. */
   const SECRET = { ...HTTPS, CidrIp: '{{resolve:ssm:/cidr}}' };
-  const liveRule = (cidr: string) => ({
-    SecurityGroupRules: [{ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIpv4: cidr }],
+  const MASKED = { ...HTTPS, CidrIp: '***' };
+  const liveRule = (peer: Rule = { CidrIpv4: '10.0.0.0/8' }) => ({
+    SecurityGroupRules: [{ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, ...peer }],
   });
+  const other = liveRule({ CidrIpv4: '10.9.0.0/16' });
   const notFound = Object.assign(new Error('gone'), { name: 'InvalidSecurityGroupRuleId.NotFound' });
-  it.each([
-    ['the same expression inline', SECRET, group([SECRET]), undefined, false],
-    ['another expression, live rule declared', SECRET, group([HTTPS]), liveRule('10.0.0.0/8'), false],
-    ['another expression, live rule not declared', SECRET, group([HTTPS]), liveRule('10.9.0.0/16'), true],
-    ['a redacted rule already gone', SECRET, group([HTTPS]), notFound, true],
-    ['a redacted rule in a group declaring nothing', SECRET, group(), undefined, true],
-    ['a rule edited outside cdkd', HTTPS, group([HTTPS]), liveRule('10.9.0.0/16'), true],
-    ['a readable rule whose live read fails', HTTPS, group([HTTPS]), new Error('denied'), false],
-  ])('delete with %s (%#)', async (_name, rule, Sg, answer, deleted) => {
+  const denied = new Error('denied');
+  const { CidrIp: _cidr, ...TCP443 } = HTTPS;
+  const TO_GROUP = { ...TCP443, DestinationSecurityGroupId: 'sg-0eeeeeeeeeeeeeeee' };
+  const TO_LIST = { ...TCP443, DestinationPrefixListId: 'pl-0123' };
+  const TO_V6 = { ...TCP443, CidrIpv6: '2001:db8::/32' };
+  const ALL_MASKED = { IpProtocol: '-1', CidrIp: '***' };
+  type Verdict = 'kept' | 'deleted' | 'skipped';
+  it.each<[string, Rule, Record<string, ResourceState>, unknown, Verdict]>([
+    ['the same reference inline', SECRET, { Sg: group([SECRET]) }, other, 'kept'],
+    ['a reference, its live rule inline', SECRET, { Sg: group([HTTPS]) }, liveRule(), 'kept'],
+    ['a reference, its live rule not inline', SECRET, { Sg: group([HTTPS]) }, other, 'deleted'],
+    ['a reference, its rule gone', SECRET, { Sg: group([HTTPS]) }, notFound, 'deleted'],
+    ['a reference on a group declaring nothing', SECRET, { Sg: group() }, undefined, 'deleted'],
+    ['a reference it cannot read', SECRET, { Sg: group([HTTPS]) }, denied, 'skipped'],
+    ['a mask beside another mask inline', MASKED, { Sg: group([MASKED]) }, other, 'skipped'],
+    ['a mask beside a mask under another protocol spelling', MASKED, { Sg: group([{ ...MASKED, IpProtocol: '6' }]) }, other, 'skipped'],
+    ['a readable rule beside a mask inline', HTTPS, { Sg: group([MASKED]) }, liveRule(), 'skipped'],
+    ['a readable rule beside a mask on another port', HTTPS, { Sg: group([{ ...MASKED, FromPort: 80, ToPort: 80 }]) }, liveRule(), 'deleted'],
+    ['a readable rule beside a masked IPv6 range', HTTPS, { Sg: group([{ ...TCP443, CidrIpv6: '***' }]) }, liveRule(), 'deleted'],
+    ['an all-protocols mask beside one that spells its ports', ALL_MASKED, { Sg: group([{ ...ALL_MASKED, FromPort: -1, ToPort: -1 }]) }, liveRule({ IpProtocol: '-1', FromPort: -1, ToPort: -1, CidrIpv4: '10.9.0.0/16' }), 'skipped'],
+    ['a rule moved off the port of a mask inline', HTTPS, { Sg: group([MASKED]) }, liveRule({ FromPort: 80, ToPort: 80, CidrIpv4: '10.0.0.0/8' }), 'deleted'],
+    ['a rule moved onto the port of a mask inline', { ...HTTPS, FromPort: 80, ToPort: 80 }, { Sg: group([MASKED]) }, liveRule(), 'skipped'],
+    ['a readable rule beside a mask, its rule gone', HTTPS, { Sg: group([MASKED]) }, notFound, 'deleted'],
+    ['a mask beside another masked record', MASKED, { Sg: group(), Kept: egress(MASKED, 'sgr-0b') }, undefined, 'deleted'],
+    ['a rule edited outside cdkd', HTTPS, { Sg: group([HTTPS]) }, other, 'deleted'],
+    ['an edit the group now declares', HTTPS, { Sg: group([{ ...HTTPS, CidrIp: '10.9.0.0/16' }]) }, other, 'kept'],
+    ['a readable rule it cannot read live', HTTPS, { Sg: group([HTTPS]) }, denied, 'kept'],
+    ['a group destination', TO_GROUP, { Sg: group([TO_GROUP]) }, liveRule({ ReferencedGroupInfo: { GroupId: 'sg-0eeeeeeeeeeeeeeee' } }), 'kept'],
+    ['a prefix list', TO_LIST, { Sg: group([TO_LIST]) }, liveRule({ PrefixListId: 'pl-0123' }), 'kept'],
+    ['an IPv6 range', TO_V6, { Sg: group([TO_V6]) }, liveRule({ CidrIpv6: '2001:db8::/32' }), 'kept'],
+  ])('delete of %s', async (_name, rule, records, answer, verdict) => {
     h.ec2Send.mockImplementation(async () => {
       if (answer instanceof Error) throw answer;
       if (answer === undefined) throw new Error('unexpected read');
       return answer;
     });
     live = new Map([[slot(rule), '']]);
-    await remove({ Sg }, rule);
-    expect(live.has(slot(rule))).toBe(!deleted);
+    const result = await remove(records, rule);
+    expect(live.has(slot(rule))).toBe(verdict !== 'deleted');
+    expect((result as { outcome?: string } | undefined)?.outcome).toBe(
+      verdict === 'skipped' ? 'skipped' : undefined
+    );
+    expect(log.warn).toHaveBeenCalledTimes(verdict === 'skipped' ? 1 : 0);
   });
 
-  it('does not delete a redacted rule it cannot tell from a declared one', async () => {
-    h.ec2Send.mockRejectedValue(new Error('denied'));
-    live = new Map([[slot(SECRET), '']]);
-    await expect(remove({ Sg: group([HTTPS]) }, SECRET)).rejects.toThrow('denied');
-    expect(live.has(slot(SECRET))).toBe(true);
+  it.each<[string, Rule, string, boolean]>([
+    ['keeps a masked rule the group wrote inline', MASKED, '10.0.0.0/8', false],
+    ['keeps a readable rule the group wrote inline behind a mask', HTTPS, '10.0.0.0/8', false],
+    ['asks about a reference whose value changed since', SECRET, '10.9.0.0/16', true],
+  ])('%s earlier in the same deploy', async (_name, recorded, address, skipped) => {
+    live = new Map([[slot(HTTPS), '']]);
+    const old = egress(recorded);
+    const records = { Sg: group([recorded === HTTPS ? MASKED : recorded]), Old: old };
+    const view = deployStackRecordsView(records, { Old: old }, new Set(['Old']));
+    const cc = new CloudControlProvider();
+    const through = vi.spyOn(cc, 'deleteThroughCloudControl').mockResolvedValue(undefined);
+    await withStackRecords(view, async () => {
+      await new EC2Provider().update('Sg', G, SG, { SecurityGroupEgress: [HTTPS] }, {});
+      h.ec2Send.mockResolvedValue(liveRule({ CidrIpv4: address }));
+      const result = await cc.delete('Old', old.physicalId, EGRESS, old.properties);
+      expect((result as { outcome?: string } | undefined)?.outcome).toBe(
+        skipped ? 'skipped' : undefined
+      );
+    });
+    expect(through).not.toHaveBeenCalled();
   });
 
   const update = (records: Record<string, ResourceState>, next: Rule, previous: Rule) =>
@@ -482,6 +605,29 @@ describe('a rule another record declares outlives the separate record (#8916)', 
     }
   );
 
+  it('keeps a separate ::/0 rule when the group first declares egress', async () => {
+    await update({ Kept: egress(V6) }, { SecurityGroupEgress: [HTTPS] }, {});
+    expect([...live.keys()].sort()).toEqual([slot(HTTPS), slot(V6)].sort());
+  });
+
+  it('leaves the default when a masked separate rule may be it', async () => {
+    const Kept = egress({ ...V4, CidrIp: '***' });
+    await update({ Kept }, { SecurityGroupEgress: [HTTPS] }, {});
+    expect(live.has(slot(V4))).toBe(true);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('never sends a redacted description', async () => {
+    live = new Map([[slot(HTTPS), 'inline']]);
+    await update(
+      { Kept: egress({ ...HTTPS, Description: '***' }) },
+      {},
+      { SecurityGroupEgress: [{ ...HTTPS, Description: 'inline' }] }
+    );
+    await update({}, { SecurityGroupEgress: [{ ...HTTPS, Description: '***' }] }, {});
+    expect(live.get(slot(HTTPS))).toBe('inline');
+  });
+
   it('keeps a separate allow-all rule when the group first declares egress', async () => {
     live = new Map([
       [slot(V4), 'mine'],
@@ -528,11 +674,11 @@ describe('a stack deployed before the fix (#8915)', () => {
       0,
     ],
     [
-      'a masked address on a tcp rule, the default put back',
+      'a masked address, never compared with what AWS holds',
       [],
-      [V4],
+      [V4, HTTPS],
       { siblings: { R: byIdentity({ ...HTTPS, CidrIp: '***' }) } },
-      1,
+      0,
     ],
     [
       'a masked address on an all-traffic rule, which may be the default',

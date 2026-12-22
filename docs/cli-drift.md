@@ -412,13 +412,17 @@ Removing the separate rule later, or rolling back the deploy that added it, does
 not bring the allow-all rule back, so the group ends with no egress.
 
 For a group outside the stack (a nested stack is a separate one) cdkd leaves the
-rule and warns once, when it creates the separate rule, because another stack may
+rule and warns when it creates the separate rule, because another stack may
 declare the allow-all rule; CloudFormation revokes it there.
 
 A stack deployed before cdkd revoked the rule still holds it. When the group's
 snapshot lists the rule, a deploy warns, drift reports it, and `--revert` revokes
 it. A stack without a snapshot (`--no-capture-observed-state`) gets neither: run
 `cdkd state refresh-observed --yes` first.
+
+While a separate rule's address is a secret or `NoEcho` value and the group's
+snapshot lists no egress rule, drift does not compare the group's egress, so an
+allow-all rule added outside cdkd is not reported there.
 
 A rule your template does not list, which cdkd recorded in the group's
 snapshot and AWS no longer holds, is not reported, and `--revert` never

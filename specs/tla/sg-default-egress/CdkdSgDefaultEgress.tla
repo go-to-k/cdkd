@@ -27,7 +27,7 @@
      MoveInline    the next deploy's group update declares the rule inline
      DeleteOld     that deploy deletes the separate record; with Holder the
                    delete leaves a rule the group now declares
-                   (delete.ts#deleteInIdLogScope, `stackEgressRuleHolder`) *)
+                   (sg-default-egress.ts#survivingEgressRuleHolder) *)
 CONSTANTS Revoke, Shared, Holder
 
 VARIABLES slot, all, narrow, revoking, big, inline

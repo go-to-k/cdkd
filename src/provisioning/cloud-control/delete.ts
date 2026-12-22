@@ -178,11 +178,21 @@ export async function deleteInIdLogScope(
     return;
   }
   if (resourceType === SG_EGRESS_TYPE) {
-    const { survivingEgressRuleHolder } = await import('./sg-default-egress.js');
-    const ruleHolder = await survivingEgressRuleHolder(this, logicalId, physicalId, properties);
-    if (ruleHolder !== undefined) {
+    const {
+      UNKNOWN_EGRESS_HOLDER_SKIP_REASON,
+      survivingEgressRuleHolder,
+      unknownEgressHolderWarning,
+    } = await import('./sg-default-egress.js');
+    const survivor = await survivingEgressRuleHolder(this, logicalId, physicalId, properties);
+    if (survivor?.verdict === 'unknown') {
+      this.logger.warn(
+        unknownEgressHolderWarning(logicalId, physicalId, survivor.holder, properties, context)
+      );
+      return { outcome: 'skipped', reason: UNKNOWN_EGRESS_HOLDER_SKIP_REASON };
+    }
+    if (survivor !== undefined) {
       this.logger.info(
-        safeMsg`  ${logicalId}: ${ruleHolder} of this stack declares the same egress rule, so it was left in place`
+        safeMsg`  ${logicalId}: ${survivor.holder} of this stack declares the same egress rule, so it was left in place`
       );
       return;
     }

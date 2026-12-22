@@ -673,8 +673,14 @@ export class CloudControlProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
-    return withCreateSideSteps(this, logicalId, resourceType, properties, () =>
-      resumeCreatedResource.call(this, logicalId, resourceType, identifier, properties, context)
+    return withCreateSideSteps(
+      this,
+      logicalId,
+      resourceType,
+      properties,
+      () =>
+        resumeCreatedResource.call(this, logicalId, resourceType, identifier, properties, context),
+      true
     );
   }
 

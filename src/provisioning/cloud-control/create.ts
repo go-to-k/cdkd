@@ -75,11 +75,12 @@ export async function withCreateSideSteps(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  create: () => Promise<ResourceCreateResult>
+  create: () => Promise<ResourceCreateResult>,
+  resumed = false
 ): Promise<ResourceCreateResult> {
   if (resourceType !== 'AWS::EC2::SecurityGroupEgress') return create();
   const { createSeparateEgressRule } = await import('./sg-default-egress.js');
-  return createSeparateEgressRule(provider, logicalId, properties, create);
+  return createSeparateEgressRule(provider, logicalId, properties, create, resumed);
 }
 
 export async function createInIdLogScope(

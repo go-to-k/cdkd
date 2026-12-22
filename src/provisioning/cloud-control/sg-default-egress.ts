@@ -5,13 +5,14 @@
 import type { SecurityGroup, SecurityGroupRule } from '@aws-sdk/client-ec2';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { getStackRecords, type StackRecordsView } from '../../deployment/stack-records-scope.js';
-import type { ResourceCreateResult } from '../../types/resource.js';
+import type { DeleteContext, ResourceCreateResult } from '../../types/resource.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { pasteableAwsCommand } from '../replacement-protection-advice.js';
+import { stateOrphanRecordRemedy } from '../state-orphan-remedy.js';
 import {
   DEFAULT_EGRESS_FAMILIES,
   SG_EGRESS_TYPE,
@@ -20,10 +21,12 @@ import {
   defaultEgressRule,
   egressHolderCandidates,
   egressRuleKey,
+  inlineEgressWriteMatch,
   isAllTrafficRange,
   isAwsDefaultEgress,
-  sameRecordedEgressHolder,
+  redactedInlineEgressMatch,
   stackEgressRuleHolder,
+  unreadableDefaultHolder,
   type DefaultEgressFamily,
 } from '../sg-egress-holders.js';
 import { declaresEgressRules } from '../sg-rule-identity.js';
@@ -73,7 +76,8 @@ export async function createSeparateEgressRule(
   provider: CloudControlProvider,
   logicalId: string,
   properties: Record<string, unknown>,
-  create: () => Promise<ResourceCreateResult>
+  create: () => Promise<ResourceCreateResult>,
+  resumed = false
 ): Promise<ResourceCreateResult> {
   const view = getStackRecords();
   const groupId = properties['GroupId'];
@@ -124,6 +128,19 @@ export async function createSeparateEgressRule(
       }
       return;
     }
+    const unreadable = unreadableDefaultHolder(
+      egressHolderCandidates(view),
+      logicalId,
+      groupId,
+      family
+    );
+    if (unreadable !== undefined) {
+      if (family === own) return;
+      provider.logger.warn(
+        safeMsg`SecurityGroup ${groupLogicalId}: may hold AWS's default allow-all egress rule. cdkd left it, because ${unreadable} declares its address through a secret or a NoEcho value and may be that rule. If it is not, revoke the rule with ${revokeCommand(groupId, family)}.`
+      );
+      return;
+    }
     const { RevokeSecurityGroupEgressCommand } = await import('@aws-sdk/client-ec2');
     try {
       await (
@@ -153,9 +170,11 @@ export async function createSeparateEgressRule(
 
   // AWS answers Duplicate for a rule equal to its default, so that default goes first; the others go
   // last, to keep the group's traffic flowing until its new rule exists.
+  // A resumed rule may already be the one found, so only a sibling's running revoke is awaited.
   if (own !== undefined) {
     try {
-      await settle(own);
+      if (resumed) await runs.get(view.runKey ?? view)?.get(JSON.stringify([groupId, own]));
+      else await settle(own);
     } catch (error) {
       throw revokeFailure(error, logicalId);
     }
@@ -219,49 +238,84 @@ function liveRuleProperties(rule: SecurityGroupRule): Record<string, unknown> {
   };
 }
 
-/** The surviving record declaring the rule a separate record's delete would revoke. */
+/**
+ * Whether a separate rule's delete would revoke a rule a surviving record declares. `unknown`: that
+ * record's address is redacted, so cdkd cannot tell.
+ */
 export async function survivingEgressRuleHolder(
   provider: CloudControlProvider,
   logicalId: string,
   physicalId: string,
   properties: Record<string, unknown> | undefined
-): Promise<string | undefined> {
-  const survivors = [...(getStackRecords()?.survivors() ?? [])];
+): Promise<{ holder: string; verdict: 'held' | 'unknown' } | undefined> {
+  const view = getStackRecords();
   const groupId = properties?.['GroupId'];
-  const holderOf = (rule: unknown): string | undefined =>
-    stackEgressRuleHolder(survivors, logicalId, groupId, rule);
+  if (view === undefined || properties === undefined || typeof groupId !== 'string') {
+    return undefined;
+  }
+  const byId = physicalId.startsWith('sgr-');
+  const others = [...view.survivors()].filter(([id]) => id !== logicalId);
+  // Cloud Control records a duplicate create under the existing rule's id.
+  const twin = others.find(
+    ([, record]) => record.resourceType === SG_EGRESS_TYPE && record.physicalId === physicalId
+  );
+  if (byId && twin !== undefined) return { holder: twin[0], verdict: 'held' };
+  const candidates = byId ? others.filter(([, record]) => record.resourceType === SG_TYPE) : others;
+  const holderOf = (rule: unknown): { holder: string; verdict: 'held' } | undefined => {
+    const holder = stackEgressRuleHolder(candidates, logicalId, groupId, rule);
+    return holder === undefined ? undefined : { holder, verdict: 'held' };
+  };
   const readable = egressRuleKey(properties) !== undefined;
-  const holder = readable
-    ? holderOf(properties)
-    : sameRecordedEgressHolder(survivors, logicalId, properties);
-  if (!physicalId.startsWith('sgr-')) return holder;
-  if (readable ? holder === undefined : holder !== undefined || !declaresOther()) return holder;
+  const recorded = holderOf(properties);
+  if (!byId) return recorded;
+  const group = candidates.find(([, record]) => record.physicalId === groupId);
+  const inline = group?.[1].properties?.['SecurityGroupEgress'];
+  if (group === undefined || !declaresEgressRules(inline)) return undefined;
 
   // A rule edited outside cdkd keeps its id, so what it holds now decides.
   const { DescribeSecurityGroupRulesCommand } = await import('@aws-sdk/client-ec2');
+  let rule: SecurityGroupRule | undefined;
+  let written: 'same' | 'other' | undefined;
+  let match = redactedInlineEgressMatch(inline, properties);
   try {
     const ec2 = await provider.ec2ClientInCcRegion(SG_EGRESS_TYPE, logicalId, physicalId);
     const response = await ec2.send(
       new DescribeSecurityGroupRulesCommand({ SecurityGroupRuleIds: [physicalId] })
     );
-    const rule = response.SecurityGroupRules?.[0];
-    if (rule !== undefined) return holderOf(liveRuleProperties(rule));
+    rule = response.SecurityGroupRules?.[0];
   } catch (error) {
     if ((error as { name?: string })?.name === 'InvalidSecurityGroupRuleId.NotFound') {
       return undefined;
     }
-    if (!readable) throw error;
   }
-  return holder;
+  if (rule !== undefined) {
+    const live = liveRuleProperties(rule);
+    const held = holderOf(live);
+    if (held !== undefined) return held;
+    written = inlineEgressWriteMatch(view, groupId, live);
+    if (written === 'same') return { holder: group[0], verdict: 'held' };
+    match = redactedInlineEgressMatch(inline, live) && (match ?? 'maybe');
+  } else if (recorded !== undefined) {
+    return recorded;
+  }
+  // A reference can resolve to another value now than when the rule was created.
+  if (match === 'same' && written === undefined) return { holder: group[0], verdict: 'held' };
+  return match !== undefined || (rule === undefined && !readable)
+    ? { holder: group[0], verdict: 'unknown' }
+    : undefined;
+}
 
-  function declaresOther(): boolean {
-    return survivors.some(
-      ([id, record]) =>
-        id !== logicalId &&
-        ((record.resourceType === SG_EGRESS_TYPE && record.properties?.['GroupId'] === groupId) ||
-          (record.resourceType === SG_TYPE &&
-            record.physicalId === groupId &&
-            declaresEgressRules(record.properties?.['SecurityGroupEgress'])))
-    );
-  }
+export const UNKNOWN_EGRESS_HOLDER_SKIP_REASON =
+  'its security group may declare the same egress rule behind a redacted address';
+
+export function unknownEgressHolderWarning(
+  logicalId: string,
+  physicalId: string,
+  holder: string,
+  properties: Record<string, unknown> | undefined,
+  context: DeleteContext | undefined
+): string {
+  const command =
+    pasteableAwsCommand()`aws ec2 revoke-security-group-egress --group-id ${String(properties?.['GroupId'])} --security-group-rule-ids ${physicalId}`.render();
+  return safeMsg`${logicalId}: left its egress rule in place, because ${holder} may declare the same rule and a secret or NoEcho address keeps cdkd from comparing them. If ${holder} does not declare it, revoke it with ${command} and run the command again. If it does, run ${stateOrphanRecordRemedy(context, logicalId)}.`;
 }
