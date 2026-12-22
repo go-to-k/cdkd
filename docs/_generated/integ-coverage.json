@@ -1878,6 +1878,7 @@
         "dynamodb-globaltable-replica-settings",
         "dynamodb-globaltable-unsettled-index-insights",
         "dynamodb-globaltable-unsettled-replica-capacity",
+        "globaltable-absent-billing-mode",
         "globaltable-delete-protection-preflight",
         "globaltable-fix-forward-orphan",
         "globaltable-keyschema-replace",
@@ -1915,6 +1916,10 @@
         ],
         "dynamodb-globaltable-unsettled-replica-capacity": [
           "l2",
+          "literal"
+        ],
+        "globaltable-absent-billing-mode": [
+          "l1",
           "literal"
         ],
         "globaltable-delete-protection-preflight": [
