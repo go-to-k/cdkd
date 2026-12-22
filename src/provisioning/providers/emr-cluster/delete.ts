@@ -19,6 +19,7 @@ import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { CREATE_READY_STATES, TERMINAL_STATES, emrClusterProtectionSite } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Terminate an EMR cluster.
@@ -261,7 +262,7 @@ export async function waitForClusterReady(
     }
 
     this.logger.debug(`EMR Cluster ${clusterId} state: ${state ?? 'unknown'}, waiting...`);
-    await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+    await deadlineSleep(this.pollIntervalMs);
   }
 
   throw new ProvisioningError(
@@ -327,7 +328,7 @@ export async function waitForClusterTerminated(
     this.logger.debug(
       `EMR Cluster ${clusterId} state: ${state ?? 'unknown'}, waiting for termination...`
     );
-    await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+    await deadlineSleep(this.pollIntervalMs);
   }
 
   throw new ProvisioningError(

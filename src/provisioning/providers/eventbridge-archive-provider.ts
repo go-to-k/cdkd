@@ -47,6 +47,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const RESOURCE_TYPE = 'AWS::Events::Archive';
 
@@ -147,7 +148,7 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
   stateWait = {
     pollIntervalMs: 2_000,
     timeoutMs: 300_000,
-    sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
 
   constructor() {

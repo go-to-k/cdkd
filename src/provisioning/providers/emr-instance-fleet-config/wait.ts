@@ -9,6 +9,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { FAILED_STATES, READY_STATES, toNumber } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Per-dimension target capacities.
@@ -148,7 +149,7 @@ export async function waitForFleetReady(
         `${onDemand}/${target.onDemand} on-demand + ${spot}/${target.spot} spot ` +
         `(${provisioned} total), waiting...`
     );
-    await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+    await deadlineSleep(this.pollIntervalMs);
   }
 
   throw new ProvisioningError(

@@ -40,6 +40,7 @@ import {
 } from './scheduler-schedule/update.js';
 import { deleteByRecordedIdentity, deleteImpl } from './scheduler-schedule/delete.js';
 import { getAttribute, readCurrentState, importImpl } from './scheduler-schedule/read-state.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 export {
   RECORDED_CREATION_DATE_KEY,
@@ -178,7 +179,7 @@ export class SchedulerScheduleProvider implements ResourceProvider {
 
   /** The one wait this provider makes (a read-back retry, a re-list). */
   sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return deadlineSleep(ms);
   }
 
   /** Waits before each re-read of {@link creationDateBestEffort}; tests shorten them. */

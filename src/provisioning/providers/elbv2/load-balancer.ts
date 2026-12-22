@@ -49,6 +49,7 @@ import {
   loadBalancerProtectionSite,
 } from './shared.js';
 import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
+import { deadlineAbortOption } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ElasticLoadBalancingV2::LoadBalancer ─────────────────────
 
@@ -198,6 +199,7 @@ export async function createLoadBalancer(
             ),
             minDelay: 5,
             maxDelay: 10,
+            ...deadlineAbortOption(),
           },
           { LoadBalancerArns: [lbArn] }
         );

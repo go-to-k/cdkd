@@ -10,6 +10,7 @@ import { stateOrphanRecordRemedy } from './state-orphan-remedy.js';
 import { remedyLogicalId } from './import-helpers.js';
 import { commandHole, pasteableCommand } from '../utils/pasteable-command.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { deadlineSleep } from '../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#6655 (D1): the AWS-minted id cdkd recorded for the resource a
@@ -189,7 +190,7 @@ export async function assertRecordedIdentity(params: {
   const { label, resourceType, logicalId, physicalId, context } = params;
   let liveId = params.liveId;
   if (typeof liveId === 'string' && liveId !== '' && liveId !== recorded.value) {
-    await new Promise((resolve) => setTimeout(resolve, RECORDED_IDENTITY_REREAD_DELAY_MS));
+    await deadlineSleep(RECORDED_IDENTITY_REREAD_DELAY_MS);
     liveId = await params.reread();
   }
   if (typeof liveId !== 'string' || liveId === '') {

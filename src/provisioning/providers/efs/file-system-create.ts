@@ -32,6 +32,7 @@ import { withPasteableAwsProfile } from '../../../utils/pasteable-aws-profile.js
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { earliestOwnCreationTime, serverClockReading, withServerClock } from '../server-clock.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::EFS::FileSystem ──────────────────────────────────────────
 
@@ -476,7 +477,7 @@ export async function waitForFileSystemAvailable(
       return fs;
     }
     log.debug(`FileSystem ${fileSystemId} state: ${fs?.LifeCycleState ?? 'unknown'}, waiting...`);
-    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    await deadlineSleep(pollIntervalMs);
   }
 
   throw new ProvisioningError(

@@ -24,7 +24,10 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { isResourcePolicyPrincipalError } from '../../../deployment/retryable-errors.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import { beginDeleteWait } from '../dynamodb-delete-budget.js';
 import { ElapsedBudget } from '../../../utils/elapsed-budget.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
@@ -133,9 +136,7 @@ export async function waitForKinesisDisableSettled(
       // outlived it would keep polling with nobody waiting on it.
       if (enclosingDeadlineRemainingMs() <= 0) break;
       if (delayMs > 0) {
-        await new Promise((resolve) =>
-          setTimeout(resolve, Math.max(0, Math.min(delayMs, enclosingDeadlineRemainingMs())))
-        );
+        await deadlineSleep(Math.max(0, Math.min(delayMs, enclosingDeadlineRemainingMs())));
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
       let unsettled: string | undefined;
@@ -458,7 +459,7 @@ export async function retrySettlingRefusal(
               `${detail} - retrying in ${delayMs}ms`
           )
         );
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        await deadlineSleep(delayMs);
         if (watch.isInterrupted()) throw watch.onInterrupted();
         delayMs = Math.min(delayMs * 2, 30000);
       }
@@ -586,7 +587,7 @@ export async function waitForGlobalTableSettled(
         )
           return table;
       }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await deadlineSleep(1000);
     }
   } finally {
     watch.dispose();
@@ -668,7 +669,7 @@ export async function restoreReplicaDeletionProtection(
         restoreError instanceof Error &&
         restoreError.name === 'ThrottlingException'
       ) {
-        await new Promise((resolve) => setTimeout(resolve, DELETION_PROTECTION_REFLIP_MS));
+        await deadlineSleep(DELETION_PROTECTION_REFLIP_MS);
         continue;
       }
       try {
@@ -745,7 +746,7 @@ export async function waitForRegionalCopyReleased(
         );
         announced = true;
       }
-      await new Promise((resolve) => setTimeout(resolve, REPLICA_COPY_RELEASE_POLL_MS));
+      await deadlineSleep(REPLICA_COPY_RELEASE_POLL_MS);
     }
     return false;
   } finally {

@@ -23,6 +23,7 @@ import { isThrottlingError } from '../../deployment/retryable-errors.js';
 import { InterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
 import { recordDetectedCcInstanceVolumes } from '../providers/ec2/instance-volume-identity.js';
 import { overlayLiveDeleteOnTermination } from './ec2-instance-read.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /**
  * Parse resource model JSON string.
@@ -301,6 +302,7 @@ async function sendRetryingThrottles<T>(send: () => Promise<T>): Promise<T> {
   const watch = startInterruptWatch('Cloud Control GetResource');
   try {
     return await withRetry(send, 'GetResource', {
+      stopAtResourceDeadline: true,
       maxRetries: MODEL_READ_MAX_THROTTLE_RETRIES,
       isRetryable: (_message, error) => isThrottlingError(error),
       isInterrupted: watch.isInterrupted,
@@ -387,7 +389,7 @@ export function handleError(
  * Sleep for specified milliseconds
  */
 export function sleep(this: CloudControlProvider, ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }
 
 /**

@@ -14,7 +14,10 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { planTagDiff, tagPlanWarning } from '../../tag-list.js';
 import { coerceCfnInteger } from '../../config-shape.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import {
   isTtlAlreadyDisabled,
@@ -286,7 +289,7 @@ export async function retryOnTransientControlPlane<T>(
       if (quotaLimited) limitBackoffMs = Math.min(limitBackoffMs * 2, 30000);
       const retryLine = `Transient error on "${label}" (attempt ${attempt}, ${waitedMs / 1000}s of ${budgetMs / 1000}s waited): ${msg} — retrying in ${delayMs}ms`;
       this.logger.debug(options.maskSecrets ? options.maskSecrets(retryLine) : retryLine);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await deadlineSleep(delayMs);
       waitedMs += delayMs;
       if (options.stopAtDeadline && enclosingDeadlineRemainingMs() <= 0) throw error;
     }

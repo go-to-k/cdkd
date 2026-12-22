@@ -525,6 +525,7 @@ export async function createOrAdoptAccessPoint(
             this.getClient().send(new DescribeAccessPointsCommand({ AccessPointId: existingId })),
           logicalId,
           {
+            stopAtResourceDeadline: true,
             maxRetries: 3,
             isRetryable: (_text, err) => isThrottlingError(err) || isTransientServerError(err),
             // The masked sink, not `this.logger`: `withRetry` puts AWS's

@@ -314,6 +314,7 @@ export async function deleteNamespace(
         },
         logicalId,
         {
+          stopAtResourceDeadline: true,
           ...NAMESPACE_DRAIN_RETRY,
           isRetryable: (message, error) =>
             error instanceof ResourceInUse || NAMESPACE_HAS_SERVICES.test(message),

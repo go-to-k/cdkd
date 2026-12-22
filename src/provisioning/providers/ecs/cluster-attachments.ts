@@ -6,7 +6,10 @@ import {
   isTransientServerError,
   markNonRetryable,
 } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { logicalIdShown } from '../../composite-id.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
@@ -28,7 +31,7 @@ import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 /** Test seam: tests replace `sleep` to skip the poll interval and `now` to drive the deadline. */
 export const clusterAttachmentsWait = {
-  sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number) => deadlineSleep(ms),
   now: () => Date.now(),
 };
 

@@ -68,6 +68,7 @@ import {
   warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../immutable-property-guard.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const RESOURCE_TYPE = 'AWS::SSM::Document';
 
@@ -196,7 +197,7 @@ export class SSMDocumentProvider implements ResourceProvider {
   statusWait = {
     pollIntervalMs: 1_000,
     timeoutMs: 300_000,
-    sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
 
   /** The credential half of the `AwsClients` `ssmClient` came from (#4639). */

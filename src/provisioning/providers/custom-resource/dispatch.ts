@@ -27,6 +27,10 @@ import {
   noteSentToEmulatorRuntime,
 } from '../../../local/custom-resource-runtime-gate.js';
 import { noteLambdaInvoked } from '../../lambda-late-log-delivery.js';
+import {
+  deadlineAbortOption,
+  rethrowIfDeadlineStopped,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Send custom resource request via the appropriate service (Lambda or SNS)
@@ -173,6 +177,7 @@ export async function waitForBackingLambdaReady(
         maxWaitTime: 600,
         minDelay: 1,
         maxDelay: 5,
+        ...deadlineAbortOption(),
       },
       { FunctionName: serviceToken }
     );
@@ -185,10 +190,12 @@ export async function waitForBackingLambdaReady(
         maxWaitTime: 600,
         minDelay: 1,
         maxDelay: 5,
+        ...deadlineAbortOption(),
       },
       { FunctionName: serviceToken }
     );
   } catch (error) {
+    rethrowIfDeadlineStopped(error);
     this.debugWaiterRejections(logicalId, rejections);
     throw markNonRetryable(
       new Error(

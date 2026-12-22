@@ -13,7 +13,11 @@ import {
   DisassociateIamInstanceProfileCommand,
 } from '@aws-sdk/client-ec2';
 import { sdkWaitCapMs, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineAbortOption,
+  enclosingDeadlineRemainingMs,
+  rethrowIfDeadlineStopped,
+} from '../../../deployment/resource-deadline.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -529,6 +533,7 @@ export async function terminateInstance(
           maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
           minDelay: 2,
           maxDelay: 5,
+          ...deadlineAbortOption(),
         },
         { InstanceIds: [physicalId] }
       );
@@ -536,6 +541,9 @@ export async function terminateInstance(
       this.logger.debug(`EC2 Instance ${logicalId} terminated: ${physicalId}`);
       return;
     } catch (error) {
+      // go-to-k/cdkd#8837: a wait the --resource-timeout stopped is no
+      // not-found and no retry.
+      rethrowIfDeadlineStopped(error);
       if (this.isNotFoundError(error)) {
         const clientRegion = await this.ec2Client.config.region();
         assertRegionMatch(

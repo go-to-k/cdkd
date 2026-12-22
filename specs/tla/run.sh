@@ -145,6 +145,9 @@ BUG_CONFIGS="$BUG_CONFIGS kms-pending-deletion/P-prefix:NoSilentPending kms-pend
 CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unshared-final:NoGuardLeftStripped"
+# #8837: provider loops stop at the deadline; cleanups keep going.
+BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-loops-prefix:NoPollAfterTimeout"
+BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-cleanup-stopped:NoCleanupAbandoned"
 
 module_for() {
   case "$1" in

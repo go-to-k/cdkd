@@ -83,6 +83,7 @@ import {
   importDBCluster,
 } from './rds/read-state.js';
 import { rdsReadbackKeys } from './rds/readback-keys.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /**
  * AWS RDS Provider
@@ -833,7 +834,7 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
     );
   }
   sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return deadlineSleep(ms);
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

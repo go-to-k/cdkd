@@ -4,7 +4,7 @@ import {
   type EC2Client,
 } from '@aws-sdk/client-ec2';
 import { isDeepStrictEqual } from 'node:util';
-import { enclosingDeadlineExpired } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, enclosingDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { isInterruptedWaitError } from '../interrupt-watch.js';
@@ -66,7 +66,7 @@ async function waitWhile(
   site: InstanceRestartSite,
   transient: string
 ): Promise<string | undefined> {
-  const sleep = site.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const sleep = site.sleep ?? ((ms: number) => deadlineSleep(ms));
   let state = await stateOf(client, site.physicalId);
   for (let waited = 0; state === transient && waited < WAIT_CAP_MS; waited += POLL_MS) {
     await sleep(POLL_MS);

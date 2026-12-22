@@ -10,6 +10,7 @@ import {
   type HostnameType,
 } from '@aws-sdk/client-ec2';
 import {
+  deadlineSleep,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
 } from '../../../deployment/resource-deadline.js';
@@ -404,7 +405,7 @@ export async function deleteSubnet(
         this.logger.debug(
           `Subnet ${physicalId} has dependencies (attempt ${attempt}/${maxAttempts}), retrying in ${attempt * 5}s...`
         );
-        await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
+        await deadlineSleep(attempt * 5000);
         continue;
       }
       const cause = error instanceof Error ? error : undefined;

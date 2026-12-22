@@ -20,6 +20,7 @@ import type {
   ResourceImportInput,
   ResourceImportResult,
 } from '../../types/resource.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const TYPE = 'AWS::CloudFormation::WaitCondition';
 
@@ -60,7 +61,7 @@ export class WaitConditionProvider implements ResourceProvider {
 
   /** Test seam: the poll loop's clock and sleep. */
   protected now = (): number => Date.now();
-  protected sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  protected sleep = (ms: number): Promise<void> => deadlineSleep(ms);
 
   private readonly signals: WaitConditionSignalStore;
 

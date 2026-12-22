@@ -17,7 +17,10 @@ import { generatedNameFor } from '../../resource-name.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
-import { enclosingDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  enclosingDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { orphanCommandRegionArg } from '../orphan-report.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
@@ -141,14 +144,16 @@ export async function create(
       const recreate =
         isRolePermissionCreateFailure(error) && recreates < PIPE_ROLE_PROPAGATION_RECREATES;
       const cleanup = { gone: false };
-      const thrown = await this.retireFailedCreate(
-        name,
-        logicalId,
-        resourceType,
-        error,
-        mask,
-        createdIdentity,
-        recreate ? cleanup : undefined
+      const thrown = await continueAfterDeadline(() =>
+        this.retireFailedCreate(
+          name,
+          logicalId,
+          resourceType,
+          error,
+          mask,
+          createdIdentity,
+          recreate ? cleanup : undefined
+        )
       );
       // Every surfaced failure after a re-create says so (discarded when the
       // loop re-creates again).

@@ -51,6 +51,7 @@ import {
   unappliedDnsConfigMembers,
   markNotGoneOnNotFoundClass,
 } from './shared.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ServiceDiscovery::Service ───────────────────────────────
 
@@ -133,6 +134,7 @@ export async function createService(
           ),
         logicalId,
         {
+          stopAtResourceDeadline: true,
           maxRetries: CREATE_SERVICE_NAMESPACE_LAG_MAX_RETRIES,
           initialDelayMs: CREATE_SERVICE_NAMESPACE_LAG_INITIAL_DELAY_MS,
           maxDelayMs: CREATE_SERVICE_NAMESPACE_LAG_MAX_DELAY_MS,
@@ -182,6 +184,7 @@ export async function createService(
             // rejection quotes the offending value back into the message
             // `withRetry` interpolates.
             {
+              stopAtResourceDeadline: true,
               logger: this.maskedRetryLogger(maskSecrets),
               isInterrupted: watch.isInterrupted,
               onInterrupted: watch.onInterrupted,
@@ -457,6 +460,7 @@ export async function updateService(
             // Masked for the same reason as the create path (issue #2050) — the
             // upsert map is built from `properties`, already RESOLVED.
             {
+              stopAtResourceDeadline: true,
               logger: this.maskedRetryLogger(maskSecrets),
               isInterrupted: attrWatch.isInterrupted,
               onInterrupted: attrWatch.onInterrupted,
@@ -481,6 +485,7 @@ export async function updateService(
             // `previousProperties`, not values — but a key can itself be a
             // resolved secret, and AWS quotes the rejected key back.
             {
+              stopAtResourceDeadline: true,
               logger: this.maskedRetryLogger(maskSecrets),
               isInterrupted: attrWatch.isInterrupted,
               onInterrupted: attrWatch.onInterrupted,
@@ -781,7 +786,7 @@ export async function waitForInstancesDrained(
       if ((Instances ?? []).length === 0 || Date.now() >= deadline) return;
       for (let waited = 0; waited < INSTANCE_DRAIN_POLL_MS; waited += 1000) {
         if (watch.isInterrupted()) throw watch.onInterrupted();
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await deadlineSleep(1000);
       }
     }
   } finally {

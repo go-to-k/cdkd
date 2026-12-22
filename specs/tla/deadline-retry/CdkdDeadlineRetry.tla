@@ -21,7 +21,17 @@
    arm's sends are what they no longer make), and `deadline-retry-pbt`
    exercises `withRetry` itself.
 
+   go-to-k/cdkd#8837 adds a provider's own poll or retry loop beside it: a
+   sleep, then the next send. Its stop is the shared one (`deadlineSleep`, a
+   waiter's abort signal, `withRetry`'s `stopAtResourceDeadline`), and a
+   cleanup that must finish (a failed create's remnant delete, a compensation
+   restore) runs under `continueAfterDeadline`. SleepStops = FALSE is main
+   before #8837 (the provider loop polls on behind the reported timeout);
+   KeepGoing = FALSE is the stop applied to the cleanup too, which then
+   abandons a remnant.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
+     src/deployment/resource-deadline.ts
      src/deployment/retry.ts
      src/cli/commands/destroy-runner/delete-resource.ts
      src/deployment/superseded-resources.ts
@@ -35,16 +45,24 @@
      Succeed   an attempt ends successfully.
      Retry     the loop backs off and starts the next attempt.
      GiveUp    the loop rethrows its last refusal.
+     PollStep  a provider loop's sleep ends: `deadlineSleep` throws once the
+               deadline fired, else the next poll or re-send goes out.
+     CleanupStep  one send of a cleanup's loop; under `continueAfterDeadline`
+               its sleeps ignore the deadline.
    Fix = FALSE is main before #8836. SharedFinal = FALSE is #8836's first
    cut: the loop stopped on the deadline while the compensation's answer read
    the budget alone. *)
 EXTENDS Naturals
 
-CONSTANTS Fix, SharedFinal, MaxRetries
+CONSTANTS Fix, SharedFinal, MaxRetries, SleepStops, KeepGoing
 
-VARIABLES phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped
+VARIABLES phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped,
+          poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget
 
-vars == <<phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped>>
+vars == <<phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped,
+          poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
+
+loopVars == <<poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
 
 TypeOK ==
   /\ phase \in {"running", "failed", "done"}
@@ -54,6 +72,11 @@ TypeOK ==
   /\ sendsAfterTimeout \in 0..MaxRetries
   /\ finalAnswer \in BOOLEAN
   /\ stripped \in BOOLEAN
+  /\ poll \in {"sleeping", "stopped", "ended"}
+  /\ pollBudget \in 0..MaxRetries
+  /\ pollSendsAfterTimeout \in 0..MaxRetries
+  /\ cleanup \in {"running", "done", "abandoned"}
+  /\ cleanupBudget \in 0..MaxRetries
 
 Init ==
   /\ phase = "running"
@@ -64,6 +87,13 @@ Init ==
   /\ finalAnswer = FALSE
   \* `--remove-protection` stripped the guard before the first attempt.
   /\ stripped = TRUE
+  \* The provider loop sent its first call and sleeps before the next.
+  /\ poll = "sleeping"
+  /\ pollBudget = MaxRetries
+  /\ pollSendsAfterTimeout = 0
+  \* A cleanup loop (a failed create's remnant delete) is under way.
+  /\ cleanup = "running"
+  /\ cleanupBudget = MaxRetries
 
 \* What the loop itself decides on, asked at the decision.
 LoopStops == budget = 0 \/ (Fix /\ late)
@@ -73,6 +103,7 @@ Late ==
   /\ phase # "done"
   /\ late' = TRUE
   /\ UNCHANGED <<phase, budget, timedOut, sendsAfterTimeout, finalAnswer, stripped>>
+  /\ UNCHANGED loopVars
 
 \* With Fix, a loop that answered "not final" did so because more of the
 \* deadline was left than its backoff plus `DEADLINE_RETRY_MARGIN_MS`, and it
@@ -89,6 +120,7 @@ Fire ==
   /\ timedOut' = TRUE
   /\ late' = TRUE
   /\ UNCHANGED <<phase, budget, sendsAfterTimeout, finalAnswer, stripped>>
+  /\ UNCHANGED loopVars
 
 \* The compensation's question, answered at the failure. SharedFinal: the
 \* loop's own (memoized) answer; otherwise the budget alone.
@@ -99,6 +131,7 @@ Fail ==
         /\ stripped' = (stripped /\ ~final)
   /\ phase' = "failed"
   /\ UNCHANGED <<budget, late, timedOut, sendsAfterTimeout>>
+  /\ UNCHANGED loopVars
 
 Succeed ==
   /\ phase = "running"
@@ -106,6 +139,7 @@ Succeed ==
   \* The resource is gone with its guard.
   /\ stripped' = FALSE
   /\ UNCHANGED <<budget, late, timedOut, sendsAfterTimeout, finalAnswer>>
+  /\ UNCHANGED loopVars
 
 \* With SharedFinal the loop keeps to the answer it gave; otherwise it asks
 \* again now.
@@ -118,14 +152,54 @@ Retry ==
   /\ budget' = budget - 1
   /\ sendsAfterTimeout' = IF timedOut THEN sendsAfterTimeout + 1 ELSE sendsAfterTimeout
   /\ UNCHANGED <<late, timedOut, finalAnswer, stripped>>
+  /\ UNCHANGED loopVars
 
 GiveUp ==
   /\ phase = "failed"
   /\ Stops
   /\ phase' = "done"
   /\ UNCHANGED <<budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped>>
+  /\ UNCHANGED loopVars
 
-Next == Late \/ Fire \/ Fail \/ Succeed \/ Retry \/ GiveUp
+oldVars == <<phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped>>
+
+\* The provider loop's sleep ends. SleepStops: `deadlineSleep` throws a
+\* not-gone, non-retryable stop once the deadline fired, and the loop sends
+\* nothing more; otherwise it sends again, counted when behind the timeout.
+PollStep ==
+  /\ poll = "sleeping"
+  /\ IF SleepStops /\ timedOut
+       THEN /\ poll' = "stopped"
+            /\ UNCHANGED <<pollBudget, pollSendsAfterTimeout>>
+       ELSE /\ pollBudget > 0
+            /\ pollBudget' = pollBudget - 1
+            /\ pollSendsAfterTimeout' =
+                 IF timedOut THEN pollSendsAfterTimeout + 1 ELSE pollSendsAfterTimeout
+            /\ poll' = "sleeping"
+  /\ UNCHANGED <<oldVars, cleanup, cleanupBudget>>
+
+\* The poll saw its answer, or ran out of its own budget.
+PollEnd ==
+  /\ poll = "sleeping"
+  /\ poll' = "ended"
+  /\ UNCHANGED <<oldVars, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
+
+\* One wait and send of the cleanup. Its sleep is the same shared one: only
+\* `continueAfterDeadline` (KeepGoing) keeps it going past the deadline.
+CleanupStep ==
+  /\ cleanup = "running"
+  /\ IF SleepStops /\ timedOut /\ ~KeepGoing
+       THEN /\ cleanup' = "abandoned"
+            /\ UNCHANGED cleanupBudget
+       ELSE IF cleanupBudget = 0
+              THEN /\ cleanup' = "done"
+                   /\ UNCHANGED cleanupBudget
+              ELSE /\ cleanupBudget' = cleanupBudget - 1
+                   \* Some attempt deletes the remnant.
+                   /\ cleanup' \in {"running", "done"}
+  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout>>
+
+Next == Late \/ Fire \/ Fail \/ Succeed \/ Retry \/ GiveUp \/ PollStep \/ PollEnd \/ CleanupStep
 
 Spec == Init /\ [][Next]_vars
 
@@ -138,4 +212,10 @@ NoEarlyGiveUp == (phase = "failed" /\ budget > 0 /\ ~late /\ ~finalAnswer) => EN
 
 \* A loop that ended never leaves a live resource's guard stripped.
 NoGuardLeftStripped == phase = "done" => ~stripped
+
+\* go-to-k/cdkd#8837: a provider's own loop sends nothing behind the timeout.
+NoPollAfterTimeout == pollSendsAfterTimeout = 0
+
+\* A cleanup that must finish is never cut off by the deadline.
+NoCleanupAbandoned == cleanup # "abandoned"
 ==============================================================================

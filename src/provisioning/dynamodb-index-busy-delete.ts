@@ -68,7 +68,7 @@ import { sendAfterTableTags } from './dynamodb-tag-conflict.js';
 import { startInterruptWatch } from './interrupt-watch.js';
 import { RecordedIdentityError } from './recorded-identity.js';
 import type { ProtectionFlipRecord } from './providers/dynamodb-delete-budget.js';
-import { enclosingDeadlineRemainingMs } from '../deployment/resource-deadline.js';
+import { deadlineSleep, enclosingDeadlineRemainingMs } from '../deployment/resource-deadline.js';
 import { markNonRetryable, isThrottlingError } from '../deployment/retryable-errors.js';
 import type { Logger } from '../types/config.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -580,7 +580,7 @@ export async function waitForIndexesSettled(opts: {
             `DescribeTable throttled while waiting for indexes on ${tableName} ` +
               `(attempt ${attempt}/${effectiveCap()}); still waiting: ${message}`
           );
-          await new Promise((resolve) => setTimeout(resolve, INDEX_SETTLE_POLL_INTERVAL_MS));
+          await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
           continue;
         }
         // The table is GONE — there is nothing left to wait for, and this is a
@@ -620,7 +620,7 @@ export async function waitForIndexesSettled(opts: {
         );
         return;
       }
-      await new Promise((resolve) => setTimeout(resolve, INDEX_SETTLE_POLL_INTERVAL_MS));
+      await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
     }
   } finally {
     watch.dispose();
@@ -876,6 +876,7 @@ export async function deleteTableWithIndexBusyRetry(opts: {
       },
       opts.logicalId,
       {
+        stopAtResourceDeadline: true,
         maxRetries: opts.maxRetries,
         // `isRetryable` is invoked as `(message, error)`; this classifier is
         // message-only on purpose — AWS wraps the condition in a generic
@@ -895,9 +896,7 @@ export async function deleteTableWithIndexBusyRetry(opts: {
         isInterrupted: watch.isInterrupted,
         onInterrupted: watch.onInterrupted,
         sleep: (ms: number) =>
-          opts.sleepSeam.sleep
-            ? opts.sleepSeam.sleep(ms)
-            : new Promise<void>((resolve) => setTimeout(resolve, ms)),
+          opts.sleepSeam.sleep ? opts.sleepSeam.sleep(ms) : deadlineSleep(ms),
       }
     );
   } catch (error) {

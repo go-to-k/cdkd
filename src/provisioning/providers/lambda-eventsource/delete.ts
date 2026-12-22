@@ -16,6 +16,7 @@ import {
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 import { KIND_HAS_VPC_INTERFACES, noteMappingDelete } from '../../esm-role-interface-wait.js';
 import { classifyEventSource } from './shared.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * States a mapping passes through on its own; Lambda refuses a delete with
@@ -114,7 +115,7 @@ async function deleteWhenSettled(
     const watch = startInterruptWatch(`event source mapping ${logicalId} delete wait`);
     try {
       for (;;) {
-        await new Promise((resolve) => setTimeout(resolve, IN_USE_POLL_INTERVAL_MS));
+        await deadlineSleep(IN_USE_POLL_INTERVAL_MS);
         if (watch.isInterrupted()) throw watch.onInterrupted();
         let current;
         try {

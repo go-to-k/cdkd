@@ -16,6 +16,7 @@ import { localReplicaEntry, readReplicaDeletionProtection } from './replica-shap
 import { autoScalingTargetKey, collectAutoScalingTargets } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import type { CreateLocals } from './create.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * `create`, final phase (moved verbatim): the `CreateTable` call, replica and
@@ -321,19 +322,16 @@ export async function createPhaseCommit(
               ReplicaUpdates: [{ Delete: { RegionName: region } }],
             })
           );
-          await this.waitForReplicaGone(
-            tableName,
-            region,
-            logicalId,
-            undefined,
-            undefined,
-            maskSecrets
+          await continueAfterDeadline(() =>
+            this.waitForReplicaGone(tableName, region, logicalId, undefined, undefined, maskSecrets)
           );
           // go-to-k/cdkd#5581: DynamoDB registered targets for the replica
           // this create added; they outlive it.
-          await this.deregisterRemovedReplicaScalableTargets(tableName, region, {
-            maskSecrets,
-          });
+          await continueAfterDeadline(() =>
+            this.deregisterRemovedReplicaScalableTargets(tableName, region, {
+              maskSecrets,
+            })
+          );
         } catch (replicaCleanupErr) {
           // A Ctrl-C stops the cleanup like every other wait here.
           if (isInterruptedWaitError(replicaCleanupErr)) throw replicaCleanupErr;
@@ -375,12 +373,14 @@ export async function createPhaseCommit(
         );
       }
       // A tag write can still be pending even without a vector index.
-      await this.rollBackCreatedTable(
-        logicalId,
-        tableName,
-        maskSecrets,
-        createdTableId,
-        createVectorIndexes !== undefined
+      await continueAfterDeadline(() =>
+        this.rollBackCreatedTable(
+          logicalId,
+          tableName,
+          maskSecrets,
+          createdTableId,
+          createVectorIndexes !== undefined
+        )
       );
       retractCreatedResource(logicalId, resourceType, tableName);
     } catch (cleanupErr) {

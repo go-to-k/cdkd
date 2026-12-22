@@ -29,6 +29,7 @@ import { mountTargetCreatePreflight } from './mount-target.js';
 import { accessPointCreatePreflight } from './access-point.js';
 import { EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES } from './file-system.js';
 import { warnImmutablesKeptOnRevert } from '../../immutable-property-guard.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export function getClient(this: EFSProvider): EFSClient {
   if (!this.client) {
@@ -376,7 +377,7 @@ export async function retryOnTransientControlPlane<T>(
       log.debug(
         `Transient error on "${label}" (attempt ${attempt}/${maxAttempts}): ${msg} — retrying in ${delayMs}ms`
       );
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await deadlineSleep(delayMs);
       delayMs = Math.min(delayMs * 2, 30000);
     }
   }

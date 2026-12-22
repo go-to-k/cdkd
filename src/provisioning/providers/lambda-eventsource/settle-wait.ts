@@ -10,7 +10,10 @@ import {
   isTransientServerError,
   markNonRetryable,
 } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 /** States a mapping passes through on its own after a create or an update. */
@@ -184,9 +187,7 @@ export async function waitForMappingSettled(
         );
       }
       if (poll === maxPolls) break;
-      await new Promise((resolve) =>
-        setTimeout(resolve, Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())))
-      );
+      await deadlineSleep(Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())));
     }
   } finally {
     watch.dispose();

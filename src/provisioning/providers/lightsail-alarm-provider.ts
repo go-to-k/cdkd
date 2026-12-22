@@ -44,6 +44,7 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const READBACK_KEYS: readonly string[] = [
   'AlarmName',
@@ -97,7 +98,7 @@ export class LightsailTokenBucket {
     size: number,
     refillPerSecond: number,
     now: () => number = () => Date.now(),
-    sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    sleep: (ms: number) => Promise<void> = (ms) => deadlineSleep(ms)
   ) {
     this.size = size;
     this.refillPerSecond = refillPerSecond;
@@ -192,8 +193,7 @@ export class LightsailAlarmProvider implements ResourceProvider {
   throttleJitter: () => number = () => Math.random();
 
   /** The one wait {@link send} makes between throttle retries; tests replace it. */
-  throttleSleep: (ms: number) => Promise<void> = (ms) =>
-    new Promise((resolve) => setTimeout(resolve, ms));
+  throttleSleep: (ms: number) => Promise<void> = (ms) => deadlineSleep(ms);
 
   /** The bucket a call takes a token of; tests replace it. */
   takeToken: (region: string, api: LightsailAlarmApi) => Promise<void> = (region, api) =>

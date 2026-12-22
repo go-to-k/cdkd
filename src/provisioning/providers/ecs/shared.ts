@@ -3,6 +3,7 @@ import { markNotGone } from '../../not-gone.js';
 import type { CfnTagEntry } from '../../tag-list.js';
 import { readConfigString } from '../../config-shape.js';
 import { AmbiguousCreateLatch, RecentIdSet } from '../ambiguous-create.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Issue #2080: `RegisterTaskDefinition` carries no idempotency token, and
@@ -295,7 +296,7 @@ export function isEcsErrorNamed(error: unknown, names: readonly string[]): boole
  * to skip the real 3s waits.
  */
 export const settleRolloutDelays = {
-  sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number) => deadlineSleep(ms),
 };
 
 /**
@@ -304,7 +305,7 @@ export const settleRolloutDelays = {
  * and `now` to drive the deadline.
  */
 export const serviceInactiveWait = {
-  sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number) => deadlineSleep(ms),
   now: () => Date.now(),
 };
 

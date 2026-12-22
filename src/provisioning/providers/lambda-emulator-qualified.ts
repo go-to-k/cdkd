@@ -14,6 +14,7 @@ import { configIntegerRefusal, coerceCfnInteger } from '../config-shape.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { errorNamed } from '../resource-absence.js';
 import { sdkWaitCapMs } from '../resource-timeout-registry.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /**
  * What the emulator-only `AWS::Lambda::Version` and `AWS::Lambda::Alias`
@@ -109,7 +110,7 @@ function wrapStatusReasonError(
 /** The operation's `maskSecrets`: a qualifier or function name may be secret-derived. */
 export type Mask = (text: string) => string;
 const identity: Mask = (text) => text;
-const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const defaultSleep = (ms: number): Promise<void> => deadlineSleep(ms);
 
 /**
  * A qualified ARN for a message, its function name and qualifier each masked

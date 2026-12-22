@@ -45,6 +45,7 @@ import {
   networkInterfacesUnpairable,
 } from './read-instance-network-interfaces.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /** Recovery must not mistake an in-flight IPv6 association for absence. */
 export function subnetIpv6InTransition(this: EC2Provider, subnet: Subnet): boolean {
@@ -347,7 +348,7 @@ export async function readCurrentState(
       sgNotes
     );
     if (read !== RESOURCE_NOT_FOUND || attempt >= attempts) return read;
-    await new Promise((r) => setTimeout(r, OWN_WRITE_READ_DELAY_MS));
+    await deadlineSleep(OWN_WRITE_READ_DELAY_MS);
   }
 }
 

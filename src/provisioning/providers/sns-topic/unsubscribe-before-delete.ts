@@ -12,6 +12,7 @@ import { markNotGone } from '../../not-gone.js';
 import { markDeleteStarted } from '../../delete-started.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { DeleteContext } from '../../region-check.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#8229: unsubscribe every subscription of a topic BEFORE its
@@ -126,7 +127,7 @@ const VERIFY_DELAY_MS = 200;
 const UNSUBSCRIBE_CONCURRENCY = 8;
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }
 
 async function unsubscribeOne(

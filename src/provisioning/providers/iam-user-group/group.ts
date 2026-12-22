@@ -50,6 +50,7 @@ import { verifyOwnIdentityBeforeUpdate } from '../iam-policy/principal-identity.
 import { planInlinePolicyNames, sameInlinePolicyName } from '../iam-role/update.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#6609: each removal an update makes is noted once its call
@@ -630,7 +631,7 @@ async function settledMembers(
     JSON.stringify([h.names, h.truncated]);
   let unchanged = 0;
   for (let poll = 0; poll < HELD_MAX_POLLS && unchanged < HELD_STABLE_POLLS; poll++) {
-    await new Promise((resolve) => setTimeout(resolve, HELD_POLL_MS));
+    await deadlineSleep(HELD_POLL_MS);
     const read = await this.iamClient.send(new GetGroupCommand({ GroupName: groupName }));
     sameGroup(read);
     onRead?.({ users: read.Users ?? [], truncated: read.IsTruncated === true });

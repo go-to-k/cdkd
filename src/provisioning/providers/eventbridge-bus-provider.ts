@@ -69,6 +69,7 @@ import {
   settleDeclaredMember,
   warnUnsettledMember,
 } from '../settle-after-own-write.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /**
  * The `PutPermission` `Policy` document for a declared EventBus `Policy`
@@ -660,7 +661,7 @@ export class EventBridgeBusProvider implements ResourceProvider {
    */
   managedRuleWait: ManagedRuleWait = {
     ...MANAGED_RULE_WAIT,
-    sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
 
   /** go-to-k/cdkd#7977: whether no bus is named `physicalId`. */

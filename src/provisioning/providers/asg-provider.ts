@@ -75,6 +75,7 @@ import {
   applyNotificationConfigurationsDiff,
 } from './asg/update-lists.js';
 import type { AttachmentKind, ListKind, ListRead } from './asg/shared.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 export {
   ALL_GROUP_METRICS,
   foldMetricsCollection,
@@ -600,14 +601,14 @@ export class ASGProvider implements ResourceProvider {
             describeAwsFailure(err).detail
           }`
         );
-        await new Promise((r) => setTimeout(r, ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS));
+        await deadlineSleep(ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS);
         continue;
       }
       lastObserved = new Set(resp.AutoScalingGroups?.[0]?.TargetGroupARNs ?? []);
       if (lastObserved.size === expected.size && [...expected].every((a) => lastObserved.has(a))) {
         return;
       }
-      await new Promise((r) => setTimeout(r, ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS));
+      await deadlineSleep(ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS);
     }
     // Timeout — surface as a warning rather than failure so the caller
     // still sees the SDK-side success; drift can re-report if the

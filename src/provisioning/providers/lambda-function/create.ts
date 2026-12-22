@@ -35,7 +35,12 @@ import {
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markRedactedCause } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineAbortOption,
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
@@ -385,6 +390,7 @@ export async function create(
                 ),
                 minDelay: 1,
                 maxDelay: 5,
+                ...deadlineAbortOption(),
               },
               { FunctionName: functionName }
             );
@@ -591,8 +597,10 @@ export async function applyPostCreateConfig(
         // (auth, already-deleted) will not change on a retry.
         if (!/currently in the following state|ResourceConflict/i.test(deleteMessage)) break;
         if (attempt < LAMBDA_CLEANUP_DELETE_MAX_ATTEMPTS - 1) {
-          await new Promise((resolve) =>
-            setTimeout(resolve, this.cleanupDeleteRetryDelayMs * (attempt + 1))
+          // go-to-k/cdkd#8837: a cleanup that must finish, or the function
+          // is orphaned; the per-resource deadline does not stop it.
+          await continueAfterDeadline(() =>
+            deadlineSleep(this.cleanupDeleteRetryDelayMs * (attempt + 1))
           );
         }
       }
@@ -716,7 +724,7 @@ export async function waitForLatestPublishedSettled(
         functionName
       );
     }
-    await new Promise((resolve) => setTimeout(resolve, this.latestPublishedPollMs));
+    await deadlineSleep(this.latestPublishedPollMs);
   }
 }
 

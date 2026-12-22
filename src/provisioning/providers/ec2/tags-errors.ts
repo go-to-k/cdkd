@@ -29,7 +29,7 @@ import {
 } from './common.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { sleepWithinDeadline } from '../../../deployment/resource-deadline.js';
+import { deadlineSleep, sleepWithinDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * Send one of the nine tagged creates (go-to-k/cdkd#4971) with the template's
@@ -494,7 +494,7 @@ export async function whileLaunchedInstanceNotVisible<T>(
  * `setTimeout` globally.
  */
 export function sleep(this: EC2Provider, ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }
 
 /**

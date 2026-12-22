@@ -13,7 +13,10 @@ import {
 } from '../../dynamodb-warm-throughput.js';
 import { vectorIndexesSettled, type VectorIndexPlan } from '../../dynamodb-vector-indexes.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import {
   DELETE_INDEX_BUSY_REARM_MAX_ATTEMPTS,
   GLOBAL_TABLE_DELETE_INDEX_BUSY_MAX_RETRIES,
@@ -309,7 +312,7 @@ export async function waitForVectorIndexesSettled(
         await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
       ).Table;
       if (table?.TableStatus === 'ACTIVE' && vectorIndexesSettled(table.VectorIndexes)) return;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await deadlineSleep(1000);
     }
   } finally {
     watch.dispose();

@@ -22,6 +22,7 @@ import { safeStringify, describeAwsFailure } from '../../../utils/aws-failure-te
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { CognitoUserPoolProvider } from '../cognito-provider.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Warn when `MfaConfiguration` is declared as a BLANK string (issue #1925
@@ -536,7 +537,7 @@ export async function retryOnTransientControlPlane<T>(
       this.logger.debug(
         `Transient error on "${label}" (attempt ${attempt}/${maxAttempts}): ${msg} — retrying in ${delayMs}ms`
       );
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await deadlineSleep(delayMs);
     }
   }
 }

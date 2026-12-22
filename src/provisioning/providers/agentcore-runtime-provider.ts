@@ -82,6 +82,7 @@ import {
   type RuntimeWaitDeps,
 } from './agentcore-runtime/wait.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 // go-to-k/cdkd#2762: the post-create tag retry lives beside the reconcile it
 // serves, shared with the Cloud Control route (go-to-k/cdkd#7969).
@@ -201,8 +202,7 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
   client: BedrockAgentCoreControlClient;
   logger: ConsoleLogger = getLogger().child('AgentCoreRuntimeProvider');
   /** The wait between post-create tag attempts; replaced in unit tests. */
-  protected sleep = (ms: number): Promise<void> =>
-    new Promise((resolve) => setTimeout(resolve, ms));
+  protected sleep = (ms: number): Promise<void> => deadlineSleep(ms);
 
   /** What the status waits read through (go-to-k/cdkd#6490). */
   private waitDeps(): RuntimeWaitDeps {

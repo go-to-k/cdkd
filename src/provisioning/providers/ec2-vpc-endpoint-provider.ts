@@ -70,6 +70,7 @@ import type {
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 // PolicyDocument, DnsOptions and ServiceRegion are template-gated, so left out.
 const READBACK_KEYS: readonly string[] = [
@@ -175,7 +176,7 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     timeoutMs: 900_000,
     deletePollIntervalMs: 5_000,
     deleteTimeoutMs: 900_000,
-    sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
 
   constructor() {

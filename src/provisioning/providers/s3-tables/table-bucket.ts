@@ -46,6 +46,7 @@ import {
   type TableMaintenanceWrite,
   TABLE_MAINTENANCE,
 } from './shared.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::S3Tables::TableBucket ───────────────────────────────────
 
@@ -621,7 +622,7 @@ async function settledTableBucketContents(
   if (isEmpty(held)) return 'empty';
   let unchanged = 0;
   for (let poll = 0; poll < HELD_MAX_POLLS && unchanged < HELD_STABLE_POLLS; poll++) {
-    await new Promise((resolve) => setTimeout(resolve, HELD_POLL_MS));
+    await deadlineSleep(HELD_POLL_MS);
     const next = await listTableBucketContents.call(this, tableBucketARN);
     if (isEmpty(next)) return 'empty';
     unchanged = key(next) === key(held) ? unchanged + 1 : 0;

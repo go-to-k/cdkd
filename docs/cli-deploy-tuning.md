@@ -90,15 +90,19 @@ underlying provider activity.
 ```
 
 After the timeout, cdkd's own retry of that operation sends no new attempt,
-and neither do `cdkd destroy`'s delete loop and the EC2 security group and VPC
-delete loops: a retry that was waiting stops at the timeout. `cdkd destroy`
+and neither do `cdkd destroy`'s delete loop or any provider's own retry or
+wait loop (a status poll, an AWS waiter, a retry on a busy or propagating
+resource): a loop that was waiting stops at the timeout and reports the
+operation as not finished, never as done or deleted. `cdkd destroy`
 also gives up before the timeout when its next attempt could not start in
 time. Under `--remove-protection`, a destroy attempt already promised (it is
 what puts the protection back if AWS refuses the delete) is still sent when a
 stalled process wakes up after the timeout. An AWS call already in flight
-when the timeout fired may still finish on the AWS side, and some providers'
-own retry loops may still send further attempts. A rollback that follows
-keeps its own retries.
+when the timeout fired may still finish on the AWS side. A cleanup that
+must finish still runs to its end after the timeout: deleting what a failed
+create left behind, and putting back a protection `--remove-protection` turned
+off or a function setting a custom resource re-run changed. A rollback that
+follows keeps its own retries.
 
 ### Value format
 

@@ -38,6 +38,7 @@ import {
   toSdkReplicaThroughputOverrides,
 } from './gsi-diff.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Add a single replica region. Issues one `UpdateTableCommand` with
@@ -140,7 +141,7 @@ export async function addReplica(
       // table's own view of the region can trail the region itself, which is
       // the lag this retry exists for, and a copy found gone on the FIRST poll
       // would otherwise be retried at once.
-      await new Promise((resolve) => setTimeout(resolve, REPLICA_COPY_RELEASE_POLL_MS));
+      await deadlineSleep(REPLICA_COPY_RELEASE_POLL_MS);
     }
   }
 
@@ -293,7 +294,7 @@ export async function waitForReplicaProtectionSettled(
         );
         if (source.Table?.TableStatus === 'ACTIVE') return;
       }
-      await new Promise((resolve) => setTimeout(resolve, REPLICA_PROTECTION_SETTLE_POLL_MS));
+      await deadlineSleep(REPLICA_PROTECTION_SETTLE_POLL_MS);
     }
   } finally {
     watch.dispose();

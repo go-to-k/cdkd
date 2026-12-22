@@ -5,7 +5,10 @@ import {
   DescribeDBInstancesCommand,
   type DBCluster,
 } from '@aws-sdk/client-neptune';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { isTerminalDbWaitStatus } from '../deletion-protection-compensation.js';
 import { CLUSTER_AVAILABLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, SETTLE_MAX_WAIT_MS } from './shared.js';
@@ -321,5 +324,5 @@ export async function waitForInstanceDeleted(
 }
 
 export function sleep(this: NeptuneProvider, ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }

@@ -22,6 +22,7 @@
  */
 import { memberReadFailure } from './settle-after-own-write.js';
 import { readTagList } from './tag-list.js';
+import { deadlineSleep } from '../deployment/resource-deadline.js';
 
 /**
  * Waits between re-reads of a disagreeing answer: five reads, 7.5 s at most,
@@ -196,7 +197,7 @@ export async function settleWrittenTags<T>(
     firstError = err;
   }
   for (const delayMs of delaysMs) {
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    await deadlineSleep(delayMs);
     let answer: T | ReadTag[];
     try {
       answer = await reRead();

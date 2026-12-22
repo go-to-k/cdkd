@@ -19,6 +19,7 @@ import { isAuxiliaryFailure } from '../../auxiliary-failure.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
 import { expandShardLevelMetrics, isUsableMetricsList } from './shared.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export function getClient(this: KinesisStreamProvider): KinesisClient {
   if (!this.client) {
@@ -170,7 +171,7 @@ export async function waitForStreamActive(
     }
 
     // Wait 2 seconds between polls
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await deadlineSleep(2000);
   }
 
   throw new Error(

@@ -65,6 +65,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
+import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
 
 export {
   CONNECT_INSTANCE_ASYNC_DEFAULTS,
@@ -148,7 +149,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
   instanceWait = {
     pollIntervalMs: 3_000,
     timeoutMs: 900_000,
-    sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
 
   getClient(): ConnectClient {
@@ -503,7 +504,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
     try {
       // Confirmed, since a failure in the instance's first seconds reaches
       // here while DeleteInstance still answers not-found for it.
-      await this.deleteInstanceConfirmed(connectInstanceIdOf(arn));
+      await continueAfterDeadline(() => this.deleteInstanceConfirmed(connectInstanceIdOf(arn)));
       retractCreatedResource(logicalId, resourceType, arn);
       onGone();
       return thrown;

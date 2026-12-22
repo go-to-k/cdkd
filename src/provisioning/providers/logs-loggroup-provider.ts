@@ -48,6 +48,7 @@ import {
 import type { LogGroupIdentityRead } from './logs-loggroup/shared.js';
 import { getAttribute, readCurrentState } from './logs-loggroup/read-state.js';
 import { importImpl } from './logs-loggroup/import.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const LOG_GROUP_READBACK_KEYS = [
   'BearerTokenAuthenticationEnabled',
@@ -77,7 +78,7 @@ export class LogsLogGroupProvider implements ResourceProvider {
   readonly protectionFlips = new ProtectionFlipRegistry();
   /** Poll interval of the late-Lambda-log watch after a delete (#7272); tests replace `sleep`. */
   lateLogPollMs = 2000;
-  sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+  sleep = (ms: number): Promise<void> => deadlineSleep(ms);
 
   handledProperties = new Map<string, ReadonlySet<string>>([
     [

@@ -54,6 +54,7 @@ import {
 import { coerceCfnBoolean } from '../config-shape.js';
 import { readUnlessReported } from '../reported-mode.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /**
  * AWS Lambda MicroVM Image Provider
@@ -877,7 +878,7 @@ interface GetImageResult {
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }
 
 /**

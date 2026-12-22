@@ -504,6 +504,8 @@ export async function createEip(
           await withRetry(
             () => this.ec2Client.send(new ReleaseAddressCommand({ AllocationId: releaseId })),
             logicalId,
+            // go-to-k/cdkd#8837: runs on past the --resource-timeout: it
+            // releases the failed create's address, which nothing else would.
             {
               maxRetries: 4,
               initialDelayMs: 500,

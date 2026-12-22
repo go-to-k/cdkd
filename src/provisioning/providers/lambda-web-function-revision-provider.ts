@@ -70,6 +70,7 @@ import {
   LAMBDA_WEB_POLL_INTERVAL_MS,
   LAMBDA_WEB_MAX_POLL_ATTEMPTS,
 } from './lambda-web-function-arns.js';
+import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
 
 /**
  * Retry-safety state for `CreateWebFunctionRevision`, which mints the revision
@@ -228,12 +229,15 @@ export class LambdaWebFunctionRevisionProvider implements ResourceProvider {
       if (leftBehindArn) {
         try {
           // The create's masker reaches the cleanup delete's debug line.
-          await this.delete(
-            logicalId,
-            leftBehindArn,
-            resourceType,
-            undefined,
-            context?.maskSecrets ? { maskSecrets: context.maskSecrets } : undefined
+          const revisionArn = leftBehindArn;
+          await continueAfterDeadline(() =>
+            this.delete(
+              logicalId,
+              revisionArn,
+              resourceType,
+              undefined,
+              context?.maskSecrets ? { maskSecrets: context.maskSecrets } : undefined
+            )
           );
           retractCreatedResource(logicalId, resourceType, leftBehindArn);
           leftBehindArn = undefined;

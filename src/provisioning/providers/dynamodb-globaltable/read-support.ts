@@ -46,6 +46,7 @@ import {
   type TagWrite,
 } from '../../tags-own-write-baseline.js';
 import { warnUnsettledMember } from '../../settle-after-own-write.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Read per-replica sub-specifications against the given `DynamoDBClient`
@@ -228,7 +229,7 @@ export async function readReplicaPolicies(
       // change costs no re-reads.
       for (const delayMs of afterOwnWrite ? this.policyRereadDelaysMs : []) {
         if (policyMatchesDeclared(live, container)) break;
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        await deadlineSleep(delayMs);
         live = await read();
       }
       // go-to-k/cdkd#6604: an answer still differing from the declaration is

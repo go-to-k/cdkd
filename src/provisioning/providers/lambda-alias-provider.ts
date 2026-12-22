@@ -47,6 +47,7 @@ import {
   assertArnInClientRegion,
   splitQualifiedArn,
 } from './lambda-emulator-qualified.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const TYPE = 'AWS::Lambda::Alias';
 type Bag = Record<string, unknown>;
@@ -137,7 +138,7 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
   private codeDeployHost(): CodeDeployAliasHost {
     return {
       logger: this.logger,
-      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      sleep: (ms) => deadlineSleep(ms),
       startedAliasDeployments: this.startedAliasDeployments,
       codeDeployAliasClients: () =>
         buildCodeDeployAliasClients(() => this.client().config.region()),

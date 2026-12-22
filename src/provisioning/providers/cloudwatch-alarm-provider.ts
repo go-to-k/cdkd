@@ -49,6 +49,7 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /**
  * A throttled alarm write (go-to-k/cdkd#4774, #4781): the SDK error by name or
@@ -357,8 +358,7 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
   throttleJitter: () => number = () => Math.random();
 
   /** The one wait {@link sendWithThrottleRetry} makes; tests replace it. */
-  throttleSleep: (ms: number) => Promise<void> = (ms) =>
-    new Promise((resolve) => setTimeout(resolve, ms));
+  throttleSleep: (ms: number) => Promise<void> = (ms) => deadlineSleep(ms);
 
   /**
    * Send one alarm write (`PutMetricAlarm` / `DeleteAlarms`), retrying a

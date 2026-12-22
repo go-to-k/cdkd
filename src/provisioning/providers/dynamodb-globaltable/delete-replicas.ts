@@ -4,6 +4,7 @@ import {
   type TableDescription,
 } from '@aws-sdk/client-dynamodb';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 import { isInterruptedWaitError } from '../../interrupt-watch.js';
 import type { DeleteProgress } from '../../delete-started.js';
 import type { ElapsedBudget } from '../../../utils/elapsed-budget.js';
@@ -90,12 +91,10 @@ export async function dropReplicasForDelete(
   const flipped: string[] = [];
   const restoreFlipped = async (reason: string): Promise<void> => {
     for (const region of flipped) {
-      await this.restoreReplicaDeletionProtection(
-        tableName,
-        region,
-        logicalId,
-        maskSecrets,
-        reason
+      // go-to-k/cdkd#8837: a guard restore must finish even past the
+      // per-resource deadline, or the replica is left unprotected.
+      await continueAfterDeadline(() =>
+        this.restoreReplicaDeletionProtection(tableName, region, logicalId, maskSecrets, reason)
       );
     }
   };

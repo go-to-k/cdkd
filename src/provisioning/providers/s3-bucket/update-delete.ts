@@ -81,6 +81,7 @@ import {
 } from '../../immutable-property-guard.js';
 import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import { clearLifecycleWritesOf } from './lifecycle-baseline.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * `BucketName` is fixed at creation; a removed one is a generated name, another
@@ -827,7 +828,7 @@ export async function resourceIdentity(
       // Never past the caller's 10s bound, which stops waiting but cannot
       // stop this loop.
       if (Date.now() - started > BUCKET_LIST_IDENTITY_BUDGET_MS) return undefined;
-      await new Promise((r) => setTimeout(r, BUCKET_LIST_IDENTITY_DELAY_MS));
+      await deadlineSleep(BUCKET_LIST_IDENTITY_DELAY_MS);
     }
     const listed = await this.listOwnedBucket(physicalId);
     if ('unknown' in listed) return undefined;

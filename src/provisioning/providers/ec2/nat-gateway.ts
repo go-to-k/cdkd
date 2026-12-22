@@ -43,6 +43,10 @@ import {
 } from './nat-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
+import {
+  deadlineAbortOption,
+  rethrowIfDeadlineStopped,
+} from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::EC2::NatGateway ─────────────────────────────────────────
 //
@@ -204,6 +208,7 @@ export async function createNatGateway(
           maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
           minDelay: 5,
           maxDelay: 10,
+          ...deadlineAbortOption(),
         },
         { NatGatewayIds: [natGatewayId] }
       );
@@ -784,10 +789,14 @@ export async function deleteNatGateway(
         maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
         minDelay: 5,
         maxDelay: 10,
+        ...deadlineAbortOption(),
       },
       { NatGatewayIds: [physicalId] }
     );
   } catch (error) {
+    // go-to-k/cdkd#8837: stopped at the --resource-timeout, not a timeout of
+    // its own; never swallowed into a delete reported done.
+    rethrowIfDeadlineStopped(error);
     // The waiter has no FAILURE acceptor (only `deleted` and
     // `NatGatewayNotFound` end it) and retries every other describe
     // error, so it throws only on TIMEOUT. Treat that as a soft

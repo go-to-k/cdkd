@@ -4,6 +4,10 @@ import { getLogger } from '../../../utils/logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { lambdaStatusParts } from './lambda-payload.js';
+import {
+  deadlineAbortOption,
+  rethrowIfDeadlineStopped,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * The rejections a readiness waiter's `GetFunction` polls met, deduplicated by
@@ -334,11 +338,12 @@ export async function waitForLambdaFunctionActive(
         maxWaitTime: maxWaitSeconds,
         minDelay: 1,
         maxDelay: 5,
-        ...(abortSignal ? { abortSignal } : {}),
+        ...deadlineAbortOption(abortSignal),
       },
       { FunctionName: functionArn }
     );
   } catch (error) {
+    rethrowIfDeadlineStopped(error);
     const log = getLogger().child('LambdaActiveWait');
     for (const line of waiterRejectionDebugLines(rejections)) {
       log.debug(safeMsg`Active waiter for ${functionArn} observed ${line}`);

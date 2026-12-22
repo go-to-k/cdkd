@@ -36,6 +36,7 @@ import { safeMsg } from '../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { accountKey, policyContentKey } from './policy-document-content.js';
 import { OMITTED_POLICY_VERSION } from '../analyzer/drift-verbatim-paths.js';
+import { deadlineSleep } from '../deployment/resource-deadline.js';
 
 /**
  * Waits between the re-reads of a disagreeing answer: four reads and 3.5 s at
@@ -56,7 +57,7 @@ export async function reReadUntilSettled<T>(
   let answer = await read();
   for (const delayMs of delaysMs) {
     if (settled(answer)) return { answer, settled: true };
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    await deadlineSleep(delayMs);
     answer = await read();
   }
   return { answer, settled: settled(answer) };
@@ -116,7 +117,7 @@ export async function settleDeclaredMember<T>(
   if (first === 'refused' || settled(first)) return first;
   let newest = first;
   for (const delayMs of delaysMs) {
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    await deadlineSleep(delayMs);
     let answer: MemberRead<T>;
     try {
       answer = await read();

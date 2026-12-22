@@ -22,6 +22,11 @@ import {
   CR_RECYCLE_MIN_WAIT_SECONDS,
   recycleFunctionKey,
 } from './retry-policy.js';
+import {
+  continueAfterDeadline,
+  deadlineAbortOption,
+  enclosingDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Force the backing Lambda to drop its warm execution environment(s) so the
@@ -79,6 +84,23 @@ export async function recycleBackingFunctionExecEnv(
 
 /** One serialised recycle: read the prior Description, mark, settle, restore, settle. */
 export async function recycleAndRestore(
+  this: CustomResourceProvider,
+  serviceToken: string,
+  key: string,
+  logicalId: string,
+  mask: MaskerFn | undefined
+): Promise<void> {
+  // go-to-k/cdkd#8837: no recycle starts past the --resource-timeout, but one
+  // that started finishes: its marker would otherwise stay on the function,
+  // and its waits' early aborts would turn the restore's conflict retries into
+  // back-to-back sends. Bounded by CR_RECYCLE_BUDGET_SECONDS.
+  if (enclosingDeadlineExpired()) return;
+  await continueAfterDeadline(() =>
+    recycleAndRestoreWithinBudget.call(this, serviceToken, key, logicalId, mask)
+  );
+}
+
+async function recycleAndRestoreWithinBudget(
   this: CustomResourceProvider,
   serviceToken: string,
   key: string,
@@ -224,6 +246,7 @@ export async function waitForBackingFunctionUpdated(
       maxWaitTime,
       minDelay: 1,
       maxDelay: 5,
+      ...deadlineAbortOption(),
     },
     { FunctionName: serviceToken }
   );

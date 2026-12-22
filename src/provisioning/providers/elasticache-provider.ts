@@ -62,6 +62,7 @@ import {
 } from './elasticache/read-state.js';
 import { importImpl, importCacheCluster, importSubnetGroup } from './elasticache/import.js';
 import { KEPT_ON_REMOVAL, PLACEMENT_ON_REMOVAL } from './elasticache/shared.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 export { nodesToRemove } from './elasticache/shared.js';
 
@@ -520,7 +521,7 @@ export class ElastiCacheProvider implements ResourceProvider {
   }
 
   sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return deadlineSleep(ms);
   }
 
   /**

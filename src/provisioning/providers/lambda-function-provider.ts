@@ -67,6 +67,7 @@ import {
   unsettledInTransition,
   readCurrentState,
 } from './lambda-function/read-state.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 export { inlineCodeFileNameForRuntime } from './lambda-function/shared.js';
 
 // `RecursiveLoop` / `RuntimeManagementConfig` are left out: their sub-reads drop
@@ -498,7 +499,7 @@ export class LambdaFunctionProvider implements ResourceProvider {
   }
 
   sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return deadlineSleep(ms);
   }
 
   buildCode(code: Record<string, unknown>, runtime: string | undefined): FunctionCode {

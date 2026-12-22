@@ -1,5 +1,5 @@
 import { markNonRetryable } from '../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../deployment/resource-deadline.js';
+import { deadlineSleep, enclosingDeadlineRemainingMs } from '../deployment/resource-deadline.js';
 import { startInterruptWatch } from './interrupt-watch.js';
 
 // #8354: ACTIVE covers neither the last tag write nor its propagation. AWS
@@ -49,7 +49,7 @@ export async function sendAfterTableTags(
         for (let slept = 0; slept < delay; slept += 1000) {
           if (watch.isInterrupted()) throw watch.onInterrupted();
           if (available() <= 0) throw markNonRetryable(error);
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+          await deadlineSleep(1000);
         }
         if (watch.isInterrupted()) throw watch.onInterrupted();
         if (available() <= 0) throw markNonRetryable(error);

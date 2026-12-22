@@ -29,6 +29,7 @@ import {
   type InterruptWatch,
 } from '../../interrupt-watch.js';
 import {
+  deadlineSleep,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
 } from '../../../deployment/resource-deadline.js';
@@ -455,7 +456,7 @@ async function sleepUnlessInterrupted(ms: number, watch: InterruptWatch): Promis
   for (let left = ms; ; left -= 1_000) {
     if (watch.isInterrupted()) throw watch.onInterrupted();
     if (left <= 0) return;
-    await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, left)));
+    await deadlineSleep(Math.min(1_000, left));
   }
 }
 

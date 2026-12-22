@@ -67,6 +67,7 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
 import { sdkWaitCapMs } from '../resource-timeout-registry.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /**
  * Default polling budget for an instance group reaching RUNNING. Adding a
@@ -890,7 +891,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
           group?.RunningInstanceCount ?? '?'
         }/${expectedCount}, waiting...`
       );
-      await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+      await deadlineSleep(this.pollIntervalMs);
     }
 
     throw new ProvisioningError(

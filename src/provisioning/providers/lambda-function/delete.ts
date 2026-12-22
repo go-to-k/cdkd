@@ -13,7 +13,10 @@ import {
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { isRefusedByName, markDeleteStarted } from '../../delete-started.js';
 import { markNotGone } from '../../not-gone.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -234,7 +237,7 @@ export async function waitForFunctionGone(
       markDeleteStarted(stillDeleting);
       throw stillDeleting;
     }
-    await new Promise((resolve) => setTimeout(resolve, this.latestPublishedPollMs));
+    await deadlineSleep(this.latestPublishedPollMs);
   }
 }
 

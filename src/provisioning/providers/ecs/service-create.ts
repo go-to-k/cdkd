@@ -50,6 +50,10 @@ import {
   deferReadiness,
   throwIfReadinessAborted,
 } from '../../deferred-readiness.js';
+import {
+  deadlineAbortOption,
+  rethrowIfDeadlineStopped,
+} from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ECS::Service ──────────────────────────────────────────
 
@@ -607,11 +611,12 @@ export async function settleService(
           maxWaitTime,
           minDelay: 5,
           maxDelay: 10,
-          abortSignal: breakerVerdict.signal,
+          ...deadlineAbortOption(breakerVerdict.signal),
         },
         { cluster, services: [serviceRef] }
       );
     } catch (waiterError) {
+      rethrowIfDeadlineStopped(waiterError);
       if (failedRollout !== undefined) {
         // `rolloutStateReason` is AWS-authored text: `debug` only
         // (go-to-k/cdkd#2319).

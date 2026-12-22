@@ -22,7 +22,11 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineAbortOption,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import {
   describedInstanceAttributes,
@@ -343,6 +347,7 @@ export async function createInstance(
             maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
             minDelay: 2,
             maxDelay: 5,
+            ...deadlineAbortOption(),
           },
           { InstanceIds: [instanceId] }
         );
@@ -535,13 +540,17 @@ export async function createInstance(
         }
       }
       try {
-        await this.ec2Client.send(new TerminateInstancesCommand({ InstanceIds: [instanceId] }));
+        await continueAfterDeadline(() =>
+          this.ec2Client.send(new TerminateInstancesCommand({ InstanceIds: [instanceId] }))
+        );
         // go-to-k/cdkd#5630: a volume attached to the instance stays
         // `in-use` until the instance is gone, and a rollback deleting that
         // AWS::EC2::Volume next would be refused (VolumeInUse) and leave it
         // behind. Termination detaches it, so wait for it here.
         const terminated = volumeAttachIssued
-          ? await this.waitForFailedLaunchTerminated(logicalId, instanceId)
+          ? await continueAfterDeadline(() =>
+              this.waitForFailedLaunchTerminated(logicalId, instanceId)
+            )
           : undefined;
         if (terminated !== undefined && terminated !== 'terminated') {
           this.logger.warn(

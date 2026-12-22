@@ -376,6 +376,7 @@ export async function createListener(
             // rejection quotes the offending value back into the message
             // `withRetry` interpolates.
             {
+              stopAtResourceDeadline: true,
               logger: this.maskedRetryLogger(maskSecrets),
               isInterrupted: watch.isInterrupted,
               onInterrupted: watch.onInterrupted,
@@ -600,6 +601,7 @@ export async function updateListener(
           // submitted diff is built from `properties` / `previousProperties`,
           // both RESOLVED.
           {
+            stopAtResourceDeadline: true,
             logger: this.maskedRetryLogger(maskSecrets),
             isInterrupted: watch.isInterrupted,
             onInterrupted: watch.onInterrupted,

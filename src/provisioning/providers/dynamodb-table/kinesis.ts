@@ -9,7 +9,10 @@ import {
 import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { waitForKinesisEnableActive } from '../dynamodb-settle-waits.js';
@@ -237,11 +240,8 @@ export async function waitForKinesisDisableSettled(
       if (!pending) return;
       last = pending.DestinationStatus ?? 'unknown';
       if (poll === KINESIS_DISABLE_SETTLE_POLLS) break;
-      await new Promise((resolve) =>
-        setTimeout(
-          resolve,
-          Math.max(0, Math.min(KINESIS_DISABLE_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
-        )
+      await deadlineSleep(
+        Math.max(0, Math.min(KINESIS_DISABLE_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
       );
     }
   } finally {
@@ -357,11 +357,8 @@ export async function waitForKinesisDestinationSettled(
   );
   let last: KinesisDataStreamDestination | undefined;
   const sleep = (): Promise<void> =>
-    new Promise((resolve) =>
-      setTimeout(
-        resolve,
-        Math.max(0, Math.min(KINESIS_DESTINATION_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
-      )
+    deadlineSleep(
+      Math.max(0, Math.min(KINESIS_DESTINATION_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
     );
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {

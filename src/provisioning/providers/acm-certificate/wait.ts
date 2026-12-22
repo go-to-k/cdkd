@@ -10,6 +10,7 @@ import { logicalIdShown } from '../../composite-id.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
 import { VALIDATION_RECORD_TTL } from './shared.js';
 import { throwIfReadinessAborted } from '../../deferred-readiness.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Poll `DescribeCertificate` until status === `ISSUED`. On the FIRST poll
@@ -152,7 +153,7 @@ export async function waitForCertificateIssued(
       const sleepEnd = Date.now() + this.pollIntervalMs;
       const tickMs = Math.min(1000, this.pollIntervalMs);
       while (Date.now() < sleepEnd && !interrupted && signal?.aborted !== true) {
-        await new Promise((resolve) => setTimeout(resolve, tickMs));
+        await deadlineSleep(tickMs);
       }
     }
 

@@ -34,6 +34,7 @@ import type {
   ResourceNotFound,
   ResourceDeleteResult,
 } from '../../types/resource.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const TYPE = 'AWS::EC2::VPNGatewayRoutePropagation';
 
@@ -109,7 +110,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
 
   /** Test seam for the not-attached wait. */
   protected sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return deadlineSleep(ms);
   }
 
   private assertType(resourceType: string, logicalId: string, physicalId?: string): void {

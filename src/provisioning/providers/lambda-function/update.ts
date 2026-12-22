@@ -36,6 +36,7 @@ import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../t
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
+  deadlineAbortOption,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
 } from '../../../deployment/resource-deadline.js';
@@ -830,6 +831,7 @@ export async function waitForFunctionUpdated(
         ),
         minDelay: 1,
         maxDelay: 5,
+        ...deadlineAbortOption(),
       },
       { FunctionName: functionName }
     );
@@ -883,6 +885,7 @@ export async function waitForFunctionActive(
         maxWaitTime: maxWaitSeconds,
         minDelay: 1,
         maxDelay: 5,
+        ...deadlineAbortOption(),
       },
       { FunctionName: functionName }
     );

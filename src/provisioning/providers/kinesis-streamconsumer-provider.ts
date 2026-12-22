@@ -53,6 +53,7 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { reportCreatedResource } from '../created-resource-sink.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /**
  * Poll cadence and cap for the post-delete gone-wait (issue #7420). The
@@ -714,7 +715,7 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
       if (status !== 'CREATING') {
         throw new Error(`Unexpected consumer status: ${status}`);
       }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await deadlineSleep(1000);
     }
     throw new Error(
       `Consumer ${consumerArn} did not reach ACTIVE status within ${maxAttempts} seconds`

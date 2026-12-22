@@ -14,6 +14,7 @@ import { logicalIdShown } from '../../composite-id.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export async function deleteHostedZone(
   this: Route53Provider,
@@ -187,7 +188,7 @@ export async function ensureAcceleratedRecoveryDisabledForDelete(
       while (Date.now() < sliceEnd) {
         const tick = Math.min(1000, sliceEnd - Date.now());
         if (tick <= 0) break;
-        await new Promise<void>((resolve) => setTimeout(resolve, tick));
+        await deadlineSleep(tick);
       }
     }
     // Names `cdkd state destroy` and an `aws` command, so the logical id and
@@ -394,7 +395,7 @@ export async function waitForAcceleratedRecoveryMutable(
     while (Date.now() < sliceEnd) {
       const tick = Math.min(1000, sliceEnd - Date.now());
       if (tick <= 0) break;
-      await new Promise<void>((resolve) => setTimeout(resolve, tick));
+      await deadlineSleep(tick);
     }
   }
   throw new ProvisioningError(

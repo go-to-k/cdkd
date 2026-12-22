@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { markNotGone } from '../provisioning/not-gone.js';
+import { markNonRetryable } from './retryable-errors/marks.js';
 
 /**
  * Per-resource wall-clock deadline + warn timer for provider operations.
@@ -24,7 +26,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * `AbortController` through every provider is out of scope for v1.
  * The retry loops it wraps (`withRetry`, the destroy runner's delete loop,
  * `retryWhileInUse`) ask `enclosingDeadlineExpired()` and start no NEW
- * attempt once it fired (go-to-k/cdkd#8836).
+ * attempt once it fired (go-to-k/cdkd#8836). Every other provider loop waits
+ * through {@link deadlineSleep}, or an SDK waiter given
+ * {@link enclosingDeadlineSignal}, which throws once it fired, so the loop
+ * sends nothing new; a cleanup that must finish runs under
+ * {@link continueAfterDeadline} (go-to-k/cdkd#8837).
  */
 export interface ResourceDeadlineOptions {
   /** Milliseconds after which to fire `onWarn` once. */
@@ -111,6 +117,7 @@ export async function withResourceDeadline<T>(
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     let timedOut = false;
+    const expiry = new AbortController();
     let warned = false;
     let warnTimer: NodeJS.Timeout | undefined;
     let timeoutTimer: NodeJS.Timeout | undefined;
@@ -151,6 +158,9 @@ export async function withResourceDeadline<T>(
           timedOut = true;
           cleanup();
           reject(opts.onTimeout(elapsed()));
+          // go-to-k/cdkd#8837: an SDK waiter given `enclosingDeadlineSignal()`
+          // ends its polling here instead of running its own budget.
+          expiry.abort();
         },
         Math.max(0, opts.timeoutMs - elapsed())
       );
@@ -164,7 +174,10 @@ export async function withResourceDeadline<T>(
     // operation settles, so they never outlive it.
 
     const outer = deadlineScope.getStore();
+    const signal =
+      outer === undefined ? expiry.signal : AbortSignal.any([expiry.signal, outer.signal]);
     const control: DeadlineControl = {
+      signal,
       pause: () => {
         pauses += 1;
         if (pauses === 1) {
@@ -220,6 +233,8 @@ interface DeadlineControl {
   expired(): boolean;
   /** What is left of the tightest enclosing budget, in ms (0 once expired). */
   remainingMs(): number;
+  /** Aborted when this deadline, or one enclosing it, times out. */
+  readonly signal: AbortSignal;
 }
 
 const deadlineScope = new AsyncLocalStorage<DeadlineControl>();
@@ -258,6 +273,7 @@ export async function whileEnclosingDeadlinesPaused<T>(fn: () => Promise<T>): Pr
  * start an irreversible step on its behalf asks this first.
  */
 export function enclosingDeadlineExpired(): boolean {
+  if (keepGoingScope.getStore() === true) return false;
   return deadlineScope.getStore()?.expired() ?? false;
 }
 
@@ -269,7 +285,117 @@ export function enclosingDeadlineExpired(): boolean {
  * outlives it would leave the guard down with nothing left to restore it.
  */
 export function enclosingDeadlineRemainingMs(): number {
-  return deadlineScope.getStore()?.remainingMs() ?? Number.POSITIVE_INFINITY;
+  const control = deadlineScope.getStore();
+  if (control === undefined) return Number.POSITIVE_INFINITY;
+  // A cleanup that must finish (`continueAfterDeadline`) is no longer bounded
+  // by a deadline that already fired; before it fires, it is.
+  if (keepGoingScope.getStore() === true && control.expired()) return Number.POSITIVE_INFINITY;
+  return control.remainingMs();
+}
+
+const keepGoingScope = new AsyncLocalStorage<true>();
+
+/**
+ * Run `fn` as a cleanup that must FINISH even once the per-resource deadline
+ * enclosing the caller has fired (go-to-k/cdkd#8837): a failed create's
+ * remnant delete, the `--remove-protection` compensation's restore. Inside it,
+ * after the deadline fired, `enclosingDeadlineExpired()` answers `false`,
+ * `enclosingDeadlineRemainingMs()` `Infinity`, {@link deadlineSleep} sleeps
+ * plainly and {@link enclosingDeadlineSignal} gives no signal, so its loops run
+ * their own budgets. Before the deadline fires nothing changes.
+ */
+export function continueAfterDeadline<T>(fn: () => T): T {
+  return keepGoingScope.run(true, fn);
+}
+
+/**
+ * What {@link deadlineSleep} throws once the per-resource deadline enclosing
+ * the caller has fired (go-to-k/cdkd#8837): the loop that slept sends nothing
+ * new. The run has already reported the operation's `ResourceTimeoutError`, so
+ * this error only ends the work the deadline does not cancel. Marked
+ * non-retryable (no retry wrapper re-sends on it) and not-gone (no delete
+ * reads it as "already deleted").
+ */
+export class ResourceDeadlineStoppedError extends Error {
+  constructor() {
+    super('stopped waiting: the --resource-timeout of this operation has already passed');
+    this.name = 'ResourceDeadlineStoppedError';
+    markNotGone(this);
+    markNonRetryable(this);
+  }
+}
+
+const plainSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The sleep of a provider wait or retry loop under the per-resource deadline
+ * (go-to-k/cdkd#8837). Outside a deadline, or with more than `ms` left of it,
+ * one plain sleep of `ms`. Otherwise it sleeps no further than the deadline,
+ * then throws {@link ResourceDeadlineStoppedError} once the deadline has fired
+ * (or at once if it already had), so the loop stops instead of re-sending; it
+ * never returns early. Inside {@link continueAfterDeadline} it never throws.
+ * `sleep` is injectable for a provider's test-swappable sleep.
+ */
+export async function deadlineSleep(
+  ms: number,
+  sleep: (ms: number) => Promise<void> = plainSleep
+): Promise<void> {
+  if (enclosingDeadlineExpired()) throw new ResourceDeadlineStoppedError();
+  let left = ms;
+  do {
+    // At least 1 ms: a deadline at its last millisecond whose timer has not
+    // run yet must not turn this into a busy loop.
+    const step = left > 0 ? Math.min(left, Math.max(1, enclosingDeadlineRemainingMs())) : left;
+    await sleep(step);
+    if (enclosingDeadlineExpired()) throw new ResourceDeadlineStoppedError();
+    left -= step;
+  } while (left > 0);
+}
+
+/**
+ * An `AbortSignal` for an SDK waiter's `abortSignal` under the per-resource
+ * deadline (go-to-k/cdkd#8837): aborted when the deadline enclosing the caller
+ * fires, so the waiter stops polling and throws its `AbortError` (a caller
+ * rethrows it `markNotGone`, never as success). `undefined` outside a deadline
+ * and inside {@link continueAfterDeadline}.
+ */
+export function enclosingDeadlineSignal(): AbortSignal | undefined {
+  if (keepGoingScope.getStore() === true) return undefined;
+  return deadlineScope.getStore()?.signal;
+}
+
+/**
+ * `signal` (a caller's own abort, e.g. Ctrl-C) joined with
+ * {@link enclosingDeadlineSignal}: whichever fires first aborts. `undefined`
+ * when neither exists.
+ */
+export function withEnclosingDeadlineSignal(signal?: AbortSignal): AbortSignal | undefined {
+  const deadline = enclosingDeadlineSignal();
+  if (deadline === undefined) return signal;
+  return signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
+}
+
+/**
+ * An SDK waiter's `abortSignal` option under the per-resource deadline: spread
+ * it into the waiter configuration (`{ client, maxWaitTime, ...deadlineAbortOption() }`).
+ * Empty when there is no signal to give.
+ */
+export function deadlineAbortOption(signal?: AbortSignal): { abortSignal?: AbortSignal } {
+  const joined = withEnclosingDeadlineSignal(signal);
+  return joined === undefined ? {} : { abortSignal: joined };
+}
+
+/**
+ * For the `catch` of a wait the deadline may have stopped (an SDK waiter's
+ * `AbortError`, a {@link deadlineSleep} throw): once the deadline enclosing the
+ * caller has fired, rethrow `error` marked `markNotGone`, so no arm below reads
+ * it as success, as "already deleted", or as a soft warning to swallow.
+ * No-op otherwise.
+ */
+export function rethrowIfDeadlineStopped(error: unknown): void {
+  if (!enclosingDeadlineExpired()) return;
+  if (error instanceof Error) throw markNotGone(error);
+  throw new ResourceDeadlineStoppedError();
 }
 
 /**
@@ -313,7 +439,12 @@ export async function sleepWithinDeadline(
   ms: number,
   sleep: (ms: number) => Promise<void> = (t) => new Promise((resolve) => setTimeout(resolve, t))
 ): Promise<boolean> {
-  if (enclosingDeadlineExpired()) return false;
-  await sleep(Math.min(ms, enclosingDeadlineRemainingMs()));
-  return !enclosingDeadlineExpired();
+  try {
+    // Never wakes early to re-send at once (go-to-k/cdkd#8837).
+    await deadlineSleep(ms, sleep);
+    return true;
+  } catch (error) {
+    if (error instanceof ResourceDeadlineStoppedError) return false;
+    throw error;
+  }
 }

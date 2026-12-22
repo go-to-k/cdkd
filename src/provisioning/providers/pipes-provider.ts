@@ -47,6 +47,7 @@ import {
   unsettledInTransition,
   readUnsettled,
 } from './pipes/read-state.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 export { toUpdateSourceParameters } from './pipes/shared.js';
 
@@ -133,7 +134,7 @@ export class PipesPipeProvider implements ResourceProvider {
   }
   private readonly options: PipesProviderOptions;
   readonly sleep = (ms: number): Promise<void> =>
-    this.options.sleep ? this.options.sleep(ms) : new Promise((r) => setTimeout(r, ms));
+    this.options.sleep ? this.options.sleep(ms) : deadlineSleep(ms);
   readonly now = (): number => (this.options.now ? this.options.now() : Date.now());
 
   handledProperties = new Map<string, ReadonlySet<string>>([

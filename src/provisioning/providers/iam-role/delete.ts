@@ -30,6 +30,7 @@ import { assertRecordedIdentity, RecordedIdentityError } from '../../recorded-id
 import { heldText, isStackOwnHolder, stackOwnHolders } from '../../stack-own-holders.js';
 import { hasPendingMappings, waitForRoleMappingEnis } from '../../esm-role-interface-wait.js';
 import { isInterruptedWaitError } from '../../interrupt-watch.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Delete an IAM role
@@ -375,7 +376,7 @@ async function settledInstanceProfiles(
   if (held.names.length === 0) return 'empty';
   let unchanged = 0;
   for (let poll = 0; poll < HELD_MAX_POLLS && unchanged < HELD_STABLE_POLLS; poll++) {
-    await new Promise((resolve) => setTimeout(resolve, HELD_POLL_MS));
+    await deadlineSleep(HELD_POLL_MS);
     const next = await listed();
     if (next.names.length === 0) return 'empty';
     unchanged = key(next) === key(held) ? unchanged + 1 : 0;

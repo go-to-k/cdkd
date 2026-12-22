@@ -597,6 +597,7 @@ export async function generateResponseURL(
         ),
       `${logicalId} (custom-resource response placeholder)`,
       {
+        stopAtResourceDeadline: true,
         logger: this.logger,
         isInterrupted: watch.isInterrupted,
         onInterrupted: watch.onInterrupted,

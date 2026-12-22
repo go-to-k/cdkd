@@ -27,6 +27,7 @@ import type { SecretMasker } from '../../../types/resource.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { isAuxiliaryFailure } from '../../auxiliary-failure.js';
 import type { ServiceDiscoveryProvider } from '../servicediscovery-provider.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export function getClient(this: ServiceDiscoveryProvider): ServiceDiscoveryClient {
   if (!this.client) {
@@ -353,7 +354,7 @@ export async function pollOperation(
     }
 
     // SUBMITTED or PENDING - wait and retry
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    await deadlineSleep(delay);
     delay = Math.min(delay * 2, 10000); // exponential backoff, max 10s
   }
 
