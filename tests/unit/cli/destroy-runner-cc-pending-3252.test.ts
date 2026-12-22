@@ -227,13 +227,20 @@ describe('runDestroyForStack: a journaled abandoned Cloud Control CREATE (#3252)
   ])('Ctrl-C during the check reports an interrupted destroy (state destroy: %s, #8869)', async (stateDestroy, command) => {
     const interrupted = new InterruptedWaitError('The check');
     resumeSpy.mockRejectedValue(interrupted);
-    const ctx = { ...makeCtx(), stateDestroy } as ReturnType<typeof makeCtx>;
+    const ctx = { ...makeCtx(), stackDestroy: true, stateDestroy } as ReturnType<typeof makeCtx>;
     const error = await runDestroyForStack('TestStack', state(), ctx).catch((e: unknown) => e);
     expect(error).toMatchObject({ exitCode: 2, cause: interrupted });
     expect(String(error)).toContain('Destroy interrupted by Ctrl-C. State preserved');
     expect(String(error)).toContain(`'${command}'`);
     expect(mockDeleteState).not.toHaveBeenCalled();
     expect(mockProviderDelete).not.toHaveBeenCalled();
+    expect(order).toEqual(['lock', 'release']);
+  });
+
+  it('Ctrl-C during the check of a nested stack a deploy removes does not advise a destroy (#8869)', async () => {
+    const interrupted = new InterruptedWaitError('The check');
+    resumeSpy.mockRejectedValue(interrupted);
+    await expect(runDestroyForStack('TestStack', state(), makeCtx())).rejects.toBe(interrupted);
     expect(order).toEqual(['lock', 'release']);
   });
 

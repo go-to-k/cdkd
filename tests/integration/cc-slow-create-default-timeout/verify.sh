@@ -38,8 +38,10 @@ OLD_DEADLINE_SECONDS=1800
 
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
-# Never the caller's: cleanup deletes what this names.
+# Never the caller's: cleanup acts on these.
 LOG=""
+# Set once no cluster of this name exists: only then is one found later this run's to delete.
+CLUSTER_IS_OURS=""
 
 fixture_vpcs() { # usage: fixture_vpcs -- ids, one per line, or a hard failure
   aws ec2 describe-vpcs --region "${REGION}" \
@@ -64,10 +66,19 @@ cleanup() {
     tail -20 "${CLEANUP_LOG}"
     [ "${CLEANUP_RC}" = "0" ] || grep -q "No state found" "${CLEANUP_LOG}" || echo "WARN: 'cdkd state destroy' failed; an MSK cluster of this fixture may still be billed" >&2
   fi
-  LEFT_CLUSTER="$(cluster_arn)"
-  case "${LEFT_CLUSTER}" in
-    arn:*) aws kafka delete-cluster --cluster-arn "${LEFT_CLUSTER}" --region "${REGION}" >/dev/null || echo "WARN: ${LEFT_CLUSTER} is still there and billed; delete it by hand" >&2 ;;
-  esac
+  if [ -n "${CLUSTER_IS_OURS}" ]; then
+    LEFT_CLUSTER="$(cluster_arn)" || echo "WARN: could not list MSK clusters; check by hand that ${CLUSTER_NAME} is gone, or it stays billed" >&2
+    case "${LEFT_CLUSTER}" in
+      arn:*)
+        aws kafka delete-cluster --cluster-arn "${LEFT_CLUSTER}" --region "${REGION}" >/dev/null 2>&1
+        LEFT_STATE="$(aws kafka describe-cluster-v2 --cluster-arn "${LEFT_CLUSTER}" --region "${REGION}" --query 'ClusterInfo.State' --output text 2>&1)"
+        case "${LEFT_STATE}" in
+          DELETING | *NotFound*) ;;
+          *) echo "WARN: ${LEFT_CLUSTER} is still there and billed (${LEFT_STATE}); delete it by hand" >&2 ;;
+        esac
+        ;;
+    esac
+  fi
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${PREFIX}" noncurrent || true
   for vpc in $(fixture_vpcs); do
     echo "WARN: ${vpc} of this fixture is still there; rerun '/cleanup' once its MSK cluster is gone" >&2
@@ -81,6 +92,9 @@ trap '(exit 143); cleanup; exit 143' TERM
 
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
+EXISTING="$(cluster_arn)"
+[ -z "${EXISTING}" ] || { echo "FAIL: precondition: ${EXISTING} already exists (left by an earlier run, or another one is running); delete it first" >&2; exit 1; }
+CLUSTER_IS_OURS=1
 
 LOG="$(mktemp)"
 

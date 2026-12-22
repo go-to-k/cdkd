@@ -13,8 +13,9 @@ const raiseScope = new AsyncLocalStorage<typeof raiseDefaultDeadline>();
  * Give `operation` a whole `budgetMs` from now under the enclosing row's DEFAULT deadline. Called
  * where an operation enters a route with a longer default: the route is final only once the
  * properties are resolved, and a replacement runs a create and a delete in one row. Counts once
- * per `operation`, so a retry extends nothing, but a CREATE counts again after a DELETE: a
- * delete-first replacement creates only once the old name is free. Never lowers a deadline, and never touches one the
+ * per `operation`, so a retry extends nothing, but a CREATE counts again, once, after
+ * a DELETE: a delete-first replacement creates only once the old name is free, and a create may be
+ * retried after its failed remains are deleted. Never lowers a deadline, and never touches one the
  * user set.
  */
 export function raiseDefaultDeadline(

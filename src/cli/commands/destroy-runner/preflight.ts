@@ -140,7 +140,8 @@ export async function refuseMalformedRecordAndLoadJournaledOrphans({
       try {
         return await settle();
       } catch (error) {
-        if (!isInterruptedWaitError(error)) throw error;
+        // A deploy removing a nested stack also runs this: it must not be told to destroy.
+        if (ctx.stackDestroy !== true || !isInterruptedWaitError(error)) throw error;
         const command = ctx.stateDestroy === true ? 'cdkd state destroy' : 'cdkd destroy';
         throw new PartialFailureError(
           `Destroy interrupted by Ctrl-C. State preserved — re-run ${proseQuoted(cdkdRemedy(command))} to finish.`,

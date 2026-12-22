@@ -14,10 +14,10 @@ export class CcAbandonedCreateResumeStack extends cdk.Stack {
 
     // Alone, and without an attachment free of charge: its create runs for a minute or more, long
     // enough for a `cdkd rollback` to be interrupted while it checks it.
-    if (process.env.CCACR_TGW === 'true') {
+    if (process.env.CCACR_TGW) {
       new ec2.CfnTransitGateway(this, 'Gateway', {
         description: 'cdkd-ccacr-tgw',
-        tags: [{ key: 'Name', value: 'cdkd-ccacr-tgw' }],
+        tags: [{ key: 'Name', value: process.env.CCACR_TGW }],
       });
       return;
     }

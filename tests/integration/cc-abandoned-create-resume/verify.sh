@@ -47,7 +47,8 @@ RESOURCE_TYPE="AWS::EC2::PrefixList"
 SCHED_GROUP="cdkd-ccacr-sg"
 LOGICAL_ID_SCHED="ScheduleGroup"
 SCHED_TYPE="AWS::Scheduler::ScheduleGroup"
-TGW_NAME="cdkd-ccacr-tgw"
+# This run's own, so the sweep cannot match another run's gateway.
+TGW_NAME="cdkd-ccacr-tgw-$$-$(date +%s)"
 LOGICAL_ID_TGW="Gateway"
 TGW_TYPE="AWS::EC2::TransitGateway"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
@@ -113,9 +114,9 @@ delete_sched_group() { ( # usage: delete_sched_group  (best-effort; this script'
   aws scheduler delete-schedule-group --name "${SCHED_GROUP}" --region "${REGION}" >/dev/null 2>&1
   true
 ); }
-live_tgws() { # usage: live_tgws  (this script's literal name only: the matches get deleted)
+live_tgws() { # usage: live_tgws [name-filter]  (default: this run's own name; those matches get deleted)
   aws ec2 describe-transit-gateways --region "${REGION}" \
-    --filters "Name=tag:Name,Values=${TGW_NAME}" "Name=state,Values=pending,available,modifying,deleting" \
+    --filters "Name=tag:Name,Values=${1:-${TGW_NAME}}" "Name=state,Values=pending,available,modifying" \
     --query 'TransitGateways[].TransitGatewayId' --output text
 }
 delete_tgw() { ( # usage: delete_tgw <tgw-id>  (best-effort; EC2 refuses it while pending)
@@ -162,7 +163,8 @@ cleanup() {
       delete_pl "${id}"
     done
     delete_sched_group
-    for id in $(live_tgws 2>/dev/null); do
+    leftover="$(live_tgws)" || echo "[verify] WARN: could not list transit gateways; check by hand that ${TGW_NAME} is gone" >&2
+    for id in ${leftover}; do
       delete_tgw "${id}"
     done
     sleep 10
@@ -214,9 +216,9 @@ assert_gone "precondition: role ${DENY_ROLE} already exists (left by an earlier 
   aws iam get-role --role-name "${DENY_ROLE}"
 assert_gone "precondition: schedule group ${SCHED_GROUP} already exists (left by an earlier run); delete it first" \
   aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}"
-PRE_TGWS="$(live_tgws)"
+PRE_TGWS="$(live_tgws "cdkd-ccacr-tgw-*")"
 if [ -n "${PRE_TGWS}" ]; then
-  echo "[verify] FAIL: precondition -- transit gateway(s) ${PRE_TGWS} named ${TGW_NAME} already exist (left by an earlier run); delete them first" >&2
+  echo "[verify] FAIL: precondition -- transit gateway(s) ${PRE_TGWS} named cdkd-ccacr-tgw-* already exist (left by an earlier run); delete them first" >&2
   exit 1
 fi
 CLEANUP_ARMED=1
@@ -727,7 +729,7 @@ assert_pl_gone_eventually "step F -- ${PL_F_OLD} still exists after destroy" "${
 
 echo "[verify] step G: Ctrl-C while 'cdkd rollback' checks an abandoned CREATE stops it at once and keeps the request (go-to-k/cdkd#8869)"
 set +e
-env -u CCACR_SECOND -u CCACR_SG CCACR_TGW=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback \
+env -u CCACR_SECOND -u CCACR_SG CCACR_TGW="${TGW_NAME}" ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback \
   --resource-timeout "${TGW_TYPE}=5s" --resource-warn-after "${TGW_TYPE}=2s" > "${LOG_DIR}/deploy-g.log" 2>&1
 DG_RC=$?
 set -e
@@ -769,20 +771,28 @@ fi
 assert_gone "step G -- the interrupted rollback kept the stack lock" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"
 G_LIVE="$(live_tgws)"
-[ -n "${G_LIVE}" ] || { echo "[verify] FAIL: step G -- no transit gateway named ${TGW_NAME}; the interrupted rollback must leave it for the next one" >&2; exit 1; }
+case "${G_LIVE}" in
+  *[[:space:]]* | "") echo "[verify] FAIL: step G -- expected one transit gateway named ${TGW_NAME}, left for the next rollback; found '${G_LIVE}'" >&2; exit 1 ;;
+esac
 RG2_RC=0
 ${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force > "${LOG_DIR}/rollback-g2.log" 2>&1 || RG2_RC=$?
 sed 's/^/  /' "${LOG_DIR}/rollback-g2.log"
 [ "${RG2_RC}" -eq 0 ] || { echo "[verify] FAIL: step G -- the second rollback exited ${RG2_RC} (output above)" >&2; exit 1; }
+# By id, and EC2 reports a deleted gateway as `deleted` for a while: either answer is gone.
+G_STATE=""
 for _ in $(seq 1 60); do
-  G_LEFT="$(live_tgws)"
-  [ -z "${G_LEFT}" ] && break
+  if gone_probe aws ec2 describe-transit-gateways --region "${REGION}" --transit-gateway-ids "${G_LIVE}"; then
+    G_STATE="deleted"
+  else
+    G_STATE="$(aws ec2 describe-transit-gateways --region "${REGION}" --transit-gateway-ids "${G_LIVE}" --query 'TransitGateways[0].State' --output text)"
+  fi
+  [ "${G_STATE}" = "deleted" ] && break
   sleep 5
 done
-[ -z "${G_LEFT}" ] || { echo "[verify] FAIL: step G -- transit gateway(s) ${G_LEFT} still exist after the second rollback" >&2; exit 1; }
+[ "${G_STATE}" = "deleted" ] || { echo "[verify] FAIL: step G -- transit gateway ${G_LIVE} is '${G_STATE}' after the second rollback, not deleted" >&2; exit 1; }
 echo "[verify] step G ok: Ctrl-C ended the check in ${RG_SECONDS}s; the next rollback followed ${G_LIVE} to its end and deleted it"
 set +e
-env -u CCACR_SECOND -u CCACR_SG CCACR_TGW=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/destroy-g.log" 2>&1
+env -u CCACR_SECOND -u CCACR_SG CCACR_TGW="${TGW_NAME}" ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/destroy-g.log" 2>&1
 set -e
 
 echo "[verify] final gone-probes"
