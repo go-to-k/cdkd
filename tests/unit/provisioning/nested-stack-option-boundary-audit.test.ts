@@ -62,6 +62,7 @@ const AUDITED_MEMBERS = [
   'captureObservedState',
   'updatePolicy',
   'assetRedirect',
+  'usedAssets',
   'inheritedSecrets',
   'inheritedPhysicalNameCopies',
   'inheritedReferenceProvenance',

@@ -306,7 +306,7 @@ fsx-openzfs	2026-12-17T08:29:00Z	PASS	1763	verify.sh	rc ok, orph clean, final ba
 fsx-windows	2026-11-29T15:01:50Z	PASS	4840	verify.sh	rc ok, orph clean; #7208 full sweep
 full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 full sweep
 gamelift-game-server-group	2026-12-09T19:12:28Z	PASS	225	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
-gc-custom-asset-names	2026-12-22T08:11:42Z	PASS	338	verify.sh	0e1a2a6e7 eu-west-2; own state bucket; no GC_STATE_CHANGED/GC_LOCKED; rc ok, orph clean
+gc-custom-asset-names	2026-12-22T11:12:33Z	PASS	410	verify.sh	7d604bb72 eu-west-2; own state bucket; dist at 03d4e75f6 src; rc ok, orph clean
 generated-name-lifecycle	2026-12-15T08:36:31Z	PASS	1023	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 generated-name-security-group	2026-11-29T12:48:48Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-appsync-s3express-s3tables	2026-11-29T12:57:27Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
