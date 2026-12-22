@@ -220,8 +220,8 @@ export async function deleteInIdLogScope(
     );
   }
 
-  // Cloud Control's handler deletes every access key of the user; the SDK delete strips only the
-  // keys the operating stack owns and refuses the rest, as CloudFormation's DeleteConflict does.
+  // Cloud Control's handler deletes every access key of the user; the SDK delete deletes none and
+  // refuses while any remains, as CloudFormation's DeleteConflict does.
   if (ccDeleteHandsOff('iam-user', resourceType, context)) {
     const { IAMUserGroupProvider } = await import('../providers/iam-user-group-provider.js');
     return withIndeterminateGuard(

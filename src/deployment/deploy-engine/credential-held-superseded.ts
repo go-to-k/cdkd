@@ -13,6 +13,12 @@ import { removeSuperseded, supersededResourcesOf } from '../superseded-resources
 import { resourceGone } from '../held-copy-gone.js';
 import type { Logger } from '../../types/config.js';
 
+const ownerUserIdOf = (entry: SupersededResourceRecord): string | undefined => {
+  const id: unknown = (entry.heldForCredentialReaders as { ownerUserId?: unknown } | undefined)
+    ?.ownerUserId;
+  return typeof id === 'string' && id !== '' ? id : undefined;
+};
+
 const isHeld = (entry: SupersededResourceRecord): boolean =>
   entry.heldForCredentialReaders !== undefined;
 
@@ -37,7 +43,8 @@ function readGone(
       provisionedBy: entry.state.provisionedBy,
       properties: entry.state.properties,
     },
-    engine
+    engine,
+    ownerUserIdOf(entry)
   );
 }
 
@@ -77,7 +84,10 @@ async function readHeld(
       safeMsg`⚠ ${displayStackName(stackName)}: the replaced copy of ${shownLogicalId(entry.logicalId)} ` +
         safeMsg`(access key id ${displayPhysicalId(entry.state?.resourceType, entry.state?.physicalId)}) is kept: ` +
         safeMsg`${heldCopyReaderNames(readers?.holders)} may still read its secret. ` +
-        safeMsg`${heldCopyRemedy(entry.state ?? { physicalId: undefined }, entry.heldForCredentialReaders)}.`
+        safeMsg`${heldCopyRemedy(entry.state ?? { physicalId: undefined }, entry.heldForCredentialReaders)}.` +
+        (entry.state?.resourceType === 'AWS::IAM::AccessKey' && ownerUserIdOf(entry) === undefined
+          ? ' cdkd recorded no IAM UserId for its owner, so it drops the record only when IAM reports the key id unknown.'
+          : '')
     );
   });
   return gone;

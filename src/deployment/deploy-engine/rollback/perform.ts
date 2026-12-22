@@ -1,5 +1,5 @@
 import { holdStartedRotations } from '../../rollback-executor/started-credential-readers.js';
-import { recordStackAccessKeys } from '../../stack-access-keys.js';
+import { recordStackAccessKeys, withReplaySegmentStart } from '../../stack-access-keys.js';
 import {
   attemptUsesCompletedCreate,
   readsRegeneratingSecret,
@@ -66,7 +66,10 @@ export async function performRollback(
 ): Promise<PerformRollbackResult> {
   // Run outside enclosing deadlines: a timed-out parent row must not stop the rollback's own
   // retries.
-  return outsideEnclosingDeadlines(() => performRollbackBody(...args));
+  // Every key this rollback re-creates is newer than this instant.
+  return withReplaySegmentStart(Date.now(), () =>
+    outsideEnclosingDeadlines(() => performRollbackBody(...args))
+  );
 }
 
 async function performRollbackBody(

@@ -451,6 +451,7 @@ Exec(k, st, as, so) ==
 \* each level in completion order.
 \* The per-resource implicit delete edges it also reads (#8608) order types
 \* this model's resources never have; band-recreate models that kind.
+\* orderReplaySteps reads them too, for the copies its steps delete (#8902), unmodelled likewise.
 CDeps(r) == Nearest(r, [x \in Res |-> CurDeps(x)], SetOf(CreateOps))
 RECURSIVE Levels(_)
 Levels(rem) ==

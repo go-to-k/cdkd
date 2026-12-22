@@ -1,3 +1,4 @@
+import { literalUsersOfAccessKeyRecord } from '../analyzer/access-key-user-edge.js';
 import { computeRetainedReferenceEdges } from '../analyzer/implicit-delete-deps.js';
 import {
   type PreDeleteSnapshotClients,
@@ -70,6 +71,13 @@ export function supersededDeleteDependencies<T extends SupersededResourceRecord>
   for (const { before, after } of computeRetainedReferenceEdges(records)) {
     dependencies.get(entries[Number(before)]!)!.add(entries[Number(after)]!);
   }
+  entries.forEach((entry, index) => {
+    if (entry.state.resourceType !== 'AWS::IAM::AccessKey') return;
+    for (const userIndex of literalUsersOfAccessKeyRecord(records, String(index))) {
+      const user = entries[Number(userIndex)]!;
+      if (!dependencies.get(user)!.has(entry)) dependencies.get(entry)!.add(user);
+    }
+  });
   return dependencies;
 }
 

@@ -200,8 +200,14 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       getAttribute: vi.fn(),
       readCurrentState: vi.fn().mockImplementation(read),
     });
-    provider = make();
-    ccProvider = make();
+    // The held-key read goes through the same mock, so counts and answers stay one source.
+    const withHeld = <T extends Record<string, ReturnType<typeof vi.fn>>>(p: T) =>
+      Object.assign(p, {
+        readHeldKey: (id: string, props: unknown) => (p['readCurrentState'] as unknown as (...a: unknown[]) => unknown)(id, 'Key', 'AWS::IAM::AccessKey', props),
+        readUserId: vi.fn(async (name: string) => (name === 'u' ? 'AIDAOWNERU' : undefined)),
+      });
+    provider = withHeld(make());
+    ccProvider = withHeld(make());
     backend = {
       getState: vi.fn(),
       saveState: vi.fn().mockImplementation((_s: string, _r: string, state: StackState) => {
@@ -593,6 +599,8 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       const err = await deploy(['Param']);
       expect(err).toBeDefined();
       expectKept(saves.at(-1)!.supersededResources, ['Param']);
+      // The owner's identity is recorded with the hold: a later deploy proves the delete from it.
+      expect(heldEntry(saves.at(-1)!.supersededResources)?.heldForCredentialReaders?.ownerUserId).toBe('AIDAOWNERU');
       expect(stateSchemaVersionFor(saves.at(-1)!)).toBe(19);
       const line = logs.lines.find((l) => KEPT.test(l));
       expect(line, logs.lines.join('\n')).toContain('Param');
@@ -600,6 +608,25 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         'aws iam delete-access-key --user-name u --access-key-id AKIANEWEXAMPLE'
       );
       for (const state of saves) expect(JSON.stringify(state)).not.toContain(NEW);
+    });
+
+    it('a held key the failed save cannot record points at journal recovery and moving readers first', async () => {
+      backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) =>
+        JSON.stringify(state).includes('heldForCredentialReaders')
+          ? Promise.reject(new Error('SlowDown'))
+          : (saves.push(structuredClone(state)), Promise.resolve('etag-new'))
+      );
+      expect(await deploy(['Param'])).toBeDefined();
+      const all = logs.lines.join('\n');
+      const line = logs.lines.find((l) => l.includes('the rollback kept for its readers is NOT recorded'));
+      expect(line, all).toBeDefined();
+      expect(line).toContain('cdkd rollback');
+      expect(line).toContain('move every reader off it first');
+      expect(line).toContain('aws iam delete-access-key --user-name u --access-key-id AKIANEWEXAMPLE');
+      expect(line!.indexOf('cdkd rollback')).toBeLessThan(line!.indexOf('aws iam delete-access-key'));
+      expect(all).not.toContain('AKIANEWEXAMPLE) the rollback left to delete is NOT recorded');
+      expect(backend.deleteRollbackJournal).not.toHaveBeenCalled();
+      expect(segments.length).toBeGreaterThan(0);
     });
 
     it('a completed reader keeps the new key, held, though its revert succeeds', async () => {
@@ -689,7 +716,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       const reader = {
         logger: { warn, info: vi.fn(), debug: vi.fn() },
         providerRegistry: {
-          getProviderFor: () => ({ provider: { readCurrentState: async () => ({ UserName: 'u' }) }, provisionedBy: 'sdk' }),
+          getProviderFor: () => ({ provider: { readHeldKey: async () => ({ UserName: 'u' }) }, provisionedBy: 'sdk' }),
         },
       };
       await settleHeldCredentialCopies(reader as never, STACK, reloaded);
@@ -701,6 +728,38 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       await withStackAccessKeys(true, async () => {
         recordStackAccessKeys(reloaded);
         expect(accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u')).toBeUndefined();
+      });
+    });
+
+    it.each([
+      ['re-adopting the old key', false],
+      ['re-creating the old key', true],
+    ])('under UpdateReplacePolicy: Retain the last per-op save already holds the key, %s', async (_l, gone) => {
+      const { ops, failed, state } = await journaled(['Param']);
+      if (gone) await oldKeyGone(ops);
+      state['Key']!.updateReplacePolicy = 'Retain';
+      upFront.refuses = false;
+      const host: Pick<StackState, 'supersededResources'> = {};
+      const saved: string[] = [];
+      try {
+        await inScope(() =>
+          replayRollback(ops, state, STACK, replayCtx(), {
+            failedOperations: failed,
+            ...segmentCleanupOptions(true, host),
+            afterOp: () => {
+              saved.push(JSON.stringify({ resources: state, ...host }));
+            },
+          })
+        );
+      } finally {
+        upFront.refuses = true;
+      }
+      expect(saved.length).toBeGreaterThan(0);
+      const reloaded = JSON.parse(saved.at(-1)!) as StackState;
+      expectKept(reloaded.supersededResources, ['Param']);
+      await withStackAccessKeys(false, async () => {
+        recordStackAccessKeys(reloaded);
+        expect(accessKeyDeleteRefusal('AKIANEWEXAMPLE', 'u')?.reason).toBe(ACCESS_KEY_HELD_SKIP_REASON);
       });
     });
 

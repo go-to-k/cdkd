@@ -6,7 +6,7 @@ import type {
   HeldCredentialReaders,
   ResourceState,
 } from '../../types/state.js';
-import type { CompletedOperation, FailedOperation } from './types.js';
+import type { CompletedOperation, FailedOperation, RollbackExecutorContext } from './types.js';
 
 /** The logical ids of `holders`, sorted; a malformed holder is named as unknown. */
 export function heldCopyReaderNames(holders: unknown): string {
@@ -98,10 +98,14 @@ function holderOf(
 export function credentialHoldFor(
   readers: readonly string[],
   ops: readonly (CompletedOperation | FailedOperation)[],
-  stateResources: Record<string, ResourceState>
+  stateResources: Record<string, ResourceState>,
+  ownerUserId?: string
 ): HeldCredentialReaders | undefined {
   if (readers.length === 0) return undefined;
-  return { holders: readers.map((id) => holderOf(id, ops, stateResources)) };
+  return {
+    holders: readers.map((id) => holderOf(id, ops, stateResources)),
+    ...(ownerUserId !== undefined && { ownerUserId }),
+  };
 }
 
 /** `later`, keeping every holder and the user `earlier` named. */
@@ -114,6 +118,8 @@ export function mergeHolds(
   return {
     ...later,
     ...(later.user === undefined && earlier.user !== undefined && { user: earlier.user }),
+    ...(later.ownerUserId === undefined &&
+      earlier.ownerUserId !== undefined && { ownerUserId: earlier.ownerUserId }),
     holders: [...later.holders, ...earlier.holders.filter((h) => !seen.has(h.logicalId))],
   };
 }
@@ -131,4 +137,40 @@ export function heldKeysOfUser<
     const owner = userNameOf(row.state);
     return typeof owner === 'string' && owner.toLowerCase() === wanted;
   });
+}
+
+/**
+ * Each rotated key's owner's UserId, read once before any arm runs for the keys a reader may hold:
+ * a later deploy proves the key deleted only from that user's listing. Unread is absent.
+ */
+export async function readHeldKeyOwnerIds(
+  ctx: Pick<RollbackExecutorContext, 'providerRegistry'>,
+  ops: readonly CompletedOperation[],
+  stateResources: Record<string, ResourceState>
+): Promise<Map<string, string>> {
+  const ids = new Map<string, string>();
+  const keys = ops.filter((op) => op.resourceType === 'AWS::IAM::AccessKey');
+  if (keys.length === 0) return ids;
+  let reader: { readUserId?: (userName: string) => Promise<string | undefined> } | undefined;
+  try {
+    reader = ctx.providerRegistry.getProviderFor({
+      resourceType: 'AWS::IAM::AccessKey',
+      provisionedBy: 'sdk',
+    }).provider as typeof reader;
+  } catch {
+    return ids;
+  }
+  if (typeof reader?.readUserId !== 'function') return ids;
+  await Promise.all(
+    keys.map(async (op) => {
+      const record = Object.hasOwn(stateResources, op.logicalId)
+        ? stateResources[op.logicalId]
+        : undefined;
+      const userName = userNameOf(record ?? { properties: op.properties });
+      if (typeof userName !== 'string' || userName === '') return;
+      const id = await reader!.readUserId!(userName);
+      if (id !== undefined) ids.set(op.logicalId, id);
+    })
+  );
+  return ids;
 }

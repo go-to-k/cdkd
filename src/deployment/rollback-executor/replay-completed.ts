@@ -60,7 +60,7 @@ export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
-import { credentialHoldFor, heldKeysOfUser } from './credential-hold.js';
+import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
 import { noteHeldAccessKey } from '../stack-access-keys.js';
 import type { HeldCredentialReaders } from '../../types/state.js';
 export { replaySingle } from './replay-single.js';
@@ -172,6 +172,11 @@ export async function replayRollbackUnbound(
   };
   // Before any arm runs: whichever op later reaches the key's user, it is guarded.
   for (const op of operations) if (startedOf(op).length > 0) noteHeldAccessKey(op.physicalId!);
+  const keyOwnerIds = await readHeldKeyOwnerIds(
+    ctx,
+    operations.filter((op) => startedOf(op).length > 0),
+    stateResources
+  );
   const regenerated = new Map<string, Set<string>>();
   const pendingRegenerating = new Map(
     steps
@@ -260,7 +265,8 @@ export async function replayRollbackUnbound(
         credentialHoldFor(
           started,
           [...operations, ...(options.failedOperations ?? [])],
-          stateResources
+          stateResources,
+          keyOwnerIds.get(target.logicalId)
         ),
     };
   }

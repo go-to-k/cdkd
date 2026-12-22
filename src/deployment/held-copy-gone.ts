@@ -39,30 +39,17 @@ export async function resourceGone(
     provisionedBy?: 'sdk' | 'cc-api' | undefined;
     properties?: Record<string, unknown> | undefined;
   },
-  scope: { providerRegistry: ProviderRegistry }
+  scope: { providerRegistry: ProviderRegistry },
+  ownerUserId?: string
 ): Promise<boolean> {
   // Another route's reader can answer NotFound for an id it does not own.
   if (resource.provisionedBy !== 'sdk' && resource.provisionedBy !== 'cc-api') return false;
   try {
-    const { provider } = scope.providerRegistry.getProviderFor({
-      resourceType: resource.resourceType,
-      provisionedBy: resource.provisionedBy,
-    });
-    const readCurrentState = provider.readCurrentState?.bind(provider);
-    if (readCurrentState === undefined) return false;
+    const reader = heldReader(resource, scope, ownerUserId);
+    if (reader === undefined) return false;
     const read = (): Promise<unknown> =>
       withTimeout((signal) =>
-        withGuardReadRetry(
-          () =>
-            readCurrentState(
-              resource.physicalId,
-              resource.logicalId,
-              resource.resourceType,
-              resource.properties ?? {}
-            ),
-          resource.logicalId,
-          { signal, silent: true }
-        )
+        withGuardReadRetry(reader, resource.logicalId, { signal, silent: true })
       );
     if ((await read()) !== RESOURCE_NOT_FOUND) return false;
     await new Promise((resolve) => setTimeout(resolve, rereadDelayMs));
@@ -71,3 +58,39 @@ export async function resourceGone(
     return false;
   }
 }
+
+/** An access key is read by its owner's identity, whatever route created it (its id is account-unique). */
+function heldReader(
+  resource: Parameters<typeof resourceGone>[0],
+  scope: { providerRegistry: ProviderRegistry },
+  ownerUserId: string | undefined
+): (() => Promise<unknown>) | undefined {
+  if (resource.resourceType === 'AWS::IAM::AccessKey') {
+    const { provider } = scope.providerRegistry.getProviderFor({
+      resourceType: resource.resourceType,
+      provisionedBy: 'sdk',
+    });
+    const readHeldKey = (provider as { readHeldKey?: HeldKeyRead }).readHeldKey?.bind(provider);
+    if (readHeldKey === undefined) return undefined;
+    return () => readHeldKey(resource.physicalId, resource.properties, ownerUserId);
+  }
+  const { provider } = scope.providerRegistry.getProviderFor({
+    resourceType: resource.resourceType,
+    provisionedBy: resource.provisionedBy,
+  });
+  const readCurrentState = provider.readCurrentState?.bind(provider);
+  if (readCurrentState === undefined) return undefined;
+  return () =>
+    readCurrentState(
+      resource.physicalId,
+      resource.logicalId,
+      resource.resourceType,
+      resource.properties ?? {}
+    );
+}
+
+type HeldKeyRead = (
+  accessKeyId: string,
+  properties: Record<string, unknown> | undefined,
+  ownerUserId: string | undefined
+) => Promise<unknown>;

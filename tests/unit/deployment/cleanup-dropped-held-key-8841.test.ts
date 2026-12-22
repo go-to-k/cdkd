@@ -37,7 +37,7 @@ function engine(gone: boolean) {
     stateBackend: { listStacks: vi.fn(async () => []), getState: vi.fn() },
     providerRegistry: {
       getProviderFor: () => ({
-        provider: { readCurrentState: vi.fn(async () => (gone ? RESOURCE_NOT_FOUND : { UserName: 'u' })) },
+        provider: { readHeldKey: vi.fn(async () => (gone ? RESOURCE_NOT_FOUND : { UserName: 'u' })) },
         provisionedBy: 'sdk',
       }),
     },

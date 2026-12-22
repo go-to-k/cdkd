@@ -29,6 +29,7 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
   let warn: ReturnType<typeof vi.fn>;
   let info: ReturnType<typeof vi.fn>;
   let listStacks: ReturnType<typeof vi.fn>;
+  const heldOwners: unknown[] = [];
 
   beforeEach(() => {
     shared = undefined;
@@ -39,6 +40,7 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
     warn = vi.fn();
     info = vi.fn();
     listStacks = vi.fn(async () => []);
+    heldOwners.length = 0;
   });
 
   let shared: unknown;
@@ -49,7 +51,12 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
       stateBackend: { listStacks, getState: vi.fn() },
       providerRegistry: {
         getProviderFor: ({ resourceType }: { resourceType: string }) => ({
-          provider: { readCurrentState: resourceType === 'AWS::IAM::AccessKey' ? keyReads : otherReads },
+          provider: {
+            readCurrentState: resourceType === 'AWS::IAM::AccessKey' ? keyReads : otherReads,
+            readHeldKey: (id: string, props: unknown, owner: unknown) => (
+              heldOwners.push(owner), (keyReads as (...a: unknown[]) => unknown)(id, 'Key', 'AWS::IAM::AccessKey', props)
+            ),
+          },
           provisionedBy: 'sdk',
         }),
       },
@@ -88,6 +95,18 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
     logicalId: 'User',
     supersededAt: 1,
     state: { physicalId: name, resourceType: 'AWS::IAM::User', properties: {} } as ResourceState,
+  });
+
+  it("reads a held key by its recorded owner's UserId, and by none when the record has none or a malformed one", async () => {
+    const withOwner = { ...entry(), heldForCredentialReaders: { holders: [], ownerUserId: 'AIDAOWNER' } };
+    const malformed = { ...entry(), heldForCredentialReaders: { holders: [], ownerUserId: 7 } } as unknown as SupersededResourceRecord;
+    await carried([withOwner]);
+    expect(heldOwners).toEqual(['AIDAOWNER']);
+    heldOwners.length = 0;
+    shared = undefined;
+    await carried([entry(), malformed]);
+    expect(heldOwners).toEqual([undefined, undefined]);
+    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).toContain('recorded no IAM UserId for its owner');
   });
 
   it('a deploy carrying no held entry makes no read and no state listing', async () => {

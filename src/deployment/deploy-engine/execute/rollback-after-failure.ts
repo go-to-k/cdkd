@@ -26,6 +26,7 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
+import { deleteKeptKeyCommand } from '../../stack-access-keys.js';
 import type { SettledNestedRows } from '../../nested-child-journal.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
@@ -196,7 +197,14 @@ export async function rollbackFailedDeploy(
         ? recoveryHint(
             engine.rollbackDeps(),
             'The rollback journal keeps them; finish the rollback with: ' +
-              pasteableCommand('cdkd rollback', [{ value: stackName, hole: 'stack' }]).command
+              pasteableCommand('cdkd rollback', [
+                {
+                  value: (
+                    engine.rollbackDeps().options.parentStackInfo?.parentStack ?? stackName
+                  ).split('~')[0]!,
+                  hole: 'stack',
+                },
+              ]).command
           )
         : '';
       engine.logger.warn(
@@ -367,9 +375,14 @@ export async function rollbackFailedDeploy(
           ]),
           () =>
             engine.logger.warn(
-              safeMsg`  ${entry.logicalId}'s new ${entry.state.resourceType} ` +
-                safeMsg`(${displayPhysicalId(entry.state.resourceType, entry.state.physicalId)}) the rollback left to delete is NOT recorded: ` +
-                'delete it manually.'
+              entry.heldForCredentialReaders !== undefined
+                ? safeMsg`  ${entry.logicalId}'s new ${entry.state.resourceType} ` +
+                    safeMsg`(${displayPhysicalId(entry.state.resourceType, entry.state.physicalId)}) the rollback kept for its readers is NOT recorded. ` +
+                    `Recover the state first: the rollback journal is kept, and ${proseQuoted(cdkdRemedy(pasteableCommand('cdkd rollback', [{ value: (engine.rollbackDeps().options.parentStackInfo?.parentStack ?? stackName).split('~')[0]!, hole: 'stack' }]).command))} records the key again. ` +
+                    `Do not delete it while a reader may use it: move every reader off it first, then run ${proseQuoted(deleteKeptKeyCommand(entry.state))}.`
+                : safeMsg`  ${entry.logicalId}'s new ${entry.state.resourceType} ` +
+                    safeMsg`(${displayPhysicalId(entry.state.resourceType, entry.state.physicalId)}) the rollback left to delete is NOT recorded: ` +
+                    'delete it manually.'
             )
         );
       }

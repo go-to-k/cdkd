@@ -43,7 +43,7 @@ import {
 } from '../../../deployment/stack-access-keys.js';
 
 /**
- * A user delete strips only this stack's keys; its kept ones too only on an explicit destroy
+ * A key delete takes a key the stack keeps for readers only on an explicit destroy
  * (`stackDestroy`, nested children included), never when a parent deploy removes this child.
  */
 export function runDestroyForStack(

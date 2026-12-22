@@ -54,7 +54,7 @@ describe('the kept-key read at the deploy start', () => {
   const calculateDiff = vi.fn();
 
   function makeEngine() {
-    const provider = { create: vi.fn(), update: vi.fn(), delete: vi.fn(), getAttribute: vi.fn(), readCurrentState: readKey };
+    const provider = { create: vi.fn(), update: vi.fn(), delete: vi.fn(), getAttribute: vi.fn(), readCurrentState: readKey, readHeldKey: (id: string, props: unknown) => readKey(id, 'Key', 'AWS::IAM::AccessKey', props) };
     return new DeployEngine(
       {
         getState,

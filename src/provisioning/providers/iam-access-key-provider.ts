@@ -5,6 +5,7 @@ import {
   DeleteAccessKeyCommand,
   ListAccessKeysCommand,
   GetAccessKeyLastUsedCommand,
+  GetUserCommand,
   NoSuchEntityException,
   type StatusType,
 } from '@aws-sdk/client-iam';
@@ -48,7 +49,10 @@ import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { replayFollowedAmbiguousAttempt } from './ambiguous-create.js';
 import { createOnlyCredentialAttributesOf } from '../create-only-credential-attributes.js';
 import { heldAccessKeyDeleteSkip } from '../held-key-delete-guard.js';
-import { stackRecordsAccessKey } from '../../deployment/stack-access-keys.js';
+import {
+  currentReplaySegmentStart,
+  stackRecordsAccessKey,
+} from '../../deployment/stack-access-keys.js';
 import {
   continueAfterDeadline,
   throwIfDeadlineExpired,
@@ -142,8 +146,60 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       context
     );
 
-    return this.withUserCreateLock(userName, () =>
-      this.createAccessKeyUnderUserLock(logicalId, resourceType, userName, status, log)
+    return this.withUserCreateLock(userName, async () => {
+      if (context?.replayingState === true) {
+        await this.refuseUnrecordedReplayKeys(logicalId, userName, log);
+      }
+      return this.createAccessKeyUnderUserLock(logicalId, resourceType, userName, status, log);
+    });
+  }
+
+  /**
+   * A rollback re-create refuses while the user holds a key newer than the reverted segment that no
+   * state records: an earlier attempt of this rollback made it, then failed to save it.
+   */
+  private async refuseUnrecordedReplayKeys(
+    logicalId: string,
+    userName: string,
+    log: MaskedLogSinks
+  ): Promise<void> {
+    const since = currentReplaySegmentStart();
+    if (since === undefined) return;
+    const { value: v } = log;
+    const aws = pasteableAwsCommand(log.mask);
+    const keys = await this.tryListAccessKeyMetadata(userName, logicalId, log);
+    if (keys === undefined) {
+      throw markNonRetryable(
+        new ProvisioningError(
+          `Refusing to re-create IAM access key ${logicalId}: cdkd could not list the keys of user ${v(userName)}, so it cannot tell whether an earlier attempt of this rollback already created one it failed to record. ` +
+            `Grant iam:ListAccessKeys and re-run the rollback.`,
+          'AWS::IAM::AccessKey',
+          logicalId
+        )
+      );
+    }
+    const leftovers = keys.filter(
+      (key) =>
+        !this.accessKeyIdsCreatedByThisProcess.has(key.accessKeyId) &&
+        !stackRecordsAccessKey(key.accessKeyId) &&
+        (key.createDateMs === undefined || key.createDateMs >= since - CREATE_DATE_SKEW_MARGIN_MS)
+    );
+    if (leftovers.length === 0) return;
+    const steps = leftovers
+      .map(
+        (key) =>
+          `${v(key.accessKeyId)} (created ${key.createDateMs === undefined ? 'at an unknown time' : new Date(key.createDateMs).toISOString()}): ` +
+          aws`aws iam delete-access-key --user-name ${userName} --access-key-id ${key.accessKeyId}`.render()
+      )
+      .join('; ');
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Refusing to re-create IAM access key ${logicalId}: user ${v(userName)} holds ${leftovers.length === 1 ? 'a key' : 'keys'} created since the deploy this rollback reverts that no state records. ` +
+          `An earlier attempt of this rollback most likely created it and then failed to save state, so cdkd cannot recover its secret, and a reader that attempt reverted may use it. ` +
+          `Move every reader off it, delete it, then re-run the rollback: ${steps}`,
+        'AWS::IAM::AccessKey',
+        logicalId
+      )
     );
   }
 
@@ -617,22 +673,52 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     return result;
   }
 
+  /** A held key's read: gone only beside a full listing of the user proven to be its owner. */
+  async readHeldKey(
+    accessKeyId: string,
+    properties: Record<string, unknown> | undefined,
+    ownerUserId: string | undefined
+  ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
+    const found = await this.findAccessKey(accessKeyId, recordedOwner(properties), ownerUserId);
+    if (found === undefined || found === RESOURCE_NOT_FOUND) return found;
+    return { UserName: found.userName };
+  }
+
+  /** The IAM UserId of `userName`, the identity a reused name does not share. */
+  async readUserId(userName: string): Promise<string | undefined> {
+    try {
+      const user = await this.iamClient.send(new GetUserCommand({ UserName: userName }));
+      return user.User?.UserId || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * Present only where a full listing of its user holds it. Absent from the recorded user's listing
-   * is gone only when no user owns the id either: the user may have been renamed.
+   * is gone when that user is the recorded owner (same UserId), or IAM names no owner for the id.
    */
   private async findAccessKey(
     accessKeyId: string,
-    recordedUserName?: string
+    recordedUserName?: string,
+    ownerUserId?: string,
+    deniedIdIsAbsent = false
   ): Promise<{ userName: string; status: string | undefined } | ResourceNotFound | undefined> {
     let listedAbsent = false;
     if (recordedUserName !== undefined) {
       const listed = await this.listUserForKey(recordedUserName, accessKeyId);
-      if (listed !== RESOURCE_NOT_FOUND && listed !== USER_GONE) return listed;
-      // Only a full, successful ListAccessKeys without the key backs AccessDenied below.
       listedAbsent = listed === RESOURCE_NOT_FOUND;
+      if (listed !== RESOURCE_NOT_FOUND && listed !== USER_GONE) return listed;
+      // A reused name lists another user: only the owner's own full listing proves the delete.
+      if (
+        listed === RESOURCE_NOT_FOUND &&
+        ownerUserId !== undefined &&
+        (await this.readUserId(recordedUserName)) === ownerUserId
+      ) {
+        return RESOURCE_NOT_FOUND;
+      }
     }
-    const owner = await this.ownerById(accessKeyId, listedAbsent);
+    const owner = await this.ownerById(accessKeyId, deniedIdIsAbsent && listedAbsent);
     if (owner === RESOURCE_NOT_FOUND || owner === undefined) return owner;
     if (recordedUserName === undefined) {
       const listed = await this.listUserForKey(owner, accessKeyId);
@@ -645,12 +731,12 @@ export class IAMAccessKeyProvider implements ResourceProvider {
   }
 
   /**
-   * GetAccessKeyLastUsed answers AccessDenied for a deleted key id: no owner only beside a full
-   * listing without the key, never alone.
+   * GetAccessKeyLastUsed answers AccessDenied for a deleted key id as for a denied read: gone only
+   * for `deniedIsAbsent`, an import whose miss records nothing.
    */
   private async ownerById(
     accessKeyId: string,
-    listedAbsent: boolean
+    deniedIsAbsent = false
   ): Promise<string | ResourceNotFound | undefined> {
     try {
       const lastUsed = await this.iamClient.send(
@@ -659,8 +745,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       return lastUsed.UserName ? lastUsed.UserName : undefined;
     } catch (err) {
       if (err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
-      const name = (err as { name?: unknown } | null)?.name;
-      if (listedAbsent && (name === 'AccessDenied' || name === 'AccessDeniedException')) {
+      if (deniedIsAbsent && (err as { name?: unknown } | null)?.name === 'AccessDenied') {
         return RESOURCE_NOT_FOUND;
       }
       throw err;
@@ -732,7 +817,13 @@ export class IAMAccessKeyProvider implements ResourceProvider {
 
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (!input.knownPhysicalId) return null;
-    const found = await this.findAccessKey(input.knownPhysicalId, recordedOwner(input.properties));
+    // Nothing is recorded on a miss, so an id IAM denies beside the recorded user's full listing is absent.
+    const found = await this.findAccessKey(
+      input.knownPhysicalId,
+      recordedOwner(input.properties),
+      undefined,
+      true
+    );
     if (found === RESOURCE_NOT_FOUND || found === undefined) return null;
     return {
       physicalId: input.knownPhysicalId,

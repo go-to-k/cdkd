@@ -27,6 +27,7 @@ import {
   warnMigrationOrphans,
 } from './import-one.js';
 import { importNestedStackChildrenRecursive, synthesizeNestedStackArn } from './nested.js';
+import { refuseImportOfKeysHeldElsewhere } from './held-key-elsewhere.js';
 import { importConditionVerdictsOf, NO_PARENT_FED_PARAMETERS } from './nested-noecho.js';
 import {
   parameterIndependentVerdicts,
@@ -393,6 +394,10 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     }
     return assembled;
   };
+  await refuseImportOfKeysHeldElsewhere(stateBackend, rows, {
+    stackName: stackInfo.stackName,
+    region: targetRegion,
+  });
   let stackState = assembleStackState();
 
   if (options.dryRun) {
@@ -496,6 +501,10 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         // overrides.
         rows = await settleRows(await collectRows());
         printSummary(rows);
+        await refuseImportOfKeysHeldElsewhere(stateBackend, rows, {
+          stackName: stackInfo.stackName,
+          region: targetRegion,
+        });
         stackState = assembleStackState();
         unadoptedDeployedOnly = warnUnadoptedDeployedOnly(
           logger,

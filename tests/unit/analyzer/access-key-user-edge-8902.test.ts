@@ -5,10 +5,13 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { computeImplicitDeleteEdges } from '../../../src/analyzer/implicit-delete-deps.js';
-import { extractAllDependencies } from '../../../src/deployment/deploy-engine/record-shape.js';
+import { extractAllDependencies, withTemplateDependencies } from '../../../src/deployment/deploy-engine/record-shape.js';
 import { buildDeletionDependencies } from '../../../src/deployment/deploy-engine/dependencies.js';
 import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
 import { scheduleSupersededDeletes } from '../../../src/cli/commands/destroy-runner/superseded-schedule.js';
+import { supersededDependentsFirst } from '../../../src/deployment/superseded-resources.js';
+import { orderReplaySteps } from '../../../src/deployment/rollback-executor/plan/replay-order.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -125,3 +128,77 @@ describe('a UserName the template does not spell literally', () => {
     expect([...(dependedBy.get('User') ?? [])]).toEqual([]);
   });
 });
+
+describe('an edge the creation DAG skips as a cycle is never recorded', () => {
+  const cyclic = (direct: boolean): CloudFormationTemplate =>
+    ({
+      Resources: {
+        User: { Type: USER, DependsOn: direct ? 'Key' : 'Mid', Properties: { UserName: 'alice' } },
+        Mid: { Type: 'AWS::SQS::Queue', DependsOn: 'Key', Properties: {} },
+        Key: { Type: KEY, Properties: { UserName: 'alice' } },
+      },
+    }) as unknown as CloudFormationTemplate;
+
+  it.each([
+    ['a direct DependsOn', true],
+    ['a transitive DependsOn', false],
+  ])('%s: a NO_CHANGE dependency refresh then a destroy builds an acyclic graph', (_l, direct) => {
+    const template = cyclic(direct);
+    const builder = new DagBuilder();
+    expect(builder.getDirectDependencies(builder.buildGraph(template), 'Key')).toEqual([]);
+    const resources = {
+      User: record('alice', USER, { UserName: 'alice' }),
+      Mid: record('https://sqs.example/mid', 'AWS::SQS::Queue', {}),
+      Key: record('AKIAEXAMPLE', KEY, { UserName: 'alice' }),
+    };
+    const refreshed = withTemplateDependencies(resources, template)!;
+    expect(refreshed['Key']!.dependencies ?? []).toEqual([]);
+    expect(refreshed['User']!.dependencies).toEqual([direct ? 'Key' : 'Mid']);
+    const state = { resources: refreshed } as unknown as StackState;
+    const { executionLevels } = buildDeleteGraph(state, { info: vi.fn(), debug: vi.fn() } as never);
+    const level = (id: string) => executionLevels.findIndex((l) => l.includes(id));
+    // The template's own DependsOn decides the order, as in CloudFormation.
+    expect(level('Key')).toBeGreaterThanOrEqual(0);
+    expect(level('User')).toBeGreaterThan(level('Key'));
+  });
+});
+
+describe('an old user and an old key both superseded', () => {
+  it.each([
+    ['user row first', true],
+    ['key row first', false],
+  ])('the key is deleted before the user whatever the row order (%s)', (_l, userFirst) => {
+    const user = { logicalId: 'User', supersededAt: 1, state: record('alice', USER, { UserName: 'alice' }) };
+    const key = { logicalId: 'Key', supersededAt: 1, state: record('AKIAOLD', KEY, { UserName: 'alice' }) };
+    const rows = userFirst ? [user, key] : [key, user];
+    expect(supersededDependentsFirst(rows).map((r) => r.logicalId)).toEqual(['Key', 'User']);
+    const state = { resources: {}, supersededResources: rows } as unknown as StackState;
+    const order = buildDeleteGraph(state, { info: vi.fn(), debug: vi.fn() } as never);
+    const { slots } = scheduleSupersededDeletes(state, order, new Set());
+    const flat = slots.flat().map((r) => r.logicalId);
+    expect(flat).toEqual(['Key', 'User']);
+  });
+});
+
+describe('a rollback undoing a user replacement and a key create, no dependencies recorded', () => {
+  it.each([
+    ['user op first', true],
+    ['key op first', false],
+  ])('deletes the key before the new user (%s)', (_l, userFirst) => {
+    const state: Record<string, ResourceState> = {
+      User: record('alice-new', USER, { UserName: 'alice-new' }),
+      Key: record('AKIANEW', KEY, { UserName: 'alice-new' }),
+    };
+    const userOp: CompletedOperation = {
+      logicalId: 'User',
+      changeType: 'UPDATE',
+      resourceType: USER,
+      physicalId: 'alice-new',
+      previousState: record('alice-old', USER, { UserName: 'alice-old' }),
+    };
+    const keyOp: CompletedOperation = { logicalId: 'Key', changeType: 'CREATE', resourceType: KEY, physicalId: 'AKIANEW' };
+    const steps = orderReplaySteps(userFirst ? [userOp, keyOp] : [keyOp, userOp], state, new Set(), () => false);
+    expect(steps.map((s) => s.op.logicalId)).toEqual(['Key', 'User']);
+  });
+});
+

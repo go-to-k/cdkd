@@ -3,7 +3,11 @@ import { holdStartedRotations } from './rollback-executor/started-credential-rea
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
  */
-import { recordStackAccessKeys, withStackAccessKeys } from './stack-access-keys.js';
+import {
+  recordStackAccessKeys,
+  withStackAccessKeys,
+  withReplaySegmentStart,
+} from './stack-access-keys.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { withPrintingSecrets } from './resource-secrets-scope.js';
 import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
@@ -664,22 +668,27 @@ async function revertNestedChildScoped(args: {
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
             withCreateTokenLedger(ledgerForStack(ctx.stateBackend, childStackName, region), () =>
-              withNestedRevertRun(runId, async (inner) => {
-                const replayed = await withPrintingSecrets(
-                  journaledOrphanPrintingBag(completedReplayEntries(split.replay), stateResources),
-                  () =>
-                    replayRollback(split.replay, stateResources, childStackName, execCtx, {
-                      afterOp: save,
-                      onOrphan: (record) => mintedOrphans.push(record),
-                      onRolledBackCreate: (create) => rolledBackCreates.push(create),
-                      inlinePolicyWriters,
-                      failedOperations: segment.failedOperations,
-                      ...segmentCleanupOptions(false, supersededHost, base),
-                    })
-                );
-                for (const [id, below] of inner.settled) settledBelow.set(id, below);
-                return { ...replayed, warnings: replayed.warnings + inner.warnings };
-              })
+              withReplaySegmentStart(segment.timestamp, () =>
+                withNestedRevertRun(runId, async (inner) => {
+                  const replayed = await withPrintingSecrets(
+                    journaledOrphanPrintingBag(
+                      completedReplayEntries(split.replay),
+                      stateResources
+                    ),
+                    () =>
+                      replayRollback(split.replay, stateResources, childStackName, execCtx, {
+                        afterOp: save,
+                        onOrphan: (record) => mintedOrphans.push(record),
+                        onRolledBackCreate: (create) => rolledBackCreates.push(create),
+                        inlinePolicyWriters,
+                        failedOperations: segment.failedOperations,
+                        ...segmentCleanupOptions(false, supersededHost, base),
+                      })
+                  );
+                  for (const [id, below] of inner.settled) settledBelow.set(id, below);
+                  return { ...replayed, warnings: replayed.warnings + inner.warnings };
+                })
+              )
             )
           )
         )

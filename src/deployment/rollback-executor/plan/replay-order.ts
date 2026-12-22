@@ -4,6 +4,7 @@ import { type CompletedOperation } from '../types.js';
 import { classifyRollbackOp } from './classify.js';
 import { isStandaloneInlinePolicyType } from '../../inline-policy-claims.js';
 import { nearestMemberDependencies } from '../../deploy-engine/dependencies.js';
+import { computeImplicitDeleteEdges } from '../../../analyzer/implicit-delete-deps.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { shownLogicalId } from '../messages.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
@@ -234,6 +235,21 @@ export function orderReplaySteps(
       if (from !== undefined && from !== at) edge(from, at, true);
     }
   });
+
+  flush();
+
+  // The implicit delete edges (an access key before its user) over the copies these steps delete.
+  const scoped: Record<string, ResourceState> = {};
+  for (const id of firstNode.keys()) {
+    if (Object.hasOwn(stateResources, id)) scoped[id] = stateResources[id]!;
+  }
+  for (const { before: first, after: then } of computeImplicitDeleteEdges(scoped, stateResources)) {
+    const from = leaveNewOf(first);
+    for (const node of nodesOf(then)) {
+      const at = indexOf.get(node)!;
+      if (node.deletesNew && from !== undefined && from !== at) edge(from, at, false);
+    }
+  }
 
   flush();
 

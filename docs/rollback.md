@@ -176,12 +176,13 @@ things are outside its reach:
      `aws iam delete-access-key --user-name <user> --access-key-id <id>`
      (the warning prints the command with both values filled in).
   3. Run `cdkd deploy`. It finds the key gone in IAM (two reads) and drops the
-     record, sending no delete. A key missing from its user's complete
-     `iam:ListAccessKeys` listing counts as gone, and so does one IAM then
-     answers `AccessDenied` for. The cost of a wrong answer is only the lost
-     record, since nothing deletes the key; a failed or partial listing never
-     counts as gone. The IAM user it kept for the key is deleted
-     by the deploy after that, unless the template still declares it.
+     record, sending no delete. A key counts as gone when IAM reports its id
+     unknown, or when the complete `iam:ListAccessKeys` listing of its owner
+     lacks it. The owner is the user whose IAM user ID the rollback recorded
+     when it kept the key, so a new user given the old name never counts. A
+     failed or partial listing, or a key kept without that user ID, never
+     counts as gone. The IAM user it kept for the key is deleted by the deploy
+     after that, unless the template still declares it.
   4. Rotate the key again only then: IAM allows two access keys per user, so a
      rotation fails while the kept key exists.
 
@@ -221,6 +222,18 @@ things are outside its reach:
   `cdkd rollback` of a nested stack (`Parent~Child`) refuses the same way.
   A rollback that saves a new kept key fails, keeping its journal step, when
   that save does not land.
+
+  A rollback that re-creates an old key first lists the user's keys. When the
+  user has a key created since the reverted deploy that no state records, an
+  earlier attempt of the rollback most likely created it and then failed to
+  save state. Its secret is lost, so the rollback refuses to create another
+  key and names that key with its `aws iam delete-access-key` command: move
+  every reader off it, delete it, then run the rollback again.
+
+  `cdkd import` refuses an access key that any stack in the same state bucket
+  keeps for readers, naming that stack. It reads the other stacks' state only
+  when an access key is imported, and refuses when one of them cannot be read.
+  Stacks recorded in another state bucket are not checked.
 
 ### Resources with a `DeletionPolicy`
 

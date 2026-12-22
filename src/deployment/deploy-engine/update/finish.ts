@@ -162,7 +162,7 @@ export async function finishUpdate(
   const markRestored = <T>(outcome: T): T => {
     if (lostChild === undefined) return outcome;
     if (engine.replacementRun.updatesThatSentNothing.has(logicalId)) {
-      // Never suggest a recreate flag for a mere attachment: re-creating an IAM user revokes its
+      // Never suggest a recreate flag for a mere attachment: a re-created IAM user has none of its
       // access keys.
       engine.logger.warn(
         survivesParent(resourceType)

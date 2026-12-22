@@ -271,15 +271,16 @@ export async function finishReverseReplacement(
     deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
   const recordSuperseded = canKeep && verifiable;
   if (recordSuperseded) hooks?.onSuperseded?.(superseded);
+  // A Retain-kept key a reader may hold is recorded before the first save persists the re-create.
+  const heldLine = retained
+    ? await holdRetainedNewKey(ctx, s.readersOnNewCopy?.(true), op.logicalId, current)
+    : undefined;
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);
 
   const finish = async (): Promise<boolean> => {
     let survivorReason: string | undefined;
     const survivorId = retainedSurvivorId(current, op);
-    const heldLine = retained
-      ? await holdRetainedNewKey(ctx, s.readersOnNewCopy?.(true), op.logicalId, current)
-      : undefined;
     if (heldLine !== undefined) {
       logger.warn(mask(heldLine));
       result.warnings++;

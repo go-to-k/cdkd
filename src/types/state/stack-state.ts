@@ -160,6 +160,8 @@ export interface HeldCredentialReaders {
   holders: HeldCredentialHolder[];
   /** The IAM user a rollback kept because it owns this key: deleted only once the key is gone. */
   user?: { logicalId: string; userName: string };
+  /** The key's owner's IAM UserId when held: only that user's listing proves the key deleted. */
+  ownerUserId?: string;
 }
 
 export interface HeldCredentialHolder {

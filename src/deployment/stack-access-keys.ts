@@ -18,6 +18,17 @@ interface StackAccessKeys {
 
 const scope = new AsyncLocalStorage<StackAccessKeys>();
 
+/** When the journal segment a replay reverts was written: no rollback of it created a key before. */
+const replaySegmentStart = new AsyncLocalStorage<number>();
+
+export function withReplaySegmentStart<T>(writtenAtMs: number, fn: () => T): T {
+  return Number.isFinite(writtenAtMs) ? replaySegmentStart.run(writtenAtMs, fn) : fn();
+}
+
+export function currentReplaySegmentStart(): number | undefined {
+  return replaySegmentStart.getStore();
+}
+
 const ACCESS_KEY = 'AWS::IAM::AccessKey';
 
 /**
