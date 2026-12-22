@@ -2901,8 +2901,8 @@
     },
     {
       "type": "AWS::EC2::SecurityGroupEgress",
-      "verdict": "refuses",
-      "evidence": "an identical rule is refused InvalidPermission.Duplicate; distinct rules coexist (documented)"
+      "verdict": "same-id",
+      "evidence": "an identical rule is adopted under its own rule id: the handler reports InvalidPermission.Duplicate as a success; distinct rules coexist (measured, #8915)"
     },
     {
       "type": "AWS::EC2::SecurityGroupVpcAssociation",
