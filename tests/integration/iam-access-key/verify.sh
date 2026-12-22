@@ -1156,6 +1156,15 @@ if ! grep -F "may now hold a secret minted by the new copy" "${CMD_SHOWN}" >/dev
   fi
   exit 1
 fi
+# ... and the new key it kept is the one state records, alive in IAM.
+KEY_ID_2E=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""') || exit 1
+if [ -z "${KEY_ID_2E}" ] || [ "${KEY_ID_2E}" = "${KEY_ID_ROT}" ]; then
+  echo "FAIL: Phase 2e: state records CiKey as '${KEY_ID_2E}' after the refused rollback, expected the new key (old: ${KEY_ID_ROT})" >&2
+  exit 1
+fi
+KEYS=$(list_keys)
+grep -q "^${KEY_ID_2E}[[:space:]]" <<<"${KEYS}" ||
+  { echo "FAIL: Phase 2e: the kept key ${KEY_ID_2E} is not on ${USER_NAME} (got: ${KEYS})" >&2; exit 1; }
 # Premise: the rotation landed before the failure. One of the secret's two
 # stages holds a 40-char value that is neither key met so far (after Phase 1g
 # AWSPREVIOUS holds Phase 1's, so excluding only Phase 1g's would pass

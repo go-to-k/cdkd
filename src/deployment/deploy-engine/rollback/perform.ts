@@ -186,6 +186,9 @@ async function performRollbackBody(
   const supersededHost: Pick<StackState, 'supersededResources'> = {};
   const ctx = {
     ...rollbackExecutorContext(deps, previousState, stackName),
+    // go-to-k/cdkd#8832: the automatic rollback's live records are this
+    // deploy's own, in memory.
+    liveRecordsInMemory: true as const,
     ccCreateHistory: {
       state: previousState,
       segments: deps.ccCreateSegments?.(),
