@@ -146,6 +146,25 @@ assert_log() { # usage: assert_log <phase> <log> <needle>
   grep -qF -- "$3" "$2" || { tail -40 "$2" >&2; echo "FAIL: $1: the output does not say '$3'" >&2; exit 1; }
 }
 
+assert_switched() { # usage: assert_switched <phase>
+  local r resource index_capacity replica_read
+  assert_capacity "$1" "${REPLICATED}" "PROVISIONED 7 4"
+  # DynamoDB registers targets up to 40000 of its own when it switches a replicated table.
+  for r in "${REGION}" "${REPLICA_REGION}"; do
+    for resource in "${REPLICATED}" "${REPLICATED}/index/gsi"; do
+      assert_target "$1" "${resource}" "3 6" "${r}"
+      assert_target "$1" "${resource}" "None" "${r}" Read
+    done
+    index_capacity="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${r}" \
+      --query 'Table.GlobalSecondaryIndexes[0].ProvisionedThroughput.[ReadCapacityUnits, WriteCapacityUnits]' \
+      --output text | tr -s '[:space:]' ' ')"
+    [ "${index_capacity% }" = "5 4" ] || { echo "FAIL: $1: the index in ${r} reads '${index_capacity}', expected '5 4'" >&2; exit 1; }
+  done
+  replica_read="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}" \
+    --query Table.ProvisionedThroughput.ReadCapacityUnits --output text)"
+  [ "${replica_read}" = "9" ] || { echo "FAIL: $1: ${REPLICA_REGION} reads ${replica_read}, expected 9" >&2; exit 1; }
+}
+
 echo "==> Phase 1: a template with no BillingMode deploys PROVISIONED with its capacity"
 SYNTH_DIR="${LOG_DIR}/synth"
 node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_DIR}" >/dev/null
@@ -220,36 +239,41 @@ echo "==> Phase 7: a replicated switch applies the capacity the record already d
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_capacity "Phase 7 premise" "${REPLICATED}" "PAY_PER_REQUEST 0 0"
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-assert_capacity "Phase 7" "${REPLICATED}" "PROVISIONED 7 4"
-# DynamoDB registers targets up to 40000 of its own when it switches a replicated table.
-for r in "${REGION}" "${REPLICA_REGION}"; do
-  for resource in "${REPLICATED}" "${REPLICATED}/index/gsi"; do
-    assert_target "Phase 7" "${resource}" "3 6" "${r}"
-    assert_target "Phase 7" "${resource}" "None" "${r}" Read
-  done
-  INDEX_CAPACITY="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${r}" \
-    --query 'Table.GlobalSecondaryIndexes[0].ProvisionedThroughput.[ReadCapacityUnits, WriteCapacityUnits]' \
-    --output text | tr -s '[:space:]' ' ')"
-  [ "${INDEX_CAPACITY% }" = "5 4" ] || { echo "FAIL: Phase 7: the index in ${r} reads '${INDEX_CAPACITY}', expected '5 4'" >&2; exit 1; }
-done
-REPLICA_READ="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}" \
-  --query Table.ProvisionedThroughput.ReadCapacityUnits --output text)"
-[ "${REPLICA_READ}" = "9" ] || { echo "FAIL: Phase 7: ${REPLICA_REGION} reads ${REPLICA_READ}, expected 9" >&2; exit 1; }
+assert_switched "Phase 7"
 echo "==> Phase 7a: a changed MaxCapacity reaches both regions"
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,max8 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 for r in "${REGION}" "${REPLICA_REGION}"; do
   assert_target "Phase 7a" "${REPLICATED}" "3 8" "${r}"
   assert_target "Phase 7a" "${REPLICATED}/index/gsi" "3 8" "${r}"
 done
-echo "==> Phase 7b: a switch back to on demand leaves no target in either region"
+# A read target made by hand on a fixed read is the user's; every other one is cdkd's or DynamoDB's.
+HAND_TARGET="table/${REPLICATED}"$'\t'"dynamodb:table:ReadCapacityUnits"
+aws application-autoscaling register-scalable-target --service-namespace dynamodb --region "${REGION}" \
+  --resource-id "table/${REPLICATED}" --scalable-dimension dynamodb:table:ReadCapacityUnits \
+  --min-capacity 7 --max-capacity 50 >/dev/null
+assert_target "Phase 7b premise" "${REPLICATED}" "7 50" "${REGION}" Read
+echo "==> Phase 7b: a switch back to on demand leaves only the hand-made target"
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,max8 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_capacity "Phase 7b" "${REPLICATED}" "PAY_PER_REQUEST 0 0"
-for r in "${REGION}" "${REPLICA_REGION}"; do
-  assert_no_targets "Phase 7b" "${REPLICATED}" "${r}"
+assert_no_targets "Phase 7b" "${REPLICATED}" "${REPLICA_REGION}"
+for _ in $(seq 1 12); do
+  LEFT="$(targets_of "${REPLICATED}" "${REGION}")"
+  [ "${LEFT}" != "${HAND_TARGET}" ] || break
+  sleep 5
 done
+[ "${LEFT}" = "${HAND_TARGET}" ] || { echo "FAIL: Phase 7b: ${REGION} holds '${LEFT}', expected only the hand-made read target" >&2; exit 1; }
+aws application-autoscaling deregister-scalable-target --service-namespace dynamodb --region "${REGION}" \
+  --resource-id "table/${REPLICATED}" --scalable-dimension dynamodb:table:ReadCapacityUnits >/dev/null
+echo "==> Phase 7c: the second region is removed"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,one-region node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
+assert_gone "Phase 7c: the replica of ${REPLICATED} remains" aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
+echo "==> Phase 7d: one deploy switches the table and adds its first other region"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_switched "Phase 7d"
 
 echo "==> Phase 8: destroy"
-CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,max8 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 assert_gone "replica of ${REPLICATED} remains" aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 for t in "${SCALED}" "${ONDEMAND}" "${REPLICATED}"; do

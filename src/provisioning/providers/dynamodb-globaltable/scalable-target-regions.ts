@@ -1,6 +1,16 @@
+import {
+  DescribeScalableTargetsCommand,
+  type ScalableTarget,
+} from '@aws-sdk/client-application-auto-scaling';
 import type { SecretMasker } from '../../../types/resource.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
-import { asRecord, collectAutoScalingTargets, type AutoScalingTargetSpec } from './capacity.js';
+import {
+  asRecord,
+  autoScalingResourceId,
+  collectAutoScalingTargets,
+  type AutoScalingTargetSpec,
+} from './capacity.js';
 import { deepEqual } from './gsi-diff.js';
 
 const READ = 'ReadProvisionedThroughputSettings';
@@ -18,18 +28,97 @@ function regionsOf(properties: Record<string, unknown>): string[] {
     .filter((region): region is string => typeof region === 'string');
 }
 
-/** An on-demand replica holds no read capacity, so a switch must send the recorded ones again. */
-export function withoutReplicaReads(properties: Record<string, unknown>): Record<string, unknown> {
+type Target = Pick<AutoScalingTargetSpec, 'dimension' | 'indexName'>;
+
+const sameTarget = (one: Target, other: Target): boolean =>
+  one.dimension === other.dimension && one.indexName === other.indexName;
+
+function withoutRead(entry: Record<string, unknown>): Record<string, unknown> {
+  const { [READ]: _read, ...rest } = entry;
+  return rest;
+}
+
+function editReplicas(
+  properties: Record<string, unknown>,
+  regions: ReadonlySet<unknown>,
+  edit: (replica: Record<string, unknown>) => Record<string, unknown>
+): Record<string, unknown> {
   if (!Array.isArray(properties['Replicas'])) return properties;
-  const strip = (entry: unknown): unknown => {
-    const record = asRecord(entry);
-    if (record === undefined) return entry;
-    const { [READ]: _read, ...rest } = record;
-    const indexes: unknown = rest['GlobalSecondaryIndexes'];
-    if (Array.isArray(indexes)) rest['GlobalSecondaryIndexes'] = indexes.map(strip);
-    return rest;
+  return {
+    ...properties,
+    Replicas: properties['Replicas'].map((entry: unknown) => {
+      const replica = asRecord(entry);
+      return replica !== undefined && regions.has(replica['Region']) ? edit(replica) : entry;
+    }),
   };
-  return { ...properties, Replicas: properties['Replicas'].map(strip) };
+}
+
+/** An on-demand replica holds no read capacity, so a switch must send the recorded ones again. */
+export function withoutReplicaReads(
+  properties: Record<string, unknown>,
+  liveRegions: ReadonlySet<unknown>
+): Record<string, unknown> {
+  return editReplicas(properties, liveRegions, (replica) => {
+    const rest = withoutRead(replica);
+    const indexes: unknown = rest['GlobalSecondaryIndexes'];
+    if (Array.isArray(indexes)) {
+      rest['GlobalSecondaryIndexes'] = indexes.map((index: unknown) => {
+        const record = asRecord(index);
+        return record === undefined ? index : withoutRead(record);
+      });
+    }
+    return rest;
+  });
+}
+
+/** Recorded regions where AWS lists no replica now: a table of this name there is another one. */
+export function unlistedReplicaRegions(
+  previousProperties: Record<string, unknown>,
+  currentRegion: string,
+  liveRegions: ReadonlySet<unknown>
+): string[] {
+  return [...new Set(regionsOf(previousProperties))].filter(
+    (region) => region !== currentRegion && !liveRegions.has(region)
+  );
+}
+
+/** The read capacity a block starts at, which is also what a replica update sends for it. */
+function startingReads(read: unknown): unknown {
+  const block = asRecord(read);
+  const scaling = asRecord(block?.['ReadCapacityAutoScalingSettings']);
+  return block?.['ReadCapacityUnits'] ?? scaling?.['SeedCapacity'] ?? scaling?.['MinCapacity'];
+}
+
+/**
+ * Both sides for the replica phase, with no table read scaling in `regions`, so that it sends no
+ * scaling call there. A changed block stays a capacity change, which AWS refuses for a replica it
+ * does not list.
+ */
+export function withoutReadScalingIn(
+  regions: readonly string[],
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>
+): { properties: Record<string, unknown>; previousProperties: Record<string, unknown> } {
+  const readIn = (side: Record<string, unknown>, region: unknown): unknown =>
+    records(side['Replicas']).find((replica) => replica['Region'] === region)?.[READ];
+  const scaled = new Set<unknown>(
+    regions.filter((region) =>
+      [properties, previousProperties].some(
+        (side) => asRecord(readIn(side, region))?.['ReadCapacityAutoScalingSettings'] !== undefined
+      )
+    )
+  );
+  return {
+    properties: editReplicas(properties, scaled, (replica) => {
+      const units = startingReads(replica[READ]);
+      const changed = !deepEqual(replica[READ], readIn(previousProperties, replica['Region']));
+      return {
+        ...withoutRead(replica),
+        ...(changed && units !== undefined && { [READ]: { ReadCapacityUnits: units } }),
+      };
+    }),
+    previousProperties: editReplicas(previousProperties, scaled, withoutRead),
+  };
 }
 
 /**
@@ -38,6 +127,12 @@ export function withoutReplicaReads(properties: Record<string, unknown>): Record
  */
 export type RegionalTargetMode = 'switched' | 'changed' | 'resend' | 'on-demand';
 
+function indexNamesOf(properties: Record<string, unknown>): string[] {
+  return records(properties['GlobalSecondaryIndexes'])
+    .map((index) => index['IndexName'])
+    .filter((name): name is string => typeof name === 'string');
+}
+
 /** The index phase leaves every index alone under an unusable list. */
 function usableIndexList(properties: Record<string, unknown>): boolean {
   const declared = properties['GlobalSecondaryIndexes'];
@@ -45,11 +140,12 @@ function usableIndexList(properties: Record<string, unknown>): boolean {
 }
 
 /**
- * The write targets AWS needs before it takes a table's first replica. An index this update removes
- * is still live then; the table's bounds stand in until it goes.
+ * The write targets AWS needs before it takes a table's first replica. A recorded index this update
+ * removes is still live then; the table's bounds stand in until it goes.
  */
 export function deployRegionWrites(
   properties: Record<string, unknown>,
+  recorded: Record<string, unknown>,
   currentRegion: string,
   liveIndexNames: readonly string[]
 ): AutoScalingTargetSpec[] {
@@ -57,11 +153,10 @@ export function deployRegionWrites(
     target.dimension.endsWith(WRITE_DIMENSION)
   );
   const table = desired.find((target) => target.indexName === undefined);
-  const declared = new Set(
-    records(properties['GlobalSecondaryIndexes']).map((index) => index['IndexName'])
-  );
+  const declared = new Set(indexNamesOf(properties));
+  const known = new Set(indexNamesOf(recorded));
   const removed = liveIndexNames.filter(
-    (indexName) => usableIndexList(properties) && !declared.has(indexName)
+    (indexName) => usableIndexList(properties) && !declared.has(indexName) && known.has(indexName)
   );
   return [
     ...desired.filter(
@@ -75,7 +170,43 @@ export function deployRegionWrites(
   ];
 }
 
-/** Returns the property names whose bounds a region did not take. */
+/**
+ * The capacity DynamoDB starts a target of its own at: the deploy region's, in every region.
+ */
+function sourceReads(
+  sides: readonly Record<string, unknown>[],
+  currentRegion: string,
+  indexName: string | undefined
+): number[] {
+  return sides.flatMap((side) => {
+    const replica = records(side['Replicas']).find((entry) => entry['Region'] === currentRegion);
+    const holder =
+      indexName === undefined
+        ? replica
+        : records(replica?.['GlobalSecondaryIndexes']).find(
+            (index) => index['IndexName'] === indexName
+          );
+    const units = startingReads(holder?.[READ]);
+    return units === undefined ? [] : [Number(units)];
+  });
+}
+
+/** The shape every target DynamoDB registers itself was measured to have; any other is kept. */
+function registeredByDynamoDB(target: ScalableTarget, startsAt: readonly number[]): boolean {
+  return (
+    target.MaxCapacity === 40000 &&
+    target.MinCapacity !== undefined &&
+    startsAt.includes(target.MinCapacity) &&
+    target.RoleARN?.endsWith('/AWSServiceRoleForApplicationAutoScaling_DynamoDBTable') === true &&
+    !Object.values(target.SuspendedState ?? {}).includes(true)
+  );
+}
+
+/**
+ * Acts only on capacity the record or the template declares, in that capacity's own region, and
+ * on targets DynamoDB registered itself. Returns the property names whose bounds a region did not
+ * take.
+ */
 export async function settleRegionalTargets(
   provider: DynamoDBGlobalTableProvider,
   mode: RegionalTargetMode,
@@ -86,8 +217,8 @@ export async function settleRegionalTargets(
     /** The previous record: a retry's previous side is AWS's, without an index already deleted. */
     recorded: Record<string, unknown>;
     retry: boolean;
-    /** Only then does DynamoDB register targets itself; else an undeclared one is the user's. */
-    replicated: boolean;
+    /** Only then has DynamoDB registered targets itself. */
+    everReplicated: boolean;
     currentRegion: string;
     /** Where AWS says a replica is: elsewhere the name may be an unrelated table's. */
     liveRegions: ReadonlySet<unknown>;
@@ -97,11 +228,12 @@ export async function settleRegionalTargets(
   const { physicalId, properties, previousProperties, currentRegion, maskSecrets } = args;
   const desired = collectAutoScalingTargets(properties, currentRegion);
   const previous = collectAutoScalingTargets(previousProperties, currentRegion);
+  const recorded = collectAutoScalingTargets(args.recorded, currentRegion);
   const left = new Set<string>();
 
   const put = async (
     region: string,
-    target: Pick<AutoScalingTargetSpec, 'dimension' | 'indexName'>,
+    target: Target,
     settings: Record<string, unknown> | undefined
   ): Promise<void> => {
     const applied = await provider.applyAutoScalingDiff(
@@ -125,22 +257,13 @@ export async function settleRegionalTargets(
       target.dimension.endsWith(WRITE_DIMENSION) &&
       (mode !== 'changed' || !previous.some((known) => deepEqual(known, target)))
   );
-  const namesOf = (indexes: unknown): string[] =>
-    records(indexes)
-      .map((index) => index['IndexName'])
-      .filter((name): name is string => typeof name === 'string');
-  const declared = properties['GlobalSecondaryIndexes'];
-  const kept = new Set(namesOf(declared));
-  const indexNames = new Set([
-    ...namesOf(previousProperties['GlobalSecondaryIndexes']),
-    ...namesOf(args.recorded['GlobalSecondaryIndexes']),
-    ...kept,
-  ]);
-  const every = (
-    side: 'Read' | 'Write'
-  ): Pick<AutoScalingTargetSpec, 'dimension' | 'indexName'>[] => [
+  const kept = new Set(indexNamesOf(properties));
+  const indexNames = [
+    ...new Set([...indexNamesOf(previousProperties), ...indexNamesOf(args.recorded), ...kept]),
+  ];
+  const every = (side: 'Read' | 'Write'): Target[] => [
     { dimension: `dynamodb:table:${side}CapacityUnits` },
-    ...[...indexNames].map((indexName) => ({
+    ...indexNames.map((indexName) => ({
       dimension: `dynamodb:index:${side}CapacityUnits` as const,
       indexName,
     })),
@@ -149,34 +272,95 @@ export async function settleRegionalTargets(
   const removed = [...every('Read'), ...every('Write')].filter(
     ({ indexName }) => indexesUsable && indexName !== undefined && !kept.has(indexName)
   );
-  const onDemandDrops = args.replicated
-    ? [...every('Read'), ...every('Write')]
-    : [...previous, ...collectAutoScalingTargets(args.recorded, currentRegion)];
+  const remains = (target: Target): boolean => !removed.some((gone) => sameTarget(gone, target));
+  /** A template gave this target bounds; a write one is the same in every region. */
+  const declaredIn = (region: string, target: Target): boolean =>
+    [...previous, ...recorded, ...desired].some(
+      (known) =>
+        sameTarget(known, target) &&
+        (known.region === region || known.dimension.endsWith(WRITE_DIMENSION))
+    );
+  const dropOwn = async (region: string, targets: Target[]): Promise<void> => {
+    const undeclared = targets.filter((target) => !declaredIn(region, target));
+    const own =
+      undeclared.length === 0 || !args.everReplicated ? [] : await registeredTargets(region);
+    for (const target of targets) {
+      const live = own.find(
+        (entry) =>
+          entry.ScalableDimension === target.dimension &&
+          entry.ResourceId === autoScalingResourceId(physicalId, target.indexName)
+      );
+      const startsAt = sourceReads(
+        [properties, previousProperties, args.recorded],
+        currentRegion,
+        target.indexName
+      );
+      if (
+        !undeclared.includes(target) ||
+        (live !== undefined && registeredByDynamoDB(live, startsAt))
+      ) {
+        await put(region, target, undefined);
+      }
+    }
+  };
+  const registeredTargets = async (region: string): Promise<ScalableTarget[]> => {
+    try {
+      const client = await provider.autoScalingClientForRegion(region, currentRegion);
+      const found: ScalableTarget[] = [];
+      let NextToken: string | undefined;
+      do {
+        const page = await client.send(
+          new DescribeScalableTargetsCommand({
+            ServiceNamespace: 'dynamodb',
+            ResourceIds: [undefined, ...indexNames].map((name) =>
+              autoScalingResourceId(physicalId, name)
+            ),
+            ...(NextToken !== undefined && { NextToken }),
+          })
+        );
+        found.push(...(page.ScalableTargets ?? []));
+        NextToken = page.NextToken;
+      } while (NextToken !== undefined);
+      return found;
+    } catch (error) {
+      provider.logger.warn(
+        maskSecrets(
+          `Could not list the auto-scaling targets of ${physicalId} in ${region} ` +
+            `(${describeAwsFailure(error).summary}). A target DynamoDB registered on a read ` +
+            `capacity the template does not scale stays there.`
+        )
+      );
+      return [];
+    }
+  };
   const elsewhere = regionsOf(properties).filter(
     (region) => region !== currentRegion && args.liveRegions.has(region)
   );
   for (const region of mode === 'switched' || args.retry
     ? [currentRegion, ...elsewhere]
     : elsewhere) {
+    for (const target of removed) await put(region, target, undefined);
     if (mode === 'on-demand') {
-      for (const target of onDemandDrops) await put(region, target, undefined);
+      await dropOwn(region, [...every('Read'), ...every('Write')].filter(remains));
       continue;
     }
-    for (const target of removed) await put(region, target, undefined);
     if (mode === 'switched' || region !== currentRegion) {
       for (const target of writes) await put(region, target, target.settings);
     }
     if (mode !== 'switched') continue;
-    for (const read of every('Read')) {
-      if (!indexesUsable && read.indexName !== undefined) continue;
-      const own = desired.find(
-        (target) =>
-          target.region === region &&
-          target.dimension === read.dimension &&
-          target.indexName === read.indexName
-      );
-      if (own !== undefined || args.replicated) await put(region, read, own?.settings);
-    }
+    const reads = desired.filter(
+      (target) => target.region === region && !target.dimension.endsWith(WRITE_DIMENSION)
+    );
+    for (const read of reads) await put(region, read, read.settings);
+    await dropOwn(
+      region,
+      every('Read').filter(
+        (read) =>
+          remains(read) &&
+          !reads.some((own) => sameTarget(own, read)) &&
+          (indexesUsable || read.indexName === undefined)
+      )
+    );
   }
   return [...left];
 }
