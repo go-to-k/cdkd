@@ -212,6 +212,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason: "the pre-provisioning gc-marker wait and its Ctrl-C watch, before any resource deadline starts",
   },
+  'src/deployment/optional-resource-deadline.ts': {
+    count: 1,
+    reason: 'the slow-resource warning of a row with no deadline; sends nothing',
+  },
   'src/utils/apigateway-pacing.ts': {
     count: 1,
     reason:

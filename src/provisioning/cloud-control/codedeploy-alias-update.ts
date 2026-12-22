@@ -9,7 +9,10 @@ import {
   isRetryableTransientError,
 } from '../../deployment/retryable-errors.js';
 import { markRefusedBeforeApplying } from '../../deployment/prior-attempt-scope.js';
-import { deadlineRetrySleep, enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline.js';
+import {
+  deadlineRetrySleep,
+  enclosingDeadlineRemainingMs,
+} from '../../deployment/resource-deadline.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { ccOperationBudget } from '../slow-cc-operation-timeouts.js';
