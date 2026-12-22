@@ -1,19 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
-/**
- * Issue #2178 — the RUNTIME twin of `scripts/check-provider-secret-mask.ts`.
- *
- * The critic is STATIC: it proves the `DeltaSyncConfig` TTL refusal wraps its
- * value in a `maskDeep(...)` whose masker is reachable from the file's masker
- * SET. It cannot prove the masker that arrives at that call site is anything
- * other than the identity function — a threading bug (a `context` never passed
- * down, a helper parameter defaulted to identity) leaves the shape intact and
- * the disclosure open. That is what this file measures.
- *
- * The load-bearing assertion is `not.toContain(SECRET_PLAINTEXT)`: an identity
- * masker satisfies every other assertion here.
- */
-
 const { mockSend } = vi.hoisted(() => ({ mockSend: vi.fn() }));
 
 vi.mock('@aws-sdk/client-appsync', async () => {
@@ -48,8 +34,6 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
-// The provider reconstructs child `Ref` ARNs through the STS-backed resolver;
-// mocked so this suite never depends on the machine's AWS credentials.
 vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
   getAccountInfo: () =>
     Promise.resolve({ partition: 'aws', region: 'us-east-1', accountId: '123456789012' }),
@@ -64,12 +48,6 @@ import {
 
 const DATASOURCE_TYPE = 'AWS::AppSync::DataSource';
 
-/**
- * The resolved plaintext. Distinctive and grepped against the whole tree before
- * being invented, so a `toContain` here cannot pass for another suite's reason,
- * and >= 8 characters so it is not a substring of any other literal in the
- * refusal.
- */
 const SECRET_PLAINTEXT = 'appsync2178-deltasync-plaintext';
 
 function maskSecrets(): (text: string) => string {
@@ -79,22 +57,11 @@ function maskSecrets(): (text: string) => string {
   return createSecretMasker(bag);
 }
 
-/**
- * The offending TTL, with the secret at a NESTED string leaf rather than as the
- * top-level scalar. `maskDeep` walks leaves, so a top-level-only fixture would
- * still pass against a walk that never descends; this shape is what makes the
- * walk itself observable.
- */
+/** Nested on purpose: a top-level scalar would not prove that `maskDeep` descends. */
 function badTtl(): unknown {
   return { nested: { bad: SECRET_PLAINTEXT } };
 }
 
-/**
- * What the refusal must render for {@link badTtl} once the walk has run, and
- * what it renders when it has not. Asserting the EXACT rendering is what makes
- * these cases discriminating: `toContain(SECRET_MASK)` alone could in principle
- * match a `***` that came from somewhere else in the message.
- */
 const MASKED_RENDERING = JSON.stringify({ nested: { bad: SECRET_MASK } });
 const RAW_RENDERING = JSON.stringify({ nested: { bad: SECRET_PLAINTEXT } });
 
@@ -111,7 +78,6 @@ function dataSourceProps(ttl: unknown): Record<string, unknown> {
   };
 }
 
-/** Await a call that MUST reject and hand back its message. */
 async function refusalMessage(p: Promise<unknown>): Promise<string> {
   try {
     await p;
@@ -136,8 +102,6 @@ describe('AppSyncProvider DeltaSync TTL refusal masks the resolved value (issue 
       })
     );
 
-    // Non-vacuity FIRST: the refusal fired and still quotes the value, so the
-    // two assertions below are about masking rather than about a missing line.
     expect(message).toContain('must be a number of minutes');
     expect(message).toContain(MASKED_RENDERING);
     expect(message).toContain(SECRET_MASK);
@@ -180,10 +144,6 @@ describe('AppSyncProvider DeltaSync TTL refusal masks the resolved value (issue 
     expect(message).not.toContain(SECRET_PLAINTEXT);
   });
 
-  // THE CONTROL. Without a case where the plaintext survives, every assertion
-  // above is also satisfied by a refusal that dropped the value entirely — and
-  // by a masker that masks nothing, since the plaintext would then be absent
-  // for the wrong reason. Absent context means unmasked, by contract.
   it('leaves the plaintext INTACT when no context is supplied — the control', async () => {
     const message = await refusalMessage(
       provider.create('MyDataSource', DATASOURCE_TYPE, dataSourceProps(badTtl()))
@@ -195,9 +155,6 @@ describe('AppSyncProvider DeltaSync TTL refusal masks the resolved value (issue 
     expect(message).not.toContain(SECRET_MASK);
   });
 
-  // A context without the capability must behave exactly like no context — the
-  // back-compatible default, and the arm that would throw if the provider
-  // assumed `context.maskSecrets` were required.
   it('leaves the plaintext INTACT for a context that carries no masker', async () => {
     const message = await refusalMessage(
       provider.create('MyDataSource', DATASOURCE_TYPE, dataSourceProps(badTtl()), {
@@ -208,8 +165,6 @@ describe('AppSyncProvider DeltaSync TTL refusal masks the resolved value (issue 
     expect(message).toContain(SECRET_PLAINTEXT);
   });
 
-  // The masker must not eat a NON-secret value, or the fix would buy
-  // confidentiality by destroying the refusal's diagnostic worth.
   it('does not mangle a non-secret value when a masker IS supplied', async () => {
     const message = await refusalMessage(
       provider.create(

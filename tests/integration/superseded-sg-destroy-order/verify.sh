@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- an old security group a deploy could not delete is deleted
-# before its VPC, by `cdkd destroy` (issue #7073) and by a deploy that removes
-# the VPC (issue #7076).
-#
-# Both deleted such a kept old copy (`supersededResources`) only after the
-# stack's own deletes, so the old group still lived in the VPC when the VPC
-# was deleted: the VPC delete waited, failed DependencyViolation, and the run
-# exited non-zero until a re-run.
-# Phases:
-#   1. deploy v1: a VPC (one isolated subnet), a security group and a topic;
-#   2. carry: an out-of-band network interface holds the v1 group; deploy v2
-#      (the group's description changes, which replaces it) is stopped with
-#      SIGINT once state records the old group in supersededResources, so the
-#      old group is kept (premise); the interface is deleted;
-#   3. deploy v3 (the VPC and the group removed): exits 0 (THE #7076 ARM), and
-#      no group or VPC is left, nor any superseded row;
-#   4. deploy v1 again and carry again (phase 2);
-#   5. ONE `cdkd destroy` exits 0 (THE #7073 ARM), and no group, VPC or state
-#      file of this fixture is left.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   -- defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdSupersededSgDestroyOrderExample"
@@ -65,13 +31,11 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 unset CDKD_TEST_UPDATE
 
-# This fixture's VPCs, by tag (one normally; a crashed earlier run may leave more).
 fixture_vpcs() { # usage: fixture_vpcs -- ids, one per line, or a hard failure
   aws ec2 describe-vpcs --region "${REGION}" \
     --filters "Name=tag:cdkd-integ,Values=${FIXTURE_TAG}" \
     --query 'Vpcs[].VpcId' --output text | tr '\t' '\n' | awk 'NF'
 }
-# This fixture's out-of-band network interfaces, by tag.
 fixture_enis() { # usage: fixture_enis -- ids, one per line, or a hard failure
   aws ec2 describe-network-interfaces --region "${REGION}" \
     --filters "Name=tag:cdkd-integ,Values=${FIXTURE_TAG}" \
@@ -129,7 +93,6 @@ echo "==> Pre-run cleanup"; cleanup
 state_field() { # usage: state_field <jq path>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r "$1"
 }
-# The one record of <type>: its physical id, or '' when state holds not exactly one.
 only_physical_id() { # usage: only_physical_id <resource type>
   state_field "[.resources[] | select(.resourceType == \"$1\") | .physicalId] | if length == 1 then .[0] else \"\" end"
 }
@@ -145,10 +108,6 @@ CLEANUP_FILES="${DEPLOY_LOG} ${DESTROY_LOG}"
 GROUP_LID=""
 VPC_LID=""
 
-# Deploy v1, then keep its group in supersededResources: an out-of-band
-# interface holds it while deploy v2 replaces it, and that deploy is stopped
-# (SIGINT) once state records the old group, while its delete still waits on
-# the interface. Sets OLD_SG / NEW_SG / VPC_ID; the interface is gone after.
 deploy_and_carry() { # usage: deploy_and_carry <phase>
   local phase="$1" subnet eni kept i
   unset CDKD_TEST_UPDATE
@@ -169,7 +128,7 @@ deploy_and_carry() { # usage: deploy_and_carry <phase>
     --tag-specifications "ResourceType=network-interface,Tags=[{Key=cdkd-integ,Value=${FIXTURE_TAG}}]" \
     --query 'NetworkInterface.NetworkInterfaceId' --output text)"
   case "${eni}" in eni-?*) ;; *) echo "FAIL: ${phase} premise: no network interface was created ('${eni}')" >&2; exit 1 ;; esac
-  # Job control: the background deploy gets a SIGINT of its own.
+  # Job control (set -m) is required so the background deploy can receive its own SIGINT.
   set -m
   CDKD_TEST_UPDATE=v2 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_LOG}" 2>&1 &
   DEPLOY_PID=$!
@@ -180,7 +139,7 @@ deploy_and_carry() { # usage: deploy_and_carry <phase>
     kill -0 "${DEPLOY_PID}" 2>/dev/null || break
     sleep 5
   done
-  # The old group's delete is under way (it waits on the interface for minutes).
+  # The old group's delete must be under way before the SIGINT.
   sleep 10
   kill -INT "${DEPLOY_PID}" 2>/dev/null || true
   set +e
@@ -231,7 +190,6 @@ set +e
 CDKD_TEST_UPDATE=v3 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${DEPLOY_LOG}"
 DEPLOY_RC=${PIPESTATUS[0]}
 set -e
-# THE #7076 ARM: pre-fix, the VPC was deleted while the kept old group still lived in it.
 [ "${DEPLOY_RC}" = "0" ] || {
   echo "FAIL: phase 3: the v3 deploy exited ${DEPLOY_RC}, expected 0 (go-to-k/cdkd#7076: the kept old group was deleted after the VPC)" >&2
   exit 1
@@ -251,7 +209,6 @@ set +e
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DESTROY_LOG}"
 DESTROY_RC=${PIPESTATUS[0]}
 set -e
-# THE #7073 ARM: pre-fix, the VPC was deleted while the old group still lived in it.
 [ "${DESTROY_RC}" = "0" ] || {
   echo "FAIL: phase 5: cdkd destroy exited ${DESTROY_RC}, expected 0 (go-to-k/cdkd#7073: the superseded group was deleted after the VPC)" >&2
   exit 1

@@ -6,24 +6,12 @@ import {
   checkFixture,
 } from '../../../scripts/check-integ-state-bucket.js';
 
-/**
- * Regression guard for issue #1567: a fixture's `state destroy` sweep that
- * omits `--state-bucket` reads the STS-derived default bucket, not the
- * harness's `STATE_BUCKET`, and silently no-ops against any non-default bucket.
- * See `scripts/check-integ-state-bucket.ts` for the full rationale.
- */
-
 const INTEG_ROOT = join(import.meta.dirname, '../../../tests/integration');
 const CLI = 'node "${LOCAL_DIST}"';
 
 /**
- * A deliberately CRUDE, independent prose stripper for the completeness audit
- * below — comment lines and `echo` lines only.
- *
- * It must NOT reuse the classifier's own normalizer: if that over-stripped,
- * both sides would agree and the audit would pass vacuously. Being cruder than
- * the classifier is the safe direction — it leaves MORE text in, so the audit
- * errs toward reporting a fixture rather than excusing one.
+ * Must not reuse the classifier's normalizer (both could over-strip and agree); being cruder is
+ * the safe direction.
  */
 function stripProseForAudit(script: string): string {
   return script
@@ -43,7 +31,6 @@ function readFixtures() {
     }));
 }
 
-/** Synthetic-shape helper: the parsed invocations only. */
 const parse = (script: string) => collectStateDestroyInvocations(script).invocations;
 
 describe('collectStateDestroyInvocations', () => {
@@ -63,9 +50,6 @@ describe('collectStateDestroyInvocations', () => {
     expect(inv[0]!.passesStateBucket).toBe(false);
   });
 
-  // Each shape below is a real spelling from the tree. A parser that misses one
-  // silently exempts every fixture using it -- the #1097 lint shipped exactly
-  // that defect twice, so every supported shape gets its own case.
   it.each([
     ['plain', `${CLI} state destroy "\${STACK}" --region "\${R}" --yes`],
     ['&&-guarded', `[ -x "\${LOCAL_DIST}" ] && ${CLI} state destroy "\${STACK}" --region "\${R}" --yes`],
@@ -84,8 +68,6 @@ describe('collectStateDestroyInvocations', () => {
   });
 
   it('credits the flag when it lands on a continuation line', () => {
-    // The 23 fixtures already on the reference multi-line shape carry the flag
-    // on the SECOND physical line; a line-oriented scan would report them all.
     const inv = parse(
       `${CLI} state destroy "\${STACK}" --state-bucket "\${STATE_BUCKET:-}" \\\n  --region "\${R}" --yes\n`,
     );
@@ -99,8 +81,6 @@ describe('collectStateDestroyInvocations', () => {
     expect(inv[0]!.passesStateBucket).toBe(true);
   });
 
-  // Prose is not an invocation. Each of these exists verbatim in the tree and
-  // was a false positive of the first hand-rolled grep.
   it.each([
     ['a comment', `# ${CLI} state destroy "\${STACK}" --yes`],
     ['a trailing comment', `echo hi  # then ${CLI} state destroy "\${S}" --yes`],
@@ -115,8 +95,6 @@ describe('collectStateDestroyInvocations', () => {
     expect(
       parse(`${CLI} state show "\${STACK}" --yes\n`),
     ).toEqual([]);
-    // `destroy` is a DIFFERENT command from `state destroy` and already passes
-    // the flag at all 228 call sites; matching it here would be a false report.
     expect(parse(`${CLI} destroy "\${STACK}" --yes\n`)).toEqual([]);
   });
 
@@ -142,26 +120,14 @@ describe('integ fixture state-bucket convention (#1567)', () => {
     expect(fixtures.length).toBeGreaterThan(100);
   });
 
-  // Coverage floors: "0 offenders" and "parsed nothing" are the same green.
-  // Measured 2026-08-11 at 171 invocations across 166 of 228 fixtures; floors
-  // sit just under so a parser regression fails loudly rather than vacuously.
   it('parses the invocations it claims to', () => {
     expect(all.length).toBeGreaterThanOrEqual(165);
     expect(fixtures.filter((f) => f.invocations.length > 0).length).toBeGreaterThanOrEqual(160);
   });
 
-  // This is the real completeness net, and it is stronger than a per-shape
-  // floor: it needs no calibration, it cannot be satisfied vacuously, and it
-  // catches an invocation SHAPE the parser has never seen rather than only a
-  // regression in one it has. A per-shape floor was tried first and was both
-  // brittle (`env-prefixed` and `guarded` ride on ONE fixture each, so an
-  // unrelated edit reds the suite and invites deleting the floor) and blind to
-  // exactly the case that matters — a NEW binary spelling, which produces zero
-  // invocations in every shape at once.
   it('parses a state destroy out of every fixture whose code contains one', () => {
     const missed = fixtures
       .filter((f) => {
-        // Same normalization the classifier uses, so prose does not count.
         const code = stripProseForAudit(readFileSync(f.path, 'utf8'));
         return code.includes('state destroy') && f.invocations.length === 0;
       })
@@ -170,8 +136,6 @@ describe('integ fixture state-bucket convention (#1567)', () => {
   });
 
   it('recognizes the binary in every state destroy it finds', () => {
-    // An unknown spelling (`${CDKD}`, a literal `node dist/cli.js`, ...) would
-    // otherwise exempt the fixture silently — the #1097 lint's failure mode.
     const unrecognized = fixtures
       .filter((f) => f.unrecognized.length > 0)
       .map((f) => `${f.name}: ${f.unrecognized[0]!.slice(0, 90)}`);
@@ -186,9 +150,6 @@ describe('integ fixture state-bucket convention (#1567)', () => {
   });
 
   it('uses the set -u-safe ${STATE_BUCKET:-} form', () => {
-    // `cleanup` is trap-installed and can run BEFORE the script's own
-    // `[ -z "${STATE_BUCKET:-}" ]` guard rejects an unset variable, so the
-    // unguarded `"${STATE_BUCKET}"` would abort teardown mid-sweep under set -u.
     const bad = fixtures
       .flatMap((f) => f.invocations.map((i) => ({ name: f.name, ...i })))
       .filter((i) => isUnguardedStateBucket(i.command))
@@ -197,9 +158,6 @@ describe('integ fixture state-bucket convention (#1567)', () => {
   });
 });
 
-// This predicate is a second CI-blocking verdict whose pattern currently
-// matches NOTHING in the tree, so a typo in it would be permanently green.
-// These cases are what keep it honest.
 function isUnguardedStateBucket(command: string): boolean {
   return /--state-bucket[= ]"?\$(?:\{STATE_BUCKET\}|STATE_BUCKET\b)/.test(command);
 }
@@ -220,9 +178,6 @@ describe('isUnguardedStateBucket', () => {
 });
 
 describe('real-code fail probe', () => {
-  // Coverage floors prove the checker SEES its input; they do not prove it
-  // still REJECTS a violation. Re-introduce the real defect into a real
-  // fixture's real text and require the checker to name it.
   it('reports a real fixture whose flag is removed again', () => {
     const path = join(INTEG_ROOT, 'apigateway/verify.sh');
     const original = readFileSync(path, 'utf8');
@@ -234,14 +189,10 @@ describe('real-code fail probe', () => {
     const verdict = checkFixture(regressed);
     expect(verdict.offenders).toHaveLength(1);
     expect(verdict.offenders[0]!.command).toContain('state destroy');
-    // The clean text must still pass, or the probe proves nothing.
     expect(checkFixture(original).offenders).toEqual([]);
   });
 
   it('reports a real fixture whose binary spelling is unrecognized', () => {
-    // The other half of the net: an unknown binary must be REPORTED, never
-    // silently dropped. Swapping in a spelling the whitelist lacks must not
-    // reduce the fixture to "0 invocations, all clean".
     const original = readFileSync(join(INTEG_ROOT, 'apigateway/verify.sh'), 'utf8');
     const regressed = original.replaceAll('node "${LOCAL_DIST}"', 'node dist/cli.js');
 
@@ -253,16 +204,11 @@ describe('real-code fail probe', () => {
 });
 
 describe('the premise that makes the ${STATE_BUCKET:-} form safe', () => {
-  // All 171 swept sites can pass an EMPTY value when the variable is unset.
-  // That is only acceptable because the resolver treats '' as "not supplied"
-  // and falls back exactly as omitting the flag does. Pin it here: if this
-  // ever changes, the whole sweep silently starts targeting the wrong bucket.
   it('treats an empty --state-bucket as not-supplied', async () => {
     const { resolveStateBucketWithSource } = await import('../../../src/cli/config-loader.js');
     const saved = process.env['CDKD_STATE_BUCKET'];
     process.env['CDKD_STATE_BUCKET'] = 'env-bucket';
     try {
-      // A real value wins; an empty string must fall through to the env var.
       expect(resolveStateBucketWithSource('real-bucket')?.bucket).toBe('real-bucket');
       expect(resolveStateBucketWithSource('')?.bucket).toBe('env-bucket');
       expect(resolveStateBucketWithSource(undefined)?.bucket).toBe('env-bucket');

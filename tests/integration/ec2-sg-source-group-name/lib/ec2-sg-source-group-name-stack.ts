@@ -2,21 +2,13 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 
-/** Fixed group names, so verify.sh can read and sweep them by name. */
+/** Fixed group names: verify.sh reads and sweeps them by these literals. */
 export const PEER_A = 'cdkd-integ-sgname-peer-a';
 export const PEER_B = 'cdkd-integ-sgname-peer-b';
 export const MAIN = 'cdkd-integ-sgname-main';
 
 /**
- * Issue #5478: an inline `AWS::EC2::SecurityGroup` ingress rule that names its
- * peer with `SourceSecurityGroupName`. The member reaches only a default-VPC
- * group, so no group here sets `VpcId`: all three land in the region's default
- * VPC (verify.sh skips when the region has none).
- *
- * Phase 1 names PEER_A; the update phase (CDKD_TEST_UPDATE=true) names PEER_B,
- * which CloudFormation applies as a revoke of the old rule and an authorize of
- * the new one on the same group.
- *
+ * SourceSecurityGroupName reaches only default-VPC groups, so no group here may set VpcId.
  * covers: AWS::EC2::SecurityGroup
  */
 export class Ec2SgSourceGroupNameStack extends cdk.Stack {
@@ -44,14 +36,10 @@ export class Ec2SgSourceGroupNameStack extends cdk.Stack {
         },
       ],
     });
-    // A name is no reference, so the order the rule needs is declared.
+    // A group name is no Ref, so the dependency must be declared.
     main.addDependency(peerA);
     main.addDependency(peerB);
 
-    // go-to-k/cdkd#8485 (Phase 2b): an unnamed group on the Cloud Control route
-    // whose rule names its peer by SourceSecurityGroupName (write-only), then a
-    // tags-only update (CDKD_TEST_SG_TAG a -> b). Re-sending the unchanged
-    // ingress made the handler revoke and re-authorize the rule.
     const sgTag = process.env.CDKD_TEST_SG_TAG;
     if (sgTag !== undefined) {
       const ccSg = new ec2.CfnSecurityGroup(this, 'CcSg', {

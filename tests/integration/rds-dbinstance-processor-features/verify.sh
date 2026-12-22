@@ -1,49 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd RDS DBInstance ProcessorFeatures / UseDefaultProcessorFeatures
-# on the SDK route (go-to-k/cdkd#5640).
-#
-# Before #5640 either property routed the whole instance to Cloud Control; the
-# provisionedBy=sdk assertion in every phase is what a pre-fix cdkd fails.
-#
-# CloudFormation's handler (`Translator.modifyDbInstanceRequest`,
-# `shouldSetProcessorFeatures`) sends the desired values of both only when
-# either changed, so a REMOVED list sends nothing and the instance keeps its
-# features; `UseDefaultProcessorFeatures: true` is what restores the class
-# defaults.
-#
-# Phases (SQL Server Web, db.m7i.4xlarge: coreCount 1-8, default 8;
-# threadsPerCore 1 only; SQL Server needs at least 4 vCPUs):
-#   1. create with coreCount 4: AWS runs 4 (never its own pick); the
-#      instance routes via the SDK provider; `cdkd drift` reports it clean.
-#   2. removed: the list dropped, beside a CopyTagsToSnapshot change: the
-#      ModifyDBInstance went out (CopyTagsToSnapshot reads true) and the
-#      instance KEEPS coreCount 4; `cdkd drift` reports it clean.
-#   3. use-default: UseDefaultProcessorFeatures: true: back to the default 8.
-#   4. reapply: the list with UseDefaultProcessorFeatures: false: back to 4,
-#      the same instance (DbiResourceId unchanged) in every phase; `cdkd
-#      drift` reports it clean.
-#   5. destroy: the instance and the state file are gone.
-#
-# Budget: the SQL Server create ~20-30 min, the two processor changes
-# (phases 3 and 4) each restart the instance (~10 min each), the phase-2
-# modify is quick, the delete ~10 min.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -64,14 +22,13 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdRdsDbInstanceProcessorFeaturesExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# The stack file's INSTANCE_ID.
+# Must match INSTANCE_ID in the stack file.
 INSTANCE_ID="cdkd-rds-procfeat-integ"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DRIFT_JSON="${TMPDIR:-/tmp}/cdkd-5640-procfeat-drift.$$.json"
@@ -85,9 +42,8 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DRIFT_JSON}"
-  # The instance by its fixed name FIRST, and waited out: a run aborted before
-  # the create returned has no record naming it, and while it lives its subnet
-  # group, security group and VPC cannot be deleted by `state destroy` below.
+  # Delete by fixed name first and wait: an aborted create has no state record, and a live
+  # instance blocks VPC deletion.
   aws rds delete-db-instance \
     --db-instance-identifier "${INSTANCE_ID}" \
     --region "${REGION}" \
@@ -196,7 +152,6 @@ assert_drift_clean() { # usage: assert_drift_clean <phase label>
   echo "    OK ($1): cdkd drift reports the DB instance clean"
 }
 
-# --- Phase 1: create with coreCount 4 ----------------------------------------
 echo "==> Phase 1: create the instance with coreCount 4"
 deploy_phase ""
 assert_sdk_route "phase 1"
@@ -217,7 +172,6 @@ assert_same_instance() { # usage: assert_same_instance <phase label>
   fi
 }
 
-# --- Phase 2: removal keeps the features --------------------------------------
 echo "==> Phase 2: drop ProcessorFeatures beside a CopyTagsToSnapshot change"
 if [ "$(instance_field 'CopyTagsToSnapshot')" != "False" ]; then
   echo "FAIL (phase 2 premise): CopyTagsToSnapshot must read False before the companion change" >&2
@@ -231,9 +185,8 @@ if [ "$(instance_field 'CopyTagsToSnapshot')" != "True" ]; then
   exit 1
 fi
 assert_cores 4 "phase 2: a removed list leaves the features, as CloudFormation does"
-# ... and no reset is merely pending behind that read. The CopyTagsToSnapshot
-# modify itself may show the instance briefly not `available` (cdkd does not
-# wait for it), so the status is polled for up to 10 min first.
+# cdkd does not wait for the CopyTagsToSnapshot modify, so poll until `available` before judging
+# that no reset is pending.
 P2_STATUS=""
 for _ in $(seq 1 60); do
   P2_STATUS="$(instance_field 'DBInstanceStatus')"
@@ -248,13 +201,11 @@ if [ "${P2_PENDING}" != "None" ] || [ "${P2_STATUS}" != "available" ]; then
 fi
 assert_drift_clean "phase 2"
 
-# --- Phase 3: UseDefaultProcessorFeatures: true -------------------------------
 echo "==> Phase 3: UseDefaultProcessorFeatures: true"
 deploy_phase use-default
 assert_sdk_route "phase 3"
 assert_same_instance "phase 3"
-# The class default is 8; RDS may also list no features at all once the
-# instance runs its class defaults.
+# RDS may list no processor features at all once the instance runs its class defaults.
 CORES_P3="$(core_count)"
 case "${CORES_P3}" in
   8 | None) echo "    OK (phase 3): coreCount=${CORES_P3} (the class default)" ;;
@@ -265,7 +216,6 @@ case "${CORES_P3}" in
     ;;
 esac
 
-# --- Phase 4: the list again --------------------------------------------------
 echo "==> Phase 4: the list again, with UseDefaultProcessorFeatures: false"
 deploy_phase reapply
 assert_sdk_route "phase 4"
@@ -273,7 +223,6 @@ assert_same_instance "phase 4"
 assert_cores 4 "phase 4: the changed list reached ModifyDBInstance"
 assert_drift_clean "phase 4"
 
-# --- Phase 5: destroy ---------------------------------------------------------
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -284,7 +233,6 @@ if gone_probe aws rds describe-db-instances --db-instance-identifier "${INSTANCE
   STATUS="gone"
 elif ! STATUS="$(aws rds describe-db-instances --db-instance-identifier "${INSTANCE_ID}" \
     --region "${REGION}" --query 'DBInstances[0].DBInstanceStatus' --output text 2>&1)"; then
-  # The instance can vanish between the probe and this requery.
   grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${STATUS}" \
     && STATUS="gone" \
     || { echo "FAIL: describe-db-instances requery undetermined: ${STATUS}" >&2; exit 1; }

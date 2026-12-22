@@ -1,45 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that `cdkd destroy` run right after
-# `cdkd import --migrate-from-cloudformation` keeps a `DeletionPolicy: Retain`
-# resource (issue #3645).
-#
-# Flow:
-#   1. Build cdkd; install the fixture's pinned aws-cdk.
-#   2. `cdk deploy` the stack (the existing CloudFormation stack to migrate).
-#   3. `cdkd import --migrate-from-cloudformation --yes`; assert the `Kept`
-#      record carries `deletionPolicy: Retain`.
-#   4. `cdkd destroy --force` with NO deploy in between.
-#   5. Assert: `Kept` (Retain) is still in AWS, `Gone` is deleted, state gone.
-#   6. Delete the retained parameter and assert it is gone.
-#
-# Arm R (go-to-k/cdkd#4523), a second stack deployed by cdkd only:
-#   R1. First deploy of `CdkdImportRollback` with INJECT_FAIL under
-#       --no-rollback: fails, keeps a journal whose completed CREATE is the
-#       explicitly named parameter `Named`.
-#   R2. `cdkd orphan` drops `Named` from state; the parameter is deleted and
-#       re-created BY HAND (the issue's flow), then `cdkd import --resource
-#       Named=<name>` adopts it. The journal must mark `Named` as imported.
-#   R3. `cdkd rollback --force`: exit 0, and the hand-made parameter is still
-#       there with its hand-made value, still recorded in state; journal gone.
-#   R3b. (go-to-k/cdkd#4552) A journal seeded from R2's: one failed CREATE of
-#       Named naming a hand-made stray parameter, import mark stripped (as a
-#       cdkd older than #4547 wrote it). `cdkd rollback --revert-failed
-#       --force` must exit 2, name the stray parameter as needing manual
-#       attention, and delete neither parameter.
-#   R4. `cdkd destroy --force` deletes it; gone-probes.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -60,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -74,17 +34,13 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Arm R (go-to-k/cdkd#4523).
 R_STACK="CdkdImportRollback"
 R_NAME="${R_STACK}-named"
-# Arm R3b (go-to-k/cdkd#4552): created by hand, never by a deploy.
 R_STRAY="${R_STACK}-named-stray"
 R_QUEUE="${R_STACK}-failing-queue"
 R_STATE_KEY="cdkd/${R_STACK}/${REGION}/state.json"
 R_JOURNAL_KEY="cdkd/${R_STACK}/${REGION}/rollback-journal.json"
 
-# Captured after `cdk deploy`; empty until then so cleanup can read them under
-# `set -u` when it fires earlier.
 KEPT_NAME=""
 GONE_NAME=""
 
@@ -109,16 +65,14 @@ cleanup() {
     (cd "${TEST_DIR}" && ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force 2>&1) || true
   fi
   if aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" >/dev/null 2>&1; then
-    # A failure before the names were captured would leave `Kept` (Retain)
-    # behind the delete-stack under a CFn-generated name nothing can find
-    # later, so take the names now while the stack still lists them.
+    # Take the names while the stack still lists them: `Kept` is retained by delete-stack under a
+    # generated name.
     [ -n "${KEPT_NAME}" ] || KEPT_NAME="$(physical_of Kept 2>/dev/null)"
     [ -n "${GONE_NAME}" ] || GONE_NAME="$(physical_of Gone 2>/dev/null)"
     echo "[verify] cleanup: aws cloudformation delete-stack ${STACK}"
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}" || true
   fi
-  # Arm R: cdkd's destroy first, then whatever it could not name.
   if [ -f "${REPO_ROOT}/dist/cli.js" ] && aws s3api head-object \
       --bucket "${STATE_BUCKET}" --key "${R_STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
     echo "[verify] cleanup: cdkd destroy ${R_STACK}"
@@ -130,8 +84,6 @@ cleanup() {
     --query QueueUrl --output text 2>/dev/null)"
   [ -z "${R_QUEUE_URL}" ] || aws sqs delete-queue --queue-url "${R_QUEUE_URL}" --region "${REGION}" 2>/dev/null || true
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${R_STACK}/" --recursive --region "${REGION}" >/dev/null 2>&1 || true
-  # Both parameters outlive a Retain-injected CFn delete, and `Kept` outlives
-  # a correct cdkd destroy by design, so reap them by name.
   for n in "${KEPT_NAME}" "${GONE_NAME}"; do
     [ -n "${n}" ] || continue
     aws ssm delete-parameter --name "${n}" --region "${REGION}" 2>/dev/null || true
@@ -197,8 +149,6 @@ echo "[verify] step 4: cdkd import --migrate-from-cloudformation"
   --yes)
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/state.json" --region "${REGION}" >/dev/null
 KEPT_POLICY="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["resources"]["Kept"].get("deletionPolicy"))' "${WORK}/state.json")"
-# Recorded, not exited on: step 5 then shows what destroy does with the
-# record, which is the user-visible consequence.
 POLICY_FAILED=0
 if [ "${KEPT_POLICY}" != "Retain" ]; then
   echo "[verify] FAIL: imported Kept record has deletionPolicy=${KEPT_POLICY}, want Retain (issue #3645)"
@@ -223,10 +173,6 @@ aws ssm delete-parameter --name "${KEPT_NAME}" --region "${REGION}"
 assert_gone "retained parameter ${KEPT_NAME} still exists after its delete" aws ssm get-parameter --name "${KEPT_NAME}" --region "${REGION}"
 echo "[verify] step 6 ok"
 
-# ---------------------------------------------------------------------------
-# Arm R (go-to-k/cdkd#4523): a rollback after an import must not delete the
-# imported resource.
-# ---------------------------------------------------------------------------
 r_param_value() {
   aws ssm get-parameter --name "${R_NAME}" --region "${REGION}" --query Parameter.Value --output text
 }
@@ -250,8 +196,6 @@ import json, sys
 ops = [op for seg in json.load(open(sys.argv[1]))["segments"] for op in seg["operations"]
        if op["logicalId"] == "Named" and op["changeType"] == "CREATE"]
 print(ops[0].get("physicalId", "") if ops else "")' "${WORK}/r-journal.json")"
-# The premise: the journal holds a completed CREATE whose physical id IS the
-# name the import will adopt. Without it the rollback below decides nothing.
 if [ "${R_CREATE_PHYS}" != "${R_NAME}" ]; then
   echo "[verify] FAIL: journal's completed CREATE of Named has physicalId '${R_CREATE_PHYS}', want '${R_NAME}'"
   exit 1
@@ -272,8 +216,6 @@ import json, sys
 want = {"logicalId": "Named", "physicalId": sys.argv[2], "resourceType": "AWS::SSM::Parameter"}
 print(any(want in seg.get("importedResources", []) for seg in json.load(open(sys.argv[1]))["segments"]))' \
   "${WORK}/r-journal.json" "${R_NAME}")"
-# Recorded, not exited on: step R3 then shows what the rollback does, which
-# is the user-visible consequence.
 R_MARK_FAILED=0
 if [ "${R_MARKED}" != "True" ]; then
   echo "[verify] FAIL: the import did not mark Named as imported on the rollback journal (go-to-k/cdkd#4523)"
@@ -313,13 +255,6 @@ assert_gone "rollback journal still present after a clean rollback" \
 echo "[verify] step R3 ok: the imported parameter survived the rollback, still in state"
 
 echo "[verify] step R3b: --revert-failed over an UNMARKED failed CREATE of another id (expect exit 2)"
-# go-to-k/cdkd#4552. A failed CREATE that provisioned R_STRAY, then an import
-# by a cdkd older than #4547 put R_NAME under Named and wrote no mark. No
-# deploy produces a failed CREATE that recorded a physical id on demand, so
-# the segment is seeded from R2's real journal: its operations emptied, one
-# failed CREATE of Named naming R_STRAY added, and the import mark stripped
-# (the shape an older binary leaves). R_STRAY is real, so "nothing is
-# deleted" is observable.
 aws ssm put-parameter --name "${R_STRAY}" --type String --value stray --region "${REGION}" >/dev/null
 python3 -c '
 import json, sys
@@ -336,8 +271,6 @@ seg.pop("importedResources", None)
 seg.pop("supersededLogicalIds", None)
 j["segments"] = [seg]
 json.dump(j, open(sys.argv[3], "w"))' "${WORK}/r-journal.json" "${R_STRAY}" "${WORK}/r3b-journal.json"
-# The premise, read back from what is uploaded: one unmarked failed CREATE of
-# Named naming R_STRAY, while state names R_NAME.
 R3B_PREMISE="$(python3 -c '
 import json, sys
 segs = json.load(open(sys.argv[1]))["segments"]
@@ -384,7 +317,6 @@ if [ "${R_STATE_PHYS}" != "${R_NAME}" ]; then
   echo "[verify] FAIL: after the R3b rollback state records Named as '${R_STATE_PHYS}', want '${R_NAME}'"
   exit 1
 fi
-# A warned skip clears its segment (a re-run would skip it again).
 assert_gone "rollback journal still present after the warned R3b rollback" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${R_JOURNAL_KEY}" --region "${REGION}"
 aws ssm delete-parameter --name "${R_STRAY}" --region "${REGION}"

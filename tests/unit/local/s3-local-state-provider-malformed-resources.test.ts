@@ -1,21 +1,3 @@
-/**
- * Issue go-to-k/cdkd#3202: `S3LocalStateProvider.load` passed the target
- * stack's `resources` bag through UNCHANGED, so every `cdkd local *`
- * `--from-state` consumer read it as an unchecked cast.
- *
- * Two consequences, one per half of the class. A `null` or absent BAG threw at
- * `state.resources[logicalId]` in `local invoke`'s bare `--assume-role`
- * resolver, one line ABOVE the falsy guard that leads to the documented
- * fall-back to developer credentials — so that fall-back was unreachable. An
- * unreadable ROW reached cdk-local's env substitution, which indexes the bag
- * per key and dereferences what it finds.
- *
- * ONE remedy at the load rather than one per consumer: this is the only load
- * `--from-state` goes through (`createLocalStateProvider`), so a consumer added
- * later inherits it. REPAIR-AND-WARN for the reason the `outputs` twin in
- * `s3-local-state-provider-malformed-outputs.test.ts` records: this provider
- * writes no `state.json`.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 
@@ -89,9 +71,6 @@ describe('S3LocalStateProvider repairs a malformed resources BAG (go-to-k/cdkd#3
       expect(record?.resources).toEqual({});
       expect(warned()).toContain('TargetStack');
       expect(warned()).toContain("no readable 'resources' map");
-      // The LOCAL text, not the read-only command one: a `cdkd local` run has
-      // no "output describing zero resources" — what the empty map costs it
-      // is the substitution and the role fall-back, which the text names.
       expect(warned()).toContain('--assume-role');
       expect(warned()).not.toContain("this command's output");
     });
@@ -103,19 +82,11 @@ describe('S3LocalStateProvider repairs a malformed resources BAG (go-to-k/cdkd#3
     expect(warned()).toContain("no readable 'resources' map");
   });
 
-  /**
-   * THE CONSEQUENCE the repair exists for, driven through the real consumer:
-   * `resolveExecutionRoleArnFromState` indexes `state.resources[logicalId]`
-   * and then tests the result — so on a `null` bag the index threw before the
-   * guard, and the caller's warn-and-fall-back never ran. On the repaired
-   * record it RETURNS `undefined`, which is what reaches that fall-back.
-   */
   it('lets the bare --assume-role resolver RETURN instead of throwing on the repaired record', async () => {
     mocks.loadStateForStackMock.mockResolvedValue(loaded(null));
     const record = await load();
     expect(() => resolveExecutionRoleArnFromState({ resources: record!.resources }, 'Fn')).not.toThrow();
     expect(resolveExecutionRoleArnFromState({ resources: record!.resources }, 'Fn')).toBeUndefined();
-    // CONTROL: the unrepaired shape is what threw.
     expect(() =>
       resolveExecutionRoleArnFromState({ resources: null as unknown as StackState['resources'] }, 'Fn')
     ).toThrow(TypeError);
@@ -157,10 +128,8 @@ describe('S3LocalStateProvider DROPS an unreadable resource ROW (go-to-k/cdkd#32
       expect(record?.resources).toEqual({ Good: HEALTHY });
       expect(warned()).toContain('Bad');
       expect(warned()).toContain('cannot be read as resources');
-      // The LOCAL entry text, for the reason the bag one is local.
       expect(warned()).toContain('--assume-role');
       expect(warned()).not.toContain("this command's output");
-      // And the BAG warning did not fire: the map itself was readable.
       expect(warned()).not.toContain("no readable 'resources' map");
     });
   }
@@ -176,9 +145,6 @@ describe('S3LocalStateProvider DROPS an unreadable resource ROW (go-to-k/cdkd#32
   });
 
   it('does not ask for a physicalId — a typed row with none is KEPT', async () => {
-    // `isReadableResourceEntry` stops at `resourceType` by a recorded decision;
-    // the substitution then answers such a row's `Ref` with `undefined` and
-    // reports it per key, in its own terms.
     const typed = { resourceType: 'AWS::S3::Bucket', properties: {} };
     mocks.loadStateForStackMock.mockResolvedValue(loaded({ Typed: typed }));
     expect((await load())?.resources).toEqual({ Typed: typed });

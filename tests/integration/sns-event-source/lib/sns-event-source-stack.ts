@@ -5,20 +5,8 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import { SnsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
 
-/**
- * SNS -> Lambda via SnsEventSource.
- *
- * `fn.addEventSource(new SnsEventSource(topic))` is a very common daily pattern.
- * It synthesizes an AWS::SNS::Subscription with Protocol=lambda plus an
- * AWS::Lambda::Permission allowing SNS to invoke the handler. This is a
- * DIFFERENT construct from `topic.addSubscription(new LambdaSubscription(fn))`
- * (the only SNS->Lambda shape the integ suite had, in `event-driven`, which also
- * has no verify.sh). This fixture proves the subscription actually delivers:
- * publish a message and assert the handler ran by checking it recorded the SNS
- * MessageId into DynamoDB.
- *
- * covers: AWS::SNS::Subscription
- */
+// covers: AWS::Lambda::Permission
+/** covers: AWS::SNS::Subscription */
 export class SnsEventSourceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

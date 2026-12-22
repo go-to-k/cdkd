@@ -1,30 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- issue #5670: after a resource's delete fails, `cdkd destroy`
-# keeps the resources it depends on (as CloudFormation's DELETE_FAILED does)
-# and still deletes the resources unrelated to the failure.
-#
-# Phase 1  deploy FailingBucket -> DepParam -> DeeperParam, and the unrelated
-#          UnrelatedTwo -> UnrelatedOne.
-# Phase 2  put an object in FailingBucket (no autoDeleteObjects, so cdkd
-#          refuses to delete it), destroy: exit 2, DepParam and DeeperParam
-#          still in AWS and in state, both unrelated parameters gone.
-# Phase 3  empty the bucket, re-run the destroy: exit 0, everything gone.
-#
-# Before the fix, Phase 2 deleted DepParam and DeeperParam after the bucket's
-# delete failed, so the "still exists" assertions there go red.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdDestroyFailedDeleteKeepsDepsExample"
@@ -60,7 +36,6 @@ BUCKET="cdkd-5670-failing-${ACCOUNT}-${REGION}"
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  # Empty the bucket first, so the state destroy below can delete it.
   aws s3 rm "s3://${BUCKET}" --recursive --region "${REGION}" >/dev/null 2>&1 || true
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" \
     --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
@@ -83,7 +58,6 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# Strict read of a parameter that must still exist: any probe failure fails.
 assert_param_value() { # usage: assert_param_value <name> <expected value>
   local got
   if ! got="$(aws ssm get-parameter --name "${PARAM_PREFIX}/$1" --region "${REGION}" \
@@ -97,7 +71,6 @@ assert_param_value() { # usage: assert_param_value <name> <expected value>
   fi
 }
 
-# The state record's logical ids, sorted and comma-joined.
 state_ids() {
   local json
   json="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")" || return 1
@@ -125,7 +98,7 @@ OUT="$(node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" 
 RC=$?
 set -e
 printf '%s\n' "${OUT}"
-# cdkd colours its output whether or not stdout is a terminal.
+# cdkd colours its output even when stdout is not a terminal.
 OUT_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' <<<"${OUT}")"
 if [ "${RC}" -ne 2 ]; then
   echo "FAIL: destroy with a failing delete exited ${RC}, expected 2" >&2
@@ -135,7 +108,6 @@ if ! grep -q 'Failed to delete FailingBucket' <<<"${OUT_PLAIN}"; then
   echo "FAIL: the bucket's delete did not fail (the premise of this phase)" >&2
   exit 1
 fi
-# The bug: these two were deleted after the bucket's delete failed.
 assert_param_value dep dep
 assert_param_value deeper deeper
 aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}" >/dev/null
@@ -150,8 +122,6 @@ if ! grep -q '2 blocked' <<<"${OUT_PLAIN}"; then
   echo "FAIL: the summary does not count 2 blocked resources" >&2
   exit 1
 fi
-# Resources unrelated to the failure are still deleted, UnrelatedOne on the
-# deletion level after the failing one included (CloudFormation does the same).
 assert_gone "unrelated-two survived the destroy" \
   aws ssm get-parameter --name "${PARAM_PREFIX}/unrelated-two" --region "${REGION}"
 assert_gone "unrelated-one survived the destroy" \

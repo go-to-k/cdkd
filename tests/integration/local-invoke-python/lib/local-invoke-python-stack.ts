@@ -6,20 +6,6 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/**
- * Fixture stack for `cdkd local invoke` Python integ test (PR 4 of #224).
- *
- * Two Lambdas:
- *   - `EchoHandler` — asset-backed Python 3.12 function that echoes its
- *     event plus the value of an env var. Exercises the asset-path
- *     bind-mount code path AND the env-var resolution code path against
- *     the Python Lambda base image.
- *   - `InlineHandler` — `Code.fromInline` Python function. Exercises the
- *     inline-code materialization code path with the `.py` extension.
- *
- * No AWS deploy required — the integ runs against the synthesized
- * cdk.out only, mirroring `tests/integration/local-invoke/`.
- */
 export class LocalInvokePythonStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

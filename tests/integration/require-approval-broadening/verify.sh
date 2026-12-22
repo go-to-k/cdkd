@@ -1,38 +1,6 @@
 #!/usr/bin/env bash
-# verify.sh — `cdkd diff --fail-on=broadening` and
-# `cdkd deploy --require-approval=broadening` against real AWS (issue #4601).
-#
-# An IAM role plus an inline policy (see lib/require-approval-broadening-stack.ts);
-# cdk.json sets "requireApproval": "broadening", and every command runs with
-# stdin closed (no terminal):
-#   1. the first deploy creates the role (a trust policy broadens), so the
-#      cdk.json level refuses it with nothing created; `--yes` then deploys it;
-#   2. a Description change and a dropped statement grant nothing (a kept
-#      statement reads the role's ARN through Fn::GetAtt): `--fail-on=broadening`
-#      passes while `--fail-on=any-change` fails, and the deploy goes through
-#      without asking;
-#   3. an added `s3:PutObject` statement broadens: `--fail-on=broadening` fails
-#      and prints the security table, `--fail-on=destructive` passes,
-#      `--security-only` prints only that table (#4827), the
-#      deploy refuses with the policy untouched, and `--allow-change`
-#      pre-approves only the policy document;
-#   4. a named queue with a resource policy on its ARN is added, then renamed
-#      (a replacement) while its policy widens to `sqs:*`: the security table's
-#      new-side rows name the queue's ARN as `${...}`, never the ARN of the queue
-#      being replaced (#7804), and AWS holds the policy on the new queue;
-#   5. destroy.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -85,7 +52,6 @@ cleanup() {
   set +eu
   rm -f "${LOG}"
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # By name, for a role a failed run left outside any state record.
   aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${POLICY}" >/dev/null 2>&1 || true
   aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
   for q in "${QUEUE_A}" "${QUEUE_B}"; do
@@ -104,14 +70,11 @@ trap '(exit 143); cleanup; exit 143' TERM
 cleanup
 CLEANED_UP=0
 
-# The inline policy's document as AWS holds it (the CLI URL-decodes it).
 policy_document() {
   aws iam get-role-policy --role-name "${ROLE}" --policy-name "${POLICY}" \
     --query 'PolicyDocument' --output json
 }
 
-# Runs a cdkd command with stdin closed (no terminal), capturing its exit code
-# into RC and its combined output into ${LOG}.
 run_cdkd() {
   RC=0
   node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -142,7 +105,6 @@ expect_no_log() { # usage: expect_no_log <fixed string>
   fi
 }
 
-# Phase 1 is the baseline, with no CDKD_TEST_UPDATE inherited from the caller.
 unset CDKD_TEST_UPDATE
 REFUSAL="requires approval (--require-approval=broadening), but stdin is not interactive"
 
@@ -175,11 +137,9 @@ expect_rc 0 "diff --fail-on=broadening over a Description change"
 expect_no_log "broadens permissions"
 CDKD_TEST_UPDATE=describe run_cdkd diff "${STACK}" --fail-on=any-change
 expect_rc 1 "diff --fail-on=any-change over a Description change"
-# go-to-k/cdkd#4827: --security-only counts only a broadening stack.
 CDKD_TEST_UPDATE=describe run_cdkd diff "${STACK}" --security-only --fail-on=any-change
 expect_rc 0 "diff --security-only --fail-on=any-change over a Description change"
 expect_log "No security-broadening changes for stack ${STACK}"
-# No terminal and no --yes: deploys only because nothing broadens.
 CDKD_TEST_UPDATE=describe run_cdkd deploy "${STACK}"
 expect_rc 0 "deploy under cdk.json broadening over a Description change"
 expect_no_log "requires approval"
@@ -191,7 +151,6 @@ DESCRIPTION="$(aws iam get-role --role-name "${ROLE}" --query 'Role.Description'
 policy_document >"${LOG}"
 expect_no_log "s3:ListBucket"
 
-# The old and new grants cancel until the removal alone is pre-approved.
 CDKD_TEST_UPDATE=describe,move run_cdkd diff "${STACK}" --fail-on=broadening
 expect_rc 0 "moving an unchanged grant does not broaden permissions"
 CDKD_TEST_UPDATE=describe,move run_cdkd diff "${STACK}" --fail-on=broadening \
@@ -205,8 +164,6 @@ expect_log "remaining permission changes no longer cancel out"
 expect_log "${STACK}/MovedProbe"
 
 echo "==> Phase 3: an added statement broadens"
-# The selector covers both role properties. Only the trust policy belongs
-# in the permission list, so the summary must still count the description.
 CDKD_TEST_UPDATE=broaden,mixed run_cdkd deploy "${STACK}" --allow-change "broadening=${STACK}/Role#*"
 expect_rc 1 "the unapproved inline policy still requires approval"
 expect_log "${REFUSAL}"
@@ -224,9 +181,8 @@ if ! grep -F 's3:PutObject' "${LOG}" | grep -F "${STACK}/Probe" >/dev/null; then
   echo "FAIL: the added permission did not identify its defining construct" >&2
   exit 1
 fi
-# The unchanged Fn::GetAtt statement is not reported as removed and re-added:
-# read only the security table, which follows the marker (the ordinary diff
-# above it shows the whole policy document).
+# Grep only the security table (after the marker): the ordinary diff above it shows the whole
+# policy document.
 if sed -n '/broadens permissions (--fail-on=broadening):/,$p' "${LOG}" | grep -qF "iam:GetRole"; then
   echo "FAIL: the security table reports the unchanged iam:GetRole statement" >&2
   cat "${LOG}" >&2
@@ -239,17 +195,14 @@ expect_rc 1 "diff --security-only --fail-on=any-change over an added statement"
 expect_log "This deployment will make potentially sensitive changes"
 expect_log "IAM Statement Changes"
 expect_log "s3:PutObject"
-# Only the security table: the ordinary diff's resource row is absent.
 expect_no_log "AWS::IAM::Policy"
 CDKD_TEST_UPDATE=broaden run_cdkd deploy "${STACK}"
 expect_rc 1 "deploy under cdk.json broadening over an added statement"
 expect_log "${REFUSAL}"
 expect_log "IAM Statement Changes"
 expect_log "s3:PutObject"
-# Refused before any change.
 policy_document >"${LOG}"
 expect_no_log "s3:PutObject"
-# Use the path shown in the table, including the stack name.
 CDKD_TEST_UPDATE=broaden run_cdkd diff "${STACK}" --fail-on=broadening \
   --allow-change "broadening=${STACK}/Probe#PolicyDocument"
 expect_rc 0 "allow only the policy document"
@@ -267,9 +220,6 @@ expect_rc 0 "deploy adding the queue"
 CDKD_TEST_UPDATE=broaden,queue,queue2 run_cdkd diff "${STACK}" --security-only --fail-on=broadening
 expect_rc 1 "diff --security-only --fail-on=broadening over the rename + widened policy"
 expect_log "sqs:*"
-# The new side of the table: its rows start with the `+` cell. The ARN of the
-# queue this deploy replaces must not be named there, and the queue's ARN must
-# read as the pending reference. The sentinel proves the row was parsed.
 ADDED_ROWS="$(grep -F '│ + │' "${LOG}" || true)"
 grep -qF 'sqs:*' <<<"${ADDED_ROWS}" || {
   echo "FAIL: no added security-table row carries sqs:* (table format changed?)" >&2

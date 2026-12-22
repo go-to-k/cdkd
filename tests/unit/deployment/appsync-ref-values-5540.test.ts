@@ -1,11 +1,6 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { cfnRefValueFromPhysicalId } from '../../../src/deployment/intrinsic-resolver/ref-values.js';
 
-/**
- * Issue #5540 — CloudFormation's `Ref` for an `AWS::AppSync::GraphQLSchema` is
- * `<apiId>GraphQLSchema` (measured on a live stack, 2026-10-30), while cdkd's
- * physical id is the bare API id.
- */
 describe('Ref of an AWS::AppSync::GraphQLSchema (issue #5540)', () => {
   const API = '627snwwdmzgabjos5zwo76psmy';
 

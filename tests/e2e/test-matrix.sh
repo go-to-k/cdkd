@@ -1,31 +1,15 @@
 #!/usr/bin/env bash
-#
-# E2E Test Matrix
-#
-# Defines all integration tests and their specific configuration.
-# Runs tests in parallel with configurable concurrency.
-#
-# Usage:
-#   ./test-matrix.sh                    # Run all tests (parallel, default 4)
-#   ./test-matrix.sh -j 8              # Run with 8 parallel jobs
-#   ./test-matrix.sh basic lambda       # Run specific tests
-#   ./test-matrix.sh -j 1 basic lambda  # Run specific tests sequentially
-#
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
 BOLD='\033[1m'
 RESET='\033[0m'
 
-# --------------------------------------------------------------------------
-# Parse -j option for parallelism
-# --------------------------------------------------------------------------
 MAX_PARALLEL=4
 
 ARGS=()
@@ -49,10 +33,7 @@ set -- "${ARGS[@]+"${ARGS[@]}"}"
 
 FILTER=("$@")
 
-# --------------------------------------------------------------------------
-# Test definitions: "name|update_context"
-# update_context is optional (empty = use CDKD_TEST_UPDATE=true default)
-# --------------------------------------------------------------------------
+# Format: "name|update_context"; an empty context means CDKD_TEST_UPDATE=true.
 TESTS=(
   "basic|"
   "lambda|"
@@ -109,9 +90,6 @@ TESTS=(
   "s3-vectors|"
 )
 
-# --------------------------------------------------------------------------
-# Build list of tests to run
-# --------------------------------------------------------------------------
 SELECTED=()
 for entry in "${TESTS[@]}"; do
   IFS='|' read -r name _ctx <<< "${entry}"
@@ -136,9 +114,6 @@ fi
 echo -e "${BOLD}Running ${TOTAL} tests (max ${MAX_PARALLEL} parallel)${RESET}"
 echo ""
 
-# --------------------------------------------------------------------------
-# Run tests with controlled parallelism
-# --------------------------------------------------------------------------
 RUNNING=0
 PIDS=()
 PID_NAMES=()
@@ -160,7 +135,6 @@ run_test() {
 }
 
 wait_for_slot() {
-  # Wait for any one job to finish
   while [[ ${RUNNING} -ge ${MAX_PARALLEL} ]]; do
     for i in "${!PIDS[@]}"; do
       if ! kill -0 "${PIDS[$i]}" 2>/dev/null; then
@@ -168,7 +142,6 @@ wait_for_slot() {
         RUNNING=$((RUNNING - 1))
         unset 'PIDS[i]'
         unset 'PID_NAMES[i]'
-        # Re-index arrays
         PIDS=("${PIDS[@]}")
         PID_NAMES=("${PID_NAMES[@]}")
         return
@@ -178,19 +151,14 @@ wait_for_slot() {
   done
 }
 
-# Launch tests with parallelism limit
 for entry in "${SELECTED[@]}"; do
   IFS='|' read -r name update_context <<< "${entry}"
   wait_for_slot
   run_test "${name}" "${update_context}"
 done
 
-# Wait for all remaining jobs
 wait 2>/dev/null || true
 
-# --------------------------------------------------------------------------
-# Collect results
-# --------------------------------------------------------------------------
 PASSED=0
 FAILED=0
 FAILED_NAMES=()
@@ -212,9 +180,6 @@ for entry in "${SELECTED[@]}"; do
   fi
 done
 
-# --------------------------------------------------------------------------
-# Summary
-# --------------------------------------------------------------------------
 echo ""
 echo -e "${BOLD}========== Summary ==========${RESET}"
 echo -e "  Total:  ${TOTAL}"

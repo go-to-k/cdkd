@@ -1,41 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd AWS::Backup::* Fn::GetAtt (BackupVaultArn) enrichment integ.
-#
-# Regression coverage for issue #984: AWS::Backup::* types have NO SDK provider
-# (pure Cloud Control) and the CC CREATE ResourceModel is sparse for Backup, so
-# `Fn::GetAtt(<Vault>, 'BackupVaultArn')` (the canonical CDK shape, emitted by
-# `vault.backupVaultArn`) fell through cdkd's intrinsic resolver's
-# constructAttribute default to the physicalId — which for a BackupVault is the
-# vault NAME, not the ARN. The `CfnOutput('VaultArn')` then carried the bare
-# vault name instead of a real `arn:aws:backup:...` ARN. Deploy stayed green
-# (a silent GetAtt divergence).
-#
-# Phases:
-#   1. Deploy Vault + Plan(referencing the vault) + tag-based Selection. Assert
-#      the resolved `VaultArn` stack output STARTS WITH `arn:aws:backup:` (NOT
-#      the bare vault name) — the proof the BackupVaultArn attribute enriched.
-#   1d/1e. Add a governance-mode vault lock, then remove it: the deploy must
-#      refuse (#8081, a write-only removal Cloud Control cannot send) and AWS and
-#      the record keep the lock.
-#   1f/1g. A compliance lock in its grace window (ChangeableForDays), then a
-#      tags-only redeploy: the tag lands and LockDate does not move (#8485).
-#   2. Destroy + assert the vault / plan are gone and the cdkd state file
-#      removed (the empty vault deletes cleanly).
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -56,14 +22,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
-# COUNT BY ROWS, never `--query 'length(...)'` with `--output text`: the CLI
-# applies --query PER PAGE, so a paginated listing prints one number per page
-# (`1000\n189`) and an `!= "1"` compare false-fails on a healthy account.
-# Projecting the NAME and counting exact matches is page-count-independent.
-# The intermediate capture carries `|| return 1` because errexit is CLEARED
-# inside `$( )`, so without it a failed probe would fall through to the
-# formatting tail and report a truthful-looking 0.
+# Count rows, not length(): --query applies per page. `|| return 1` is needed because errexit is
+# cleared inside `$( )`.
 count_backup_vaults() { # usage: count_backup_vaults <vault-name> -> row count
   local out
   out=$(aws backup list-backup-vaults --region "${REGION}" \
@@ -82,25 +42,19 @@ STACK="CdkdBackupExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 VAULT="cdkdbackupexample-vault"
-# Per run (#8485): Phase 1f's compliance lock outlives a killed run for good
-# once its 3-day grace window ends, so no later run may reuse the name.
+# Unique per run: a killed run's compliance-locked vault becomes undeletable after 3 days, so
+# never reuse the name.
 VAULT_V2_PREFIX="cdkdbackupexample-vault-v2"
 export CDKD_TEST_VAULT_RUN="${CDKD_TEST_VAULT_RUN:-$(date +%s)}"
 VAULT_V2="${VAULT_V2_PREFIX}-${CDKD_TEST_VAULT_RUN}"
 PLAN="cdkdbackupexample-plan"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # Phase 1f's compliance lock is removable only inside its 3-day grace
-  # window, so remove it before anything deletes the vault. A vault that keeps
-  # it hardens into an undeletable lock: say so loudly.
-  # Every renamed vault of any run (a killed run leaves one, locked): the
-  # prefix is a literal, so the sweep cannot widen.
+  # Remove the compliance lock before deleting the vault; it is removable only inside its 3-day
+  # grace window.
   V2_ALL=$(aws backup list-backup-vaults --region "${REGION}" \
     --query "BackupVaultList[?starts_with(BackupVaultName, '${VAULT_V2_PREFIX}')].BackupVaultName" --output text 2>/dev/null)
   for V in "${VAULT}" ${V2_ALL}; do
@@ -116,7 +70,6 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Delete every backup plan matching our plan name, then the empty vault.
   for PLAN_ID in $(aws backup list-backup-plans --region "${REGION}" \
       --query "BackupPlansList[?BackupPlanName=='${PLAN}'].BackupPlanId" \
       --output text 2>/dev/null); do
@@ -131,17 +84,11 @@ cleanup() {
   done
   aws backup delete-backup-vault --backup-vault-name "${VAULT}" \
     --region "${REGION}" >/dev/null 2>&1 || true
-  # Phase 1b's rename target. The guard is expected to REFUSE the rename so the
-  # v2 vault should never exist -- but a regression that let the replacement
-  # through would create it, and leaving it behind is exactly the leak
-  # `/run-integ`'s orphan sweep exists to catch.
   for V in ${V2_ALL}; do
     aws backup delete-backup-vault --backup-vault-name "${V}" \
       --region "${REGION}" >/dev/null 2>&1 || true
   done
-  # The tag-based selection creates an IAM role (CDK default) that a direct
-  # backup-resource cleanup above does NOT remove; delete it so a re-run's
-  # fresh deploy does not collide with `Role ... already exists`.
+  # Also delete the selection's IAM role, else a re-run fails with `Role ... already exists`.
   for ROLE in $(aws iam list-roles \
       --query "Roles[?starts_with(RoleName, '${STACK}-PlanSelectionRole')].RoleName" \
       --output text 2>/dev/null); do
@@ -173,7 +120,6 @@ echo "==> Installing fixture deps"
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy ---------------------------------------------------
 echo "==> Phase 1: deploy Vault + Plan + Selection"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -184,9 +130,6 @@ if [ -z "${STATE}" ]; then
   exit 1
 fi
 
-# The `VaultArn` output is Fn::GetAtt(Vault, 'BackupVaultArn'). Read it from
-# state.outputs. Locate the output entry by key prefix so a CDK-hashed output
-# logical id (VaultArn<hash>) still matches; fall back to the exact key.
 VAULT_ARN=$(echo "${STATE}" | jq -r \
   '[.outputs | to_entries[] | select(.key | startswith("VaultArn")) | .value] | first // (.outputs.VaultArn // "")')
 echo "    VaultArn output: ${VAULT_ARN}"
@@ -202,7 +145,6 @@ case "${VAULT_ARN}" in
 esac
 echo "    VaultArn resolved to a real ARN (BackupVaultArn enrichment works)"
 
-# Belt-and-suspenders: the vault's own state attributes should carry the ARN too.
 STATE_VAULT_ARN=$(echo "${STATE}" | jq -r \
   '[.resources | to_entries[] | select(.value.resourceType == "AWS::Backup::BackupVault") | .value.attributes.BackupVaultArn] | first // ""')
 case "${STATE_VAULT_ARN}" in
@@ -210,11 +152,6 @@ case "${STATE_VAULT_ARN}" in
   *) echo "FAIL: state vault attribute BackupVaultArn is not an ARN: '${STATE_VAULT_ARN}'" >&2; exit 1 ;;
 esac
 
-# `Ref` on the BackupSelection must resolve to the bare BackupSelectionId, NOT
-# the compound `Id` (`<SelectionId>_<BackupPlanId>`) — issue #995. Assert the
-# SelectionRef output EQUALS the real SelectionId from AWS (an EQUALITY check,
-# not a "lacks a delimiter" check: the compound separator is `_`, so a
-# `grep -v |` style assertion would false-pass on the composite).
 SELECTION_REF=$(echo "${STATE}" | jq -r \
   '[.outputs | to_entries[] | select(.key | startswith("SelectionRef")) | .value] | first // (.outputs.SelectionRef // "")')
 echo "    SelectionRef output: ${SELECTION_REF}"
@@ -234,12 +171,6 @@ case "${SELECTION_REF}" in
 esac
 echo "    SelectionRef resolved to the bare SelectionId (Ref segment fix #995 works)"
 
-# --- Phase 1b: the stateful guard refuses a rename ---------------------
-# Issue #2553. `AWS::Backup::BackupVault` has no SDK provider, so a rename
-# routes through Cloud Control's DELETE -- a property-driven replacement a
-# plain `cdkd deploy` reaches with NO flag. Before the tier-2 sweep the guard
-# list could not see the type at all and the deploy destroyed the vault's
-# recovery points silently. The deploy must now REFUSE.
 echo "==> Phase 1b: rename the vault; the stateful guard must refuse"
 set +e
 RENAME_OUT=$(CDKD_TEST_RENAME_VAULT=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -248,37 +179,17 @@ RENAME_RC=$?
 set -e
 echo "${RENAME_OUT}"
 
-# SENTINEL FIRST, so a failure that never reached the guard is reported as
-# itself rather than as an issue #2553 regression. Synth errors, expired
-# credentials and a missing state bucket all die before the deploy names the
-# stack, and every assertion below would otherwise blame the guard for them.
 if ! grep -q 'Deploying stack:' <<<"${RENAME_OUT}"; then
   echo "FAIL: the renamed deploy never reached the stack -- this is NOT a guard result." >&2
   echo "      (synth / credentials / state-bucket failure; see the output above)" >&2
   exit 1
 fi
 
-# The refusal must come from the PROPERTY-DRIVEN pre-flight guard
-# (deploy-engine.ts, the `requires replacement (immutable property changed:`
-# arm), not from the update-failure fallback that shares the phrase "but it is
-# a stateful resource". Matching the shared phrase alone would let a regression
-# that loses the pre-flight arm pass on the fallback's message.
-#
-# ONE LINE, not the whole captured output: `AWS::Backup::BackupVault` and
-# `BackupVaultName` both appear in ordinary plan output, so whole-output greps
-# would be satisfied by a deploy that never refused anything.
+# Match the pre-flight guard's own wording: the update-failure fallback also says "but it is a
+# stateful resource".
 GUARD_LINE=$(printf '%s\n' "${RENAME_OUT}" \
   | grep -m1 'requires replacement (immutable property changed:' || true)
 if [ -z "${GUARD_LINE}" ]; then
-  # TWO more sentinels, in order of what they rule out. The first one above
-  # covers a failure BEFORE the deploy names the stack; these cover a failure
-  # after it, and a REWORD of the marker this fixture parses.
-  #
-  # `Failed to <op> <LogicalId>` is `deploy-engine/provision.ts`'s per-resource
-  # failure line (`Failed to ${change.changeType.toLowerCase()} ${shownId}`), so it
-  # appears for a guard refusal AND for any other failure on the vault --
-  # including one on the replacement's create or delete, which is why all three
-  # verbs are matched rather than `update` alone.
   if grep -q 'but it is a stateful resource' <<<"${RENAME_OUT}"; then
     echo "FAIL: a stateful refusal fired but not the PROPERTY-DRIVEN one this fixture parses." >&2
     echo "      Either the pre-flight guard's wording drifted (update the needle in this" >&2
@@ -308,8 +219,6 @@ if [ "${RENAME_RC}" = "0" ]; then
 fi
 echo "    the guard refused the rename (rc=${RENAME_RC})"
 
-# The refusal must be a REFUSAL, not a report issued after the damage: the
-# original vault is still there and the v2 vault was never created.
 if ! LIVE_V1=$(count_backup_vaults "${VAULT}"); then
   echo "FAIL: could not list backup vaults after the refused rename" >&2; exit 1
 fi
@@ -324,11 +233,6 @@ if [ "${LIVE_V2}" != "0" ]; then
 fi
 echo "    ${VAULT} still live and ${VAULT_V2} never created"
 
-# --- Phase 1c: the opt-in still lets it through -------------------------
-# The other polarity. Without it the guard could be a hard refusal with no
-# escape and every assertion above would still pass -- and the flag would be
-# credited to this fixture by `cli-flag-coverage` on the strength of appearing
-# in a failure message alone.
 echo "==> Phase 1c: re-run the rename with --force-stateful-recreation"
 CDKD_TEST_RENAME_VAULT=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
@@ -348,11 +252,6 @@ if [ "${LIVE_V2}" != "1" ]; then
 fi
 echo "    --force-stateful-recreation replaced ${VAULT} with ${VAULT_V2}"
 
-# --- Phase 1d: add a vault lock ----------------------------------------
-# go-to-k/cdkd#8081. `LockConfiguration` holds a write-only member
-# (`ChangeableForDays`), so cdkd's Cloud Control update strips the whole key
-# from the previous side. Governance mode (no ChangeableForDays): the lock never
-# hardens and the empty vault still deletes in Phase 2.
 echo "==> Phase 1d: add a governance-mode vault lock"
 CDKD_TEST_RENAME_VAULT=true CDKD_TEST_VAULT_LOCK=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -366,9 +265,6 @@ if [ "${LOCKED}" != "True" ]; then
 fi
 echo "    ${VAULT_V2} locked"
 
-# --- Phase 1e: removing the lock is refused ------------------------------
-# Before #8081 this deploy exited 0 ("Only removed write-only properties
-# detected"), the record dropped LockConfiguration, and AWS kept the lock.
 echo "==> Phase 1e: remove LockConfiguration; the deploy must refuse before any AWS call"
 set +e
 UNLOCK_OUT=$(CDKD_TEST_RENAME_VAULT=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -407,9 +303,6 @@ if [ "${RECORDED}" != "1" ]; then
 fi
 echo "    the removal was refused (rc=${UNLOCK_RC}); AWS and the record keep the lock"
 
-# --- Phase 1f: a compliance lock in its grace window ---------------------
-# go-to-k/cdkd#8485. `ChangeableForDays` (write-only, nested) puts the lock in
-# compliance mode with a grace window ending at LockDate.
 echo "==> Phase 1f: lock with ChangeableForDays (grace window), tag a"
 CDKD_TEST_RENAME_VAULT=true CDKD_TEST_VAULT_LOCK=changeable CDKD_TEST_VAULT_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -422,9 +315,6 @@ case "${LOCK_DATE_1}" in
 esac
 echo "    ${VAULT_V2} LockDate ${LOCK_DATE_1}"
 
-# --- Phase 1g: a tags-only redeploy keeps the grace window -----------------
-# Before #8485 the update re-sent the unchanged LockConfiguration and the
-# handler called PutBackupVaultLockConfiguration again, moving LockDate out.
 echo "==> Phase 1g: tag a -> b only; LockDate must not move"
 CDKD_TEST_RENAME_VAULT=true CDKD_TEST_VAULT_LOCK=changeable CDKD_TEST_VAULT_TAG=b node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -448,27 +338,19 @@ if [ "${LOCK_DATE_2}" != "${LOCK_DATE_1}" ]; then
   exit 1
 fi
 echo "    tag b landed; LockDate unchanged (${LOCK_DATE_2})"
-# The grace window allows removing the lock; do it so the destroy deletes the vault.
 aws backup delete-backup-vault-lock-configuration --backup-vault-name "${VAULT_V2}" --region "${REGION}"
 
-# --- Phase 2: destroy --------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# Strict capture (issue #1097 pattern 2): a silenced `|| echo 0` would read a
-# throttled list call as "0 remaining" and silently pass the leak check.
 if ! REMAINING_PLANS=$(count_backup_plans "${PLAN}"); then
   echo "FAIL: could not list backup plans after destroy (probe failed)" >&2; exit 1
 fi
 if [ "${REMAINING_PLANS}" != "0" ]; then
   echo "FAIL: backup plan ${PLAN} still exists after destroy" >&2; exit 1
 fi
-# AWS Backup masks a missing vault as AccessDeniedException ("Insufficient
-# privileges to perform this action"), NOT a not-found error, so gone_probe
-# cannot classify describe-backup-vault -- assert absence via a strict list.
-# BOTH names: after Phase 1c the stack holds ${VAULT_V2}, so asserting only on
-# ${VAULT} would pass vacuously -- it was deleted by the replacement, not by
-# the destroy under test.
+# AWS Backup reports a missing vault as AccessDeniedException, so gone_probe cannot be used. Check
+# both vault names.
 if ! REMAINING_V2=$(count_backup_vaults "${VAULT_V2}"); then
   echo "FAIL: could not list backup vaults after destroy" >&2; exit 1
 fi

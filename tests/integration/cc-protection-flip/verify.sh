@@ -1,52 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd generic CC protection flip integ (issues #1314 / #1315).
-#
-# Five Tier 2 (Cloud-Control-routed) types deploy with deletion protection
-# ON from creation:
-#   - AWS::NeptuneGraph::Graph          (DeletionProtection: true)
-#   - AWS::SMSVOICE::ProtectConfiguration (DeletionProtectionEnabled: true)
-#   - AWS::VerifiedPermissions::PolicyStore (DeletionProtection: {Mode: ENABLED})
-#   - AWS::RDS::GlobalCluster           (DeletionProtection: true; headless shell)
-#   - AWS::DocDB::GlobalCluster         (DeletionProtection: true; headless shell)
-#
-# Phases:
-#   1. Deploy. Assert each of the five's protection value via
-#      `aws cloudcontrol get-resource` (the same read path cdkd uses).
-#   1b. Move the #8549 pair onto Cloud Control (below), then assert every
-#      resource is routed via CC (provisionedBy=cc-api).
-#   2. Bare destroy (no flag). Assert: exit non-zero, all seven resources
-#      still exist, state file retained.
-#   3. Destroy with --remove-protection. Assert: exit 0, all seven
-#      resources gone, state file removed, and from the --verbose log that
-#      the table and the log group were lifted through the SDK hand-off and
-#      the five through the Cloud Control patch (#8560).
-#
-# go-to-k/cdkd#8549: a DynamoDB table and a log group are created in phase 1
-# through their SDK providers, unprotected, then
-# moved onto Cloud Control (phase 1b, `--recreate-via-cc-api` under
-# CDKD_TEST_UPDATE=true, which turns their protection on). Phases 2 and 3 then
-# cover them too: DeleteResource cannot lift their protection, so the bare
-# destroy fails on them, and `--remove-protection` must hand each to its SDK
-# provider pinned to the Cloud Control region, which lifts it and deletes.
-# (No global table: --recreate-via-cc-api refuses multi-region types, and no
-# single-region template routes one to Cloud Control; unit-tested only.)
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -67,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -83,9 +37,6 @@ DOCDB_GLOBAL_ID="cdkd-ccprot-docdb-global"
 TABLE_NAME="cdkd-ccprot-table"
 LOG_GROUP_NAME="cdkd-ccprot-loggroup"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -94,7 +45,6 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --remove-protection --yes >/dev/null 2>&1
   fi
-  # NeptuneGraph: deterministic name discovery.
   ( set +eu
     gid="$(aws neptune-graph list-graphs --region "${REGION}" \
       --query "graphs[?name=='${GRAPH_NAME}'].id | [0]" --output text 2>/dev/null)"
@@ -109,7 +59,6 @@ cleanup() {
       echo "    deleted leftover NeptuneGraph graph ${gid}"
     fi
   )
-  # SMSVOICE ProtectConfiguration: tag discovery.
   ( set +eu
     ids="$(aws pinpoint-sms-voice-v2 describe-protect-configurations --region "${REGION}" \
       --query 'ProtectConfigurations[].[ProtectConfigurationId,ProtectConfigurationArn]' --output text 2>/dev/null)"
@@ -126,7 +75,6 @@ cleanup() {
       fi
     done
   )
-  # VerifiedPermissions PolicyStore: description discovery.
   ( set +eu
     sids="$(aws verifiedpermissions list-policy-stores --region "${REGION}" \
       --query "policyStores[?description=='${STORE_DESC}'].policyStoreId" --output text 2>/dev/null)"
@@ -141,7 +89,6 @@ cleanup() {
       fi
     done
   )
-  # RDS / DocDB global cluster shells: deterministic identifier discovery.
   ( set +eu
     if aws rds describe-global-clusters --global-cluster-identifier "${RDS_GLOBAL_ID}" --region "${REGION}" >/dev/null 2>&1; then
       aws rds modify-global-cluster --global-cluster-identifier "${RDS_GLOBAL_ID}" --no-deletion-protection --region "${REGION}" >/dev/null 2>&1
@@ -154,7 +101,6 @@ cleanup() {
       echo "    deleted leftover DocDB global cluster ${DOCDB_GLOBAL_ID}"
     fi
   )
-  # go-to-k/cdkd#8549: the table and the log group, by their names.
   ( set +eu
     for t in "${TABLE_NAME}"; do
       if aws dynamodb describe-table --table-name "${t}" --region "${REGION}" >/dev/null 2>&1; then
@@ -211,16 +157,12 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Reads the physicalId of the single resource of a given type from cdkd
-# state. Usage: state_physical_id <ResourceType>
 state_physical_id() {
   node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --json 2>/dev/null \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const r=j.state.resources;const k=Object.keys(r).find(x=>r[x].resourceType===process.argv[1]);process.stdout.write(k?r[k].physicalId:"")})' "$1"
 }
 
-# Reads a property from a live resource via Cloud Control (the same read
-# path cdkd itself uses). Usage: cc_property <ResourceType> <Identifier> <js-expr>
 cc_property() {
   aws cloudcontrol get-resource --type-name "$1" --identifier "$2" --region "${REGION}" \
     --query 'ResourceDescription.Properties' --output text \
@@ -235,8 +177,6 @@ DOCDBG_TYPE="AWS::DocDB::GlobalCluster"
 TABLE_TYPE="AWS::DynamoDB::Table"
 LOG_TYPE="AWS::Logs::LogGroup"
 
-# The provisionedBy of a logical id in cdkd state ('absent' when unset).
-# Usage: state_route <LogicalId>
 state_route() {
   local out
   out="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -244,7 +184,6 @@ state_route() {
   node -e 'const r=JSON.parse(process.argv[1]).state.resources[process.argv[2]];process.stdout.write(r===undefined?"missing":(r.provisionedBy??"absent"))' "${out}" "$1"
 }
 
-# --- Phase 1: deploy with protection ON --------------------------------
 echo "==> Phase 1: deploy (all five types protected from creation)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -271,14 +210,12 @@ if [ "${V1}" != "true" ] || [ "${V2}" != "true" ] || [ "${V3}" != "ENABLED" ] ||
 fi
 echo "    protection is ON for all five (via cloudcontrol get-resource)"
 
-# go-to-k/cdkd#8549 premise: both start on the SDK route.
 for id in ProtTable ProtLogGroup; do
   BY="$(state_route "${id}")"
   [ "${BY}" = "sdk" ] || [ "${BY}" = "absent" ] || { echo "FAIL: premise: ${id} was created via '${BY}', expected the SDK route" >&2; exit 1; }
 done
 echo "    ProtTable and ProtLogGroup were created through their SDK providers"
 
-# --- Phase 1b: move both onto Cloud Control, protection on (#8549) ----------
 echo "==> Phase 1b: --recreate-via-cc-api the DynamoDB table and the log group, protection on"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -288,11 +225,8 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --yes
 TABLE_ID="$(state_physical_id "${TABLE_TYPE}")"
 LOG_ID="$(state_physical_id "${LOG_TYPE}")"
-# The hand-off deletes by the Cloud Control identifier, which must BE the name
-# the SDK provider deletes by.
 [ "${TABLE_ID}" = "${TABLE_NAME}" ] || { echo "FAIL: premise: ProtTable's identifier is '${TABLE_ID}', not ${TABLE_NAME}" >&2; exit 1; }
 [ "${LOG_ID}" = "${LOG_GROUP_NAME}" ] || { echo "FAIL: premise: ProtLogGroup's identifier is '${LOG_ID}', not ${LOG_GROUP_NAME}" >&2; exit 1; }
-# Each must be protected, or --remove-protection tests nothing.
 P1="$(aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}" --query 'Table.DeletionProtectionEnabled' --output text)"
 P2="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP_NAME}" --region "${REGION}" \
   --query "logGroups[?logGroupName=='${LOG_GROUP_NAME}'].deletionProtectionEnabled | [0]" --output text)"
@@ -311,7 +245,6 @@ if [ "${ROUTES}" != "ok" ]; then
 fi
 echo "    all resources routed via Cloud Control (provisionedBy=cc-api)"
 
-# --- Phase 2: bare destroy must fail on every protected resource -------
 echo "==> Phase 2: bare destroy (must fail; protection is ON)"
 if CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
     > destroy-blocked.log 2>&1; then
@@ -321,8 +254,7 @@ if CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket 
 fi
 echo "    bare destroy exited non-zero as expected"
 
-# NOTE: '|' delimiter — CFn type names contain '::', so a ':' split would
-# cut at the first colon (AWS|:NeptuneGraph::Graph...).
+# '|' delimiter: CFn type names contain '::', so a ':' split would cut inside them.
 for spec in "${GRAPH_TYPE}|${GRAPH_ID}" "${PROT_TYPE}|${PROT_ID}" "${STORE_TYPE}|${STORE_ID}" "${RDSG_TYPE}|${RDSG_ID}" "${DOCDBG_TYPE}|${DOCDBG_ID}" \
     "${TABLE_TYPE}|${TABLE_ID}" "${LOG_TYPE}|${LOG_ID}"; do
   t="${spec%%|*}"; i="${spec#*|}"
@@ -336,7 +268,6 @@ echo "    all seven resources survived the blocked destroy"
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null
 echo "    cdkd state retained after blocked destroy"
 
-# --- Phase 3: destroy --remove-protection ------------------------------
 echo "==> Phase 3: destroy --remove-protection (CC patch for the five, SDK hand-off for the table and log group, then deletes)"
 # --verbose: the guard-lift lines asserted after the deletes are debug-level.
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -362,19 +293,8 @@ assert_gone "log group ${LOG_ID} still exists after destroy" \
   aws cloudcontrol get-resource --type-name "${LOG_TYPE}" --identifier "${LOG_ID}" --region "${REGION}"
 echo "    all seven resources deleted"
 
-# go-to-k/cdkd#8560: WHICH route lifted each guard, read from the destroy log,
-# whose debug lines read "<time> DEBUG [<Provider>] <message>". The table and
-# the log group must be lifted by their SDK providers (the #8549 hand-off),
-# the five by the Cloud Control patch, which never runs for the table or the
-# log group (neither is in CC_PROTECTION_PROPERTIES). Usage:
-#   lift_line <provider> <logical id> <message the provider logs after the lift>
-# The message must END the line, so "on Graph" cannot match "on GraphX".
-# Sentinel: a line of the same provider carrying the logical id as a token of
-# its own (after a space; before a non-identifier character or the line end), so
-# "AWS::NeptuneGraph::Graph" is not "Graph". Present without the message, the
-# wording drifted (update the needle); absent, that provider never deleted the
-# resource. One awk pass, no early-exiting pipe (pipefail would read its
-# SIGPIPE as "absent").
+# Message must END the line, logical id a whole token. One awk pass: under pipefail an early-exit
+# SIGPIPE reads as "absent".
 lift_line() {
   local provider="$1" lid="$2" msg="$3" rc=0
   awk -v want="[${provider}] ${msg}" -v tag="[${provider}] " -v lid="${lid}" '

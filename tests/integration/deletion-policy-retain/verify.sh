@@ -1,31 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — DeletionPolicy: Retain skip-on-destroy integ test.
-#
-# Closes the scenario-coverage matrix orphan for `deletion-policy-retain`
-# (Issue #423 follow-up). Verifies end-to-end:
-#
-#   1. cdkd deploy creates both SSM Parameters on AWS.
-#   2. cdkd destroy --force SKIPS the RemovalPolicy.RETAIN resource and
-#      DELETES the RemovalPolicy.DESTROY resource.
-#   3. cdkd state is cleared after destroy (state.json gone).
-#   4. The Retain resource is manually deleted at end-of-test so the
-#      fixture leaves AWS clean.
-#
-# Run via: /run-integ deletion-policy-retain
-#         or: bash tests/integration/deletion-policy-retain/verify.sh
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -46,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -59,10 +34,6 @@ RETAIN_PARAM="/cdkd-integ/deletion-policy-retain/retain"
 DESTROY_PARAM="/cdkd-integ/deletion-policy-retain/destroy"
 STATE_KEY="cdkd/${STACK}/${AWS_REGION}/state.json"
 
-# Cleanup must:
-#  - destroy any leftover state from a failed run (so re-runs work);
-#  - delete the intentionally-Retain SSM Parameter so AWS stays clean;
-#  - tolerate errors (e.g. parameter already gone from a clean exit).
 cleanup() {
   local rc=$?
   echo ""

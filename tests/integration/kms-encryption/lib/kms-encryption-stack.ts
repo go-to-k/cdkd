@@ -4,29 +4,13 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 
-/**
- * KMS Encryption example stack
- *
- * Demonstrates:
- * - AWS::KMS::Key with rotation enabled
- * - AWS::KMS::Alias
- * - AWS::S3::Bucket encrypted with the KMS key
- * - CfnOutputs for key ARN, alias name, bucket name
- * - Removal of KeyPolicy / RotationPeriodInDays / Enabled
- *   (CDKD_TEST_REMOVAL, issue #1160)
- * - A refused KeyUsage change (CDKD_TEST_IMMUTABLE) and a key policy put
- *   with BypassPolicyLockoutSafetyCheck (CDKD_TEST_BYPASS), issue #5299
- */
+// covers: AWS::KMS::Alias
 export class KmsEncryptionStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // REMOVAL phase (issue #1160): CloudFormation resets a removed
-    // RotationPeriodInDays to 365 and a removed KeyPolicy to the KMS default
-    // key policy (A/B, us-east-1), while cdkd used to send nothing for either.
     const isRemoval = process.env.CDKD_TEST_REMOVAL === 'true';
 
-    // KMS Key with rotation
     const key = new kms.Key(this, 'EncKey', {
       enableKeyRotation: true,
       rotationPeriod: cdk.Duration.days(90),
@@ -34,8 +18,7 @@ export class KmsEncryptionStack extends cdk.Stack {
       pendingWindow: cdk.Duration.days(7),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
-    // A statement only the declared policy has, so the default policy after
-    // the removal is told apart from it.
+    // A statement only the declared policy has, to tell it apart from the default policy.
     key.addToResourcePolicy(
       new iam.PolicyStatement({
         sid: 'Cdkd1160Extra',
@@ -50,9 +33,6 @@ export class KmsEncryptionStack extends cdk.Stack {
       cfnKey.addPropertyDeletionOverride('KeyPolicy');
     }
 
-    // A disabled, rotating key. The removal drops Enabled and
-    // RotationPeriodInDays together: the key must be enabled BEFORE the period
-    // reset, which KMS refuses on a disabled key.
     new kms.CfnKey(this, 'DisabledKey', {
       description: 'cdkd test disabled key',
       enableKeyRotation: true,
@@ -60,10 +40,6 @@ export class KmsEncryptionStack extends cdk.Stack {
       ...(isRemoval ? {} : { enabled: false, rotationPeriodInDays: 90 }),
     }).applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // Issue #5299: KeyUsage cannot change on an existing key. CloudFormation
-    // fails the update; cdkd used to report success while the key kept
-    // ENCRYPT_DECRYPT and the beside-it Description change. The IMMUTABLE
-    // phase changes both and must fail with nothing applied.
     const isImmutable = process.env.CDKD_TEST_IMMUTABLE === 'true';
     new kms.CfnKey(this, 'SpecKey', {
       description: isImmutable ? 'cdkd test spec key (changed)' : 'cdkd test spec key',
@@ -72,10 +48,7 @@ export class KmsEncryptionStack extends cdk.Stack {
       pendingWindowInDays: 7,
     }).applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // Issue #5299: the BYPASS phase puts a policy granting the account no
-    // kms:PutKeyPolicy. KMS refuses it unless BypassPolicyLockoutSafetyCheck
-    // is sent, which cdkd's update used to drop. The policy keeps
-    // kms:ScheduleKeyDeletion, so destroy still removes the key.
+    // The bypass policy must keep kms:ScheduleKeyDeletion, so destroy can still remove the key.
     const isBypass = process.env.CDKD_TEST_BYPASS === 'true';
     const root = `arn:${cdk.Aws.PARTITION}:iam::${cdk.Aws.ACCOUNT_ID}:root`;
     new kms.CfnKey(this, 'LockKey', {
@@ -115,10 +88,8 @@ export class KmsEncryptionStack extends cdk.Stack {
       ...(isBypass ? { bypassPolicyLockoutSafetyCheck: true } : {}),
     }).applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // KMS Alias
     key.addAlias('alias/cdkd-kms-test');
 
-    // S3 Bucket encrypted with the KMS key
     const bucket = new s3.Bucket(this, 'EncBucket', {
       encryption: s3.BucketEncryption.KMS,
       encryptionKey: key,
@@ -126,7 +97,6 @@ export class KmsEncryptionStack extends cdk.Stack {
       autoDeleteObjects: false,
     });
 
-    // Outputs
     new cdk.CfnOutput(this, 'KeyArn', {
       value: key.keyArn,
       description: 'KMS Key ARN',

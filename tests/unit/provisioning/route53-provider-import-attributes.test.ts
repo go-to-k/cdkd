@@ -1,35 +1,6 @@
 /**
- * `AWS::Route53::HostedZone` ADOPTION records the same `Fn::GetAtt` attribute
- * set a `cdkd deploy` CREATE records (issue #1875).
- *
- * Before the fix `importHostedZone` returned `attributes: {}` from BOTH of its
- * branches, so a zone that entered state through `cdkd import` (or
- * `cdkd import --migrate-from-cloudformation`) had no `NameServers`. Nothing
- * downstream rescued that: `resolveGetAtt (intrinsic-resolver/getatt.ts)`'s
- * flat-attribute branch missed (taking PR #1868's legacy comma-string
- * normalization with it, since that lives in the same branch),
- * `constructAttribute` has no `AWS::Route53::HostedZone` case, and resolution
- * fell through to `guardedPhysicalIdFallback`, which warns and hands back the
- * zone id STRING — so a downstream `Fn::Join` threw and the Output was
- * silently dropped.
- *
- * The end-to-end block at the bottom drives that ACTUAL symptom rather than
- * only the provider's return value: an imported record's own attributes are
- * fed to the real resolver, with the pre-fix `{}` shape kept beside it as a
- * negative control.
- *
- * **Which arm carries which guarantee**, because the two are not
- * interchangeable and reading the e2e block as a superset overstates it:
- *
- * - The e2e arms cover the ABSENCE of `NameServers` — the `Fn::Join` symptom.
- *   They are blind to the comma-STRING shape by construction, because
- *   `resolveGetAtt`'s #1868 legacy normalization converts a comma string back
- *   to a list at the read boundary, so both e2e arms stay GREEN under a
- *   `.join(',')` mutation (measured).
- * - The unit `toEqual`s are the ONLY thing that pins the LIST shape, and
- *   therefore the only thing standing between an imported zone and a
- *   deployed one recording divergent state. Do not weaken them into
- *   `physicalId`-only assertions.
+ * Only the unit toEquals pin the list shape: the resolver turns comma strings into lists, hiding
+ * it in e2e.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
@@ -46,24 +17,7 @@ vi.mock('@aws-sdk/client-route-53', async () => {
   };
 });
 
-// Mock STS (issue #2081). The NEGATIVE CONTROL at the bottom feeds an EMPTY
-// attribute set to the real resolver, which falls through to the
-// physical-id fallback — and that path resolves the caller's account identity
-// through `getAwsClients().sts`, an `STSClient` built inside
-// `src/utils/aws-clients.ts`. Mocking the Route53 package above does not reach
-// it, so the test issued a REAL `sts:GetCallerIdentity` against whatever
-// account the runner is authenticated to.
-//
-// The call is mocked to SUCCEED with a realistic `GetCallerIdentity` response,
-// because success is what a real deploy does — the healthy answer keeps the
-// fallback path measuring its own mechanism rather than a degraded one.
-//
-// Stated plainly, since a comment here previously claimed otherwise: NO assertion
-// in this file distinguishes the two polarities. Measured — the file is green with
-// this mock resolving and green with it rejecting. What it asserts is the
-// `Fn::Join` refusal over a non-list attribute, which never consults the account
-// id, so the unknown-account refusal is simply not observed here. The
-// choice is about fidelity, not coverage.
+// Without this mock the physical-id fallback calls real sts:GetCallerIdentity.
 const stsMockSend = vi.fn(async () => ({
   Account: '123456789012',
   Arn: 'arn:aws:iam::123456789012:user/test',
@@ -137,8 +91,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
     provider = new Route53Provider();
   });
 
-  // ─── the knownPhysicalId branch ────────────────────────────────────
-
   describe('--resource override branch', () => {
     it('records NameServers off the verification response, adding no AWS call', async () => {
       mockSend.mockResolvedValueOnce({
@@ -152,17 +104,11 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
         physicalId: 'ZKNOWN',
         attributes: { Id: 'ZKNOWN', NameServers: NS },
       });
-      // The GetHostedZone that VERIFIES the override is the same one that
-      // carries the delegation set, so this branch is free.
       expect(mockSend).toHaveBeenCalledTimes(1);
       expect(mockSend.mock.calls[0][0].constructor.name).toBe('GetHostedZoneCommand');
     });
 
     it('records an EMPTY delegation set as a LIST, never as a comma string', async () => {
-      // A private hosted zone has no delegation set at all. `?? []` is what
-      // `createHostedZone` / `updateHostedZone` / `getHostedZoneAttribute` all
-      // do, and a divergence here would resolve differently for an imported
-      // zone than for a deployed one (issue #1868's shape).
       mockSend.mockResolvedValueOnce({ HostedZone: { Id: '/hostedzone/ZPRIVATE' } });
 
       const result = await provider.import(makeInput({ knownPhysicalId: 'ZPRIVATE' }));
@@ -192,10 +138,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
     });
 
     it('STRIPS the /hostedzone/ prefix from a prefixed override before recording Id', async () => {
-      // The prefixed form is reachable: the SDK's idNormalizerMiddleware
-      // removes it on the wire, so `--resource MyZone=/hostedzone/Z123`
-      // verifies fine. Recording it verbatim would persist an `Id` a deploy
-      // never produces, breaking the parity this method promises.
       mockSend.mockResolvedValueOnce({
         HostedZone: { Id: '/hostedzone/ZPREFIXED' },
         DelegationSet: { NameServers: NS },
@@ -206,13 +148,9 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
       );
 
       expect(result?.attributes?.['Id']).toBe('ZPREFIXED');
-      // physicalId is deliberately recorded as SUPPLIED — normalizing it is a
-      // separate decision about resource identity, not about this attribute.
       expect(result?.physicalId).toBe('/hostedzone/ZPREFIXED');
     });
   });
-
-  // ─── the name-lookup branch ────────────────────────────────────────
 
   describe('template-Name lookup branch', () => {
     it('reads the delegation set with a follow-up GetHostedZone on the resolved id', async () => {
@@ -225,8 +163,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
         physicalId: 'ZAUTO',
         attributes: { Id: 'ZAUTO', NameServers: NS },
       });
-      // ListHostedZonesByName does not return a delegation set, so this branch
-      // — unlike the override one — pays one extra call.
       expect(mockSend).toHaveBeenCalledTimes(2);
       expect(mockSend.mock.calls[0][0].constructor.name).toBe('ListHostedZonesByNameCommand');
       expect(mockSend.mock.calls[1][0].constructor.name).toBe('GetHostedZoneCommand');
@@ -243,20 +179,12 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
     });
 
     it('ADOPTS the zone anyway when the extra GetHostedZone fails, reporting an EMPTY map', async () => {
-      // An import must not hard-fail because one optional attribute could not
-      // be read: `import.ts` only aborts when ZERO resources import, so under
-      // `--migrate-from-cloudformation` a throw here would cost the row at the
-      // exact moment the CloudFormation stack is being retired.
       mockSend.mockResolvedValueOnce(listPage('ZDEGRADED'));
       mockSend.mockRejectedValueOnce(new Error('AccessDenied: route53:GetHostedZone'));
 
       const result = await provider.import(makeInput({ properties: { Name: 'example.com' } }));
 
       expect(result?.physicalId).toBe('ZDEGRADED');
-      // EMPTY, not a partial `{ Id }`. `import.ts`'s attribute carry-over is
-      // gated on the returned map being NON-empty, so a partial map would
-      // OVERWRITE a previously-recorded good `NameServers`. The `import.ts`
-      // block at the bottom of this file drives that end to end.
       expect(result?.attributes).toEqual({});
       expect(Object.keys(result?.attributes ?? {})).toHaveLength(0);
       expect(childLogger.warn).toHaveBeenCalledWith(
@@ -265,9 +193,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
     });
 
     it('names a remedy that WORKS — re-import, not a plain deploy', async () => {
-      // `deploy-engine.ts` `continue`s on NO_CHANGE, so an unchanged zone
-      // never reaches update() and its attributes are never rewritten.
-      // Pointing the operator at `cdkd deploy` would be a silent no-op.
       mockSend.mockResolvedValueOnce(listPage('ZREMEDY'));
       mockSend.mockRejectedValueOnce(new Error('AccessDenied: route53:GetHostedZone'));
 
@@ -279,9 +204,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
     });
 
     it('names no payload logical id or zone id in the re-import command (go-to-k/cdkd#4226)', async () => {
-      // Pre-fix the command interpolated the template's logical id raw, so a
-      // `;`, `$( )` or `'` in it ran when the command was pasted. A logical id
-      // that is not plain is now the quoted `'<logicalId>'` hole.
       for (const { value } of PASTE_PAYLOADS) {
         childLogger.warn.mockClear();
         mockSend.mockResolvedValueOnce(listPage('ZREMEDY'));
@@ -296,9 +218,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
           expect(spansThatRun(warning, dir), `${value}: ${warning}`).toEqual([]);
         });
 
-        // The zone id AWS's listing returned is gated too, and AWS's own
-        // message (which can echo anything) ends its line, so the command
-        // starts the next one.
         childLogger.warn.mockClear();
         mockSend.mockResolvedValueOnce(listPage(value));
         mockSend.mockRejectedValueOnce(new Error(`AccessDenied on hostedzone/${value}`));
@@ -317,8 +236,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
     }, 120_000);
 
     it('shows a zone id that is plain but not pasteable, and holes it in the command (go-to-k/cdkd#4226)', async () => {
-      // The display and the command use different predicates: `:` is plain
-      // (inert inside prose) but not a pasteable command argument.
       mockSend.mockResolvedValueOnce(listPage('Z1:odd'));
       mockSend.mockRejectedValueOnce(new Error('AccessDenied: route53:GetHostedZone'));
       await provider.import(makeInput({ properties: { Name: 'example.com' } }));
@@ -328,9 +245,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
     });
 
     it('DECLINES the row when the zone vanished between the lookup and the read', async () => {
-      // Same condition the --resource branch answers with null /
-      // skipped-not-found. Adopting a zone AWS demonstrably no longer has is
-      // worse than declining it, and the two branches must not disagree.
       const gone = new Error('no such hosted zone');
       gone.name = 'NoSuchHostedZone';
       mockSend.mockResolvedValueOnce(listPage('ZRACED'));
@@ -345,8 +259,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
     });
 
     it('does NOT swallow the resolution failure itself', async () => {
-      // The best-effort attribute read must not widen into a catch-all: an
-      // ambiguous name still has to reach `importOne` as `failed`.
       mockSend.mockResolvedValueOnce({
         HostedZones: [
           { Id: '/hostedzone/ZA', Name: 'example.com.', Config: { PrivateZone: false } },
@@ -361,8 +273,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
     });
   });
 
-  // ─── parity with the deploy-created zone ───────────────────────────
-
   describe('parity with the deploy-created zone', () => {
     async function createdAttributes() {
       mockSend.mockResolvedValueOnce({
@@ -375,9 +285,7 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
       return created.attributes;
     }
 
-    // BOTH override spellings, because only the prefixed one can diverge —
-    // asserting the bare form alone would have passed with the Id recorded
-    // verbatim.
+    // Keep the prefixed override: only it can diverge from the deploy-created Id.
     it.each([
       ['a BARE override', 'ZPARITY'],
       ['a /hostedzone/-PREFIXED override', '/hostedzone/ZPARITY'],
@@ -401,8 +309,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
       expect(imported?.attributes).toEqual(await createdAttributes());
     });
   });
-
-  // ─── the actual user symptom, end to end ───────────────────────────
 
   describe('end-to-end: Fn::Join over the imported record', () => {
     const resolver = new IntrinsicFunctionResolver('us-east-1');
@@ -431,7 +337,6 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
       });
       const imported = await provider.import(makeInput({ knownPhysicalId: 'ZE2E' }));
 
-      // The state record the import writes is fed to the REAL resolver.
       const resolved = await resolver.resolve(OUTPUT, contextFor(imported!.attributes!));
 
       expect(resolved).toBe(NS.join(','));
@@ -441,18 +346,10 @@ describe('Route53Provider hosted-zone import attributes (issue #1875)', () => {
       mockSend.mockResolvedValueOnce({ HostedZone: { Id: '/hostedzone/ZE2E' } });
       const imported = await provider.import(makeInput({ knownPhysicalId: 'ZE2E' }));
 
-      // `[]` joins to `''`; a comma STRING would have joined character-wise or
-      // thrown, which is the divergence the `?? []` shape rules out.
       await expect(resolver.resolve(OUTPUT, contextFor(imported!.attributes!))).resolves.toBe('');
     });
 
     it('NEGATIVE CONTROL: the pre-fix empty attribute set still throws', async () => {
-      // Pins the mechanism the fix removes rather than trusting that the
-      // assertions above could only pass for the right reason.
-      // go-to-k/cdkd#6242: with no NameServers recorded, the GetAtt is now
-      // refused (a CFn read-only attribute is never served as the physical id)
-      // before Fn::Join sees the physical id; either failure keeps this a
-      // negative control. A rejection means 'ZE2E' is never served.
       const outcome = await resolver.resolve(OUTPUT, contextFor({})).then(
         (value: unknown) => ({ served: value }),
         (e: unknown) => e

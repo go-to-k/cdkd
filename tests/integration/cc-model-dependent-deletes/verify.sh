@@ -1,32 +1,8 @@
 #!/usr/bin/env bash
-# verify.sh — go-to-k/cdkd#8172: cdkd deletes Cloud Control types whose delete
-# handler needs the previous model, ending where CloudFormation's delete does.
-#   Setup    this script creates the hook's execution role and activates the
-#            AWS Guard hook under a fixture alias (out of band: the stack's own
-#            TypeActivation create is flaky, go-to-k/cdkd#8179, not under test).
-#   Phase 1  deploy: ENABLED hook type configuration, a user with a virtual MFA
-#            device assigned.
-#   Phase 2  CDKD_TEST_UPDATE=true removes the configuration and the device:
-#            the configuration stays with HookInvocationStatus DISABLED (what
-#            CloudFormation's delete leaves), the device is deactivated + gone.
-#   Phase 3  re-add both, then destroy: the configuration DISABLED again, the
-#            device and user gone, state gone; then this script deactivates
-#            the hook and deletes the role.
-# Pre-fix, both deletes failed (`Cannot invoke "String.length()"` / `MFA
-# VirtualDevice in use. Must deactivate first (409)`), so phases 2 and 3 fail.
+# The hook is activated out of band because the stack's own TypeActivation create is flaky.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -47,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcModelDependentDeletesExample"
@@ -104,9 +79,7 @@ deploy() { # usage: deploy <phase label> [env assignments...]
   echo "==> Deploy (${label})"
   env -u CDKD_TEST_UPDATE "$@" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 }
-# By NAME: a by-ARN DescribeType keeps answering a deactivated type
-# (DeprecatedStatus DEPRECATED) for minutes; by name it is
-# TypeNotFoundException at once (measured, #8172).
+# By name: a by-ARN DescribeType keeps answering a deactivated type (DEPRECATED) for minutes.
 hook_by_name() {
   aws cloudformation describe-type --type HOOK --type-name "${HOOK_ALIAS}" --region "${REGION}"
 }

@@ -1,10 +1,3 @@
-/**
- * go-to-k/cdkd#8506: every `CC_READ_MASKED_MEMBERS` row is a type cdkd routes
- * through Cloud Control alone. The readers' rules hang off the Cloud Control
- * provider (`getDriftUnknownPaths`, the update, the revert graft); a row on a
- * type an SDK provider serves would be read by that provider's hooks instead,
- * so such a row fails here until that provider declares the member too.
- */
 import { describe, it, expect } from 'vite-plus/test';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import {
@@ -28,10 +21,6 @@ describe('CC_READ_MASKED_MEMBERS rows are Cloud Control-only types (go-to-k/cdkd
     it(`${type} has no SDK provider`, () => {
       expect(registry.getRegisteredTypes()).not.toContain(type);
     });
-    // `drift --revert` takes a masked key through the write-only names' filter
-    // (`revertWriteOnlyResendNames`), which also drops a key kept when omitted
-    // or holding an unreadable create-only path; such a drop would be refused
-    // with the mask wording, so a row on such a key fails here first.
     it(`${type}: no masked key is kept-when-omitted or holds an unreadable create-only path`, () => {
       const keys = new Set(rows.map((row) => row.path[0]!));
       const kept = writeOnlyKeysKeptWhenOmittedTable().get(type);

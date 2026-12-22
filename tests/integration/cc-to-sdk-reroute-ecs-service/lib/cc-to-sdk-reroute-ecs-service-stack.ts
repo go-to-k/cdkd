@@ -4,11 +4,8 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 
 /**
- * `DeploymentConfiguration.MinimumHealthyPercent` per routing phase: a mutable
- * member `UpdateService` takes in place, read back by `describe-services`.
- * Consecutive deploys must differ, or the differ calls the service NO_CHANGE
- * and never provisions it, so it could not flip. verify.sh runs its
- * `cdkd diff` with `pinned`, because `seed` and `flip` declare one value.
+ * Consecutive phases must differ or the service is NO_CHANGE and never flips; seed and flip match
+ * on purpose.
  */
 const MIN_HEALTHY_BY_PHASE: Record<string, number> = {
   base: 100,
@@ -17,24 +14,7 @@ const MIN_HEALTHY_BY_PHASE: Record<string, number> = {
   flip: 50,
 };
 
-/**
- * Sticky-CC -> SDK flip arm for issue 5654: a service recorded
- * `provisionedBy: 'cc-api'` returns to its SDK provider without replacement,
- * and its recorded id moves to the SDK form.
- *
- * covers: AWS::ECS::Service
- *
- * The ids DIFFER between the layers: the schema's `primaryIdentifier` is
- * `[ServiceArn, Cluster]`, and Cloud Control's `Identifier` is
- * `<serviceArn>|<cluster>` (measured us-east-1, 2026-11-03), while
- * `ECSProvider.create` records the bare CreateService `serviceArn`. The
- * exemption entry's declared normalizer keeps the ARN part on the flip; this
- * fixture observes that the result is the live service's ARN and that the
- * service was updated in place (its AWS-minted `createdAt` survives).
- *
- * Cost: desiredCount 0, so no task ever launches; the VPC has one isolated
- * subnet and no NAT gateway.
- */
+/** covers: AWS::ECS::Service */
 export class CcToSdkRerouteEcsServiceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -82,8 +62,8 @@ export class CcToSdkRerouteEcsServiceStack extends cdk.Stack {
       },
     });
 
-    // #8310: remove a one-shot trigger on the pinned update before the
-    // subsequent move back to the SDK.
+    // Seed only: the pinned update must remove this one-shot trigger before the move back to the
+    // SDK.
     if (phase === 'seed') {
       service.addPropertyOverride('ForceNewDeployment', {
         EnableForceNewDeployment: true,

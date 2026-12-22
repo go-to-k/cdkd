@@ -5,26 +5,8 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as synthetics from 'aws-cdk-lib/aws-synthetics';
 
 /**
- * Synthetics Canary via Cloud Control. This fixture is the regression guard
- * for the failed-create remnant cleanup in CloudControlProvider: the canary
- * create MATERIALIZES the canary entity first and stabilizes it afterwards,
- * and cdkd's fast path creates the execution role only ~1s earlier, so the
- * IAM-propagation race routinely lands the first create attempt in ERROR
- * state ("The role defined for the function cannot be assumed by Lambda").
- * Without the remnant cleanup, the ERROR canary keeps occupying the name and
- * every outer retry dies with AlreadyExists; with it, the retry re-creates
- * cleanly once IAM propagates. The race is timing-dependent — a run where it
- * does not fire still exercises the plain CC create/update/destroy path.
- *
- * StartCanaryAfterCreation is false so the canary never runs (no artifacts,
- * no CloudWatch cost) and the artifacts bucket stays empty for a clean
- * destroy. UPDATE (CDKD_TEST_UPDATE=true) flips the schedule expression —
- * an in-place CC UPDATE.
- *
- * NOTE: RuntimeVersion rots as AWS retires runtimes. If CREATE fast-fails on
- * an invalid runtime, pick the newest from:
- *   aws synthetics describe-runtime-versions \
- *     --query "RuntimeVersions[?DeprecationDate==null].VersionName"
+ * Canary must never start, keeping the bucket empty. Retired RuntimeVersions fail CREATE (aws
+ * synthetics describe-runtime-versions).
  */
 export class SyntheticsCanaryStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -63,7 +45,7 @@ export class SyntheticsCanaryStack extends cdk.Stack {
       process.env.CDKD_TEST_UPDATE === 'true' ? 'rate(1 hour)' : 'rate(30 minutes)';
 
     new synthetics.CfnCanary(this, 'Canary', {
-      // Canary names are lowercase, max 21 chars — the stack name won't fit.
+      // Canary names are lowercase, max 21 chars.
       name: 'cdkd-integ-canary',
       artifactS3Location: `s3://${artifacts.bucketName}/canary`,
       executionRoleArn: role.roleArn,
@@ -78,10 +60,8 @@ export class SyntheticsCanaryStack extends cdk.Stack {
       startCanaryAfterCreation: false,
     });
 
-    // go-to-k/cdkd#6553: a puppeteer runtime up to 10.0 publishes the code as
-    // a layer, read back as the read-only `Code.SourceLocationArn`. The UPDATE
-    // changes the script, a whole-object op on `Code` that must carry it, or
-    // Cloud Control refuses the update. Later runtimes have no layer.
+    // Puppeteer runtimes up to 10.0 publish code as a layer (read-only Code.SourceLocationArn);
+    // later ones do not.
     const layerScript = process.env.CDKD_TEST_UPDATE === 'true' ? 'ok-v2' : 'ok';
     new synthetics.CfnCanary(this, 'LayerCanary', {
       name: 'cdkd-integ-canary-l10',
@@ -100,8 +80,7 @@ export class SyntheticsCanaryStack extends cdk.Stack {
       provisionedResourceCleanup: 'AUTOMATIC',
     });
 
-    // #8375: reproduce the handler's Lambda trust refusal deterministically.
-    // The primary canary should stay stopped even if the handler changes.
+    // Deliberately reproduces the handler's Lambda trust refusal.
     const replicaName = process.env.CDKD_TEST_REPLICA_NAME;
     if (replicaName && process.env.CDKD_TEST_REPLICA_REGION && process.env.CDKD_TEST_REPLICA_TAG) {
       const replicaRole = new iam.Role(this, 'ReplicaRole', {
@@ -121,7 +100,7 @@ export class SyntheticsCanaryStack extends cdk.Stack {
         provisionedResourceCleanup: 'AUTOMATIC',
         tags: [{ key: 'Probe', value: process.env.CDKD_TEST_REPLICA_TAG }],
       });
-      // Keep the measured Cloud Control shape on every supported CDK version.
+      // Override keeps this Cloud Control shape on every supported CDK version.
       target.addPropertyOverride('Replicas', [{ Location: process.env.CDKD_TEST_REPLICA_REGION }]);
       target.overrideLogicalId('ReplicaCanary');
     }

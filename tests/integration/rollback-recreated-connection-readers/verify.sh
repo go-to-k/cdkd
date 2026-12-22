@@ -1,38 +1,7 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation for go-to-k/cdkd#8768: `cdkd rollback` of a
-# replacement whose old copy was deleted out of band re-creates the old
-# EventBridge connection under a NEW name (Cloud Control mints it), then moves
-# the API destination reading the connection's ARN onto the re-created one.
-# A connection ARN is `connection/<name>/<uuid>`: the moves were applied pair
-# after pair, so the name pair rewrote the old ARN first and the destination
-# was sent `connection/<new name>/<OLD uuid>`, which does not exist; the
-# rollback failed, and failed again on every re-run.
-#
-# What this asserts:
-#   1. Deploy v1 (unnamed connection): the destination reads its ARN.
-#   2. Deploy CONN_NAME + INJECT_FAIL under --no-rollback
-#      --force-stateful-recreation: exit NON-ZERO. Premise read back: the
-#      destination now reads the new named connection, and the old one is kept.
-#   3. Delete the old connection out of band and wait until AWS reports it gone.
-#   4. `cdkd rollback --force`: exit 0, and THE POINT: the destination reads the
-#      re-created connection's actual ARN (describe-connection), which state
-#      records too; the named copy is deleted; the journal is gone.
-#   5. `cdkd drift`: exit 0.
-#   6. Destroy: connection, destination, secret and state gone; versions swept.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,8 +22,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
-# A connection delete is asynchronous (DELETING first): poll the strict probe.
+# A connection delete is asynchronous (DELETING first), so poll.
 wait_gone() { # usage: wait_gone "<leak description>" aws <service> <read-verb> [args...]
   local desc="$1"
   shift
@@ -89,7 +57,6 @@ OLD_NAME=""
 RE_NAME=""
 CLEANUP_INCOMPLETE=0
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -102,8 +69,7 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Whatever a run aborted mid-scenario left outside the state record. A
-  # delete is asynchronous, and the next deploy reuses the named one: wait.
+  # Delete is asynchronous and the next deploy reuses the named connection, so wait.
   for c in "${NAMED_CONN}" "${OLD_NAME:-}" "${RE_NAME:-}"; do
     [ -n "${c}" ] || continue
     aws events delete-connection --name "${c}" >/dev/null 2>&1
@@ -122,8 +88,6 @@ cleanup() {
     out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" 2>&1)"
     if [ $? -eq 0 ] || ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" \
       || ! grep -qF '(404) when calling the HeadObject operation' <<<"${out}"; then
-      # Destroy did not finish (or the probe could not tell): the record is
-      # what a manual cleanup needs.
       echo "WARN: ${STATE_KEY} kept: destroy did not finish; clean up with cdkd destroy, then the prefix" >&2
     else
       aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1

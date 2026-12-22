@@ -15,25 +15,8 @@ import {
 import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.js';
 
 /**
- * The fresh-role consumer ledger (go-to-k/cdkd#8049).
- *
- * The class: a create that validates a same-stack IAM role by acting through
- * it (assuming it, or delivering a test message as it) is refused while the
- * role propagates. CloudFormation's own latency hides the window; cdkd issues
- * the create about a second after the role's, so every such consumer needs its
- * refusal wording in the retry table or the first deploy fails.
- *
- * The population is every provisionable type with a role-valued string
- * property at any depth: one whose name says so (`ROLE_KEY`), read from the
- * registry snapshot the generators use and from `@aws-cdk/aws-service-spec`,
- * or one the spec marks as a role whatever its name (`relationshipRefs`,
- * documentation; go-to-k/cdkd#8241). Each type is either a MEASURED row
- * below -- created live against a seconds-old role, its refusal wordings (if
- * any) in the retry table -- or a line of {@link BASELINE_FILE}, which names
- * its role paths for whoever measures it. A schema refresh adding a
- * role-bearing type, or a role path to a measured type, fails here, naming
- * it. A row may also name a type outside the population (a role reached
- * indirectly), so long as the registry knows the type.
+ * MEASURED rows need a live create against a seconds-old role; unmeasured types stay in the
+ * baseline file.
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -44,43 +27,18 @@ const BASELINE_CEILING = 186;
 
 interface MeasuredConsumer {
   readonly type: string;
-  /**
-   * The type's role paths exactly as the population walk prints them (`''`
-   * for a type outside the population), as the registry gave them when the
-   * type was measured: a role property the schema adds later fails the ledger
-   * instead of riding on the old row. A measurement exercises one path (the
-   * common one); a row says in a comment when a listed path stayed unmeasured.
-   */
+  /** Role paths exactly as the population walk prints them; '' for a type outside the population. */
   readonly paths: string;
-  /**
-   * Each refusal wording's anchor, verbatim from the retry table. Absent for a
-   * type measured to create against a seconds-old role without a refusal.
-   */
   readonly anchors?: readonly string[];
-  /**
-   * `iam` when the anchor is in the IAM-propagation table (the dense retry
-   * grid); `generic` when it sits in the ordinary transient table.
-   */
   readonly cadence?: 'iam' | 'generic';
-  /**
-   * A refusal no table entry matched when it was measured (issue #8059),
-   * verbatim from cdkd's log with the account and the request id replaced:
-   * the fresh-role refusal shapes must retry it on the dense grid.
-   */
+  /** Verbatim from cdkd's log, with account and request id replaced. */
   readonly refusals?: readonly string[];
-  /**
-   * go-to-k/cdkd#8106: a Cloud Control handler failure whose text names
-   * nothing (its `ErrorCode` and `StatusMessage`, verbatim). No wording can
-   * be retried; the create is retried on PROVENANCE: it references a
-   * principal this deploy wrote seconds earlier.
-   */
   readonly opaque?: { readonly code: string; readonly text: string };
 }
 
 const ARN = 'arn:aws:iam::111122223333:role/Stack-Role-1A2B3C4D';
 
 const MEASURED: readonly MeasuredConsumer[] = [
-  // #8049: test notification published as RoleARN, both routes.
   {
     type: 'AWS::AutoScaling::LifecycleHook',
     paths: 'RoleARN',
@@ -99,8 +57,7 @@ const MEASURED: readonly MeasuredConsumer[] = [
     anchors: ['cannot be assumed', 'role defined for the function'],
     cadence: 'iam',
   },
-  // #7918 for the second wording.
-  // #8241 (reached through the spec): the 9 `...Processors[].Parameters[].ParameterValue` paths unmeasured.
+  // The `...Processors[].Parameters[].ParameterValue` paths are unmeasured.
   {
     type: 'AWS::KinesisFirehose::DeliveryStream',
     paths: 'AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue AmazonOpenSearchServerlessDestinationConfiguration.RoleARN AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.RoleARN AmazonOpenSearchServerlessDestinationConfiguration.VpcConfiguration.RoleARN AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue AmazonopensearchserviceDestinationConfiguration.RoleARN AmazonopensearchserviceDestinationConfiguration.S3Configuration.RoleARN AmazonopensearchserviceDestinationConfiguration.VpcConfiguration.RoleARN DatabaseSourceConfiguration.DatabaseSourceAuthenticationConfiguration.SecretsManagerConfiguration.RoleARN ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue ElasticsearchDestinationConfiguration.RoleARN ElasticsearchDestinationConfiguration.S3Configuration.RoleARN ElasticsearchDestinationConfiguration.VpcConfiguration.RoleARN ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.SchemaConfiguration.RoleARN ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue ExtendedS3DestinationConfiguration.RoleARN ExtendedS3DestinationConfiguration.S3BackupConfiguration.RoleARN HttpEndpointDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue HttpEndpointDestinationConfiguration.RoleARN HttpEndpointDestinationConfiguration.S3Configuration.RoleARN HttpEndpointDestinationConfiguration.SecretsManagerConfiguration.RoleARN IcebergDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue IcebergDestinationConfiguration.RoleARN IcebergDestinationConfiguration.S3Configuration.RoleARN KinesisStreamSourceConfiguration.RoleARN MSKSourceConfiguration.AuthenticationConfiguration.RoleARN RedshiftDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue RedshiftDestinationConfiguration.RoleARN RedshiftDestinationConfiguration.S3BackupConfiguration.RoleARN RedshiftDestinationConfiguration.S3Configuration.RoleARN RedshiftDestinationConfiguration.SecretsManagerConfiguration.RoleARN S3DestinationConfiguration.RoleARN SnowflakeDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue SnowflakeDestinationConfiguration.RoleARN SnowflakeDestinationConfiguration.S3Configuration.RoleARN SnowflakeDestinationConfiguration.SecretsManagerConfiguration.RoleARN SnowflakeDestinationConfiguration.SnowflakeRoleConfiguration.SnowflakeRole SplunkDestinationConfiguration.ProcessingConfiguration.Processors[].Parameters[].ParameterValue SplunkDestinationConfiguration.S3Configuration.RoleARN SplunkDestinationConfiguration.SecretsManagerConfiguration.RoleARN',
@@ -110,14 +67,12 @@ const MEASURED: readonly MeasuredConsumer[] = [
     ],
     cadence: 'iam',
   },
-  // #6559
   {
     type: 'AWS::IoT::TopicRule',
     paths: 'TopicRulePayload.Actions[].CloudwatchAlarm.RoleArn TopicRulePayload.Actions[].CloudwatchLogs.RoleArn TopicRulePayload.Actions[].CloudwatchMetric.RoleArn TopicRulePayload.Actions[].DynamoDB.RoleArn TopicRulePayload.Actions[].DynamoDBv2.RoleArn TopicRulePayload.Actions[].Elasticsearch.RoleArn TopicRulePayload.Actions[].Firehose.RoleArn TopicRulePayload.Actions[].Http.Auth.Sigv4.RoleArn TopicRulePayload.Actions[].InfluxDB.RoleArn TopicRulePayload.Actions[].IotAnalytics.RoleArn TopicRulePayload.Actions[].IotEvents.RoleArn TopicRulePayload.Actions[].IotSiteWise.RoleArn TopicRulePayload.Actions[].Kinesis.RoleArn TopicRulePayload.Actions[].Location.RoleArn TopicRulePayload.Actions[].OpenSearch.RoleArn TopicRulePayload.Actions[].Republish.RoleArn TopicRulePayload.Actions[].S3.RoleArn TopicRulePayload.Actions[].Sns.RoleArn TopicRulePayload.Actions[].Sqs.RoleArn TopicRulePayload.Actions[].StepFunctions.RoleArn TopicRulePayload.Actions[].Timestream.RoleArn TopicRulePayload.ErrorAction.CloudwatchAlarm.RoleArn TopicRulePayload.ErrorAction.CloudwatchLogs.RoleArn TopicRulePayload.ErrorAction.CloudwatchMetric.RoleArn TopicRulePayload.ErrorAction.DynamoDB.RoleArn TopicRulePayload.ErrorAction.DynamoDBv2.RoleArn TopicRulePayload.ErrorAction.Elasticsearch.RoleArn TopicRulePayload.ErrorAction.Firehose.RoleArn TopicRulePayload.ErrorAction.Http.Auth.Sigv4.RoleArn TopicRulePayload.ErrorAction.InfluxDB.RoleArn TopicRulePayload.ErrorAction.IotAnalytics.RoleArn TopicRulePayload.ErrorAction.IotEvents.RoleArn TopicRulePayload.ErrorAction.IotSiteWise.RoleArn TopicRulePayload.ErrorAction.Kinesis.RoleArn TopicRulePayload.ErrorAction.Location.RoleArn TopicRulePayload.ErrorAction.OpenSearch.RoleArn TopicRulePayload.ErrorAction.Republish.RoleArn TopicRulePayload.ErrorAction.S3.RoleArn TopicRulePayload.ErrorAction.Sns.RoleArn TopicRulePayload.ErrorAction.Sqs.RoleArn TopicRulePayload.ErrorAction.StepFunctions.RoleArn TopicRulePayload.ErrorAction.Timestream.RoleArn',
     anchors: ['AWS IoT (iot.amazonaws.com) is unable to assume role'],
     cadence: 'iam',
   },
-  // #6573
   {
     type: 'AWS::DataSync::LocationS3',
     paths: 'S3Config.BucketAccessRoleArn',
@@ -127,14 +82,12 @@ const MEASURED: readonly MeasuredConsumer[] = [
     ],
     cadence: 'iam',
   },
-  // #6845
   {
     type: 'AWS::Budgets::BudgetsAction',
     paths: 'Definition.IamActionDefinition.Roles[] ExecutionRoleArn',
     anchors: ['Budgets permission required to assume [ExecutionRole'],
     cadence: 'iam',
   },
-  // #7808
   {
     type: 'AWS::DLM::LifecyclePolicy',
     paths: 'ExecutionRoleArn',
@@ -159,25 +112,20 @@ const MEASURED: readonly MeasuredConsumer[] = [
     anchors: ['Verify in IAM that the role has adequate trust relationships'],
     cadence: 'iam',
   },
-  // #794
-  // #8241 (reached through the spec): `DomainIAMRoleName` unmeasured.
+  // `DomainIAMRoleName` is unmeasured.
   {
-    // `CustomIAMInstanceProfile` (RDS Custom, #8059's instance-profile
-    // widening) is unmeasured: it needs a custom engine version.
+    // `CustomIAMInstanceProfile` is unmeasured: it needs a custom engine version.
     type: 'AWS::RDS::DBInstance',
     paths: 'AssociatedRoles[].RoleArn CustomIAMInstanceProfile DomainIAMRoleName MonitoringRoleArn',
     anchors: ['required permissions for: ENHANCED_MONITORING'],
     cadence: 'iam',
   },
-  // #805
   {
-    // #8059: the instance-profile path, measured clean.
     type: 'AWS::ECS::CapacityProvider',
     paths: 'ManagedInstancesProvider.InfrastructureRoleArn ManagedInstancesProvider.InstanceLaunchTemplate.Ec2InstanceProfileArn',
     anchors: ['Caught ServiceAccessDeniedException'],
     cadence: 'iam',
   },
-  // #3174, #3227
   {
     type: 'AWS::Lambda::CapacityProvider',
     paths: 'PermissionsConfig.CapacityProviderOperatorRoleArn',
@@ -187,7 +135,6 @@ const MEASURED: readonly MeasuredConsumer[] = [
     ],
     cadence: 'iam',
   },
-  // #6775
   {
     type: 'AWS::Lambda::NetworkConnector',
     paths: 'OperatorRole',
@@ -203,14 +150,12 @@ const MEASURED: readonly MeasuredConsumer[] = [
     anchors: ['permissions required to assume the role'],
     cadence: 'iam',
   },
-  // #2901, #5809 (`SmsConfiguration.SnsCallerArn`).
   {
     type: 'AWS::Cognito::UserPool',
     paths: 'SmsConfiguration.EumsSms.CallerArn SmsConfiguration.SnsCallerArn',
     anchors: ['does not have a trust relationship allowing', 'does not have permission to publish with SNS'],
     cadence: 'iam',
   },
-  // #6081 for the managed-rule wording.
   {
     type: 'AWS::StepFunctions::StateMachine',
     paths: 'RoleArn',
@@ -232,31 +177,26 @@ const MEASURED: readonly MeasuredConsumer[] = [
     paths: 'BuildBatchConfig.ServiceRole ResourceAccessRole ServiceRole Triggers.PullRequestBuildPolicy.ApproverRoles[]',
     anchors: ['Trusted Entity'],
     cadence: 'iam',
-    // #8534: a `VpcConfig` project, its EC2 policy written seconds after the role.
     refusals: ['Not authorized to perform DescribeSecurityGroups'],
   },
-  // The instance profile of `JobFlowRole`, propagating to EMR.
   {
     type: 'AWS::EMR::Cluster',
     paths: 'AutoScalingRole JobFlowRole PlacementGroupConfigs[].InstanceRole ServiceRole',
     anchors: ['Invalid InstanceProfile', 'Failed to authorize instance profile'],
     cadence: 'iam',
   },
-  // The test delivery CloudWatch Logs sends through `RoleArn`.
   {
     type: 'AWS::Logs::SubscriptionFilter',
     paths: 'RoleArn',
     anchors: ['Could not deliver test message'],
     cadence: 'generic',
   },
-  // #1160: the delivery-status feedback roles.
   {
     type: 'AWS::SNS::Topic',
     paths: 'DeliveryStatusLogging[].FailureFeedbackRoleArn DeliveryStatusLogging[].SuccessFeedbackRoleArn',
     anchors: ['is not a valid role to allow SNS'],
     cadence: 'iam',
   },
-  // #5661
   {
     type: 'AWS::ECS::Gateway',
     paths: 'InfrastructureRoleArn',
@@ -267,14 +207,8 @@ const MEASURED: readonly MeasuredConsumer[] = [
     cadence: 'iam',
   },
 
-  // The #8059 audit (us-east-1, 2026-12-11/12): each type created by cdkd in
-  // the same deploy as a brand-new role (or instance profile) it references.
-  // A row with `refusals` failed its first deploy on that refusal (2 of 2
-  // fresh deploys or more) and succeeded against a role about a minute old; a
-  // row with `anchors` was retried by the table and deployed; a bare row
-  // deployed first time with no role refusal in its `--verbose` log.
   { type: 'AWS::AIOps::InvestigationGroup', paths: 'CrossAccountConfigurations[].SourceRoleArn RoleArn', anchors: ["does not exist"], cadence: 'generic' },
-  // #8241 (reached through the spec): the three `{}`-item `CrossAccountRole` paths unmeasured.
+  // The `{}`-item `CrossAccountRole` paths are unmeasured.
   { type: 'AWS::ARCRegionSwitch::Plan', paths: 'AssociatedAlarms{}.CrossAccountRole ExecutionRole Workflows[].Steps[].ExecutionBlockConfiguration.ArcRoutingControlConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.AuroraProvisionedScalingConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.AuroraServerlessScalingConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.CustomActionLambdaConfig.Lambdas[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.DocumentDbConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.Ec2AsgCapacityIncreaseConfig.Asgs[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.EcsCapacityIncreaseConfig.Services[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.EksResourceScalingConfig.EksClusters[].CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.ExecutionApprovalConfig.ApprovalRole Workflows[].Steps[].ExecutionBlockConfiguration.GlobalAuroraConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.LambdaEventSourceMappingConfig.RegionEventSourceMappings{}.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.NeptuneGlobalDatabaseConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RdsCreateCrossRegionReadReplicaConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RdsPromoteReadReplicaConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RdsSwitchoverReadReplicaConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.RegionSwitchPlanConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.Route53HealthCheckConfig.CrossAccountRole Workflows[].Steps[].ExecutionBlockConfiguration.SsmSendCommandConfig.RegionDocuments{}.CrossAccountRole' },
   { type: 'AWS::Amplify::App', paths: 'ComputeRoleArn IAMServiceRole', anchors: ["cannot be assumed"], cadence: 'iam' },
   { type: 'AWS::Amplify::Branch', paths: 'ComputeRoleArn', anchors: ["cannot be assumed"], cadence: 'iam' },
@@ -317,11 +251,11 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::CleanRoomsML::TrainingDataset', paths: 'RoleArn', refusals: [`Service was not able to assume role ${ARN} (Service: CleanRoomsMl, Status Code: 403)`] },
   { type: 'AWS::CloudExtensions::Profile', paths: 'ExtensionDefaults.ExecutionRole' },
   { type: 'AWS::CloudFormation::ChangeSet', paths: 'RoleARN', anchors: ["cannot be assumed"], cadence: 'iam' },
-  // #8241 (reached through the spec): `StackFilters.StackRoles.Exclude[]`, `StackFilters.StackRoles.Include[]` unmeasured.
+  // The `StackFilters.StackRoles` paths are unmeasured.
   { type: 'AWS::CloudFormation::GuardHook', paths: 'ExecutionRole StackFilters.StackRoles.Exclude[] StackFilters.StackRoles.Include[]' },
-  // #8241 (reached through the spec): `StackFilters.StackRoles.Exclude[]`, `StackFilters.StackRoles.Include[]` unmeasured.
+  // The `StackFilters.StackRoles` paths are unmeasured.
   { type: 'AWS::CloudFormation::LambdaHook', paths: 'ExecutionRole LoggingConfig.LogRoleArn StackFilters.StackRoles.Exclude[] StackFilters.StackRoles.Include[]' },
-  // #8241 (reached through the spec): `ExecutionRoleName` unmeasured.
+  // `ExecutionRoleName` is unmeasured.
   { type: 'AWS::CloudFormation::StackSet', paths: 'AdministrationRoleARN ExecutionRoleName' },
   { type: 'AWS::CloudFront::RealtimeLogConfig', paths: 'EndPoints[].KinesisStreamConfig.RoleArn' },
   { type: 'AWS::CloudWatch::Integration', paths: 'RoleArn', anchors: ["trust policy"], cadence: 'iam' },
@@ -329,7 +263,7 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::CloudWatch::MetricStream', paths: 'RoleArn' },
   { type: 'AWS::CodeBuild::Fleet', paths: 'FleetServiceRole' },
   { type: 'AWS::CodePipeline::Pipeline', paths: 'RoleArn Stages[].Actions[].RoleArn Stages[].BeforeEntry.Conditions[].Rules[].RoleArn Stages[].OnFailure.Conditions[].Rules[].RoleArn Stages[].OnSuccess.Conditions[].Rules[].RoleArn', anchors: ["not authorized to perform"], cadence: 'iam' },
-  // #8241 (reached through the spec): `RoleMappings{}.RulesConfiguration.Rules[].RoleARN` unmeasured.
+  // `RoleMappings{}.RulesConfiguration.Rules[].RoleARN` is unmeasured.
   { type: 'AWS::Cognito::IdentityPoolRoleAttachment', paths: 'RoleMappings{}.RulesConfiguration.Rules[].RoleARN Roles{}' },
   { type: 'AWS::Cognito::UserPoolClient', paths: 'AnalyticsConfiguration.RoleArn' },
   { type: 'AWS::Cognito::UserPoolGroup', paths: 'RoleArn' },
@@ -387,9 +321,8 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::Glue::MLTransform', paths: 'Role', refusals: [`Unable to assume role for arn: ${ARN} (Service: Glue, Status Code: 400)`] },
   { type: 'AWS::Glue::Session', paths: 'Role', refusals: [`Role ${ARN} should be given assume role permissions for Glue Service. (Service: AWSGlueJobExecutor, Status Code: 400)`] },
   { type: 'AWS::Glue::TableOptimizer', paths: 'TableOptimizerConfiguration.RoleArn', refusals: [`The provided IAM role: ${ARN} does not have the correct trust policies and is unable to be assumed by our service (Service: glue, Status Code: 403)`] },
-  // #8241 (reached through the spec): `OrganizationRoleName` unmeasured.
+  // `OrganizationRoleName` is unmeasured.
   { type: 'AWS::Grafana::Workspace', paths: 'OrganizationRoleName RoleArn SamlConfiguration.AssertionAttributes.Role' },
-  // #8803: the TelemetrySinkConfig path, measured after the S3RecordingConfig one.
   { type: 'AWS::GroundStation::Config', paths: 'ConfigData.S3RecordingConfig.RoleArn ConfigData.TelemetrySinkConfig.TelemetrySinkData.KinesisDataStreamData.KinesisRoleArn', refusals: [`Unable to create new S3 endpoint config - unable to get location of bucket. Ensure that Ground Station has s3:GetBucketLocation permissions on the bucket. (Service: GroundStation, Status Code: 431)`, `Unable to validate provided Kinesis Data Stream. (Service: GroundStation, Status Code: 431)`] },
   { type: 'AWS::GroundStation::DataflowEndpointGroup', paths: 'EndpointDetails[].SecurityDetails.RoleArn' },
   { type: 'AWS::GroundStation::MissionProfile', paths: 'StreamsKmsRole', refusals: [`Unable to access provided IAM Role. Ensure that Ground Station has sts:AssumeRole permissions in the Trust Policy for the given role. (Service: GroundStation, Status Code: 431)`] },
@@ -401,10 +334,9 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::IoT::CACertificate', paths: 'RegistrationConfig.RoleArn', anchors: ["cannot be assumed"], cadence: 'iam' },
   { type: 'AWS::IoT::Job', paths: 'PresignedUrlConfig.RoleArn' },
   { type: 'AWS::IoT::JobTemplate', paths: 'PresignedUrlConfig.RoleArn', refusals: [`Permission denied when attempting to assume role ${ARN}. (Service: Iot, Status Code: 400)`] },
-  // #8241 (reached through the spec): `ActionParams.EnableIoTLoggingParams.RoleArnForLogging` unmeasured.
+  // `ActionParams.EnableIoTLoggingParams.RoleArnForLogging` is unmeasured.
   { type: 'AWS::IoT::MitigationAction', paths: 'ActionParams.EnableIoTLoggingParams.RoleArnForLogging RoleArn' },
   { type: 'AWS::IoT::ProvisioningTemplate', paths: 'ProvisioningRoleArn', anchors: ["cannot be assumed"], cadence: 'iam' },
-  // #8241: `RoleAliasArn` is the alias's own ARN, no longer walked.
   { type: 'AWS::IoT::RoleAlias', paths: 'RoleArn' },
   { type: 'AWS::IoT::Stream', paths: 'RoleArn', refusals: [`Permission denied when attempting to assume role ${ARN}. (Service: Iot, Status Code: 400)`] },
   { type: 'AWS::IoT::TopicRuleDestination', paths: 'VpcProperties.RoleArn', anchors: ["AWS IoT (iot.amazonaws.com) is unable to assume role"], cadence: 'iam' },
@@ -421,7 +353,7 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::Lambda::WebFunctionRevision', paths: 'ServiceConfig.ExecutionRoleArn', anchors: ["cannot be assumed", "execution role", "trust policy"], cadence: 'iam' },
   { type: 'AWS::Lex::Bot', paths: 'RoleArn' },
   { type: 'AWS::Logs::Destination', paths: 'RoleArn', anchors: ["Could not deliver test message"], cadence: 'generic' },
-  // #8241 (reached through the spec): `ResourceConfig.OpenSearchResourceConfig.DashboardViewerPrincipals[]` unmeasured.
+  // `ResourceConfig.OpenSearchResourceConfig.DashboardViewerPrincipals[]` is unmeasured.
   { type: 'AWS::Logs::Integration', paths: 'ResourceConfig.OpenSearchResourceConfig.DashboardViewerPrincipals[] ResourceConfig.OpenSearchResourceConfig.DataSourceRoleArn' },
   { type: 'AWS::Logs::ScheduledQuery', paths: 'DestinationConfiguration.S3Configuration.RoleArn ExecutionRoleArn' },
   { type: 'AWS::MWAAServerless::Workflow', paths: 'RoleArn' },
@@ -434,7 +366,6 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::MediaLive::Cluster', paths: 'InstanceRoleArn' },
   { type: 'AWS::MediaLive::Input', paths: 'RoleArn' },
   { type: 'AWS::MediaPackage::OriginEndpoint', paths: 'Authorization.SecretsRoleArn CmafPackage.Encryption.SpekeKeyProvider.RoleArn DashPackage.Encryption.SpekeKeyProvider.RoleArn HlsPackage.Encryption.SpekeKeyProvider.RoleArn MssPackage.Encryption.SpekeKeyProvider.RoleArn', refusals: [`authorization.secretsRoleArn The secret could not be accessed using the given role (Service: MediaPackage, Status Code: 422)`] },
-  // #8106 (us-east-1, 2026-12-12, fixed build): each failed its fresh create once, opaque, and deployed after one 5 s provenance retry.
   { type: 'AWS::MediaPackage::PackagingConfiguration', paths: 'CmafPackage.Encryption.SpekeKeyProvider.RoleArn DashPackage.Encryption.SpekeKeyProvider.RoleArn HlsPackage.Encryption.SpekeKeyProvider.RoleArn MssPackage.Encryption.SpekeKeyProvider.RoleArn', opaque: { code: 'GeneralServiceException', text: `Error occurred during operation 'AWS::MediaPackage::PackagingConfiguration'.` } },
   { type: 'AWS::MediaPackage::PackagingGroup', paths: 'Authorization.SecretsRoleArn', opaque: { code: 'GeneralServiceException', text: `Error occurred during operation 'AWS::MediaPackage::PackagingGroup'.` } },
   { type: 'AWS::MediaPackageV2::OriginEndpoint', paths: 'Segment.Encryption.SpekeKeyProvider.RoleArn' },
@@ -444,7 +375,7 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::OSIS::Pipeline', paths: 'PipelineRoleArn' },
   { type: 'AWS::ObservabilityAdmin::S3TableIntegration', paths: 'RoleArn' },
   { type: 'AWS::OpenSearch::DataSource', paths: 'DataSourceType.S3GlueDataCatalog.RoleArn' },
-  // #8241 (reached through the spec): `AdvancedSecurityOptions.MasterUserOptions.MasterUserARN` unmeasured.
+  // `AdvancedSecurityOptions.MasterUserOptions.MasterUserARN` is unmeasured.
   { type: 'AWS::OpenSearchService::Domain', paths: 'AdvancedSecurityOptions.MasterUserOptions.MasterUserARN AdvancedSecurityOptions.SAMLOptions.MasterBackendRole CognitoOptions.RoleArn', refusals: [`Invalid request provided: Amazon OpenSearch Service must be allowed to use the passed role (Service: OpenSearch, Status Code: 400)`] },
   { type: 'AWS::Personalize::Dataset', paths: 'DatasetImportJob.RoleArn', refusals: [`Insufficient privileges for accessing data in S3. Please look at https://docs.aws.amazon.com/personalize/latest/dg/granting-personalize-s3-access.html and ensure your role is configured correctly. (Service: Personalize, Status Code: 400)`] },
   { type: 'AWS::Personalize::DatasetGroup', paths: 'RoleArn' },
@@ -455,21 +386,20 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::QBusiness::Plugin', paths: 'AuthConfiguration.BasicAuthConfiguration.RoleArn AuthConfiguration.OAuth2ClientCredentialConfiguration.RoleArn' },
   { type: 'AWS::QBusiness::Retriever', paths: 'RoleArn' },
   { type: 'AWS::QBusiness::WebExperience', paths: 'IdentityProviderConfiguration.OpenIDConnectConfiguration.SecretsRole RoleArn' },
-  // #8732: `DomainIAMRoleName` on a Cloud Control create, twice; a later attempt passed.
   { type: 'AWS::RDS::DBCluster', paths: 'AssociatedRoles[].RoleArn DomainIAMRoleName MonitoringRoleArn', refusals: ['IAM role provided is not valid, please check that the role exists and has the correct policies (Service: Rds, Status Code: 400)'] },
   { type: 'AWS::RDS::DBProxy', paths: 'RoleArn' },
   { type: 'AWS::RUM::AppMonitor', paths: 'AppMonitorConfiguration.GuestRoleArn AppMonitorConfiguration.MetricDestinations[].IamRoleArn' },
   { type: 'AWS::Redshift::Cluster', paths: 'IamRoles[]' },
   { type: 'AWS::Redshift::ScheduledAction', paths: 'IamRole', refusals: [`The IAM role ${ARN} is not valid. The IAM role must delegate access to Amazon Redshift scheduler. (Service: Redshift, Status Code: 400)`] },
   { type: 'AWS::RedshiftServerless::Namespace', paths: 'DefaultIamRoleArn IamRoles[] Namespace.DefaultIamRoleArn Namespace.IamRoles[]' },
-  // #8241 (reached through the spec): `PermissionModel.InvokerRoleName` unmeasured.
+  // `PermissionModel.InvokerRoleName` is unmeasured.
   { type: 'AWS::ResilienceHub::App', paths: 'PermissionModel.CrossAccountRoleArns[] PermissionModel.InvokerRoleName' },
   { type: 'AWS::RolesAnywhere::Profile', paths: 'RoleArns[]' },
   { type: 'AWS::S3::Bucket', paths: 'MetadataConfiguration.AnnotationTableConfiguration.Role ReplicationConfiguration.Role' },
   { type: 'AWS::S3Files::FileSystem', paths: 'RoleArn' },
   { type: 'AWS::S3Tables::TableBucket', paths: 'ReplicationConfiguration.Role' },
   { type: 'AWS::SES::ConfigurationSetEventDestination', paths: 'EventDestination.KinesisFirehoseDestination.IAMRoleARN', refusals: [`Could not assume IAM role ${ARN}. (Service: SesV2, Status Code: 400)`] },
-  // #8460 (a schema refresh added the Reply action): `Rules[].Actions[].Reply.RoleArn` unmeasured.
+  // `Rules[].Actions[].Reply.RoleArn` is unmeasured.
   { type: 'AWS::SES::MailManagerRuleSet', paths: 'Rules[].Actions[].Bounce.RoleArn Rules[].Actions[].DeliverToMailbox.RoleArn Rules[].Actions[].DeliverToQBusiness.RoleArn Rules[].Actions[].InvokeLambda.RoleArn Rules[].Actions[].PublishToSns.RoleArn Rules[].Actions[].Reply.RoleArn Rules[].Actions[].Send.RoleArn Rules[].Actions[].WriteToS3.RoleArn' },
   { type: 'AWS::SES::ReceiptRule', paths: 'Rule.Actions[].ConnectAction.IAMRoleARN Rule.Actions[].S3Action.IamRoleArn', refusals: [`Could not assume the provided IAM Role. (Service: Ses, Status Code: 400)`] },
   { type: 'AWS::SMSVOICE::ConfigurationSet', paths: 'EventDestinations[].CloudWatchLogsDestination.IamRoleArn EventDestinations[].KinesisFirehoseDestination.IamRoleArn' },
@@ -492,7 +422,7 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::Scheduler::Schedule', paths: 'Target.RoleArn', anchors: ["execution role"], cadence: 'iam' },
   { type: 'AWS::SecurityAgent::AgentSpace', paths: 'AwsResources.IamRoles[]' },
   { type: 'AWS::SecurityAgent::Application', paths: 'RoleArn' },
-  // #8241 (reached through the spec): `LocalRoleName` unmeasured.
+  // `LocalRoleName` is unmeasured.
   { type: 'AWS::ServiceCatalog::LaunchRoleConstraint', paths: 'LocalRoleName RoleArn' },
   { type: 'AWS::ServiceCatalog::StackSetConstraint', paths: 'AdminRole ExecutionRole' },
   { type: 'AWS::Synthetics::Canary', paths: 'ExecutionRoleArn' },
@@ -504,13 +434,6 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::Transfer::User', paths: 'Role' },
 ];
 
-/**
- * Paths the walks reach that are not an IAM role at all, read from the
- * registry schema's descriptions and enums by the #8059 audit and from the
- * spec's documentation by #8241: nothing to create against a seconds-old role.
- * The population drops them; each must still be a walked path, and a type's
- * other role paths stay in the ledger.
- */
 const NOT_A_ROLE: Readonly<Record<string, { readonly paths: string; readonly is: string }>> = {
   'AWS::AmazonMQ::Broker': { paths: 'LdapServerMetadata.RoleName LdapServerMetadata.UserRoleName', is: 'an LDAP role or group name' },
   'AWS::Bedrock::Prompt': { paths: 'Variants[].TemplateConfiguration.Chat.Messages[].Role', is: 'a chat message role (user / assistant)' },
@@ -548,34 +471,11 @@ function registryTypes(): Record<string, ScalarTree> {
   return parsed.types;
 }
 
-/**
- * A key naming a role, or a list of roles (`Role`, `RoleArn`, `RoleName`,
- * `IamRoles`, `RoleArns`, `ExecutionRoleARN`,
- * `IamRoleForIdentityCenterApplicationArn`),
- * or a property that takes a role under
- * another name (API Gateway's `Credentials` / `CredentialsArn`, Cognito's
- * `SnsCallerArn`).
- *
- * A role property named otherwise, or one the snapshot does not type as a
- * single string scalar (`'s'`), is reached by {@link specRolePaths}.
- */
 const ROLE_KEY = /(roles?(arns?|names?)?|role\w*arns?|credentials(arn)?|callerarn)$/i;
 
-/**
- * A consumer reached through an instance profile rather than a role property
- * (`AWS::EC2::Instance` `IamInstanceProfile`, ImageBuilder's
- * `InstanceProfileName`, Batch's `Ec2InstanceProfileArn`), and the `Arn` /
- * `Name` members of an `IamInstanceProfile` struct (`AWS::EC2::LaunchTemplate`).
- * The profile wraps a role, so the service checks the role's propagation
- * through it (EMR's `Invalid InstanceProfile` row).
- *
- * Not matched: a type's own name (`AWS::IAM::InstanceProfile`'s
- * `InstanceProfileName`), and the `AWS::DMS::` namespace, whose "instance
- * profile" is a DMS resource (`AWS::DMS::InstanceProfile`), not an IAM one.
- */
+/** An `AWS::DMS::` "instance profile" is a DMS resource, not an IAM one. */
 const INSTANCE_PROFILE_KEY = /instanceprofile(arn|name)?$/i;
 
-/** Whether a string-typed leaf names a role or an instance profile. */
 function namesRole(type: string, key: string, parentKey: string, topLevel: boolean): boolean {
   if (topLevel && isOwnName(type, key)) return false;
   if (ROLE_KEY.test(key)) return true;
@@ -583,25 +483,14 @@ function namesRole(type: string, key: string, parentKey: string, topLevel: boole
   return INSTANCE_PROFILE_KEY.test(key) || (/^(arn|name)$/i.test(key) && INSTANCE_PROFILE_KEY.test(parentKey));
 }
 
-/** A type's own name or ARN property (`AWS::IAM::Role` `RoleName`), never a consumer's. */
 function isOwnName(type: string, key: string): boolean {
   const own = type.split('::')[2]!;
   return key === own || key === `${own}Name` || key === `${own}Arn`;
 }
 
-/**
- * The spec's own signals for a role-valued property, whatever its name
- * (go-to-k/cdkd#8241): a `relationshipRefs` entry naming an IAM role or
- * instance profile, or documentation that OPENS by describing the value as a
- * role ("The ARN of the IAM role ...", "The name of the IAM role ...",
- * "Existing AWS IAM role name ..."). Anchored at the start so a property that
- * merely mentions a role in passing ("the role must have permission to ...")
- * stays out; a description that opens on a role and is not one (DynamoDB's
- * `KeyType`, "the role that this key attribute will assume") is a
- * {@link NOT_A_ROLE} path.
- */
 const ROLE_REF = /^AWS::IAM::(Role|InstanceProfile)$/;
 const PRINCIPAL_KEY = /principals?(arns?|ids?)?$/i;
+// Anchored at the start so a description that only mentions a role in passing does not match.
 const ROLE_DOC = new RegExp(
   String.raw`^\W*(specifies |identifies |contains |provides )?` +
     String.raw`(the |an? |one or more |a list of |list of |array of )?` +
@@ -638,20 +527,11 @@ function loadSpec(): SpecDb {
   return loadAwsServiceSpecSync();
 }
 
-/**
- * Every string-valued property path of every spec resource type that the
- * spec marks as a role ({@link ROLE_REF}, {@link ROLE_DOC}) or whose name
- * {@link namesRole} matches, in the snapshot's path notation. This reaches
- * the role properties the snapshot walk cannot: one whose name the patterns
- * miss (`AWS::EC2::FlowLog` `DeliverLogsPermissionArn`), and one of a type
- * the snapshot lacks (a type whose registry schema leaves properties untyped).
- */
 function specRolePaths(spec: SpecDb): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const resource of spec.all('resource')) {
     const type = resource.cloudFormationType;
-    // A SAM type is expanded by its transform (cdkd's macro expansion) into
-    // the types it stands for, which are what a deploy creates.
+    // SAM types are skipped: the transform expands them into the types a deploy actually creates.
     if (type.startsWith('AWS::Serverless::')) continue;
     const found: string[] = [];
     const visit = (
@@ -666,8 +546,6 @@ function specRolePaths(spec: SpecDb): Map<string, string[]> {
           !(prefix === '' && isOwnName(type, key)) &&
           ((prop.relationshipRefs ?? []).some((ref) => ROLE_REF.test(ref.cloudFormationType)) ||
             ROLE_DOC.test(prop.documentation ?? ''));
-        // A principal the documentation says may be an IAM role: a resource
-        // policy or grant naming a role (EKS `PrincipalArn`, Lambda `Principal`).
         const principal = PRINCIPAL_KEY.test(key) && /\bIAM\b[^.]*\broles?\b/i.test(prop.documentation ?? '');
         const named = principal || namesRole(type, key, parentKey, prefix === '');
         const leaf = (t: SpecType, path: string): void => {
@@ -687,18 +565,12 @@ function specRolePaths(spec: SpecDb): Map<string, string[]> {
   return out;
 }
 
-/**
- * Every string-typed property path whose key names a role or an instance
- * profile, `[]` / `{}` for an array or map item (a list of role ARNs is
- * `Key[]`).
- */
 function rolePaths(type: string, node: ScalarTree): string[] {
   const out: string[] = [];
   const walk = (n: ScalarTree, prefix: string, parentKey: string, grandKey: string): void => {
     for (const [key, value] of Object.entries(n)) {
       const isItem = key === '[]' || key === '{}';
       const path = isItem ? `${prefix}${key}` : prefix ? `${prefix}.${key}` : key;
-      // An item takes the name of the property holding it.
       const named = isItem ? parentKey : key;
       const holder = isItem ? grandKey : parentKey;
       if (typeof value !== 'string') walk(value, path, named, holder);
@@ -720,18 +592,12 @@ function readBaseline(): Map<string, string> {
   return rows;
 }
 
-/**
- * The ledger's population: each provisionable type's role paths from the
- * snapshot walk and the spec walk together, minus its {@link NOT_A_ROLE} paths. `raw` keeps
- * those, for the check that each NOT_A_ROLE path is still a candidate.
- */
 function derivePopulation(
   types: Record<string, ScalarTree>,
   spec: Map<string, string[]>
 ): { raw: Map<string, string[]>; population: Map<string, string> } {
   const raw = new Map<string, string[]>();
   for (const type of [...new Set([...Object.keys(types), ...spec.keys()])].sort()) {
-    // cdkd refuses a non-provisionable type before any create.
     if (isNonProvisionable(type)) continue;
     const paths = new Set([...(types[type] ? rolePaths(type, types[type]) : []), ...(spec.get(type) ?? [])]);
     if (paths.size > 0) raw.set(type, [...paths].sort());
@@ -756,64 +622,45 @@ describe('fresh-role consumer ledger (#8049)', () => {
   );
 
   it('derives a population that holds the known role consumers', () => {
-    // A vacuity guard on the walk: these three carry a role at the top level,
-    // inside an array, and inside a nested struct.
     expect(population.get('AWS::AutoScaling::LifecycleHook')).toBe('RoleARN');
     expect(population.get('AWS::AutoScaling::AutoScalingGroup')).toContain(
       'LifecycleHookSpecificationList[].RoleARN'
     );
     expect(population.get('AWS::DataSync::LocationS3')).toBe('S3Config.BucketAccessRoleArn');
-    // A list of role ARNs, and a role under another name.
     expect(population.get('AWS::Redshift::Cluster')).toContain('IamRoles[]');
     expect(population.get('AWS::Cognito::UserPool')).toContain('SmsConfiguration.SnsCallerArn');
-    // Instance-profile consumers: a bare key, and an `IamInstanceProfile` struct.
     expect(population.get('AWS::EC2::Instance')).toBe('IamInstanceProfile');
     expect(population.get('AWS::EC2::LaunchTemplate')).toBe(
       'LaunchTemplateData.IamInstanceProfile.Arn LaunchTemplateData.IamInstanceProfile.Name'
     );
     expect(population.get('AWS::ImageBuilder::InfrastructureConfiguration')).toBe('InstanceProfileName');
-    // Not a consumer: the profile's own name, and a DMS (not IAM) profile.
     expect(population.get('AWS::IAM::InstanceProfile')).toBe('Roles[]');
     expect(population.get('AWS::DMS::MigrationProject')).not.toContain('InstanceProfile');
-    // A role path off the snapshot (an untyped map of role ARNs), reached
-    // through the spec.
     expect(nameOnly.has('AWS::Cognito::IdentityPoolRoleAttachment')).toBe(false);
     expect(population.get('AWS::Cognito::IdentityPoolRoleAttachment')).toContain('Roles{}');
     expect(population.size).toBeGreaterThan(100);
   });
 
   it('reaches, through the spec, role paths the name patterns and the snapshot miss (#8241)', () => {
-    // A `relationshipRefs` entry naming `AWS::IAM::Role`, under a name no
-    // pattern matches.
     expect(population.get('AWS::EC2::FlowLog')).toContain('DeliverLogsPermissionArn');
     expect(population.get('AWS::OpenSearchService::Domain')).toContain(
       'AdvancedSecurityOptions.MasterUserOptions.MasterUserARN'
     );
-    // Documentation that opens on a role: a role name, and a role ARN whose
-    // name ends past the pattern.
     expect(population.get('AWS::RDS::DBInstance')).toContain('DomainIAMRoleName');
     expect(population.get('AWS::IoT::MitigationAction')).toContain(
       'ActionParams.EnableIoTLoggingParams.RoleArnForLogging'
     );
-    // A type the registry snapshot lacks (its schema leaves properties
-    // untyped), and a snapshot type whose role path the snapshot does not type.
     expect(Object.keys(types)).not.toContain('AWS::IoTEvents::DetectorModel');
     expect(population.get('AWS::IoTEvents::DetectorModel')).toBe('RoleArn');
     expect(nameOnly.get('AWS::AppConfig::Extension')).toBeUndefined();
     expect(population.get('AWS::AppConfig::Extension')).toBe('Actions{}[].RoleArn');
-    // A principal documented as possibly an IAM role.
     expect(population.get('AWS::EKS::AccessEntry')).toContain('PrincipalArn');
-    // An `Id` principal key, and a doc naming roles among other IAM principals.
     expect(population.get('AWS::CloudWatch::DomainAccessGrantForOrganization')).toBe('Principal.PrincipalId');
     expect(population.get('AWS::ServiceCatalog::PortfolioPrincipalAssociation')).toBe('PrincipalARN');
-    // A type cdkd refuses as non-provisionable creates nothing.
     expect(specPaths.get('AWS::MediaLive::Channel')).toContain('RoleArn');
     expect(population.has('AWS::MediaLive::Channel')).toBe(false);
-    // The type's own name, and a SAM type the transform expands before a create.
     expect(raw.get('AWS::IAM::Role') ?? []).not.toContain('RoleName');
     expect([...raw.keys()].filter((type) => type.startsWith('AWS::Serverless::'))).toEqual([]);
-    // The widening, as floors: every path the name walk finds is still found,
-    // and the spec adds paths beyond it.
     const lost = [...nameOnly].flatMap(([type, paths]) =>
       paths.filter((path) => !(raw.get(type) ?? []).includes(path)).map((path) => `${type} ${path}`)
     );
@@ -826,7 +673,6 @@ describe('fresh-role consumer ledger (#8049)', () => {
   it('names each measured type once, and only types the registry knows', () => {
     const seen = MEASURED.map((row) => row.type);
     expect(new Set(seen).size).toBe(seen.length);
-    // A type the snapshot lacks is measurable too, once the spec knows it.
     for (const type of seen) expect(type in types || specPaths.has(type)).toBe(true);
   });
 
@@ -845,7 +691,6 @@ describe('fresh-role consumer ledger (#8049)', () => {
   const refusals = MEASURED.flatMap((row) => (row.refusals ?? []).map((refusal) => [row.type, refusal] as const));
 
   it('carries the #8059 refusals', () => {
-    // A vacuity floor on the rows the shapes were written for.
     expect(refusals.length).toBeGreaterThanOrEqual(39);
   });
 
@@ -855,9 +700,6 @@ describe('fresh-role consumer ledger (#8049)', () => {
     expect(isIamPropagationError(message) || isFreshRoleRefusalError(message)).toBe(true);
   });
 
-  // The entry point the deploy engine takes: `withRetry` retries the refusal on
-  // the dense IAM-propagation grid (its debug line carries the propagation
-  // budget), then lets the create through.
   it.each(refusals)('%s: withRetry retries "%s" until the create succeeds', async (_type, refusal) => {
     const logger = { debug: vi.fn(), warn: vi.fn() };
     let calls = 0;
@@ -877,9 +719,6 @@ describe('fresh-role consumer ledger (#8049)', () => {
     expect(opaque.length).toBeGreaterThanOrEqual(4);
   });
 
-  // go-to-k/cdkd#8106: retried on provenance alone. A fresh principal retries
-  // the measured failure until the create succeeds; an older one, or none,
-  // fails on the first attempt.
   const ccFailure = (code: string, text: string): Error =>
     Object.assign(new Error(`CREATE failed for R: ${text}`), {
       name: 'CloudControlOperationFailedError',
@@ -922,7 +761,6 @@ describe('fresh-role consumer ledger (#8049)', () => {
     '%s: "%s" is retried (%s cadence)',
     (_type, anchor, cadence) => {
       expect(RETRYABLE_ERROR_MESSAGE_PATTERNS).toContain(anchor);
-      // The anchor inside a service-shaped sentence, as AWS relays it.
       const message = `CREATE failed for R: ${anchor} arn:aws:iam::111122223333:role/R. (Service: X, Status Code: 400)`;
       expect(isRetryableTransientError(new Error(message), message)).toBe(true);
       expect(IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS.includes(anchor)).toBe(cadence === 'iam');
@@ -948,12 +786,8 @@ describe('fresh-role consumer ledger (#8049)', () => {
   });
 
   it('only shrinks the baseline', () => {
-    // The ratchet's ceiling: a literal, lowered when a line leaves. A type a
-    // registry or spec refresh adds is measured or recorded in NOT_A_ROLE;
-    // raising the ceiling instead is a decision its PR body states, for a type
-    // no one can create here (go-to-k/cdkd#8241).
-    // Equal, not at most: a measurement lowers the literal in the same PR, so
-    // the slot it frees cannot be reused silently.
+    // Equal, not at most: measuring a type must also lower the ceiling, or the freed slot is
+    // reused silently. Raising it needs a reason in the PR body.
     expect(readBaseline().size, `set BASELINE_CEILING to ${readBaseline().size}`).toBe(BASELINE_CEILING);
   });
 });

@@ -1,75 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd S3 sub-config REMOVAL semantics integ (issue #1466).
-#
-# An `AWS::S3::Bucket` declaring four sub-configs that all used to sit on the
-# provider's unconditional "always-PUT" path. Removing one from the template
-# was a silent no-op: the guarded `if (properties['X'])` branch never ran, the
-# old value survived on the real bucket, `cdkd deploy` printed `updated` and
-# `cdkd drift` printed `no drift` -- no command surfaced the difference.
-#
-# The expected post-removal state is NOT uniform. Each verdict below was pinned
-# by a live CloudFormation A/B on this same template pair (see the issue):
-#   VersioningConfiguration        -> CFn SUSPENDS
-#   OwnershipControls              -> CFn DELETES
-#   BucketEncryption               -> CFn RESETS to the SSE-S3 (AES256) default
-#   PublicAccessBlockConfiguration -> CFn KEEPS it (cdkd already at parity)
-#   AccelerateConfiguration        -> CFn KEEPS it (go-to-k/cdkd#7506)
-#
-# The PublicAccessBlock row is the guard against over-fixing: it looks identical
-# to the other three in the provider source, so asserting that it SURVIVES is
-# what stops a later "consistency" refactor turning correct behavior into a
-# divergence.
-#
-# Phases:
-#   1. Deploy baseline; assert all four sub-configs reached AWS.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (all four REMOVED from the
-#      template). Assert versioning Suspended, ownership controls gone,
-#      encryption reset to AES256, PAB unchanged, and the bucket NOT replaced.
-#      Every one of the first three assertions FAILS against the pre-fix binary.
-#   3. go-to-k/cdkd#2762: a second bucket takes each of the phases above on the
-#      SDK route (a Cloud Control run would pass every value assertion, so the
-#      record's provisionedBy is asserted too). Phase 1 names it from its
-#      prefix, turns ABAC on and creates its S3 Metadata configuration. Phase 2
-#      re-tags it with ABAC on, which only S3 Control accepts, and updates the
-#      journal and inventory tables. Phase 2c removes ABAC and the configuration
-#      and Phase 2d drives drift over both, undeclared. Phase 2e re-adds it over
-#      the tables S3 kept, which must warn and complete. Destroy then runs with
-#      ABAC on and a live configuration, and cleanup deletes the tables. An
-#      annotation table takes its role and a role update throughout.
-#   4. go-to-k/cdkd#7461: the first bucket also declares DefaultStorageClass
-#      INTELLIGENT_TIERING on the SDK route (its provisionedBy is asserted, as
-#      a Cloud Control run would pass every value assertion). Phase 1b drives
-#      drift over it while declared, Phase 2's removal must reset it to
-#      STANDARD as CloudFormation does, and Phase 2d drives drift over it
-#      undeclared. The value is read through storage-class.mjs: the AWS CLI may
-#      not model the API.
-#   5. go-to-k/cdkd#7506: the first bucket also declares AccelerateConfiguration
-#      Enabled; Phase 2's removal must keep it Enabled, as CloudFormation does.
-#      Phase 2r adds it back as Suspended beside a queue SQS refuses (created
-#      after the bucket), so the deploy fails and rolls back; the rollback must
-#      put back Enabled from the restored record's observed snapshot, which a
-#      blind reset would leave Suspended.
-#   6. Destroy; assert the bucket is gone and the state file is removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# A pager invoked non-interactively is a route to a hang.
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -90,13 +24,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
-# S3 propagates a DeleteBucket to HeadBucket asynchronously: a probe issued
-# immediately after a successful delete can still answer 200 for a few seconds.
-# Retry on a bounded schedule instead of asserting once. This does NOT weaken
-# leak detection -- a bucket that never disappears still FAILs, and gone_probe
-# still hard-fails on any non-not-found probe error.
+# S3 propagates DeleteBucket to HeadBucket asynchronously, so retry the gone-probe.
 assert_gone_eventually() { # usage: assert_gone_eventually "<desc>" aws s3api head-bucket ...
   local desc="$1"; shift
   local attempt
@@ -120,9 +49,6 @@ BUCKET_NAME="cdkd-subconfig-removal-${ACCOUNT_ID}"
 METADATA_BUCKET="cdkd-2762-metadata-${ACCOUNT_ID}-${REGION}-an"
 TABLE_BUCKET_ARN="arn:aws:s3tables:${REGION}:${ACCOUNT_ID}:bucket/aws-s3"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -166,7 +92,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy baseline (all four sub-configs present) ---------------
 echo "==> Phase 1: deploy bucket with versioning + ownership + encryption + PAB"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -212,7 +137,6 @@ if [ "${ACCEL_P1}" != "Enabled" ]; then
 fi
 echo "    baseline applied: versioning=Enabled ownership=BucketOwnerPreferred sse=aws:kms pab=True accelerate=Enabled"
 
-# go-to-k/cdkd#2762: the prefix names the bucket, on the SDK route.
 metadata_record() {
   node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --stack-region "${REGION}" --json | jq -r "$1"
@@ -235,8 +159,7 @@ assert_equals() { # usage: assert_equals "<what>" <expected> <actual>
     exit 1
   fi
 }
-# The paths drift reports on the bucket, so a phase proves ITS property moved;
-# an exit code of 1 is also what a general failure gives.
+# Assert the drifted paths, not only the exit code: a general failure also exits 1.
 drift_paths() {
   node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --stack-region "${REGION}" --json 2>/dev/null \
@@ -251,7 +174,6 @@ assert_drift_path() { # usage: assert_drift_path "<what>" <path>
     *) echo "FAIL: $1: drift reports [${paths}], not $2" >&2; exit 1 ;;
   esac
 }
-# go-to-k/cdkd#7461: SubconfigBucket's route and its DefaultStorageClass.
 assert_subconfig_sdk_route() {
   local by
   by="$(metadata_record '.state.resources.SubconfigBucket.provisionedBy // "<absent>"')"
@@ -286,9 +208,6 @@ assert_equals "the Fn::GetAtt journal table ARN output" "${JOURNAL_ARN}" \
   "$(metadata_record '.state.outputs.JournalTableArn')"
 echo "    prefix-named bucket on the SDK route, ABAC on, journal table ${JOURNAL_ARN}"
 
-# --- Phase 1a: enable the annotation table (go-to-k/cdkd#2762) ---------------
-# S3 fails the table for good when it cannot assume the role yet, and Phase 1
-# only just created it, so this waits for IAM before the update enables it.
 echo "==> Phase 1a: enable the annotation table once its role has propagated"
 sleep 20
 CDKD_TEST_ANNOTATION=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -306,13 +225,8 @@ assert_annotation_healthy() { # usage: assert_annotation_healthy <output key of 
 assert_annotation_healthy AnnotationRoleAArn
 echo "    annotation table enabled"
 
-# --- Phase 1b: drift must SURFACE a console-side ownership change ----------
-# This is the assertion that actually exercises the GetBucketOwnershipControls
-# read added by issue #1466. It has to run HERE, while state still declares
-# OwnershipControls: the drift comparator only descends into keys present in
-# state, so the same check after the Phase 2 removal would pass even with no
-# read wired at all (i.e. it would be vacuous). Pre-#1466 the provider had no
-# Get for this property, so drift could not see the change and exited 0.
+# Must run while state still declares OwnershipControls: drift only compares keys present in
+# state, so after the removal phase this check is vacuous.
 echo "==> Phase 1b: out-of-band ownership change must be detected as drift"
 aws s3api put-bucket-ownership-controls --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --ownership-controls 'Rules=[{ObjectOwnership=BucketOwnerEnforced}]'
@@ -326,7 +240,6 @@ if [ "${DRIFT_RC}" -ne 1 ]; then
 fi
 echo "    drift detected the console-side ownership change (exit 1)"
 
-# go-to-k/cdkd#2762: the same for the two new readbacks, on a clean baseline.
 echo "==> Phase 1b: out-of-band ABAC change must be detected as drift"
 aws s3api put-bucket-ownership-controls --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --ownership-controls 'Rules=[{ObjectOwnership=BucketOwnerPreferred}]'
@@ -349,15 +262,11 @@ storage_class put STANDARD
 assert_drift_path "an out-of-band DefaultStorageClass change" DefaultStorageClass
 storage_class put INTELLIGENT_TIERING
 
-# Restore so Phase 2 starts from the declared baseline again.
 aws s3api put-bucket-ownership-controls --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --ownership-controls 'Rules=[{ObjectOwnership=BucketOwnerPreferred}]'
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
 echo "    restored; drift clean again"
 
-# --- Phase 2: remove every sub-config from the template --------------------
-# This is the phase the fix exists for. Against the pre-fix binary the first
-# three assertions FAIL (old values survive) while cdkd still reports success.
 echo "==> Phase 2: redeploy with all four sub-configs REMOVED from the template"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -370,7 +279,6 @@ if [ "${BUCKET_ID_P2}" != "${BUCKET_ID_P1}" ]; then
 fi
 echo "    bucket not replaced (in-place update)"
 
-# Versioning: CFn suspends. Pre-fix this stayed 'Enabled'.
 VERSIONING_P2="$(aws s3api get-bucket-versioning --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --query 'Status' --output text)"
 if [ "${VERSIONING_P2}" != "Suspended" ]; then
@@ -379,13 +287,10 @@ if [ "${VERSIONING_P2}" != "Suspended" ]; then
 fi
 echo "    VersioningConfiguration removed -> Suspended"
 
-# OwnershipControls: CFn deletes the block outright. Pre-fix it survived.
 assert_gone "removing OwnershipControls must delete the block (CFn parity), but it is still present" \
   aws s3api get-bucket-ownership-controls --bucket "${BUCKET_NAME}" --region "${REGION}"
 echo "    OwnershipControls removed -> deleted"
 
-# BucketEncryption: CFn resets to the SSE-S3 default. Pre-fix it stayed
-# aws:kms, which also means the user keeps paying KMS request charges.
 SSE_ALGO_P2="$(aws s3api get-bucket-encryption --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --query 'ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm' \
   --output text)"
@@ -395,9 +300,6 @@ if [ "${SSE_ALGO_P2}" != "AES256" ]; then
 fi
 echo "    BucketEncryption removed -> reset to AES256"
 
-# PublicAccessBlock: VERIFIED PARITY -- CloudFormation keeps it too, so cdkd
-# must NOT delete it. This assertion exists to stop an over-eager "make them
-# all consistent" refactor from introducing a divergence.
 PAB_P2="$(aws s3api get-public-access-block --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --query 'PublicAccessBlockConfiguration.BlockPublicAcls' --output text)"
 if [ "${PAB_P2}" != "True" ]; then
@@ -410,21 +312,15 @@ accelerate_status() {
   aws s3api get-bucket-accelerate-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
     --query 'Status' --output text
 }
-# go-to-k/cdkd#7506: CFn keeps a removed AccelerateConfiguration (measured A/B).
-# Pre-fix cdkd sent Suspended. The versioning / encryption resets above prove
-# this same update ran.
 assert_equals "removing AccelerateConfiguration must keep it (CFn parity, #7506)" Enabled \
   "$(accelerate_status)"
 echo "    AccelerateConfiguration removed -> retained Enabled (CFn parity)"
 
-# go-to-k/cdkd#7461: CFn resets a removed DefaultStorageClass to STANDARD.
 assert_subconfig_sdk_route "Phase 2"
 SC_P2="$(storage_class get)"
 assert_equals "removing DefaultStorageClass must reset it (CFn parity)" STANDARD "${SC_P2}"
 echo "    DefaultStorageClass removed -> reset to STANDARD"
 
-# go-to-k/cdkd#2762: S3 refuses PutBucketTagging while ABAC is on, so the tag
-# change had to go through S3 Control; the tables took their own update calls.
 assert_sdk_route "Phase 2"
 assert_equals "MetadataBucket not replaced" "${METADATA_BUCKET}" \
   "$(metadata_record '.state.resources.MetadataBucket.physicalId')"
@@ -440,16 +336,10 @@ case "$(metadata_field 'InventoryTableConfigurationResult.TableArn')" in
 esac
 echo "    ABAC bucket re-tagged, journal and inventory tables updated"
 
-# The read side must now see ownership controls, otherwise drift stays blind to
-# exactly the property this issue fixed. A clean drift here proves state and
-# AWS agree AFTER the removal round-trip.
 echo "==> Phase 2b: drift must be clean after the removal update"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
 echo "    drift clean"
 
-# --- Phase 2r: a rollback puts back the kept acceleration (go-to-k/cdkd#7506) --
-# The state record no longer names AccelerateConfiguration, so only its
-# observed snapshot says it was Enabled before this failing deploy.
 echo "==> Phase 2r: add AccelerateConfiguration Suspended beside a queue SQS refuses (expect a rollback)"
 DEPLOY_2R_LOG="$(mktemp)"
 if CDKD_TEST_UPDATE=true CDKD_TEST_ACCEL_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -458,9 +348,6 @@ if CDKD_TEST_UPDATE=true CDKD_TEST_ACCEL_ROLLBACK=true node "${LOCAL_DIST}" depl
   tail -30 "${DEPLOY_2R_LOG}" >&2
   exit 1
 fi
-# The forward update and the rollback both wrote acceleration (cdkd's debug
-# line in applyAccelerateConfiguration), the deploy failed on the queue, and it
-# rolled back.
 ACCEL_PUTS="$(grep -cF "Applied accelerate configuration to bucket" "${DEPLOY_2R_LOG}" || true)"
 [ "${ACCEL_PUTS}" -ge 2 ] ||
   { echo "FAIL: expected the forward and the rollback accelerate write, saw ${ACCEL_PUTS}. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
@@ -468,8 +355,8 @@ grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${DEPLOY_2R_LOG}
   { echo "FAIL: no failure line names DoomedQueue. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
 grep -qiF "rollback completed" "${DEPLOY_2R_LOG}" ||
   { echo "FAIL: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1; }
-# "Rollback completed." prints even when a rollback op failed; that case
-# names its failures, so refuse it here. The live read below is the proof.
+# "Rollback completed." prints even when a rollback op failed, so also refuse the failure
+# messages.
 if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed" "${DEPLOY_2R_LOG}"; then
   echo "FAIL: the rollback reported failed operations. Tail:" >&2; tail -30 "${DEPLOY_2R_LOG}" >&2; exit 1
 fi
@@ -479,14 +366,11 @@ assert_equals "the rollback must put back the pre-deploy acceleration (#7506)" E
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
 echo "    rolled back to Enabled, drift clean"
 
-# --- Phase 2c: remove ABAC and the metadata configuration (go-to-k/cdkd#2762) --
-# CloudFormation sets AbacStatus back to Disabled and deletes the configuration.
 echo "==> Phase 2c: redeploy with AbacStatus and MetadataConfiguration removed"
 CDKD_TEST_UPDATE=true CDKD_TEST_METADATA_REMOVED=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_sdk_route "Phase 2c"
 assert_equals "AbacStatus after removal" Disabled "$(abac_status)"
-# ABAC went off in this same deploy: PutBucketTagging only works after it.
 assert_equals "tag written as ABAC went off" abac-off "$(aws s3api get-bucket-tagging \
   --bucket "${METADATA_BUCKET}" --region "${REGION}" \
   --query "TagSet[?Key=='cdkd-2762'].Value | [0]" --output text)"
@@ -495,8 +379,6 @@ assert_gone_eventually "removing MetadataConfiguration must delete it" \
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
 echo "    both removed, drift clean"
 
-# Both are read back only away from their default, so this is the path a
-# baseline with neither key depends on.
 echo "==> Phase 2d: an undeclared AbacStatus turned on out of band is drift"
 aws s3api put-bucket-abac --bucket "${METADATA_BUCKET}" --region "${REGION}" \
   --abac-status Status=Enabled
@@ -512,16 +394,11 @@ aws s3api delete-bucket-metadata-configuration --bucket "${METADATA_BUCKET}" --r
 assert_gone_eventually "the out-of-band MetadataConfiguration is still there" \
   aws s3api get-bucket-metadata-configuration --bucket "${METADATA_BUCKET}" --region "${REGION}"
 
-# go-to-k/cdkd#7461: read back only away from STANDARD, like the two above.
 echo "==> Phase 2d: an undeclared DefaultStorageClass changed out of band is drift"
 storage_class put INTELLIGENT_TIERING
 assert_drift_path "an undeclared DefaultStorageClass changed" DefaultStorageClass
 storage_class put STANDARD
 
-# --- Phase 2e: re-add over the tables the removal left (go-to-k/cdkd#2762) -----
-# S3 accepts it and fails the tables; CloudFormation completes, on a create and
-# on an update, so cdkd must too, and name the cause. It also leaves ABAC on and
-# a configuration live for the destroy below.
 echo "==> Phase 2e: re-adding MetadataConfiguration over its leftover tables"
 DEPLOY_2E_LOG="$(mktemp)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -536,7 +413,6 @@ assert_equals "journal table state over a leftover table" FAILED \
 assert_equals "AbacStatus after the re-add" Enabled "$(abac_status)"
 echo "    deploy continued and named the failed table"
 
-# --- Phase 3: destroy ------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -550,7 +426,7 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    state file removed"
 
-# Destroy leaves S3 Metadata's tables, as CloudFormation does.
+# Destroy leaves S3 Metadata tables, as CloudFormation does; cleanup deletes them.
 cleanup
 for table in journal inventory annotation; do
   assert_gone "S3 Metadata table ${table} still exists after cleanup" \

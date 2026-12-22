@@ -14,41 +14,14 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as kms from 'aws-cdk-lib/aws-kms';
 
-/**
- * Composite (complex) stack example
- *
- * Tests many diverse resource types in a single stack to find
- * unsupported resources in cdkd. Target: 20+ resources including
- * auto-generated IAM roles and policies.
- *
- * Resource types included:
- * - AWS::S3::Bucket
- * - AWS::DynamoDB::Table
- * - AWS::SQS::Queue (x2 - primary + DLQ)
- * - AWS::SNS::Topic
- * - AWS::SNS::Subscription
- * - AWS::Lambda::Function
- * - AWS::Lambda::Url
- * - AWS::IAM::Role (custom)
- * - AWS::Logs::LogGroup
- * - AWS::CloudWatch::Alarm
- * - AWS::SecretsManager::Secret
- * - AWS::SSM::Parameter
- * - AWS::KMS::Key
- * - AWS::KMS::Alias
- * - Auto-generated IAM roles/policies for Lambda
- * - CfnOutputs
- */
+// covers: AWS::KMS::Alias
+// covers: AWS::KMS::Key
+// covers: AWS::Lambda::Url
+// covers: AWS::SNS::Subscription
 export class CompositeStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // KMS Key removed for benchmark (adds ~60s due to CC API polling)
-    // To re-enable: uncomment and add back CfnOutput below
-
-    // ========================================
-    // S3 Bucket
-    // ========================================
     const bucket = new s3.Bucket(this, 'CompositeDataBucket', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: false,
@@ -56,9 +29,6 @@ export class CompositeStack extends cdk.Stack {
       versioned: true,
     });
 
-    // ========================================
-    // DynamoDB Table
-    // ========================================
     const table = new dynamodb.Table(this, 'CompositeItemsTable', {
       partitionKey: {
         name: 'pk',
@@ -72,9 +42,6 @@ export class CompositeStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // ========================================
-    // SQS Dead Letter Queue + Primary Queue
-    // ========================================
     const dlq = new sqs.Queue(this, 'CompositeDLQ', {
       retentionPeriod: cdk.Duration.days(14),
     });
@@ -87,9 +54,6 @@ export class CompositeStack extends cdk.Stack {
       },
     });
 
-    // ========================================
-    // SNS Topic + SQS Subscription
-    // ========================================
     const topic = new sns.Topic(this, 'CompositeNotificationTopic', {
       displayName: 'cdkd Composite Stack Notifications',
     });
@@ -98,18 +62,11 @@ export class CompositeStack extends cdk.Stack {
       new subscriptions.SqsSubscription(primaryQueue)
     );
 
-    // ========================================
-    // CloudWatch Log Group
-    // ========================================
     const logGroup = new logs.LogGroup(this, 'AppLogGroup', {
-      // Let CDK auto-generate the name to avoid conflicts on retry
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // ========================================
-    // Custom IAM Role
-    // ========================================
     const customRole = new iam.Role(this, 'CustomRole', {
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
       description: 'Custom IAM role for cdkd composite stack',
@@ -120,7 +77,6 @@ export class CompositeStack extends cdk.Stack {
       ],
     });
 
-    // Add inline policy for S3 + DynamoDB access
     customRole.addToPolicy(
       new iam.PolicyStatement({
         effect: iam.Effect.ALLOW,
@@ -144,9 +100,6 @@ export class CompositeStack extends cdk.Stack {
       })
     );
 
-    // ========================================
-    // Lambda Function (inline code, using custom role)
-    // ========================================
     const fn = new lambda.Function(this, 'CompositeProcessorFunction', {
       runtime: lambda.Runtime.NODEJS_20_X,
       handler: 'index.handler',
@@ -177,16 +130,10 @@ export class CompositeStack extends cdk.Stack {
       logGroup: logGroup,
     });
 
-    // ========================================
-    // Lambda Function URL
-    // ========================================
     const fnUrl = fn.addFunctionUrl({
       authType: lambda.FunctionUrlAuthType.NONE,
     });
 
-    // ========================================
-    // CloudWatch Alarm (on Lambda errors)
-    // ========================================
     const alarm = new cloudwatch.Alarm(this, 'LambdaErrorAlarm', {
       alarmDescription: 'Alarm when Lambda function errors exceed threshold',
       metric: fn.metricErrors({
@@ -200,12 +147,8 @@ export class CompositeStack extends cdk.Stack {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
-    // Add SNS action to alarm
     alarm.addAlarmAction(new cloudwatch_actions.SnsAction(topic));
 
-    // ========================================
-    // Secrets Manager Secret
-    // ========================================
     const secret = new secretsmanager.Secret(this, 'AppSecret', {
       description: 'cdkd composite stack application secret',
       generateSecretString: {
@@ -217,11 +160,7 @@ export class CompositeStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // ========================================
-    // SSM Parameter
-    // ========================================
     const ssmParam = new ssm.StringParameter(this, 'ConfigParameter', {
-      // Let CDK auto-generate the name to avoid conflicts on retry
       description: 'cdkd composite stack configuration parameter',
       stringValue: JSON.stringify({
         version: '1.0.0',
@@ -230,9 +169,6 @@ export class CompositeStack extends cdk.Stack {
       tier: ssm.ParameterTier.STANDARD,
     });
 
-    // ========================================
-    // CfnOutputs
-    // ========================================
     new cdk.CfnOutput(this, 'BucketName', {
       value: bucket.bucketName,
       description: 'S3 Bucket name',

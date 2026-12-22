@@ -1,19 +1,6 @@
 #!/usr/bin/env bash
-# A DynamoDB Table ResourcePolicy add and removal leave a drift baseline that
-# matches the settled table, so drift stays clean and --revert plans nothing
-# (go-to-k/cdkd#6604).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -34,10 +21,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 # shellcheck source=../revert-identity.sh
 . ../revert-identity.sh
 STACK="CdkdDynamoDBTablePolicyBaselineExample"
@@ -73,14 +58,12 @@ deploy_phase() { # CDKD_TEST_REMOVAL [CDKD_TEST_TAG]
   CDKD_TEST_REMOVAL="$1" CDKD_TEST_TAG="${2:-v1}" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 }
-# The one table's logical id, asserted unique (the stack declares one table).
 table_id() {
   local ids
   ids=$(state_json | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::DynamoDB::Table") | .key]') || return 1
   [ "$(jq 'length' <<<"${ids}")" = 1 ] || { echo "FAIL: expected one table record, got ${ids}" >&2; exit 1; }
   jq -r '.[0]' <<<"${ids}"
 }
-# Wait until the live table holds a policy ("present") or none ("absent").
 # GetResourcePolicy lags each write by seconds, so poll.
 check_live_policy() { # present|absent
   local out
@@ -105,7 +88,6 @@ check_live_policy() { # present|absent
   echo "FAIL: the live policy never became $1 (last answer: ${out})" >&2
   exit 1
 }
-# The deploy's own capture: the baseline names a policy exactly when declared.
 check_baseline() { # present|absent
   local id recorded
   id=$(table_id) || exit 1
@@ -153,8 +135,6 @@ check_baseline present
 check_drift "the create"
 
 echo "==> Remove the resource policy: the baseline must not keep the deleted one (#6604)"
-# Before the fix the capture read the policy DeleteResourcePolicy had just
-# removed, so drift reported it and --revert re-granted it.
 deploy_phase true
 check_baseline absent
 check_live_policy absent
@@ -166,12 +146,6 @@ check_baseline present
 check_live_policy present
 check_drift "the re-add"
 
-# --- go-to-k/cdkd#6609 slice E: the Tags baseline after an update's tag call ---
-# ListTagsOfResource answered the previous tags for up to ~2.5 s after a
-# TagResource (measured), and the deploy recorded that answer, so drift
-# reported an untouched table and --revert put the old tag back.
-# The user tags (aws: dropped) of the table baseline / the live table, as
-# compact JSON sorted by key.
 baseline_tags() {
   local id
   id=$(table_id) || exit 1
@@ -182,7 +156,7 @@ live_tags() {
   aws dynamodb list-tags-of-resource --region "${REGION}" --resource-arn "${TABLE_ARN}" --output json \
     | jq -c '.Tags | map(select(.Key | startswith("aws:") | not)) | sort_by(.Key)'
 }
-# Waits until 3 reads in a row answer the user tag set $1.
+# Require 3 matching reads in a row: a single match does not prove the live tags have settled.
 await_live_tags() { # $1 = compact JSON, $2 = label
   local seen=0 got=""
   for _ in $(seq 1 30); do
@@ -205,7 +179,7 @@ CREATED_BEFORE=$(table_created)
 [ -n "${CREATED_BEFORE}" ] && [ "${CREATED_BEFORE}" != None ] || { echo "FAIL: no CreationDateTime" >&2; exit 1; }
 PHYS_BEFORE=$(state_json | jq -r --arg id "$(table_id)" '.resources[$id].physicalId')
 deploy_phase false v2
-# Every later synth (drift, --revert) sees the template this deploy applied.
+# Later synths (drift, --revert) must see the template this deploy applied.
 export CDKD_TEST_TAG=v2
 GOT=$(baseline_tags)
 [ "${GOT}" = "${TAGS_V2}" ] || { echo "FAIL: the baseline Tags are ${GOT}, want ${TAGS_V2} (the pre-write tag recorded?)" >&2; exit 1; }
@@ -238,7 +212,6 @@ revert_identity_verify "${REVERT_DIR}/ids-before" "${REVERT_DIR}/ids-after" 1 "$
 [ "${REVERT_RC}" -eq 0 ] || { echo "FAIL: cdkd drift --revert exited ${REVERT_RC}" >&2; cat "${REVERT_DIR}/revert.log" >&2; exit 1; }
 rm -rf "${REVERT_DIR}"
 await_live_tags "${TAGS_V2}" "after drift --revert"
-# The identity proof covers the revert; these also cover the tag-change deploy.
 CREATED_AFTER=$(table_created)
 [ "${CREATED_AFTER}" = "${CREATED_BEFORE}" ] || { echo "FAIL: CreationDateTime ${CREATED_BEFORE} -> ${CREATED_AFTER}: the tag change or --revert replaced the table" >&2; exit 1; }
 PHYS_AFTER=$(state_json | jq -r --arg id "$(table_id)" '.resources[$id].physicalId')

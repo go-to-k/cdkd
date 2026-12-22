@@ -1,65 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#6324 (+ #6328, #6343).
-#
-# A sibling AWS::IAM::ManagedPolicy attaching itself to a role / user / group
-# through its own `Roles` / `Users` / `Groups` list is that resource's, not the
-# principal's. Before the fix `cdkd drift` reported it on a fresh stack as
-#   ~ Role... (AWS::IAM::Role)  ManagedPolicyArns: [Basic] -> [<Mp arn>, Basic]
-# and `cdkd drift --revert -y` DETACHED the policy from the role, printing
-# success.
-#
-# Phases:
-#   1. Deploy a role (declaring AWSLambdaBasicExecutionRole), a user and a
-#      group (each declaring IAMUserChangePassword), and a ManagedPolicy
-#      attached to all three; assert the attachments.
-#   1b. (go-to-k/cdkd#6328) A second deploy adds a role attaching the policy
-#      from its own side, and adds a declared-Groups user to a
-#      UserToGroupAddition, leaving the policy's and the user's baselines
-#      pinned to before those writes.
-#   2. `cdkd drift` exits 0: no drift on any principal.
-#   3. Attach AWSDenyAll to the role, the user and the group OUT OF BAND.
-#   4. `cdkd drift` exits 1 and reports each principal's out-of-band ARN,
-#      never the sibling's.
-#   5. `cdkd drift --revert -y` detaches AWSDenyAll ONLY: the sibling policy
-#      stays attached to the role, the user and the group.
-#   6. `cdkd drift` exits 0 again.
-#   8. (go-to-k/cdkd#6328) Shrink a UserToGroupAddition on users that declare
-#      no Groups: `cdkd drift` exits 0 and `--revert` re-grants nothing.
-#      Phases 1-6 also cover a role attaching the policy from its own side.
-#   9. (go-to-k/cdkd#6343) UPDATE the policy and the declared-Groups user while
-#      both siblings write (each capture records the sibling's member on its
-#      DECLARED list), then the Attacher role drops the policy and the addition
-#      drops that user, both left NO_CHANGE: `cdkd drift` exits 0 and
-#      `--revert` re-attaches / re-adds nothing.
-#  10. (#6343) Plant the policy's ARN in the role's baseline, as a pre-#6324 or
-#      CREATE-race capture leaves it, then rename the policy (REPLACED under a
-#      new ARN; the role NO_CHANGE): `cdkd drift` exits 0 and `--revert`
-#      exits 0 (before the fix it re-attached the deleted ARN: NoSuchEntity).
-#  11. (go-to-k/cdkd#6609, slice D) The role drops AWSLambdaBasicExecutionRole,
-#      its inline policy and its boundary, the user and the group
-#      IAMUserChangePassword, and ${ADD_U3} its group; each list keeps another
-#      declared member (drift compares no undeclared one). Each recorded
-#      baseline must hold none of the removed grants. Each is then re-added
-#      OUT OF BAND: `cdkd drift` exits 1 naming every one, `--revert` removes
-#      them again in place (revert-identity), and drift is clean.
-#   7. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -80,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../revert-identity.sh
@@ -93,28 +34,23 @@ ROLE_NAME="cdkd-iam-sibling-mp-role"
 USER_NAME="cdkd-iam-sibling-mp-user"
 GROUP_NAME="cdkd-iam-sibling-mp-group"
 POLICY_NAME="cdkd-iam-sibling-mp-policy"
-# go-to-k/cdkd#6328: a role attaching the policy from its own side, and the
-# UserToGroupAddition shape's group and users.
 ATTACHER_NAME="cdkd-iam-sibling-mp-attacher"
 ADD_GROUP="cdkd-iam-sibling-mp-addgroup"
 ADD_U1="cdkd-iam-sibling-mp-add-u1"
 ADD_U2="cdkd-iam-sibling-mp-add-u2"
 ADD_U3="cdkd-iam-sibling-mp-add-u3"
 KEEP_GROUP="cdkd-iam-sibling-mp-keepgroup"
-# Phase 1b and Phase 8 set the modes; an inherited value would deploy them early.
+# An inherited CDKD_TEST_UPDATE would deploy a later phase's template early.
 unset CDKD_TEST_UPDATE
 DRIFT_LOG=""
 PLANT_FILE=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The partition and account the policy ARNs live in, read once before cleanup.
 CALLER_ARN="$(aws sts get-caller-identity --query Arn --output text)"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 PARTITION="$(cut -d: -f2 <<<"${CALLER_ARN}")"
 MP_ARN="arn:${PARTITION}:iam::${ACCOUNT}:policy/${POLICY_NAME}"
-# go-to-k/cdkd#6343 Phase 10 renames the policy, which replaces it.
 MP2_ARN="arn:${PARTITION}:iam::${ACCOUNT}:policy/${POLICY_NAME}2"
 BASIC_ARN="arn:${PARTITION}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 DENY_ARN="arn:${PARTITION}:iam::aws:policy/AWSDenyAll"
@@ -167,7 +103,7 @@ cleanup() {
   done
   aws iam remove-user-from-group --group-name "${GROUP_NAME}" --user-name "${ADD_U3}" >/dev/null 2>&1
   aws iam delete-group --group-name "${GROUP_NAME}" >/dev/null 2>&1
-  # A policy with non-default versions refuses DeletePolicy until they go.
+  # DeletePolicy is refused while the policy has non-default versions.
   for p in "${MP_ARN}" "${MP2_ARN}"; do
     for v in $(aws iam list-policy-versions --policy-arn "${p}" \
         --query 'Versions[?IsDefaultVersion==`false`].VersionId' --output text 2>/dev/null); do
@@ -215,8 +151,7 @@ attached() { # usage: attached role|user|group <name> -> its attached policy ARN
 sorted() { # usage: sorted <arn>... -> the ARNs sorted, space-joined (attached's shape)
   printf '%s\n' "$@" | sort | tr '\n' ' ' | sed 's/ $//'
 }
-# Reads all three principals into GOT_ROLE / GOT_USER / GOT_GROUP. Called at
-# the TOP level, never inside `$( )`, so a failed read ends the RUN.
+# Call at top level, never inside `$( )`, so a failed read ends the run.
 read_all() {
   if ! GOT_ROLE="$(attached role "${ROLE_NAME}")"; then
     echo "FAIL: list-attached-role-policies ${ROLE_NAME} failed" >&2
@@ -276,16 +211,11 @@ run_drift() { # usage: run_drift [extra drift flags...] -> sets DRIFT_RC; output
   set -e
   sed 's/^/    | /' "${DRIFT_LOG}"
 }
-# A detection run with nothing drifted exits 0 with every row compared: `Add`
-# (AWS::IAM::UserToGroupAddition) reads back since go-to-k/cdkd#6769 (before,
-# it was drift unknown and the run exited 2, #6696). No drift-unknown row and
-# no not-compared block. Run after `run_drift` with no flags.
 drift_ran_clean() {
   [ "${DRIFT_RC}" -eq 0 ] \
     && ! grep -qE '^ +\? ' "${DRIFT_LOG}" \
     && ! grep -qE 'NOT fully compared|only PARTIALLY compared' "${DRIFT_LOG}"
 }
-# Every principal's block must name AWSDenyAll (header to the next 20 lines).
 assert_block_names_deny() { # usage: assert_block_names_deny <type>
   local block
   if ! grep -qF "($1)" "${DRIFT_LOG}"; then
@@ -299,18 +229,12 @@ assert_block_names_deny() { # usage: assert_block_names_deny <type>
   fi
 }
 
-# go-to-k/cdkd#6609: the baseline captured right after cdkd's own write must
-# hold the member the deploy just wrote. `cdkd drift` alone cannot see a stale
-# baseline while the live member is the declared one (the drift heal rule
-# skips the key then), so this reads the record itself: its observed member
-# must be exactly what AWS holds now, key order aside.
 state_json() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -; }
 lid_of() { # usage: lid_of <resourceType> <physicalId>
   state_json | jq -r --arg t "$1" --arg p "$2" \
     '.resources | to_entries[] | select(.value.resourceType == $t and .value.physicalId == $p) | .key'
 }
-# go-to-k/cdkd#6639: the logical ids a revert touches, for the revert-identity
-# helpers. Top level only (it sets REVERT_LIDS), so an unresolved id ends the RUN.
+# Call at top level only: it sets REVERT_LIDS, and an unresolved id must end the run.
 revert_lids() { # usage: revert_lids <resourceType>=<physicalId>...
   local pair lid
   REVERT_LIDS=()
@@ -320,14 +244,13 @@ revert_lids() { # usage: revert_lids <resourceType>=<physicalId>...
     REVERT_LIDS+=("${lid}")
   done
 }
-# The identities across one revert: revert_ids_before right before it,
-# revert_ids_after right after it (before any assertion on its exit code).
 revert_ids_before() { # usage: revert_ids_before <tag> <resourceType>=<physicalId>...
   local tag="$1"
   shift
   revert_lids "$@"
   revert_identity_snapshot "${REVERT_DIR}/revert-ids-${tag}-before" "${STACK}" "${REVERT_LIDS[@]}" || exit 1
 }
+# Call right after the revert, before any assertion on its exit code.
 revert_ids_after() { # usage: revert_ids_after <tag> <log-file> <literal N>; the lids are REVERT_LIDS from revert_ids_before
   revert_identity_verify "${REVERT_DIR}/revert-ids-$1-before" "${REVERT_DIR}/revert-ids-$1-after" "$3" "$2" || exit 1
 }
@@ -346,8 +269,6 @@ assert_observed_member() { # usage: assert_observed_member <logical-id> <jq path
   fi
   echo "    OK: $1's baseline $2 is the live value after $4 (#6609)"
 }
-# Attached ARNs of a principal, sorted, minus the sibling ManagedPolicy's own
-# attachment (that resource's, which the principal's capture strips, #6324).
 attached_own_json() { # usage: attached_own_json role|user|group <name>
   aws iam "list-attached-$1-policies" "--$1-name" "$2" --query 'sort(AttachedPolicies[].PolicyArn)' --output json \
     | jq -c --arg m "${MP_ARN}" 'map(select(. != $m))'
@@ -383,18 +304,11 @@ check_6609_baselines() { # usage: check_6609_baselines <phase label>
 WANT_ROLE="$(sorted "${BASIC_ARN}" "${MP_ARN}")"
 WANT_OTHER="$(sorted "${OWN_ARN}" "${MP_ARN}")"
 
-# --- Phase 1: deploy -----------------------------------------------------
 echo "==> Phase 1: deploy the role / user / group and the sibling ManagedPolicy"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# --- Phase 1b: the late siblings (go-to-k/cdkd#6328) ---------------------
-# Adds the Attacher role and puts ${ADD_U3} into the addition. The policy and
-# ${ADD_U3} are NO_CHANGE here, so their baselines stay what Phase 1 recorded
-# BEFORE either sibling wrote: on pre-fix code Phase 2 is RED every run.
-# Every later command synthesizes this template (monotonic token).
 export CDKD_TEST_UPDATE=late
 echo "==> Phase 1b: add the Attacher role and ${ADD_U3}'s addition membership"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# Polled: IAM reads are eventually consistent right after a write.
 premise_ok=0
 WANT_BOTH="$(sorted "${ADD_U1}" "${ADD_U2}" "${ADD_U3}")"
 WANT_U3="$(sorted "${GROUP_NAME}" "${ADD_GROUP}")"
@@ -417,7 +331,6 @@ fi
 echo "    the sibling policy is attached to the role, the user, the group and the attacher role; all three addition users are in ${ADD_GROUP}"
 check_6609_baselines "Phase 1b"
 
-# --- Phase 2: no drift on a fresh stack ----------------------------------
 echo "==> Phase 2: cdkd drift on the fresh stack (expect no drift: exit 0)"
 run_drift
 if ! drift_ran_clean; then
@@ -426,17 +339,12 @@ if ! drift_ran_clean; then
 fi
 echo "    no drift"
 
-# --- Phase 3: out-of-band attachments ------------------------------------
 echo "==> Phase 3: attach AWSDenyAll to the role, the user and the group out of band"
 aws iam attach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${DENY_ARN}"
 aws iam attach-user-policy --user-name "${USER_NAME}" --policy-arn "${DENY_ARN}"
 aws iam attach-group-policy --group-name "${GROUP_NAME}" --policy-arn "${DENY_ARN}"
-# go-to-k/cdkd#6328: make the ManagedPolicy drift (an out-of-band attach to a
-# group it does not list) so `--revert` acts on it; before the fix its `Roles`
-# also drifted and the revert detached the Attacher role, which attaches it
-# from its own side.
+# Makes the ManagedPolicy itself drift, so `--revert` acts on it.
 aws iam attach-group-policy --group-name "${ADD_GROUP}" --policy-arn "${MP_ARN}"
-# ...and make the declared-Groups user drift: it loses its DECLARED group.
 aws iam remove-user-from-group --group-name "${GROUP_NAME}" --user-name "${ADD_U3}"
 WANT_OOB_ROLE="$(sorted "${BASIC_ARN}" "${MP_ARN}" "${DENY_ARN}")"
 WANT_OOB_OTHER="$(sorted "${OWN_ARN}" "${MP_ARN}" "${DENY_ARN}")"
@@ -457,7 +365,6 @@ if [ "${oob_ok}" -ne 1 ]; then
   exit 1
 fi
 
-# --- Phase 4: the out-of-band ARN is drift, the sibling's is not ---------
 echo "==> Phase 4: cdkd drift reports the out-of-band ARN only (expect exit 1)"
 run_drift
 if [ "${DRIFT_RC}" -ne 1 ]; then
@@ -479,7 +386,6 @@ if grep -qF "${POLICY_NAME}" "${DRIFT_LOG}"; then
 fi
 echo "    AWSDenyAll is reported on each principal; the sibling policy is not"
 
-# --- Phase 5: --revert detaches the out-of-band ARN only -----------------
 echo "==> Phase 5: cdkd drift --revert -y (expect exit 0)"
 revert_ids_before 5 "AWS::IAM::Role=${ROLE_NAME}" "AWS::IAM::User=${USER_NAME}" "AWS::IAM::Group=${GROUP_NAME}" "AWS::IAM::ManagedPolicy=${MP_ARN}" "AWS::IAM::User=${ADD_U3}" "AWS::IAM::Role=${ATTACHER_NAME}" "AWS::IAM::Group=${ADD_GROUP}"
 run_drift --revert -y
@@ -488,8 +394,6 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
   echo "FAIL: cdkd drift --revert -y exited ${DRIFT_RC}" >&2
   exit 1
 fi
-# Polled on the detaches the revert made; the sibling's attachments are then
-# asserted exactly (they must never have been touched).
 revert_ok=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   read_all
@@ -533,7 +437,6 @@ if [ "${GOT_ATTACHER}" != "${MP_ARN}" ]; then
 fi
 echo "    AWSDenyAll detached everywhere; the sibling policy is still attached to the role, the user, the group and the attacher role"
 
-# --- Phase 6: clean again --------------------------------------------------
 echo "==> Phase 6: cdkd drift after the revert (expect no drift: exit 0)"
 run_drift
 if ! drift_ran_clean; then
@@ -543,14 +446,8 @@ fi
 rm -f "${DRIFT_LOG}"
 echo "    no drift"
 
-# --- Phase 8: shrink the UserToGroupAddition (go-to-k/cdkd#6328) ----------
-# The users declare no `Groups`; their baselines may have raced the addition's
-# AddUserToGroup and recorded the group. Dropping user 2 from the addition
-# then made `cdkd drift` report it and `--revert` RE-GRANT the membership.
-# Every later command synthesizes the shrunk template.
-# Re-capture every baseline first, as `state refresh-observed` does after the
-# addition's write: before the fix that recorded ${ADD_GROUP} on ${ADD_U2}
-# every time (no race left to lose), so the arm below is RED on pre-fix code.
+# Re-capture baselines first: a regression then records ${ADD_GROUP} on ${ADD_U2} every time, so
+# the shrink check does not depend on a race.
 echo "==> Phase 8: re-capture the baselines"
 node "${LOCAL_DIST}" state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --yes
 export CDKD_TEST_UPDATE=late,shrink
@@ -570,13 +467,11 @@ if [ "${shrunk_ok}" -ne 1 ]; then
   echo "FAIL: premise: after the shrink ${ADD_GROUP} holds '${GOT_MEMBERS}', want '${WANT_SHRUNK}'" >&2
   exit 1
 fi
-# Whether this run's baseline raced: only then does the arm discriminate.
 U2_BASELINE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node -e '
   let d = ""; process.stdin.on("data", (c) => (d += c)).on("end", () => {
     const r = JSON.parse(d).resources.AddUser2;
     process.stdout.write(JSON.stringify((r && r.observedProperties && r.observedProperties.Groups) || []));
   });')" || U2_BASELINE="<unreadable>"
-# Informational only, so an unreadable state file is not a FAIL.
 echo "    NOTE: ${ADD_U2}'s recorded baseline Groups: ${U2_BASELINE} (names ${ADD_GROUP} only on pre-fix code)"
 echo "==> Phase 8: cdkd drift after the shrink (expect no drift: exit 0)"
 run_drift
@@ -592,8 +487,7 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
   echo "FAIL: cdkd drift --revert -y exited ${DRIFT_RC} after the shrink" >&2
   exit 1
 fi
-# The subject is that nothing changed, so no poll: one read after a settle
-# long enough for a re-grant to show.
+# No poll, since nothing should change: settle long enough for a re-grant to show, then read once.
 sleep 15
 read_members
 if [ "${GOT_MEMBERS}" != "${WANT_SHRUNK}" ]; then
@@ -603,16 +497,9 @@ fi
 rm -f "${DRIFT_LOG}"
 echo "    ${ADD_U2} stays out of ${ADD_GROUP}"
 
-# --- Phase 9: siblings that STOP writing a declared list (go-to-k/cdkd#6343) -
-# `touch` UPDATEs the policy and ${ADD_U3} while the Attacher role still
-# attaches the policy and the addition still adds ${ADD_U3}. Neither capture
-# has a sibling context for that member, so the policy's baseline `Roles` holds
-# the Attacher and ${ADD_U3}'s baseline `Groups` holds ${ADD_GROUP}, both on
-# DECLARED lists -- deterministic, not a race (asserted from the state below).
 export CDKD_TEST_UPDATE=late,shrink,touch
 echo "==> Phase 9: UPDATE the policy and ${ADD_U3} while both siblings write"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# Prints `<policy Roles>|<u3 Groups>` from the state's recorded baselines.
 baselines() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node -e '
     let d = ""; process.stdin.on("data", (c) => (d += c)).on("end", () => {
@@ -638,9 +525,6 @@ U3_BOUNDARY="$(aws iam get-user --user-name "${ADD_U3}" --query 'User.Permission
 [ "${U3_BOUNDARY}" = "arn:${PARTITION}:iam::aws:policy/PowerUserAccess" ] \
   || { echo "FAIL: the touch deploy did not put ${ADD_U3}'s permissions boundary: ${U3_BOUNDARY}" >&2; exit 1; }
 
-# go-to-k/cdkd#6609: `cdkd drift --revert` acts on what the capture recorded,
-# so an out-of-band change of a member must report, revert to the template in
-# place (same physical id, no delete / create), and leave drift clean.
 revert_drift_json() { # usage: revert_drift_json [env args...] -- prints `cdkd drift --json`; exit 0..2 is a report
   local out rc=0
   out=$(env "$@" node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || rc=$?
@@ -753,8 +637,8 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
   echo "FAIL: cdkd drift --revert -y exited ${DRIFT_RC} after the drop" >&2
   exit 1
 fi
-# The subject is that nothing changed, so no poll: one read after a settle
-# long enough for a re-attach to show.
+# No poll, since nothing should change: settle long enough for a re-attach to show, then read
+# once.
 sleep 15
 read_attacher
 read_u3
@@ -765,11 +649,7 @@ fi
 rm -f "${DRIFT_LOG}"
 echo "    the policy stays off the attacher role; ${ADD_U3} stays out of ${ADD_GROUP}"
 
-# --- Phase 10: a replaced sibling policy (go-to-k/cdkd#6343) --------------
-# The role's capture excludes the policy's ARN whenever the policy is
-# recorded, so a baseline holding it is one a pre-#6324 binary wrote or a
-# CREATE capture that raced the policy's attach. Planted here so the arm does
-# not depend on winning that race.
+# The ARN is planted by hand so this phase does not depend on winning a CREATE-time capture race.
 echo "==> Phase 10: plant the policy's ARN in the role's recorded baseline"
 PLANT_FILE="$(mktemp)"
 if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node -e '
@@ -827,15 +707,8 @@ fi
 rm -f "${DRIFT_LOG}"
 echo "    the role holds the renamed policy only; drift is clean"
 
-# --- Phase 11: removed grants re-added out of band (go-to-k/cdkd#6609, D) --
-# The capture right after a write that REMOVED an entry must not record it
-# (a stale read would freeze it into the baseline, and its later out-of-band
-# re-add would then equal the baseline and never report). Each list keeps a
-# declared member (AWSDenyAll, cdkd-6609-keep, ${KEEP_GROUP}): drift compares
-# no undeclared `ManagedPolicyArns` / user `Groups` (#6328) and no undeclared
-# key captured empty such as `Policies`, so dropping the whole key would leave
-# the re-add unreported whatever the capture held. The boundary goes whole (a
-# removed boundary is still compared).
+# Keep a declared member in each list: drift skips undeclared ManagedPolicyArns / user Groups and
+# undeclared keys captured empty, hiding the re-add.
 export CDKD_TEST_UPDATE=late,shrink,touch,drop,rename,shed
 echo "==> Phase 11: remove one of the role's / user's / group's own grants and ${ADD_U3}'s group, keeping another"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -863,8 +736,6 @@ shed_is() { # usage: shed_is <role> <user> <group> <u3 groups> <role inline> <ro
   [ "${GOT_ROLE}" = "$1" ] && [ "${GOT_USER}" = "$2" ] && [ "${GOT_GROUP}" = "$3" ] &&
     [ "${GOT_U3}" = "$4" ] && [ "${GOT_ROLE_INLINE}" = "$5" ] && [ "${GOT_ROLE_BOUNDARY}" = "$6" ]
 }
-# What each principal holds once the shed deploy applied: the kept member and
-# the sibling policy's own attachment.
 WANT_SHED="$(sorted "${DENY_ARN}" "${MP2_ARN}")"
 shed_ok=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
@@ -883,8 +754,6 @@ ROLE_LID=$(lid_of AWS::IAM::Role "${ROLE_NAME}")
 USER_LID=$(lid_of AWS::IAM::User "${USER_NAME}")
 GROUP_LID=$(lid_of AWS::IAM::Group "${GROUP_NAME}")
 U3_LID=$(lid_of AWS::IAM::User "${ADD_U3}")
-# The sibling policy's own attachment is that resource's and stripped (#6324),
-# so each principal's own list holds the kept member only.
 KEEP_MP_JSON="$(jq -cn --arg a "${DENY_ARN}" '[$a]')"
 assert_observed_member "${ROLE_LID}" '.ManagedPolicyArns | sort' "${KEEP_MP_JSON}" "Phase 11"
 assert_observed_member "${ROLE_LID}" '.Policies' "$(inline_json role "${ROLE_NAME}" cdkd-6609-keep)" "Phase 11"
@@ -967,7 +836,6 @@ fi
 rm -f "${DRIFT_LOG}"
 echo "    every removed grant re-added out of band was reported and reverted in place"
 
-# --- Phase 7: destroy ------------------------------------------------------
 echo "==> Phase 7: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

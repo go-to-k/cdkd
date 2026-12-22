@@ -14,115 +14,21 @@ import { tmpdir } from 'node:os';
 import { spawnSync, execFileSync } from 'node:child_process';
 
 /**
- * The fake-AWS HARNESS for `tests/integration/s3-versions.sh` (issue #2106).
- *
- * SIBLING FILE, and the split is deliberate. `integ-s3-versions-helper.test.ts`
- * covers the one class that needs no AWS stand-in at all -- the prefix guard --
- * and pins the STRONGER property there: that the guard fires BEFORE any AWS
- * call, via a fake `aws` that records its own invocation. Its docstring names
- * everything else as "its own piece of infrastructure ... tracked separately in
- * issue #2106". This file is that infrastructure. Where the two touch the same
- * prefixes, THAT file owns "no request was issued" and this one owns "and
- * nothing was deleted"; neither is a copy of the other.
- *
- * The helper is sourced by eighteen fixtures and is the only shared shell code
- * in the tree, yet nothing in CI ever RAN it: `integ-verify-bash-compat` is a
- * static bash-4-ism scan and `bash -n` only parses. Its three documented traps
- * are all SILENT PARTIAL sweeps -- the run still exits 0 and the script still
- * reads as if it cleaned up -- so review was the only thing standing behind
- * them. That is the same shape as the bug the helper exists to prevent: the
- * sweep regressed silently because nothing asserted the result.
- *
- * HOW THIS WORKS. A fake `aws` is put on PATH, backed by a local JSON version
- * store, and the real helper is sourced by a bash driver under `/bin/bash`
- * (3.2 on macOS -- the version the bash-compat lint exists for). The fake
- * replays `ListObjectVersions` response SHAPES with a configurable page size
- * and an injectable list failure.
- *
- * THE FAKE MUST APPLY `--query` PER PAGE. That is not a detail: trap 3 IS the
- * AWS CLI's per-page application of `--query`, so a fake that applies the query
- * once to a concatenated result makes trap 3 unreachable and the probe for it
- * vacuous.
- *
- * FIDELITY OF THE FAKE IS PINNED TO REAL-AWS MEASUREMENTS, not assumed. The
- * helper's own header records four numbers taken against the real bucket on
- * 2026-08-20 over a 1189-entry multi-page prefix (all 1189 / noncurrent 1064 /
- * latest-only 125) plus the `1000\n189` two-line output that `length(...)`
- * produces under `--output text`, and the observation that the UNparenthesised
- * `[Versions, DeleteMarkers][][?...]` form reports 0 where the parenthesised
- * one reports 347. The `reproduces the real-AWS measurements` test below
- * replays all of those against the fake.
- *
- * HERMETICITY. `childEnv` builds the child environment from an ALLOW-LIST
- * rather than inheriting the caller's. Every pinned variable is READ BACK from
- * inside a real child and asserted by value, so deleting any one of them from
- * `childEnv` fails by name; three of them (PATH, HOME/BASH_ENV/ENV, and the
- * AWS_* omission) additionally carry an adversarial probe that plants a decoy
- * `aws`, a hostile `.bashrc`, and `AWS_DEFAULT_OUTPUT=yaml`. The by-value
- * assertions came second: an earlier round CLAIMED each pin was probed when
- * only PATH and TMPDIR were load-bearing.
- *
- * THE AXES, and each one's disposition -- written down because this file's own
- * hermeticity fence was broken twice by an axis nobody had enumerated (a shell
- * whose diagnostics are worded differently, then a process supervisor):
- *
- *   shell identity/version  RECEIPT only; no assertion reads a diagnostic's
- *                           WORDING, because that is the shell's to choose.
- *   PATH / HOME / TMPDIR    PINNED, read back by value, adversarially probed.
- *   BASH_ENV / ENV          PINNED empty (both rc hooks a non-interactive
- *                           shell honours).
- *   LC_ALL / LANG / TZ      PINNED; locale also decides the LANGUAGE of the
- *                           shell's diagnostics.
- *   cwd                     PINNED to the workdir.
- *   AWS_*                   NOT forwarded, asserted STRICTLY (no control
- *                           subtraction) -- it is the family that changes what
- *                           the helper does.
- *   jq / python3 / date     MEASURED NEGATIVE: the helper uses none.
- *   clock                   MEASURED NEGATIVE: the helper reads none.
- *   PROCESS SUPERVISOR      OUT OF SCOPE BY CONSTRUCTION. A sandbox, debugger
- *                           or profiler injects into every spawned child AFTER
- *                           `childEnv` has run (observed: DYLD_INSERT_LIBRARIES,
- *                           FSPY_PAYLOAD, __CF_USER_TEXT_ENCODING). No
- *                           env-building function can prevent that, so the leak
- *                           check subtracts a CONTROL spawn instead of naming
- *                           them -- see `leakedNames`.
- *   filesystem layout       ASSUMED, not pinned: `/bin/bash`, `/usr/bin`,
- *                           `/bin`. Stated rather than fenced; a distro that
- *                           puts them elsewhere fails loudly at the first
- *                           spawn rather than silently. A mocked test that agrees with a wrong
- * wire assumption is worth nothing, so the fake is calibrated against what was
- * actually observed rather than against what the query looks like it should do.
+ * The fake `aws` must apply `--query` PER PAGE like the real CLI, or the multi-page `length()`
+ * trap is unreachable.
  */
 
 const INTEG_ROOT = join(import.meta.dirname, '../../../tests/integration');
 const HELPER_PATH = join(INTEG_ROOT, 's3-versions.sh');
-/**
- * The system bash, pinned. macOS ships 3.2 and that is the floor the helper
- * has to clear; running this under a Homebrew bash 5 would let a 4-ism through
- * exactly where it matters least to catch it.
- */
+/** Pinned to the system bash: macOS ships 3.2, the oldest version the helper must run on. */
 const BASH = '/bin/bash';
 
-/**
- * The multi-page cases spawn a real bash plus a fake-`aws` node process per
- * LIST, and the 1189-entry / page-size-sweep cases do that many times over.
- * They land around 5 s, i.e. straddling vitest's 5 s default, which showed up
- * as the same test passing and failing on alternate runs. Given a real budget
- * rather than trimmed: the cases are what pin the fake to the measured
- * real-AWS numbers, so shrinking them to fit a timeout would be trading the
- * evidence for the clock.
- */
 const slowIt = (name: string, fn: () => void): void => {
   it(name, fn, 120_000);
 };
-// Every other case spawns bash at least once too, and the single-page ones
-// measured 503–750 ms under a 40+ load average — against the 5 s default that
-// is the go-to-k/cdkd#2741 / #3038 flake class, and `.claude/rules/testing.md`
-// asks a spawning test to declare its own bound. One file-level bound covers
-// the whole population (PR #3134); `slowIt` keeps its larger one above it.
+// Spawning bash can exceed vitest's 5 s default under load; `slowIt` keeps its own larger bound.
 vi.setConfig({ testTimeout: 60_000 });
 
-/** One entry in the fake bucket's version listing. */
 interface StoreObject {
   Key: string;
   VersionId: string | null;
@@ -132,16 +38,12 @@ interface StoreObject {
 
 interface Store {
   objects: StoreObject[];
-  /** Emulates the CLI's auto-pagination page size. */
   pageSize: number;
-  /** 1-based index of the list call that must fail, or 0 for none. */
+  /** 1-based index of the list call that must fail; 0 means none. */
   failListOnCall: number;
-  /** Keys that DeleteObjects reports as per-object failures (Quiet mode). */
   perObjectErrorKeys: string[];
   listCalls: number;
-  /** Every deletion the helper actually REQUESTED, in order. */
   deleteCalls: { op: string; Key: string; VersionId: string }[];
-  /** Keys whose single-object `delete-object` must fail. */
   failDeleteObjectKeys: string[];
 }
 
@@ -361,12 +263,6 @@ if (verb === 'delete-object') {
 die('fake-aws: unsupported verb ' + String(verb), 2);
 `;
 
-/**
- * Drives one helper function with the fake `aws` on PATH.
- *
- * `s3_assert_versions_swept` terminates the shell with `exit 1`, so the
- * PROCESS exit code is the source of truth rather than an echoed marker line.
- */
 const DRIVER = `#!/bin/bash
 set -u
 . "\${HELPER}"
@@ -385,32 +281,14 @@ esac
 
 let workdir: string;
 
-/**
- * The scratch ROOT.
- *
- * `CDKD_TEST_SCRATCH_DIR` wins when set, because parallel agents share `/tmp`
- * and converge on the same obvious names; a run of this suite lost twelve probe
- * iterations that way. `mkdtempSync` already appends random characters, so the
- * remaining risk is not a name collision but a shared BLAST RADIUS -- one
- * agent's `rm -rf /tmp/cdkd-*` takes another's live run with it. The env var
- * lets each lane point at its own private directory; the default keeps the file
- * portable for anyone running the suite normally. The pid is in the prefix so a
- * leftover directory can be attributed to the run that made it.
- */
 const SCRATCH_ROOT = process.env['CDKD_TEST_SCRATCH_DIR'] ?? tmpdir();
 
 beforeAll(() => {
   mkdirSync(SCRATCH_ROOT, { recursive: true });
   workdir = mkdtempSync(join(SCRATCH_ROOT, `cdkd-s3v-${process.pid}-`));
-  // RECEIPT. Every artefact this suite writes -- the fake `aws`, the version
-  // stores, every mutant helper, and (via TMPDIR below) the helper's own
-  // `mktemp` scratch -- lands under this one directory. Printed so a failure
-  // naming a path can be traced to the run that produced it.
   process.stdout.write(`[s3-versions harness] scratch dir: ${workdir}\n`);
   mkdirSync(join(workdir, 'bin'), { recursive: true });
   writeFileSync(join(workdir, 'fake-aws.cjs'), FAKE_AWS);
-  // A shim rather than a shebang'd .cjs, so PATH lookup finds a file literally
-  // named `aws` the way the helper invokes it.
   writeFileSync(
     join(workdir, 'bin', 'aws'),
     `#!/bin/sh\nexec "${process.execPath}" "${join(workdir, 'fake-aws.cjs')}" "$@"\n`
@@ -451,61 +329,8 @@ interface RunResult {
 }
 
 /**
- * The child environment, built from an ALLOW-LIST rather than by spreading
- * `process.env`.
- *
- * Spreading is what let the ambient environment reach the shell, and this file
- * had already been bitten once on an axis that was invisible from where it was
- * written (see the trap-3 case). An allow-list makes each axis a deliberate,
- * greppable decision instead of a default:
- *
- *   PATH      the fake `aws` FIRST, then only /usr/bin:/bin. The ambient PATH
- *             is dropped entirely, so a user-installed real `aws` -- or a
- *             shimmed `awk` / `mktemp`, both of which the helper uses -- cannot
- *             win. Keeping the system dirs is what makes "the fake was reached"
- *             mean something rather than being an artefact of a stripped PATH.
- *   HOME      the workdir, which is empty. A shell that reads dotfiles on
- *             startup then finds none, so no user rc can define an `aws`
- *             function or change `IFS`.
- *   BASH_ENV  emptied: bash sources it for NON-interactive shells, which is
- *   ENV       exactly what this is. `ENV` is the ksh/POSIX spelling of the
- *             same hole. Emptied rather than unset so an inherited value
- *             cannot survive.
- *   TMPDIR    the workdir, so the helper's own `mktemp` stderr files land in
- *             this run's scratch dir instead of the shared /tmp.
- *   LC_ALL    pinned to C. Locale changes collation and numeric formatting,
- *   LANG      and it changes the LANGUAGE of the shell's own diagnostics --
- *             which is the same class as the trap-3 wording failure.
- *   TZ        pinned to UTC. The helper reads no clock (asserted below), so
- *             this is belt-and-braces rather than load-bearing.
- *   AWS_*     nothing is forwarded. Credentials, region, profile and above all
- *             `AWS_DEFAULT_OUTPUT` are ambient, and the helper's header says
- *             the `--output` pins exist because of that last one. The
- *             `ambient AWS_* cannot change the helper's behaviour` case below
- *             asserts the pin by feeding a hostile value deliberately.
- */
-/**
- * Names that reached the child and can only have come from the PARENT.
- *
- * THE PROPERTY, stated because the next reader will otherwise "tighten" this
- * back into an exact-match assertion. `childEnv` exists so the helper cannot
- * read the PARENT PROCESS's own state -- its AWS credentials and region, its
- * `HOME`, its shell rc hooks, its locale, its `TMPDIR`. It does NOT exist to
- * stop a debugger, a profiler or a sandbox from instrumenting a child; that is
- * outside any env-building function's control and always will be.
- *
- * So the question is not "is the child's environment exactly the allow-list"
- * (it never is: macOS Core Foundation adds `__CF_USER_TEXT_ENCODING`, and an
- * agent sandbox adds `DYLD_INSERT_LIBRARIES` + its tracer payload, AFTER this
- * function has built its object). The question is "did anything the PARENT
- * carries get through". A CONTROL spawn answers it without naming anybody:
- * whatever the platform injects appears in a child spawned with a minimal
- * environment too, so subtracting the control removes every such name by
- * construction -- including ones that do not exist yet.
- *
- * An ignore-list of the three names observed in 2026-08 would have been the
- * spelling-not-property move: the next supervisor injects a different name and
- * the fence goes quiet.
+ * Subtracts a control spawn because platforms and sandboxes inject variables into every child; do
+ * not require an exact allow-list match.
  */
 function leakedNames(
   actual: readonly string[],
@@ -516,25 +341,13 @@ function leakedNames(
   return actual.filter((n) => n !== '' && !platform.has(n) && !allowed.has(n)).sort();
 }
 
-/**
- * The DECLARED pin contract.
- *
- * Separate from `childEnv` on purpose. The leak check below must not take its
- * allow-list from the function it is testing: derived that way, anything
- * `childEnv` emits is allowed BY CONSTRUCTION, so a `childEnv` that started
- * spreading the parent's environment would put every leaked name into its own
- * allow-list and the check would pass. Measured: with the allow-list derived
- * from `Object.keys(childEnv({}))`, injecting `NVM_DIR` into the returned
- * object was GREEN. Same shape as deriving a population from the defect.
- *
- * So the names live here, the values live in `childEnv`, and
- * `the pin contract and childEnv agree` below fails if the two drift.
- */
+/** Never derive this from `childEnv`'s output, or a leaked variable would allow itself. */
 const PIN_NAMES = ['PATH', 'HOME', 'TMPDIR', 'BASH_ENV', 'ENV', 'LC_ALL', 'LANG', 'TZ'] as const;
 
-/** Set per call by `run` / `runBash`, plus the names any shell defines itself. */
 const NON_PIN_ALLOWED = new Set(['S3V_STORE', 'HELPER', 'BUCKET', 'PWD', 'SHLVL', '_', 'OLDPWD']);
 
+// Allow-list, never a `process.env` spread: ambient AWS_*, shell rc hooks and locale must not
+// reach the helper.
 function childEnv(extra: Record<string, string>): Record<string, string> {
   const pins: Record<string, string> = {
     PATH: `${join(workdir, 'bin')}:/usr/bin:/bin`,
@@ -546,18 +359,12 @@ function childEnv(extra: Record<string, string>): Record<string, string> {
     LANG: 'C',
     TZ: 'UTC',
   };
-  // A per-call extra may NOT shadow a pin. Spreading `...extra` last made the
-  // pins overridable per call site, so a pin could be declared here and still
-  // not reach the child -- and the read-back test, which drives one call site,
-  // would not see it. Making the collision impossible beats asserting the
-  // absence of one at every call site.
   for (const k of Object.keys(extra)) {
     if (k in pins) throw new Error(`childEnv: '${k}' would shadow a pinned variable`);
   }
   return { ...pins, ...extra };
 }
 
-/** Run `bash -c <snippet>` with the fake `aws` on PATH, same pinned env. */
 function runBash(snippet: string, storePath: string, args: string[] = []): RunResult {
   const r = spawnSync(BASH, ['-c', snippet, '_', ...args], {
     env: childEnv({ S3V_STORE: storePath }),
@@ -574,16 +381,12 @@ function run(storePath: string, args: string[], helper = HELPER_PATH): RunResult
       HELPER: helper,
       BUCKET: 'cdkd-state-000000000000',
     }),
-    // Pinned: the driver and the helper are addressed absolutely, but the
-    // helper's `mktemp` and any future relative read are not, and vitest's cwd
-    // is not something this file should depend on.
     cwd: workdir,
     encoding: 'utf8',
   });
   return { status: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 
-/** `n` noncurrent versions plus one current, under one stack prefix. */
 function versions(
   prefix: string,
   file: string,
@@ -605,15 +408,7 @@ function versions(
 
 const P = 'cdkd/CdkdExample/us-east-1/';
 
-// ---------------------------------------------------------------------------
-
 describe('s3-versions.sh: the fake aws reproduces the measured real-AWS shapes', () => {
-  /**
-   * Everything below rests on the fake behaving like the CLI, so the fake is
-   * checked against the numbers the helper's header records from real S3
-   * BEFORE it is trusted to judge the helper. A negative result needs its own
-   * evidence, and so does a positive one.
-   */
   const big: StoreObject[] = [];
   for (let i = 0; i < 1064; i++) {
     big.push({ Key: `${P}k${i % 9}.json`, VersionId: `v${i}`, IsLatest: false, IsDeleteMarker: i % 7 === 0 });
@@ -627,9 +422,6 @@ describe('s3-versions.sh: the fake aws reproduces the measured real-AWS shapes',
     expect(run(s, ['count', P, 'all']).stdout.trim()).toBe('1189');
     const s2 = writeStore(big, { pageSize: 1000 });
     expect(run(s2, ['count', P, 'noncurrent']).stdout.trim()).toBe('1064');
-    // 1064 + 125 == 1189: the IsLatest axis really does partition the response,
-    // so `noncurrent` is not a no-op. If it were, the two counts would agree
-    // and every noncurrent-mode assertion in this file would be vacuous.
     expect(1064 + 125).toBe(1189);
   });
 
@@ -641,9 +433,6 @@ describe('s3-versions.sh: the fake aws reproduces the measured real-AWS shapes',
   });
 
   slowIt('reproduces trap 3: `length(...)` under --output text prints ONE NUMBER PER PAGE', () => {
-    // The measured shape was `1000\n189`, not `1189`. This is the CLI
-    // behaviour the helper's row-counting exists to avoid, so the fake has to
-    // exhibit it or the trap-3 probe below proves nothing.
     const s = writeStore(big, { pageSize: 1000 });
     const r = runBash(
       'aws s3api list-object-versions --bucket b --prefix "$1" --query "length(([Versions, DeleteMarkers][])[])" --output text',
@@ -676,8 +465,6 @@ describe('s3-versions.sh: counting and sweeping', () => {
   });
 
   it('ONE version is counted and swept -- the exact off-by-one trap 2 produces', () => {
-    // The broken `printf '%s' | while read` form saw 0 of 1 against real S3.
-    // A single-version key is therefore the smallest case that discriminates.
     const s = writeStore([{ Key: `${P}state.json`, VersionId: 'v0', IsLatest: true, IsDeleteMarker: false }]);
     expect(run(s, ['count', P, 'all']).stdout.trim()).toBe('1');
     expect(run(s, ['purge', P, 'all']).status).toBe(0);
@@ -699,8 +486,6 @@ describe('s3-versions.sh: counting and sweeping', () => {
   });
 
   slowIt('sweeps across a FORCED page boundary (batching + pagination interact)', () => {
-    // 2300 entries at pageSize 50 is 46 list pages, and the delete batcher
-    // flushes at 1000, so this crosses both boundaries in one run.
     const objs = versions(P, 'state.json', 2299);
     const s = writeStore(objs, { pageSize: 50 });
     expect(run(s, ['count', P, 'all']).stdout.trim()).toBe('2300');
@@ -713,13 +498,9 @@ describe('s3-versions.sh: counting and sweeping', () => {
     const sn = writeStore(objs, {});
     expect(run(sn, ['count', P, 'noncurrent']).stdout.trim()).toBe('5');
     expect(run(sn, ['purge', P, 'noncurrent']).status).toBe(0);
-    // The live state.json survives -- this is what makes `noncurrent` safe to
-    // call from a cleanup that cannot know whether the run failed.
     expect(readStore(sn).objects).toEqual([
       { Key: `${P}state.json`, VersionId: 'v5', IsLatest: true, IsDeleteMarker: false },
     ]);
-    // ...and it is exactly why a noncurrent sweep must NOT be the last word:
-    // the zero-assertion still fails, because something survives.
     expect(run(sn, ['assert', P]).status).toBe(1);
 
     const sa = writeStore(objs, {});
@@ -728,10 +509,6 @@ describe('s3-versions.sh: counting and sweeping', () => {
   });
 
   it('DELETE-MARKER-LATEST: `all` removes the marker a noncurrent sweep would strand', () => {
-    // After `aws s3 rm` the DELETE MARKER is the entry carrying IsLatest==true.
-    // A noncurrent-only sweep leaves one marker per key behind FOREVER and the
-    // zero-assertion then never passes -- the helper's mode comment says so,
-    // and this is that sentence made executable.
     const objs = versions(P, 'state.json', 4, { latestIsDeleteMarker: true });
     const sn = writeStore(objs, {});
     expect(run(sn, ['purge', P, 'noncurrent']).status).toBe(0);
@@ -748,19 +525,8 @@ describe('s3-versions.sh: counting and sweeping', () => {
   });
 
   it('skips `None` (an ABSENT id) but deletes the literal "null" version', () => {
-    // TWO different things that look alike, and the helper must treat them
-    // differently:
-    //   `None`  is the AWS CLI's TEXT rendering of an ABSENT JMESPath key. It
-    //           is not an id, and `list-object-versions` never produces one for
-    //           a real entry -- handing it to `delete-object --version-id None`
-    //           would be a malformed request.
-    //   "null"  is a REAL version id: the one S3 assigns to an object written
-    //           while versioning was suspended. It must be deleted like any
-    //           other, and it is what real S3 actually emits here.
-    // The previous version of this test asserted only that the null-id row
-    // survived in the store -- which the fake produced whether or not the
-    // helper skipped it, so deleting `s3-versions.sh`'s guard was GREEN.
-    // Assert what the helper REQUESTED instead.
+    // `None` is the CLI's text for an absent id; "null" is a real version id (written while
+    // versioning was suspended).
     const s = writeStore([
       { Key: `${P}state.json`, VersionId: null, IsLatest: true, IsDeleteMarker: false },
       { Key: `${P}state.json`, VersionId: 'null', IsLatest: false, IsDeleteMarker: false },
@@ -772,16 +538,12 @@ describe('s3-versions.sh: counting and sweeping', () => {
       asked.filter((c) => c.VersionId === 'None'),
       'the helper asked S3 to delete version id "None", which is an absent key, not an id'
     ).toEqual([]);
-    // ...and it DID ask for the two real ids, so the skip is a skip and not a
-    // sweep that quietly did nothing.
     expect(asked.map((c) => c.VersionId).sort()).toEqual(['null', 'v1']);
   });
 });
 
 describe('s3-versions.sh: scoping', () => {
   it('EXACT-KEY scoping does not take a sibling key under the same prefix', () => {
-    // `--prefix` matches by prefix, so `state.json` would otherwise drag
-    // `state.json.bak` along with it. The `?Key==` term is the whole point.
     const objs = [
       ...versions(P, 'state.json', 3),
       ...versions(P, 'state.json.bak', 3),
@@ -816,18 +578,11 @@ describe('s3-versions.sh: scoping', () => {
     ['empty region segment', 'cdkd/CdkdFoo//'],
     ['stack only', 'cdkd/CdkdFoo/'],
   ])('refuses the malformed prefix (%s) and DELETES NOTHING', (_label, prefix) => {
-    // This is a SAFETY guard: these run under `set +eu` inside cleanup, so an
-    // unset STACK would otherwise expand to an over-broad prefix and delete a
-    // concurrent lane's LIVE state. The sibling file proves no REQUEST is
-    // issued; what is added here is the outcome that matters to the other lane
-    // -- the version store is provably untouched afterwards.
     const objs = [...versions('cdkd/CdkdFoo/us-east-1/', 'state.json', 3)];
     const s = writeStore(objs);
     const purge = run(s, ['purge', prefix, 'all']);
     expect(purge.status).not.toBe(0);
     expect(readStore(s).objects).toHaveLength(4);
-    // ...and the ASSERTION refuses too, rather than reporting a truthful 0
-    // about the wrong key space -- the vacuous green.
     const a = run(s, ['assert', prefix]);
     expect(a.status).toBe(1);
     expect(a.stderr).toContain('malformed prefix');
@@ -835,19 +590,12 @@ describe('s3-versions.sh: scoping', () => {
 });
 
 describe('s3-versions.sh: the paths only reachable through s3_purge_key_versions', () => {
-  // `noncurrent` is the ONLY mode any real call site passes to this function
-  // (cross-stack-secret-import and dynamic-ref-cross-region both use it
-  // mid-run), and it was the one arm nothing exercised: replacing the whole
-  // `noncurrent` branch of `_s3v_key_query` with a broken query left the suite
-  // green, because the harness only ever drove `purge_key` in `all` mode.
   it('purge_key noncurrent removes the historical versions and KEEPS the current one', () => {
     const objs = [...versions(P, 'state.json', 5), ...versions(P, 'state.json.bak', 2)];
     const s = writeStore(objs);
     expect(run(s, ['purge_key', `${P}state.json`, 'noncurrent']).status).toBe(0);
     const left = readStore(s).objects;
-    // The exact-key term still holds in this mode: the sibling is untouched.
     expect(left.filter((o) => o.Key === `${P}state.json.bak`)).toHaveLength(3);
-    // ...and of the target key, only the CURRENT entry survives.
     const target = left.filter((o) => o.Key === `${P}state.json`);
     expect(target).toHaveLength(1);
     expect(target[0]!.IsLatest).toBe(true);
@@ -861,16 +609,12 @@ describe('s3-versions.sh: the paths only reachable through s3_purge_key_versions
     const left = readStore(s).objects;
     expect(left).toHaveLength(1);
     expect(left[0]!.IsDeleteMarker).toBe(true);
-    // The contrast that proves the filter is not a no-op.
     const sa = writeStore(objs);
     expect(run(sa, ['purge_key', `${P}state.json`, 'all']).status).toBe(0);
     expect(readStore(sa).objects).toEqual([]);
   });
 
   it('a key or version id carrying a quote falls back to single-object delete', () => {
-    // Unreachable for cdkd's key shapes, which is exactly why it would stay
-    // silent forever if it ever fired -- in a file whose whole premise is that
-    // a quiet sweep is the bug. Deleting the whole branch was green before.
     const quoted = `${P}state".json`;
     const s = writeStore([
       { Key: quoted, VersionId: 'v0', IsLatest: false, IsDeleteMarker: false },
@@ -878,8 +622,6 @@ describe('s3-versions.sh: the paths only reachable through s3_purge_key_versions
     ]);
     expect(run(s, ['purge', P, 'all']).status).toBe(0);
     const calls = readStore(s).deleteCalls;
-    // The quoted key went through `delete-object`, NOT the batch -- a batch
-    // would have interpolated the quote into hand-assembled JSON.
     expect(calls.find((c) => c.Key === quoted)?.op).toBe('delete-object');
     expect(calls.find((c) => c.Key === `${P}state.json`)?.op).toBe('delete-objects');
     expect(readStore(s).objects).toEqual([]);
@@ -895,9 +637,6 @@ describe('s3-versions.sh: the paths only reachable through s3_purge_key_versions
   });
 
   it('s3_purge_key_versions with an EMPTY key FAILs instead of sweeping the prefix', () => {
-    // An unset `STATE_KEY` under `set +u` expands to empty; without this guard
-    // the `?Key==''` term matches nothing and the call is a silent no-op, or
-    // worse a caller reads the 0 as success.
     const s = writeStore(versions(P, 'state.json', 3));
     const r = run(s, ['purge_key', '', 'all']);
     expect(r.status).not.toBe(0);
@@ -907,10 +646,6 @@ describe('s3-versions.sh: the paths only reachable through s3_purge_key_versions
 });
 
 describe('s3-versions.sh: the KEY-scoped count and assertion (shared keys)', () => {
-  // The shared exports index `cdkd/_index/<region>/exports.json` is the reason
-  // these exist: a key a fixture writes but does not OWN. Its current object
-  // belongs to whichever stack wrote it last, so the only thing a run may
-  // certify is that no HISTORICAL version it wrote survives.
   const IDX = 'cdkd/_index/us-east-1/exports.json';
 
   it('counts noncurrent versions of one key, ignoring siblings and the current object', () => {
@@ -924,15 +659,11 @@ describe('s3-versions.sh: the KEY-scoped count and assertion (shared keys)', () 
   });
 
   it('the assertion DEFAULTS to noncurrent, so a live shared index passes', () => {
-    // The opposite default from the prefix assertion, and deliberately so:
-    // demanding `all` on a shared key would demand a state no correct run can
-    // reach, because another lane's current object is supposed to be there.
     const s = writeStore(versions(IDX, '', 3));
     expect(run(s, ['purge_key', IDX, 'noncurrent']).status).toBe(0);
     const r = run(s, ['assert_key', IDX]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain('0 noncurrent versions');
-    // ...and the current object really did survive.
     expect(readStore(s).objects).toHaveLength(1);
     expect(readStore(s).objects[0]!.IsLatest).toBe(true);
   });
@@ -979,9 +710,6 @@ describe('s3-versions.sh: a listing failure must FAIL, never read as zero', () =
   });
 
   it('a throttle mid-sweep aborts the purge instead of silently purging nothing', () => {
-    // The tri-state matters here: piping the listing into `while` would hide
-    // the status and a transient throttle would look exactly like "there is
-    // nothing here".
     const s = writeStore(versions(P, 'state.json', 9), { failListOnCall: 2 });
     const r = run(s, ['purge', P, 'all']);
     expect(r.status).not.toBe(0);
@@ -989,9 +717,6 @@ describe('s3-versions.sh: a listing failure must FAIL, never read as zero', () =
   });
 
   it('per-object DeleteObjects errors surface as a WARN and leave the assertion red', () => {
-    // Quiet:true makes a fully successful call return {} and list ONLY the
-    // failures, so a non-empty `Errors` is a per-object failure the call itself
-    // reported as overall success.
     const s = writeStore(versions(P, 'state.json', 2), { perObjectErrorKeys: [`${P}state.json`] });
     const r = run(s, ['purge', P, 'all']);
     expect(r.stderr).toContain('delete-objects reported per-object errors');
@@ -1001,43 +726,19 @@ describe('s3-versions.sh: a listing failure must FAIL, never read as zero', () =
 });
 
 
-// ---------------------------------------------------------------------------
-// HERMETICITY. Every axis this suite could silently depend on, each either
-// PINNED (in `childEnv`) or recorded as a MEASURED NEGATIVE here.
-//
-// Prefer pinning to normalising: a normalisation layer sits between the
-// implementation and the assertions, and that is exactly where a fence goes
-// green-but-inert. The cases below therefore assert the PIN from inside a real
-// child process, rather than asserting that some helper produced tidy output.
-// ---------------------------------------------------------------------------
-
 describe('the harness is hermetic on every axis it could depend on', () => {
   it('records the interpreter it actually ran under (receipt, not an assertion)', () => {
-    // `/bin/bash` is pinned as a PATH, but a path is not an identity: the
-    // full-suite environment resolved something whose diagnostics differ from
-    // GNU bash's, which is what broke the trap-3 case. Nothing here asserts
-    // WHICH shell it is -- the helper is meant to run under whatever `bash`
-    // resolves to on the host -- but the identity is printed so the next
-    // wording-shaped failure can be diagnosed in one read instead of a bisect.
     const r = runBash(
       'echo "shell=${BASH_VERSION:-<not bash>}"; echo "argv0=$0"; command -v awk mktemp',
       writeStore([])
     );
     process.stdout.write(`[s3-versions harness] interpreter: ${BASH}\n${r.stdout}`);
     expect(r.status).toBe(0);
-    // The two external tools the helper actually uses must resolve from the
-    // PINNED PATH. If either vanished, the count and the temp-file plumbing
-    // would fail in ways that look like helper bugs.
     expect(r.stdout).toMatch(/\/awk/);
     expect(r.stdout).toMatch(/mktemp/);
   });
 
   it('PATH is pinned: a real `aws` earlier in the AMBIENT PATH cannot win', () => {
-    // The threat is the AMBIENT PATH -- a developer's real `aws`, or a shimmed
-    // `awk` / `mktemp`. `childEnv` never reads `process.env.PATH`, so the test
-    // has to put the decoy where the leak WOULD come from: on process.env.PATH
-    // itself. The earlier version created the decoy and never placed it on any
-    // PATH, so deleting the whole decoy setup was green -- it proved nothing.
     const decoy = join(workdir, 'decoy');
     mkdirSync(decoy, { recursive: true });
     writeFileSync(join(decoy, 'aws'), '#!/bin/sh\necho "DECOY AWS" >&2\nexit 7\n');
@@ -1045,16 +746,14 @@ describe('the harness is hermetic on every axis it could depend on', () => {
     const savedPath = process.env['PATH'];
     try {
       process.env['PATH'] = `${decoy}:${savedPath ?? ''}`;
-      // Positive control: the decoy really does shadow `aws` for anyone who
-      // inherits this PATH. Without this, "no DECOY output" could just mean the
-      // decoy was never executable.
+      // Positive control: proves the decoy shadows `aws` on an inherited PATH; without it, no
+      // DECOY output could just mean the decoy is not executable.
       const inherited = spawnSync('/bin/sh', ['-c', 'aws s3api list-object-versions'], {
         encoding: 'utf8',
       });
       expect(inherited.stderr, 'decoy is not actually shadowing aws — probe is inert').toContain(
         'DECOY AWS'
       );
-      // ...and the harness is unaffected, because childEnv builds PATH itself.
       const s = writeStore(versions(P, 'state.json', 2));
       const r = run(s, ['count', P, 'all']);
       expect(r.stderr).not.toContain('DECOY AWS');
@@ -1066,12 +765,6 @@ describe('the harness is hermetic on every axis it could depend on', () => {
   });
 
   it('ambient AWS_* cannot change the helper behaviour it pins `--output` against', () => {
-    // The helper's header says `--output json` / `--output text` are pinned
-    // because the CLI's output format is AMBIENT -- `AWS_DEFAULT_OUTPUT`, or
-    // `output = yaml` in the active profile. `childEnv` forwards no AWS_* at
-    // all; this feeds the hostile value back in ON TOP to prove the pin, not
-    // merely the omission. The fake refuses any format but the pinned one, so
-    // a helper that dropped its `--output` flag would fail here.
     const s = writeStore(versions(P, 'state.json', 4));
     const r = spawnSync(BASH, [join(workdir, 'driver.sh'), 'count', P, 'all'], {
       env: {
@@ -1088,10 +781,6 @@ describe('the harness is hermetic on every axis it could depend on', () => {
   });
 
   it('HOME / BASH_ENV / ENV are pinned, so no dotfile can redefine `aws`', () => {
-    // A user rc that defines an `aws` shell function would shadow the fake and
-    // every case in this file would be testing that function instead. HOME
-    // points at the (empty) workdir and both non-interactive rc hooks are
-    // emptied. Planting the hostile rc is what makes this a test.
     writeFileSync(join(workdir, '.bashrc'), 'aws() { echo "RC AWS" >&2; return 9; }\n');
     writeFileSync(join(workdir, 'hostile-env.sh'), 'aws() { echo "BASH_ENV AWS" >&2; return 9; }\n');
     const s = writeStore(versions(P, 'state.json', 1));
@@ -1102,25 +791,11 @@ describe('the harness is hermetic on every axis it could depend on', () => {
   });
 
   it('cwd is pinned: the helper works from a directory that is not the repo', () => {
-    // `run` sets cwd to the workdir. The helper is sourced by absolute path and
-    // must not reach for anything relative -- a relative read would resolve
-    // against the CALLER's cwd, which is the documented reason the fixtures
-    // source it absolutely in the first place.
     const s = writeStore(versions(P, 'state.json', 3));
     expect(run(s, ['count', P, 'all']).stdout.trim()).toBe('4');
   });
 
   it('EVERY pinned variable is asserted from inside the child, not just listed', () => {
-    // Deleting HOME / BASH_ENV / ENV / LC_ALL / LANG / TZ from `childEnv` left
-    // the suite green: only PATH and TMPDIR were load-bearing, while the code
-    // comments, the changelog and docs/testing.md all claimed each pin was
-    // probed. This reads every pin back out of a real child process, so
-    // removing ANY of them fails here by name.
-    //
-    // THE LIST IS DERIVED FROM `childEnv` ITSELF, not hand-enumerated. A
-    // hand-written list is a second place to remember, so a pin added later
-    // would be unasserted and nothing would say so -- the same parallel-array
-    // bug as the retired-samples list above.
     const pins = childEnv({});
     const names = Object.keys(pins).sort();
     expect(names.length, 'childEnv pins nothing — the fence would be vacuous').toBeGreaterThanOrEqual(8);
@@ -1141,21 +816,12 @@ describe('the harness is hermetic on every axis it could depend on', () => {
         pins[n]
       );
     }
-    // AWS_* is asserted STRICTLY, with no control subtraction, and the
-    // asymmetry is deliberate: no supervisor injects AWS credentials, and if
-    // one ever did it would still change what the helper does -- the `--output`
-    // pins exist precisely because that family is ambient. For this family,
-    // "who put it there" does not change the answer.
     const leakedAws = runBash('env | sed -n "s/^\\(AWS_[A-Z_]*\\)=.*/\\1/p" | sort', writeStore([]));
     expect(leakedAws.stdout.trim(), 'an AWS_* variable reached the child').toBe('');
 
-    // Everything else: subtract a CONTROL spawn. See `leakedNames` for why this
-    // is the property rather than an exact-match on the allow-list.
     const NAMES_CMD = 'env | sed -n "s/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p" | sort';
     const envNames = (r: RunResult): string[] => r.stdout.trim().split('\n').filter((n) => n !== '');
     const control = spawnSync(BASH, ['-c', NAMES_CMD], {
-      // Deliberately minimal: PATH only. Anything ELSE this child reports was
-      // put there by the platform or a process supervisor, not by us.
       env: { PATH: '/usr/bin:/bin' },
       cwd: workdir,
       encoding: 'utf8',
@@ -1166,13 +832,8 @@ describe('the harness is hermetic on every axis it could depend on', () => {
       stdout: control.stdout ?? '',
       stderr: control.stderr ?? '',
     });
-    // The control must at least see the PATH we handed it; a control that saw
-    // nothing would subtract nothing and this would silently become the old
-    // exact-match assertion again.
     expect(controlNames, 'control spawn reported no PATH — subtraction would be inert').toContain('PATH');
 
-    // From the DECLARED contract, never from `childEnv`'s own output -- see
-    // PIN_NAMES for the measurement that forced this.
     const allowed = new Set<string>([...PIN_NAMES, ...NON_PIN_ALLOWED]);
     const leaked = leakedNames(envNames(runBash(NAMES_CMD, writeStore([]))), controlNames, allowed);
     expect(leaked, "a variable the PARENT carries reached the child — childEnv is not sealing it").toEqual(
@@ -1181,37 +842,21 @@ describe('the harness is hermetic on every axis it could depend on', () => {
   });
 
   it('the pin contract and childEnv agree (neither may drift from the other)', () => {
-    // Adding a key to `childEnv` without declaring it -- the shape a
-    // `...process.env` spread takes -- fails HERE as well as in the leak check,
-    // and adding a name to PIN_NAMES that `childEnv` never sets fails too.
     expect(Object.keys(childEnv({})).sort()).toEqual([...PIN_NAMES].sort());
   });
 
   it('leakedNames: a supervisor injection is out of scope, a parent leak is not', () => {
-    // Both directions of the property, as pure set arithmetic, so neither
-    // depends on whether a supervisor happens to be attached to THIS run --
-    // which is exactly the axis that made the previous version of this fence
-    // pass locally, pass in CI, and fail under the agent sandbox.
-    //
-    // These three names are TEST DATA for the arithmetic, not an ignore list in
-    // the production path: they are observed values used to demonstrate the
-    // subtraction, and `leakedNames` never mentions them.
     const SUPERVISOR = ['DYLD_INSERT_LIBRARIES', 'FSPY_PAYLOAD', '__CF_USER_TEXT_ENCODING'];
     const allowed = new Set(['PATH', 'HOME']);
 
-    // Injected into EVERY child, so it shows up in the control too -> not a leak.
     expect(
       leakedNames(['PATH', 'HOME', ...SUPERVISOR], ['PATH', ...SUPERVISOR], allowed)
     ).toEqual([]);
 
-    // Carried by the parent and NOT by the control -> a leak, and still caught
-    // while a supervisor is attached.
     expect(
       leakedNames(['PATH', 'HOME', 'AWS_PROFILE', ...SUPERVISOR], ['PATH', ...SUPERVISOR], allowed)
     ).toEqual(['AWS_PROFILE']);
 
-    // A whole spread of the parent's environment, the shape `childEnv` exists
-    // to prevent, is still caught name by name.
     expect(
       leakedNames(
         ['PATH', 'HOME', 'AWS_REGION', 'NVM_DIR', 'EDITOR', ...SUPERVISOR],
@@ -1220,17 +865,10 @@ describe('the harness is hermetic on every axis it could depend on', () => {
       )
     ).toEqual(['AWS_REGION', 'EDITOR', 'NVM_DIR']);
 
-    // An empty control subtracts nothing -- the degenerate case the
-    // `toContain('PATH')` guard above exists to rule out.
     expect(leakedNames(['PATH', 'HOME', 'FSPY_PAYLOAD'], [], allowed)).toEqual(['FSPY_PAYLOAD']);
   });
 
   it('MEASURED NEGATIVE: the helper needs no `jq`, `python3`, or any clock', () => {
-    // Not pinned but MEASURED, because the right answer is that the dependency
-    // does not exist rather than that it is controlled. `jq` is the load-bearing
-    // one: the helper's header promises it assembles the DeleteObjects payload
-    // by hand precisely so that sourcing it does not add a `jq` dependency to
-    // eighteen fixtures, and this is that promise made executable.
     const body = readFileSync(HELPER_PATH, 'utf8')
       .split('\n')
       .map((l) => l.replace(/(^|\s)#.*$/, ''))
@@ -1240,41 +878,24 @@ describe('the harness is hermetic on every axis it could depend on', () => {
         false
       );
     }
-    // No clock read of any spelling, so TZ and the wall clock cannot reach it.
     expect(/\$SECONDS|\$EPOCHSECONDS|\bdate\s+\+/.test(body)).toBe(false);
   });
 
   it('MEASURED NEGATIVE: the suite writes nothing outside its own scratch dir', () => {
-    // The blast-radius half of the shared-/tmp problem. Every path this file
-    // hands to a child is under `workdir`, which is under SCRATCH_ROOT.
     expect(workdir.startsWith(SCRATCH_ROOT)).toBe(true);
     for (const entry of readdirSync(workdir)) {
       expect(join(workdir, entry).startsWith(workdir)).toBe(true);
     }
-    // The helper's own `mktemp` inherits TMPDIR, so its stderr scratch files
-    // land here too rather than in the shared /tmp.
     const s = writeStore(versions(P, 'state.json', 1));
     const r = runBash('. "$1"; echo "TMPDIR=${TMPDIR}"', s, [HELPER_PATH]);
     expect(r.stdout.trim()).toBe(`TMPDIR=${workdir}`);
   });
 });
 
-// ---------------------------------------------------------------------------
-// MUTATION PROBES. A harness that passes against the broken forms is worth
-// nothing, so each trap is reintroduced into a COPY of the helper and the
-// harness is watched going red.
-// ---------------------------------------------------------------------------
-
 describe('s3-versions.sh: mutation probes reintroducing each documented trap', () => {
   /**
-   * Applies an edit to a COPY of the real helper and refuses a no-op.
-   *
-   * Every replacement is a FUNCTION rather than a string. In a JS replacement
-   * string `$'` means "the portion after the match", and the shell form being
-   * reintroduced here is literally `IFS=$'\t'` -- passing it as a string
-   * spliced the rest of the file in at that point and the mutant died with a
-   * syntax error, which reads from the outside exactly like a probe that
-   * "went red" for the right reason. It did not.
+   * Replacements must be functions: in a replacement string, the `$'` in `IFS=$'\t'` splices in
+   * the rest of the file.
    */
   function mutant(name: string, edit: (src: string) => string): string {
     const src = readFileSync(HELPER_PATH, 'utf8');
@@ -1282,9 +903,6 @@ describe('s3-versions.sh: mutation probes reintroducing each documented trap', (
     expect(out, `mutation "${name}" did not change the helper -- the probe is vacuous`).not.toBe(src);
     const path = join(workdir, `mutant-${name}.sh`);
     writeFileSync(path, out);
-    // A mutant that does not PARSE proves nothing: the helper would be
-    // "broken" in a way no reviewer could ship, and every assertion below
-    // would pass for the wrong reason.
     const syntax = spawnSync(BASH, ['-n', path], { encoding: 'utf8' });
     expect(syntax.status, `mutant "${name}" does not parse: ${syntax.stderr}`).toBe(0);
     return path;
@@ -1303,18 +921,11 @@ describe('s3-versions.sh: mutation probes reintroducing each documented trap', (
   ];
 
   it('trap 2 (both guards removed): the LAST version is dropped -- 0 of 1 swept', () => {
-    // The helper carries BELT AND BRACES: `printf '%s\n'` AND the
-    // `|| [ -n "${key}" ]` read guard. Removing EITHER alone still sweeps
-    // correctly (asserted in the two probes below), which is exactly why a
-    // probe that removed only one would report a false all-clear. Deleting
-    // what the fence REQUIRES means deleting BOTH.
     const m = mutant('trap2-both', (s) => dropReadGuard(dropNewlineGuard(s)));
     const s = writeStore(ONE_VERSION);
     const r = run(s, ['purge', P, 'all'], m);
-    expect(r.status).toBe(0); // SILENT: the sweep still "succeeds"...
-    expect(readStore(s).objects).toHaveLength(1); // ...having deleted nothing.
-    // The assertion is what makes it loud -- the whole thesis of the file:
-    // a sweep with no assertion is indistinguishable from no sweep.
+    expect(r.status).toBe(0);
+    expect(readStore(s).objects).toHaveLength(1);
     expect(run(s, ['assert', P], m).status).toBe(1);
   });
 
@@ -1333,9 +944,6 @@ describe('s3-versions.sh: mutation probes reintroducing each documented trap', (
   });
 
   slowIt('trap 2 at scale: a 347-entry listing sweeps 346 with both guards gone', () => {
-    // Repeated passes take a key to 1 and then stop, which is what a silent
-    // off-by-one looks like from outside. Measured against real S3 on
-    // 2026-08-20: the broken form swept 346 of 347.
     const m = mutant('trap2-both-scale', (s) => dropReadGuard(dropNewlineGuard(s)));
     const objs = versions(P, 'state.json', 346);
     expect(objs).toHaveLength(347);
@@ -1345,9 +953,6 @@ describe('s3-versions.sh: mutation probes reintroducing each documented trap', (
   });
 
   slowIt('trap 3 (length() instead of row counting): a multi-page count is not a number', () => {
-    // The AWS CLI applies --query PER PAGE and concatenates, so a >1000-entry
-    // listing prints one number per page: the measured output was `1000\n189`,
-    // not `1189`. `[ "$n" -ne 0 ]` on that is a bash error, not a comparison.
     const m = mutant('trap3-length', (s) =>
       s.replace(
         /rows="\$\(_s3v_rows "\$\{bucket\}" "\$\{prefix\}" "\$\(_s3v_prefix_query "\$\{mode\}"\)"\)" \|\| return 1\n  printf '%s\\n' "\$\{rows\}" \| awk 'NF\{n\+\+\} END\{print n\+0\}'/,
@@ -1362,27 +967,8 @@ describe('s3-versions.sh: mutation probes reintroducing each documented trap', (
     const bad = run(s, ['count', P, 'all'], m);
     expect(bad.stdout.trim()).not.toBe('1189');
     expect(bad.stdout.trim().split('\n')).toEqual(['1000', '189']);
-    // And the consequence is WORSE than a crash, which is why the header calls
-    // it a silent partial rather than an error. `[ "$n" -ne 0 ]` on a two-line
-    // value is not a comparison: the `[` builtin rejects the operand and
-    // returns non-zero, the `if` is therefore FALSE, and the assertion falls
-    // through to announce a CLEAN teardown -- exit 0, "OK: 0 surviving object
-    // versions" -- while 1189 versions are still sitting in the bucket. A probe
-    // that expected a NON-ZERO exit here would have read this vacuous green as
-    // the trap being caught.
-    //
-    // AXIS CLOSED -- SHELL IDENTITY. This assertion used to match the stderr
-    // WORDING (`integer expression expected`, which is bash's phrasing). That
-    // passed under bash 3.2 and 5.x and failed in the full suite, where the
-    // resolved interpreter says `Invalid integer` instead; two agreeing shells
-    // made the axis invisible. The wording is the SHELL's to choose, so it is
-    // no longer asserted. What IS asserted is what no shell can reword: that
-    // the comparison was rejected at all (no shell silently accepts a two-line
-    // integer, so stderr is non-empty), and the vacuous green that follows.
-    // The evidence that `length()` was applied PER PAGE is the `1000` / `189`
-    // pair already asserted on the count's stdout above -- that comes from the
-    // AWS CLI emulation, not from a shell's diagnostic, so it is the right
-    // place to pin the substance.
+    // Exit 0 is the vacuous green being shown. Do not match stderr wording: it differs between
+    // shells.
     const badAssert = run(s, ['assert', P], m);
     expect(badAssert.status).toBe(0);
     expect(badAssert.stdout).toContain('OK:');
@@ -1391,17 +977,12 @@ describe('s3-versions.sh: mutation probes reintroducing each documented trap', (
       badAssert.stderr.trim(),
       'no shell accepts a two-line value as an integer, so it must have complained'
     ).not.toBe('');
-    // The real helper, on the same store, is loud.
     const goodAssert = run(s, ['assert', P]);
     expect(goodAssert.status).toBe(1);
     expect(goodAssert.stderr).toContain('1189 object version(s)/delete marker(s) survive');
   });
 
   it('trap 1 backstop: the assertion is the only thing that makes a partial sweep loud', () => {
-    // Trap 1 (sweeping only from an EXIT trap that the success path disarms) is
-    // a CALLER property and cannot be mutated into the helper. What the helper
-    // owes is that a survivor is always LOUD -- checked here; the caller half
-    // is linted statically below.
     const s = writeStore(versions(P, 'state.json', 30));
     const r = run(s, ['assert', P, 'sibling key teardown']);
     expect(r.status).toBe(1);
@@ -1411,29 +992,14 @@ describe('s3-versions.sh: mutation probes reintroducing each documented trap', (
   });
 });
 
-// ---------------------------------------------------------------------------
-// The helper's CALLER contract, linted (issue #2225 + trap 1).
-// ---------------------------------------------------------------------------
-
 interface Fixture {
   name: string;
   script: string;
 }
 
 /**
- * One LOGICAL line per entry, with the 1-based line number it started on.
- *
- * Backslash continuations have to be joined before anything is matched. A
- * fixture is free to write
- *
- *     ${CDKD} destroy "${STACK}" \
- *       --state-bucket "${STATE_BUCKET}" --force 2>&1 | tail -5 || true
- *
- * and a per-physical-line scan sees `destroy` on one line and the pipe on the
- * next, matching neither. That is the commonest spelling in this tree for any
- * invocation with more than two flags, so a line-based predicate would have
- * had a false-NEGATIVE rate concentrated on exactly the fixtures most likely
- * to carry the bug.
+ * Backslash continuations must be joined, or a destroy and its `| tail || true` land on different
+ * lines and neither matches.
  */
 function logicalLines(script: string): { text: string; line: number }[] {
   const out: { text: string; line: number }[] = [];
@@ -1454,54 +1020,22 @@ function logicalLines(script: string): { text: string; line: number }[] {
 
 const uncomment = (text: string): string => text.replace(/(^|\s)#.*$/, '');
 
-/**
- * A cdkd destroy INVOCATION.
- *
- * The marker list is the part that needed measuring rather than guessing: the
- * first cut keyed on `${CDKD}` / `cdkd` / `dist/cli.js`, and the probe for the
- * spelling `node "${LOCAL_DIST}" destroy ... | tail -5 || true` -- which is
- * what several fixtures in this tree actually write -- went straight through
- * it. A predicate derived from the one known site had no way to know that.
- */
 const CDKD_INVOCATION_MARKERS = [
-  // Braced and UNBRACED alike. `$CDKD` without braces is live at
-  // tests/integration/acm-certificate/verify.sh:77,392,553 -- the earlier
-  // "every spelling was enumerated from the tree" claim missed it, which is
-  // why `markerCoverage` below is an executable floor rather than a comment.
   /\$\{?(CDKD|CLI|LOCAL_DIST)\}?\b/,
   /\bcdkd\b/,
   /dist\/cli\.js/,
 ] as const;
 
-/**
- * Quoted spans blanked, so a word can be tested as a COMMAND VERB.
- *
- * `assert_gone "state file still exists after destroy" aws s3api head-object …`
- * is the single commonest line shape in this tree, and `destroy` there is part
- * of a human-readable DESCRIPTION, not an invocation. Testing the raw line
- * produced 200+ false candidates from that one idiom alone.
- */
 function stripQuoted(code: string): string {
-  // SINGLE quotes first. Shell single quotes cannot nest and cannot contain an
-  // escape, so they are the unambiguous span; doing double quotes first
-  // mis-paired them on
-  //   HAS_DESTROY="$(echo "${X}" | jq '… select(.command == "destroy") …'
-  // and left the word exposed. The over-strip risk this creates (an apostrophe
-  // in prose opening a bogus span) can only cause a MISSED candidate, and that
-  // direction is fenced by the recognised-count floor in the coverage test:
-  // if stripping ever eats real invocations, that floor fails loudly.
+  // Strip single-quoted spans first: double-first mis-pairs quotes inside jq programs.
   return code.replace(/'(?:[^'\\]|\\.)*'/g, ' ').replace(/"(?:[^"\\]|\\.)*"/g, ' ');
 }
 
-/** Does this line INVOKE a destroy (verb outside quotes)? Broader than cdkd. */
 function looksLikeDestroyInvocation(text: string): boolean {
   const code = uncomment(text);
   if (code.trim() === '') return false;
   if (/^\s*(echo|printf)\b/.test(code)) return false;
-  // Whitespace-delimited, NOT `\bdestroy\b`: `-` and `"` are word boundaries, so
-  // `\b` also matched the FILENAME `destroy-blocked.log` (three fixtures tail
-  // one) and a jq selector `select(.command == "destroy")`. A verb is a word
-  // with space on both sides.
+  // Not `\bdestroy\b`, which also matches `destroy-blocked.log` and jq's `"destroy"`.
   return /(^|\s)destroy(\s|$)/.test(stripQuoted(code));
 }
 
@@ -1512,33 +1046,25 @@ function isCdkdDestroy(text: string): boolean {
 }
 
 /**
- * Bare `cdk destroy` / `npx cdk destroy` is the AWS CDK CLI tearing down a
- * CloudFormation stack, NOT cdkd. Deliberately excluded above (`\bcdkd\b`
- * cannot match `cdk`): its status says nothing about whether cdkd's state
- * record is still needed, so gating a version purge on it would be wrong.
+ * `cdk destroy` is the AWS CDK CLI, not cdkd: its status says nothing about whether cdkd state is
+ * still needed.
  */
 const NON_CDKD_DESTROY = /(^|\s)(npx\s+)?cdk\s+destroy\b/;
 
-/** ...whose exit status is thrown away by a pipe and/or a trailing `|| true`. */
 function swallowsStatus(text: string): boolean {
   const code = uncomment(text);
   return /\|[^|]/.test(code) || /\|\|\s*true\s*$/.test(code);
 }
 
-/** `foo_rc=${PIPESTATUS[0]}` / `foo_rc=$?` — the captured-status variable. */
 function capturedStatusVar(text: string): string | undefined {
-  // The two spellings are matched SEPARATELY rather than with an optional
-  // brace on each side: `\$\{?...\}?` also accepts `x=$PIPESTATUS[0]`, which is
-  // `$PIPESTATUS` (the array's FIRST element) followed by a literal `[0]` --
-  // right answer by luck for element 0, wrong the moment anyone writes
-  // `$PIPESTATUS[1]`, and not what the fixture means.
+  // Keep the two spellings separate: optional braces would also accept `$PIPESTATUS[0]`, which is
+  // a different expansion.
   const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)=(?:\$\{PIPESTATUS\[0\]\}|\$\?)\s*$/.exec(uncomment(text));
   return m ? m[1] : undefined;
 }
 
 const capturesPipestatus = (text: string): boolean => /=\$\{PIPESTATUS\[0\]\}/.test(uncomment(text));
 
-/** The next line after `idx` that actually EXECUTES (skipping comments/blanks). */
 function nextExecuting(
   body: { text: string; line: number }[],
   idx: number
@@ -1550,16 +1076,9 @@ function nextExecuting(
   return undefined;
 }
 
-/** The body of `cleanup() { ... }`, as logical lines, or undefined. */
 function cleanupBody(lines: { text: string; line: number }[]): { text: string; line: number }[] | undefined {
   const start = lines.findIndex((l) => /^\s*cleanup\(\)\s*\{/.test(l.text));
   if (start < 0) return undefined;
-  // Depth-counted, and the closing brace is matched at ANY indent. Anchoring it
-  // at column 0 (`/^\}/`) meant an indented `}` did not close the function, so
-  // the "body" ran to end-of-file and swallowed the SUCCESS path -- every
-  // success-path `all` purge would then be judged by a rule written for
-  // cleanup. House style happens to put it at column 0, which is exactly why
-  // the bug was invisible.
   let depth = 1;
   for (let i = start + 1; i < lines.length; i++) {
     const c = uncomment(lines[i]!.text);
@@ -1573,28 +1092,6 @@ function cleanupBody(lines: { text: string; line: number }[]): { text: string; l
   return lines.slice(start);
 }
 
-/**
- * The #2225 rule.
- *
- * SCOPED TO `cleanup()`, and that scoping is the difference between a rule and
- * a noise generator. Fifteen of the eighteen callers purge `all` on the SUCCESS
- * path, after an unpiped `set -e`-guarded destroy that cannot be reached if it
- * failed -- they are already correct, and an unscoped "an `all` purge must be
- * guarded" rule flagged one of them (`lambda-esm-self-managed-kafka`) by
- * walking back to an unrelated `if gone_probe ...` twenty lines above. Inside
- * `cleanup` the situation is the opposite: it runs under `set +e` on every
- * exit path, so nothing there is guarded by anything unless it says so.
- */
-/**
- * The `if` / `elif` / `else` construct that ENCLOSES `idx`, depth-aware.
- *
- * Not the nearest preceding `if` LINE: a closed `if … fi` sitting above the
- * purge governs nothing, and keying on the token made an UNGUARDED `all` purge
- * read as guarded by whatever block happened to close before it. `fi` opens a
- * depth the matching `if` closes, so only an `if` seen at depth 0 is enclosing.
- * Returns `undefined` when the line sits at the top level of the body -- which,
- * for an `all` purge, is itself the violation.
- */
 function enclosingGuard(
   body: { text: string; line: number }[],
   idx: number
@@ -1611,20 +1108,19 @@ function enclosingGuard(
       depth -= 1;
       continue;
     }
-    // `elif` / `else` at depth 0 are branches of the construct we are inside,
-    // so they ARE the governing condition for a purge in that branch.
     if (depth === 0 && /^\s*el(se\b|if\s)/.test(c)) return { text: c, idx: i };
   }
   return undefined;
 }
 
-/** One recognised cdkd destroy, with the variable its status was captured into. */
 interface DestroyRecord {
   readonly line: number;
   readonly varName: string;
   readonly captureLine: number;
 }
 
+// Only `cleanup()` is judged: it runs under `set +e`, while success-path purges are already
+// protected by `set -e`.
 function purgeModeViolations(name: string, script: string): string[] {
   const body = cleanupBody(logicalLines(script));
   if (body === undefined) return [];
@@ -1634,12 +1130,9 @@ function purgeModeViolations(name: string, script: string): string[] {
   const out: string[] = [];
   const destroys: DestroyRecord[] = [];
 
-  // PER DESTROY, not a single `sawDestroy` flag. With one flag, a fixture with
-  // two destroys where only ONE spelling is recognised stays "seen", and the
-  // unrecognised one is silently exempted from the capture requirement.
   for (const [idx, l] of body.entries()) {
     if (!looksLikeDestroyInvocation(l.text)) continue;
-    if (NON_CDKD_DESTROY.test(uncomment(l.text))) continue; // AWS CDK CLI, not cdkd
+    if (NON_CDKD_DESTROY.test(uncomment(l.text))) continue;
     if (!isCdkdDestroy(l.text)) {
       out.push(
         `${name}/verify.sh:${l.line}: cleanup() purges in 'all' mode and this line invokes a destroy, but ` +
@@ -1648,11 +1141,8 @@ function purgeModeViolations(name: string, script: string): string[] {
       );
       continue;
     }
-    // The capture must be the next thing that RUNS. Comments and blank lines
-    // are skipped because they cannot clobber PIPESTATUS -- and an explaining
-    // comment is exactly what a person writes there, so a rule demanding
-    // literal adjacency would reject the corrected form it just asked for.
-    // Anything that executes, though, overwrites PIPESTATUS and is rejected.
+    // Only comments and blanks may sit before the capture; any executed command overwrites
+    // PIPESTATUS.
     const next = nextExecuting(body, idx);
     const v = next ? capturedStatusVar(next.text) : undefined;
     if (v === undefined) {
@@ -1685,17 +1175,6 @@ function purgeModeViolations(name: string, script: string): string[] {
     ];
   }
 
-  // EACH DESTROY MUST HAVE ITS OWN OBSERVABLE STATUS when the guard runs.
-  //
-  // This is the property; "the captured NAMES are distinct" is only its
-  // symptom. Tracking a list of names let the natural two-destroy spelling
-  // through -- copy-paste the one-destroy idiom and both capture into
-  // `destroy_rc=$?`, so `statusVars` was ['destroy_rc','destroy_rc'] and a
-  // guard reading it ONCE satisfied `.every`. The second capture has already
-  // overwritten the first, so the first destroy's status is not observable at
-  // all: a run whose FIRST destroy failed takes the `all` branch and deletes
-  // that stack's live state.json. Records carry identity (a line), so the
-  // clobber is visible.
   const byVar = new Map<string, DestroyRecord>();
   for (const d of destroys) {
     const prev = byVar.get(d.varName);
@@ -1713,21 +1192,12 @@ function purgeModeViolations(name: string, script: string): string[] {
 
   const firstGuard = enclosingGuard(body, body.indexOf(allPurges[0]!));
 
-  // An UNCONDITIONAL `aws s3 rm` over a swept prefix, sitting ABOVE the
-  // enclosing guard, makes the `noncurrent` arm INERT: it writes a DELETE
-  // MARKER over the live state.json, demoting it to a noncurrent version, which
-  // the safe arm then deletes -- destroying exactly the record the failure path
-  // exists to keep.
+  // `aws s3 rm` above the guard turns live state.json noncurrent (delete marker), so the
+  // `noncurrent` purge then deletes it.
   if (firstGuard !== undefined && firstGuard.idx > 0) {
     for (const l of body.slice(0, firstGuard.idx)) {
       const code = uncomment(l.text);
       if (!/aws\s+s3\s+rm\b/.test(code)) continue;
-      // Keyed on the BUCKET, not on a literal `cdkd/` path. A fixture that
-      // builds its target from a variable -- `aws s3 rm "s3://${STATE_BUCKET}/${PREFIX}" --recursive`,
-      // which is how several fixtures already spell their state keys -- has no
-      // literal `cdkd/` on the line and slipped straight through. What makes
-      // the line dangerous is that it targets the VERSIONED state bucket, and
-      // that is the thing it cannot omit.
       if (!/cdkd\//.test(code) && !/STATE_BUCKET/.test(code)) continue;
       out.push(
         `${name}/verify.sh:${l.line}: this \`aws s3 rm\` over a cdkd prefix runs UNCONDITIONALLY, above the ` +
@@ -1742,7 +1212,6 @@ function purgeModeViolations(name: string, script: string): string[] {
   for (const purge of allPurges) {
     const guard = enclosingGuard(body, body.indexOf(purge));
     const guardText = guard?.text ?? '';
-    // EVERY destroy, by identity. Names are already proven unique above.
     const unread = destroys.filter((d) => !new RegExp(`\\b${d.varName}\\b`).test(guardText));
     if (guard === undefined || unread.length > 0) {
       out.push(
@@ -1777,8 +1246,6 @@ ${capture === '' ? '' : `  ${capture}\n`}  if [ "\${rc}" -eq 0 ]${guard}; then
   const PIPED = '${CDKD} destroy "${STACK}" --force 2>&1 | tail -5 || true';
   const GOOD_GUARD = ' && [ "${destroy_rc}" -eq 0 ]';
 
-  // Every spelling of "the destroy's status is thrown away", written the way a
-  // person writes them rather than the way they are easiest to inject.
   it.each([
     ['pipe to tail plus || true', PIPED],
     ['pipe to tail alone', '${CDKD} destroy "${STACK}" --force 2>&1 | tail -5'],
@@ -1820,7 +1287,6 @@ ${capture === '' ? '' : `  ${capture}\n`}  if [ "\${rc}" -eq 0 ]${guard}; then
     ).toMatch(/does not read every destroy's status \(unread: destroy_rc \(destroy at line \d+\)\)/);
   });
 
-  // ---- TWO destroys: the case the `.some` bug made invisible ----------------
   function twoDestroys(guard: string): string {
     return `
 cleanup() {
@@ -1846,11 +1312,6 @@ cleanup() {
     ['reads only the consumer status', ' && [ "${consumer_destroy_rc}" -eq 0 ]'],
     ['reads only the producer status', ' && [ "${producer_destroy_rc}" -eq 0 ]'],
   ])('with two destroys, a guard that %s is a violation', (_label, guard) => {
-    // THE DODGE THIS RULE EXISTS FOR. `statusVars.some(...)` accepted any ONE
-    // captured status, so dropping half the guard from a two-stack fixture was
-    // green -- and a run whose consumer destroy succeeded while the PRODUCER's
-    // failed would then take the `all` branch and delete the live producer
-    // state.json along with every version of it.
     const v = purgeModeViolations('f', twoDestroys(guard)).join('\n');
     expect(v).toMatch(/does not read/);
     if (guard !== '') {
@@ -1860,14 +1321,6 @@ cleanup() {
   });
 
   it('two destroys capturing into the SAME variable is a clobber, not a pass', () => {
-    // THE DODGE `.every` DID NOT CATCH. Copy-paste the one-destroy idiom and
-    // both destroys capture `destroy_rc=$?`; `statusVars` was
-    // ['destroy_rc','destroy_rc'] and a guard reading it ONCE satisfied every
-    // element. Measured 0 violations. But the second `$?` has already
-    // overwritten the first, so the FIRST destroy has no observable status at
-    // all: a run whose first destroy failed takes the `all` branch and deletes
-    // that stack's live state.json. The property is per-destroy observability;
-    // distinct names are only how it is achieved.
     const script = `
 cleanup() {
   rc=$?
@@ -1889,9 +1342,6 @@ cleanup() {
   });
 
   it('an `all` purge AFTER a closed `if … fi` is unguarded, not guarded by it', () => {
-    // THE DODGE THE NEAREST-TOKEN WALK DID NOT CATCH. `fi` was never consulted,
-    // so the purge below adopted the condition of a block that had already
-    // closed -- measured 0 violations for a purge that runs unconditionally.
     const script = `
 cleanup() {
   rc=$?
@@ -1910,8 +1360,6 @@ cleanup() {
   });
 
   it('a NESTED closed block does not hide the real enclosing guard', () => {
-    // The depth counter must not overshoot: an inner `if … fi` INSIDE the
-    // governing branch is skipped, and the outer `if` is still found.
     const script = `
 cleanup() {
   rc=$?
@@ -1941,8 +1389,6 @@ cleanup() {
   });
 
   it('with two destroys, an UNRECOGNISED sibling is not covered by the recognised one', () => {
-    // The `sawDestroy` flag stayed true from the recognised destroy, so the
-    // unrecognised sibling's status went unchecked in silence.
     const script = twoDestroys(
       ' && [ "${consumer_destroy_rc}" -eq 0 ] && [ "${producer_destroy_rc}" -eq 0 ]'
     ).replace('AWS_REGION="${PRODUCER_REGION}" ${CLI} destroy', 'AWS_REGION="${PRODUCER_REGION}" ${SOME_NEW_TOOL} destroy');
@@ -1962,11 +1408,6 @@ cleanup() {
   });
 
   it('ACCEPTS an explaining COMMENT between the pipeline and the capture', () => {
-    // A comment cannot clobber PIPESTATUS, and an explaining comment is
-    // exactly what a person writes at this spot -- the fix in
-    // local-run-task-from-state has eight lines of it. A rule demanding
-    // literal line adjacency would have rejected the very form it asked for,
-    // which is how this case was found.
     const script = `
 cleanup() {
   rc=$?
@@ -1986,8 +1427,6 @@ cleanup() {
   });
 
   it('REJECTS an executing command between the pipeline and the capture', () => {
-    // Anything that runs overwrites PIPESTATUS, so the capture would read the
-    // echo's status. This is the half the comment-skipping must not let through.
     const script = `
 cleanup() {
   rc=$?
@@ -2021,9 +1460,6 @@ cleanup() {
   });
 
   it('flags an unconditional `aws s3 rm` that makes the noncurrent arm inert', () => {
-    // NOTE the unrelated `if` above the rm. Without it this probe passed
-    // against a predicate that keyed on the FIRST `if` in the body -- which is
-    // a re-entry latch in two real fixtures, not the purge's guard.
     const script = `
 cleanup() {
   rc=$?
@@ -2045,7 +1481,6 @@ cleanup() {
   });
 
   it('flags an unconditional `aws s3 rm` whose path is built from a VARIABLE', () => {
-    // The dodge the literal-`cdkd/` check missed: no `cdkd/` on the line at all.
     const script = `
 cleanup() {
   rc=$?
@@ -2080,13 +1515,6 @@ cleanup() {
   });
 
   it('ACCEPTS a cleanup that only ever purges `noncurrent` (the safe mode)', () => {
-    // This is what sixteen of the eighteen callers do, and flagging them would
-    // be an 89% false-positive rate on the population the rule runs over.
-    // SIXTEEN, not the fifteen in the header above: that one counts callers that
-    // purge `all` on the SUCCESS path, this one counts callers whose `cleanup`
-    // purges only `noncurrent` -- everything except the two that choose in
-    // `cleanup`. Two different questions that happened to share the answer 14 at
-    // the merge base, which is how they were kept in step by accident.
     const script = `
 cleanup() {
   rc=$?
@@ -2113,9 +1541,6 @@ s3_assert_versions_swept "\${B}" "\${P}" "x"
   });
 
   it('classifies the AWS CDK CLI as NOT a cdkd destroy', () => {
-    // `cdk destroy` tears down a CloudFormation stack; its status says nothing
-    // about whether cdkd's state record is still needed. Three fixtures in the
-    // tree use it, so this is a real distinction rather than a hypothetical.
     for (const line of ['npx cdk destroy --force', '(cd "${TEST_DIR}" && cdk destroy --force)']) {
       expect(isCdkdDestroy(line), line).toBe(false);
       expect(NON_CDKD_DESTROY.test(line), line).toBe(true);
@@ -2153,10 +1578,6 @@ cleanup() {
   });
 
   it('the marker list has no DEAD entries and covers every spelling in the tree', () => {
-    // An executable floor on the claim "every spelling was enumerated from the
-    // tree", which was asserted in prose and was WRONG (unbraced `$CDKD`). Every
-    // destroy-looking line in every fixture must be classified as either a cdkd
-    // destroy or the AWS CDK CLI -- nothing may fall through unlabelled.
     const unclassified: string[] = [];
     let cdkdCount = 0;
     for (const e of readdirSync(INTEG_ROOT, { withFileTypes: true })) {
@@ -2170,15 +1591,11 @@ cleanup() {
           cdkdCount += 1;
           continue;
         }
-        // Prose inside a string, or a genuinely new spelling. Only the latter
-        // matters, so ignore lines with no command-ish shape.
         if (/^\s*[A-Za-z_"'`$(\[]/.test(code.trim())) unclassified.push(`${e.name}: ${code.trim().slice(0, 100)}`);
       }
     }
     expect(cdkdCount, 'no cdkd destroy invocations found — the classifier is inert').toBeGreaterThan(150);
     expect(unclassified.sort()).toEqual([]);
-    // ...and no marker may be DEAD. `${BIN}` was in the list with zero
-    // occurrences in the tree, which is a fence guarding nothing.
     const allScripts = readdirSync(INTEG_ROOT, { withFileTypes: true })
       .filter((e) => e.isDirectory() && existsSync(join(INTEG_ROOT, e.name, 'verify.sh')))
       .map((e) => readFileSync(join(INTEG_ROOT, e.name, 'verify.sh'), 'utf8'))
@@ -2204,12 +1621,8 @@ cleanup() {
 });
 
 /**
- * Every fixture that SOURCES the helper.
- *
- * Derived from the source line -- a relation a purging fixture cannot omit.
- * Deriving the population from the DEFECT instead (say, "fixtures that pipe a
- * destroy") would drop each subject OUT of the set the moment it was fixed,
- * and the suite would then pass by scanning nothing.
+ * Select callers by the `source` line, not by the defect, or each fixed fixture drops out of the
+ * population.
  */
 function helperCallers(): Fixture[] {
   return readdirSync(INTEG_ROOT, { withFileTypes: true })
@@ -2218,67 +1631,21 @@ function helperCallers(): Fixture[] {
     .filter((f) => /^[ \t]*(\.|source)[ \t]+.*s3-versions\.sh/m.test(f.script));
 }
 
-/**
- * Claims about this helper are repeated in prose across docs, rules and test
- * comments, and correcting one site at a time has now failed three times in a
- * single lane: a count was fixed in `docs/testing.md` while four more copies
- * stood, and the "no fixture in the swept set has a nested stack" and "every
- * caller wraps the purge in `|| true`" sentences each survived their own
- * correction in two other files.
- *
- * So the correction is a FENCE, not an edit. Each entry is a claim that was
- * MEASURED FALSE; the residual must stay zero everywhere prose about this
- * subsystem lives. The fix for a failure here is to correct the new site, not
- * to narrow the pattern.
- */
-/**
- * Each claim carries its OWN retired sentence, exactly as `Pattern.sample` does
- * in the sweep lint. A hand-written parallel `retired` array indexed against
- * this one meant a fourth claim would silently get no liveness sample -- the
- * same structural bug the sweep lint had already been taught to avoid, repeated
- * here because the two lists were written months apart.
- */
+/** Claims measured false. On failure, correct the new prose site; do not narrow the pattern. */
 const FALSIFIED_CLAIMS: readonly {
   readonly why: string;
   readonly re: RegExp;
-  /** A sentence this pattern MUST still match, so a rotted regex fails loudly. */
   readonly retired: string;
 }[] = [
   {
-    retired: 'and since every caller wraps the purge in `|| true`, a mis-derived prefix', // falsified sample
+    retired: 'and since every caller wraps the purge in `|| true`, a mis-derived prefix',
     why:
       'FALSE: three call sites omit `|| true` (nested-stack-secret twice, stack-lock-renewal). ' +
       'They are safe because they sit inside `cleanup` under `set +e`, which is what the prose must say.',
     re: /every caller wrap(s|ping) the purge in/i,
   },
   {
-    // VERBATIM from `ecd6da1f7:src/deployment/intrinsic-function-resolver.ts`,
-    // line 3443. PROVENANCE, re-derived from `git log -S` after two rounds of
-    // review each found this prose wrong in a different way:
-    //
-    //   - "sibling catches and masks the same shape" is the spelling that
-    //     reached MAIN, authored on go-to-k/cdkd#3176's branch (`b6faf7b5d`)
-    //     and squashed in as `7630e6155:3442`. go-to-k/cdkd#3275 INHERITED it;
-    //     it did not ship it.
-    //   - "sibling already masks the same shape at its own catch" was added by
-    //     go-to-k/cdkd#3275's own `ecd6da1f7:8364` and never reached main --
-    //     the squash `5cb4230f7` carries neither.
-    //   - `ecd6da1f7` therefore holds BOTH (one inherited, one new), and
-    //     `de512a6d4` holds NEITHER: it is the review commit that removed them.
-    //
-    // Round 3 blocked this entry for quoting a sentence that never existed.
-    // Round 4 fixed the quote and replaced it with a false ATTRIBUTION -- the
-    // same defect class, in the fence whose subject IS false claims, twice.
-    // What produced both: the spellings were read through a shell loop whose
-    // `"$c:src/..."` zsh-expanded as the `:s` history modifier, so every
-    // per-commit probe silently returned nothing. Brace the expansion
-    // (`"${c}:${P}"`) before believing a per-commit grep.
-    //
-    // Both real spellings WRAP mid-claim, and `Fn::ImportValue` ends the line
-    // ABOVE in each. This fence tests one LINE at a time, so any pattern
-    // reaching across that seam can never fire -- the same line-wrap defeat the
-    // `fixtures` entry below documents at length, walked into one entry later.
-    retired: 'sibling catches and masks the same shape', // falsified sample
+    retired: 'sibling catches and masks the same shape',
     why:
       'FALSE: that catch masks the caught message with the BAGS alone — `maskSecretsForLog` over a ' +
       'composed AWS sentence finds no registered twin and falls to the needle pass, whose substring ' +
@@ -2287,130 +1654,58 @@ const FALSIFIED_CLAIMS: readonly {
       'go-to-k/cdkd#3275 inherited it and then stated the same claim AGAIN at its own catch ' +
       '("this site was simply missed") as the reason that site was catching up; that PR\'s review ' +
       'removed both. The sibling is an INSTANCE of the gap, not the pattern to copy.',
-    // DERIVED FROM THE PROPOSITION, not from either wording in front of me
-    // (`.claude/skills/work-issues/references/verify.md` §8-g). The claim is
-    // "some sibling already covers this class"; every spelling of it puts a
-    // covering verb immediately before `the same <shape|class>` on ONE line,
-    // while the SUBJECT is what wraps away. So the subject is deliberately not
-    // in the pattern.
-    //
-    // `case` is excluded from the noun list: `src/deployment/recreate-targets
-    // /probe.ts`'s "general soft-fail covers the same case." is an unrelated
-    // TRUE sentence, and the only hit the wider list took across the scanned
-    // corpus. Measured at this commit: 0 non-fence hits, while the pattern
-    // still matches both shipped spellings, the reflow above, and a reworded
-    // restoration ("twin covers the same class").
+    // Matched per line, so the subject (which wraps) is omitted; `case` is excluded because it
+    // hits a true sentence.
     re: /\b(mask|redact|cover|handle)(s|es)? the same (shape|class)\b/i,
   },
   {
-    retired: 'not reached — no fixture in the swept set has one today; tracked', // falsified sample
+    retired: 'not reached — no fixture in the swept set has one today; tracked',
     why:
       'FALSE since nested-stack-secret joined the swept set: it builds a real cdk.NestedStack and ' +
       'already sweeps both PARENT_PREFIX and CHILD_PREFIX.',
     re: /no fixture in the swept set (has|creates) one today/i,
   },
   {
-    retired: 'a bash-4-ism in a file twelve fixtures source is where it does the most damage', // falsified sample
+    retired: 'a bash-4-ism in a file twelve fixtures source is where it does the most damage',
     why:
       'STALE COUNT: eighteen fixtures source the helper. The population GROWS -- it was ' +
       'twelve, then fifteen, then sixteen, and issue #2346 took it to eighteen -- so this ' +
       'entry is re-falsified by every lane that adds a caller.',
-    // ENUMERATES EVERY SPELLING EXCEPT THE CURRENT ONE, rather than the two
-    // that happened to be wrong when the entry was written. That narrow form
-    // (`/\b(twelve|fifteen) fixtures\b/`) could not see the very number its
-    // own `why` asserted: when the count moved to sixteen and then to
-    // eighteen, the fence guarding this claim was blind to the stale value in
-    // five files INCLUDING this one. A fence that cannot match the number it
-    // guards is worse than none, because it reads as coverage.
-    //
-    // The complement form also means the NEXT lane to add a caller gets a red
-    // test naming every site to update, instead of having to notice.
-    //
-    // SCOPED BY EXCLUSION, not by an allow-list of trailing phrases. The
-    // allow-list form was tried and shipped, and it was measured to reach only
-    // 5 of the 9 sites that state this count -- it missed `s3-versions.sh:221`
-    // ("a `jq` dependency to N fixtures."), `:411` ("Of the N fixtures sourcing
-    // this file"), and two in THIS file -- because the phrase after the count
-    // varies freely while the count does not. An allow-list of prose is the
-    // wrong instrument for prose.
-    //
-    // The two statements that must NOT match are known and named, so excluding
-    // them by their own verb is both narrower and complete: `docs/testing.md`'s
-    // "Sixteen fixtures DO this today" (fixtures seeding a known plaintext, the
-    // #2096 measurement) and `integ-single-exit-trap.test.ts`'s "Sixteen
-    // fixtures LEGITIMATELY re-install ... EXIT" (fixtures with a second trap
-    // installation). Neither population moves when a caller is added here.
-    //
-    // The trailing `(?!\s*$)` is the LINE-WRAP exclusion and it is not
-    // cosmetic: this fence tests one LINE at a time, and
-    // `integ-single-exit-trap.test.ts` wraps immediately after "Sixteen
-    // fixtures", putting its `legitimately` on the next line where the verb
-    // exclusion cannot see it. Measured over the four candidate forms across
-    // the scanned corpus: bare 6 hits, verb-excluded 4, verb+wrap-excluded 3
-    // (all three carrying a `falsified` / `used to` marker the runner already
-    // drops), allow-list 1. Only this form reaches zero while still matching
-    // every real site.
-    //
-    // The residual is a stale site that WRAPS right after the count; none of
-    // the nine current sites does. A future true sentence of the form "<count>
-    // fixtures <verb>" about a third population would also false-positive.
-    // Both are the accepted direction: the fix is one more excluded verb here,
-    // and the alternative -- a fence that silently covers 5 of 9 sites, which
-    // is what the allow-list form measured at -- is what this lane has now been
-    // caught by twice.
+    // Omits the current count on purpose; the lookaheads skip other fixture populations and counts
+    // that wrap at end of line.
     re: /\b(ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|nineteen|twenty) fixtures\b(?!\s+(do|legitimately)\b)(?!\s*$)/i,
   },
   {
-    retired: 'Fourteen of the sixteen callers purge `all` on the SUCCESS path', // falsified sample
+    retired: 'Fourteen of the sixteen callers purge `all` on the SUCCESS path',
     why:
       'STALE COUNT: the caller population is EIGHTEEN. Two different claims share that ' +
       'denominator -- fifteen purge `all` on the SUCCESS path, and sixteen have a cleanup ' +
       'that purges only `noncurrent` -- and both were 14 at the merge base, which is how ' +
       'they were kept in step by accident and then moved together by mistake.',
-    // GUARDS THE DENOMINATOR, deliberately not the numerator. The two claims
-    // above have DIFFERENT correct numerators (fifteen and sixteen) over the
-    // same population, so a numerator complement cannot be written without
-    // encoding which sentence is which -- and getting that wrong is exactly the
-    // conflation being fenced. The denominator is the shared quantity, and it
-    // is the one that MOVES: a caller cannot be added without changing it, so
-    // any growth reds this entry and forces both numerators to be re-derived.
+    // Omits the current caller count on purpose, so adding a caller reds this and forces both
+    // numerators to be re-checked.
     re: /\bof the (ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|nineteen|twenty) callers\b/i,
   },
-  // The two entries below come from go-to-k/cdkd#2878, and they are here for a
-  // reason that generalises past their content. That lane corrected one
-  // proposition by SWEEPING for it, and each successive vocabulary -- two tree
-  // lists, a line-oriented grep, a normalised grep, then an independently
-  // derived synonym set -- found sites the previous one had passed. Enumerating
-  // spellings has no termination proof, so the sweep was converted into these
-  // fences: a sweep audits once and nobody can prove it complete, while a fence
-  // reds on the NEXT occurrence including one worded in a vocabulary nobody
-  // thought of.
   {
-    retired: 'On today\'s code the plaintext does NOT reach state -- the GHSA-p5qg-v9gv-hc7w fix', // falsified sample
+    retired: 'On today\'s code the plaintext does NOT reach state -- the GHSA-p5qg-v9gv-hc7w fix',
     why:
       'FALSE on the DEPLOY path: `secret-redaction/readback-certification.ts`\'s own table carries three `LEAK (#2012)` rows ' +
       'reachable by a plain `cdkd deploy`, whose `drainObservedCaptures` baseline reaches the persist ' +
       'choke point with an empty secrets map. The redaction substitutes only where it can certify the ' +
       'position; say that, rather than asserting the outcome. This sentence had THREE verbatim copies.',
-    // Matches the ASSERTION, not the scoped statement that replaced it: the
-    // corrections read "what the redaction is FOR" and name the uncertifiable
-    // positions, so they carry no "does not reach state" of their own.
     re: /plaintext does\s+(not|n't)\s+reach\s+state/i,
   },
   {
-    retired: 'persisted as the UNRESOLVED expression, so no plaintext reaches `state.json` / the rollback journal', // falsified sample
+    retired: 'persisted as the UNRESOLVED expression, so no plaintext reaches `state.json` / the rollback journal',
     why:
       'FALSE on all three destinations, and it sat in `docs/architecture.md`, which AGENTS.md tells ' +
       'every session to trust. `state.json` and the journal: the three `LEAK (#2012)` rows above. CLI ' +
       'output: `maskSecretsInText` only SCANS for substrings of at least `MIN_NEEDLE_LENGTH`, so a ' +
       'shorter secret survives inside a larger echoed string.',
-    // Anchored on "no plaintext reaches", the universal form. A sentence naming
-    // WHICH write it describes ("the `state.json` a deploy writes") does not
-    // match, which is the distinction the corrections turn on.
     re: /no plaintext reach(es)?\s/i,
   },
   {
-    retired: 'an S3 write from a command that performs no AWS mutation, so the scan is the only route', // falsified sample
+    retired: 'an S3 write from a command that performs no AWS mutation, so the scan is the only route',
     why:
       'FALSE since issue #2667: `cdkd scrub` writes the region-wide exports index via ' +
       '`repairExportIndexForStack`. It was ALSO false before that -- `scrubStack` PUTs the stack lock ' +
@@ -2418,27 +1713,15 @@ const FALSIFIED_CLAIMS: readonly {
       'proposition that beat five successive vocabularies (two tree lists, a line-oriented grep, a ' +
       'normalised grep, an independently derived synonym set) across six sites, which is why it is ' +
       'fenced here rather than swept again.',
-    // Deliberately NOT anchored on the word `scrub`: two of the six sites named
-    // neither the command nor the file it lives in, referring to it only as
-    // "a command". The claim is the phrase itself.
     re: /performs?\s+no\s+AWS\s+mutation/i,
   },
 ];
 
 describe('claims this lane corrected stay corrected TREE-WIDE', () => {
-  // `src` and `plugins` joined the roots in go-to-k/cdkd#2878. The secret-
-  // persistence claims registered below were live in BOTH -- a `src/` doc
-  // comment and the shipped plugin skill -- and a fence that cannot see the
-  // tree a claim lives in reads as coverage while providing none, which is the
-  // failure that PR spent five rounds on.
   const ROOTS = ['docs', '.claude/rules', 'tests/unit/scripts', 'tests/integration', 'src', 'plugins'];
 
-  // TRACKED files only, and enumerated by git rather than by walking the disk.
-  // A `readdirSync` walk reads whatever happens to be on this machine, so
-  // `docs/changelog-cdkd.md` -- gitignored, present only after `gen:changelog`
-  // -- was in the corpus locally and absent in CI, giving the fence two
-  // different populations. `git ls-files` is also what section 8-g's own
-  // subtraction rule prescribes (go-to-k/cdkd#2878).
+  // Tracked files only: a disk walk picks up gitignored files, so local and CI corpora would
+  // differ.
   function proseFiles(): { path: string; text: string }[] {
     const repo = join(import.meta.dirname, '../../..');
     return execFileSync('git', ['ls-files', '-z', '--', ...ROOTS], {
@@ -2451,23 +1734,11 @@ describe('claims this lane corrected stay corrected TREE-WIDE', () => {
       .map((p) => ({ path: p, text: readFileSync(join(repo, p), 'utf8') }));
   }
 
-  // This file is the CATALOGUE: every entry's `retired` sample quotes its claim
-  // verbatim, by design, and the liveness test below asserts that it does. So
-  // it can never be a residual and must not be scanned -- the alternative is
-  // annotating each sample to look like a correction, which would defeat the
-  // sample's purpose. Scoped to this ONE path rather than to a pattern, so no
-  // other file can inherit the exemption.
+  // This file quotes every retired claim by design, so exempt this one path from the scan.
   const SELF = 'tests/unit/scripts/integ-s3-versions-harness.test.ts';
 
   const files = proseFiles();
 
-  // ONE ANCHOR PER ROOT, not a total. The old guard asserted `length > 300`
-  // plus three anchors that all lived in three of the six roots, so a root
-  // could vanish entirely and another would carry the floor: measured on
-  // go-to-k/cdkd#2878, renaming `plugins/` away with two live violations
-  // inside left every test GREEN, and so did renaming `src/`. That is
-  // references/implement.md 5-f''s rule -- a floor must count at the GRAIN it
-  // protects -- and `plugins` is the sharp case, because its population is 1.
   const ROOT_ANCHORS: readonly [string, string][] = [
     ['docs', 'docs/testing.md'],
     ['.claude/rules', '.claude/rules/testing.md'],
@@ -2478,9 +1749,6 @@ describe('claims this lane corrected stay corrected TREE-WIDE', () => {
   ];
 
   it('scans a real corpus (guards against passing by reading nothing)', () => {
-    // Every declared root is anchored, and the anchor list covers them all --
-    // so adding a root without an anchor fails here rather than silently
-    // widening the corpus with nothing asserting the widening took effect.
     expect(ROOT_ANCHORS.map(([r]) => r)).toEqual([...ROOTS]);
     for (const [root, anchor] of ROOT_ANCHORS) {
       expect(
@@ -2491,41 +1759,12 @@ describe('claims this lane corrected stay corrected TREE-WIDE', () => {
     expect(files.length).toBeGreaterThan(300);
   });
 
-  /**
-   * A line may QUOTE a retired claim while correcting it ("this used to say
-   * ..."), and such a line is not a residual. But the escape must be BOUNDED,
-   * or it is a silencer: the previous form dropped any line containing `used
-   * to` / `no longer` / `FALSE` / `falsified` anywhere, so
-   * `"The plaintext does not reach state at all (a false alarm otherwise)."`
-   * passed -- no reason given, no count, invisible in review, four common words
-   * triggering it. It was already load-bearing by accident, sparing a
-   * changelog line only because that line happened to contain "is `false` for
-   * it" (go-to-k/cdkd#2878).
-   *
-   * So a quotation must ALSO cite the issue that retired the claim, on the
-   * same line. That makes every silencing traceable to a decision, and the
-   * count below makes the population finite and visible.
-   */
   const RETIREMENT_MARKER = /used to|no longer|falsified|\bFALSE\b/;
   const ISSUE_CITATION = /#\d{3,5}\b|go-to-k\/[a-z-]+#\d+/;
   /**
-   * The marker must be on the matching line, but the CITATION is looked for in
-   * a window around it: a retired quotation is usually a paragraph, and its
-   * issue reference lands wherever the prose wrapped. Requiring both on one
-   * line reproduced the line-wrap defeat that
-   * `references/verify.md` section 8-g exists to warn about -- measured on
-   * `tests/integration/s3-versions.sh`, whose quotation carries `issue #2107`
-   * FIVE lines below the marker.
+   * The issue citation may wrap several lines away from the marker, so it is searched for in a
+   * window.
    */
-  // MEASURED over the corpus: the silenced quotation's nearest citation sits
-  // at offset +5. So 5 covers the tree today and 6 carries ONE
-  // line of deliberate slack, because a paragraph reflow that pushes a citation
-  // one line further should not red a legitimate quotation. The 5 is the
-  // measurement and the 6 is the choice -- widen it only when a real quotation
-  // needs it, never to silence a fresh hit. To re-derive the 5 rather than
-  // argue it: lower this constant until the suite reds and take the last green
-  // value. Measured that way, 5 is green and 4 reds BOTH signals -- a live
-  // residual, and the silenced count below at 0 instead of 1.
   const CITATION_WINDOW = 6;
   const isRetiredQuotation = (lines: readonly string[], i: number): boolean => {
     if (!RETIREMENT_MARKER.test(lines[i]!)) return false;
@@ -2543,16 +1782,13 @@ describe('claims this lane corrected stay corrected TREE-WIDE', () => {
           .map(({ i }) => `${f.path}:${i + 1}`);
       })
       .sort();
-    // A LITERAL, not a computed bound: the point is that growth is visible in
-    // review. A lane that legitimately adds a quotation updates this number and
-    // says why in its PR; a lane that silences a real residual cannot do it
-    // quietly.
+    // A literal on purpose, so any newly silenced line shows up in review.
     expect(
       silenced.length,
       `the retired-quotation escape now covers ${silenced.length} line(s):\n  ${silenced.join('\n  ')}\n` +
         'If that is intended, raise the literal here in the same commit and say why. ' +
         'If it is not, the new line is silencing a live claim.'
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it.each(FALSIFIED_CLAIMS.map((c) => [c.re.source, c] as const))(
@@ -2572,8 +1808,6 @@ describe('claims this lane corrected stay corrected TREE-WIDE', () => {
   );
 
   it('the patterns are LIVE: each still matches the sentence it retired', () => {
-    // Derived from the records themselves, so a claim added later cannot arrive
-    // without a sample.
     for (const claim of FALSIFIED_CLAIMS) {
       expect(claim.retired.trim().length, `claim /${claim.re.source}/ has no retired sample`).toBeGreaterThan(20);
       expect(claim.re.test(claim.retired), `pattern /${claim.re.source}/ no longer matches its own subject`).toBe(
@@ -2587,9 +1821,6 @@ describe('helper callers: the purge MODE must follow the DESTROY, not the script
   const callers = helperCallers();
 
   it('finds the caller population', () => {
-    // A FLOOR that names PERIPHERAL members, not only the central one: a
-    // population that quietly shrank to the single fixture this rule was
-    // written against would let the rule pass while covering nothing.
     expect(callers.length).toBeGreaterThanOrEqual(18);
     const names = callers.map((f) => f.name);
     for (const required of [
@@ -2610,11 +1841,6 @@ describe('helper callers: the purge MODE must follow the DESTROY, not the script
   });
 
   it('the rule has a SUBJECT: callers purge, and at least one does so inside cleanup', () => {
-    // Without this, the rule below could pass over a tree in which nothing
-    // purges at all -- "found nothing" reading as "everything complies".
-    // COMMENT-STRIPPED, like every other predicate in this file. Reading the
-    // raw script let a comment MENTIONING an `all` purge satisfy the floor,
-    // which is the one place a floor must not be satisfiable by prose.
     const purging = callers.filter((f) =>
       logicalLines(f.script).some((l) => /s3_purge_prefix_versions[^\n]*\ball\b/.test(uncomment(l.text)))
     );
@@ -2623,9 +1849,6 @@ describe('helper callers: the purge MODE must follow the DESTROY, not the script
       const b = cleanupBody(logicalLines(f.script));
       return b !== undefined && b.some((l) => /s3_purge_prefix_versions[^\n]*\ball\b/.test(uncomment(l.text)));
     });
-    // BOTH cleanup-scoped callers named, not just the one that prompted the
-    // rule: if either dropped out the rule would still have a subject and the
-    // loss would be invisible.
     for (const n of ['local-run-task-from-state', 'rollback-cross-region-secret']) {
       expect(
         inCleanupBody.map((f) => f.name),
@@ -2639,9 +1862,6 @@ describe('helper callers: the purge MODE must follow the DESTROY, not the script
   });
 
   it('a fixture that DISARMS its trap must assert AFTER the disarm (trap 1)', () => {
-    // Trap 1: `trap - EXIT INT TERM` on the success path means a trap-only
-    // sweep never runs on the normal path. If a fixture disarms, the assertion
-    // has to come after -- otherwise nothing looks at the bucket at the end.
     const violations: string[] = [];
     for (const f of callers) {
       const lines = f.script.split('\n');

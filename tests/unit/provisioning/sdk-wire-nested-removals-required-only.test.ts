@@ -1,23 +1,6 @@
 /**
- * go-to-k/cdkd#7683: `REQUIRED_MEMBERS_ONLY` in the nested-removal ledger is
- * DERIVED, never hand-trusted. A row takes it only when BOTH hold:
- *
- * - the committed schema fixture declares members under the struct
- *   (`nestedPropertyPaths`), and every one of them is required by the list
- *   the gate checks (`enforcedNestedRequired`): the fixture's
- *   `nestedRequired`, or at a measured combinator or orphan path its
- *   `combinatorNestedRequired` / `orphanNestedRequired` (#7953);
- * - CloudFormation was MEASURED to enforce the type's nested `required`
- *   list at that struct's path (`CFN_ENFORCED_TYPES` / `CFN_ENFORCED_PATHS`,
- *   src/provisioning/nested-required.ts). A
- *   schema's `required` alone is a declaration CloudFormation often ignores.
- *
- * Then no member removal leaves a template CloudFormation accepts, so the
- * one-member A/B of the ledger header has nothing to measure.
- *
- * Both directions hold: every `REQUIRED_MEMBERS_ONLY` row passes the rule,
- * and no `UNMEASURED_NESTED` row does (so such a struct lands on the right
- * marker). A `'#<issue>'` row is not checked: it stands on its measurement.
+ * A schema `required` alone is often ignored by CloudFormation, so measured enforcement is needed
+ * too.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
@@ -30,11 +13,8 @@ import { enforcedNestedRequired } from '../../../src/provisioning/nested-require
 
 interface NestedSchema {
   properties?: string[];
-  /** Top level -> every dotted member path beneath it, list indices dropped. */
   nestedPropertyPaths?: Record<string, string[]>;
-  /** Dotted struct path, list indices dropped -> its required members. */
   nestedRequired?: Record<string, string[]>;
-  /** Path, a collection's entries spelled `[]` -> the `type` names it admits. */
   propertyTypes?: Record<string, string>;
 }
 
@@ -55,18 +35,13 @@ function schemaOf(resourceType: string): NestedSchema | undefined {
 }
 
 /**
- * Whether CloudFormation enforces the type's nested `required` lists and the
- * fixture declares the ledger key's struct with at least one member, every
- * member required. A struct the fixture does not declare
- * (no fixture, an unknown top level, a map key, a free-form object) is not.
- * Nor is a MAP of structs (`Record<string, ParameterConstraints>`): the
- * extractor files its entries' members under the map's own path, but the
- * ledger key names the map (no trailing `*`), whose key removal is measurable.
+ * Maps of structs are excluded: members are filed under the map's path, but removing a map key is
+ * measurable.
  */
 function isRequiredOnlyStruct(resourceType: string, key: string): boolean {
   const schema = schemaOf(resourceType);
   if (!schema) return false;
-  // No typed paths (a legacy fixture): a map cannot be told from a struct, so fail closed.
+  // Without typed paths (legacy fixture) a map cannot be told from a struct, so fail closed.
   if (Object.keys(schema.propertyTypes ?? {}).length === 0) return false;
   const typed = key.replaceAll('.*', '[]');
   if (!key.endsWith('*') && schema.propertyTypes?.[`${typed}[]`] !== undefined) return false;
@@ -82,8 +57,6 @@ function isRequiredOnlyStruct(resourceType: string, key: string): boolean {
     .filter((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes('.'))
     .map((p) => p.slice(prefix.length));
   if (members.length === 0) return false;
-  // The list the gate checks: the fixture's `nestedRequired`, plus the
-  // measured combinator and orphan paths (#7953).
   const required = new Set(enforced);
   return members.every((m) => required.has(m));
 }
@@ -94,7 +67,7 @@ const rows = Object.entries(NESTED_REMOVALS).flatMap(([type, structs]) =>
 
 describe('nested-removal ledger: REQUIRED_MEMBERS_ONLY is derived from the schema fixtures', () => {
   it('parses the whole ledger, and the derivation separates both kinds of struct', () => {
-    // A literal, not read from the ledger: a parse that drops rows fails here.
+    // A literal, not read from the ledger, so a parse that drops rows fails.
     expect(rows.length).toBeGreaterThanOrEqual(1000);
     const derived = rows.map((r) => isRequiredOnlyStruct(r.type, r.key));
     expect(derived.filter(Boolean).length).toBeGreaterThan(0);

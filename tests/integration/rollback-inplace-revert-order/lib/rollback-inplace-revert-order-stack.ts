@@ -8,28 +8,6 @@ import * as destinations from 'aws-cdk-lib/aws-lambda-destinations';
 import * as path from 'node:path';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#7377: a rollback reverts an in-place update after the in-place
- * reverts of what its old record depends on, through unchanged records.
- *
- * v1 (default): a DynamoDB stream mapping with an OnFailure SQS destination,
- * an `eventName: INSERT` filter, bisect and 2 retries. CDK grants the function
- * role `sqs:SendMessage` on the destination through its default policy, and
- * the function depends on that policy.
- *
- * v2 (`ROLLBACK_ORDER_FAIL=true`): the mapping without those settings, so the
- * policy drops the SQS statement and then the mapping updates, plus an
- * `AWS::SQS::Queue` with an out-of-range `MessageRetentionPeriod` (valid range
- * [60, 1209600]) that depends on everything else and fails last. The rollback
- * must restore the policy before the mapping: restored first, the mapping's
- * destination is refused while the role cannot send to it.
- *
- * go-to-k/cdkd#7535: a second function names a layer whose content v2 changes
- * (a replacement) and sends failed async invocations to an SQS queue (v1) or an
- * SNS topic (v2). Its revert must leave the new layer before the layer's
- * reversal deletes it, which kept #7377's move from running: its role policy
- * reverted last, and the event invoke config's SQS destination was refused.
- */
 export class RollbackInPlaceRevertOrderStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -85,10 +63,8 @@ export class RollbackInPlaceRevertOrderStack extends cdk.Stack {
         : new destinations.SqsDestination(asyncQueue),
     });
 
-    // Review of #7535: a sibling sharing the role (so it depends on the same
-    // default policy) and renamed by v2, a replacement whose reversal reads the
-    // policy: the policy can neither pass it nor let the first function go
-    // after the layer, yet must still revert first.
+    // Must share the role and be renamed by v2: its replacement reversal reads the default policy,
+    // which must still revert first.
     new lambda.Function(this, 'SharedRoleFn', {
       functionName: `${this.stackName}-shared-${fail ? 'b' : 'a'}`,
       runtime: lambda.Runtime.NODEJS_22_X,

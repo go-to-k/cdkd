@@ -1,14 +1,6 @@
 /**
- * go-to-k/cdkd#8229: every entry of the "lost with its re-created parent"
- * table rests on a live same-name delete-then-re-create probe, never on a
- * documentation quote. The SNS API reference says `DeleteTopic` "deletes a
- * topic and all its subscriptions"; measured, the subscription stayed live
- * and delivered to the topic re-created under the same name.
- *
- * Over the WHOLE table: each entry names its measurement, its verdict agrees
- * with its mode, and each `removed-by-cdkd-delete` verdict names, per parent
- * type, the delete code that removes it on every route. A new entry, or a new
- * parent type on an old one, fails here until it carries both.
+ * Verdicts come from live delete-then-re-create probes, not AWS docs: SNS DeleteTopic's claim on
+ * subscriptions proved false.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
@@ -20,20 +12,14 @@ import {
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 
-/**
- * Per parent type, the delete code that removes a `removed-by-cdkd-delete`
- * child before the parent's own delete: on the SDK route and on Cloud
- * Control. Each site must spell its call.
- */
 const PARENT_DELETE_SITES: Readonly<Record<string, ReadonlyArray<[string, string]>>> = {
   'AWS::SNS::Topic': [
     ['src/provisioning/providers/sns-topic/delete.ts', 'unsubscribeTopicSubscriptions('],
     ['src/provisioning/cloud-control/delete.ts', 'unsubscribeBeforeCcTopicDelete('],
     ['src/provisioning/providers/sns-topic/unsubscribe-before-delete.ts', 'UnsubscribeCommand('],
   ],
-  // The IAM Cloud Control handlers remove inline policies themselves: IAM
-  // refuses the principal's delete otherwise (DeleteConflict), so a
-  // DeleteResource that succeeds removed them.
+  // IAM refuses to delete a principal with inline policies, so a successful Cloud Control delete
+  // has removed them.
   'AWS::IAM::Role': [['src/provisioning/providers/iam-role/delete.ts', 'DeleteRolePolicyCommand(']],
   'AWS::IAM::User': [
     ['src/provisioning/providers/iam-user-group/user-delete.ts', 'DeleteUserPolicyCommand('],
@@ -43,12 +29,7 @@ const PARENT_DELETE_SITES: Readonly<Record<string, ReadonlyArray<[string, string
   ],
 };
 
-/**
- * The verdict each entry's live probe returned (go-to-k/cdkd#8229, the
- * table on the issue). Pinned here, apart from the table, so a verdict
- * edited back to a documentation reading (the SNS subscription as
- * `deleted-by-aws`) fails.
- */
+/** Probe verdicts, pinned apart from the table so one edited back to a documentation reading fails. */
 const MEASURED_VERDICTS: Readonly<Record<string, string>> = {
   'AWS::ApplicationAutoScaling::ScalingPolicy': 'deleted-by-aws',
   'AWS::IAM::GroupPolicy': 'removed-by-cdkd-delete',
@@ -73,7 +54,6 @@ const MEASURED_VERDICTS: Readonly<Record<string, string>> = {
   'AWS::SQS::QueuePolicy': 'deleted-by-aws',
 };
 
-/** Measured to SURVIVE the parent's delete (go-to-k/cdkd#8229 and the Lambda guide). */
 const MEASURED_SURVIVORS = [
   'AWS::Lambda::EventInvokeConfig',
   'AWS::Lambda::EventSourceMapping',
@@ -84,7 +64,6 @@ describe('child-of-recreated-parent table provenance (go-to-k/cdkd#8229)', () =>
   const entries = childEntryProvenance();
 
   it('reads the whole table', () => {
-    // A floor, so an empty or unreadable table cannot pass vacuously.
     expect(entries.length).toBeGreaterThanOrEqual(21);
   });
 
@@ -107,7 +86,6 @@ describe('child-of-recreated-parent table provenance (go-to-k/cdkd#8229)', () =>
   it.each(entries.map((e) => [e.childType, e] as const))(
     '%s: its verdict agrees with its mode',
     (_type, entry) => {
-      // Only a child that survives detached is re-attached in place.
       expect(entry.verdict === 'survives-detached').toBe(entry.mode === 'reattach');
     }
   );

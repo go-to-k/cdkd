@@ -1,50 +1,3 @@
-/**
- * go-to-k/cdkd#7151: the shapes the #7061 schema invariant
- * (`schema-redaction-invariant-7061.test.ts`) does not claim, over the same
- * generated population (`schema-redaction-cases.ts`: every write-only,
- * secret-named and map-value path of every registry type).
- *
- * The values come from the REAL resolver (`IntrinsicFunctionResolver`), which
- * records the pass's secrets as a deploy does: an `ssm-secure` reference, and a
- * `NoEcho` parameter by `Ref`, whole or embedded in an `Fn::Join`.
- *
- * Each item of the issue, and how it is claimed:
- * 1. A `NoEcho` value EMBEDDED in text (`noecho-embedded`).
- * 2. A `NoEcho` value under the needle floor (`subfloor`, `subfloor-embedded`).
- * 3. The arm with NO template bag: an unchanged resource, re-persisted from
- *    the record the first persist wrote, its readback fresh.
- * 5. Map values (the population's `<key>` paths), and a map KEY spelling a
- *    reference: the resolver keeps a key as the template spells it
- *    (`intrinsic-function-resolver.ts`, "recursively resolve object
- *    properties"), so the key the record holds is template text.
- * 6. The other writers' call shapes: `cdkd scrub`'s stack rewrite (positioned,
- *    `state-cross-generation`) and its migration pass, the deploy journal's
- *    `previousState` (`redactOperationsForJournal`, `state-readback`), the
- *    rollback restore (`redactRollbackRecord`) and the rollback's observed
- *    refresh.
- * 7. Two references resolving to the SAME plaintext at two paths (`twin`).
- * 8. The whole persist pipeline: `redactStateForPersist`, the scrub choke
- *    point and then `applyNoEchoPersist`.
- *
- * Seeded as in the #7061 invariant: the value at the path in `properties` and
- * `observedProperties`, echoed as an attribute, and by the readback under a
- * key the template lacks. Asserted: no plaintext reaches the record, and an
- * unchanged redeploy plans no change. A known gap is listed in {@link GAPS}
- * with its filed issue. Each holds only with that readback echo, and every
- * writer is asserted clean without it (the attribute echo kept).
- *
- * NOT claimed (a design limit, not a case): a value under the needle floor
- * (one to three characters) echoed WHOLE at a position the template does not
- * give it — an attribute of another name, a readback key the template lacks.
- * Such a value is no needle: any short text matches unrelated values, so it is
- * masked by position only (`recordNoEchoParameterFreshValue`, "the positional
- * arm covers it"; `noEchoAttributeNamesFor`). The `subfloor` form seeds no such
- * copy; `subfloor-embedded` seeds them, since the leaf it embeds in is a
- * string of needle length.
- *
- * Item 4 (the reader fence's limits) is claimed in
- * `tests/unit/scripts/recorded-secrecy-readers-7061.test.ts`.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import {
@@ -74,7 +27,6 @@ vi.mock('../../../src/utils/logger.js', () => {
   const child = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   return { getLogger: () => ({ ...child, child: () => child }) };
 });
-/** The `ssm-secure` value each `GetParameter` returns, by name. */
 const ssmValues = new Map<string, string>();
 const ssmSend = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -96,7 +48,6 @@ type Form =
 const FORMS: readonly Form[] = ['whole', 'embedded', 'noecho', 'noecho-embedded', 'subfloor', 'subfloor-embedded', 'twin'];
 const isNoEcho = (form: Form): boolean => form.startsWith('noecho') || form.startsWith('subfloor');
 const isEmbedded = (form: Form): boolean => form.endsWith('embedded');
-/** The second path of a `twin` case: a top-level key no registry path spells. */
 const TWIN_KEY = 'Twin7151';
 
 interface Seeded {
@@ -108,9 +59,9 @@ interface Seeded {
   readonly parameters: Record<string, string>;
 }
 
-/** The case's template bag, resolved by the real resolver into a fresh pass bag. */
 async function seeded(c: Case, index: number, form: Form): Promise<Seeded> {
-  // A sub-floor value is three characters, never in any other text the record holds.
+  // The sub-floor value is three characters that must not occur in any other text the record
+  // holds.
   const plaintext = form.startsWith('subfloor') ? 'q7Z' : `inv7151-pl4intext-${index}-${form}`;
   const name = `/inv7151/${index}/${form}`;
   ssmValues.set(name, plaintext);
@@ -136,11 +87,7 @@ async function seeded(c: Case, index: number, form: Form): Promise<Seeded> {
   return { plaintext, template, source, resolved, secrets, parameters };
 }
 
-/**
- * The record a provider call leaves in memory: the resolved bag, an attribute
- * echo, and a readback echoing the value under a key the template lacks too
- * (`echo`); `subfloor` seeds neither copy (header).
- */
+/** `subfloor` seeds no off-position copies: a value that short is masked by position only. */
 function inMemoryRecord(c: Case, s: Seeded, form: Form, echo = true): ResourceState {
   const value = at(s.resolved, c.path);
   const echoes = form !== 'subfloor';
@@ -164,7 +111,6 @@ function engineFor(s: Seeded | undefined, type: string): DeployEngine {
   return engine;
 }
 
-/** Item 8: the whole persist pipeline, `redactStateForPersist`. */
 function persisted(engine: DeployEngine, record: ResourceState): ResourceState {
   const state: StackState = {
     version: 10,
@@ -178,7 +124,6 @@ function persisted(engine: DeployEngine, record: ResourceState): ResourceState {
     .resources[TYPE_ID]!;
 }
 
-/** The diff's two sides for an unchanged redeploy, as the #7061 invariant computes them. */
 function plansNoChange(c: Case, s: Seeded, form: Form, current: Record<string, unknown>): boolean {
   if (!isNoEcho(form)) return JSON.stringify(s.source) === JSON.stringify(current);
   const compare = noEchoComparisonForTemplate(s.template, undefined, s.parameters, {});
@@ -192,15 +137,8 @@ function plansNoChange(c: Case, s: Seeded, form: Form, current: Record<string, u
   return JSON.stringify(sides.desired) === JSON.stringify(sides.current);
 }
 
-/** The problems a written record shows. */
-/** The readback's key the template lacks, which {@link inMemoryRecord} seeds as an echo. */
 const ECHO_KEY = 'ReadbackOnly7061';
 
-/**
- * The problems a written record shows. A plaintext found ONLY under the
- * readback's echo key is its own problem, so a gap of that shape never absorbs
- * a plaintext anywhere else in the record.
- */
 function problemsOf(record: unknown, s: Seeded): string[] {
   if (!JSON.stringify(record).includes(s.plaintext)) return [];
   const withoutEcho = JSON.stringify(record, (key, value: unknown) => (key === ECHO_KEY ? undefined : value));
@@ -211,29 +149,8 @@ type Writer = 'deploy-persist' | 'unchanged-persist' | 'scrub' | 'journal' | 'ro
 const WRITERS: readonly Writer[] = ['deploy-persist', 'unchanged-persist', 'scrub', 'journal', 'rollback-restore'];
 
 /**
- * Each writer as its call site runs it, over the record it meets:
- * - `deploy-persist`: `redactStateForPersist` over the in-memory record;
- * - `unchanged-persist` (item 3): the next deploy's persist of that record,
- *   left unchanged, so it resolved nothing for it (no template bag, no
- *   secrets), with a fresh readback (`kickOffAutoRefreshObservedProperties`);
- * - `scrub`: `cdkd scrub` over a record an older binary wrote in plaintext,
- *   the redaction steps of `src/cli/commands/scrub/stack-rewrite.ts` (position
- *   against the template, twin references put back on their own expression
- *   by `positionTwinReferences` (#7154), `scrubResourceRecord` and the same
- *   pairing for the observed bag (`withObservedTwinsPositioned`) under `state-cross-generation`
- *   with `propertiesPositioned`, the `NoEcho` migration needles,
- *   `applyScrubNoEcho`); left out: `keepTemplateLiteralLeaves` and
- *   `keepHeldTokenProvenance`, which only KEEP leaves, and the public tokens
- *   (an empty set, so the migration needles are wider);
- * - `journal`: the deploy journal of a completed update
- *   (`redactOperationsForJournal`), its `properties` the resolved bag and its
- *   `previousState` the persisted record;
- * - `rollback-restore`: the rollback's in-place revert of that update, the
- *   redaction chain of `replay-failed.ts` (`withRefreshedObservedBaseline` over
- *   a fresh readback, `redactRollbackRecord` against the journaled bags,
- *   `maskRestoredNoEchoRecord` against the persisted record); left out:
- *   `recordAfterRollbackUpdate` / `withNameGenerationReached` (record shape,
- *   no redaction) and a revert's substituted `NoEcho` leaves (none here).
+ * Each writer mirrors its call site's redaction steps (e.g. scrub's stack-rewrite.ts,
+ * replay-failed.ts); keep in sync.
  */
 async function written(
   writer: Writer,
@@ -340,22 +257,12 @@ async function written(
   }
 }
 
-/** The case paths a gap may absorb: a list item (a `*` segment), or any path. */
 type GapShape = 'list' | 'any';
 const PATH_SHAPES: Readonly<Record<GapShape, (path: readonly string[]) => boolean>> = {
   list: (path) => path.includes('*'),
   any: () => true,
 };
 
-/**
- * Known gaps, each filed, keyed `<writer> <form> <problem>` and bounded by the
- * case paths it may absorb (`shape`, measured): only a failure of that key on
- * such a path is absorbed, and a gap that no longer fails is itself a failure.
- * A plaintext gap absorbs only a plaintext found SOLELY under the readback's
- * echo key ({@link problemsOf}); without that echo every writer and form is
- * asserted clean. The #7152 / #7158 / #7154 rows are gone: those writers and
- * forms are asserted clean with the echo too.
- */
 const GAPS: Readonly<Record<string, { readonly issue: string; readonly shape: GapShape }>> = {};
 
 interface Failure {
@@ -364,13 +271,11 @@ interface Failure {
   readonly detail: string;
 }
 
-/** Does a gap of `gaps` absorb `f`: its key, on a path of its shape? */
 function absorbed(f: Failure, gaps: typeof GAPS = GAPS): boolean {
   const gap = Object.hasOwn(gaps, f.gap) ? gaps[f.gap] : undefined;
   return gap !== undefined && PATH_SHAPES[gap.shape](f.path);
 }
 
-/** Every failure of `writer` over `cases`, keyed for {@link GAPS}. */
 async function failuresOf(
   writer: Writer,
   cases: readonly Case[],
@@ -404,7 +309,6 @@ describe('schema redaction invariant: the #7061 holes (go-to-k/cdkd#7151)', { ti
   it.each(WRITERS)('%s: no case and form persists the plaintext or plans a change', async (writer) => {
     const failures = await failuresOf(writer, cases, true);
     expect(failures.filter((f) => !absorbed(f)).map((f) => f.detail).slice(0, 20)).toEqual([]);
-    // A gap of this writer that no longer fails is stale.
     const seen = new Set(failures.map((f) => f.gap));
     expect(Object.keys(GAPS).filter((gap) => gap.startsWith(`${writer} `) && !seen.has(gap))).toEqual([]);
   });
@@ -415,16 +319,12 @@ describe('schema redaction invariant: the #7061 holes (go-to-k/cdkd#7151)', { ti
   });
 
   it('probe: a gap absorbs only its key, on a path of its shape, and a plaintext only under the echo key', () => {
-    // A probe table: the #7154 row, as it stood before its fix.
     const listGap = 'scrub twin an unchanged redeploy plans a change';
     const probeGaps: typeof GAPS = { [listGap]: { issue: 'probe', shape: 'list' } };
     expect(absorbed({ gap: listGap, path: ['Users', '*', 'Password'], detail: '' }, probeGaps)).toBe(true);
-    // The same key on a plain path or a map value is a leak outside the gap.
     expect(absorbed({ gap: listGap, path: ['Password'], detail: '' }, probeGaps)).toBe(false);
     expect(absorbed({ gap: listGap, path: ['Env', MAP_KEY], detail: '' }, probeGaps)).toBe(false);
-    // The live table absorbs nothing of that key any more (go-to-k/cdkd#7154).
     expect(absorbed({ gap: listGap, path: ['Users', '*', 'Password'], detail: '' })).toBe(false);
-    // A plaintext anywhere but the echo key is another problem, which no gap names.
     const s = { plaintext: 'pl-7151' } as Seeded;
     expect(problemsOf({ observedProperties: { [ECHO_KEY]: 'pl-7151' } }, s)).toEqual(['plaintext persisted only in the readback echo']);
     expect(problemsOf({ observedProperties: { [ECHO_KEY]: 'pl-7151', A: 'pl-7151' } }, s)).toEqual(['plaintext persisted']);
@@ -438,7 +338,6 @@ describe('schema redaction invariant: the #7061 holes (go-to-k/cdkd#7151)', { ti
       const name = `/inv7151-key/${index}`;
       ssmValues.set(name, `inv7151-key-plaintext-${index}`);
       const keyReference = `{{resolve:ssm-secure:${name}}}`;
-      // The map's last segment carries the reference as its KEY.
       const mapPath = c.path.slice(0, c.path.lastIndexOf(MAP_KEY));
       const source = placed(mapPath, { [keyReference]: 'plain-value-7151' });
       const secrets: RecordedSecretValues = new Map();
@@ -448,7 +347,6 @@ describe('schema redaction invariant: the #7061 holes (go-to-k/cdkd#7151)', { ti
       expect(secrets.size).toBe(0);
     }
     expect(ssmSend).not.toHaveBeenCalled();
-    // The placed map holds the case's value under `PLACED_MAP_KEY`, after a plain entry.
     expect(Object.keys(at(placed(maps[0]!.path, 'v'), maps[0]!.path.slice(0, maps[0]!.path.lastIndexOf(MAP_KEY))) as object)).toEqual(['PlainKey7151', PLACED_MAP_KEY]);
   });
 
@@ -456,7 +354,6 @@ describe('schema redaction invariant: the #7061 holes (go-to-k/cdkd#7151)', { ti
     const sample = cases.slice(0, 10);
     for (const [index, c] of sample.entries()) {
       const s = await seeded(c, index, 'subfloor');
-      // `scrubResourceRecord` alone, the choke point without `applyNoEchoPersist`.
       const scrubbedOnly = scrubResourceRecord(inMemoryRecord(c, s, 'subfloor'), s.secrets, s.source, undefined, {
         properties: 'same-generation',
         observed: 'same-generation',

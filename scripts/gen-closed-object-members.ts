@@ -1,32 +1,4 @@
-/**
- * Codegen: ship each SDK-provider type's CLOSED nested objects and their
- * member lists into the runtime (issue #7944).
- *
- * Reads: tests/fixtures/cfn-schemas/*.json — the `closedObjectMembers` section
- * written by `scripts/refresh-cfn-schemas.mjs`
- * (`src/provisioning/closed-object-members.ts`).
- *
- * Also reads (#8099): tests/fixtures/cfn-registry-closed-objects.json, every
- * registry type's closed objects (the same parse), and
- * tests/fixtures/cfn-undeclared-measured.json, the closed paths where a CREATE
- * change set refused an undeclared member
- * (`scripts/measure-undeclared-and-nested-required.ts`), into
- * `CFN_REFUSED_CLOSED_OBJECT_MEMBERS`: the measured refusals of the whole
- * registry, not only of the types with a schema fixture.
- *
- * Writes: src/provisioning/closed-object-members.generated.ts
- *
- * The deploy pre-flight (`src/provisioning/nested-undeclared-properties.ts`)
- * refuses a nested object carrying a member its closed schema object does not
- * list, for the types measured to be enforced, once the live registry schema
- * confirms it.
- *
- * A generated module rather than a runtime JSON read for the reason
- * `gen-property-coverage.ts` gives: `package.json` `files` ships only `dist/`.
- *
- * Usage: node --experimental-strip-types scripts/gen-closed-object-members.ts
- * CI runs it through `vp run gen:all-matrices` and fails on a diff.
- */
+/** Emit a module, not a runtime JSON read: `package.json` `files` ships only `dist/`. */
 import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,11 +16,7 @@ interface SchemaFixture {
   closedObjectMembers?: Record<string, unknown>;
 }
 
-/**
- * Collect `{ type -> [path, members][] }`, types, paths and members sorted. A
- * row whose members are not a non-empty string list is dropped: the runtime
- * reads every row as a refusal rule.
- */
+/** Drop rows without a non-empty string list: the runtime reads every row as a refusal rule. */
 export function collectClosedObjectMembers(
   fixtures: readonly SchemaFixture[]
 ): Array<[string, Array<[string, string[]]>]> {
@@ -70,12 +38,6 @@ export function collectClosedObjectMembers(
   return out.sort(([a], [b]) => a.localeCompare(b));
 }
 
-/**
- * Collect `{ type -> [path, members][] }` for every closed path of the registry
- * snapshot where the measurement recorded the undeclared member refused
- * (#8099), types, paths and members sorted. A path the snapshot no longer
- * holds, or whose row is malformed, is left out.
- */
 export function collectRefusedClosedObjectMembers(
   measured: { types?: unknown },
   snapshot: { types?: unknown }
@@ -119,8 +81,7 @@ function main(): void {
     JSON.parse(readFileSync(REGISTRY_SNAPSHOT, 'utf8')) as { types?: unknown }
   );
 
-  // One JSON STRING per type, parsed on first use, as in
-  // `property-shape.generated.ts`: this module is loaded on every deploy.
+  // One JSON string per type, parsed on first use: the generated module is loaded on every deploy.
   const render = (rows: Array<[string, Array<[string, string[]]>]>): string =>
     rows
       .map(([type, paths]) => {

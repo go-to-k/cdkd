@@ -3,20 +3,8 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import type { Construct } from 'constructs';
 
 /**
- * Issue #8541: two global tables in multi-Region strong consistency (MRSC),
- * which cdkd sends through Cloud Control (`MultiRegionConsistency` and
- * `GlobalTableWitnesses` are SDK-unwired). Cloud Control's delete handler
- * removed the replicas one at a time, which DynamoDB refuses for such a table,
- * so the destroy failed and left both tables billing.
- *
- * - `ThreeReplicas`: replicas in us-east-1, us-east-2 and us-west-2, with
- *   write auto-scaling and per-replica read auto-scaling, so every region
- *   holds scaling targets the destroy must deregister.
- * - `WitnessTable`: replicas in us-east-1 and us-east-2, a witness in
- *   us-west-2, the same auto-scaling.
- *
- * MRSC accepts only this US region set, so the stack deploys to us-east-1.
- *
+ * MRSC accepts only the US region set used here (us-east-1, us-east-2, us-west-2), so the stack
+ * deploys to us-east-1.
  * covers: AWS::DynamoDB::GlobalTable
  */
 export class CcMrscGlobalTableDestroyStack extends cdk.Stack {

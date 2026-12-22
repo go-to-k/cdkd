@@ -1,27 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Fn::GetAtt AutoScalingGroup AutoScalingGroupARN and Events
-# Rule RuleName (issue #6242).
-#
-# Measured against CloudFormation: AutoScalingGroupARN resolved to the group
-# NAME and RuleName to the whole rule ARN. Asserts each output equals the
-# value AWS / CloudFormation reports (the plain rule name, on a custom bus
-# too). A heal phase (issue #6268) then strips the ASG record's ARN out of
-# band and redeploys the unchanged template, which must re-read it through
-# ASGProvider.import(). Then destroys clean. No UPDATE phase: neither attribute
-# changes on an in-place update. The ASG has capacity 0, so no instance runs.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -42,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdGetattAsgArnRuleNameExample"
@@ -106,20 +85,11 @@ LIVE_ASG_ARN="$(aws autoscaling describe-auto-scaling-groups --region "${REGION}
 case "${LIVE_ASG_ARN}" in arn:*) ;; *) echo "FAIL: live ASG ARN '${LIVE_ASG_ARN}'" >&2; exit 1 ;; esac
 expect_eq "AsgArn output" "$(output_of AsgArn)" "${LIVE_ASG_ARN}"
 
-# CloudFormation's RuleName is the plain name, on a custom bus too.
 expect_eq "RuleCustomName output" "$(output_of RuleCustomName)" "${STACK}-custom"
 expect_eq "RuleDefaultName output" "$(output_of RuleDefaultName)" "${STACK}-default"
 aws events describe-rule --region "${REGION}" --name "${STACK}-custom" --event-bus-name "${BUS_NAME}" >/dev/null
 echo "    OK: the custom-bus rule exists under that name"
 
-# go-to-k/cdkd#6268: a record lacking the group ARN heals through
-# `ASGProvider.import()`. Strip `Arn` / `AutoScalingGroupARN` from the ASG
-# record and replace the stored AsgArn output out of band, then redeploy the
-# unchanged template: the output must be re-resolved to the live ARN (not the
-# planted value, not the group name), and the record must hold the ARN again.
-# Before the fix the resolver's AutoScalingGroupARN arm found nothing to heal
-# with: the no-change deploy warned `Cannot resolve Fn::GetAtt` and kept the
-# planted output, which the grep and the output check below both catch.
 echo "==> Heal phase: strip the ASG record's ARN out of band, redeploy unchanged"
 STATE_DOC="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 ASG_ID="$(jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::AutoScaling::AutoScalingGroup") | .key] | if length == 1 then .[0] else error("expected one ASG record") end' <<<"${STATE_DOC}")"
@@ -135,10 +105,6 @@ if [ "$(jq -r --arg id "${ASG_ID}" '.resources[$id].attributes | (has("Arn") or 
 fi
 echo "    OK: record ${ASG_ID} holds no ARN; AsgArn output is '${PLANTED}'"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${DEPLOY_LOG}"
-# Narrowed to THIS group's own refusal / fallback line. Sentinel (testing.md):
-# any OTHER line naming the attribute also fails, so a reworded refusal cannot
-# slip past the parsed pattern; and the log must name the stack, or an empty
-# log would pass the absence check.
 ASG_REFUSAL="Cannot resolve Fn::GetAtt \\[${ASG_ID}, AutoScalingGroupARN\\]|Unknown attribute AutoScalingGroupARN"
 if ! grep -qF "${STACK}" "${DEPLOY_LOG}"; then
   echo "FAIL: the heal-phase deploy log never names ${STACK} -- the absence check below would be vacuous" >&2
@@ -159,8 +125,7 @@ expect_eq "record ${ASG_ID} attributes.Arn after the heal" "${HEALED_ARN}" "${LI
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# DescribeAutoScalingGroups answers an EMPTY list for a missing group, not a
-# not-found error, so the count is read strictly (a failed read aborts).
+# DescribeAutoScalingGroups returns an empty list, not a not-found error, for a missing group.
 ASG_LEFT=""
 for _ in $(seq 1 36); do
   ASG_LEFT="$(aws autoscaling describe-auto-scaling-groups --region "${REGION}" \

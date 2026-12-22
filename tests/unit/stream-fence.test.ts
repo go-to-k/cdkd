@@ -11,12 +11,6 @@ import {
   type FenceableStream,
 } from '../stream-fence.js';
 
-/**
- * A stand-in for `process.stdout` / `process.stderr` that records what actually
- * reached the terminal, and with what arguments. The fence patches `write` in
- * place, so every assertion below distinguishes "buffered" (nothing here) from
- * "printed" (here).
- */
 function fakeStream(returns = true): FenceableStream & {
   printed: string[];
   calls: unknown[][];
@@ -48,9 +42,6 @@ describe('createStreamFence', () => {
   });
 
   it('forwards every argument of a passed-through write and returns the stream own value', () => {
-    // Backpressure is real: product code may do `if (!stream.write(x)) await
-    // drain`. A wrapper that hardcodes `true`, or drops the encoding, changes
-    // the caller's behaviour on a path the fence is supposed to be invisible on.
     const fence = createStreamFence();
     const err = fakeStream(false);
     fence.attach(err, 'stderr');
@@ -122,8 +113,6 @@ describe('createStreamFence', () => {
   });
 
   it('falls back to an attached stream for the header when stderr is not one', () => {
-    // Guards the `?.` on the header write: dropping the header silently is a
-    // worse outcome than putting it on the only stream there is.
     const fence = createStreamFence();
     const out = fakeStream();
     fence.attach(out, 'stdout');
@@ -149,9 +138,6 @@ describe('createStreamFence', () => {
   });
 
   it('invokes the completion callback of a swallowed write in both call shapes', () => {
-    // A caller may await the callback. Swallowing the write must not also
-    // swallow its completion signal, or a `write(chunk, cb)` in product code
-    // would hang for the duration of the test.
     const fence = createStreamFence();
     const err = fakeStream();
     fence.attach(err, 'stderr');
@@ -184,10 +170,6 @@ describe('createStreamFence', () => {
   });
 
   it('replays a non-utf8 encoding faithfully, and renders it decoded', () => {
-    // `write('6869', 'hex')` writes the two bytes `hi`, not those four
-    // characters. A buffer that keeps only the rendered text would replay the
-    // wrong bytes; one that keeps only the chunk would make `buffered()`
-    // unreadable.
     const fence = createStreamFence();
     const err = fakeStream();
     fence.attach(err, 'stderr');
@@ -202,10 +184,6 @@ describe('createStreamFence', () => {
   });
 
   it('stops capturing at finish() but keeps the buffer for a later replay', () => {
-    // The ordering this depends on is vitest's: afterEach -> onTestFinished ->
-    // onTestFailed. Clearing the buffer at finish() would make every replay
-    // empty; not stopping capture at all would swallow afterAll and the next
-    // file's top-level writes forever.
     const fence = createStreamFence();
     const err = fakeStream();
     fence.attach(err, 'stderr');
@@ -250,9 +228,6 @@ describe('the fence installed over the real process streams', () => {
   const passthrough = streamFenceDisabled(process.env);
 
   it.skipIf(passthrough)('is active while this very test runs', () => {
-    // The wiring, not the logic: proves `tests/setup.ts` installed the fence
-    // AND that its `beforeEach` began a capture for this test. Without both,
-    // the line below would land in the run's output.
     const fence = activeStreamFence();
     expect(fence).toBeDefined();
     expect(fence?.capturing()).toBe(true);
@@ -268,10 +243,7 @@ describe('the fence installed over the real process streams', () => {
   });
 });
 
-// The live half of the finish() contract: `afterAll` runs after the last test's
-// `onTestFinished`, so capture must already be off here. If the wiring stopped
-// calling finish(), this write would be buffered and then dropped — exactly the
-// silent-swallow the fence must not do — and the assertion fails the file.
+// `afterAll` runs after the last test's `onTestFinished`, so capture must already be off here.
 afterAll(() => {
   if (streamFenceDisabled(process.env)) return;
   expect(activeStreamFence()?.capturing()).toBe(false);
@@ -280,15 +252,8 @@ afterAll(() => {
 describe('the fence assumes tests within a file run serially', () => {
   const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-  // Both roots vitest is configured to collect from, with the count each must
-  // reach. The list is written out rather than parsed; the case below asserts
-  // the config's `include` against the same two literals, so the pair cannot
-  // drift without one of them failing.
-  //
-  // `src` is `exactly: 0` rather than `atLeast: 0`, which asserts nothing:
-  // that arm was found vacuous once already, and `atLeast: 0` left it vacuous.
-  // Written as an equality, adding the first `src/**/*.test.ts` fails here and
-  // forces a real floor to be chosen.
+  // Keep `exactly: 0` for `src`: `atLeast: 0` asserts nothing. These roots must match
+  // vite.config.ts `include`.
   const ROOTS = [
     { name: 'tests', atLeast: 800 },
     { name: 'src', exactly: 0 },
@@ -299,48 +264,25 @@ describe('the fence assumes tests within a file run serially', () => {
     const include = /include: \[([^\]]*)\]/.exec(config)?.[1] ?? '';
     expect(include).toContain("'tests/**/*.test.ts'");
     expect(include).toContain("'src/**/*.test.ts'");
-    // Two globs, two roots. A third would be scanned by vitest and not by the
-    // critic below.
     expect(include.split(',').filter((p) => p.trim().length > 0)).toHaveLength(2);
   });
 
   /**
-   * Drop whole-line comments, so PROSE about concurrency is not an offender.
-   *
-   * Line-based on purpose. A regex that strips `/*` ... `*\/` spans looks more
-   * thorough and is worse here: `vite.config.ts` contains the glob literal
-   * `'**\/*'`, whose `/*` opens a span that the next real block-comment
-   * terminator closes, swallowing the middle of the file. Measured — with that
-   * version, an injected `sequence: { concurrent: true }` at line 72 went
-   * UNDETECTED and the case passed.
+   * Line-based on purpose: a block-comment regex is fooled by the `/*` inside glob literals in
+   * vite.config.ts.
    */
   const stripComments = (text: string): string =>
     text
       .split('\n')
-      // The `*` branch is `*` followed by whitespace, another `*`, or `/` — a
-      // JSDoc continuation or terminator. A bare `^\s*\*` also eats a shell
-      // `case` arm like `*) echo ...`, which
-      // `tests/unit/scripts/integ-s3-versions-harness.test.ts:376` has inside a
-      // template literal: the one line in the 840-file corpus this would drop
-      // silently, and a silent drop is the direction that hides a real usage.
+      // `*` needs whitespace, `*`, `/` or end of line after it, so a shell `*)` case arm in a
+      // template literal survives.
       .filter((line) => !/^\s*(?:\/\/|\/\*|\*(?=[\s*/]|$))/.test(line))
       .join('\n');
 
   const testFilesUnder = (root: string): string[] => {
     const found: string[] = [];
     const walk = (dir: string): void => {
-      // `withFileTypes` rather than `statSync`: a broken symlink would make the
-      // whole critic throw rather than report. The trade is that a SYMLINKED
-      // directory or test file is skipped where `statSync` would have followed
-      // it; there are none under either root, and a suite reached only through
-      // a symlink is not a shape this repo uses.
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        // vite.config.ts excludes these from the run, so a fixture's installed
-        // dependencies are not this critic's business either. Measured: 286 of
-        // the 287 integ fixtures carry a `package.json`, and 215 of the 247
-        // `verify.sh` scripts run `npm install` or `pnpm install` (245 mention
-        // `install` at all, counting `vp install`). So this is a large tree that
-        // appears mid-run, not a corner case.
         if (entry.name === 'node_modules' || entry.name === 'dist') continue;
         const full = join(dir, entry.name);
         if (entry.isDirectory()) walk(full);
@@ -352,9 +294,6 @@ describe('the fence assumes tests within a file run serially', () => {
   };
 
   it('no suite opts into vitest concurrent mode', () => {
-    // One buffer per worker: with `it.concurrent`, one test's begin() would
-    // wipe a peer's buffer and a failure could replay another test's writes.
-    // The fence would have to become per-test-context first.
     const offenders: string[] = [];
     for (const spec of ROOTS) {
       const files = testFilesUnder(join(REPO_ROOT, spec.name));
@@ -374,19 +313,7 @@ describe('the fence assumes tests within a file run serially', () => {
       }
 
       for (const file of files) {
-        // Comments are stripped before matching, so PROSE about concurrency is
-        // not an offender. Without it the critic reports itself, since it
-        // discusses the spellings below in comments — and the natural
-        // workaround, rewording the prose, breaks again the next time someone
-        // explains the rule.
         const text = stripComments(readFileSync(file, 'utf8'));
-        // Two spellings, because vitest has two. The modifier form is matched
-        // as a CALL or a chain rather than by the words `it` / `test` /
-        // `describe`, so a chained modifier cannot slip past -- and because
-        // this file discusses the modifier in prose, where a bare-word match
-        // would report it as an offender.
-        // The second is the options-object form, `it('x', { concurrent: true },
-        // fn)`, which carries no modifier at all.
         if (/\.concurrent\s*[(.<]/.test(text) || /concurrent\s*:\s*true/.test(text)) {
           offenders.push(file);
         }
@@ -401,9 +328,6 @@ describe('the fence assumes tests within a file run serially', () => {
   });
 
   it('nothing turns concurrency on globally', () => {
-    // The cheapest way to break the assumption is not per-suite at all:
-    // `sequence: { concurrent: true }` makes EVERY test concurrent at once, and
-    // the per-file scan above would report nothing.
     const config = stripComments(readFileSync(join(REPO_ROOT, 'vite.config.ts'), 'utf8'));
     for (const pattern of [/concurrent\s*:\s*true/, /sequence\.concurrent/]) {
       expect(
@@ -413,9 +337,6 @@ describe('the fence assumes tests within a file run serially', () => {
       ).toBe(false);
     }
 
-    // And it must remain the file vitest actually reads: a `vitest.config.*` or
-    // `vitest.workspace.*` takes precedence, so one could set `sequence.concurrent`
-    // while the check above keeps reporting clean about a file nobody loads.
     const competing = readdirSync(REPO_ROOT).filter((entry) =>
       /^vitest\.(config|workspace)\./.test(entry)
     );

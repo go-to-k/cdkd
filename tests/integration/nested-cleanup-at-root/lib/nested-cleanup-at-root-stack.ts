@@ -4,24 +4,6 @@ import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as targets from 'aws-cdk-lib/aws-scheduler-targets';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
-// cdkd nested-stack cleanup phase: a nested child's replaced resources are
-// deleted only after the WHOLE stack tree's deploy succeeded (issue #6398),
-// as CloudFormation runs every nested stack's cleanup at the end of the root
-// stack's update.
-//
-// Child A owns a schedule group; child B owns a schedule in it, the group's
-// name reaching B as a parameter the parent passes from A's output.
-//
-// Base: group `cdkd-ncar-g1`.
-// CDKD_TEST_UPDATE=true: rename the group to `cdkd-ncar-g2`. That replaces
-//   the group in A (create-first) and moves B's schedule (a replacement under
-//   --replace; without it, B refuses the GroupName change and the parent
-//   fails after A finished).
-//
-// Deleting a schedule group deletes every schedule in it. Before the fix
-// child A deleted g1 when A itself finished, inside the parent's deploy and
-// before B moved its schedule: a parent that then failed rolled back onto an
-// old group whose schedule was gone.
 class GroupStack extends cdk.NestedStack {
   readonly group: scheduler.ScheduleGroup;
 

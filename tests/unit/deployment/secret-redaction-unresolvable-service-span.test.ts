@@ -1,15 +1,3 @@
-/**
- * Issue #2743: the value scan spares a recorded plaintext lying inside a
- * complete `{{resolve:...}}` span (issue #1935), so that a plaintext which
- * coincides with a REAL reference's own text is not spliced into it. A span
- * naming a service cdkd does not resolve is not a reference, and sparing it
- * persisted `{{resolve:<plaintext>}}` — what an `Fn::Sub` putting a resolved
- * secret in the SERVICE position assembles — into `state.json`.
- *
- * Two sparing sites, each with its own case in both polarities: the walk's
- * whole-token early-out (the leaf IS the span) and `scanLeaf`'s
- * strictly-inside rule (the span is EMBEDDED in a longer leaf).
- */
 import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
 import {
   scrubResourceRecord,
@@ -63,11 +51,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
   });
 
   it('stays idempotent when a LATER needle occurs in the reference this rule wrote', () => {
-    // The redacted form nests a REAL reference behind an unresolvable opener,
-    // and the leftmost span scan reports only the outer span. `password` is
-    // both an ordinary JSON key and an ordinary secret value: without the
-    // nested-reference scan a second pass spliced it into the reference this
-    // module had just written, and again on every pass after that.
     const later: RecordedSecretValues = new Map([
       [SENTINEL, EXPR],
       ['password', '{{resolve:secretsmanager:other:SecretString:k}}'],
@@ -91,9 +74,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
     ) as Record<string, unknown>;
     expect(out['leaf']).toBe(`{{resolve:foo ${vouchedRef} tail-{{resolve:ssm:/p}}`);
 
-    // Unvouched, the nested token is ordinary text behind an unresolvable
-    // opener: it could as well be a plaintext assembled one level deeper, so
-    // redacting wins over keeping already-unresolvable text intact.
     const unvouched = redactSecretsForState(
       { leaf },
       new Map([['password', '{{resolve:ssm:/p}}']])
@@ -104,9 +84,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
   });
 
   it('a NESTED resolvable-service token the pass cannot vouch for does not shelter a plaintext', () => {
-    // A secret assembled one level deeper, as an older binary persisted it.
-    // The nested token is not an expression of this pass's map, so it is not
-    // protected, and the plaintext inside it is replaced.
     const out = redactSecretsForState(
       {
         a: `{{resolve:x-{{resolve:ssm:${SENTINEL}}}}}`,
@@ -124,8 +101,8 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
       { a: `{{resolve:ssm:x}y {{resolve:${SENTINEL}}}` },
       new Map([
         [SENTINEL, EXPR],
-        // Vouches for the text the borrowed span would cover, so only the
-        // `start === 0` guard stands between this leaf and a spared plaintext.
+        // The second entry vouches for the borrowed span's text, leaving only the `start === 0`
+        // guard to stop it sparing the plaintext.
         ['unrelated-value', `{{resolve:ssm:x}y {{resolve:${SENTINEL}}}`],
       ])
     ) as Record<string, unknown>;
@@ -134,8 +111,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
   });
 
   it('a near-miss service spelling is NOT a resolvable one', () => {
-    // The trailing colon of each prefix is what is pinned: `ssmX` and
-    // `secretsmanager<text>` name no service cdkd resolves.
     const out = redactSecretsForState(
       { a: `{{resolve:ssmX-${SENTINEL}}}`, b: `{{resolve:secretsmanager${SENTINEL}}}` },
       secrets()
@@ -145,8 +120,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
   });
 
   it('a plaintext holding a `}` forms no token at all, and is redacted as ordinary text', () => {
-    // The resolver's grammar stops at the first `}`, so it sees no token to
-    // refuse here; the value scan is the layer that answers for this shape.
     const holed = 'pa}ss-longer';
     const out = redactSecretsForState(
       { a: `{{resolve:${holed}}}` },
@@ -157,11 +130,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
   });
 
   it('a WHOLE bogus token is healed under a whole-token SOURCE too, on every rules constant', () => {
-    // The path pass keeps a whole-token bag verbatim when the source cannot
-    // certify its generation, so that a previous generation's EXPRESSION is
-    // not overwritten. A token of an unresolvable service is not an
-    // expression; this is the shape `cdkd scrub` meets when the template was
-    // corrected to a direct reference before the leaked record was scrubbed.
     for (const rules of [
       TEMPLATE_DERIVED_RULES,
       TEMPLATE_SOURCED_RULES,
@@ -173,10 +141,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
   });
 
   it('an UNTAINTED look-alike whose text coincides with a LATER-recorded secret is rewritten like any other text', () => {
-    // Stated because it is a cost, not a goal: the resolver saw no secret in
-    // this token when it passed it (the secret was recorded afterwards), so it
-    // was not refused, and the value scan treats its text as ordinary text --
-    // the same trade the substring arm makes for `https://admin.example.com`.
     const out = redactSecretsForState(
       { A: `{{resolve:foo:bar-${SENTINEL}}}` },
       secrets()
@@ -186,8 +150,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
   });
 
   it('KNOWN services keep the #1935 protection, in both shapes', () => {
-    // The other polarity of the two cases above: every service cdkd resolves
-    // still spares a needle inside its own token text.
     for (const service of ['secretsmanager', 'ssm', 'ssm-secure']) {
       const whole = `{{resolve:${service}:${SENTINEL}/x}}`;
       const embedded = `x-${whole}-y`;
@@ -199,11 +161,8 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
   });
 
   it('GOLDEN: the protected known-service shapes and the mangled legacy leaf are byte-identical to origin/main', () => {
-    // The expected strings were PRODUCED by running `origin/main`'s
-    // `redactSecretsForState` (9ae4faf30, before this change) over these exact
-    // inputs, and pasted here as literals. They are not re-derived from the
-    // rule, so a change that moves any of them fails against the old binary's
-    // own answer.
+    // Expected strings are literal output of the pre-change redactor; do not re-derive them from
+    // the current rule.
     const SM = '{{resolve:secretsmanager:appdb/creds:SecretString:password}}';
     const SSM = '{{resolve:ssm:/app/dbname}}';
     const out = redactSecretsForState(
@@ -232,8 +191,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
   });
 
   it('an untainted look-alike token is left exactly as written', () => {
-    // No needle occurs in it, so the narrowed rule has nothing to decide:
-    // `cdkd drift` reports such a token per leaf and relies on it surviving.
     const leaf = 'a-{{resolve:notaservice:/x}}-b';
     const out = redactSecretsForState(
       { leaf, whole: '{{resolve:notaservice:/x}}' },
@@ -246,10 +203,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
 
   describe('the readers that inherit the rule without being edited', () => {
     it('a record scrub heals every bag of a record an older binary leaked into', () => {
-      // `scrubResourceRecord` is what the rollback journal's `previousState`
-      // and the engine's failure-path save run; `attributes` and an
-      // `observedProperties` key its `properties` lack have no position source
-      // and fall to the value scan.
       const scrubbed = scrubResourceRecord(
         {
           properties: { Value: WHOLE },
@@ -265,10 +218,6 @@ describe('secret-redaction - a span of an unresolvable service is not spared (is
     });
 
     it("`cdkd scrub`'s unaccounted-output repair heals a leaked `state.outputs` value", () => {
-      // `scrub.ts` repairs an output no template position accounts for with
-      // `redactSecretsForState(value, secrets)` over the STORED value. That
-      // call is reproduced here rather than driven through the command: the
-      // behaviour delta is this function's, and the command is not edited.
       expect(redactSecretsForState(WHOLE, secrets())).toBe(`{{resolve:${EXPR}}}`);
       expect(redactSecretsForState([EMBEDDED], secrets())).toEqual([`x-{{resolve:${EXPR}}}-y`]);
     });

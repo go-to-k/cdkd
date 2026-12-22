@@ -2,21 +2,14 @@ import { describe, it, expect } from 'vite-plus/test';
 import { CreateNetworkConnectorCommand, LambdaCoreClient } from '@aws-sdk/client-lambda-core';
 
 /**
- * CFn members the installed AWS SDK does not SEND yet, for which a provider
- * refuses the member rather than letting the serializer drop it. Each row
- * serializes a real command offline and asserts the member is still absent
- * from the request body. When an SDK bump starts sending it, the row goes red:
- * remove the provider's refusal, forward and read back the member, then delete
- * the row.
+ * When a row goes red after an SDK bump: remove the provider's refusal, forward and read back the
+ * member, then delete the row.
  */
 interface PendingMember {
-  /** The CFn path, for the failure message. */
   readonly cfnPath: string;
-  /** Where the provider refuses it. */
   readonly refusedBy: string;
-  /** The member name as it would appear in the serialized body. */
   readonly member: string;
-  /** A value the row sends BESIDE the member, proving the capture saw its block. */
+  /** Sent beside the member to prove the capture saw its block. */
   readonly sentinel: string;
   readonly serialize: () => Promise<string>;
 }
@@ -26,7 +19,6 @@ const CLIENT_CONFIG = {
   credentials: { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'secret' },
 };
 
-/** A build-step middleware that records the serialized body and stops the send. */
 function captureBody(onBody: (body: string) => void) {
   return () => async (args: { request: unknown }) => {
     const raw = (args.request as { body?: unknown }).body;
@@ -50,9 +42,6 @@ async function lambdaCoreRequestBody(command: CreateNetworkConnectorCommand): Pr
 const PENDING_MEMBERS: readonly PendingMember[] = [];
 
 describe('CFn members the installed SDK does not send yet', () => {
-  // The capture's own positive control, and the last lifted row (#6567): the
-  // NetworkConnector provider forwards ElasticIpConfiguration on the premise
-  // that the installed client serializes it.
   it('the capture sees a member the installed SDK sends (NetworkConnector ElasticIpConfiguration)', async () => {
     const body = await lambdaCoreRequestBody(
       new CreateNetworkConnectorCommand({
@@ -73,7 +62,6 @@ describe('CFn members the installed SDK does not send yet', () => {
     '%s is still dropped by the serializer',
     async (_path, row) => {
       const body = await row.serialize();
-      // An absent member is a drop only if the capture saw its block.
       expect(body).toContain(row.sentinel);
       expect(
         body.includes(`"${row.member}"`),

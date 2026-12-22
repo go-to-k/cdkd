@@ -1,27 +1,3 @@
-/**
- * go-to-k/cdkd#8111, the class: a Cloud Control type whose schema marks a
- * nested member both `writeOnly` and `required`, inside an object the read
- * handler still returns (it holds a readable member). The read model then
- * holds that object without the member, so every Cloud Control update has to
- * carry it again: a patch that leaves the object out is refused on model
- * validation (measured on `AWS::IAM::User`: "#/LoginProfile: required key
- * [Password] not found"), and one that re-adds it makes the handler, which
- * compares against the read model, act on the credential as if it changed.
- * For an IAM user that re-set the password and put back
- * `PasswordResetRequired: true` on a Tags-only update; CloudFormation, which
- * compares against the previous template, kept it.
- *
- * The population is derived from the registry-wide fixtures
- * (`cfn-registry-secret-paths.json` writeOnly paths x
- * `cfn-registry-nested-required.json` x `cfn-registry-closed-objects.json`
- * members), never listed by hand. Each type in it is kept off Cloud Control
- * (checked below, not asserted by a row), carries a row of
- * `CC_UPDATE_REFUSED_MEMBERS` (go-to-k/cdkd#8140: the deploy refuses the
- * update or warns about the re-send), or carries a measured reason in
- * {@link REASONS}. A type a schema refresh adds to the population fails here
- * until someone decides which. A member that is also create-only needs a
- * `refused` row: no Cloud Control patch can update such a resource.
- */
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vite-plus/test';
 import {
@@ -46,7 +22,6 @@ const NESTED_REQUIRED = fixture<Record<string, string[] | null> | null>(
 const CLOSED_MEMBERS = fixture<Record<string, string[]>>('cfn-registry-closed-objects.json');
 const CREATE_ONLY = fixture<string[][]>('cfn-registry-create-only-paths.json');
 
-/** Whether a create-only path of `type` equals or contains `path` (`a/b/c`). */
 function createOnlyCovers(type: string, path: string): boolean {
   return (CREATE_ONLY[type] ?? []).some((createOnly) => {
     const joined = createOnly.join('/');
@@ -54,7 +29,6 @@ function createOnlyCovers(type: string, path: string): boolean {
   });
 }
 
-/** Each row of `CC_UPDATE_REFUSED_MEMBERS` as `type -> [path, kind]`. */
 function tableRows(): Map<string, Array<[string, 'refused' | 'resent']>> {
   const out = new Map<string, Array<[string, 'refused' | 'resent']>>();
   for (const [type, rows] of CC_UPDATE_REFUSED_MEMBERS) {
@@ -66,7 +40,6 @@ function tableRows(): Map<string, Array<[string, 'refused' | 'resent']>> {
   return out;
 }
 
-/** Each type's write-only paths that the mechanism above reaches. */
 function population(): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const [type, { writeOnly = [] }] of Object.entries(SECRET_PATHS)) {
@@ -74,13 +47,12 @@ function population(): Map<string, string[]> {
     for (const path of writeOnly) {
       if (path.length < 2) continue;
       const parent = path.slice(0, -1);
-      // A write-only ancestor keeps the whole object out of the read model.
       if (parent.some((_, i) => writeOnlySet.has(parent.slice(0, i + 1).join('/')))) continue;
       const label = parent.filter((segment) => segment !== '*').join('.');
       const required = NESTED_REQUIRED[type]?.[label] ?? [];
       if (!required.includes(path[path.length - 1]!)) continue;
-      // An object of write-only members only is never read back. An open
-      // object (no member list) may be, so it counts.
+      // An object with only write-only members is never read back; an open one (no member list)
+      // may be, so it counts.
       const members = CLOSED_MEMBERS[type]?.[label];
       if (
         members !== undefined &&
@@ -94,12 +66,6 @@ function population(): Map<string, string[]> {
   return out;
 }
 
-/**
- * A type its SDK provider keeps off Cloud Control: the provider handles every
- * top-level property and every nested path (no SDK-unwired row, no
- * `SDK_UNMODELLED_NESTED_PATHS` entry), and a resource Cloud Control already
- * recorded returns to it through the sticky exemption.
- */
 function keptOffCloudControl(type: string): boolean {
   const coverage = getPropertyCoverage(type);
   return (
@@ -111,8 +77,8 @@ function keptOffCloudControl(type: string): boolean {
 }
 
 /**
- * Why each type of the population with no row of `CC_UPDATE_REFUSED_MEMBERS`
- * may stay on Cloud Control and re-send the member: each measured (us-east-1).
+ * Why a type with no `CC_UPDATE_REFUSED_MEMBERS` row may stay on Cloud Control and re-send the
+ * member; measure before adding one.
  */
 const REASONS: ReadonlyMap<string, string> = new Map([
   [
@@ -125,8 +91,6 @@ const REASONS: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
-/** Measured top-level rows of the table (go-to-k/cdkd#8543), outside the nested shape. */
-// The DocDB RotateMasterUserPassword row left the table with go-to-k/cdkd#8759.
 const TOP_LEVEL_MEASURED: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>();
 
 function topLevelWriteOnly(type: string, key: string): boolean {
@@ -148,15 +112,11 @@ describe('Cloud Control types whose read model omits a required write-only membe
     expect(unclassified).toEqual([]);
     const stale = [...REASONS.keys()].filter((type) => !POPULATION.has(type));
     expect(stale).toEqual([]);
-    // A reason never stands in for a type the SDK provider does keep off.
     expect([...REASONS.keys()].filter(keptOffCloudControl)).toEqual([]);
-    // One classification per type.
     expect([...REASONS.keys()].filter((type) => rows.has(type))).toEqual([]);
   });
 
   it('each #8140 row names a member of the population', () => {
-    // go-to-k/cdkd#8543: a measured top-level write-only key is outside the
-    // nested shape; it must still be write-only.
     const offPopulation = [...tableRows()].flatMap(([type, paths]) =>
       paths
         .filter(([path]) => POPULATION.get(type)?.includes(path) !== true)
@@ -175,7 +135,6 @@ describe('Cloud Control types whose read model omits a required write-only membe
         .map((path) => `${type}:${path}`)
     );
     expect(missing).toEqual([]);
-    // The shape holds the two types measured and derived in #8140.
     const shaped = [...POPULATION]
       .filter(([type, paths]) => paths.some((path) => createOnlyCovers(type, path)))
       .map(([type]) => type);

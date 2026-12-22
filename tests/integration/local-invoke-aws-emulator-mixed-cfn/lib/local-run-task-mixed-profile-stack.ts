@@ -3,13 +3,10 @@ import type { Construct } from 'constructs';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 
 const IMAGE = 'public.ecr.aws/aws-cli/aws-cli:2.31.0';
-// The Lambda Node.js base image carries the AWS SDK for JavaScript v3.
+// This base image bundles the AWS SDK for JavaScript v3.
 const NODE_IMAGE = 'public.ecr.aws/lambda/nodejs:22';
 
-/**
- * `fromIni({ profile })` from the AWS SDK for JavaScript v3, the #8420 case,
- * with the env keys removed first so only the mounted file can answer.
- */
+/** The env keys are removed first so only the mounted credentials file can answer. */
 const JS_FROM_INI = [
   "const { STSClient, GetCallerIdentityCommand } = require('@aws-sdk/client-sts');",
   'let fromIni;',
@@ -22,23 +19,7 @@ const JS_FROM_INI = [
   "    (e) => { console.log('CDKD8420_JS_ERROR=' + e.name + ': ' + e.message); process.exit(1); });",
 ].join('\n');
 
-/**
- * `cdkd local run-task --profile` in AWS Emulator mixed mode
- * (go-to-k/cdkd#8420). Never deployed: run-task reads the synthesized template.
- *
- * - `check` (no `"real-aws"` exception) must get no credentials file and no
- *   `AWS_PROFILE`; it exits non-zero if it sees either, which keeps `app`
- *   from starting (`SUCCESS` dependency).
- * - `js` and `app` (verify.sh excepts STS for both) must get the `--profile`
- *   file through `AWS_SHARED_CREDENTIALS_FILE` (no `AWS_PROFILE` in mixed
- *   mode) and resolve the real account through the file alone, the env keys
- *   dropped first: `js` with the AWS SDK for JavaScript v3's
- *   `fromIni({ profile })`, then `app` with the AWS CLI's `--profile`.
- *   Each starts only when the one before it succeeded.
- *
- * `$VAR` without braces throughout: cfn-lint reads `${...}` as a Fn::Sub
- * parameter.
- */
+/** Use `$VAR` without braces: cfn-lint reads `${...}` as a Fn::Sub parameter. */
 export class LocalRunTaskMixedProfileStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, { ...props, synthesizer: new cdk.BootstraplessSynthesizer() });

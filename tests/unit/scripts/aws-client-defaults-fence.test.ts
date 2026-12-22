@@ -47,16 +47,6 @@ function sites(source: string) {
   return findClientSites(join(repoRoot, 'src/fake.ts'), source);
 }
 
-/**
- * The regression fence for issue #2388.
- *
- * The invariant it guards is invisible in review and invisible to every test:
- * a client built without `awsClientDefaults()` behaves identically everywhere
- * except behind a proxy, where it fails at credential resolution with an error
- * that names neither the proxy nor the client. With ~160 construction sites and
- * a repository that gains providers steadily, the next new provider is where it
- * decays.
- */
 describe('SDK client construction critic', () => {
   describe('identifier resolution', () => {
     it('binds to identifiers imported from @aws-sdk/client-*', () => {
@@ -73,8 +63,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('ignores commands, which share the package but take an input bag', () => {
-      // Binding to the import ALONE reported 1726 sites against a real
-      // population of ~160.
       const source = `import { S3Client, HeadBucketCommand } from '@aws-sdk/client-s3';`;
       expect([...sdkClientIdentifiers(parse(source))]).toEqual(['S3Client']);
     });
@@ -89,7 +77,7 @@ describe('SDK client construction critic', () => {
   });
 
   describe('verdicts', () => {
-    // A non-S3 client: the S3Client-only half has its own block below.
+    // Deliberately a non-S3 client: S3Client has extra rules.
     const IMPORT = `import { SQSClient } from '@aws-sdk/client-sqs';\n`;
 
     it('accepts a literal that opens with the defaults', () => {
@@ -107,8 +95,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('rejects the defaults spread LAST, which would clobber explicit credentials', () => {
-      // The order is the property, not the presence: a site that supplies its
-      // own `credentials` must keep them.
       const found = sites(`${IMPORT}new SQSClient({ credentials: c, ...awsClientDefaults() });`);
       expect(found.map((s) => s.verdict)).toEqual(['defaults-not-first']);
     });
@@ -131,8 +117,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('rejects a getter that does NOT open with the defaults', () => {
-      // The paired REFUSAL for the indirection above: without it, the
-      // resolution would credit any `this.x` spread whatsoever.
       const found = sites(
         `${IMPORT}class A {
            private get clientOptions() { return { region: 'x' }; }
@@ -143,11 +127,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('rejects ONE bag handed to two clients — they would share a routing agent', () => {
-      // The per-client-agent rule broken through the back door. Both sites read
-      // as correct on their own: the bag opens with the defaults, so presence
-      // and order are both satisfied. What is wrong is that there is one
-      // `requestHandler`, and therefore one agent, between two clients whose
-      // `destroy()` calls are independent.
       const found = sites(
         `${IMPORT}import { ECRClient } from '@aws-sdk/client-ecr';
          const opts = { ...awsClientDefaults(), region: 'x' };
@@ -158,9 +137,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('rejects a shared bag reached by SPREAD, not only as a bare argument', () => {
-      // The hole that let `aws-region-resolver.ts` through the first cut. Both
-      // sites classify `defaults-first` via the `opensWithDefaults` recursion,
-      // which is right about the ORDER and blind to the SHARING.
       const found = sites(
         `${IMPORT}const auth = { ...awsClientDefaults(), profile: 'p' };
          const a = new SQSClient({ ...auth, region: 'x' });
@@ -170,10 +146,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('flags a BARE `this.opts` argument, not only the spread form', () => {
-      // Recorded as a checker bound on PR #2398 and closed here: the argument is
-      // neither an identifier nor a literal, so the shared-bag pass returned
-      // early while `resolveObjectLiteral`'s PropertyDeclaration arm still
-      // classified both sites `defaults-first`.
       const found = sites(
         `${IMPORT}import { ECRClient } from '@aws-sdk/client-ecr';
          class A {
@@ -186,10 +158,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('follows a getter to the once-evaluated field BEHIND it', () => {
-      // The second recorded bound: `isEvaluatedOnce` was asked of the top name
-      // only, while the defaults-credit recursion is transitive. The getter
-      // shares nothing of its own and hands out the same `cached` object every
-      // time, so both clients get one handler.
       const found = sites(
         `${IMPORT}import { ECRClient } from '@aws-sdk/client-ecr';
          class A {
@@ -203,25 +171,7 @@ describe('SDK client construction critic', () => {
     });
 
     it('accepts a helper-calling getter whose other spreads carry no defaults', () => {
-      // The paired ACCEPT for the recursion above, or "follow the chain" would
-      // widen into flagging the correct per-access shape.
-      //
-      // RETITLED: this used to say "stops following at a getter that calls the
-      // helper itself", naming a direct-call stop that no longer exists -- the
-      // guard was removed because it was fail-open, unpinned, and wrong for the
-      // shape the reject case below now covers. What this pins is what it always
-      // measured: the walk finds no shared binding here because a bare helper
-      // call has no binding name, and `this.plain` -- a once-evaluated bag, so
-      // the walk DOES follow it -- carries no defaults. The spread is present on
-      // purpose: without it the title spoke of "other spreads" the fixture did
-      // not have, which is the same over-claim in miniature. The SITE literals
-      // do not call the helper because, when this fixture was reshaped in an
-      // earlier round, a site-level call WOULD have exited at the
-      // argument-level exemption and `sharedRoot` would never have run. That
-      // exemption is gone as of this change, so the shape no longer needs the
-      // defense -- a site-level call is harmless either way, which the
-      // argument-level reject fixture below demonstrates by carrying one and
-      // still being flagged.
+      // The `...this.plain` spread is deliberate: the walk must follow it and find no defaults.
       const found = sites(
         `${IMPORT}import { ECRClient } from '@aws-sdk/client-ecr';
          class A {
@@ -235,12 +185,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('flags a helper-calling getter that also spreads a defaults-bearing bag', () => {
-      // The shape the removed guard got WRONG. The getter calls the helper, so
-      // each access starts with a fresh handler -- and then `...this.cached`
-      // spreads a once-evaluated bag over it, and later-key-wins hands both
-      // clients the SAME `requestHandler`. The guard reported `defaults-first`
-      // here; nothing in the tree writes it, which is why it went unnoticed
-      // until the guard was mutated and no test redded.
       const found = sites(
         `${IMPORT}import { ECRClient } from '@aws-sdk/client-ecr';
          class A {
@@ -254,10 +198,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('does NOT flag a getter spread — it is re-evaluated per client', () => {
-      // The discrimination the rule turns on, and the one that decides 22 real
-      // sites: sharing is one VALUE reaching two clients, and a getter hands
-      // out a new one on every read. Without this, all of `aws-clients.ts`
-      // reported as gaps.
       const found = sites(
         `${IMPORT}class A {
            private get clientOptions() { return { ...awsClientDefaults(), region: 'x' }; }
@@ -269,8 +209,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('flags a class FIELD spread, which unlike a getter is computed once', () => {
-      // The paired REJECT for the rule above, so "getter is fine" cannot widen
-      // into "anything reached through `this` is fine".
       const found = sites(
         `${IMPORT}class A {
            private readonly opts = { ...awsClientDefaults(), region: 'x' };
@@ -282,8 +220,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('accepts the same bag SPREAD, because the helper is then called per client', () => {
-      // The paired ACCEPT. This is the correct form and must not be flagged, or
-      // the rule would forbid sharing a region between two clients.
       const found = sites(
         `${IMPORT}import { ECRClient } from '@aws-sdk/client-ecr';
          const opts = { region: 'x' };
@@ -294,10 +230,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('flags a defaults-bearing bag spread AFTER a direct call at the site', () => {
-      // The argument-level twin of the getter-arm shape, and the reason the
-      // "a direct call exempts the literal" rule was removed: the call makes a
-      // fresh handler, then `...shared` puts the once-evaluated bag's handler
-      // back on top by later-key-wins, so both clients get the same one.
       const found = sites(
         `${IMPORT}import { ECRClient } from '@aws-sdk/client-ecr';
          const shared = { ...awsClientDefaults(), region: 'x' };
@@ -308,9 +240,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('accepts the prescribed form — a defaults-FREE bag spread after the call', () => {
-      // The paired ACCEPT, and what pins that the 158 real sites never leaned on
-      // the removed exemption: this is clean because `plain` resolves to nothing
-      // defaults-bearing, not because the direct call short-circuits anything.
       const found = sites(
         `${IMPORT}import { ECRClient } from '@aws-sdk/client-ecr';
          const plain = { region: 'x' };
@@ -321,8 +250,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('does not relabel a shared bag that lacks the defaults', () => {
-      // `missing` is the worse and more actionable of the two, so saying
-      // "shared" there would name the lesser problem.
       const found = sites(
         `${IMPORT}import { ECRClient } from '@aws-sdk/client-ecr';
          const opts = { region: 'x' };
@@ -340,10 +267,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('sees a DESTRUCTURED dynamic import — the hole that made the sweep incomplete', () => {
-      // `sdkClientIdentifiers` read only top-level `ImportDeclaration`s, so this
-      // shape contributed no identifiers and the site got no verdict at all --
-      // not a gap, nothing. 17 real sites sat behind that, including
-      // `deploy.ts`'s `GetCallerIdentity` on every deploy.
       const found = sites(
         `const { STSClient } = await import('@aws-sdk/client-sts');
          const c = new STSClient({ region: 'x' });`
@@ -360,9 +283,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('follows an ALIAS through a destructured dynamic import', () => {
-      // The suffix is tested on the EXPORTED name and the LOCAL name recorded,
-      // same as the static arm. Handled from the start but unpinned, so the
-      // branch could be lost without a test noticing.
       const found = sites(
         `const { S3Client: Bucket } = await import('@aws-sdk/client-s3');
          const c = new Bucket({ region: 'x' });`
@@ -371,9 +291,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('sees the `new mod.XClient()` form of a dynamic namespace import', () => {
-      // No real site is written this way today, so this case is the arm's only
-      // coverage. The construction is a property access rather than an identifier, so
-      // it needs BOTH halves: the namespace binding and the `new ns.X` arm.
       const found = sites(
         `const mod = await import('@aws-sdk/client-sns');
          const c = new mod.SNSClient({ region: 'x' });`
@@ -382,8 +299,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('does not treat a NON-SDK module binding as a client namespace', () => {
-      // The paired REFUSAL: `new helpers.FooClient()` over a local module must
-      // not be swept in just because the name ends in Client.
       const found = sites(
         `const helpers = await import('./helpers.js');
          const c = new helpers.FooClient({ region: 'x' });`
@@ -392,10 +307,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('counts two same-named single-use local bags as shared — fail-closed, by design', () => {
-      // The reject side of the documented file-global `uses` polarity, which
-      // was closed by comment only. Neither function shares anything, and both
-      // flip: a false accusation costs a reviewer one look, a miss ships the
-      // correctness bug.
       const found = sites(
         `${IMPORT}import { ECRClient } from '@aws-sdk/client-ecr';
          function one() { const opts = { ...awsClientDefaults() }; return new SQSClient(opts); }
@@ -426,11 +337,7 @@ describe('SDK client construction critic', () => {
     });
 
     it('still sees the population — a collapsed parse must fail loudly', () => {
-      // FLOORS. Without them a walk that silently stops matching reports zero
-      // gaps and passes vacuously, which is indistinguishable from clean.
-      // Measured at the sweep: 158 sites across 79 files. The floors are ROUND
-      // NUMBERS below that on purpose -- they catch a collapsed parse, and a
-      // literal count here would just be a fourth place for the number to drift.
+      // Floors are deliberately round and below the real counts: they only catch a collapsed walk.
       expect(report.totalSites).toBeGreaterThanOrEqual(100);
       expect(report.filesWithSites).toBeGreaterThanOrEqual(50);
       expect(report.cleanSites).toBeGreaterThanOrEqual(25);
@@ -448,25 +355,8 @@ describe('SDK client construction critic', () => {
 
   describe('the detected population IS the real one', () => {
     /**
-     * The reconciliation that would have caught this checker's own blind spot,
-     * turned into an assertion.
-     *
-     * PR 2465 shipped a review round claiming "there is no version of this
-     * change that forgets one and still passes" on the strength of a green run
-     * and an empty allow-list. That was false: `sdkClientIdentifiers` read only
-     * top-level `ImportDeclaration`s, so 18 destructured `await import(...)`
-     * sites had no verdict at all -- 17 of them unmigrated, `deploy.ts`'s
-     * `GetCallerIdentity` among those -- plus 6 more in the namespace form.
-     * (The two counts differ by `config-loader.ts`, migrated by hand in the
-     * previous PR, so it had no verdict while already being correct.)
-     *
-     * A green run tells you about the population the detector can SEE, and
-     * nothing about the size of that population.
-     *
-     * So the population is checked against a method that is wrong in DIFFERENT
-     * ways: a text scan for the construction itself. Every hit it finds must
-     * either be a site the AST walk also found, or a line of prose. A new
-     * binding shape the AST misses lands here as an unexplained hit.
+     * The text scan must stay independent of the AST walk, to catch binding shapes the walk cannot
+     * see.
      */
     const CONSTRUCTION = /new\s+(?:[A-Za-z0-9_]+\.)?[A-Za-z0-9]+Client\s*\(/;
 
@@ -488,40 +378,13 @@ describe('SDK client construction critic', () => {
     }
 
     /**
-     * BOTH cases below read the SAME immutable tree, and each of them used to
-     * pay for it twice over: `textScan()` walks all 334 `src/**` files (10.8 MB)
-     * and was called twice per case, and `findClientSites` -- a full TypeScript
-     * parse -- ran once per HIT (171) rather than once per distinct FILE (83),
-     * because `textScan().map(...)` parses before `new Map` dedupes and the
-     * SIZE case loops hits directly. Measured on a 12-core host: 751 + 631 ms
-     * as written against 237 ms for one shared scan and one parse per file.
-     * That is what put these two cases at 3.7-4.1 s of the 5 s budget under
-     * partial parallel load and made them flake on CI (issue #2491).
-     *
-     * SCOPED TO THIS DESCRIBE ON PURPOSE. The `regression probes against the
-     * REAL tree` block below rewrites a scratch COPY of `src/` and re-reports
-     * it; a module-level cache keyed by absolute path would be consulted there
-     * too and could hand a probe its PRE-MUTATION verdict, which is a probe
-     * that passes without testing anything. These two cases never mutate, so
-     * sharing between them changes no verdict.
+     * Keep this cache scoped to this describe: the probe block mutates scratch copies and could
+     * get pre-mutation verdicts.
      */
     let scanned: ReturnType<typeof textScan> | undefined;
     function scanOnce(): ReturnType<typeof textScan> {
       scanned ??= textScan();
-      // THE OTHER METHOD'S FLOOR. `the real tree > still sees the population`
-      // floors the AST walk for exactly this reason, and the text scan --
-      // the half that makes this block a reconciliation rather than a second
-      // green run -- had none: a `CONSTRUCTION` regex that stops matching, or
-      // a `walk()` rooted at the wrong directory, empties BOTH cases below
-      // and they pass with nothing to report, while the AST floor stays green
-      // because that side is unharmed. Measured 171 hits across 83 files;
-      // round numbers below it, per the sibling floor's reasoning.
-      //
-      // Asserted on EVERY call, not once at population: the memo would
-      // otherwise hand the SECOND case a cached empty array with no check,
-      // so a collapsed scan would fail one case and pass the other -- and
-      // "one of the two reconciliation cases is green" is the reading this
-      // block exists to make impossible.
+      // Assert on every call, or the second case accepts a cached empty scan unchecked.
       expect(
         scanned.length,
         'the text scan found almost nothing -- it is the independent half of this ' +
@@ -550,7 +413,6 @@ describe('SDK client construction critic', () => {
       const unexplained = scanOnce().filter(
         (hit) =>
           !detected.has(`${hit.file}:${hit.line}`) &&
-          // A construction NAMED in a comment is not a construction.
           !/^\s*(\*|\/\/)/.test(hit.text)
       );
 
@@ -564,8 +426,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('the two methods agree on the SIZE, not just on the absence of surprises', () => {
-      // The floor's other direction: if the AST walk started reporting sites the
-      // text scan cannot see, one of them is wrong and it is worth knowing.
       const scannedLines = new Set(scanOnce().map((h) => `${h.file}:${h.line}`));
       const detectedNotScanned: string[] = [];
       for (const hit of scanOnce()) {
@@ -590,9 +450,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('does not name a file PR 1 migrated', () => {
-      // The ratchet's direction, asserted rather than assumed: these are the
-      // files that make the reporter's own repro pass, so an entry for one of
-      // them would silently re-open the issue.
       const migrated = [
         'src/utils/aws-clients.ts',
         'src/utils/aws-client-defaults.ts',
@@ -610,8 +467,6 @@ describe('SDK client construction critic', () => {
 
   describe('regression probes against the REAL tree', () => {
     it('reports a migrated file that loses its defaults', () => {
-      // COLLAPSE-TOWARD-GREEN defence: a clean report from a checker that
-      // cannot fail looks exactly like a clean report from a clean tree.
       const srcDir = scratchCopyOfSrc();
       const target = join(srcDir, 'utils/expected-bucket-owner.ts');
       writeFileSync(
@@ -640,13 +495,7 @@ describe('SDK client construction critic', () => {
     });
 
     it('reports an allow-listed file that has become clean', () => {
-      // The other direction of the ratchet: an entry that outlives its reason
-      // silently withholds protection from the file it names.
-      //
-      // The victim is SYNTHESISED rather than read from the real list, which is
-      // now empty. Taking `allowList.files[0]` made this case die with an
-      // `undefined` index the moment the sweep finished -- a probe that stops
-      // running exactly when the thing it guards starts mattering.
+      // The victim entry is synthesised because the real allow-list is empty.
       const srcDir = scratchCopyOfSrc();
       const victim = 'src/utils/expected-bucket-owner.ts';
       expect(
@@ -658,10 +507,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('is EMPTY, which is the endpoint the ratchet was pointed at', () => {
-      // Every other assertion about the list passes vacuously once it is empty
-      // (sorted, deduplicated, names only existing files), so without this the
-      // suite would stop noticing an entry being added back. Re-adding one is a
-      // decision that needs a rationale in the JSON comment and a reviewer.
       expect(
         allowList.files,
         'a file was re-added to the allow-list — say why in the $comment and in the PR'
@@ -669,9 +514,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('reports the shared-bag shape restored in the REAL asset-storage/verify.ts', () => {
-      // The shape this file actually shipped with for an hour before the
-      // inline review caught it, so the probe is the real regression rather
-      // than a fixture of one.
       const srcDir = scratchCopyOfSrc();
       const target = join(srcDir, 'assets/asset-storage/verify.ts');
       const source = readFileSync(target, 'utf8');
@@ -701,9 +543,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('reports the spread-shared bag restored in the REAL aws-region-resolver.ts', () => {
-      // The shape review found after the bare-identifier probe passed, so the
-      // regression this pins is the CHECKER's blind spot rather than the
-      // provider code's.
       const srcDir = scratchCopyOfSrc();
       const target = join(srcDir, 'utils/aws-region-resolver.ts');
       const source = readFileSync(target, 'utf8');
@@ -739,8 +578,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('the SHIPPED --check consults all of that, not just the exported helpers', () => {
-      // Without this, `main()` dropping the call is unobservable, because every
-      // assertion above calls `buildReport` directly.
       const srcDir = scratchCopyOfSrc();
       const target = join(srcDir, 'utils/expected-bucket-owner.ts');
       writeFileSync(
@@ -755,8 +592,7 @@ describe('SDK client construction critic', () => {
           `--src-dir=${srcDir}`,
           `--allow-list=${allowListPath}`,
         ],
-        // Vitest's bound cannot fire while spawnSync blocks; a hang surfaces as
-        // a null status on the line below.
+        // Vitest's timeout cannot fire while spawnSync blocks; a hang surfaces as a null status.
         { encoding: 'utf8', timeout: CONTENDED_CASE_TIMEOUT_MS }
       );
       expect(result.status).toBe(1);
@@ -835,7 +671,6 @@ describe('SDK client construction critic', () => {
     });
 
     it('sees the real S3Client population (floor), every site carrying the helper', () => {
-      // A LITERAL floor (29 sites when #5745 landed) plus a text-scan agreement.
       const files: string[] = [];
       const walk = (dir: string): void => {
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -848,11 +683,6 @@ describe('SDK client construction critic', () => {
       const s3Sites = files.flatMap((file) =>
         findClientSites(file, readFileSync(file, 'utf8')).filter((site) => site.client === 'S3Client')
       );
-      // TWO independent counts that must agree: the generic AST walk's
-      // S3Client sites, and a text scan of non-comment `new S3Client(` /
-      // `new <ns>.S3Client(` lines; the literal floor catches both collapsing
-      // together. `site.s3` then proves the S3 HALF bound every one of them,
-      // which the generic walk alone cannot show.
       const textCount = files.reduce(
         (n, file) =>
           n +
@@ -896,29 +726,6 @@ describe('SDK client construction critic', () => {
       expect(result.stderr).toContain('s3-defaults-missing');
     });
   });
-  // FILE-LEVEL, not on the two cases the flake report named (issue #2491).
-  // Eight of the 48 cases here read the REAL tree, and the memoisation above
-  // only helps the two that were WASTING work. The six `regression probes
-  // against the REAL tree` cases each `cpSync` the whole 10.8 MB `src/` tree
-  // and then run `buildReport` over all 334 files, which is legitimately about
-  // a second apiece and does not get cheaper by rewriting; measured under
-  // partial parallel load they sit at 1.5-2.8 s, the largest within 12% of the
-  // two named cases when idle. A timeout on the named pair alone would move
-  // the next flake one test over.
-  //
-  // 15 s rather than the 30 s the report suggested: after the memoisation the
-  // whole file runs in about 2-3 s, so this is ~10x headroom and still fails
-  // loudly. 30 s would silently absorb another 6x regression in a file whose
-  // entire job is to fail loudly. The repo already spells per-test budgets as
-  // `}, 15_000)` and sets no global `testTimeout`, so this adds no mechanism.
-  //
-  // RAISED 15s -> CONTENDED_CASE_TIMEOUT_MS (300s) on measured contention
-  // (go-to-k/cdkd#3607, 2026-09-26): with another session's suite on the same
-  // machine, `reports the spread-shared bag restored in the REAL
-  // aws-region-resolver.ts` timed out at 15.2s. Real-tree cases in the files
-  // #3607 names slowed by up to ~8x under that load, so the ~10x headroom above
-  // was ~1.2x in practice. The "fails loudly" property this paragraph wanted is
-  // not one a wall-clock bound can deliver on a shared machine: it fires on
-  // contention as readily as on a regression, and a red that re-runs green
-  // teaches the next reader to ignore it.
+  // File-wide timeout: real-tree cases copy and parse all of src/ and slow severalfold on a loaded
+  // machine.
 }, CONTENDED_CASE_TIMEOUT_MS);

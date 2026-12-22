@@ -1,28 +1,3 @@
-/**
- * go-to-k/cdkd#8241: `STATEFUL_REPLACE_LEFTOVERS` (`stateful-types.ts`,
- * #7126), what AWS keeps after a stateful type's delete, named in its
- * replacement refusal. Hand-written, so held here to the population that
- * decides it.
- *
- * What a delete leaves that the service made is the ordinary-delete companion
- * table's question (#8232): its population is read from the registry's create
- * and delete handler permissions, and every type of it has a
- * `DELETE_COMPANION_ROWS` row, a `DELETE_LEAVES_NOTHING` verdict, or a line of
- * its shrink-only baseline (`cc-delete-companion-population-8232.test.ts`). So
- * a `STATEFUL_TYPES` type with a companion row needs a leftover sentence: a
- * stateful type the companion baseline still holds gets its sentence when its
- * measurement lands a row, and this test fails until then.
- *
- * The companion rows are Cloud Control types only (an SDK provider's delete is
- * its own code), so a sentence without a row is allowed only for a type with
- * an SDK provider, whose measurement the sentence's doc comment cites.
- * Which SDK stateful types leave something stays the companion baseline's
- * backlog: this test cannot derive it.
- *
- * A final snapshot is not a leftover: cdkd takes one only for a declared
- * `DeletionPolicy` / `UpdateReplacePolicy` of `Snapshot` (`final-snapshot.ts`),
- * the user's choice.
- */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +18,6 @@ const SDK_TYPES = new Set(
 
 describe('stateful replacement leftovers: bound to the delete companion rows (#8241)', () => {
   it('reads non-trivial tables', () => {
-    // Literal floors, not read from the pools they guard.
     expect(STATEFUL_TYPES.size).toBeGreaterThanOrEqual(140);
     expect(Object.keys(DELETE_COMPANION_ROWS).length).toBeGreaterThanOrEqual(3);
   });

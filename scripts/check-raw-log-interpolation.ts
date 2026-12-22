@@ -1,22 +1,4 @@
-/**
- * Ratchet on logger calls that interpolate a value RAW (go-to-k/cdkd#3479).
- *
- * `ConsoleLogger` strips terminal control characters from every message, but
- * it cannot tell cdkd's own newline from one a value carried in; only
- * `safeMsg` at the call site can. So a message built with an untagged template
- * literal or a `+` over a non-literal is counted per file, and a file may not
- * gain one. A file that loses some only WARNS: failing there would make every
- * unrelated PR that deletes a raw line lower the baseline. The cost is that a
- * stale baseline leaves headroom, so a later raw call in that file passes until
- * someone runs `--update`.
- *
- * Not counted: a message passed in a variable, which this cannot see through.
- *
- * Usage:
- *   node scripts/check-raw-log-interpolation.ts            # summary
- *   node scripts/check-raw-log-interpolation.ts --check    # exit 1 on a gain
- *   node scripts/check-raw-log-interpolation.ts --update   # rewrite the baseline
- */
+/** A stale baseline only warns, so unrelated PRs that delete a raw line need not lower it. */
 
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
@@ -47,7 +29,6 @@ function isComposite(node: ts.Expression): boolean {
   );
 }
 
-/** A piece of a composed message: raw unless it is a literal or `safeMsg` all the way down. */
 function isRawPart(node: ts.Expression): boolean {
   if (ts.isParenthesizedExpression(node)) return isRawPart(node.expression);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return false;
@@ -70,7 +51,6 @@ function isRawMessage(node: ts.Expression): boolean {
 
 export function countRawLogInterpolations(sourceText: string, fileName = 'x.ts'): number {
   const source = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true);
-  // A file that does not parse would otherwise count 0 and pass.
   const { parseDiagnostics } = source as unknown as { parseDiagnostics: readonly ts.Diagnostic[] };
   if (parseDiagnostics.length > 0) {
     throw new Error(`${fileName} does not parse, so its raw logger calls cannot be counted`);
@@ -109,7 +89,6 @@ export function measure(srcDir = SRC_DIR): Record<string, number> {
   return counts;
 }
 
-/** Per-file differences from the baseline: `gained` fails the check, `stale` only warns. */
 export function compare(
   actual: Record<string, number>,
   baseline: Record<string, number>
@@ -140,7 +119,6 @@ function main(): void {
   console.log(`raw log interpolations: ${total} in ${Object.keys(actual).length} files`);
   for (const p of gained) console.log(`  ${p}`);
   for (const p of stale) console.log(`  warning: ${p}`);
-  // A scan that read nothing reports no gains; refuse it rather than pass.
   const baselineTotal = Object.values(baseline).reduce((a, b) => a + b, 0);
   if (total < baselineTotal / 2) {
     console.log(`  measured ${total}, under half the baseline's ${baselineTotal}: the scan is broken`);

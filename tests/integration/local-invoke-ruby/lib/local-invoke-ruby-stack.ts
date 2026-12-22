@@ -8,34 +8,15 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * Every Lambda here declares the HOST's architecture (issue #2287; the rule
- * and its fence are in `.claude/rules/testing.md`). A `lambda.Function`
- * with no `architecture` is `X86_64`, so on an arm64 host its container
- * runs under CPU emulation, where the Go RIE inside the base image faults.
- * The asset is portable bytecode and the base image is multi-arch, so the
- * host-derived form is native on both. The inline-rejection `CfnFunction`
- * never starts a container, but carries the same declaration so the fence
- * has one rule.
+ * Set the host arch on every Lambda: the default X86_64 is emulated on arm64 hosts, where the RIE
+ * faults.
  */
 const HOST_ARCHITECTURE =
   process.arch === 'arm64' ? lambda.Architecture.ARM_64 : lambda.Architecture.X86_64;
 
 /**
- * Fixture stack for `cdkd local invoke` Ruby integ test (issue #248).
- *
- * Two Lambdas:
- *   - `EchoHandler` — asset-backed Ruby 3.3 function that echoes its
- *     event plus the value of an env var. Exercises the asset-path
- *     bind-mount code path AND the env-var resolution code path against
- *     the Ruby Lambda base image.
- *   - `InlineHandler` — `CfnFunction` with `Code: { ZipFile: ... }`
- *     directly (the L2 `lambda.Code.fromInline` construct refuses Ruby
- *     at synth time even though AWS Lambda itself accepts it; using the
- *     L1 escape hatch bypasses the construct-side guard). Exercises
- *     cdkd's inline-code materializer with the `.rb` extension.
- *
- * No AWS deploy required — the integ runs against the synthesized
- * cdk.out only, mirroring `tests/integration/local-invoke-python/`.
+ * InlineHandler uses CfnFunction because `lambda.Code.fromInline` refuses Ruby at synth, though
+ * Lambda accepts it.
  */
 export class LocalInvokeRubyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

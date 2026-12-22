@@ -1,12 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-/**
- * `registerAllProviders()` evaluates every provider module on every command,
- * so a dependency only one rarely-taken provider path needs must be imported
- * where it is used, not at module scope: graphql-js (AppSync schema drift
- * read) and adm-zip (CodeCommit `Code` seed). The mock factories run when a
- * module is first EVALUATED, which is what the flags record.
- */
 const loaded = vi.hoisted(() => ({ graphql: false, admZip: false }));
 
 vi.mock('graphql', async (importOriginal) => {

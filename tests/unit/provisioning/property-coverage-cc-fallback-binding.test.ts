@@ -1,15 +1,3 @@
-/**
- * Issue #3713: `ccRouteUnavailable` in the generated coverage table is what
- * stops an unrecognized property from routing a type Cloud Control cannot take
- * over. The generator derives it from SOURCE text — each provider's
- * `disableCcApiFallback`, the `'cc-broken'` members of
- * `STICKY_CC_MIGRATION_EXEMPT`, and `SDK_PROVIDER_NON_PROVISIONABLE_TYPES`
- * (#3871) — so this binds it to the RUNTIME values of all three, in both
- * directions. A getter or an inherited field the provider parser
- * cannot see, or an exemption-table shape `parseCcBrokenTypes` misreads, would
- * otherwise leave a type routable by the predicate that `getProviderFor`
- * refuses, or that the sticky-escape hands straight back to its SDK provider.
- */
 import { describe, it, expect } from 'vite-plus/test';
 import {
   ProviderRegistry,
@@ -48,18 +36,13 @@ describe('coverage ccRouteUnavailable matches NON_PROVISIONABLE, disableCcApiFal
       if (noHandlers) flaggedByType++;
       expect(coverage.ccRouteUnavailable, resourceType).toBe(optsOut || ccBroken || noHandlers);
     }
-    // Floors: the table was actually walked, and EACH arm is populated — an
-    // aggregate floor would stay green with one source silently dead.
+    // Floor each arm separately: an aggregate floor stays green with one source silently dead.
     expect(compared).toBeGreaterThan(100);
     expect(flaggedByProvider).toBeGreaterThanOrEqual(1);
     expect(flaggedByExemption).toBeGreaterThanOrEqual(1);
     expect(flaggedByType).toBeGreaterThanOrEqual(1);
   });
 
-  // Issue #3871. The generated Tier 3 set drops a type once its provider is
-  // registered and the audit is regenerated, so a registered type still in it
-  // is a provider added for a NON_PROVISIONABLE type — the one moment to list
-  // it, before the regen takes the only other record away.
   it('every registered type AWS reports NON_PROVISIONABLE is in SDK_PROVIDER_NON_PROVISIONABLE_TYPES', () => {
     const missing = [...providers.keys()].filter(
       (type) => NON_PROVISIONABLE_TYPES.has(type) && !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(type)

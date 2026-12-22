@@ -1,52 +1,6 @@
 #!/usr/bin/env bash
-#
-# go-to-k/cdkd#4606, the Neptune arm: a fix-forward deploy deletes the DB
-# cluster and DB instance an earlier failed CREATE left in AWS, once a live
-# read (`NeptuneProvider.isSameResource`) proves each is not the resource the
-# new state record holds, and its journaled resource id proves the one under
-# the identifier is still the one that CREATE made.
-#
-# Phases:
-#   1. Baseline deploy: an isolated VPC, a Neptune DB subnet group and a base
-#      DB cluster with no instance (an instance needs a cluster that exists).
-#   2. The failed CREATE. A role is created that may create a DB cluster and
-#      a DB instance but may not describe either (nor delete a cluster, should
-#      a self-cleanup ever try). A
-#      `--no-rollback` deploy run as that role with WITH_ORPHANS=true creates
-#      a second cluster and an instance in the base cluster, and each CREATE
-#      then fails: its available-wait cannot describe it. Asserted: the deploy
-#      failed, both exist in AWS, no state record holds them, and the rollback
-#      journal carries each as a proven orphan under its identifier, with the
-#      resource id its create call returned as the identity the settle
-#      compares (go-to-k/cdkd#4655).
-#      Each persisted RESOURCE_FAILED event names the AWS failure by its
-#      class plus the --verbose pointer, with no account id or AWS text
-#      (go-to-k/cdkd#2319).
-#   3. The fix-forward: WITH_ORPHANS=true ORPHAN_FIX_FORWARD=true keeps both
-#      logical ids under other identifiers (`-b`). Asserted: the deploy exits
-#      0, deletes both earlier resources (`deleting partially-created ...`),
-#      never warns about them, drops the journal, and the state records hold
-#      the new, live resources. Before #4606 it exited 2, warned and left both.
-#   4. Destroy, and everything (both generations, the base cluster, the
-#      subnet group, the VPC, the state file) is gone, and the state prefix's
-#      object versions are swept.
-#
-# Cost: two clusters with no storage in use and one db.t3.medium instance per
-# generation. A run takes roughly an hour (three cluster creates, two instance
-# creates and their deletes). On any failure, cleanup deletes every resource
-# by identifier, destroys the stack and deletes the role.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -67,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -77,10 +30,6 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/neptune-fix-forward-orphan"
 CLI="node ${REPO_ROOT}/dist/cli.js"
 
-# Shared S3 VERSION-sweep helpers (issue #2096): the state bucket is
-# versioned, and the journal and state records this run writes stay readable
-# as noncurrent versions. Sourced by absolute path, before the `cd` below, so
-# the first `cleanup` already has it.
 . "${REPO_ROOT}/tests/integration/s3-versions.sh"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -90,7 +39,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
-# The identifiers the stack derives from its lower-cased name.
 ID_PREFIX="$(printf '%s' "${STACK}" | tr '[:upper:]' '[:lower:]')"
 BASE_CLUSTER="${ID_PREFIX}-base-cluster"
 CLUSTER_A="${ID_PREFIX}-orphan-cluster"
@@ -101,9 +49,8 @@ DB_B="${ID_PREFIX}-orphan-db-b"
 DENY_ROLE="${STACK}-no-describe"
 DENY_POLICY_NAME="create-without-describe"
 DENY_ROLE_CREATED=""
-# Set once the preconditions below pass: before that, the identifiers or the
-# stack may belong to a concurrent or earlier run, which a failure-path delete
-# must not tear down.
+# Armed only after the preconditions pass: before that, the identifiers or stack may belong to
+# another run.
 CLEANUP_ARMED=""
 LOG_DIR="$(mktemp -d)"
 
@@ -114,9 +61,7 @@ TIMEOUT_OVERRIDES=(
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The Neptune CLI has instance waiters only: a cluster's status is polled.
-# A cluster's status, or `gone` when Neptune reports it not found; any other
-# probe failure fails the run (gone_probe).
+# The Neptune CLI has no cluster waiters, so cluster status is polled.
 cluster_status() { # usage: cluster_status <identifier>
   local out
   if out="$(aws neptune describe-db-clusters --db-cluster-identifier "$1" --region "${REGION}" \
@@ -139,8 +84,7 @@ wait_cluster() { # usage: wait_cluster <identifier> <available|gone>  (up to 40 
   exit 1
 }
 
-# Best-effort deletes by identifier, for cleanup only. A member still
-# `creating` refuses its delete, so each waits for `available` first.
+# A member still `creating` refuses its delete, so wait for `available` first.
 delete_instance_by_id() { ( # usage: delete_instance_by_id <identifier>
   set +eu
   aws neptune wait db-instance-available --db-instance-identifier "$1" --region "${REGION}" >/dev/null 2>&1
@@ -151,8 +95,6 @@ delete_instance_by_id() { ( # usage: delete_instance_by_id <identifier>
 ); }
 delete_cluster_by_id() { ( # usage: delete_cluster_by_id <identifier>
   set +eu
-  # cluster_status reads `gone` only on a not-found answer; an undetermined
-  # probe ends the wait (best-effort, the destroy below retries).
   for _ in $(seq 1 180); do
     s="$(cluster_status "$1")" || break
     [ "${s}" = "gone" ] && exit 0
@@ -196,27 +138,24 @@ cleanup() {
     delete_instance_by_id "${DB_B}"
     delete_cluster_by_id "${CLUSTER_A}"
     delete_cluster_by_id "${CLUSTER_B}"
-    # Before the destroy, including a base cluster no state record holds yet:
-    # a subnet group a cluster still uses refuses the destroy's delete. When
-    # the cluster is recorded, the destroy then finds it already gone.
+    # Delete before the destroy, even if unrecorded: a subnet group a cluster still uses refuses
+    # its delete.
     delete_cluster_by_id "${BASE_CLUSTER}"
-    # From the fixture directory: a failure before the script's own `cd`
-    # would otherwise synthesize whatever app the caller's cwd holds. The
-    # destroy deletes the subnet group and the VPC.
+    # Run from TEST_DIR: an early failure would otherwise synthesize whatever app is in the
+    # caller's cwd.
     (cd "${TEST_DIR}" && ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force "${TIMEOUT_OVERRIDES[@]}")
   elif [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) before the preconditions passed -- nothing of this run to clean up"
   fi
-  # NONCURRENT only, per ../s3-versions.sh: on a failure a live state.json may
-  # be the only record of what is still standing. The success path sweeps all.
+  # Noncurrent only: on failure a live state.json may be the only record of what is still
+  # standing.
   if [ -n "${CLEANUP_ARMED}" ]; then
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   fi
   exit "${rc}"
 }
 trap cleanup EXIT
-# Drop the EXIT trap first: the signal handler's own `exit` would otherwise
-# run the (slow) cleanup a second time.
+# Drop the EXIT trap first, or cleanup runs a second time.
 trap 'trap - EXIT; (exit 130); cleanup; exit 130' INT
 trap 'trap - EXIT; (exit 143); cleanup; exit 143' TERM
 
@@ -228,8 +167,6 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# A record or resource left by an earlier, interrupted run would be blamed on
-# the steps below.
 if HEAD_PRE="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" 2>&1)"; then
   echo "[verify] FAIL: a state record for ${STACK} already exists at ${STATE_KEY} (left by an earlier run); destroy it first" >&2
   exit 1
@@ -257,19 +194,8 @@ BASE_RID="$(aws neptune describe-db-clusters --db-cluster-identifier "${BASE_CLU
 
 echo "[verify] step 2: a role that may create Neptune clusters and instances but not describe them"
 TRUST="$(node -e 'process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Principal:{AWS:`arn:aws:iam::${process.argv[1]}:root`},Action:"sts:AssumeRole",Condition:{StringEquals:{"aws:userid":process.argv[2]}}}]}))' "${ACCOUNT_ID}" "${CALLER_USERID}")"
-# Scoped to what this deploy calls, never `*`. The S3 verbs are the state
-# path's (src/state/{s3-state-backend,lock-manager,s3-noncurrent-version-purge,
-# s3-replication-purge-gap}.ts, src/utils/aws-region-resolver.ts): HeadBucket
-# and ListObjectsV2 (ListBucket), ListObjectVersions, GetBucketLocation and
-# GetBucketReplication on the bucket; Get/Head/Put/DeleteObject and a
-# versioned DeleteObjects on this stack's keys only. The exports index is
-# written on a successful deploy only, which this one is not. Neptune's
-# control plane authorizes under the `rds:` prefix (the Neptune client signs
-# for the RDS endpoint), so its verbs are `rds:` actions. The create calls are
-# allowed; DescribeDBClusters / DescribeDBInstances (every available-wait)
-# are denied, so both CREATEs fail after AWS made the resource. DeleteDBCluster
-# is denied too, though Neptune's cluster CREATE has no self-cleanup delete
-# today: one added later must not remove the orphan this step needs.
+# Neptune authorizes under `rds:` actions. DeleteDBCluster is denied so no self-cleanup can remove
+# the orphan this step needs.
 DENY_POLICY="$(node -e 'const [bucket,stack]=process.argv.slice(1);process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:`arn:aws:s3:::${bucket}/cdkd/${stack}/*`},{Effect:"Allow",Action:["rds:CreateDBCluster","rds:CreateDBInstance","rds:AddTagsToResource","rds:ListTagsForResource","rds:Describe*","ec2:Describe*","cloudformation:Describe*","cloudformation:List*","ssm:GetParameter","ssm:GetParameters","kms:Decrypt","kms:GenerateDataKey","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Deny",Action:["rds:DescribeDBClusters","rds:DescribeDBInstances","rds:DeleteDBCluster"],Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}")"
 aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" \
   --tags Key=cdkd-integ,Value=neptune-fix-forward-orphan >/dev/null
@@ -291,14 +217,11 @@ if [ -z "${DENY_CREDS}" ]; then
   echo "[verify] FAIL: precondition -- could not assume ${DENY_ROLE} within 2 minutes" >&2
   exit 1
 fi
-# Process substitution, not a here-string: bash 3.2 backs a here-string with a
-# temp file, and these are live credentials.
+# Not a here-string: bash 3.2 backs it with a temp file, and these are live credentials.
 read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
 unset DENY_CREDS
-# Run a command as the role. A profile in the environment would win over the
-# key variables in the SDK's credential chain, so it is dropped.
-# Exported inside a subshell rather than passed as `env VAR=value` arguments,
-# so the keys never sit in a process's argv.
+# AWS_PROFILE would override the key variables, so unset it. Export in a subshell so the keys
+# never appear in argv.
 as_deny_role() {
   (
     unset AWS_PROFILE AWS_DEFAULT_PROFILE
@@ -306,8 +229,6 @@ as_deny_role() {
     exec "$@"
   )
 }
-# Credentials from a role created seconds ago can be refused for a while, so
-# poll until STS accepts them, naming the last refusal if it never does.
 DENY_ARN=""
 deny_id_err=""
 for _ in $(seq 1 24); do
@@ -329,9 +250,8 @@ case "${DENY_ARN}" in
     exit 1
     ;;
 esac
-# The EXPLICIT deny must already bind: before the inline policy propagates,
-# the role is refused everything implicitly (the same AccessDenied), and the
-# deploy below would then fail before any CREATE for the wrong reason.
+# Wait for the explicit deny: until the policy propagates the role is denied everything, failing
+# the deploy before any CREATE.
 DENY_PROBE=""
 for _ in $(seq 1 24); do
   if DENY_PROBE="$(as_deny_role aws neptune describe-db-clusters --max-records 20 --region "${REGION}" 2>&1)"; then
@@ -353,11 +273,9 @@ as_deny_role env -u ORPHAN_FIX_FORWARD WITH_ORPHANS=true ${CLI} deploy "${STACK}
 INJECT_RC=$?
 set -e
 sed 's/^/  /' "${LOG_DIR}/inject.log" || true
-# The role is not needed again. Still flagged until confirmed gone, so a
-# failure here leaves cleanup to retry the delete.
+# The role stays flagged until confirmed gone, so cleanup can retry the delete.
 delete_deny_role
-# IAM is eventually consistent: a get-role right after delete-role can still
-# answer, so poll before the one assertion.
+# IAM is eventually consistent: get-role can still answer right after delete-role.
 for _ in $(seq 1 12); do
   if gone_probe aws iam get-role --role-name "${DENY_ROLE}"; then break; fi
   sleep 5
@@ -386,10 +304,6 @@ for lid in OrphanCluster OrphanInstance; do
   fi
 done
 JOURNAL_2="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)"
-# go-to-k/cdkd#4655: the journal also carries the identity the settle compares
-# before deleting a name-keyed orphan, the resource id. The failed CREATE's
-# describes are denied here, so it is the id the create call returned; it
-# must equal what AWS reports for the resource now.
 assert_journaled() { # usage: assert_journaled <logicalId> <identifier> <resource id>
   local op
   op="$(printf '%s' "${JOURNAL_2}" | jq -c --arg l "$1" '[.segments[-1].failedOperations[]? | select(.logicalId == $l)] | first // empty')" || return 1
@@ -414,14 +328,10 @@ assert_journaled OrphanCluster "${CLUSTER_A}" "${CLUSTER_A_RID}"
 assert_journaled OrphanInstance "${DB_A}" "${DB_A_RID}"
 echo "[verify] step 2 ok: ${CLUSTER_A} and ${DB_A} are in AWS, journaled with their resource ids, with no state record"
 
-# go-to-k/cdkd#2319: each failed CREATE's persisted RESOURCE_FAILED event names
-# the AWS failure by its class plus the --verbose pointer. AWS's text for the
-# explicit deny names this account and the deny role's ARN, and the
-# deployments/*.jsonl store outlives the run, so neither may reach it.
 EVENT_KEYS_2="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" \
   --prefix "${STATE_PREFIX}deployments/" --output json \
   | jq -r '.Contents // [] | .[].Key | select(endswith(".jsonl"))')"
-# Inside LOG_DIR, which `cleanup` removes on every exit: it holds AWS text.
+# Keep inside LOG_DIR, which cleanup removes: this file holds AWS text.
 FAILED_2="${LOG_DIR}/failed-events-2.jsonl"
 : > "${FAILED_2}"
 while IFS= read -r event_key || [ -n "${event_key}" ]; do
@@ -432,7 +342,7 @@ done <<< "${EVENT_KEYS_2}"
 assert_failed_event_redacted() { # usage: assert_failed_event_redacted <logicalId> <wrap prefix>
   local msg shown
   msg="$(jq -r --arg l "$1" 'select(.logicalId == $l) | .error.message // empty' "${FAILED_2}" | tail -n 1)"
-  # Never print this account's id or the deny role's name on a FAIL.
+  # Never print the account id or deny role name on a FAIL.
   shown="$(printf '%s' "${msg}" | sed -e "s/${ACCOUNT_ID}/<account>/g" -e "s/${DENY_ROLE}/<deny-role>/g")"
   if [ -z "${msg}" ]; then
     echo "[verify] FAIL: no RESOURCE_FAILED event with an error message for $1 under s3://${STATE_BUCKET}/${STATE_PREFIX}deployments/ after step 2 (the #2319 checks below would pass for free)" >&2
@@ -454,8 +364,7 @@ assert_failed_event_redacted OrphanInstance "Failed to create Neptune DBInstance
 rm -f "${FAILED_2}"
 echo "[verify] step 2 ok: both RESOURCE_FAILED events name the AWS failure by its class, with no account id or AWS text"
 
-# A user fixes forward minutes later, once both are up; a Neptune resource
-# still `creating` may refuse its delete, which is not what this step measures.
+# A Neptune resource still `creating` may refuse its delete.
 wait_cluster "${CLUSTER_A}" available
 aws neptune wait db-instance-available --db-instance-identifier "${DB_A}" --region "${REGION}"
 
@@ -479,8 +388,6 @@ assert_gone "the earlier attempt's DB cluster ${CLUSTER_A} still exists after th
   aws neptune describe-db-clusters --db-cluster-identifier "${CLUSTER_A}" --region "${REGION}"
 assert_gone "the earlier attempt's DB instance ${DB_A} still exists after the fix-forward deploy (go-to-k/cdkd#4606)" \
   aws neptune describe-db-instances --db-instance-identifier "${DB_A}" --region "${REGION}"
-# The new resources and the base cluster are the records': deleting the
-# earlier ones must not touch them.
 FF_CLUSTER_STATUS="$(cluster_status "${CLUSTER_B}")"
 FF_BASE_STATUS="$(cluster_status "${BASE_CLUSTER}")"
 FF_DB_STATUS="$(aws neptune describe-db-instances --db-instance-identifier "${DB_B}" --region "${REGION}" \
@@ -514,9 +421,6 @@ if [ -z "${SUBNET_GROUP}" ] || [ -z "${VPC_ID}" ]; then
   echo "[verify] FAIL: state names no DB subnet group ('${SUBNET_GROUP}') or VPC ('${VPC_ID}') after step 3" >&2
   exit 1
 fi
-# The assertions above decide the step on AWS's own answers. The log lines
-# below only confirm the deploy's account of it, so a reworded line fails
-# here, never silently above.
 for lid in OrphanCluster OrphanInstance; do
   if ! grep -q "deleting partially-created ${lid}" "${LOG_DIR}/fix-forward.log"; then
     echo "[verify] FAIL: the fix-forward deploy did not delete the earlier attempt's ${lid} (output above)" >&2

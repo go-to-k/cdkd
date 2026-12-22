@@ -1,21 +1,3 @@
-/**
- * Issue #2040 — a provider's wrapped AWS failure must classify the SAME way
- * whichever provider raised it.
- *
- * cdkd's three transient-error classifiers all read the AWS error through the
- * `.cause` chain, so a provider `catch` site that builds a `ProvisioningError`
- * without threading the caught value makes all three INERT: the identical AWS
- * failure is retryable in one provider and terminal in another.
- *
- * The error here is built the way PRODUCTION builds it — a real AWS SDK
- * `ServiceException` subclass carrying `$metadata.httpStatusCode`, which is the
- * only field `isTransientServerError` reads. A hand-rolled `{ $metadata }`
- * stub would satisfy the classifier while proving nothing about the shape the
- * SDK actually throws.
- *
- * The DISCRIMINATOR asserted throughout is the CLASSIFIER'S VERDICT, not that
- * an error was thrown — the pre-fix code throws too.
- */
 import { IAMServiceException } from '@aws-sdk/client-iam';
 import { SQSServiceException } from '@aws-sdk/client-sqs';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -60,11 +42,8 @@ import { SQSQueuePolicyProvider } from '../../../src/provisioning/providers/sqs-
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 /**
- * The measured shape of the failure that motivated issue #2026: SQS answered a
- * mid-propagation call with HTTP 500 and an EMPTY body, so the SDK substituted
- * its `UnknownError` placeholder and every message pattern had nothing to
- * match. `$metadata.httpStatusCode` is the ONLY surviving signal — and it lives
- * on the AWS error, reachable only through `.cause`.
+ * Mimics an empty-bodied SQS 500: only $metadata.httpStatusCode, reached via `.cause`, identifies
+ * it.
  */
 function awsServerError(): SQSServiceException {
   return new SQSServiceException({
@@ -84,7 +63,6 @@ function awsThrottleError(): IAMServiceException {
   });
 }
 
-/** Every classifier's verdict for one error — the unit compared throughout. */
 function classify(error: unknown): Record<string, boolean> {
   const message = error instanceof Error ? error.message : String(error);
   return {
@@ -109,12 +87,6 @@ describe('#2040 — two real providers classify the same AWS error identically',
     vi.clearAllMocks();
   });
 
-  /**
-   * `SQSQueuePolicyProvider` is the issue's named reference site (it binds
-   * `const cause = error instanceof Error ? error : undefined` before the
-   * throw); `IAMRoleProvider` is an independent file and an independent
-   * service. If either dropped its cause, the two verdicts would diverge.
-   */
   async function sqsPolicyFailure(awsError: Error): Promise<unknown> {
     mockSend.mockRejectedValue(awsError);
     return captureThrown(() =>
@@ -149,9 +121,6 @@ describe('#2040 — two real providers classify the same AWS error identically',
     const iam = classify(await iamRoleFailure(awsServerError()));
 
     expect(sqs).toEqual(iam);
-    // The verdict itself, not merely agreement: an empty-bodied 500 has no
-    // message for any pattern to match, so `$metadata` down the cause chain is
-    // the whole signal.
     expect(sqs).toEqual({
       transientServer: true,
       throttling: false,
@@ -176,20 +145,12 @@ describe('#2040 — two real providers classify the same AWS error identically',
     const iam = classify(await iamRoleFailure(marked()));
 
     expect(sqs).toEqual(iam);
-    // `isMarkedNonRetryable` is consulted BEFORE any status or message
-    // heuristic, so the marker must beat the 500 that is also present.
     expect(sqs.markedNonRetryable).toBe(true);
     expect(sqs.retryable).toBe(false);
   });
 });
 
 describe('#2040 — the discriminator: dropping the cause FLIPS every verdict', () => {
-  /**
-   * The negative control. Without it these tests would pass over a provider
-   * that dropped its cause too, because both shapes throw a
-   * `ProvisioningError` with the same message — the pre-fix defect is silent
-   * at the throw and visible only at the classifier.
-   */
   const message = 'Failed to create SQS queue policy Policy: UnknownError';
 
   it('a wrapper that THREADS the cause is retryable', () => {
@@ -227,20 +188,12 @@ describe('#2040 — the discriminator: dropping the cause FLIPS every verdict', 
 });
 
 describe('#2040 — every cause-threading SPELLING in the tree classifies identically', () => {
-  /**
-   * The providers tree carries three spellings of the same thread. They must
-   * not be three different behaviours, or "which provider raised it" would
-   * still decide retryability.
-   */
   it('const-binding, inline conditional and bare identifier agree', () => {
     const aws: unknown = awsServerError();
 
-    // 1. `const cause = error instanceof Error ? error : undefined;` (the
-    //    reference site, and ~382 of the tree's sites).
     const cause = aws instanceof Error ? aws : undefined;
     const viaConst = new ProvisioningError('x', 't', 'l', 'p', cause);
 
-    // 2. The same expression inline at the argument (13 sites).
     const viaInline = new ProvisioningError(
       'x',
       't',
@@ -249,8 +202,6 @@ describe('#2040 — every cause-threading SPELLING in the tree classifies identi
       aws instanceof Error ? aws : undefined
     );
 
-    // 3. The bare identifier, inside an `instanceof` narrowed branch
-    //    (ecr-provider's RepositoryNotEmptyException arm).
     const viaBare = aws instanceof Error ? new ProvisioningError('x', 't', 'l', 'p', aws) : undefined;
 
     const verdicts = [viaConst, viaInline, viaBare].map(classify);

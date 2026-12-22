@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd destroy acts only in the region it targets (go-to-k/cdkd#7430).
-#
-# Before the fix, a stack name with state in exactly one region was destroyed
-# THERE, whatever the app's env.region or a named --region said. The same app
-# deployed per region then lost its live stack in one region to a destroy aimed
-# at a region it was never deployed to; CloudFormation finds no stack there and
-# does nothing.
-#
-# Stacks: CdkdDtrPinned (env.region from CDKD_DTR_REGION, default us-east-1)
-#         and CdkdDtrAgnostic (env-agnostic). Each holds one SSM parameter.
-#
-# Phase 1: deploy both to us-east-1; premise: both parameters and both
-#          us-east-1 state records exist.
-# Phase 2: destroy CdkdDtrPinned from the app pinned to us-west-2: exit 0, the
-#          skip warning names us-west-2 and the app's env.region, and the
-#          us-east-1 parameter and state record are untouched.
-# Phase 3: destroy CdkdDtrAgnostic --region us-west-2: same, naming the
-#          region you named.
-# Phase 4: destroy both from us-east-1: parameters and state records gone.
-# Pre-fix red lines: "phase 2: the us-east-1 parameter of CdkdDtrPinned was
-# deleted" and the phase 3 twin.
-#
-# Required env: STATE_BUCKET.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -102,11 +68,8 @@ param_value() { # usage: param_value <name>
 state_exists() { # usage: state_exists <stack> -- rc 0 present, 1 absent (gone_probe exits on any other failure)
   ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/$1/${EAST}/state.json"
 }
-# A skipped destroy: exit 0, the warning naming the targeted region and why it
-# was targeted, and the us-east-1 deployment untouched.
 assert_skipped() { # usage: assert_skipped <phase> <stack> <param> <basis> <log>
   local phase="$1" stack="$2" param="$3" basis="$4" log="$5" value
-  # A read failure is its own verdict, never "the parameter was deleted".
   value="$(param_value "${param}" 2>&1)" || {
     if grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${value}"; then
       value=""
@@ -120,7 +83,6 @@ assert_skipped() { # usage: assert_skipped <phase> <stack> <param> <basis> <log>
     exit 1
   fi
   state_exists "${stack}" || { echo "FAIL: ${phase}: the us-east-1 state record of ${stack} was deleted" >&2; exit 1; }
-  # Sentinel: the warning's second sentence, independent of the parsed head.
   local sentinel='another deployment this run does not target'
   local head="No state found for stack ${stack} in ${WEST} (${basis}), skipping"
   if ! grep -qF "${head}" <<<"${log}"; then

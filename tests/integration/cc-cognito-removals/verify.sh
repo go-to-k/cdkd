@@ -1,16 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -31,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 STACK="CdkdCcCognitoRemovalsExample"
@@ -66,13 +55,12 @@ cleanup() { (
       CdkdCcCognitoRemovalsExample-?*) ;;
       *) echo "WARN: teardown sweep refused for '${NAME}'" >&2; return 1 ;;
     esac
-    # The per-run prefix scopes the record, which may hold SmsRole without Pool.
     if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
       node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
         --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
     fi
-    # A failed creation can leave an unrecorded pool. Check the exact
-    # per-run name against both the listing and the pool behind its ID.
+    # A failed creation can leave an unrecorded pool: match the exact per-run name in the listing
+    # and on the pool itself.
     local page token="" id
     local -a args=()
     while :; do
@@ -91,7 +79,7 @@ cleanup() { (
     done
   fi
 ) }
-# EXIT owns teardown even on interruption. The signal handler only reports it.
+# EXIT owns teardown, even on interruption; the signal handler only reports it.
 interrupted() { echo "Interrupted, cleaning up ${NAME}" >&2; }
 trap cleanup EXIT
 trap '(exit 130); interrupted; exit 130' INT
@@ -126,8 +114,8 @@ assert_pool() {
     .physicalId == $id and .properties.UserPoolName == $name and .provisionedBy == "cc-api"
   ' <<<"${record}" >/dev/null || fail "pool was replaced or left Cloud Control"
 }
-# Cognito mirrors the legacy keys inside VerificationMessageTemplate. Both
-# surfaces must match, including nulls when a member has been removed.
+# Cognito mirrors the legacy keys inside VerificationMessageTemplate; both must match, including
+# nulls.
 assert_text() { # tag, [email subject, email body, SMS body]
   local live
   assert_pool
@@ -212,10 +200,8 @@ assert_pool
 aws cognito-idp get-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" --output json |
   jq -e '.MfaConfiguration == "OPTIONAL" and .SoftwareTokenMfaConfiguration.Enabled == true' >/dev/null ||
   fail "MFA was not turned on"
-# Dropping only the factor while MFA stays on is refused before any AWS call.
 if out="$(update_pool mfa-kept 2>&1)"; then fail "EnabledMfas removal beside MfaConfiguration deployed: ${out}"; fi
 grep -qF 'EnabledMfas is removed' <<<"${out}" || fail "expected the EnabledMfas refusal: ${out}"
-# Removing both deploys and turns MFA off with no factor, as CloudFormation does.
 update_pool factor
 assert_pool
 aws cognito-idp get-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" --output json |
@@ -244,7 +230,6 @@ assert_webauthn '[null,"SINGLE_FACTOR"]'
 state | jq -e '.properties | (has("EmailVerificationSubject") or has("VerificationMessageTemplate")) | not' \
   >/dev/null || fail "rollback kept the verification subject in state"
 
-# #8681: MFA levels of the Cloud Control pool and the SDK pool.
 mfa_levels() { # usage: mfa_levels <expected pool level> [expected SDK pool level]
   local id level i=0
   local -a want=("$@")

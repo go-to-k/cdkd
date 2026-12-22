@@ -4,21 +4,6 @@ import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as assets from 'aws-cdk-lib/aws-s3-assets';
 import type { Construct } from 'constructs';
 
-/**
- * An AppSync GraphQL API whose schema `verify.sh` changes between deploys
- * (go-to-k/cdkd#7127). `CDKD_TEST_SCHEMA` picks the SDL file:
- *
- * - `v1` (default): `type Query { a: String }`, a resolver on `Query.a`.
- * - `v2`: adds `Query.b` and a resolver on it.
- * - `invalid`: v2's resolvers over a schema AppSync refuses (`NoSuchType`).
- *
- * IAM auth and a None data source keep it cheap: no key, no backing store.
- *
- * A second API (`S3Api` / `S3Schema`, go-to-k/cdkd#7139) is an L1
- * `CfnGraphQLSchema` sourced from `DefinitionS3Location` (an S3 asset of the
- * same SDL file; `invalid` keeps it on `v2`), the shape the drift heal reads
- * the declared object for. No resolver: its schema alone is what drift compares.
- */
 export class AppSyncSchemaUpdateDriftStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

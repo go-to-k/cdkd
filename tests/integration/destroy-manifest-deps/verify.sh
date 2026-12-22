@@ -1,48 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd destroy widens the selection to the stacks that depend on a
-# selected stack, and destroys a dependent first (go-to-k/cdkd#6115).
-#
-# Before the fix, destroy read only the Fn::ImportValue / Fn::GetStackOutput
-# edges of the templates, never the cloud assembly's stack dependencies. A
-# crossRegionReferences strong reference and an explicit addDependency() leave
-# only a manifest dependency, so `cdkd destroy <producer>` left the dependent
-# deployed (its value naming a deleted resource), and naming both destroyed the
-# producer first.
-#
-# Pair 1: CdkdDmdXrProducer (us-west-2) <- CdkdDmdXrConsumer (us-east-1),
-#         crossRegionReferences. Pair 2: CdkdDmdDepProducer <- CdkdDmdDepConsumer
-#         (us-east-1), addDependency only (no reference, so a consumer left
-#         behind by -e still works).
-#
-# Phase 1: deploy --all; premise: the four parameters exist and the XR
-#          consumer's value is the XR producer's parameter ARN.
-# Phase 2: destroy CdkdDmdXrProducer alone: the consumer is added, destroyed
-#          FIRST, and both are gone with their state and the writer's
-#          /cdk/exports parameters.
-# Phase 3: destroy CdkdDmdDepProducer -e: only the producer goes; the consumer
-#          and its state stay.
-# Phase 4: redeploy CdkdDmdDepProducer, then destroy both named producer-first
-#          under -e: the consumer is destroyed first, both are gone.
-# Pre-fix red lines: "phase 2: CdkdDmdXrConsumer is still deployed" (phase 2,
-# read BEFORE the destroy's exit code: pre-fix the producer's export writer may
-# also refuse its delete while the consumer's reader still holds the value),
-# and the unknown -e option (phase 3).
-#
-# Required env: STATE_BUCKET. The XR pair needs CDK bootstrap assets in
-# us-west-2 and us-east-1 (the export writer / reader are Lambda-backed).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -74,9 +32,7 @@ DEP_CONSUMER="CdkdDmdDepConsumer"
 XR_PRODUCER_REGION="us-west-2"
 EAST="us-east-1"
 PARAM_PREFIX="/cdkd/destroy-manifest-deps"
-# The writer puts the exported value under this path in the CONSUMER's region.
 EXPORTS_PATH="/cdk/exports/${XR_CONSUMER}"
-# Lambda log groups of the export writer / reader, swept by this prefix.
 LOG_PREFIX="/aws/lambda/CdkdDmdXr"
 
 region_of() {
@@ -142,13 +98,9 @@ param_value() { # usage: param_value <name> <region>
 param_arn() { # usage: param_arn <name> <region>
   aws ssm get-parameter --name "${PARAM_PREFIX}/$1" --region "$2" --query Parameter.ARN --output text
 }
-# Line number of "Preparing to destroy stack: <stack>" in a destroy log; empty
-# when the stack was never prepared.
 prepared_line() { # usage: prepared_line <stack> <log text>
   grep -nE "Preparing to destroy stack: $1\$" <<<"$2" | head -1 | cut -d: -f1 || true
 }
-# A destroy log's lines, in order, asserting the dependent was prepared before
-# its producer.
 assert_dependent_first() { # usage: assert_dependent_first <phase> <dependent> <producer> <log text>
   local d p
   d="$(prepared_line "$2" "$4")"
@@ -172,9 +124,8 @@ assert_stack_gone() { # usage: assert_stack_gone <phase> <stack> <param> <region
   assert_gone "$1: $2's state $(state_key "$2") remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "$2")"
   echo "    OK: $1: $2 and its state are gone"
 }
-# Runs `cdkd destroy <args...> --force`, echoes its log to stderr, writes it to
-# DESTROY_LOG and its exit code to DESTROY_RC. Never fails by itself: each
-# phase reads its own assertions first, then the exit code.
+# run_destroy must not fail by itself: each phase checks its own assertions before the exit code
+# in DESTROY_RC.
 DESTROY_LOG="$(mktemp)"
 DESTROY_RC=0
 run_destroy() { # usage: run_destroy <args...>
@@ -227,8 +178,7 @@ echo "==> Phase 3: destroy ${DEP_PRODUCER} -e"
 run_destroy "${DEP_PRODUCER}" -e
 P3="$(cat "${DESTROY_LOG}")"
 assert_destroy_rc0 "phase 3"
-# The selection line is the sentinel: a reworded line fails here rather than
-# letting the negative grep below pass on nothing.
+# The positive grep keeps the negative one below from passing just because the wording changed.
 grep -qF "Found 1 stack(s) to destroy: ${DEP_PRODUCER}" <<<"${P3}" \
   || { echo "FAIL: phase 3: no 'Found 1 stack(s) to destroy: ${DEP_PRODUCER}' line (-e added a stack, or the wording drifted)" >&2; exit 1; }
 if grep -qF "Also destroying" <<<"${P3}"; then

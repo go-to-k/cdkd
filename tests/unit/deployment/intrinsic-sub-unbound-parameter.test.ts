@@ -35,27 +35,6 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
-/**
- * Issue [#2285](https://github.com/go-to-k/cdkd/issues/2285) — the PARAMETER
- * half of issue #2270's `Fn::Sub` laundering.
- *
- * #2270 stopped `resolveSub` from turning a structural failure into literal
- * text, but its predicate only asked about RESOURCES. A placeholder naming a
- * template Parameter that is DECLARED, carries no `Default`, and has no bound
- * value still fell through to warn-and-keep, so `${Stage}` was written verbatim
- * into a resource's resolved properties.
- *
- * THE INPUT IS PART OF THE DISCRIMINATOR. Every refusing case below needs all
- * four of these, or it proves nothing:
- *
- *  - `Stage` is declared under `template.Parameters` (not merely referenced);
- *  - it carries NO `Default` (the `Default` case is the counter-case, and it
- *    must keep behaving exactly as it does today);
- *  - it is absent from `context.parameters`;
- *  - NOTHING named `Stage` appears in `template.Resources` or in
- *    `context.resources` — otherwise #2270's existing resource arm would refuse
- *    on its own and the case would be vacuous with or without this change.
- */
 describe('Fn::Sub over an unbound template Parameter (issue #2285)', () => {
   let resolver: IntrinsicFunctionResolver;
 
@@ -66,15 +45,14 @@ describe('Fn::Sub over an unbound template Parameter (issue #2285)', () => {
   });
 
   /**
-   * `Stage` declared with NO `Default`. `Bucket` is the only entry in
-   * `Resources`, which is what keeps the #2270 resource arm out of the verdict.
+   * Nothing in Resources may be named Stage, or the resource arm refuses on its own and the cases
+   * prove nothing.
    */
   const unboundTemplate: CloudFormationTemplate = {
     Parameters: { Stage: { Type: 'String' } },
     Resources: { Bucket: { Type: 'AWS::S3::Bucket', Properties: {} } },
   } as unknown as CloudFormationTemplate;
 
-  /** The same template, but `Stage` carries a `Default` the caller never merged. */
   const defaultedTemplate: CloudFormationTemplate = {
     Parameters: { Stage: { Type: 'String', Default: 'dev' } },
     Resources: { Bucket: { Type: 'AWS::S3::Bucket', Properties: {} } },
@@ -87,10 +65,6 @@ describe('Fn::Sub over an unbound template Parameter (issue #2285)', () => {
       ...(parameters && { parameters }),
     }) as ResolverContext;
 
-  /**
-   * Resolve and report the OUTCOME as data, so a case can assert on the exact
-   * string that would have reached AWS as easily as on the refusal.
-   */
   const outcome = async (
     value: unknown,
     context: ResolverContext
@@ -102,29 +76,19 @@ describe('Fn::Sub over an unbound template Parameter (issue #2285)', () => {
     }
   };
 
-  // -------------------------------------------------------------------
-  // The defect.
-  // -------------------------------------------------------------------
-
   it('refuses instead of shipping the literal ${Stage} into a resolved property', async () => {
     const result = await outcome(
       { 'Fn::Sub': 'arn:aws:s3:::my-app-${Stage}-assets' },
       ctx(unboundTemplate)
     );
-    // The DISCRIMINATOR is the value that would reach AWS. The broken path
-    // returns the string with `${Stage}` still in it; the fixed path returns
-    // no value at all.
     expect(result.value).toBeUndefined();
     expect(result.error).toBeInstanceOf(Error);
-    // The ORIGINAL error is re-thrown unchanged (same contract as #2270).
     expect((result.error as Error).message).toBe('Ref Stage not found');
     expect(isMarkedNonRetryable(result.error as Error)).toBe(true);
   });
 
   it('does not emit the keep-placeholder warning for the refused placeholder', async () => {
     await outcome({ 'Fn::Sub': 'stage=${Stage}' }, ctx(unboundTemplate));
-    // A refusal must not ALSO log "keeping placeholder" — that line is the
-    // signal for text cdkd deliberately tolerates.
     const kept = warnSpy.mock.calls.filter((c) => String(c[0]).includes('keeping placeholder'));
     expect(kept).toEqual([]);
   });
@@ -135,10 +99,6 @@ describe('Fn::Sub over an unbound template Parameter (issue #2285)', () => {
     expect((result.error as Error).message).toContain('Stage');
   });
 
-  // -------------------------------------------------------------------
-  // Negative controls — a fix that fires on everything fails these.
-  // -------------------------------------------------------------------
-
   it('still resolves a parameter that IS bound', async () => {
     const result = await outcome(
       { 'Fn::Sub': 'arn:aws:s3:::my-app-${Stage}-assets' },
@@ -148,13 +108,7 @@ describe('Fn::Sub over an unbound template Parameter (issue #2285)', () => {
   });
 
   it('still keeps the placeholder for a dotted head whose parameter IS bound', async () => {
-    // The BOUNDNESS half needs its own control, and the bare `${Stage}` case
-    // above cannot be it: when the parameter is bound, `resolveRef` succeeds
-    // and the refusal predicate is never consulted at all, so that case passes
-    // whether or not the predicate looks at `context.parameters`. The DOTTED
-    // spelling does reach the predicate with a bound head (`resolveRef` fails
-    // on the whole `Stage.Value`, `resolveGetAtt` fails on the head), which is
-    // the only shape that can tell the two apart.
+    // Must be dotted: a bound bare ${Stage} resolves and never reaches the refusal predicate.
     const result = await outcome(
       { 'Fn::Sub': 'v=${Stage.Value}' },
       ctx(unboundTemplate, { Stage: 'prod' })
@@ -163,22 +117,8 @@ describe('Fn::Sub over an unbound template Parameter (issue #2285)', () => {
   });
 
   it('refuses a dotted head whose parameter KEY is present with an UNDEFINED value', async () => {
-    // The `undefined`-value edge is the whole reason the predicate is SHARED
-    // rather than paraphrased, so it needs a case on THIS site too -- the
-    // `resolveParameters` case alone would let someone inline
-    // `!(name in bound)` here and keep the suite green.
-    //
-    // It has to be the DOTTED spelling, and the reason is worth stating: for
-    // the BARE `${Stage}`, `resolveRef` tests `logicalId in context.parameters`
-    // and so returns the `undefined` VALUE rather than throwing -- the
-    // placeholder becomes the literal text `undefined` and this predicate is
-    // never consulted at all. That is a separate, pre-existing behaviour of
-    // `resolveRef` and is deliberately not changed here. `${Stage.Value}` does
-    // reach the predicate, with `Stage` as its head, which is the shape that
-    // discriminates.
-    //
-    // Reachable in production: `export.ts`'s `parentParamValues` is built from
-    // `p.ParameterValue`, which the SDK types as optional.
+    // Must be dotted: a bare ${Stage} bound to undefined resolves to it and never reaches the
+    // refusal predicate.
     const result = await outcome(
       { 'Fn::Sub': 'v=${Stage.Value}' },
       ctx(unboundTemplate, { Stage: undefined })
@@ -189,8 +129,6 @@ describe('Fn::Sub over an unbound template Parameter (issue #2285)', () => {
 
   it('still keeps the placeholder for a DECLARED parameter carrying a Default the caller never merged', async () => {
     const result = await outcome({ 'Fn::Sub': 'stage=${Stage}' }, ctx(defaultedTemplate));
-    // Today's behaviour, deliberately preserved: refusing here would newly
-    // hard-fail callers that dropped their whole parameter bag.
     expect(result.value).toBe('stage=${Stage}');
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('keeping placeholder'));
   });
@@ -222,10 +160,6 @@ describe('Fn::Sub over an unbound template Parameter (issue #2285)', () => {
     const result = await outcome({ 'Fn::Sub': 'stage=${Stage}' }, context);
     expect(result.value).toBe('stage=${Stage}');
   });
-
-  // -------------------------------------------------------------------
-  // The two sites must answer the SAME question with the SAME predicate.
-  // -------------------------------------------------------------------
 
   describe('resolveParameters agrees with the Fn::Sub refusal on the population', () => {
     it('rejects the unbound parameter', async () => {

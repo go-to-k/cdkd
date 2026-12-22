@@ -1,33 +1,6 @@
 #!/usr/bin/env bash
-# verify.sh — a nested stack's old copy a deploy could not delete is retried
-# by the next deploy, though no template changed (issue #7243).
-#
-#   1. baseline deploy: Root -> Child (role child-role-a) -> Grand (role
-#      grand-role-a); each old role is then added to an instance profile
-#      created outside the stack, so IAM refuses its delete;
-#   2. rename both roles (create-first replacements): the deploy succeeds with
-#      exit 0 and a warning per role, both old roles stay live and in their stacks'
-#      `supersededResources`, and each nested-stack row records them pending
-#      (`cdkd:PendingChildDeletes`: 2 on the root's Child row, the child's own
-#      plus the grandchild's; 1 on the child's Grand row);
-#   3. the profiles release the roles; the SAME template again: `cdkd diff`
-#      lists both old copies, and the deploy deletes both, drops them from
-#      state and clears both pending counts (before #7243 every row diffed
-#      NO_CHANGE, no child engine ran, and both old roles stayed);
-#   4. the same template once more: nothing pending, so nothing changes;
-#   5. destroy.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -73,7 +45,6 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-# Removes each profile's roles, then the profile (both created outside the stack).
 release_profiles() {
   local p r
   for p in "${CHILD_PROFILE}" "${GRAND_PROFILE}"; do
@@ -95,7 +66,7 @@ cleanup() {
   for p in "${CHILD_PROFILE}" "${GRAND_PROFILE}"; do
     aws iam delete-instance-profile --instance-profile-name "${p}" >/dev/null 2>&1 || true
   done
-  # By name: an old copy a failed phase left may be in no state record.
+  # By name: an old copy left by a failed phase may be in no state record.
   for r in "${CHILD_A}" "${CHILD_B}" "${GRAND_A}" "${GRAND_B}"; do
     aws iam delete-role --role-name "${r}" >/dev/null 2>&1 || true
   done
@@ -116,8 +87,7 @@ if [ ! -d node_modules ]; then npm install; fi
 cleanup
 CLEANED_UP=0
 
-# Runs a cdkd command with stdin closed (no terminal), capturing its exit code
-# into RC and its combined output into ${LOG}.
+# stdin must stay closed, so there is no terminal.
 run_cdkd() {
   RC=0
   node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -158,7 +128,6 @@ fetch_state() { # usage: fetch_state <stackName>
   aws s3 cp "s3://${STATE_BUCKET}/cdkd/$1/${REGION}/state.json" -
 }
 
-# The logical id of the one nested-stack row in a state document.
 nested_row() {
   jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::CloudFormation::Stack") | .key] | if length == 1 then .[0] else error("expected one nested-stack row") end'
 }
@@ -197,10 +166,8 @@ aws iam add-role-to-instance-profile --instance-profile-name "${GRAND_PROFILE}" 
 
 echo "==> Phase 2: rename both roles; the old copies' deletes are refused"
 CDKD_TEST_UPDATE=rename run_cdkd deploy "${STACK}" --yes
-# A kept old copy warns and the deploy still succeeds (superseded-retry.ts).
 expect_rc 0 "deploy whose old-copy deletes IAM refuses"
 expect_log_count 2 "Failed to delete old resource Role"
-# Sentinel: the same line's tail, so a reworded line fails here.
 expect_log_count 2 "of this stack retries the delete, and"
 role_exists "${CHILD_B}"
 role_exists "${GRAND_B}"
@@ -220,11 +187,10 @@ echo "==> Phase 3: the profiles release the roles; the same template again"
 release_profiles
 # IAM is eventually consistent: let the removals reach DeleteRole.
 sleep 15
-# `--recursive`: a plain diff stops at the top-level rows, as `cdk diff` does.
+# `--recursive`: a plain diff stops at the top-level rows.
 CDKD_TEST_UPDATE=rename run_cdkd diff "${STACK}" --recursive
 expect_rc 0 "diff over the pending old copies"
 expect_log_count 2 "old resource(s) an earlier deploy replaced, to delete: Role"
-# Sentinel: the line's count prefix, independent of the logical id.
 expect_log_count 2 "1 old resource(s) an earlier deploy replaced"
 CDKD_TEST_UPDATE=rename run_cdkd deploy "${STACK}" --yes
 expect_rc 0 "unchanged redeploy that retries the old copies"
@@ -246,7 +212,6 @@ echo "==> Phase 4: the same template once more: nothing left to do"
 CDKD_TEST_UPDATE=rename run_cdkd deploy "${STACK}" --yes
 expect_rc 0 "unchanged redeploy"
 expect_log "No changes detected"
-# Sentinel: the same line's tail.
 expect_log "Stack is up to date."
 
 echo "==> Phase 5: destroy"

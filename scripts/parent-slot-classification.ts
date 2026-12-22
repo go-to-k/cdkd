@@ -1,72 +1,13 @@
 /**
- * go-to-k/cdkd#8076, #8105: what a Cloud Control create does on a parent another
- * record of the stack already holds a value in. A construct renamed or moved is
- * created under its new logical id BEFORE the old record is deleted, so where a
- * parent holds ONE value and the create replaces it under a DIFFERENT
- * identifier, the old record's delete clears what the new one wrote (#8076: a
- * replaced `AWS::EC2::VPCDHCPOptionsAssociation` left the VPC on `default`).
- *
- * THE POPULATION is derived by `scripts/gen-held-key-creates.ts --check`, which
- * fails on a type with no row: every registry type with no SDK provider that
- *
- *   - has a COMPOSITE primary identifier
- *     (`tests/fixtures/cfn-primary-identifiers.json`), which can name the value
- *     as well as the parent, or
- *   - sends no {@link CREATE_FAMILY_VERBS} action of its OWN service from its
- *     create handler (`tests/fixtures/cfn-create-handler-verbs.json`; a helper
- *     call such as `iam:CreateServiceLinkedRole` makes nothing of the type's,
- *     and a type whose actions name no namespace of its service is taken —
- *     {@link SERVICE_NAMESPACES} spells the ones that differ): it Puts, Sets,
- *     Associates, Attaches or Updates something that exists, whatever its
- *     identifier (`AWS::Cognito::IdentityPoolRoleAttachment` writes a pool's one
- *     role set under a single minted id).
- *
- * Neither rule reads the type's name (#8076's population was the composite
- * types named `Association(s)` / `Attachment`, which missed the rest). SDK
- * provider types are classified in `HELD_KEY_CREATES`, where `upserts-other-id`
- * is this table's `overwrites-slot` and needs a guard.
- *
- *   - `overwrites-slot` — the create replaces the parent's one value under a
- *                         new identifier; the type needs an entry in
- *                         `PARENT_SLOT_TYPES`
- *                         (`src/provisioning/cloud-control/parent-slot.ts`),
- *                         which checks the slot before the delete and in the
- *                         rollback's survivor probe.
- *   - `displaces`       — the create replaces the parent's one value under a
- *                         new identifier, and a read or delete of the
- *                         displaced identifier answers NotFound, so the
- *                         delete is a no-op and a rollback re-creates it:
- *                         no slot check is needed (measured only).
- *   - `refuses`         — a create on an occupied parent is refused.
- *   - `member`          — the parent holds many; each record names its own.
- *   - `same-id`         — the identifier is the slot key alone, so two
- *                         records on one slot carry one identifier (#7372:
- *                         the delete leaves a record a survivor carries).
- *   - `minted-id`       — every create makes a new object under an
- *                         AWS-minted identifier; nothing is shared.
- *   - `own-object`      — (`CREATE_WRITE_SLOTS` only) the actions that write
- *                         something existing configure the object the create
- *                         itself makes, never a parent another record holds.
- *
- * Each row names its evidence: measured (a live probe, named), documented (the
- * service API reference), or inferred (the identifier and the call's shape).
- * A type outside both rules whose create handler, beside a create-family verb,
- * sends an action that may write something existing (`CREATE_ACTION_ROLES`,
- * `tests/fixtures/cfn-create-handler-actions.json`) of its own service, or of
- * another service its delete handler also writes through, is classified in
- * `CREATE_WRITE_SLOTS`, pinned to those actions (go-to-k/cdkd#8241).
- *
- * BOUND: a `Create*` call under a single identifier that itself lands on a
- * slot, with no other writing action, is outside every rule; a verdict is a
- * hand classification.
+ * An `overwrites-slot` type needs an entry in `PARENT_SLOT_TYPES`
+ * (src/provisioning/cloud-control/parent-slot.ts).
  */
 
 export type ParentSlotVerdict = 'overwrites-slot' | 'displaces' | 'refuses' | 'member' | 'same-id' | 'minted-id' | 'own-object';
 
 /**
- * Create-handler verbs that make a new object (`cfn-create-handler-verbs.json` spelling). A verb
- * that also writes something existing stays out (`Start`: `StartConfigurationPolicyAssociation`;
- * `Import`: `ImportCertificateAuthorityCertificate`): leaving one out only takes more types.
+ * Verbs that can also write something existing stay out; omitting a verb only takes more types
+ * (fail closed).
  */
 export const CREATE_FAMILY_VERBS: ReadonlySet<string> = new Set([
   'Allocate',
@@ -84,10 +25,8 @@ export const CREATE_FAMILY_VERBS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The IAM namespaces of a service spelled otherwise than the type's service segment. Only the
- * service's own (`cognito-idp`), never a sibling (`cognito-sync`, `backup-storage`): a sibling's
- * Create read as the type's own drops the type silently, while a missing entry only takes more
- * of its types (fail closed).
+ * Only the service's own namespaces, never a sibling's: that silently drops the type, while a
+ * missing entry fails closed.
  */
 export const SERVICE_NAMESPACES: Readonly<Record<string, readonly string[]>> = {
   AmazonMQ: ['mq'],
@@ -672,22 +611,12 @@ export const CLOUD_CONTROL_SLOTS: Readonly<Record<string, readonly [ParentSlotVe
 };
 
 /**
- * go-to-k/cdkd#8241: what one create-handler action does, keyed by the lower-cased leading word
- * of the action after an optional `Batch` / `Admin` (`ssm:RegisterDefaultPatchBaseline` →
- * `register`), for every verb `tests/fixtures/cfn-create-handler-actions.json` holds (the
- * population test fails on a verb missing here; a verb missing at run time counts as `write`):
- *
- *   - `create` — makes a new object ({@link CREATE_FAMILY_VERBS}, lower-cased);
- *   - `read`   — reads only;
- *   - `side`   — tags, passes a role, uses a key or a data-plane permission: writes no value
- *                another record can hold;
- *   - `write`  — writes, attaches, removes or starts something that may exist already
- *                (the fail-closed default).
+ * `side` writes no value another record can hold; a verb missing from this table counts as
+ * `write`.
  */
 export type CreateActionRole = 'create' | 'read' | 'side' | 'write';
 
 export const CREATE_ACTION_ROLES: Readonly<Record<string, CreateActionRole>> = {
-  // create
   allocate: 'create',
   copy: 'create',
   create: 'create',
@@ -700,49 +629,46 @@ export const CREATE_ACTION_ROLES: Readonly<Record<string, CreateActionRole>> = {
   request: 'create',
   restore: 'create',
   run: 'create',
-  // read
-  autocomplete: 'read', // geo:Autocomplete
-  calculate: 'read', // geo:CalculateRoute
+  autocomplete: 'read',
+  calculate: 'read',
   check: 'read',
   describe: 'read',
   detect: 'read',
-  does: 'read', // s3:DoesObjectExist
-  domain: 'read', // sdb:DomainMetadata
+  does: 'read',
+  domain: 'read',
   geocode: 'read',
   get: 'read',
   head: 'read',
   list: 'read',
-  optimize: 'read', // geo:OptimizeWaypoints
+  optimize: 'read',
   query: 'read',
-  reverse: 'read', // geo:ReverseGeocode
+  reverse: 'read',
   scan: 'read',
   search: 'read',
   select: 'read',
-  snap: 'read', // geo:SnapToRoads
+  snap: 'read',
   suggest: 'read',
-  test: 'read', // cloudformation:TestType
+  test: 'read',
   validate: 'read',
-  verify: 'read', // cloudfront:VerifyDnsConfiguration
+  verify: 'read',
   view: 'read',
-  // side
-  allow: 'side', // logs:AllowVendedLogDeliveryForResource (permission-only)
-  api: 'side', // aoss:APIAccessAll
+  allow: 'side',
+  api: 'side',
   assume: 'side',
-  connect: 'side', // kafka-cluster:Connect
+  connect: 'side',
   decrypt: 'side',
   encrypt: 'side',
-  export: 'side', // evidently:ExportProjectAsConfiguration
+  export: 'side',
   generate: 'side',
-  invoke: 'side', // lambda:InvokeFunction
+  invoke: 'side',
   pass: 'side',
-  re: 'side', // kms:ReEncrypt*
+  re: 'side',
   retire: 'side',
-  send: 'side', // notifications-contacts:SendActivationCode
+  send: 'side',
   sign: 'side',
   tag: 'side',
   untag: 'side',
-  use: 'side', // appflow:UseConnectorProfile
-  // write
+  use: 'side',
   abort: 'write',
   accept: 'write',
   acquire: 'write',
@@ -818,16 +744,8 @@ export const CREATE_ACTION_ROLES: Readonly<Record<string, CreateActionRole>> = {
   write: 'write',
 };
 
-/** A `CREATE_WRITE_SLOTS` row: the verdict, its evidence, and the actions it was read against. */
 export type CreateWriteRow = readonly [ParentSlotVerdict, string, readonly string[]];
 
-/**
- * go-to-k/cdkd#8241: what each type of the create-write population (see the file header) does on
- * a parent another record of the stack holds. The third element is the actions that may write
- * something existing (`createWritePopulation` in `scripts/gen-held-key-creates.ts`), exactly as `tests/fixtures/cfn-create-handler-actions.json` holds
- * them: when a schema refresh changes them, CI fails until the row is re-read. A type not yet
- * classified is a line in `scripts/held-key-creates-unreviewed-baseline.txt` instead.
- */
 export const CREATE_WRITE_SLOTS: Readonly<Record<string, CreateWriteRow>> = {
   'AWS::AIOps::InvestigationGroup': ['own-object', 'PutInvestigationGroupPolicy act on the InvestigationGroup its own create makes (inferred)', ['aiops:PutInvestigationGroupPolicy']],
   'AWS::ARCZonalShift::ZonalAutoshiftConfiguration': ['same-id', 'Id is ResourceIdentifier, the resource the setting belongs to; two records on one resource carry one identifier (inferred)', ['arc-zonal-shift:UpdateZonalAutoshiftConfiguration']],

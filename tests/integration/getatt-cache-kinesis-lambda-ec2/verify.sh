@@ -1,30 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Fn::GetAtt of the whole-object read-only attributes
-# ElastiCache CacheCluster RedisEndpoint / ConfigurationEndpoint, Kinesis
-# Stream WarmThroughputObject, Lambda Function SnapStartResponse and EC2
-# Instance State (issue #6242).
-#
-# Phase 3 (go-to-k/cdkd#8722) strips the instance record's read-back of
-# Tenancy and MetadataOptions, then previews and deploys Outputs reading them:
-# cdkd must read them from the instance, once, and serve AWS's values.
-#
-# Each object reaches a custom resource the way CloudFormation passes it to a
-# consumer; the echo handler returns it as compact sorted JSON, and each is
-# asserted against AWS's own read -- after the create, then after an in-place
-# update of every probed resource -- then destroys clean.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdGetattCacheKinesisLambdaEc2Example"
@@ -54,8 +30,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp)"
 
-# Lambda auto-creates a log group for the echo function, which neither
-# CloudFormation nor cdkd deletes. Swept by this fixture's own prefix.
 sweep_log_groups() { (
   set +eu
   case "${STACK}" in
@@ -67,9 +41,6 @@ sweep_log_groups() { (
   done
 ) }
 
-# Set once the stack is up, so a failed run's cleanup can remove an internet
-# gateway the destroy left behind (detached first: a deletion of an attached
-# gateway fails).
 IGW_ID=""
 
 cleanup() {
@@ -126,7 +97,6 @@ deploy() { # usage: deploy <command prefix...>, e.g. deploy env -u CDKD_TEST_UPD
   fi
 }
 
-# Compact, key-sorted JSON (the echo handler's spelling) of an AWS read.
 canon() { jq -cS "$1"; }
 
 assert_all() { # usage: assert_all <expected phase>
@@ -150,12 +120,7 @@ assert_all() { # usage: assert_all <expected phase>
     "$(aws elasticache describe-cache-clusters --region "${REGION}" --cache-cluster-id "${memcached_id}" --output json \
       | canon '.CacheClusters[0].ConfigurationEndpoint | {Address, Port: (.Port | tostring)}')"
 
-  # CloudFormation answers zeros where AWS reports no warm throughput.
-  # Compared TYPE-INSENSITIVELY: a cdkd custom-resource request used to
-  # stringify every number it passed, where CloudFormation passes a
-  # GetAtt-derived number as a number (go-to-k/cdkd#6309). Both sides are
-  # stringified so this holds before and after that fix; the recorded type is
-  # pinned by assert_state_types below.
+  # Compare type-insensitively (stringify both sides); assert_state_types pins the recorded types.
   expect_eq "WarmThroughputObject" "$(output_of ProbeWarmThroughputObject | jq -cS 'map_values(tostring)')" \
     "$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${stream}" --output json \
       | canon '(.StreamDescriptionSummary.WarmThroughput // {}) | {TargetMiBps: (.TargetMiBps // 0), CurrentMiBps: (.CurrentMiBps // 0)} | map_values(tostring)')"
@@ -169,10 +134,6 @@ assert_all() { # usage: assert_all <expected phase>
     "$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${instance}" --output json \
       | canon '.Reservations[0].Instances[0].State | {Code: (.Code | tostring), Name}')"
 
-  # go-to-k/cdkd#8715 / #8722: a writable property answers its value (measured
-  # on CloudFormation: declared ImageId, undeclared Tenancy "default",
-  # undeclared MetadataOptions.HttpEndpoint "enabled"); before the fix the
-  # deploy refused each reference.
   local described
   described="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${instance}" --output json)" || return 1
   expect_eq "Instance ImageId" "$(output_of ProbeInstanceImageId)" "$(jq -r '.Reservations[0].Instances[0].ImageId' <<<"${described}")"
@@ -181,9 +142,6 @@ assert_all() { # usage: assert_all <expected phase>
     "$(jq -r '.Reservations[0].Instances[0].MetadataOptions.HttpEndpoint' <<<"${described}")"
 }
 
-# The JSON type each value is RECORDED with, as CloudFormation passes it:
-# WarmThroughputObject members are numbers, the endpoint ports and State.Code
-# strings. A Memcached cluster records no RedisEndpoint (refused).
 assert_state_types() {
   local state
   state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || return 1
@@ -222,7 +180,6 @@ state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --
 seeded="$(jq '
   .resources.Instance.observedProperties |= (if . == null then . else del(.Tenancy, .MetadataOptions) end)
 ' <<<"${state}")" && [ -n "${seeded}" ] || { echo "FAIL: could not seed ${STATE_KEY}" >&2; exit 1; }
-# Premise: the record holds neither member, declared or read back.
 jq -e '.resources.Instance
   | (.properties | has("Tenancy") or has("MetadataOptions") | not)
     and ((.observedProperties // {}) | has("Tenancy") or has("MetadataOptions") | not)' <<<"${seeded}" >/dev/null \
@@ -232,7 +189,6 @@ described="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${I
 WANT_TENANCY="$(jq -r '.Reservations[0].Instances[0].Placement.Tenancy' <<<"${described}")"
 WANT_ENDPOINT="$(jq -r '.Reservations[0].Instances[0].MetadataOptions.HttpEndpoint' <<<"${described}")"
 
-# The preview serves the values from its own read (it writes nothing).
 DIFF_LOG="$(mktemp)"
 if ! CDKD_TEST_UPDATE=true CDKD_TEST_LIVE_READ=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose >"${DIFF_LOG}" 2>&1; then
@@ -250,7 +206,6 @@ grep -qF "${LIVE_READ_LINE} for this preview" "${DIFF_LOG}" \
   || { cat "${DIFF_LOG}" >&2; echo "FAIL: premise (#8722): the preview never read the instance (no live-read line)" >&2; exit 1; }
 rm -f "${DIFF_LOG}"
 
-# The deploy reads the instance once and records AWS's values.
 CDKD_TEST_UPDATE=true CDKD_TEST_LIVE_READ=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${DEPLOY_LOG}" 2>&1 \
   || { grep -E "Cannot resolve Fn::GetAtt|Error" "${DEPLOY_LOG}" | head -20 >&2; echo "FAIL: #8722: the deploy over the stripped record failed" >&2; exit 1; }
@@ -282,8 +237,7 @@ for c in "${REDIS_ID}" "${MEMCACHED_ID}"; do
 done
 assert_gone "stream ${STREAM} still exists after destroy" aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM}"
 assert_gone "function ${FN} still exists after destroy" aws lambda get-function --region "${REGION}" --function-name "${FN}"
-# A terminated instance stays describable for a while, so "gone" is either
-# a not-found probe or a terminating / terminated state.
+# A terminated instance stays describable for a while.
 if ! gone_probe aws ec2 describe-instances --region "${REGION}" --instance-ids "${INSTANCE}"; then
   STATE_NAME="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${INSTANCE}" --query 'Reservations[0].Instances[0].State.Name' --output text)"
   case "${STATE_NAME}" in

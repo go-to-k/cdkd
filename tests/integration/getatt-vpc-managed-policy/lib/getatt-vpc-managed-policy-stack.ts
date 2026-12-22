@@ -4,18 +4,6 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
 
 /**
- * Issue #6232: four `Fn::GetAtt` attributes CloudFormation defines resolved
- * to the resource's PHYSICAL ID under cdkd, with only a warning:
- * `AWS::EC2::VPC` `DefaultNetworkAcl` (the VPC id) and `CidrBlockAssociations`
- * (the VPC id as a string, so `Fn::Select` failed), and
- * `AWS::IAM::ManagedPolicy` `PolicyId` / `DefaultVersionId` (the policy ARN).
- *
- * Each is consumed the way a CDK app does: the default ACL in a
- * `NetworkAclEntry` property (a VPC id there fails the create), the rest in
- * Outputs that verify.sh compares with the live AWS values. Under
- * `CDKD_TEST_UPDATE=true` the policy document changes, so IAM mints `v2` and
- * `DefaultVersionId` must follow it in place.
- *
  * covers: AWS::EC2::VPC
  * covers: AWS::EC2::NetworkAclEntry
  * covers: AWS::IAM::ManagedPolicy

@@ -1,11 +1,7 @@
-// Reads or writes a bucket's DefaultStorageClass (go-to-k/cdkd#7461) through
-// cdkd's own @aws-sdk/client-s3: the AWS CLI may not model the API yet.
-//
-//   node storage-class.mjs get <bucket> <region>          -> prints the class
-//   node storage-class.mjs put <bucket> <region> <class>
+// Uses the SDK because the AWS CLI may not model DefaultStorageClass yet.
 import { createRequire } from 'node:module';
 
-// Resolved from the repository root, whose floor is the first release with the API.
+// Resolve from the repository root, whose SDK version floor has this API.
 const require = createRequire(new URL('../../../package.json', import.meta.url));
 const {
   S3Client,
@@ -29,7 +25,7 @@ if (verb === 'put') {
   );
 } else {
   const resp = await client.send(new GetBucketDefaultStorageClassCommand({ Bucket: bucket }));
-  // Absent (no configuration in the response) prints as `none`, never as the
-  // STANDARD default, so an assertion cannot pass on an empty answer.
+  // Print `none` when absent, never the STANDARD default, so an empty answer cannot pass an
+  // assertion.
   process.stdout.write(`${resp.DefaultStorageClassConfiguration?.DefaultStorageClass ?? 'none'}\n`);
 }

@@ -1,38 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd CC protection flip integ for AWS::EKS::Cluster (issue #1315).
-#
-# The EKS cluster deploys with DeletionProtection: true. A bare destroy must
-# fail on the cluster (the VPC teardown may partially proceed or be blocked by
-# control-plane ENIs — either way the destroy exits non-zero, the cluster
-# survives, and state is retained), and `destroy --remove-protection` must
-# flip the property off via the CC UpdateResource patch and delete everything
-# cleanly. Kept separate from `cc-protection-flip` because the control plane
-# takes ~10-15 min each way.
-#
-# Phases:
-#   1. Deploy. Assert DeletionProtection=true via `aws eks describe-cluster`
-#      and provisionedBy=cc-api for the cluster.
-#   2. Bare destroy (no flag). Assert: exit non-zero, cluster still exists,
-#      state file retained.
-#   3. Destroy with --remove-protection. Assert: exit 0, cluster gone, state
-#      file removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -62,18 +30,12 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CLUSTER_NAME="cdkd-ccprot-eks"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -x "${LOCAL_DIST}" ]; then
-    # state destroy --remove-protection tears down the whole stack (cluster
-    # flip included) when state still exists; the per-resource sweeps below
-    # cover the no-state case.
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --remove-protection --yes >/dev/null 2>&1
   fi
   ( set +eu
@@ -93,8 +55,6 @@ cleanup() {
       done
     fi
   )
-  # VPC remnants (subnets / IGW / route tables / SGs / VPC) from a partial
-  # destroy: discover by the CDK Name tag and delete leaf-first.
   ( set +eu
     vpc="$(aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Values=${STACK}/Vpc" --query 'Vpcs[0].VpcId' --output text 2>/dev/null)"
     if [ -n "${vpc}" ] && [ "${vpc}" != "None" ]; then
@@ -119,16 +79,9 @@ cleanup() {
       echo "    swept leftover VPC ${vpc}"
     fi
   )
-  # Cluster role: deterministic-prefix discovery.
   ( set +eu
-    # SCOPE GUARD (#2621). Safety, not style: `contains(RoleName, '')` is true
-    # of EVERY role — wider even than the `starts_with` twin, since it matches
-    # anywhere in the name — so an empty `STACK` turns the sweep below into an
-    # account-wide role delete, and the `set +eu` above has disabled the only
-    # thing that would have caught the empty value. `exit 0` and not
-    # `return 0`: this is a SUBSHELL, so the exit ends the sweep and leaves
-    # `cleanup` running. The convention is in
-    # `docs/integ-fixture-conventions.md`.
+    # An empty STACK makes contains(RoleName, '') match EVERY role; `exit 0` ends only this
+    # subshell, not cleanup.
     case "${STACK}" in
       Cdkd?*) ;;
       *)
@@ -174,7 +127,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy with protection ON --------------------------------
 echo "==> Phase 1: deploy (EKS cluster with DeletionProtection: true; ~10-15 min)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -196,7 +148,6 @@ if [ "${PROVISIONED_BY}" != "cc-api" ]; then
 fi
 echo "    cluster routed via Cloud Control (provisionedBy=cc-api)"
 
-# --- Phase 2: bare destroy must fail on the protected cluster ----------
 echo "==> Phase 2: bare destroy (must fail; protection is ON)"
 if node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
     > destroy-blocked.log 2>&1; then
@@ -217,7 +168,6 @@ echo "    cluster survived the blocked destroy (still ACTIVE)"
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null
 echo "    cdkd state retained after blocked destroy"
 
-# --- Phase 3: destroy --remove-protection ------------------------------
 echo "==> Phase 3: destroy --remove-protection (flips protection off via CC patch, then deletes; ~10-15 min)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --force --remove-protection

@@ -8,24 +8,6 @@ import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 
-/**
- * Integ probe for `cdkd import --migrate-from-cloudformation` recording the
- * attribute maps `create()` records (issue #3627), last batch. Before the fix
- * each resolved wrong after an import:
- *
- * - StepFunctions `Name` / `StateMachineRevisionId` → the ARN;
- * - WAFv2 WebACL `Id` / `LabelNamespace` → the ARN — and the import itself
- *   THREW, because CloudFormation's physical id is `name|id|scope`;
- * - Cognito UserPool `ProviderName` / `ProviderURL` → the pool id;
- * - RDS DBCluster `Endpoint.Address` / `Endpoint.Port` /
- *   `ReadEndpoint.Address` → the cluster identifier;
- * - S3 Vectors `VectorBucketArn` → refused, and CloudFormation's physical id is
- *   the ARN, which the import sent to `GetVectorBucket` as a name.
- *
- * One SSM parameter per attribute carries the `Fn::GetAtt`. The cluster sits in
- * an L1 VPC with no route tables, which `--migrate-from-cloudformation` did not
- * adopt before #3661.
- */
 export class ImportAttributeReadbackFinalStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -47,9 +29,6 @@ export class ImportAttributeReadbackFinalStack extends cdk.Stack {
     param('MachineNameParam', machine.attrName);
     param('MachineRevisionParam', machine.attrStateMachineRevisionId);
 
-    // Issue #2613: verify.sh's step 6b redeploys with CDKD_IARF_ACL_BLOCK=true,
-    // an in-place UpdateWebACL through the WAFv2 provider's update() and its
-    // recorded-region guard.
     const acl = new wafv2.CfnWebACL(this, 'Acl', {
       scope: 'REGIONAL',
       defaultAction: process.env.CDKD_IARF_ACL_BLOCK === 'true' ? { block: {} } : { allow: {} },

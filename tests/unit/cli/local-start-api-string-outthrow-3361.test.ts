@@ -1,34 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-/**
- * Issue [#3361](https://github.com/go-to-k/cdkd/issues/3361), the
- * `src/cli/commands/local-start-api.ts` slice: three handlers rendered the
- * value they received with a bare `String()`, which throws for a
- * null-prototype object (`TypeError: Cannot convert object to primitive
- * value`).
- *
- * - the `uncaughtException` listener: a throw from inside it ends the process
- *   without the shutdown that removes the warm containers and the profile
- *   credentials tmpdir;
- * - the `unhandledRejection` listener: the original rejection was replaced by
- *   the converter's `TypeError`;
- * - the `--watch` reload's synth catch: the "keeping previous version" warning
- *   was lost, because the reload chain swallows the rejection.
- *
- * Each case passes exactly that value and asserts the degradation still
- * happens (shutdown is called, the reload resolves without swapping) AND the
- * placeholder is rendered, so a fix that dropped the report would not pass.
- */
-
 const { installFatalShutdownHandlers, reloadAllServers } =
   await import('../../../src/cli/commands/local-start-api.js');
 
 type ReloadArgs = Parameters<typeof reloadAllServers>[0];
 
-/** What `safeStringify` / `describeAwsFailure(x).detail` render for a value `String()` cannot convert. */
 const PLACEHOLDER = 'a value that could not be converted to text';
 
-/** A value whose `String()` throws. */
 const unconvertible = (): unknown => Object.create(null) as unknown;
 
 type FatalEvent = 'uncaughtException' | 'unhandledRejection';
@@ -36,9 +14,8 @@ type FatalEvent = 'uncaughtException' | 'unhandledRejection';
 const installed: Array<{ event: FatalEvent; listener: (...args: unknown[]) => void }> = [];
 
 /**
- * Install the handlers and return the listener each one added, so a case
- * calls the REAL listener without raising a real process-level event (the
- * test runner has listeners of its own on both).
+ * Call the captured listener directly; a real process event would also hit the test runner's own
+ * listeners.
  */
 function install(): {
   error: ReturnType<typeof vi.fn>;
@@ -114,7 +91,6 @@ describe('cdkd local start-api fatal-event handlers (#3361)', () => {
 });
 
 describe('cdkd local start-api --watch reload (#3361)', () => {
-  /** Run a reload whose re-synth rejects with `reason`; return what it touched. */
   async function reloadRejectingWith(reason: unknown): Promise<{
     warn: ReturnType<typeof vi.fn>;
     buildPool: ReturnType<typeof vi.fn>;
@@ -151,8 +127,6 @@ describe('cdkd local start-api --watch reload (#3361)', () => {
   });
 
   it("keeps an AWS-authored Error's own message verbatim in the warning", async () => {
-    // An SDK-shaped error: `describeAwsFailure` would REDACT it in `.summary`,
-    // so this pins that the warning still takes `.detail`, the raw message.
     const err = Object.assign(new Error('Stack [cdkd-macro] does not exist'), {
       name: 'ValidationError',
       $fault: 'client',

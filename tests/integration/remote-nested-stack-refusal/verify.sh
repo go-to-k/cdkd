@@ -1,38 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS test for go-to-k/cdkd#6385: a nested stack with a remote
-# TemplateURL is refused before anything is published or provisioned.
-#
-# The fixture's only nested stack is the one CDK's HostedRotation generates:
-# the `AWS::SecretsManager-2024-09-16` transform expands the rotation into an
-# `AWS::CloudFormation::Stack` whose TemplateURL is an AWS-hosted Serverless
-# Application Repository template. Before the fix the deploy created the
-# secret, failed on the nested row with a message about
-# Metadata['aws:asset:path'], and rolled the secret back.
-#
-# Steps:
-#   1. install + build cdkd (root) + install fixture deps
-#   2. precondition: no secret of the fixture's name exists
-#   3. cdkd deploy must exit non-zero with the #6385 refusal, after macro
-#      expansion and with no resource created
-#   4. no state.json and no lock.json were written
-#   5. no secret was created
-#
-# Wall-clock budget: ~1 min (one macro round-trip; nothing is provisioned).
-#
-# Auto-resolves AWS account ID + state bucket. Run from anywhere.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -92,7 +59,6 @@ list_macro_expand_stacks() {
 
 cleanup() {
   rc=$?
-  # Best-effort cleanup: tolerate probe errors + unset vars (the handler exits).
   set +eu
   if [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) — sweeping anything a regressed deploy created"
@@ -100,10 +66,8 @@ cleanup() {
     # The resource policy CDK adds denies DeleteSecret; drop it first.
     aws secretsmanager delete-resource-policy --secret-id "${SECRET_NAME}" --region "${REGION}" || true
     aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" --force-delete-without-recovery --region "${REGION}" || true
-    # The transient macro-expand stack is deleted by cdkd's expander; sweep
-    # one a crash mid-expansion left behind. Only stacks that appeared after
-    # the snapshot taken before the deploy: a concurrent macro fixture in this
-    # region owns the others. No snapshot, no sweep.
+    # Sweep only macro-expand stacks newer than the pre-deploy snapshot (others may be a
+    # concurrent run's); no snapshot, no sweep.
     if [ -n "${MACRO_SNAPSHOT_TAKEN:-}" ]; then
       for orphan in $(list_macro_expand_stacks); do
         case " ${PRE_MACRO_STACKS} " in *" ${orphan} "*) continue ;; esac
@@ -124,8 +88,7 @@ assert_gone "secret ${SECRET_NAME} exists before the run (a previous run leaked 
 echo "[verify]   ✓ no secret of that name"
 
 echo "[verify] step 3: cdkd deploy ${STACK} must be refused pre-flight"
-# A failed listing leaves no snapshot, so cleanup sweeps nothing.
-# `--output text` separates names with TABS; the cleanup's match wants spaces.
+# `--output text` separates names with TABS; the cleanup's match needs spaces.
 PRE_MACRO_STACKS="$(list_macro_expand_stacks | tr '\t\n' '  ')"
 MACRO_SNAPSHOT_TAKEN=1
 set +e
@@ -141,8 +104,6 @@ if ! grep -F "[macros] Expanding CloudFormation macros" "${DEPLOY_LOG}" > /dev/n
   echo "[verify] FAIL: expected the macro expansion to run before the refusal"
   exit 1
 fi
-# The pre-fix path's message; its presence means the nested row reached the
-# provider, i.e. the deploy started.
 if grep -F "Nested template file not found" "${DEPLOY_LOG}" > /dev/null; then
   echo "[verify] FAIL: the nested row reached NestedStackProvider (refused mid-deploy, not pre-flight)"
   exit 1

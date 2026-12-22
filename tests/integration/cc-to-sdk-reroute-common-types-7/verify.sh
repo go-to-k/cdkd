@@ -1,32 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd sticky-CC -> SDK re-route integ for AWS::ApiGateway::Authorizer,
-# AWS::ApiGateway::Stage and AWS::ApiGateway::Method (issue 6490, batch 7).
-#
-# Admission evidence for each type's `'sdk-coverage'` sticky exemption. The
-# Authorizer and the Stage are recorded under DIFFERENT ids by the two layers
-# (`<restApiId>|<id>` on Cloud Control, the bare id on the SDK route), so their
-# flip must land the bare id through the entry's normalizer; the Method's
-# composite is the same in both. Every phase acts on all three resources at
-# once. Phases: deploy on the SDK route -> force each resource onto Cloud
-# Control (--recreate-via-cc-api) and see Cloud Control's form -> the plan
-# announces each return -> --pin-cc-api declines them -> redeploy with a real
-# change: each id in the SDK form, each record flipped to 'sdk', each update
-# reached AWS on the same resource -> drift clean, then exactly the witness's
-# removal -> the three leave the template
-# and are deleted on the SDK route while their REST API stays -> destroy.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -47,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcToSdkRerouteCommonTypes7Example"
@@ -55,12 +29,8 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STAGE_NAME="reroute"
-# The status code of the method response verify.sh adds out of band as the
-# Method's identity witness. The template declares only 200.
 WITNESS_STATUS="418"
 
-# The resources under test, by the logical ids the stack fixes with
-# overrideLogicalId. Every per-type helper below has an arm for each.
 SUBJECTS=(
   RerouteAuthorizer
   RerouteStage
@@ -73,9 +43,6 @@ load_state() {
   [ -n "${STATE_JSON}" ] || { echo "FAIL: state.json unreadable at ${STATE_KEY}" >&2; exit 1; }
 }
 
-# The state record for one resource under test, read from the last load_state.
-# A missing record would make every assertion below read `null` and pass
-# vacuously, so an empty match hard-fails.
 record() { # usage: record <logicalId> <jq-expression-over-the-resource-object>
   printf '%s' "${STATE_JSON}" | jq -e --arg k "$1" '.resources[$k]' >/dev/null || {
     echo "FAIL: no state resource $1" >&2
@@ -88,14 +55,9 @@ output() { # usage: output <OutputKey>
   printf '%s' "${STATE_JSON}" | jq -r --arg k "$1" '.outputs[$k]'
 }
 
-# Set after phase 1 from the stack's outputs; the parent API never changes.
 API_ID=""
 ROOT_ID=""
 
-# The id form a layer records. `sdk`: the bare authorizer id and stage name,
-# and the Method's `<restApiId>|<resourceId>|<httpMethod>`. `cc`: Cloud
-# Control's `<restApiId>|<id>` for the first two (measured us-east-1,
-# 2026-11-17) and the same Method composite.
 form_ok() { # usage: form_ok <sdk|cc> <logicalId> <physicalId>
   case "$1:$2" in
     sdk:RerouteAuthorizer) grep -qE '^[a-z0-9]+$' <<<"$3" ;;
@@ -107,13 +69,10 @@ form_ok() { # usage: form_ok <sdk|cc> <logicalId> <physicalId>
   esac
 }
 
-# The bare id API Gateway addresses the resource by, from either recorded form.
 bare_id() { # usage: bare_id <physicalId>
   printf '%s' "${1##*|}"
 }
 
-# What the template declares for a resource in a phase whose value is <a|b>,
-# in the shape live_value prints it.
 expected() { # usage: expected <logicalId> <a|b>
   case "$1" in
     RerouteAuthorizer) if [ "$2" = a ]; then printf '300'; else printf '120'; fi ;;
@@ -122,7 +81,6 @@ expected() { # usage: expected <logicalId> <a|b>
   esac
 }
 
-# The value AWS holds for that property, read through the recorded id.
 live_value() { # usage: live_value <logicalId> <physicalId>
   case "$1" in
     RerouteAuthorizer)
@@ -138,10 +96,6 @@ live_value() { # usage: live_value <logicalId> <physicalId>
   esac
 }
 
-# IDENTITY WITNESS for the two resources that carry one AWS mints: the
-# authorizer's id (a recreate mints another) read back from AWS, and the
-# stage's createdDate (a recreated stage keeps its name). The Method has
-# neither; its witness is the out-of-band method response below.
 witness() { # usage: witness <logicalId> <physicalId>
   case "$1" in
     RerouteAuthorizer)
@@ -155,14 +109,10 @@ witness() { # usage: witness <logicalId> <physicalId>
 }
 WITNESSED=(RerouteAuthorizer RerouteStage)
 
-# The Method's witness: a method response cdkd does not manage. A recreate
-# deletes the method with every response it holds; an in-place update leaves an
-# undeclared one alone.
 add_method_witness() {
   aws apigateway put-method-response --rest-api-id "${API_ID}" --resource-id "${ROOT_ID}" \
     --http-method GET --status-code "${WITNESS_STATUS}" --region "${REGION}" >/dev/null
 }
-# 0 present, 1 absent, hard FAIL undetermined.
 method_witness_present() {
   local out rc
   out=$(aws apigateway get-method-response --rest-api-id "${API_ID}" --resource-id "${ROOT_ID}" \
@@ -173,7 +123,6 @@ method_witness_present() {
   exit 1
 }
 
-# Every resource's live value must be the phase's.
 assert_live_values() { # usage: assert_live_values <phase-label> <a|b>
   local id pid got want
   for id in "${SUBJECTS[@]}"; do
@@ -200,8 +149,6 @@ assert_forms() { # usage: assert_forms <phase-label> <sdk|cc>
   done
 }
 
-# The Refs of the two normalized types are the bare ids on either layer
-# (cdkd's Ref takes the segment after the pipe of a Cloud Control id).
 assert_refs() { # usage: assert_refs <phase-label>
   local auth
   auth=$(bare_id "$(record RerouteAuthorizer '.physicalId')")
@@ -209,7 +156,6 @@ assert_refs() { # usage: assert_refs <phase-label>
   [ "$(output AuthorizerRef)" = "${auth}" ] || { echo "FAIL: $1: Ref of the authorizer resolved to '$(output AuthorizerRef)', expected ${auth}" >&2; exit 1; }
 }
 
-# The per-resource routing flags, one per resource under test.
 RECREATE_FLAGS=()
 PIN_FLAGS=()
 for id in "${SUBJECTS[@]}"; do
@@ -221,8 +167,6 @@ witness_ok() { # usage: witness_ok <witness>
   [ -n "$1" ] && [ "$1" != "None" ]
 }
 
-# Per-phase ids and witnesses, indexed like WITNESSED (bash 3.2 has no
-# associative arrays).
 W0=()
 W1=()
 P1=()
@@ -234,7 +178,6 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     destroy_out=$(node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)
     destroy_rc=$?
-    # No state is the normal pre-run and post-destroy answer, not a failed teardown.
     if [ "${destroy_rc}" -ne 0 ] && ! grep -q 'No state found' <<<"${destroy_out}"; then
       echo "WARN: cdkd state destroy exited ${destroy_rc}; state was kept, so check the account for leftovers" >&2
     fi
@@ -256,9 +199,6 @@ command -v jq >/dev/null || { echo "FAIL: jq required" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# `--recreate-via-cc-api` validates its arguments against the template's own
-# logical ids, so a SUBJECTS entry the stack does not declare fails here, not as
-# a confusing refusal mid-run.
 node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null 2>&1
 TEMPLATE="cdk.out/${STACK}.template.json"
 [ -f "${TEMPLATE}" ] || { echo "FAIL: no synth template at ${TEMPLATE}" >&2; exit 1; }
@@ -292,10 +232,7 @@ env CDKD_TEST_PHASE=seed \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     "${RECREATE_FLAGS[@]}" --yes
 load_state
-# Without this every assertion below would be vacuous.
 assert_layers "phase 2 (after --recreate-via-cc-api)" cc-api
-# THE MEASURED FORMS. Were the Authorizer's or the Stage's the bare id, the
-# type would need no normalizer and phase 5 would not exercise it.
 assert_forms "phase 2 (after --recreate-via-cc-api)" cc
 for i in "${!WITNESSED[@]}"; do
   id=${WITNESSED[$i]}
@@ -317,13 +254,11 @@ assert_refs "phase 2"
 echo "    OK: all ${#SUBJECTS[@]} pinned to Cloud Control under its own id form, with fresh witnesses"
 
 echo "==> Phase 3: the plan ANNOUNCES each return"
-# `pinned`, not `flip`: the seed already declares flip's values, and cdkd diff
-# renders the routing token only on a changed resource.
+# `pinned`, not `flip`: seed already declares flip's values, and cdkd diff marks only changed
+# resources.
 DIFF_OUT=$(env CDKD_TEST_PHASE=pinned \
   node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 || true)
 for id in "${SUBJECTS[@]}"; do
-  # The change row names the logical id and its type; the token rides on it.
-  # A row without the token is the routing annotation missing or reworded.
   row=$(grep -F "] ${id} (AWS::" <<<"${DIFF_OUT}" || true)
   [ -n "${row}" ] || { echo "FAIL: cdkd diff shows no change row for ${id}" >&2; printf '%s\n' "${DIFF_OUT}" >&2; exit 1; }
   grep -qF '[returning to SDK provider]' <<<"${row}" || {
@@ -353,10 +288,9 @@ for i in "${!WITNESSED[@]}"; do
   }
 done
 [ "$(record RerouteMethod '.physicalId')" = "${METHOD_P1}" ] || { echo "FAIL: the pinned deploy changed RerouteMethod's id" >&2; exit 1; }
-# Without this, "still cc-api" is equally explained by a NO_CHANGE deploy.
 assert_live_values "phase 4 (CC update)" a
-# The Method's witness goes on only now: what Cloud Control's own update does
-# to an undeclared response is not this fixture's claim.
+# Add the Method's witness only now: whether a Cloud Control update keeps it is not what this
+# tests.
 add_method_witness
 method_witness_present || { echo "FAIL: the out-of-band method response was not added" >&2; exit 1; }
 echo "    OK: all ${#SUBJECTS[@]} still on Cloud Control, updates applied via CC"
@@ -364,10 +298,7 @@ echo "    OK: all ${#SUBJECTS[@]} still on Cloud Control, updates applied via CC
 echo "==> Phase 5: THE ARM -- redeploy unpinned; each flip must be churn-free"
 FLIP_OUT=$(env CDKD_TEST_PHASE=flip \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee /dev/stderr)
-# The two normalized types announce the id moving to the SDK form; the Method
-# keeps its id. Each line names its logical id.
-# Each id's lines captured first, then matched with a here-string: under
-# pipefail a `grep -q` closing the pipe early can SIGPIPE the grep feeding it.
+# Capture lines first: under pipefail, `grep -q` closing early can SIGPIPE the grep feeding it.
 for id in RerouteAuthorizer RerouteStage; do
   lines=$(grep -F "${id} (AWS::" <<<"${FLIP_OUT}" || true)
   grep -qF "takes the SDK provider's form" <<<"${lines}" || {
@@ -401,21 +332,13 @@ done
   exit 1
 }
 method_witness_present || { echo "FAIL: the out-of-band method response is gone after the flip; the SDK provider replaced the Method" >&2; exit 1; }
-# The update reached AWS through the id the flip recorded.
 assert_live_values "phase 5 (SDK update)" b
 assert_refs "phase 5"
 echo "    OK: SDK-form ids, same witnesses, all ${#SUBJECTS[@]} records flipped to sdk, updates applied in place"
 
 echo "==> Phase 6: drift on the flipped records"
-# cdkd drift compares AWS with the snapshot each deploy reads back
-# (observedProperties), which holds every property AWS reported, undeclared
-# ones included. The phase-5 flip read the Method back while the out-of-band
-# 418 response was live, so the snapshot carries it.
-#
-# 6a: with the witness still live, all must be clean: each flipped record's
-# snapshot matches what AWS holds. 6b: with the witness removed, the Method must
-# drift by exactly that response and nothing else, which proves drift reads
-# the live Method through the flipped record rather than skipping it.
+# The phase-5 snapshot includes the witness response: 6a is clean with it live, 6b drifts once it
+# is removed.
 DRIFT_OUT=""
 DRIFT_RC=0
 run_drift() {
@@ -425,7 +348,6 @@ run_drift() {
   DRIFT_RC=$?
   set -e
 }
-# The report bucket(s) a logical id lands in, comma-joined.
 drift_bucket() { # usage: drift_bucket <logicalId>
   jq -r --arg id "$1" '[.. | objects | to_entries[]
     | select((.value | type) == "array") | .key as $bucket
@@ -443,10 +365,8 @@ for id in "${SUBJECTS[@]}"; do
   bucket=$(drift_bucket "${id}")
   [ "${bucket}" = "clean" ] || drift_fail "6a: cdkd drift put ${id} in bucket '${bucket}', expected clean"
 done
-# The REST API and the Deployment too: nothing in the stack drifted.
 jq -e '[.[].drifted[]] | length == 0' <<<"${DRIFT_OUT}" >/dev/null ||
   drift_fail "6a: cdkd drift reports a drifted resource beside the subjects"
-# rc after the buckets, so a non-zero rc names its own cause.
 [ "${DRIFT_RC}" -eq 0 ] || drift_fail "6a: cdkd drift exited ${DRIFT_RC} although every subject is clean"
 echo "    OK (6a): cdkd drift reported all ${#SUBJECTS[@]} clean (rc=0) with the witness live"
 
@@ -469,19 +389,15 @@ WANT='[{"path":"MethodResponses.'"${WITNESS_STATUS}"'","stateValue":{"statusCode
 echo "    OK (6b): with the witness removed, only RerouteMethod in the stack drifted, by MethodResponses.${WITNESS_STATUS} alone (rc=${DRIFT_RC})"
 
 echo "==> Phase 7: remove the three from the template; each SDK delete must address the flipped id"
-# The REST API stays, so a delete sent to a wrong id leaves its target alive
-# and readable here. After a destroy the API's own delete would take every
-# child with it and pass the gone-probes for any id.
+# Keep the REST API: deleting it takes its children, so a delete sent to a wrong id would go
+# unnoticed.
 AUTHORIZER_ID=$(record RerouteAuthorizer '.physicalId')
-# Captured in a variable, not a temp file a failed deploy would leave behind;
-# `tee /dev/stderr` still shows the run.
 REMOVE_OUT=$(env CDKD_TEST_PHASE=removed \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee /dev/stderr)
 REMOVE_PLAIN=$(sed $'s/\033\\[[0-9;]*m//g' <<<"${REMOVE_OUT}")
 load_state
 for id in "${SUBJECTS[@]}"; do
-  # Spelled out: cdk.out now holds the removed phase's template, which no
-  # longer declares the three.
+  # Spelled out: cdk.out now holds the removed-phase template, which no longer declares these.
   case "${id}" in
     RerouteAuthorizer) type=AWS::ApiGateway::Authorizer ;;
     RerouteStage) type=AWS::ApiGateway::Stage ;;

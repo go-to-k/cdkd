@@ -1,45 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd AWS::CloudWatch::MetricStream without an explicit name
-# (issue #6555).
-#
-# `AWS::CloudWatch::MetricStream` has no SDK provider, so it is created through
-# Cloud Control. The schema does not require `Name`, but a Cloud Control create
-# without one fails with `Cannot invoke "java.lang.CharSequence.length()"
-# because "this.text" is null`. cdkd now fills a generated name on the CREATE
-# (`FALLBACK_NAME_RULES` in `src/provisioning/resource-name/fallback-rules.ts`)
-# and takes it back out of the UPDATE bag (`withoutGeneratedFallbackName`).
-#
-# Phases:
-#   1. Deploy a Firehose delivery stream to S3, a role for
-#      `streams.metrics.cloudwatch.amazonaws.com`, and a metric stream with NO
-#      name (OutputFormat json, one include filter). Assert: state records the
-#      stream under the generated `<stack>-MetricStream-<12 hex>` name
-#      (go-to-k/cdkd#5064) on the Cloud Control route, AWS reports it running
-#      with the template's format, filter and Firehose ARN, and the outputs
-#      agree.
-#   2. `cdkd diff` reports no changes (the generated name must not read as a
-#      create-only change on the next run).
-#   3. UPDATE (CDKD_TEST_UPDATE=true: OutputFormat opentelemetry1.0, a second
-#      include filter). Assert both reached AWS, and the stream kept its name,
-#      ARN, creation date and state physical id (in place, not replaced); a
-#      diff under the same mode is clean.
-#   4. Destroy. Assert the metric stream, the delivery stream, the bucket, the
-#      role, the delivery log group and the state file are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -60,10 +22,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 export AWS_PAGER=""
-# The auto-delete handler's Lambda log group (`sweep_stack_lambda_log_groups`).
 . ../cr-log-groups.sh
 
 STACK="CdkdCwMetricStreamDefaultName"
@@ -87,9 +47,8 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DIFF_LOG}"
-  # `state destroy` throws when there is no state, as before any run and after a
-  # PASS, so its failure means something only for a state that exists. Anything
-  # but a clean not-found counts as existing: keeping a record costs nothing.
+  # `state destroy` fails when there is no state; treat anything but a clean not-found as state
+  # existing.
   STATE_LEFT=0
   if [ -n "${STATE_BUCKET:-}" ]; then
     if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
@@ -102,10 +61,6 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded them leaves names nothing here
-  # knows, and every generated name starts with the stack. The account is
-  # shared and a peer may be running this fixture, so only this run's own
-  # teardown deletes by prefix: before the run, a match is reported and stops it.
   LEFT_BY_PREFIX=""
   case "${STACK}" in
     CdkdCw?*)
@@ -138,8 +93,8 @@ cleanup() {
         echo "WARN: could not list delivery streams of ${STACK}: ${SWEPT_DELIVERY}" >&2
       fi
       if [ "${PRE_RUN}" != "1" ]; then
-        # The delivery log group of a deploy that failed before state recorded
-        # it (cdkd prefixes a generated log group name with `/cdkd/`).
+        # Sweeps the delivery log group of a deploy that failed before state recorded it; cdkd
+        # prefixes generated log group names with `/cdkd/`.
         for lg in $(aws logs describe-log-groups --region "${REGION}" \
           --log-group-name-prefix "/cdkd/${STACK}-" --query 'logGroups[].logGroupName' --output text 2>/dev/null); do
           aws logs delete-log-group --log-group-name "${lg}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -151,7 +106,6 @@ cleanup() {
       ;;
   esac
   sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
-  # The state is the only record of what a failed `state destroy` left behind.
   if [ "${STATE_LEFT}" = "1" ]; then
     echo "WARN: state destroy failed: s3://${STATE_BUCKET:-}/${STATE_KEY} is kept, and resources of ${STACK} (bucket, roles) may remain" >&2
   fi
@@ -190,7 +144,6 @@ stream_filters() { # the include filters' namespaces, sorted
 }
 assert_clean_diff() { # $1 = phase label; runs under the caller's CDKD_TEST_UPDATE
   node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1
-  # cdkd's own line (src/cli/commands/diff.ts), naming this stack.
   if ! grep -qF "No changes detected for stack ${STACK}" "${DIFF_LOG}"; then
     echo "FAIL: diff $1 is not clean. Tail:" >&2
     tail -20 "${DIFF_LOG}" >&2
@@ -198,7 +151,6 @@ assert_clean_diff() { # $1 = phase label; runs under the caller's CDKD_TEST_UPDA
   fi
 }
 
-# --- Phase 1: deploy with no Name -------------------------------------------
 echo "==> Phase 1: deploy (a metric stream without a name)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -213,7 +165,6 @@ OUT_NAME="$(read_state "s.get('outputs', {}).get('MetricStreamName', '')")"
 OUT_ARN="$(read_state "s.get('outputs', {}).get('MetricStreamArn', '')")"
 OUT_DELIVERY="$(read_state "s.get('outputs', {}).get('DeliveryStreamName', '')")"
 
-# go-to-k/cdkd#5064: `<stack>-<logicalId>-<12 hex>`, well under the 255 cap.
 grep -qE "^${STACK}-${STREAM_LOGICAL}-[0-9a-f]{12}\$" <<<"${STREAM_NAME}" ||
   { echo "FAIL: ${STREAM_LOGICAL} physicalId '${STREAM_NAME}' is not the generated ${STACK}-${STREAM_LOGICAL}-<12 hex>" >&2; exit 1; }
 [ "${STREAM_ROUTE}" = "cc-api" ] ||
@@ -240,14 +191,12 @@ DELIVERY_ARN="$(aws firehose describe-delivery-stream --delivery-stream-name "${
   { echo "FAIL: outputs name='${OUT_NAME}' arn='${OUT_ARN}' delivery='${OUT_DELIVERY}' disagree with AWS ('${STREAM_NAME}', '${STREAM_ARN}', '${DELIVERY_NAME}')" >&2; exit 1; }
 echo "    AWS reports ${STREAM_NAME} running (json, AWS/Lambda) into ${DELIVERY_NAME}; outputs agree"
 
-# --- Phase 2: diff is clean -------------------------------------------------
 echo "==> Phase 2: diff (expect no changes)"
-# Empty rather than unset: a function call cannot take `env -u`, and the stack
-# only updates when the value is exactly `true`.
+# Empty, not unset: a function call cannot take `env -u`, and only the exact value `true` updates
+# the stack.
 CDKD_TEST_UPDATE= assert_clean_diff "after the create"
 echo "    diff reports no changes"
 
-# --- Phase 3: in-place UPDATE through Cloud Control -------------------------
 echo "==> Phase 3: update (OutputFormat opentelemetry1.0 + a second include filter)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -270,7 +219,6 @@ echo "    update reached AWS; ${STREAM_NAME} updated in place"
 CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "    diff under the update mode reports no changes"
 
-# --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -291,7 +239,6 @@ LOG_GROUP_LEFT="$(aws logs describe-log-groups --region "${REGION}" --log-group-
 
 cleanup
 trap - EXIT INT TERM
-# Again after the disarm: a log group the handler's delete-time invocation
-# creates late must not outlive the PASS (#3885).
+# Sweep again: the delete-time handler invocation can create its log group late.
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 echo "[verify] PASS — an unnamed metric stream deployed under its generated name, updated in place, diff clean, destroy left nothing"

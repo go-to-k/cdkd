@@ -2,33 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import { parse as parseYaml } from 'yaml';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 
-/**
- * Issue [#2410](https://github.com/go-to-k/cdkd/issues/2410): `cdkd synth`
- * writes the CloudFormation template to stdout with NO flag involved, so the
- * issue-[#2280](https://github.com/go-to-k/cdkd/issues/2280) reservation —
- * which was keyed on `--json` — could not cover it. The template was
- * SANDWICHED between `Synthesizing CDK app...` and the `Synthesis complete!`
- * summary block, both at INFO on stdout, so `cdkd synth | yq` corrupted on
- * every default run. `cdk synth` prints only the template on stdout and
- * routes its logs to stderr; this suite fences that contract.
- *
- * THE LOGGER IS DELIBERATELY NOT MOCKED (the same choice, for the same
- * reason, as `tests/unit/cli/list-json-stream.test.ts`): the defect is which
- * `console` method `ConsoleLogger.emit` picks, so the real logger runs and
- * the console methods are spied into ONE ordered fd-1 / fd-2 transcript. A
- * suite that mocked `reserveStdoutForPayload` would pass over the defect by
- * construction.
- *
- * The prose is driven from REAL production sources, never from string
- * literals invented here:
- *  - the synth-chatter case emits through `getLogger().child('AppExecutor')`,
- *    mirroring `src/synthesis/app-executor.ts`'s
- *    `this.logger = getLogger().child('AppExecutor')` stderr re-emission;
- *  - the summary block, the `Synthesizing CDK app...` line and the
- *    `Output: <dir>` line are `synth.ts`'s own `logger.info` calls;
- *  - the `--role-arn` case drives `applyRoleArnIfSet`
- *    (`src/utils/role-arn.ts`) with only STS mocked.
- */
+/** Do not mock the logger: the behavior under test is which console method it picks. */
 
 const mockSynthesize = vi.fn();
 vi.mock('../../../src/synthesis/synthesizer.js', async (importOriginal) => {
@@ -42,13 +16,6 @@ vi.mock('../../../src/synthesis/synthesizer.js', async (importOriginal) => {
 });
 
 const mockResolveApp = vi.fn();
-// `importOriginal` spread rather than a full replacement, matching the
-// sibling suites: a factory that enumerates exports silently becomes a
-// `TypeError: x is not a function` INSIDE the command the day the module
-// under test imports one more of them, and it surfaces as empty stdout or a
-// parse error rather than as a missing symbol (memory rule
-// `mock-factory-missing-export-fails-as-undefined-call`). `synth.ts` uses
-// only `resolveApp` today; this keeps that from being load-bearing.
 vi.mock('../../../src/cli/config-loader.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/cli/config-loader.js')>();
   return {
@@ -58,8 +25,6 @@ vi.mock('../../../src/cli/config-loader.js', async (importOriginal) => {
 });
 
 const mockStsSend = vi.hoisted(() => vi.fn());
-// Same reason as above: `applyRoleArnIfSet` is driven for real here, so it is
-// the SDK module whose export surface must not be enumerated.
 vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aws-sdk/client-sts')>()),
   STSClient: vi.fn(() => ({
@@ -173,9 +138,8 @@ describe('synth keeps stdout to the template payload (issue #2410)', () => {
   });
 
   afterEach(() => {
-    // This file drives the REAL `applyRoleArnIfSet`, which publishes the
-    // assumed credentials process-wide. Without this, they persist into every
-    // later case in the file and decide which identity its clients resolve.
+    // The real applyRoleArnIfSet publishes credentials process-wide; reset them or later cases
+    // inherit them.
     resetAwsClientDefaults();
     for (const [k, v] of Object.entries(envBefore)) {
       if (v === undefined) delete process.env[k];
@@ -187,9 +151,6 @@ describe('synth keeps stdout to the template payload (issue #2410)', () => {
 
   it('leaves stdout a single YAML template document, summary and chatter on stderr', async () => {
     mockSynthesize.mockImplementation(async () => {
-      // Models `app-executor.ts`'s `this.logger.info(line)` re-emission of the
-      // CDK app's stderr — same logger, same level, same path through
-      // `ConsoleLogger.emit`.
       getLogger().child('AppExecutor').info(CHATTER);
       return { stacks: [makeStack({ stackName: 'MyStack' })], assemblyDir: 'cdk.out' };
     });
@@ -198,28 +159,14 @@ describe('synth keeps stdout to the template payload (issue #2410)', () => {
 
     expect(error).toBeUndefined();
 
-    // The payload: stdout parses as ONE YAML document and is byte-exact the
-    // template. A parse alone would not catch prose appended after a valid
-    // document, so the round-trip equality is the load-bearing half.
     expect(parseYaml(stdout)).toEqual(TEMPLATE);
 
-    // MOVED, not dropped — every prose line is still visible to an operator.
     for (const line of [CHATTER, SYNTHESIZING_MARKER, SUMMARY_MARKER, 'Output: cdk.out']) {
       expect(stderr).toContain(line);
       expect(stdout).not.toContain(line);
     }
   });
 
-  /**
-   * Issue [#2421](https://github.com/go-to-k/cdkd/issues/2421). The case
-   * above already parsed stdout and still could not see this defect: its
-   * `TEMPLATE` holds no YAML indicator character and no number, so the
-   * serializer's quoting was never exercised — a green parse over a fixture
-   * that cannot fail. The template here is the shape the bug was reproduced
-   * on (`tests/integration/basic` is one S3 bucket whose CORS rule alone
-   * broke `cdkd synth | yq`), plus a number, so this case discriminates on
-   * the serializer rather than on the stream.
-   */
   it('emits a template whose indicator characters and numbers survive a parse (issue #2421)', async () => {
     const wildcardTemplate = {
       Resources: {
@@ -250,14 +197,8 @@ describe('synth keeps stdout to the template payload (issue #2410)', () => {
     const { stdout, error } = await runSynth([]);
 
     expect(error).toBeUndefined();
-    // Parsing at all is half of it — a bare `- *` throws `BAD_ALIAS`. The
-    // equality is the other half: `MaxAge` must stay a number and the IAM
-    // policy `Version` must stay a string.
     expect(parseYaml(stdout)).toEqual(wildcardTemplate);
     expect(stdout).toContain('- "*"');
-    // The document starts at column 0 — `toYaml` no longer returns a leading
-    // newline for a non-empty container, so `synth` no longer opens with a
-    // blank line while `list` (which used to strip it) does not.
     expect(stdout.startsWith('Resources:')).toBe(true);
   });
 
@@ -270,14 +211,6 @@ describe('synth keeps stdout to the template payload (issue #2410)', () => {
     expect(stdout).not.toContain(ASSUMED_LINE);
   });
 
-  /**
-   * The accepted consequence of the unconditional reservation, asserted
-   * explicitly because it is a real behavior change rather than an oversight:
-   * `synth.ts` emits the template only for a SINGLE stack, so a multi-stack
-   * app now writes NOTHING to stdout and the whole summary block goes to
-   * stderr. stdout on `cdkd synth` is the template or it is empty; the
-   * summary is never a payload.
-   */
   it('multi-stack writes nothing at all to stdout and the whole summary to stderr', async () => {
     mockSynthesize.mockResolvedValue({
       stacks: [makeStack({ stackName: 'StackA' }), makeStack({ stackName: 'StackB' })],
@@ -293,17 +226,6 @@ describe('synth keeps stdout to the template payload (issue #2410)', () => {
     expect(stderr).toContain('StackB');
   });
 
-  /**
-   * The OVER-TIGHTENING control. Issue #2280's negative control was "no
-   * `--json` ⇒ prose stays on stdout"; #2410 moves the default contract
-   * itself, so that control is gone and this replaces it: a fix that routed
-   * the PAYLOAD away from stdout too, or that duplicated a diagnostic onto
-   * stdout, reds here.
-   *
-   * The warn is real production prose: `processStackMessages`
-   * (`src/synthesis/stack-messages.ts:154`) emits `[Warning at <path>] ...`
-   * for a CDK `addWarning` annotation.
-   */
   it('a stack warning lands on stderr exactly once and never on stdout, payload untouched', async () => {
     mockSynthesize.mockResolvedValue({
       stacks: [
@@ -325,8 +247,6 @@ describe('synth keeps stdout to the template payload (issue #2410)', () => {
 
     expect(error).toBeUndefined();
 
-    // The payload is STILL on stdout and byte-exact — nothing of it leaked to
-    // stderr.
     expect(parseYaml(stdout)).toEqual(TEMPLATE);
     expect(stderr).not.toContain('cdkd-lane2410-payload-bucket');
 

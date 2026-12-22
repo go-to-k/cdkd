@@ -10,7 +10,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 //   ExtendedS3DestinationConfiguration, is described with BOTH an
 //   `S3DestinationDescription` and an `ExtendedS3DestinationDescription`, so
 //   `S3DestinationConfiguration` is never declared, and reported (in place of
-//   the extended key) only for a record declaring it (go-to-k/cdkd#8848);
+//   the extended key) only for a record declaring it;
 // - UpdateDestination from an ExtendedS3 stream to Elasticsearch /
 //   Amazonopensearchservice / AmazonOpenSearchServerless / Iceberg is refused,
 //   and no call changes a stream's source, so each block appears only on a

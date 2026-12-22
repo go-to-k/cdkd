@@ -3,17 +3,6 @@ import { Construct } from 'constructs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 /**
- * Integ probe for Lambda SnapStart on Python (PublishedVersions) plus the
- * `fn.currentVersion` + Alias rotation dance — the modern cold-start
- * mitigation pattern.
- *
- * Phase 1 (no env): function with SnapStart ON_PUBLISHED_VERSIONS, a
- * published version (currentVersion), and a `live` alias tracking it.
- * Phase 2 (CDKD_TEST_UPDATE=true): an env var changes, which forces a NEW
- * Version resource (currentVersion logical-id hash churn) — cdkd must
- * update the function, publish the new version (with a SnapStart snapshot),
- * retarget the alias, and delete the old version, in that dependency order.
- *
  * covers: AWS::Lambda::Function
  * covers: AWS::Lambda::Version
  * covers: AWS::Lambda::Alias

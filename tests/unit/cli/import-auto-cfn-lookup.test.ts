@@ -12,32 +12,6 @@ vi.mock('../../../src/utils/logger.js', () => ({
   }),
 }));
 
-/**
- * Issue #1128: auto mode asks CloudFormation for physical IDs before falling
- * back to the per-provider lookups.
- *
- * Why the lookup exists at all: auto mode's per-resource fallback is an
- * `aws:cdk:path` tag walk, and that tag CANNOT be present on an AWS resource —
- * AWS rejects any `aws:`-prefixed tag write, and CloudFormation keeps the value
- * in the template's resource `Metadata` without promoting it to a tag. So a
- * resource whose physical name CloudFormation generated (the usual CDK shape)
- * came back `not found` even though it was importable.
- *
- * These tests pin the two properties that make the lookup safe to run
- * speculatively on EVERY auto-mode import:
- *   - a missing stack returns `null` (the normal case for a cdkd-native stack)
- *     rather than aborting the import;
- *   - NO failure is fatal. The lookup is an optimization; when it cannot
- *     answer, the caller falls through to the per-provider lookups, which is
- *     exactly the pre-#1128 behavior. Throwing would turn a missed improvement
- *     into a hard failure for the users least likely to benefit — an operator
- *     whose IAM policy has no `cloudformation:*` would see `AccessDenied` abort
- *     an import of a cdkd-native stack that worked the day before. Both PR
- *     reviewers flagged that regression.
- *   - a non-not-found failure still WARNS, so the degraded resolution is
- *     visible rather than silent.
- */
-
 import {
   tryGetCloudFormationResourceMap,
   isStackNotFoundError,
@@ -49,7 +23,6 @@ import {
   withPasteDir,
 } from '../utils/paste-harness.js';
 
-/** CloudFormation's shape for "no such stack" — a ValidationError, no dedicated type. */
 function stackNotFound(stackName: string): Error {
   const err = new Error(`Stack with id ${stackName} does not exist`) as Error & { name: string };
   err.name = 'ValidationError';
@@ -104,8 +77,6 @@ describe('tryGetCloudFormationResourceMap', () => {
       throw stackNotFound('MyStack');
     });
 
-    // The normal case for a cdkd-native stack: no CFn counterpart, so the
-    // import must fall through to the per-provider lookups, not abort.
     expect(await tryGetCloudFormationResourceMap('MyStack', client)).toBeNull();
   });
 
@@ -113,10 +84,6 @@ describe('tryGetCloudFormationResourceMap', () => {
     ['throttling', 'ThrottlingException', 'Rate exceeded'],
     ['authz', 'AccessDeniedException', 'not authorized to perform'],
   ])('falls through with a WARN on %s instead of aborting', async (_label, name, message) => {
-    // Regression guard: an earlier cut rethrew here, which would abort an
-    // import of a cdkd-native stack for any caller lacking
-    // cloudformation:DescribeStackResources — a stack that never needed the
-    // lookup in the first place.
     warnSpy.mockReset();
     const err = new Error(message) as Error & { name: string };
     err.name = name;
@@ -125,17 +92,12 @@ describe('tryGetCloudFormationResourceMap', () => {
     });
 
     expect(await tryGetCloudFormationResourceMap('MyStack', client)).toBeNull();
-    // ...but not silently: the user must learn why ids were not resolved.
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(warnSpy.mock.calls[0]![0]).toContain(message);
     expect(warnSpy.mock.calls[0]![0]).toContain('cloudformation:DescribeStackResources');
   });
 
   it('puts the --resource remedy on a line of its own, with quoted holes (go-to-k/cdkd#4226)', async () => {
-    // Pre-fix the stack name sat inside cdkd's own `'...'` on the same line as
-    // `--resource <LogicalId>=<physicalId>`, whose bare holes redirect when
-    // pasted. A name that is not plain is now described, AWS's message ends
-    // its own line, and the remedy's holes are quoted.
     const denied = new Error('not authorized to perform') as Error & { name: string };
     denied.name = 'AccessDeniedException';
     const client = fakeClient(async () => {
@@ -159,10 +121,6 @@ describe('tryGetCloudFormationResourceMap', () => {
         expectNoCommandBesideDisplay(warning, value);
         expect(spansThatRun(warning, dir), `${value}: ${warning}`).toEqual([]);
       });
-      // A real AccessDenied echoes the stack's ARN, name included, so AWS's
-      // message DISPLAYS the payload: only the line split keeps it off the
-      // remedy's line. Its own first line stays raw AWS text (a display
-      // residual outside this fix), so only the block rule is asserted.
       const echoing = new Error(
         `User is not authorized to perform: cloudformation:DescribeStackResources on resource: arn:aws:cloudformation:us-east-1:123456789012:stack/${value}/*`
       ) as Error & { name: string };
@@ -181,8 +139,6 @@ describe('tryGetCloudFormationResourceMap', () => {
   }, 120_000);
 
   it('does NOT warn when the stack simply does not exist', async () => {
-    // The common case for a cdkd-native stack — warning here would be noise on
-    // every single import.
     warnSpy.mockReset();
     const client = fakeClient(async () => {
       throw stackNotFound('MyStack');

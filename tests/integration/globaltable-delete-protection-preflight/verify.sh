@@ -1,31 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — issue #6367: a GlobalTable delete must refuse BEFORE dropping any
-# replica when a copy has deletion protection on, and must not strip the other
-# regions first. Before the fix, `delete()` dropped every cross-region replica,
-# then `DeleteTable` refused for the protected local table, which left the
-# table in one region while state still recorded the replica.
-#
-# Protection is turned on OUT OF BAND (the template declares none), so the
-# destroy prompt and the state record know nothing about it.
-#   1. deploy: local table in REGION + one replica in REPLICA_REGION
-#   2. local protection on  -> destroy refused, replica still there, state kept
-#   3. local off, replica protection on -> destroy refused naming REPLICA_REGION
-#   4. destroy --remove-protection -> both copies and state gone
-#
-# Slow: a replica takes minutes to create and to drop.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -46,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdGlobalTableDeleteProtectionPreflight"
@@ -95,7 +70,6 @@ replica_listed() {
     --query "length(Table.Replicas[?RegionName=='${REPLICA_REGION}'])" --output text
 }
 
-# destroy_refused <log> <expected substring> <phase>
 destroy_refused() {
   local log="$1" expected="$2" phase="$3"
   if node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -104,8 +78,7 @@ destroy_refused() {
     echo "FAIL: ${phase}: the destroy succeeded, expected a refusal" >&2
     exit 1
   fi
-  # Survival FIRST: it is the data-safety property, and a wording mismatch
-  # must not hide whether the replica was stripped.
+  # Check replica survival first, so a wording mismatch cannot hide a stripped replica.
   [ "$(replica_listed)" = "1" ] \
     || { cat "${log}" >&2; echo "FAIL: ${phase}: the ${REPLICA_REGION} replica was dropped by a refused destroy" >&2; exit 1; }
   aws dynamodb describe-table --table-name "${TABLE}" --region "${REPLICA_REGION}" >/dev/null \

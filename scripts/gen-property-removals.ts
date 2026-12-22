@@ -1,7 +1,6 @@
 /**
- * Data for the property lookup on cdkd.dev. Keep the original verdicts and
- * qualifications intact. A missing property is outside this reference,
- * whereas a null entry is explicitly in the unmeasured baseline.
+ * A missing property is outside this reference; a null entry is in the unmeasured baseline. Keep
+ * verdicts and qualifications intact.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -49,8 +48,8 @@ export function buildReference(
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  // The ledger uses the product's .js import specifiers and computed rows.
-  // Use Vite's TypeScript resolver without loading the site's or CLI's config.
+  // The ledger uses .js import specifiers, so load it with Vite's TypeScript resolver, without any
+  // site or CLI config.
   const { runnerImport } = await import('vite-plus');
   const { module: ledger } = await runnerImport<
     typeof import('../src/provisioning/cc-top-level-removals.js')
@@ -63,7 +62,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     readFileSync('scripts/cc-top-level-removal-unmeasured-baseline.txt', 'utf8'),
     new Set(coverage.tier1)
   );
-  // One line per type keeps the generated file small and diffs local to a batch.
   writeFileSync(
     'docs/_generated/property-removals.json',
     '[\n' + data.map((entry) => JSON.stringify(entry)).join(',\n') + '\n]\n'

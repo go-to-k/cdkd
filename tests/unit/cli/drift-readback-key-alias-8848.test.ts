@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
-/** Everything the command printed, on any channel. */
 const logged = vi.hoisted(() => [] as string[]);
 const log = vi.hoisted(() => (line: unknown) => void logged.push(String(line)));
 const secretValue = vi.hoisted(() => ({ current: 'NEWSECRET-22222222' }));
@@ -89,12 +88,6 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 
 
 
-/**
- * go-to-k/cdkd#8848: a Firehose stream declared with the legacy
- * `S3DestinationConfiguration` and recorded without a drift snapshot. AWS
- * reports its destination as `ExtendedS3DestinationConfiguration`, so the read
- * is compared, reported, recorded and masked under the record's own key.
- */
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { createStateCommand } from '../../../src/cli/commands/state.js';
 import { reconcileImportedProperties } from '../../../src/cli/commands/import/pending-changes.js';
@@ -119,7 +112,6 @@ const block = (prefix: unknown, over: Bag = {}): Bag => ({
   Prefix: prefix,
   ...over,
 });
-/** The read of a legacy stream: the extended shape, with its placeholders. */
 const live = (prefix: string, over: Bag = {}): Bag => ({
   DeliveryStreamType: 'DirectPut',
   [EXTENDED]: { ...block(prefix, over), ProcessingConfiguration: {}, S3BackupMode: 'Disabled' },
@@ -181,7 +173,6 @@ async function run(
   try {
     await command();
   } catch {
-    // The command exits through the stubbed `process.exit`.
   } finally {
     process.stdout.write = original;
   }
@@ -338,7 +329,6 @@ describe('a legacy S3 Firehose stream with no drift snapshot (go-to-k/cdkd#8848)
   });
 });
 
-/** `bag` with its extended S3 block under the legacy key. */
 function underLegacy(bag: Bag): Bag {
   const { [EXTENDED]: dest, ...rest } = bag;
   return { ...rest, [LEGACY]: dest };

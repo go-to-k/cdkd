@@ -5,48 +5,8 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 /**
- * Issue #2854 — a template parameter bound to its placeholder `Default` while
- * the DEPLOYED value was a secret reference.
- *
- * `cdkd import` takes no parameter values, so every parameter below is recorded
- * at its `Default`. verify.sh deploys this app through upstream `cdk deploy`
- * with `--parameters DbPassword='{{resolve:secretsmanager:...}}'` (and the same
- * for `ApiToken`), so the SSM parameters AWS holds carry the DECRYPTED secret
- * while no template `cdkd import` reads spells a reference anywhere. Before the
- * fix the readback was persisted as `observedProperties`, in the clear.
- *
- * Shape:
- *  - ROOT: `DbPassword` (NoEcho — `DescribeStacks` answers `****`), `ApiToken`
- *    (NOT NoEcho — the parameter whose `DescribeStacks` SHAPE verify.sh
- *    classifies and prints, never its value) and `Stage`, deployed AT its
- *    `Default`: the negative control that must KEEP its baseline.
- *  - CHILD (nested stack): `ChildPw` (NoEcho) and `ChildToken`, both supplied
- *    by the parent as the literal reference — the issue's headline shape:
- *    `Parent Stack.Properties.Parameters: { ChildPw: '{{resolve:...}}' }`.
- *
- * `ssm.CfnParameter` (L1) rather than `StringParameter`: the value must be a
- * bare `{Ref: <Parameter>}`, and the logical ids are pinned for verify.sh.
- *
- * REDEPLOY ARM (issue #3462): `SecretEnvFn` carries `ApiToken` in an
- * environment variable, and `CDKD_TEST_UPDATE=true` changes ONLY the inline
- * code of that function. cdkd's Lambda provider sends `UpdateFunctionCode` alone for that, so
- * the variable AWS holds stays the DECRYPTED value through the `cdkd deploy`
- * that follows the import — the one shape where a post-UPDATE readback,
- * positioned against the placeholder `Default`, would persist the secret. An
- * SSM parameter cannot carry this arm: its update always rewrites `Value`, which
- * overwrites the secret with the placeholder and leaves nothing to leak.
- * Nor can a `NoEcho` parameter: since go-to-k/cdkd#4043 the import stores its
- * position as `***` and the deploy reads it back, so a value that differs from
- * the `Default` is a change the update sends, overwriting the secret too.
- *
- * ACCEPT ARM (issue #3466): `CDKD_TEST_ACCEPT=true` moves `SecretEnvFn`'s
- * environment variable from `ApiToken` to the dynamic reference itself, the
- * user's own fix. The in-place deploy keeps the refusal, and
- * `cdkd state refresh-observed --accept-refused SecretEnvFn` must then capture
- * a baseline that holds the reference, never the decrypted value.
- *
- * The secret itself is created by verify.sh BEFORE the deploy, under the fixed
- * name below, because the reference has to be spelled at synth time.
+ * verify.sh creates this secret before the deploy under this fixed name, because the reference
+ * must be spelled at synth time.
  */
 export const SECRET_NAME = 'cdkd-integ-2854-deployed-parameter';
 export const SECRET_REFERENCE = `{{resolve:secretsmanager:${SECRET_NAME}:SecretString:pw}}`;
@@ -72,15 +32,6 @@ class ChildStack extends cdk.NestedStack {
       value: childToken.valueAsString,
     }).overrideLogicalId('ChildTokenParam');
 
-    // CHILD REDEPLOY ARM (issue #3468). `CDKD_TEST_UPDATE=true` changes this
-    // function's inline CODE, which changes the child template, so the root's
-    // nested-stack resource is UPDATEd and a CHILD engine runs over the child's
-    // state — that is what the arm is for. It is NOT a second copy of the
-    // root's disclosure shape: under `cdkd deploy` the parent hands the child
-    // the literal `{{resolve:...}}` reference, so the child's environment leaf
-    // is bound to the reference (not to the placeholder) and the update may
-    // rewrite it with the same resolved value. Either way AWS holds the
-    // decrypted value afterwards, which verify.sh asserts.
     const childFnRole = new iam.CfnRole(this, 'ChildSecretEnvFnRole', {
       assumeRolePolicyDocument: {
         Version: '2012-10-17',

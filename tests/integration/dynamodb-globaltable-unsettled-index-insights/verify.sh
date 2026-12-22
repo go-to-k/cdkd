@@ -1,42 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — go-to-k/cdkd#7453: a GlobalTable's `Replicas` settle after a
-# failed update when a replica index declares contributor insights.
-#
-# A single-region `TableV2` with a GSI `byG` and `contributorInsights: true`
-# renders `Replicas[].GlobalSecondaryIndexes[].ContributorInsightsSpecification`.
-# Before the fix a failed update left `Replicas` unsettled forever: every later
-# deploy of the unchanged template planned "1 to update" and warned "AWS does
-# not yet show the template's Replicas".
-#
-# Phases:
-#   1. Deploy the baseline; assert the table is ACTIVE and byG's Contributor
-#      Insights is ENABLED / ENABLING.
-#   2. CDKD_TEST_UPDATE=badtag (a 300-char tag value TagResource refuses) with
-#      --no-rollback: the deploy MUST fail, and the record MUST name Replicas
-#      unsettled (otherwise the premise of this fixture is gone).
-#   3. CDKD_TEST_UPDATE=fixed twice: both succeed, and after the second the
-#      record names nothing unsettled (the first may keep it for one deploy
-#      while the tags it re-sent are still settling).
-#   4. CDKD_TEST_UPDATE=fixed again: "No changes detected" and no
-#      "does not yet show the template's" warning.
-#   5. Destroy; assert the table and the state are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -76,7 +40,6 @@ CLEANED_UP=0
 reap_table() { # usage: reap_table <table-name>
   (
     set +eu
-    # EXACT name, accepting arm first.
     case "${1:-}" in
       cdkd-gt-unsettled-idx-test) ;;
       *)
@@ -139,22 +102,18 @@ echo "==> Pre-run cleanup"
 cleanup
 CLEANED_UP=0
 
-# The GlobalTable record's unsettledProperties, comma-joined (by type and
-# physical id, never `first`).
 table_unsettled() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | jq -r --arg name "${TABLE}" '[.resources[]
         | select(.resourceType == "AWS::DynamoDB::GlobalTable" and .physicalId == $name)
         | (.unsettledProperties // [])[]] | join(",")'
 }
-# Count of GlobalTable records with that physical id: a vacuous read guard.
 table_record_count() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | jq -r --arg name "${TABLE}" '[.resources[]
         | select(.resourceType == "AWS::DynamoDB::GlobalTable" and .physicalId == $name)] | length'
 }
 
-# --- Phase 1: baseline ------------------------------------------------------
 echo "==> Phase 1: deploy baseline (GSI ${INDEX} + contributorInsights)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -176,7 +135,6 @@ if [ "$(table_record_count)" != "1" ]; then
   exit 1
 fi
 
-# --- Phase 2: a failing update leaves Replicas unsettled --------------------
 echo "==> Phase 2: CDKD_TEST_UPDATE=badtag --no-rollback (must FAIL)"
 set +e
 CDKD_TEST_UPDATE=badtag node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -199,12 +157,8 @@ case ",${UNSETTLED_P2}," in
     ;;
 esac
 
-# --- Phase 3: the fixed deploy, then the one after it settles Replicas ------
-# The fixed deploy re-sends every template tag (an unsettled Replicas converges
-# from the template), and ListTagsOfResource can lag that write, so its own
-# proof may keep Replicas for one more deploy -- the documented "converges again
-# on the next deploy". The deploy after it reads settled tags, so it must settle
-# Replicas; before the fix the never-read replica index insights kept it forever.
+# ListTagsOfResource can lag the tag write, so Replicas may stay unsettled until the second fixed
+# deploy.
 echo "==> Phase 3: CDKD_TEST_UPDATE=fixed (must succeed)"
 CDKD_TEST_UPDATE=fixed node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${FIXED_LOG}" 2>&1 || {
@@ -231,7 +185,6 @@ if [ "$(table_record_count)" != "1" ]; then
 fi
 echo "    record names nothing unsettled"
 
-# --- Phase 4: the deploy after that plans no change ------------------------
 echo "==> Phase 4: CDKD_TEST_UPDATE=fixed again (must report no changes)"
 CDKD_TEST_UPDATE=fixed node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${NOOP_LOG}" 2>&1 || {
@@ -239,9 +192,6 @@ CDKD_TEST_UPDATE=fixed node "${LOCAL_DIST}" deploy "${STACK}" \
   cat "${NOOP_LOG}" >&2
   exit 1
 }
-# Sentinel: the warning's tail ("the update succeeded, but AWS does not yet
-# show") is a second, less specific marker. Seeing it while the parsed
-# "does not yet show the template's" is absent means the wording drifted.
 if grep -q "does not yet show the template's" <<<"$(cat "${NOOP_LOG}")"; then
   echo "FAIL (go-to-k/cdkd#7453): the unchanged deploy still warns that AWS does not yet show the template's properties" >&2
   cat "${NOOP_LOG}" >&2
@@ -252,7 +202,6 @@ if grep -q "the update succeeded, but AWS does not yet show" <<<"$(cat "${NOOP_L
   cat "${NOOP_LOG}" >&2
   exit 1
 fi
-# Positive marker with its own sentinel: both come from one cdkd line.
 if ! grep -q "No changes detected" <<<"$(cat "${NOOP_LOG}")"; then
   if grep -q "Stack is up to date" <<<"$(cat "${NOOP_LOG}")"; then
     echo "FAIL: the no-change line's wording drifted ('Stack is up to date' present, 'No changes detected' absent) — update this fixture" >&2
@@ -264,7 +213,6 @@ if ! grep -q "No changes detected" <<<"$(cat "${NOOP_LOG}")"; then
 fi
 echo "    second fixed deploy: no changes, no unsettled warning"
 
-# --- Phase 5: destroy -------------------------------------------------------
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "table ${TABLE} still exists after destroy" aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"

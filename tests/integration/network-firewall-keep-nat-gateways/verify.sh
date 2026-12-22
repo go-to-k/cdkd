@@ -1,25 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd Network Firewall DeleteAssociatedNatGateways integ (issue
-# #7617). The option is write-only and a parameter of DeleteFirewall; Cloud
-# Control DeleteResource sends only the identifier, and the handler then
-# applies its default (delete the NAT gateways Network Firewall created), so a
-# template declaring `false` lost its NAT gateway where CloudFormation keeps it.
-# Phases: deploy two proxy-mode firewalls (Keep: false, Plain: undeclared)
-# -> remove both from the template -> Keep's NAT gateway stays available,
-# Plain's is deleted -> delete the kept one by hand -> destroy.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -40,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
@@ -72,15 +53,14 @@ cleanup() {
   set +eu
   case "${STACK}" in
     CdkdNetworkFirewallKeepNatGateways?*)
-      # Firewalls first (with their NAT gateways), then any NAT gateway left in
-      # the fixture's VPC: either one blocks the subnet, EIP and VPC deletes.
+      # Firewalls first, then leftover NAT gateways: either one blocks the subnet, EIP and VPC
+      # deletes.
       for fw in "${FW_KEEP}" "${FW_PLAIN}"; do
         aws network-firewall delete-firewall --firewall-name "${fw}" --delete-associated-nat-gateways \
           --region "${REGION}" </dev/null >/dev/null 2>&1
       done
       for fw in "${FW_KEEP}" "${FW_PLAIN}"; do
-        # A subshell: an undetermined gone-probe exits, which must not end
-        # cleanup before the NAT gateway, state and lock deletes below.
+        # Subshell: an undetermined gone-probe exits, which must not end cleanup early.
         (wait_firewall_gone "${fw}") >/dev/null 2>&1 || true
       done
       vpc="$(aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Values=${STACK}" \

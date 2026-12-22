@@ -1,38 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — Fn::ImportValue strong reference integ test (Issue #343)
-#
-# Exercises the end-to-end strong-reference enforcement against real AWS:
-#
-#   1. Deploy Producer + Consumer; verify consumer's state.imports[]
-#      is populated and the exports index file exists.
-#   2. Attempt `cdkd destroy <producer>` → expect REFUSAL with
-#      `StackHasActiveImportsError` and exit code 2.
-#   3. Simulate the v3 → v4 migration: rewrite Consumer's state.json
-#      as `version: 3` (dropping the imports[] field), then attempt
-#      producer destroy → expect SUCCESS (gradual activation, v3
-#      consumer not yet recording imports). Restore v4 state after.
-#   3e. Orphan the Consumer's state and `cdkd import` it back → its
-#       state.imports[] is recorded and producer destroy is refused (#6400).
-#   3f. Strip Consumer's imports[] and run a no-change Consumer deploy → the
-#       deploy restores imports[] and producer destroy is refused (#6400).
-#   4. Destroy Consumer first, then Producer — both succeed.
-#   5. Verify exports index is empty / has no stale entries.
-#
-# Run via: /run-integ import-value-strong-ref
-#         or: bash tests/integration/import-value-strong-ref/verify.sh
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -68,9 +36,6 @@ PRODUCER_STATE_KEY="${STATE_KEY_PREFIX}/${PRODUCER}/${AWS_REGION}/state.json"
 CONSUMER_STATE_KEY="${STATE_KEY_PREFIX}/${CONSUMER}/${AWS_REGION}/state.json"
 INDEX_KEY="${STATE_KEY_PREFIX}/_index/${AWS_REGION}/exports.json"
 
-# Lambda creates `/aws/lambda/<producer>-CustomS3AutoDeleteObjects...` when the
-# producer bucket's auto-delete custom resource runs, and nothing in the stack
-# owns it, so destroy leaves it behind (#3885). Only the producer has one.
 . ../cr-log-groups.sh
 
 cleanup() {
@@ -104,8 +69,6 @@ aws s3 ls "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" >/dev/null 2>&1 && {
 
 echo ""
 echo "==> Step 1: Deploy Producer + Consumer"
-# Issue #5819: --outputs-file rides this two-stack deploy. The nested path
-# proves the parent directory is created.
 OUTPUTS_DIR=$(mktemp -d)
 OUTPUTS_FILE="${OUTPUTS_DIR}/nested/outputs.json"
 ${CDKD} deploy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --outputs-file "${OUTPUTS_FILE}"
@@ -138,9 +101,6 @@ if [[ "${IMPORTS_COUNT}" -lt 1 ]]; then
 fi
 echo "    consumer state.imports[]: ${IMPORTS_COUNT} entries (✓)"
 SCHEMA_V=$(echo "${CONSUMER_STATE}" | python3 -c 'import sys, json; print(json.load(sys.stdin)["version"])')
-# imports[] has been recorded since schema v4; assert version-agnostically (>= 4)
-# so a later schema bump (now at v8) does not re-break this test. The imports[]
-# presence is asserted separately above.
 if [[ "${SCHEMA_V}" -lt 4 ]]; then
   echo "FAIL: consumer state schema version is ${SCHEMA_V}, expected >= 4 (imports[] supported since v4)"
   exit 1
@@ -165,10 +125,8 @@ fi
 echo ""
 echo "==> Step 2: Attempt producer destroy → expect refusal (strong-ref check)"
 set +e
-# `-e`: a destroy also takes the stacks that depend on its target, dependents
-# first (CDK parity, #6116), which would remove the consumer instead of
-# exercising the strong-reference refusal. Every producer destroy below that
-# asserts the refusal (or its absence) passes it.
+# `-e` keeps destroy from also taking dependent stacks first, which would bypass the
+# strong-reference refusal.
 DESTROY_OUTPUT=$(${CDKD} destroy ${PRODUCER} -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force 2>&1)
 DESTROY_RC=$?
 set -e
@@ -197,10 +155,6 @@ echo "    error message names export IntegBucketArn + consumer ${CONSUMER} (✓)
 
 echo ""
 echo "==> Step 3: Simulate v3 → v4 migration (downgrade consumer state to v3)"
-# This exercises the "gradual activation" migration story: a consumer
-# left over from a v3 cdkd installation has no imports[] field; producer
-# destroy should proceed (no recorded imports to enforce against), and
-# subsequent v4 redeploys of the consumer repopulate imports[].
 echo "    Rewriting consumer state as version: 3 (dropping imports[])..."
 echo "${CONSUMER_STATE}" | python3 -c '
 import json, sys
@@ -244,10 +198,6 @@ fi
 
 echo ""
 echo "==> Step 3c: Destroy v3 consumer + re-deploy (v3 → v4 transition test)"
-# A v3-era consumer is re-recorded on its next deploy: a change-triggered
-# one rewrites the record, and a no-change one saves it too because the
-# import it resolves is missing from the record (go-to-k/cdkd#6400, Step
-# 3f below). Here it is destroyed + recreated, the fresh-record route.
 ${CDKD} destroy ${CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
 ${CDKD} deploy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
 CONSUMER_STATE_V4=$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - 2>/dev/null)
@@ -276,8 +226,6 @@ if [[ "${DESTROY_RC}" -eq 0 ]]; then
 fi
 echo "    producer destroy refused again after consumer redeploy (exit ${DESTROY_RC}) (✓)"
 
-# go-to-k/cdkd#6400: the two routes that used to leave a consumer record with
-# no imports[] while the consumer still read the producer's export.
 consumer_imports_count() {
   local body
   body=$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" -) || return 1
@@ -319,7 +267,6 @@ assert_producer_destroy_refused "after the consumer was imported"
 
 echo ""
 echo "==> Step 3f: a no-change consumer deploy restores a missing imports[] (#6400)"
-# The record an older cdkd import wrote: same version, no imports[].
 aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - | python3 -c '
 import json, sys
 s = json.load(sys.stdin)
@@ -354,8 +301,6 @@ ${CDKD} destroy ${PRODUCER} --region "${AWS_REGION}" --state-bucket "${STATE_BUC
 
 echo ""
 echo "==> Step 5: Final cleanup verification"
-# NB: producer state may transiently exist if --force destroy is racing
-# AWS resource teardown; the verify trap handles the leftover case.
 assert_gone "producer state still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PRODUCER_STATE_KEY}"
 assert_gone "consumer state still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER_STATE_KEY}"
 echo "    all state files removed (✓)"

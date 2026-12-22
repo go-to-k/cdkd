@@ -1,30 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd local start-service Phase 2 integ test
-#
-# Boots a 2-replica ECS Service emulator backed by busybox heartbeat
-# containers. Asserts both replicas reach docker, then SIGTERMs cdkd and
-# asserts clean teardown (no leftover containers / networks / sidecars).
-#
-# Then (issue #3655) deploys a one-resource ECR repository stack, pushes
-# busybox into it, and boots one service per NON-PLAIN registry host form
-# (dual-stack, and FIPS where AWS serves it) WITHOUT `--no-pull`, so
-# cdk-local's own ECR puller logs in and pulls. Destroys the repository
-# stack on every exit path.
-#
-#     AWS_REGION=us-east-1 STATE_BUCKET=<bucket> bash tests/integration/local-start-service/verify.sh
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 CDKD="node ../../../dist/cli.js"
@@ -58,24 +34,19 @@ STACK="CdkdLocalStartServiceFixture"
 REPO_STACK="CdkdLocalStartServicePullRepoFixture"
 # Must match PULL_REPO_NAME in lib/local-start-service-stack.ts.
 PULL_REPO="cdkd-local-start-service-pull-fixture"
-# Set to 1 immediately BEFORE the repo stack's deploy starts, so a deploy
-# killed half-way is still destroyed.
+# Set to 1 before the repo stack's deploy starts, so a deploy killed half-way is still destroyed.
 REPO_DEPLOYED=0
-# The pull arm's private docker config. cdk-local's `docker login` writes the
-# ECR token into it unencrypted, so cleanup removes it on every exit path.
+# `docker login` writes the ECR token here unencrypted, so cleanup must remove it on every exit
+# path.
 PULL_DOCKER_CONFIG=""
-# Set once STS answers; cleanup removes this run's local image tags with it.
 ACCOUNT_ID=""
-# Captured `cdkd local start-service` output of the arm in flight.
 OUT_FILE=""
 
-# Orphan sweep — always runs even if the service was already killed.
 cleanup() {
   local rc=$?
   echo "==> Cleanup: stopping any leftover containers + networks"
   if [[ -n "${CDKD_PID:-}" ]] && kill -0 "${CDKD_PID}" 2>/dev/null; then
     kill -TERM "${CDKD_PID}" 2>/dev/null || true
-    # Give cdkd up to 30s to clean up gracefully.
     for _ in $(seq 1 60); do
       if ! kill -0 "${CDKD_PID}" 2>/dev/null; then break; fi
       sleep 0.5
@@ -89,7 +60,6 @@ cleanup() {
   if [[ -n "${OUT_FILE}" ]]; then
     rm -f "${OUT_FILE}"
   fi
-  # Local tags the push / pull steps may leave behind on a mid-arm failure.
   if [[ -n "${ACCOUNT_ID}" ]]; then
     docker image rm -f \
       "${ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com/${PULL_REPO}:latest" \
@@ -122,13 +92,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# Pre-test orphan sweep — a failed previous run can leak cdkd-local-*
-# containers / networks, and the new per-replica subnet-isolation assertion
-# below counts every cdkd-local-* network, so a stranded network from the
-# previous run would either inflate NET_COUNT or surface a duplicate-subnet
-# false positive. Run cleanup() once at boot to guarantee a clean baseline;
-# the function is idempotent (xargs -r over empty input, kill -0 short-circuit
-# on the unset CDKD_PID) so it's safe to invoke without any state populated.
 echo "==> Pre-test orphan sweep"
 cleanup
 
@@ -147,8 +110,6 @@ fi
 echo "==> Synthesizing fixture CDK app"
 ${CDKD} synth >/dev/null
 
-# Capture the service output so we can grep for the boot banner. `cleanup`
-# removes it, so the single EXIT trap above still sees the script's status.
 OUT_FILE=$(mktemp)
 
 echo "==> Booting service (DesiredCount=2)"
@@ -157,10 +118,6 @@ ${CDKD} local start-service CdkdLocalStartServiceFixture:WebService \
   > "${OUT_FILE}" 2>&1 &
 CDKD_PID=$!
 
-# Wait for the service boot banner. The CLI prints
-# "Service(s) running: <Name> (N replica(s)). Press ^C to shut down."
-# once every target's controller has been started — that's the
-# deterministic ready marker.
 echo "==> Waiting for boot banner (up to 60s)"
 BOOTED=0
 for i in $(seq 1 60); do
@@ -168,7 +125,6 @@ for i in $(seq 1 60); do
     BOOTED=1
     break
   fi
-  # If cdkd exited early, fail fast.
   if ! kill -0 "${CDKD_PID}" 2>/dev/null; then
     echo "FAIL: cdkd exited before reaching the boot banner"
     echo "----- service output -----"
@@ -188,9 +144,6 @@ if [[ "${BOOTED}" -ne 1 ]]; then
 fi
 
 echo "==> Asserting 2 replicas (4 containers: 2 web + 2 metadata sidecars)"
-# Each replica gets its own docker network + sidecar, plus 1 web container.
-# We assert at least 2 'web'-image containers running under the cdkd-local
-# prefix; the sidecar count is incidental.
 WEB_COUNT=$(docker ps --filter "ancestor=${BUSYBOX_IMAGE}" --format '{{.ID}}' | wc -l | tr -d ' ')
 if [[ "${WEB_COUNT}" -lt 2 ]]; then
   echo "FAIL: expected at least 2 busybox 'web' containers running, found ${WEB_COUNT}"
@@ -203,11 +156,6 @@ fi
 echo "    OK: ${WEB_COUNT} busybox web containers running"
 
 echo "==> Asserting one shared docker network (design § 5 Option A, PR #522)"
-# Post-#522 every replica in a single CLI invocation joins ONE shared
-# `cdkd-local-svc-<rand>` network so peers can reach each other by IP
-# / network alias without `docker network connect` choreography. The
-# pre-#522 per-replica-network shape (with the `170 + (index % 84)`
-# subnet allocator + per-replica subnet isolation assertion) is gone.
 NET_COUNT=$(docker network ls --filter "name=cdkd-local-" --format '{{.ID}}' | wc -l | tr -d ' ')
 if [[ "${NET_COUNT}" -ne 1 ]]; then
   echo "FAIL: expected exactly 1 shared cdkd-local-* docker network, found ${NET_COUNT}"
@@ -217,7 +165,6 @@ fi
 NET_ID=$(docker network ls --filter "name=cdkd-local-" --format '{{.ID}}')
 SUBNET=$(docker network inspect "${NET_ID}" --format '{{(index .IPAM.Config 0).Subnet}}' 2>/dev/null || echo "")
 echo "    network ${NET_ID}: subnet=${SUBNET}"
-# Subnet must be the shared-service `169.254.171.0/24` (SHARED_SVC_SUBNET_OCTET).
 if [[ "${SUBNET}" != "169.254.171.0/24" ]]; then
   echo "FAIL: expected shared subnet 169.254.171.0/24 (SHARED_SVC_SUBNET_OCTET), got ${SUBNET}"
   exit 1
@@ -227,7 +174,6 @@ echo "    OK: 1 shared network on 169.254.171.0/24"
 echo "==> Sending SIGTERM to cdkd ($(echo $CDKD_PID))"
 kill -TERM "${CDKD_PID}"
 
-# Wait for cdkd to exit cleanly.
 echo "==> Waiting for cdkd to exit (up to 60s)"
 EXITED=0
 for i in $(seq 1 60); do
@@ -245,8 +191,6 @@ if [[ "${EXITED}" -ne 1 ]]; then
   kill -KILL "${CDKD_PID}" 2>/dev/null || true
   exit 1
 fi
-# Reap the exit status so wait/kill -0 doesn't keep firing during the
-# cleanup trap.
 wait "${CDKD_PID}" 2>/dev/null || true
 CDKD_PID=""
 
@@ -269,23 +213,8 @@ fi
 rm -f "${OUT_FILE}"
 OUT_FILE=""
 
-# ─── Issue #3655: pull through a NON-PLAIN ECR registry host ──────────
-#
-# The arm above passes `--no-pull`. These run WITHOUT it, so cdk-local's own
-# ECR puller (not cdkd's `src/local/ecr-puller.ts`) classifies the image,
-# runs `docker login` and `docker pull`. Before cdk-local 0.149.6 its host
-# grammar knew only the plain `<acct>.dkr.ecr.<region>.<suffix>` form, so a
-# dual-stack or FIPS image was treated as PUBLIC and pulled anonymously
-# (`no basic auth credentials`).
-#
-# Each arm gets a FRESH `DOCKER_CONFIG` with no `credsStore`, no leftover auth
-# and no host credential helper, so the only credentials docker holds are the
-# ones cdk-local's login writes; a stale entry for the pull host in the
-# operator's config would otherwise authenticate the pull regardless. The seed
-# is NOT `{}`: docker falls back to a DETECTED platform store (`osxkeychain` on
-# macOS) for a config holding no auth at all, which would put the token in the
-# operator's keychain, outliving this run. One placeholder `auths` entry (an
-# unresolvable `.invalid` name) keeps it in this file, which cleanup deletes.
+# Seed is not `{}`: docker would then use a detected store (osxkeychain); a dummy auth keeps the
+# token in this file.
 new_scratch_docker_config() {
   if [[ -n "${PULL_DOCKER_CONFIG}" ]]; then
     rm -rf "${PULL_DOCKER_CONFIG}"
@@ -294,10 +223,7 @@ new_scratch_docker_config() {
   printf '{"auths":{"cdkd-verify.invalid":{}}}\n' >"${PULL_DOCKER_CONFIG}/config.json"
 }
 
-# Usage: assert_token_in_scratch_config <host> [<host that must hold no entry>]
-# Passes when the scratch config holds a non-empty `auth` for <host> (docker
-# stores the key with or without `https://`) and no `credsStore` diverting the
-# token elsewhere. Prints only key names, never a token.
+# Print only key names, never a token.
 assert_token_in_scratch_config() {
   node -e '
     const [file, host, forbidden] = process.argv.slice(1);
@@ -332,11 +258,8 @@ echo "==> Deploying ${REPO_STACK}"
 REPO_DEPLOYED=1
 ${CDKD} deploy "${REPO_STACK}" --state-bucket "${STATE_BUCKET}"
 
-# A scratch DOCKER_CONFIG carries no `currentContext`, so every docker call
-# made under it talks to the `default` context while the calls made without it
-# (tag / ps / image rm) talk to the operator's current one. On a host with no
-# default socket (colima-style) the two disagree and the arm reds falsely. Pin
-# the daemon once, from the current context, unless the operator already did.
+# A scratch DOCKER_CONFIG has no `currentContext`, so pin DOCKER_HOST or calls with and without it
+# hit different daemons.
 if [[ -z "${DOCKER_HOST:-}" ]]; then
   DOCKER_HOST="$(docker context inspect -f '{{.Endpoints.docker.Host}}')"
   export DOCKER_HOST
@@ -364,7 +287,6 @@ run_pull_service_arm() {
   local image="${pull_host}/${PULL_REPO}:latest"
 
   new_scratch_docker_config
-  # The pull must reach the registry, not a local tag left by an earlier arm.
   docker image rm -f "${image}" >/dev/null 2>&1 || true
   OUT_FILE=$(mktemp)
 
@@ -409,9 +331,6 @@ run_pull_service_arm() {
   fi
   echo "    OK: ${running} container(s) running from ${image}"
 
-  # The login must have gone to the PULL host, and its token must sit in THIS
-  # file. The sentinel -- nothing stored for the PLAIN host -- would mean the
-  # login went there and something else authenticated the pull.
   if ! assert_token_in_scratch_config "${pull_host}" "${PLAIN_HOST}"; then
     echo "FAIL (${label}): the docker login did not store its token for ${pull_host} in the arm's config"
     exit 1

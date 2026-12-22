@@ -1,52 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#6610 (SNS topic <- AWS::SNS::Subscription).
-#
-# A subscription a sibling AWS::SNS::Subscription adds to a topic is that
-# resource's, not the topic's. On a topic declaring an inline Subscription list
-# (whose readback lists every live subscription), `cdkd drift` reported it as
-#   ~ Topic (AWS::SNS::Topic)  Subscription: [A] -> [A, B]
-# and `cdkd drift --revert -y` UNSUBSCRIBED it.
-#
-# Phases:
-#   1. Deploy the topic (inline subscription to queue A). `cdkd drift` exits 0.
-#   2. CDKD_TEST_UPDATE=sub adds a standalone subscription to queue B; the topic
-#      is unchanged, so its baseline lacks B. `cdkd drift` exits 0.
-#   3. Subscribe queue C OUT OF BAND: `cdkd drift` exits 1 and names C, never B;
-#      `cdkd drift --revert -y` unsubscribes C ONLY (A and B stay).
-#   3b. Point queue B's dead-letter policy at C and change A's visibility
-#       timeout. A subscription never writes a queue's RedrivePolicy (#8573),
-#       so revert restores both and exits 0.
-#   4. CDKD_TEST_UPDATE=sub,display UPDATES the topic (DisplayName) while B
-#      exists, so its re-captured baseline records B. `cdkd drift` exits 0.
-#   5. CDKD_TEST_UPDATE=sub,display,nosub removes the standalone subscription;
-#      the topic is unchanged. The deploy drops B from the topic's baseline,
-#      so `cdkd drift` exits 0 (it would report B as lost, which `--revert`
-#      would re-subscribe).
-#   6. CDKD_TEST_UPDATE=sub,display re-adds the standalone subscription.
-#      `cdkd drift` exits 0.
-#   7. go-to-k/cdkd#6711: delete the topic OUT OF BAND. `cdkd drift` exits 1
-#      and reports the topic AND SubscriptionB deleted (SNS still answers
-#      GetSubscriptionAttributes for the orphaned subscription).
-#   8. Re-create the topic under the same name (same ARN): `cdkd drift` still
-#      reports SubscriptionB deleted.
-#   9. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -67,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../revert-identity.sh
@@ -76,7 +30,7 @@ cd "$(dirname "$0")"
 STACK="CdkdDriftSnsSiblingSubscriptionExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# The phases set the mode; an inherited value would deploy one early.
+# An inherited CDKD_TEST_UPDATE would deploy a phase's change early.
 unset CDKD_TEST_UPDATE
 DRIFT_LOG=""
 REVERT_DIR=""
@@ -89,13 +43,10 @@ SUB_A=""
 SUB_B=""
 RECREATED_TOPIC=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Phase 7 bypasses the provider's unsubscribe-before-delete. Even after
-# Phase 8 reuses the ARN, only the account-wide listing sees the old rows.
-# Match the exact subscriptions captured BEFORE deletion, never a new one
-# on a topic of the same name.
+# Match only subscriptions captured before deletion; only the account-wide listing shows orphaned
+# ones.
 old_subscriptions() {
   aws sns list-subscriptions --region "${REGION}" --output json |
     jq -cer --arg topic "${TOPIC_ARN}" --arg a "${SUB_A}" --arg b "${SUB_B}" '
@@ -141,7 +92,6 @@ cleanup() {
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
       --region "${REGION}" --force >/dev/null 2>&1
   fi
-  # Phase 8's out-of-band topic, should the destroy not have reached it.
   if [ -n "${RECREATED_TOPIC:-}" ]; then
     aws sns delete-topic --topic-arn "${RECREATED_TOPIC}" >/dev/null 2>&1
   fi
@@ -178,17 +128,14 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
+# Must follow the pre-run cleanup, which removes REVERT_DIR.
 REVERT_DIR="$(mktemp -d)"
 
-# The topic's live subscription endpoints, as the queue letters A / B / C,
-# sorted and space-joined. Any other endpoint prints as `?`.
 endpoints() {
   local out
   out="$(aws sns list-subscriptions-by-topic --topic-arn "${TOPIC_ARN}" \
     --query 'Subscriptions[].Endpoint' --output text)" || return 1
-  # `|| true`: grep exits 1 when the topic has no subscription, which under
-  # pipefail would fail this read instead of answering an empty set.
+  # `|| true`: grep exits 1 on no subscriptions, which pipefail would turn into a failed read.
   printf '%s\n' "${out}" | tr -s ' \t' '\n' | { grep -v -e '^$' -e '^None$' || true; } | while read -r e || [ -n "${e}" ]; do
     case "${e}" in
       "${QUEUE_A}") echo A ;;
@@ -198,8 +145,7 @@ endpoints() {
     esac
   done | sort | tr '\n' ' ' | sed 's/ $//'
 }
-# ListSubscriptionsByTopic lags an Unsubscribe, so the live set is polled (up
-# to 90 s) until it equals the wanted one; a different set after that fails.
+# ListSubscriptionsByTopic lags an Unsubscribe, so poll.
 expect_endpoints() { # usage: expect_endpoints <label> <want>
   local got="" i
   for i in $(seq 1 18); do
@@ -216,7 +162,6 @@ expect_endpoints() { # usage: expect_endpoints <label> <want>
   fi
   echo "    ok: $1 subscriptions [${got}]"
 }
-# The topic record's recorded baseline endpoints, as letters.
 baseline_endpoints() {
   local state
   state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || return 1
@@ -289,8 +234,6 @@ case "${STRANGER_SUB}" in arn:*) ;; *) echo "FAIL: premise: the out-of-band subs
 expect_endpoints "Phase 3 (out-of-band)" "A B C"
 run_drift
 expect_drift_rc 1 "Phase 3"
-# Sentinel: the drifted block must be the topic's, so a reworded report cannot
-# pass the endpoint greps below vacuously.
 if ! grep -q "(AWS::SNS::Topic)" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 3: no AWS::SNS::Topic drift block — the report wording drifted" >&2
   exit 1
@@ -352,9 +295,6 @@ grep -qF 'RedrivePolicy' "${DRIFT_LOG}" || { echo "FAIL: QueueB policy drift mis
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-2-before" "${STACK}" QueueA QueueB SubscriptionB || exit 1
 run_drift --revert -y
 revert_identity_verify "${REVERT_DIR}/revert-ids-2-before" "${REVERT_DIR}/revert-ids-2-after" 3 "${DRIFT_LOG}" || exit 1
-# go-to-k/cdkd#8573 recorded that an SNS subscription never writes a queue's
-# RedrivePolicy, so the revert restores it instead of refusing (it refused
-# under #8310 while the pair was unreviewed).
 expect_drift_rc 0 "Phase 3b (--revert)"
 if grep -F 'possible sibling writer AWS::SNS::Subscription' "${DRIFT_LOG}"; then
   echo "FAIL: QueueB's revert was refused for a subscription, which never writes RedrivePolicy (#8573)" >&2
@@ -388,9 +328,6 @@ case "${SUB_B}" in "${TOPIC_ARN}":?*) ;; *) echo "FAIL: SubscriptionB does not b
 run_drift
 expect_drift_rc 0 "Phase 6"
 
-# go-to-k/cdkd#6711: SNS keeps answering GetSubscriptionAttributes for a
-# subscription whose topic was deleted (or deleted and re-created under the
-# same name), while the topic no longer lists it; drift read it as clean.
 SUB_B_DELETED="SubscriptionB (AWS::SNS::Subscription) — DELETED outside cdkd"
 expect_sub_b_deleted() { # usage: expect_sub_b_deleted <phase label>
   expect_drift_rc 1 "$1"

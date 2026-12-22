@@ -7,35 +7,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 
-/**
- * Integ probe for go-to-k/cdkd#7019: `cdkd drift --revert` on an S3-destination
- * Firehose delivery stream failed whatever drifted (`Bucket ARN is required for
- * S3 destination`), because the read-back's empty placeholder blocks
- * (`S3BackupConfiguration: {}` and siblings) were sent back to
- * `UpdateDestination` as written.
- *
- * - `L2`: the CDK L2 `S3Bucket` destination (`ExtendedS3DestinationConfiguration`).
- * - `Legacy`: the L1 `S3DestinationConfiguration`, which AWS reads back in the
- *   ExtendedS3 shape too.
- * - `Processor`: a Lambda the verify script attaches to `L2` as a processor out
- *   of band, for the revert back to "no processing".
- *
- * `CDKD_TEST_DEST_SWITCH` (go-to-k/cdkd#7538): `extended` declares `Legacy`'s
- * destination as `ExtendedS3DestinationConfiguration` with the prefix
- * `switched/`, `back` as `S3DestinationConfiguration` again with `back/`.
- * CloudFormation updates either switch in place; the same stream must stay.
- * `none` declares no destination at all, which CloudFormation fails ("At
- * least one destination or source configuration update must be provided"),
- * so cdkd must refuse it and keep the `back/` destination.
- *
- * - `Source`: a one-shard Kinesis stream `LegacyRole` may read, for the verify
- *   script's out-of-band re-create of `Legacy` as a Kinesis-source stream
- *   (go-to-k/cdkd#8448).
- *
- * `CDKD_TEST_SPLUNK=1` (go-to-k/cdkd#7734) adds `Splunk` and `HttpEndpoint`,
- * a Splunk- and an HTTP-endpoint-destination stream backing up to the same
- * bucket.
- */
+/** CDKD_TEST_DEST_SWITCH=none deliberately declares no destination: cdkd must refuse that update. */
 export class DriftRevertFirehoseStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -83,10 +55,8 @@ export class DriftRevertFirehoseStack extends cdk.Stack {
     });
     legacy.node.addDependency(legacyRole);
 
-    // go-to-k/cdkd#7734: a Splunk stream, whose readback holds its S3 backup
-    // bucket as `S3DestinationDescription`. Firehose creates it against an
-    // unreachable HEC endpoint (measured 2026-12-05: ACTIVE, deliveries fail
-    // to the backup bucket). The token is a placeholder, not a credential.
+    // Firehose reaches ACTIVE against an unreachable HEC endpoint. The token is a placeholder, not
+    // a credential.
     if (process.env.CDKD_TEST_SPLUNK === '1') {
       const splunk = new firehose.CfnDeliveryStream(this, 'Splunk', {
         deliveryStreamType: 'DirectPut',
@@ -106,15 +76,12 @@ export class DriftRevertFirehoseStack extends cdk.Stack {
       });
       splunk.node.addDependency(legacyRole);
 
-      // go-to-k/cdkd#8848: the legacy S3 shape recorded without a snapshot; AWS
-      // reads it back as ExtendedS3.
       const bare = new firehose.CfnDeliveryStream(this, 'LegacyBare', {
         deliveryStreamType: 'DirectPut',
         s3DestinationConfiguration: { ...legacyDest, prefix: 'bare/' },
       });
       bare.node.addDependency(legacyRole);
 
-      // The HttpEndpoint readback dropped the S3 backup outright (same issue).
       const http = new firehose.CfnDeliveryStream(this, 'HttpEndpoint', {
         deliveryStreamType: 'DirectPut',
         httpEndpointDestinationConfiguration: {

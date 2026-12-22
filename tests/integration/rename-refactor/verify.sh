@@ -1,42 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd "logical-id rename refactor" structural integ.
-#
-# The daily refactor pattern: a queue, a table, and a lambda get their
-# construct ids (and thus logical ids) renamed in one deploy, while an events
-# Rule with a stable id keeps targeting the lambda. The deploy must create the
-# new generation, retarget the kept rule, and delete the old generation — and
-# a resource whose logical id is PINNED (overrideLogicalId) while only its
-# construct path changed (Metadata aws:cdk:path) must be a no-op, not an
-# update. Verified CLEAN live in bug-hunt sweep 17 (2026-07-21); this fixture
-# pins that behavior against regression.
-#
-# Phases:
-#   1. Deploy baseline (generation "a"). Assert the lambda's env wiring is
-#      real (invoke it), the rule targets it, and capture the pinned SSM
-#      parameter's Version.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (generation "b"). Assert: new
-#      queue/table/lambda exist with rewired references, the SAME rule now
-#      targets the new lambda, every old-generation resource is gone, and the
-#      pinned parameter's Version is UNCHANGED (metadata-only no-op).
-#   3. Destroy + assert everything (incl. the rule and the pinned parameter)
-#      is gone and the cdkd state file is removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -68,21 +32,16 @@ PFX="cdkd-rename-refactor"
 PARAM_NAME="/cdkd-integ/${PFX}/stable"
 RULE_NAME="${PFX}-tick"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# DynamoDB DeleteTable is ASYNC: right after a successful delete the table can
-# still describe as DELETING for a while. Accept GONE or DELETING as deleted;
-# any live status (ACTIVE / UPDATING) means the delete never happened.
+# DeleteTable is async, so DELETING counts as deleted; ACTIVE or UPDATING means the delete never
+# happened.
 assert_table_deleted() { # usage: assert_table_deleted <table-name> <context>
   local table="$1" ctx="$2" status
   if gone_probe aws dynamodb describe-table --table-name "${table}" --region "${REGION}"; then
     status="GONE"
   elif ! status="$(aws dynamodb describe-table --table-name "${table}" --region "${REGION}" \
       --query 'Table.TableStatus' --output text 2>&1)"; then
-    # TOCTOU: the table can vanish between gone_probe and this requery.
     grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${status}" \
       && status="GONE" \
       || { echo "FAIL: describe-table requery undetermined (${ctx}): ${status}" >&2; exit 1; }
@@ -115,8 +74,7 @@ cleanup() {
     [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${REGION}" >/dev/null 2>&1
     aws dynamodb delete-table --table-name "${PFX}-data-${gen}" --region "${REGION}" >/dev/null 2>&1
   done
-  # Resolve target ids dynamically -- hardcoding CDK's generated "Target0"
-  # would silently no-op if the id convention ever changes, leaking the rule.
+  # Resolve target ids dynamically: a hardcoded CDK "Target0" could silently leak the rule.
   target_ids="$(aws events list-targets-by-rule --rule "${RULE_NAME}" --region "${REGION}" --query 'Targets[].Id' --output text 2>/dev/null)"
   # shellcheck disable=SC2086 # word splitting of the id list is intentional
   [ -n "${target_ids}" ] && aws events remove-targets --rule "${RULE_NAME}" --ids ${target_ids} --region "${REGION}" >/dev/null 2>&1
@@ -153,7 +111,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy baseline (generation "a") -------------------------------
 echo "==> Phase 1: deploy baseline (generation a)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -174,7 +131,6 @@ if [ "${ENV_TABLE_P1}" != "${PFX}-data-a" ]; then
 fi
 echo "    handler-a env wired to queue-a + table-a"
 
-# Functional: the lambda actually runs and sees the wired env.
 aws lambda invoke --function-name "${PFX}-handler-a" --region "${REGION}" invoke-out.json >/dev/null
 if ! grep -q '"ok":true' invoke-out.json || ! grep -q "${PFX}-work-a" invoke-out.json; then
   echo "FAIL: handler-a invoke did not return the wired queue URL: $(cat invoke-out.json)" >&2
@@ -196,7 +152,6 @@ PARAM_VERSION_P1="$(aws ssm get-parameter --name "${PARAM_NAME}" --region "${REG
   --query 'Parameter.Version' --output text)"
 echo "    pinned parameter Version=${PARAM_VERSION_P1}"
 
-# --- Phase 2: rename refactor (generation "b") -------------------------------
 echo "==> Phase 2: re-deploy with renamed construct ids (generation b)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -225,8 +180,6 @@ if [ "${RULE_TARGET_P2}" != "${FN_ARN_B}" ]; then
   echo "FAIL: kept rule target expected ${FN_ARN_B}, got ${RULE_TARGET_P2}" >&2
   exit 1
 fi
-# Exactly ONE target: a retarget that ADDED the new ARN instead of replacing
-# would leave a stale handler-a target behind while Targets[0] still matches.
 RULE_TARGET_COUNT_P2="$(aws events list-targets-by-rule --rule "${RULE_NAME}" --region "${REGION}" \
   --query 'length(Targets)' --output text)"
 if [ "${RULE_TARGET_COUNT_P2}" != "1" ]; then
@@ -235,7 +188,6 @@ if [ "${RULE_TARGET_COUNT_P2}" != "1" ]; then
 fi
 echo "    kept rule ${RULE_NAME} retargeted to handler-b (single target)"
 
-# Old generation must be gone after the rename deploy.
 assert_gone "old lambda ${PFX}-handler-a still exists after rename" \
   aws lambda get-function --function-name "${PFX}-handler-a" --region "${REGION}"
 assert_gone "old queue ${PFX}-work-a still exists after rename" \
@@ -243,8 +195,6 @@ assert_gone "old queue ${PFX}-work-a still exists after rename" \
 assert_table_deleted "${PFX}-data-a" "after rename"
 echo "    old generation (handler-a / work-a / data-a) deleted"
 
-# The pinned-logical-id parameter saw only a Metadata aws:cdk:path change:
-# it must NOT have been updated (SSM increments Version on every put).
 PARAM_VERSION_P2="$(aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}" \
   --query 'Parameter.Version' --output text)"
 if [ "${PARAM_VERSION_P2}" != "${PARAM_VERSION_P1}" ]; then
@@ -253,7 +203,6 @@ if [ "${PARAM_VERSION_P2}" != "${PARAM_VERSION_P1}" ]; then
 fi
 echo "    pinned parameter untouched (Version ${PARAM_VERSION_P2}) — metadata-only no-op"
 
-# --- Phase 3: destroy --------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

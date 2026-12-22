@@ -5,12 +5,8 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
- * The network the journaled load balancer sits in, in its OWN stack: while the
- * orphan stands it holds ENIs in these subnets and this security group, so a
- * destroy of a stack that also owned them would retry their deletes until the
- * orphan went. `verify.sh` reads the outputs from state and hands them to
- * {@link JournaledOrphanStack} as `ORPHAN_SUBNETS` / `ORPHAN_SECURITY_GROUP`.
- *
+ * The network is its OWN stack: the orphan LB holds ENIs in it, which would block destroying a
+ * stack that owned both.
  * covers: AWS::EC2::VPC
  * covers: AWS::EC2::Subnet
  * covers: AWS::EC2::SecurityGroup
@@ -42,24 +38,8 @@ export class JournaledOrphanNetStack extends cdk.Stack {
 }
 
 /**
- * go-to-k/cdkd#4678: a deletion-protected load balancer that only the rollback
- * journal records, which `cdkd destroy --remove-protection` must clear.
- *
- * With `ORPHAN_SUBNETS` set, `OrphanLb`'s CREATE fails AFTER AWS made it and
- * its cleanup cannot delete it: `deletion_protection.enabled` is applied
- * first, then the malformed enforce flag fails `SetSecurityGroups`, and the
- * cleanup's `DeleteLoadBalancer` is refused by that protection. The create
- * journals the ARN as a proven orphan (`physicalIdRecoveredFromError`).
- * `Anchor` is created BEFORE it, so the `--no-rollback` deploy leaves a state
- * record for the destroy to start from.
- *
- * With `COMPLETED_LB=1` as well, the stack instead holds `CompletedLb`, a
- * deletion-protected load balancer whose CREATE COMPLETES, and `FailLater`,
- * which waits on it and is refused by SSM (its value does not match its own
- * `AllowedPattern`). The `--no-rollback` deploy then leaves the load balancer
- * in state as a completed CREATE the rollback journal reverts, the case
- * `cdkd rollback --remove-protection` must delete.
- *
+ * OrphanLb's CREATE must fail after AWS made it: deletion protection applies first, then the
+ * malformed enforce flag fails SetSecurityGroups.
  * covers: AWS::ElasticLoadBalancingV2::LoadBalancer
  * covers: AWS::SSM::Parameter
  */
@@ -108,15 +88,10 @@ export class JournaledOrphanStack extends cdk.Stack {
   }
 }
 
-/**
- * The nested child of {@link JournaledOrphanNestedStack}. Always `ChildAnchor`;
- * with `NESTED_LB=1` (and `ORPHAN_SUBNETS`) also `NestedLb`, a
- * deletion-protected load balancer whose CREATE completes in the child.
- */
 class ProtectedLbChild extends cdk.NestedStack {
   constructor(scope: Construct, id: string, props?: cdk.NestedStackProps) {
     super(scope, id, props);
-    // Pin the row's logical id so the child state key is `<Parent>~Child`.
+    // Pin the logical id so the child state key is `<Parent>~Child`.
     (this.nestedStackResource as cdk.CfnResource).overrideLogicalId('Child');
 
     const anchor = new ssm.CfnParameter(this, 'ChildAnchor', {
@@ -137,20 +112,7 @@ class ProtectedLbChild extends cdk.NestedStack {
   }
 }
 
-/**
- * go-to-k/cdkd#4703: a deletion-protected load balancer the failed deploy
- * created inside an EXISTING nested stack, which `cdkd rollback
- * --remove-protection` must delete when it reverts that child.
- *
- * Deployed first without `NESTED_LB`, so `Child` exists. With `NESTED_LB=1`
- * the child's update creates `NestedLb` and completes, then `FailLater`, which
- * waits on the `Child` row, is refused by SSM (its value does not match its
- * own `AllowedPattern`). The `--no-rollback` deploy leaves the parent's journal
- * holding the row's completed UPDATE and the child's journal holding
- * `NestedLb`'s completed CREATE, which the rollback reverts.
- *
- * covers: AWS::CloudFormation::Stack
- */
+/** covers: AWS::CloudFormation::Stack */
 export class JournaledOrphanNestedStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

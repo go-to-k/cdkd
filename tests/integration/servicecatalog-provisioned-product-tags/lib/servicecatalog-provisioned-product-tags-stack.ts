@@ -3,7 +3,6 @@ import * as servicecatalog from 'aws-cdk-lib/aws-servicecatalog';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 
-/** The product's template: one SNS topic named by parameter P1. */
 class TopicProduct extends servicecatalog.ProductStack {
   constructor(scope: Construct, id: string) {
     super(scope, id);
@@ -15,28 +14,6 @@ class TopicProduct extends servicecatalog.ProductStack {
 type Tag = { key: string; value: string };
 
 /**
- * Tags changes on Service Catalog provisioned products (issue #8180).
- *
- * Cloud Control's update handler for
- * `AWS::ServiceCatalog::CloudFormationProvisionedProduct` never sends a tag
- * removal, and a tag change Service Catalog refuses was kept silently while
- * the record claimed the new tags. It does apply a change under the ALLOWED
- * constraint (PpAllowed below is a regression check). cdkd now sends
- * `UpdateProvisionedProduct` with the declared tags after the update, as
- * CloudFormation does.
- *
- * Two products from the same template, one portfolio:
- * - `PpAllowed` launches the product with a `RESOURCE_UPDATE` constraint
- *   (`TagUpdateOnProvisionedProduct: ALLOWED`), so a tag change applies.
- * - `PpPlain` launches the product without one. Service Catalog refuses a tag
- *   change there ("Tag updates not permitted"); CloudFormation then leaves the
- *   tags as they were, and so does cdkd, with a warning.
- *
- * `CDKD_TEST_PHASE`: unset = tags k1=v1 on both; `change` = Allowed k1=v2 +
- * k2=v2, Plain k1=v2; `remove` = no Tags on either.
- * `CDKD_INTEG_PRINCIPAL_ARN` (set by verify.sh): the IAM principal allowed to
- * launch the products (the deploying identity).
- *
  * covers: AWS::ServiceCatalog::CloudFormationProvisionedProduct
  * covers: AWS::ServiceCatalog::ResourceUpdateConstraint
  * covers: AWS::ServiceCatalog::PortfolioPrincipalAssociation

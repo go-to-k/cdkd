@@ -1,120 +1,38 @@
 /**
- * Every combined removal that drops a targeted reset one of its members
- * sends when removed alone (go-to-k/cdkd#7683, the shape of #7677: SNS kept
- * a subscription's hidden `FilterPolicyScope` because `update()` skipped its
- * reset whenever `FilterPolicy` was removed in the same update). The wire
- * harness's `probe()` finds them (`combinedRemovals` in
- * `sdk-wire-harness.ts`), and `describeWireCases` fails on a pair this file
- * does not list, on a member a listed pair skips beyond what its row pins
- * (`skips`), and on a row or pinned member no bag skips any more.
- *
- * The population (go-to-k/cdkd#8241, `combinedPartners`): B is every member,
- * top-level or nested, whose solo removal sends something; A is each other
- * member of B's struct and of every struct enclosing it, and all other
- * members of B's struct at once (`<struct>.{others}`).
- *
- * Plain wire equality cannot find this: an API taking the whole resource in
- * one request (Lambda `UpdateFunctionConfiguration`, AppSync, Pipes) rightly
- * sends the same request for "remove A and B" as for "remove A from a bag
- * that never had B", because it resets an omitted field. So the check looks
- * for what B's removal TARGETS (`skippedResetUnits`): the request members
- * (`command location value`) B's solo removal adds, minus A's own values.
- * What the removal of A alone sends too is owed once, not twice, and each
- * request of B's solo removal must have its own members sent together by
- * one combined request. A whole request that relies on omission adds
- * nothing of its own; a reset call or an explicit reset value does. A pair
- * is flagged only when the combined removal lacks one of those members.
- *
- * - A NEW pair: decide whether skipping B's reset beside A's removal is
- *   right. Where CloudFormation resets B on the combined removal (measure it:
- *   set both, deploy with both removed, read B's live value), send the reset;
- *   the pair then leaves the population. Where skipping B's reset is right,
- *   cite the issue or PR carrying that measurement or decision (`#<n>`).
- *   Where the skipped members are not B's reset at all (A's own call or
- *   patch operation, whose members do not change with A's values, or an
- *   option of a call A's removal no longer makes), write `by design: <why>`.
- *   Either way the row pins the skipped members (`skips`, as the failure
- *   prints them), so a later change skipping another member fails.
- * - `UNMEASURED_COMBINED` marks the rows that predate this check. Never add
- *   one: `MAX_COMBINED_UNMEASURED` is their exact count, pinned in
- *   `sdk-wire-combined-removals.test.ts`, and only goes down.
- *
- * Bounds: B among the members whose solo removal sends something, A among
- * the members the update path reaches (not create-only) that the schema does
- * not require (the top level's `required`, or the nested `required` at A's
- * struct); a list's elements are never A (its writer replaces the list);
- * only the template-update path. Members are compared with list indices
- * dropped, so a reset moved to another position (a patch operation after
- * A's) counts. A pair is not probed where a removal run throws, or where the
- * combined removal re-creates the resource (`wasReplaced`: the new one never
- * held B). A B whose removal sends nothing beyond what two other changes
- * near it send with B absent throughout (`sendsNoResetOfItsOwn`: a
- * whole-resource or whole-field request relying on omission), and that
- * never sends its own member while the template omits it (an explicit
- * default keeps every pair), is paired with its own struct's members only: a default its request re-sends with every
- * change can still be dropped beside a sibling's removal (#7677), but a
- * skip conditioned on an enclosing struct's member is not seen for it.
- * Pairs are formed within one bag: two members no single bag carries
- * together are never paired, and a list index is keyed `*`, so the same
- * pair in two list elements shares one row. A reset that A's removal sends ANYWAY (the same members and
- * values) is owed once, not twice: the combined removal must still send it.
- * One whose members change with A's values is taken for A's own, as is one
- * whose list position moves when A's values change (a reset after an entry
- * A's variation drops: compared by index, it is taken for A's own too). So a
- * reset whose VALUE derives from A's is taken for A's own and not seen. A
- * serialized JSON document's members are members too (`{json}` in a
- * location), so A's and B's parts of one document compare apart. The
- * request-identity check is per request, not per list entry.
- * What the single-removal verdicts already account for is not flagged
- * (`unexplained`): a member riding a call A's removal never makes, A's own
- * empty value, a kept member re-shaped. A member of A's own list entry (a
- * patch re-asserted under a new key) is a row, not derived: what an entry
- * member means is the landing tracer's to say, not a name match.
+ * New pair: send B's reset if CloudFormation resets B there; else record `#<n>` or `by design:
+ * <why>`. Never add `UNMEASURED_COMBINED` rows.
  */
 
-/** The legacy marker: a flagged pair with no measurement cited yet. */
 export const UNMEASURED_COMBINED = 'unmeasured';
 
-/** The prefix of a row whose skipped members are not B's reset, with the reason. */
 export const BY_DESIGN = 'by design: ';
 
-/**
- * The issue or PR carrying the measurement or decision, a `by design:
- * <reason>` row, or the legacy marker.
- */
 export type CombinedEvidence =
   | `#${number}`
   | `${typeof BY_DESIGN}${string}`
   | typeof UNMEASURED_COMBINED;
 
-/** A ledger row: why the pair skips, and exactly the members it skips. */
 export interface CombinedRow {
   evidence: CombinedEvidence;
   /**
-   * The skipped members (`skippedResetUnits`), a multiset: each member as
-   * many times as the bag skipping it most often skips it.
+   * A multiset: each member is listed as many times as it is skipped by the bag that skips it most
+   * often.
    */
   skips: readonly string[];
 }
 
-/** Exactly the number of `UNMEASURED_COMBINED` rows below; only ever lowered. */
+/** Exactly the number of `UNMEASURED_COMBINED` rows; only ever lowered. */
 export const MAX_COMBINED_UNMEASURED = 0;
 
-/** This file, as a failure message names it. */
 export const COMBINED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-combined-removals.ts';
 
-/** A member path as a ledger key spells it: dotted, list indices as `*`. */
 const memberLabel = (path: ReadonlyArray<string | number>): string =>
   path.map((seg) => (typeof seg === 'number' ? '*' : seg)).join('.');
 
-/** The A side of a key that removes every other member of B's struct (`combinedPartners`). */
 export const ALL_OTHERS = '{others}';
 
 /**
- * The ledger key of removing `a` (one member, or every other member of
- * `b`'s struct) together with `b`, `b`'s reset being the one skipped:
- * `<A>+<B>`, each a dotted path with list indices as `*` (a top-level pair
- * reads `FilterPolicy+FilterPolicyScope`), the struct-wide A as
+ * `<A>+<B>`, where B's reset is the one skipped; list indices are `*`, and a struct-wide A is
  * `<struct>.{others}`.
  */
 export function combinedRemovalKey(
@@ -126,10 +44,6 @@ export function combinedRemovalKey(
   return `${left}+${memberLabel(b)}`;
 }
 
-/**
- * Every leaf of a JSON value as `location value` (an empty container is a
- * leaf); list indices as `*` unless `indexed`.
- */
 function leaves(
   value: unknown,
   prefix: (string | number)[],
@@ -141,16 +55,12 @@ function leaves(
   } else if (value !== null && typeof value === 'object' && Object.keys(value).length > 0) {
     for (const [k, v] of Object.entries(value)) leaves(v, [...prefix, k], out, indexed);
   } else if (typeof value === 'string' && /^\s*[[{]/.test(value) && parsesToContainer(value)) {
-    // A serialized JSON document (a policy, an attribute value): its members
-    // are members too, so A's part and B's part of one document compare
-    // apart (go-to-k/cdkd#8241).
     leaves(JSON.parse(value) as unknown, [...prefix, DOCUMENT], out, indexed);
   } else {
     out.push(`${JSON.stringify(prefix)}\t${JSON.stringify(value)}`);
   }
 }
 
-/** The location segment that opens a serialized JSON document's members. */
 const DOCUMENT = '{json}';
 
 function parsesToContainer(text: string): boolean {
@@ -162,10 +72,8 @@ function parsesToContainer(text: string): boolean {
   }
 }
 
-/** A multiset of request members, `command<TAB>location<TAB>value` -> count. */
 type Units = Map<string, number>;
 
-/** A run's `[command, input]` lines (`inputsOfOutcome`) as request members. */
 export function requestUnits(inputs: readonly string[], indexed = false): Units {
   const units: Units = new Map();
   for (const line of inputs) {
@@ -181,11 +89,9 @@ function add(units: Units, unit: string, n: number): void {
   units.set(unit, (units.get(unit) ?? 0) + n);
 }
 
-/** Indexed members with their list indices as `*`. */
 function unindexed(units: Units): Units {
   const out: Units = new Map();
   for (const [unit, n] of units) {
-    // A tab inside JSON is escaped, so the three fields split cleanly.
     const [command, location, value] = unit.split('\t') as [string, string, string];
     const starred = (JSON.parse(location) as (string | number)[]).map((s) =>
       typeof s === 'number' ? '*' : s
@@ -195,10 +101,8 @@ function unindexed(units: Units): Units {
   return out;
 }
 
-/** How many members a multiset holds. */
 const total = (units: Units): number => [...units.values()].reduce((a, b) => a + b, 0);
 
-/** `a` minus `b`, as multisets. */
 function minus(a: Units, b: Units): Units {
   const out: Units = new Map();
   for (const [unit, n] of a) {
@@ -208,16 +112,6 @@ function minus(a: Units, b: Units): Units {
   return out;
 }
 
-/**
- * Whether B's solo removal (`soloRemoved`) sends nothing beyond what an
- * update with B absent on both sides sends anyway (`unrelated`: two such
- * updates, each varying another leaf, so each sends every member except the
- * one it varies): a whole-resource request relying on omission, or a
- * default re-sent with every change. Such a B is paired with its own
- * struct's members only (go-to-k/cdkd#8241), which keeps a sibling-gated
- * skip of that default (#7677) in sight and drops the costly enclosing-struct
- * pairs.
- */
 export function sendsNoResetOfItsOwn(
   soloRemoved: readonly string[],
   unrelated: readonly (readonly string[])[]
@@ -230,11 +124,8 @@ export function sendsNoResetOfItsOwn(
 }
 
 /**
- * Whether any request sends a member named `name` (`memberKey` form) at any
- * location, containers and serialized JSON documents included. The cost cut
- * never applies to a B whose removal does (an explicit default): matched by
- * name alone, since the wire may wrap or rename B's struct, and a false
- * match only costs runtime, never a pair.
+ * Matched by name alone since the wire may wrap or rename B's struct; a false match only costs
+ * runtime, never a pair.
  */
 export function sendsMemberNamed(inputs: readonly string[], name: string): boolean {
   const named = (v: unknown): boolean => {
@@ -244,47 +135,37 @@ export function sendsMemberNamed(inputs: readonly string[], name: string): boole
     // A key/value-pair API names the member in a value (`AttributeName`).
     if (typeof v === 'string') return memberKey(v) === name;
     if (v === null || typeof v !== 'object') return false;
-    // A list's elements are not members; every key of an object is, a map
-    // key spelling a number (`ResponseParameters['200']`) included.
     if (Array.isArray(v)) return v.some(named);
     return Object.entries(v).some(([k, x]) => memberKey(k) === name || named(x));
   };
   return inputs.some((line) => named((JSON.parse(line) as [string, unknown])[1]));
 }
 
-/** The command inputs of the five `update(next, prev)` runs a pair compares. */
 export interface CombinedRuns {
   /** `update(full - B, full)`: B removed alone. */
   soloRemoved: readonly string[];
   /** `update(full - B, full - B)`: B never declared. */
   soloKept: readonly string[];
-  /** `soloRemoved` with A's scalar leaves varied on both sides: A unchanged, its values not. */
+  /** `soloRemoved` with A's scalar leaves varied on both sides. */
   soloVaried: readonly string[];
   /** `update(full - A - B, full)`: A and B removed together. */
   combinedRemoved: readonly string[];
   /** `update(full - A - B, full - B)`: A removed alone, from a bag that never had B. */
   combinedKept: readonly string[];
-  /** `full - A - B`, the template of the combined removal: its scalar leaves are kept, not reset. */
   combinedBag?: unknown;
-  /** B's path in the bag: its struct and its name scope the derived verdicts. */
   b?: ReadonlyArray<string | number>;
-  /** B's registered wire renames (`sdk-wire-member-renames.ts`), spelled as the wire does. */
   bWireNames?: readonly string[];
-  /** A's paths (one, or every other member of B's struct). */
   a?: ReadonlyArray<ReadonlyArray<string | number>>;
   /**
-   * `update(full - A - B, full - A)`: B removed from a bag that never had A.
-   * Run only for a pair already flagged; without it no member is taken for
-   * an option of A's call.
+   * `update(full - A - B, full - A)`: B removed from a bag that never had A; run only for an
+   * already flagged pair.
    */
   soloWithoutA?: readonly string[];
 }
 
 /**
- * The scalar members directly in B's struct in the combined template, as
- * `<memberKey>\t<value>`, the value as a string (a template spells `"5000"`
- * where the wire sends `5000`). Only B's own struct: a same-named leaf
- * elsewhere in the template is not the member that moved.
+ * Only B's own struct: a same-named leaf elsewhere is not the moved member. Values are strings: a
+ * template spells `"5000"` for a wire `5000`.
  */
 function keptSiblings(runs: CombinedRuns): Set<string> {
   const out = new Set<string>();
@@ -301,37 +182,14 @@ function keptSiblings(runs: CombinedRuns): Set<string> {
   return out;
 }
 
-/** A member name as both a template and an SDK spell it: case and separators dropped. */
 const memberKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/**
- * The skipped members whose absence the single-removal verdicts already
- * account for (go-to-k/cdkd#8241), dropped from `missing`: what is left is
- * a member of B's reset the combined removal does not send.
- *
- * - A's call: the member rides the same request as one of A's values (an
- *   attribute's `Value` beside its `Key`, a policy's lockout flag), A's
- *   removal makes no request of that command at all, with B or without it
- *   (its own verdict is the removal-reset ledger's), and B's removal from a
- *   bag that never had A makes none either (`soloWithoutA`): B needs the
- *   call only for A.
- * - A's own value: an empty container (`{}` / `[]`, which no variation can
- *   vary) named like A, under no member named like B, that B's removal from
- *   a bag without A does not send.
- * - A kept member re-shaped: the value is one a scalar member directly in
- *   B's struct still declares in the combined template, and the combined
- *   removal sends that member name and value at another location (a
- *   lifecycle filter's remaining member moved out of `And`). Never a member
- *   under one named like B.
- */
 function unexplained(missing: Units, runs: CombinedRuns): Units {
   const split = (unit: string) => unit.split('\t') as [string, string, string];
   const sent = requestUnits(runs.combinedRemoved);
-  // The commands either removal of A sends: with B (combined) or without it.
   const sentCommands = new Set(
     [...sent.keys(), ...requestUnits(runs.combinedKept).keys()].map((u) => split(u)[0])
   );
-  // Each solo-removal leaf (indexed) -> its unit (indices as `*`).
   const leavesOf = (line: string): Map<string, string> => {
     const [command, input] = JSON.parse(line) as [string, unknown];
     const out: string[] = [];
@@ -347,7 +205,6 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
     );
   };
   const solo = runs.soloRemoved.map(leavesOf);
-  // The solo removal's requests that carry A's values: those its variation changes.
   const aRequests = new Set<number>();
   if (runs.soloRemoved.length === runs.soloVaried.length) {
     runs.soloVaried.forEach((line, i) => {
@@ -359,16 +216,13 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
   const aNames = new Set(
     (runs.a ?? []).map((path) => memberKey(String(path[path.length - 1])))
   );
-  // B's names on the wire: its own, plus every registered rename.
   const bNames = new Set(
     [...(runs.b === undefined ? [] : [String(runs.b[runs.b.length - 1])]), ...(runs.bWireNames ?? [])].map(
       memberKey
     )
   );
   const isB = (seg: string | number): boolean => typeof seg === 'string' && bNames.has(memberKey(seg));
-  // What B's removal from a bag without A sends: what B needs on its own.
   const bAlone = runs.soloWithoutA === undefined ? undefined : requestUnits(runs.soloWithoutA);
-  // Commands B's removal sends from a bag that never had A: B's own need.
   const bAloneCommands =
     runs.soloWithoutA === undefined
       ? undefined
@@ -386,8 +240,6 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
       !bAloneCommands.has(command) &&
       !sentCommands.has(command) &&
       at.some((i) => aRequests.has(i));
-    // Moved, not reset: never under B, and the combined removal sends the
-    // same member name and value at another location.
     const segments = JSON.parse(location) as (string | number)[];
     const underB = segments.some(isB);
     const reshaped =
@@ -402,9 +254,6 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
         );
         return s2.length > 0 && memberKey(s2[s2.length - 1]!) === name;
       });
-    // A's own empty value: an empty container (which no variation can vary)
-    // named like A, under no member named like B, that B's removal from a
-    // bag without A does not send.
     const ofAName =
       name !== undefined &&
       aNames.has(name) &&
@@ -419,24 +268,10 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
   return out;
 }
 
-/**
- * The request members B's solo removal targets that the combined removal
- * lacks (`command location value`, one per missing occurrence); empty when
- * the combined removal sends B's reset, or B's removal targets nothing.
- *
- * B's solo removal adds what `soloRemoved` sends over `soloKept`. Where that
- * is a whole-resource request the kept side never sends, it also carries A's
- * values and the rest of the resource, so two parts are taken out: A's own
- * members (those that change when A's values change, `soloVaried`), and
- * whatever the removal of A alone sends anyway (`combinedKept`). An explicit
- * reset value or call is what is left. What A's removal alone sends too is
- * not owed twice, but it is owed once: the combined removal must still send
- * it.
- */
 export function skippedResetUnits(runs: CombinedRuns): string[] {
   const removed = requestUnits(runs.soloRemoved);
-  // By index: a list of enum values each varied to the next holds the same
-  // values, in other positions.
+  // Compare by index: enum list values each varied to the next hold the same values in other
+  // positions.
   const ofA = unindexed(
     minus(requestUnits(runs.soloRemoved, true), requestUnits(runs.soloVaried, true))
   );
@@ -444,16 +279,13 @@ export function skippedResetUnits(runs: CombinedRuns): string[] {
   const own = minus(minus(removed, requestUnits(runs.soloKept)), ofA);
   const targeted = minus(own, kept);
   const combined = minus(requestUnits(runs.combinedRemoved), kept);
-  // A reset A's removal sends too still has to be sent once both are removed
-  // (go-to-k/cdkd#8241): a rebuild either removal triggers alone is skipped
-  // when the two together trigger neither.
+  // A reset A's removal also sends is still owed once: a rebuild either removal triggers alone may
+  // be skipped when both are removed.
   const shared = minus(own, targeted);
   const missing = minus(targeted, combined);
   for (const [unit, n] of minus(shared, requestUnits(runs.combinedRemoved))) add(missing, unit, n);
-  // Request identity: each request of B's solo removal must have its own
-  // members sent TOGETHER by one combined request. Two resets of one value
-  // (two role ARNs reset to '') are otherwise one unit, and a combined
-  // removal sending the value once passes for both.
+  // Each solo request's members must be sent together by one combined request, or two resets of
+  // one value pass when it is sent once.
   const combinedLines = runs.combinedRemoved.map((line) => requestUnits([line]));
   for (const line of runs.soloRemoved) {
     const lineOwn = new Map<string, number>();
@@ -474,19 +306,12 @@ export function skippedResetUnits(runs: CombinedRuns): string[] {
   );
 }
 
-/** How many times each member occurs in `units`. */
 function counted(units: readonly string[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const unit of units) out.set(unit, (out.get(unit) ?? 0) + 1);
   return out;
 }
 
-/**
- * The flagged pairs of `resourceType` this file does not account for: a pair
- * with no row (all its members), or a row's pair skipping a member more times
- * than the row pins it (each surplus occurrence). `skips` is a multiset: a
- * member pinned once and skipped twice is a second skip.
- */
 export function unpinnedCombinedRemovals(
   resourceType: string,
   flagged: Readonly<Record<string, readonly string[]>>
@@ -503,10 +328,6 @@ export function unpinnedCombinedRemovals(
   return out;
 }
 
-/**
- * Fold one bag's flagged pairs into `seen`: per pair, each member's highest
- * count in any one bag.
- */
 export function noteCombinedRemovals(
   seen: Map<string, Map<string, number>>,
   flagged: Readonly<Record<string, readonly string[]>>
@@ -518,11 +339,6 @@ export function noteCombinedRemovals(
   }
 }
 
-/**
- * The rows of `resourceType` no bag needs any more, given each pair's member
- * counts (`noteCombinedRemovals`): a row whose pair nobody flags (all its
- * pins), or pinned occurrences no bag reaches.
- */
 export function staleCombinedRemovals(
   resourceType: string,
   seen: ReadonlyMap<string, ReadonlyMap<string, number>>
@@ -540,7 +356,6 @@ export function staleCombinedRemovals(
   return out;
 }
 
-/** The failure for flagged pairs of `resourceType` this file does not account for. */
 export function unrecordedCombinedRemovalMessage(
   resourceType: string,
   flagged: Readonly<Record<string, readonly string[]>>
@@ -558,7 +373,6 @@ export function unrecordedCombinedRemovalMessage(
   );
 }
 
-/** Resource type -> `<A>+<B>` -> why B's reset is skipped beside A's removal, and what is. */
 export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
   'AWS::Route53::RecordSetGroup': {
     'RecordSets.*.{others}+RecordSets.*.MultiValueAnswer': {
@@ -916,9 +730,6 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
     },
   },
   'AWS::CodeBuild::Project': {
-    // Visibility and ResourceAccessRole ride one UpdateProjectVisibility; the
-    // skipped member is the partner's own value, which the struct-wide
-    // variation cannot strip (a refused variation strips nothing).
     '{others}+Visibility': {
       evidence: `${BY_DESIGN}the skipped resourceAccessRole is the removed ResourceAccessRole's own value, sent beside the visibility reset`,
       skips: ['UpdateProjectVisibilityCommand ["resourceAccessRole"] "arn:aws:iam::123456789012:role/cb"'],
@@ -929,8 +740,6 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
     },
   },
   'AWS::DynamoDB::GlobalTable': {
-    // The replica stream's tags live on the stream ARN; the removed
-    // StreamSpecification disables the stream (#7538), leaving none to untag.
     'StreamSpecification+Replicas.*.ReplicaStreamSpecification': {
       evidence: `${BY_DESIGN}the removed StreamSpecification disables the stream, so no stream is left to untag`,
       skips: [
@@ -949,10 +758,8 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
     },
   },
   'AWS::DynamoDB::Table': {
-    // Both ceilings removed while the block stays (`OnDemandThroughput: {}`):
-    // a declared block with no readable member is not a removal statement,
-    // so neither `-1` is sent (`onDemandCeilingRemovals`, decided in #3401's
-    // code review, finding 4). Removing the whole block resets both.
+    // A declared block with no readable member (`OnDemandThroughput: {}`) is not a removal, so
+    // neither `-1` is sent.
     'OnDemandThroughput.MaxReadRequestUnits+OnDemandThroughput.MaxWriteRequestUnits': {
       evidence: '#3401',
       skips: ['UpdateTableCommand ["OnDemandThroughput","MaxWriteRequestUnits"] -1'],

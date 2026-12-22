@@ -5,17 +5,6 @@ import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 
-/**
- * Integ probe for go-to-k/cdkd#7027, #7028 and #7029: `cdkd drift --revert`
- * after an unrelated out-of-band change failed on each of these, because the
- * read-back's placeholders for members AWS reports none of were sent back:
- *
- * - `Api` (no `logConfig`): `LogConfig: {}` -> `cloudWatchLogsRoleArn is invalid`.
- * - `Job` (worker-type capacity, no execution class / maintenance window /
- *   security configuration / notification): `''` and `0` placeholders refused,
- *   then the computed `MaxCapacity` / `AllocatedCapacity` beside the workers.
- * - `Trigger` (`ON_DEMAND`): `EventBatchingCondition: {}` -> `BatchSize` 0 refused.
- */
 export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

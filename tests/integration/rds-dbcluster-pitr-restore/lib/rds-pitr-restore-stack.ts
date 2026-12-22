@@ -3,34 +3,6 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as rds from 'aws-cdk-lib/aws-rds';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#5639: `AWS::RDS::DBCluster` restored to a point in time through
- * cdkd's SDK route (`SourceDBClusterIdentifier`, `RestoreToTime`,
- * `RestoreType`, `UseLatestRestorableTime`).
- *
- * - `Source` is an Aurora PostgreSQL Serverless v2 cluster with no instance
- *   (it restores in minutes) and master user `cdkdadmin`.
- * - CDKD_TEST_RESTORE=true adds `PitrCluster`, restored from `Source` at its
- *   latest restorable time; with CDKD_TEST_RESTORE_TIME set (verify.sh passes
- *   the source's latest restorable time), `TimeCluster` too, restored to that
- *   time. Each declares a MasterUsername the restore cannot set (each keeps
- *   the source's), members the restore call carries (Port, CopyTagsToSnapshot,
- *   the scaling block) and members only CloudFormation's follow-up
- *   ModifyDBCluster carries (a parameter group of the fixture's own, so the
- *   default a restore takes cannot pass for it, the retention, the backup
- *   window, the Data API flag). `TimeCluster` declares no retention: the
- *   follow-up sends 1, as CloudFormation's `ModelAdapter.setDefaults` fills it,
- *   where the source holds 3.
- * - CDKD_TEST_RESTORE=true also adds `IdCluster`, restored at the latest time
- *   from `Source` named by its resource id (`SourceDbClusterResourceId`), and,
- *   with CDKD_TEST_SNAPSHOT_ID set (verify.sh takes a manual snapshot of
- *   `Source`), `SnapCluster`, restored from that snapshot (`SnapshotIdentifier`).
- *   Each declares the same kinds of members as `PitrCluster`.
- * - CDKD_TEST_UPDATE=true: `PitrCluster`'s `BackupRetentionPeriod` 5 -> 6, in
- *   place.
- *
- * Fixed names so verify.sh can read them back.
- */
 export class RdsPitrRestoreStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -39,7 +11,6 @@ export class RdsPitrRestoreStack extends cdk.Stack {
     const restoreTime = process.env.CDKD_TEST_RESTORE_TIME;
     const snapshotId = process.env.CDKD_TEST_SNAPSHOT_ID;
 
-    // 2 AZs, public subnets, no NAT: nothing connects to the clusters.
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 2,
       natGateways: 0,
@@ -82,26 +53,24 @@ export class RdsPitrRestoreStack extends cdk.Stack {
       sourceDbClusterIdentifier: source.ref,
       useLatestRestorableTime: true,
       restoreType: 'full-copy',
-      // A restore keeps the source's user name; cdkd warns, as CloudFormation ignores it.
+      // Deliberately differs from the source: a restore keeps the source's user name, and cdkd
+      // warns.
       masterUsername: 'otheradmin',
       dbSubnetGroupName: subnetGroup.ref,
-      // On the restore call.
       port: 5434,
       copyTagsToSnapshot: true,
       serverlessV2ScalingConfiguration: { minCapacity: 0.5, maxCapacity: 1 },
-      // On the follow-up ModifyDBCluster.
       dbClusterParameterGroupName: params.ref,
       backupRetentionPeriod: isUpdate ? 6 : 5,
       preferredBackupWindow: '05:00-05:30',
-      // Declared so RDS's randomly assigned maintenance window can never
-      // overlap the backup window, which fails the follow-up ModifyDBCluster.
+      // Declared so RDS's random maintenance window cannot overlap the backup window, which fails
+      // the follow-up ModifyDBCluster.
       preferredMaintenanceWindow: 'sun:10:00-sun:10:30',
       enableHttpEndpoint: true,
       deletionProtection: false,
     });
     pitr.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // go-to-k/cdkd#5639: the source named by its resource id.
     const byId = new rds.CfnDBCluster(this, 'IdCluster', {
       dbClusterIdentifier: 'cdkd-integ-rds-pitr-id-5639',
       engine: 'aurora-postgresql',
@@ -117,7 +86,6 @@ export class RdsPitrRestoreStack extends cdk.Stack {
     });
     byId.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // go-to-k/cdkd#5639: a manual snapshot of the source, taken by verify.sh.
     if (snapshotId !== undefined && snapshotId !== '') {
       const snap = new rds.CfnDBCluster(this, 'SnapCluster', {
         dbClusterIdentifier: 'cdkd-integ-rds-pitr-snap-5639',
@@ -126,15 +94,14 @@ export class RdsPitrRestoreStack extends cdk.Stack {
         snapshotIdentifier: snapshotId,
         masterUsername: 'otheradmin',
         dbSubnetGroupName: subnetGroup.ref,
-        // On the restore call.
         port: 5435,
         copyTagsToSnapshot: true,
         dbClusterParameterGroupName: params.ref,
         serverlessV2ScalingConfiguration: { minCapacity: 0.5, maxCapacity: 1 },
-        // On the follow-up ModifyDBCluster only.
         backupRetentionPeriod: 4,
         preferredBackupWindow: '06:00-06:30',
-        // See PitrCluster: keeps the assigned maintenance window off the backup window.
+        // Keeps RDS's random maintenance window off the backup window, which would fail the
+        // ModifyDBCluster.
         preferredMaintenanceWindow: 'sun:10:00-sun:10:30',
         deletionProtection: false,
       });

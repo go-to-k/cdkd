@@ -12,54 +12,8 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 
 /**
- * Two V2 CodePipelines whose Cloud Control read model holds empty lists the
- * template never declares (issue #8078).
- *
- * `AWS::CodePipeline::Pipeline` goes through Cloud Control, which applies an
- * update patch on top of the model its read handler returns. A V2 pipeline's
- * model spells the trigger lists the template leaves out as `[]`
- * (`GitConfiguration.PullRequest`, `Push[].Branches.Excludes`), and
- * `UpdatePipeline` refuses an empty list ("Member must have length greater
- * than or equal to 1"), so every update failed, where CloudFormation applies
- * it.
- *
- * - `Trig1` declares the minimal CodeStarSourceConnection trigger (push to
- *   `main`).
- * - `NoTrig` declares no `Triggers`.
- *
- * `CDKD_TEST_UPDATE=true` changes only the `Variables` default of each
- * (`x` -> `y`). The connection stays PENDING (nobody completes its OAuth
- * handshake): creating a pipeline over it needs no handshake, and the
- * pipelines' first executions fail at the source, which this fixture does not
- * look at.
- *
- * - `Tbl`, an `AWS::Cassandra::Table` created PROVISIONED 5/5: its read model
- *   holds the `WarmThroughput` AWS computed from that mode. The update removes
- *   `BillingMode` (on-demand), which Keyspaces refused while the read-back
- *   provisioned `WarmThroughput` rode along.
- *
- * - `DmsSub` / `DocDbSub`, event subscriptions declaring only `SnsTopicArn`
- *   and `Enabled: false` (issue #8093). Their read model holds
- *   `EventCategories: []`, and the update flips `Enabled` to true: sending
- *   that empty list back beside the unset `SourceType` was refused ("If
- *   SourceType is null, Categories must also be null").
- *
- * - `JdCont` / `JdEcs`, FARGATE job definitions (one with
- *   `ContainerProperties`, one with `EcsProperties`) that declare no platform
- *   version (issue #8165). Their read models hold the AWS-filled
- *   `ContainerProperties.FargatePlatformConfiguration` /
- *   `EcsProperties.TaskProperties[0].PlatformVersion` (`LATEST`). The update
- *   removes `PlatformCapabilities` (FARGATE -> EC2), which Batch refused while
- *   the read-back value rode along ("... not applicable for EC2").
- *
- * - `AmpApp`, an Amplify app declaring `CustomHeaders` as the console's YAML
- *   (issue #8168). Its read model spells them as the inner JSON array, and
- *   the update changes only `Description`: re-sending the read-back spelling
- *   was refused ("Invalid spec, yaml parsing error: Invalid spec, top level
- *   must be key value pairs"). Then (`CDKD_TEST_AMP_STEP`) `CustomHeaders`
- *   leaves the template and a later Description-only update follows: the
- *   read-back JSON rode along there too, so the app could not be updated.
- *
+ * The connection stays PENDING: pipelines create without the OAuth handshake, and their executions
+ * fail at the source.
  * covers: AWS::Amplify::App
  * covers: AWS::Batch::JobDefinition
  * covers: AWS::Cassandra::Keyspace
@@ -175,27 +129,19 @@ export class CcReadBackEmptyListsStack extends cdk.Stack {
             ],
           },
         ],
-        // An empty-value tag: legal, and the update must keep it (its `Value`
-        // is required, so the undeclared-empty pass never removes it).
+        // The empty-value tag is deliberate: `Value` is required, so the update must keep it.
         tags: [
           { key: 'cdkd-integ', value: this.stackName },
           { key: 'cdkd-empty', value: '' },
         ],
       });
 
-    // A Keyspaces table whose read model holds the WarmThroughput AWS
-    // computed from its provisioned BillingMode (5/5). The update removes
-    // BillingMode (on-demand), which Keyspaces refused while the read-back
-    // provisioned WarmThroughput rode along (#8078, measured in #8040).
+    // The table in this keyspace is created PROVISIONED so its read model holds a computed
+    // WarmThroughput; the update then removes BillingMode.
     const keyspace = new cassandra.CfnKeyspace(this, 'Ks', {
       tags: [{ key: 'cdkd-integ', value: this.stackName }],
     });
-    // go-to-k/cdkd#8485 (Phase 3d): a multi-region keyspace, then a tags-only
-    // redeploy (CDKD_TEST_KS_TAG). Re-sending the unchanged RegionList (a
-    // write-only member) made Keyspaces refuse every update ("No new
-    // replication region provided."). Two regions, no tables. Declared only
-    // from Phase 3d on (the last deploys), so the stack-wide drift phases
-    // before it never read it.
+    // Declared only from Phase 3d on, so the earlier stack-wide drift phases never read MrKs.
     const ksTag = process.env.CDKD_TEST_KS_TAG;
     if (ksTag !== undefined) {
       const home = process.env.CDK_DEFAULT_REGION ?? process.env.AWS_REGION ?? 'us-east-1';
@@ -225,7 +171,6 @@ export class CcReadBackEmptyListsStack extends cdk.Stack {
     table.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     new cdk.CfnOutput(this, 'TableName', { value: table.ref });
 
-    // Event subscriptions with no SourceType / EventCategories (#8093).
     const topic = new sns.CfnTopic(this, 'SubTopic', {
       tags: [{ key: 'cdkd-integ', value: this.stackName }],
     });
@@ -241,8 +186,6 @@ export class CcReadBackEmptyListsStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'DmsSubName', { value: dmsSub.ref });
     new cdk.CfnOutput(this, 'DocDbSubName', { value: docDbSub.ref });
 
-    // FARGATE job definitions declaring no platform version (#8165). The
-    // update drops PlatformCapabilities (FARGATE -> EC2).
     const execRole = new iam.CfnRole(this, 'JdExecRole', {
       assumeRolePolicyDocument: {
         Version: '2012-10-17',
@@ -292,11 +235,6 @@ export class CcReadBackEmptyListsStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'JdContName', { value: jdCont.ref });
     new cdk.CfnOutput(this, 'JdEcsName', { value: jdEcs.ref });
 
-    // CustomHeaders declared as YAML, read back as JSON (#8168). The update
-    // changes only Description.
-    // CDKD_TEST_AMP_STEP (after the drift phase): `removed` drops
-    // CustomHeaders (AWS keeps them) with Description d3; `after` then
-    // changes only Description (d4), which used to re-send the read-back JSON.
     const ampStep = process.env.CDKD_TEST_AMP_STEP;
     const ampDescription =
       ampStep === 'after'

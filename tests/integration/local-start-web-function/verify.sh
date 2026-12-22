@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd local start-web-function integ test (no AWS deploy; Docker)
-#
-# Serves an AWS Lambda Web Function from the fixture app through cdkd's
-# inherited `start-web-function` command (from cdk-local). The app declares one
-# CfnWebFunction, three CfnWebFunctionRevisions of the SAME s3assets.Asset
-# bundle (web/index.js, a dependency-free HTTP server listening on
-# AWS_LAMBDA_HTTP_ENDPOINT) that differ only in their ServiceConfig
-# environment, and one CfnWebFunctionEndpoint weighting RevV1 20 / RevV2 80.
-# Arms:
-#   1. Endpoint target -> the higher-weight RevV2 is served: method / path /
-#      ServiceConfig env / function name echoed, the weighted-split warning
-#      printed once; SIGTERM leaves no container behind.
-#   2. `--revision RevV1 --no-assume-role` overrides the weights (and the
-#      cdkd-registered negation parses).
-#   3. `--revision RevAlt` sets AWS_LAMBDA_NODEJS_ENTRYPOINT=alt.js, so the
-#      runtime starts alt.js instead of index.js.
-#
-#     bash tests/integration/local-start-web-function/verify.sh
-#
-# Requires Docker. Uses host ports 18470-18472.
 
 set -euo pipefail
 
@@ -28,20 +8,15 @@ CDKD="node ../../../dist/cli.js"
 STACK="CdkdLocalStartWebFunctionFixture"
 BASE_IMAGE="public.ecr.aws/lambda/nodejs:24"
 PORT=18470
-# cdk-local names a container `cdkd-local-webfn-<pid of the cdkd process>-<rand>`.
-# Every container check is scoped to the pid of the serve THIS script started,
-# so a peer run in a parallel wave is neither reported nor touched.
+# Scope container checks to this script's serve pid so parallel runs are never touched.
 CONTAINER_PREFIX="cdkd-local-webfn-"
 
-# The cloud runtime is arm64-only and the command defaults to linux/arm64. On
-# an amd64 host, run the container natively instead of under emulation.
 case "$(uname -m)" in
   arm64 | aarch64) PLATFORM="linux/arm64"; PLATFORM_ARGS=() ;;
   *) PLATFORM="linux/amd64"; PLATFORM_ARGS=(--platform linux/amd64) ;;
 esac
 
 CDKD_PID=""
-# The pid of the most recent serve, kept after stop_server clears CDKD_PID.
 LAST_PID=""
 OUT_FILE=$(mktemp)
 
@@ -73,8 +48,6 @@ fail() {
   exit 1
 }
 
-# Boot `cdkd local start-web-function` in the background and wait for its
-# ready banner. Truncates OUT_FILE so each serve's lines are read fresh.
 boot_serve() {
   stop_server
   : > "${OUT_FILE}"
@@ -120,7 +93,6 @@ grep -q '"entry":"index"' <<<"${BODY}" || fail "default entry index.js not start
 grep -q '"functionName":"cdkd-integ-web-fn"' <<<"${BODY}" || fail "function name not set: ${BODY}"
 [[ "$(grep -c 'weighted routing is not emulated' "${OUT_FILE}")" -eq 1 ]] \
   || fail "the weighted-split warning was not printed exactly once"
-# Sentinel: the warning names the served revision, independent of the phrase above.
 grep -q 'every request goes to revision RevV2' "${OUT_FILE}" \
   || fail "the weighted-split warning does not name the served revision"
 echo "    RevV2 served: ${BODY}"

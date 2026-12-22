@@ -1,34 +1,3 @@
-/**
- * Issue [#2275](https://github.com/go-to-k/cdkd/issues/2275), the ROUTING half
- * for `cdkd export`'s TWO in-command confirmation prompts.
- *
- * `cdkd export` has THREE prompt call sites and they are reached from two
- * entry points. `tests/unit/cli/export-nested-loop.test.ts` covers the third
- * (the nested-stack tree-wide confirm, inside `runPerStackImportLoop`, which
- * is exported and drivable on its own). The other two live inside
- * `exportCommand`, which is NOT exported — this file drives them through
- * `createExportCommand()`, the same way `import.test.ts` drives its command:
- *
- *   1. the rollback-journal override ("Export anyway?"), which fires BEFORE
- *      the lock is acquired; and
- *   2. the single-stack migration confirm, which fires AFTER it.
- *
- * They were reported as unclosable because `exportCommand` is not exported.
- * The factory is (`export.ts`'s `createExportCommand`), and parsing argv
- * through it exercises the real handler.
- *
- * `--template <path>` rather than a synthesized app: it takes the same code
- * path from `pickStackRegion` onward and needs no `Synthesizer` double, so
- * what the cases pin is the prompt routing rather than a mock of synthesis.
- *
- * WHAT THIS DOES NOT PROVE: the refusal's own shape. The
- * `NON_INTERACTIVE_CONFIRM` code, the wording, and the fence against a
- * question that never settles are pinned per-helper in
- * `tests/unit/cli/non-interactive-confirm-guards.test.ts`. Here the subject is
- * only whether the COMMAND still reaches that helper — and, for each site,
- * that nothing was mutated on the way out.
- */
-
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { setStdinIsTty } from '../../stdin-tty.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -51,26 +20,16 @@ vi.mock('../../../src/utils/logger.js', () => ({
 }));
 
 vi.mock('../../../src/cli/config-loader.js', () => ({
-  // No cdk.json "tags" (go-to-k/cdkd#6909).
   loadCdkJson: vi.fn(() => null),
   resolveStateBucketWithDefault: vi.fn(async () => 'test-bucket'),
   resolveApp: vi.fn(() => undefined),
   resolveUseCdkBootstrapAssets: vi.fn(() => false),
 }));
 
-// `assertCfnStackAbsent` treats a "does not exist" rejection as "free to
-// create", which is the shape a real DescribeStacks returns for an absent
-// stack. `ec2` is consulted by `buildImportPlan` only for rows cdkd state
-// cannot answer for (issue #1791), which this fixture has none of.
 const cfnCalls = vi.hoisted(() => [] as string[]);
 const cfnSend = vi.hoisted(() =>
   vi.fn(async (cmd: { constructor: { name: string } }) => {
     cfnCalls.push(cmd.constructor.name);
-    // Answering every CFn call with the not-found rejection is deliberate:
-    // it is exactly what `assertCfnStackAbsent` needs, and no OTHER CFn call
-    // should be reached before the prompt. `cfnCalls` is what the cases
-    // assert on, so an unexpected one is visible by NAME rather than as an
-    // opaque count.
     throw new Error('Stack with id Exported does not exist');
   })
 );
@@ -120,9 +79,6 @@ vi.mock('../../../src/state/lock-manager.js', () => ({
   })),
 }));
 
-// readline: mocked so a REGRESSION (guard removed) fails as an assertion here
-// rather than hanging. The hang itself is fenced, against real readline, in
-// `non-interactive-confirm-guards.test.ts`.
 const readlineQuestion = vi.hoisted(() => vi.fn<(p: string) => Promise<string>>());
 const readlineClose = vi.hoisted(() => vi.fn());
 const createInterfaceMock = vi.hoisted(() =>
@@ -140,7 +96,6 @@ const REGION = 'us-east-1';
 let tmp: string;
 let templatePath: string;
 
-/** One importable S3 bucket — the smallest template that yields a phase-1 plan. */
 const TEMPLATE = {
   AWSTemplateFormatVersion: '2010-09-09',
   Resources: { MyBucket: { Type: 'AWS::S3::Bucket', Properties: {} } },
@@ -168,22 +123,10 @@ function stateRecord(): { state: Record<string, unknown>; etag: string } {
   };
 }
 
-/**
- * Run the command and return the message `handleError` printed, or
- * `undefined` when the run completed without one.
- *
- * The action is wrapped in `withErrorHandling`, which CATCHES the refusal and
- * routes it to `handleError` -> `logger.error` + `process.exit(1)`. So the
- * throw never escapes `parseAsync`, and reading the logged message (plus the
- * exit spy) is the only way to observe it from here. `formatError` renders
- * `<name>: <message>`, so the name pins that this is a `CdkdError` rather
- * than a bare `Error` -- the shape CI branches on.
- */
 async function runExport(args: string[]): Promise<string | undefined> {
   const cmd = createExportCommand();
   cmd.exitOverride();
   await cmd.parseAsync(args, { from: 'user' }).catch((e: unknown) => {
-    // `process.exit` is stubbed to throw, so a handled error surfaces here.
     if (!(e instanceof Error) || e.message !== 'process.exit-mock') throw e;
   });
   const logged = errorSpy.mock.calls.map((c) => String(c[0]));
@@ -222,7 +165,6 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-/** The argv every case starts from: a real-run, flagless single-stack export. */
 function baseArgs(): string[] {
   return [
     STACK,
@@ -238,7 +180,6 @@ function baseArgs(): string[] {
 
 describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () => {
   describe('the rollback-journal override ("Export anyway?")', () => {
-    /** A journal with one segment, which is what makes the override fire. */
     function withJournal(): void {
       mockLoadRollbackJournal.mockResolvedValue({
         journalVersion: 1,
@@ -261,16 +202,11 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
       expect(message).toContain('The cdkd export confirmation prompt cannot run');
       expect(message).toContain('-y / --yes');
       expect(createInterfaceMock).not.toHaveBeenCalled();
-      // This prompt sits AHEAD of `acquireLock`, so a refusal here must not
-      // have touched the lock at all — nothing to leak, nothing to release.
       expect(mockAcquireLock).not.toHaveBeenCalled();
       expect(mockDeleteState).not.toHaveBeenCalled();
     });
 
     it('still PROMPTS on a TTY, and a decline stops the export', async () => {
-      // The negative control. Without it a guard that refused unconditionally
-      // would satisfy the case above while breaking every interactive run,
-      // and a guard hoisted ABOVE the `--yes` short-circuit would too.
       withJournal();
       readlineQuestion.mockResolvedValue('n');
 
@@ -283,7 +219,6 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
       expect(mockAcquireLock).not.toHaveBeenCalled();
     });
 
-    // go-to-k/cdkd#8143: the warning names what the journal records.
     it.each(Object.keys(PREVIOUS_RUN_OUTCOME) as RollbackSegmentReason[])(
       'names the recorded outcome of a %s segment',
       async (reason) => {
@@ -312,13 +247,8 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
       expect(message).toContain('CdkdError');
       expect(message).toContain('The cdkd export confirmation prompt cannot run');
       expect(createInterfaceMock).not.toHaveBeenCalled();
-      // This prompt sits INSIDE the lock's `try`, which is exactly why the
-      // refusal must not leak it: `docs/cli-destroy.md` claims every lock
-      // held at a prompt is released in a `finally`, and this is the arm that
-      // makes the claim true for `cdkd export`.
       expect(mockAcquireLock).toHaveBeenCalledTimes(1);
       expect(mockReleaseLock).toHaveBeenCalledTimes(1);
-      // Nothing migrated: no changeset, no state deletion.
       expect(cfnCalls).not.toContain('CreateChangeSetCommand');
       expect(cfnCalls).not.toContain('ExecuteChangeSetCommand');
       expect(mockDeleteState).not.toHaveBeenCalled();
@@ -341,13 +271,6 @@ describe('cdkd export prompts REFUSE a non-interactive stdin (issue #2275)', () 
 });
 
 describe('the drift-baseline report receives the LOADED identity (go-to-k/cdkd#3018)', () => {
-  // The single-stack call site of `reportDriftBaselineGaps`. Its helper tests
-  // hand the identity in directly, so they cannot see this argument; driving
-  // the real command does. A record loaded from a LEGACY key comes back with
-  // `migrationPending`, and its key carries no region even though
-  // `pickStackRegion` resolved one to load it — so the report must advise
-  // migrating rather than print a `refresh-observed` command that refuses a
-  // legacy record. The nested-tree call site is driven separately below.
   it('advises migrating for a record loaded from a legacy key', async () => {
     mockGetState.mockResolvedValue({ ...stateRecord(), migrationPending: true });
 
@@ -359,13 +282,6 @@ describe('the drift-baseline report receives the LOADED identity (go-to-k/cdkd#3
   });
 
   it('prints the refresh command, with its region, for a region-scoped record', async () => {
-    // The other direction: without it, a call site that always passed no region
-    // would satisfy the case above. The record BODY names a different stack and
-    // region, so a call site passing the body's values instead of the loaded
-    // ones cannot satisfy it either. The divergent REGION is a fabricated shape
-    // since go-to-k/cdkd#3369 — `adoptKeyRegion` replaces it with the key's on a
-    // region-scoped read, and this case reaches the report through a mocked
-    // `getState` — while the divergent stack NAME is still producible.
     const record = stateRecord();
     record.state['stackName'] = 'OtherStack';
     record.state['region'] = 'eu-west-1';
@@ -379,11 +295,6 @@ describe('the drift-baseline report receives the LOADED identity (go-to-k/cdkd#3
     expect(warned).not.toContain('eu-west-1');
   });
 
-  // The NESTED-tree call site, a separate line from the single-stack one: a
-  // template with an `AWS::CloudFormation::Stack` row routes the export
-  // through `buildCdkdStateStackTree` and reports the baseline from there.
-  // What follows the report (the per-stack IMPORT loop) is not this case's
-  // subject, so the run's own outcome is not asserted.
   function nestedTree(root: { stackName: string; region: string }, migrationPending: boolean): string[] {
     const nestedTemplatePath = join(tmp, 'nested-template.json');
     writeFileSync(
@@ -461,8 +372,6 @@ describe('the drift-baseline report receives the LOADED identity (go-to-k/cdkd#3
 
 describe('the no-app refusal quotes its --template hole (go-to-k/cdkd#4295)', () => {
   it("names --template '<path>'", async () => {
-    // `resolveApp` is mocked to answer nothing and no --app or --template is
-    // passed, so the first refusal is the no-app one.
     const logged = await runExport(['MyStack', '--yes']);
     expect(logged).toContain("OR a pre-rendered CFn template (--template '<path>').");
   });

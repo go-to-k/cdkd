@@ -1,13 +1,3 @@
-/**
- * `cdkd local run-task`'s state-source candidate follows the SAME stack rule
- * the task resolver does (issue [#3953](https://github.com/go-to-k/cdkd/issues/3953)).
- *
- * The candidate picks the stack whose state feeds `--from-state` /
- * `--from-cfn-stack`. It matched the target's FIRST segment on its own, so
- * once the resolver learned to reach a Stage stack, a Stage target resolved
- * the task while the candidate (the Stage id) matched nothing -- and the run
- * went ahead with no state source and no image context, silently.
- */
 import { describe, expect, it } from 'vite-plus/test';
 import { pickCandidateStack } from '../../../src/cli/commands/local-run-task.js';
 import { parseEcsTarget } from '../../../src/local/ecs-task-resolver.js';
@@ -48,9 +38,7 @@ describe('pickCandidateStack (go-to-k/cdkd#3953)', () => {
   it('names no candidate for a physical name two Stage stacks share (#5176)', () => {
     const east = stack('Api', 'UsEast/Api');
     const west = stack('Api', 'UsWest/Api');
-    // Neither clone's state, never the first one's.
     expect(candidate('Api:TaskDef', [east, west])).toBeUndefined();
-    // A CDK path still names one.
     expect(candidate('UsWest/Api/TaskDef', [east, west])).toBe(west);
   });
 });

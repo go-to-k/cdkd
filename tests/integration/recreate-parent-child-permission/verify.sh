@@ -1,34 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — a Lambda permission lost with its fixed-name function's
-# same-id recreate is re-created (issue #4411).
-#
-# The function has a FIXED name, so `--recreate-via-cc-api` destroys it first
-# and the new function holds the same id. Its `AWS::Lambda::Permission` is a
-# statement of the function's resource-based policy and goes with the old
-# function, while its `FunctionName` resolves exactly as recorded. Phases:
-# deploy on the SDK route -> the policy holds the statement -> premise: the
-# template diffs to no changes -> recreate the function on Cloud Control ->
-# premise: the function really was re-created (its LastModified moved) ->
-# THE ARM: `get-policy` holds the statement again, and state records the
-# permission -> go-to-k/cdkd#6638: the statement re-added out of band with
-# another principal, `cdkd drift --revert -y` exits 2 refusing to remove and
-# re-add it -> destroy + gone-probes.
-#
-# Before the fix the permission was skipped as unchanged: `get-policy`
-# answered ResourceNotFoundException after a green deploy.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -49,10 +22,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 . ../revert-identity.sh
 REVERT_DIR=""
 
@@ -63,8 +34,6 @@ FN_NAME="${STACK}-fn"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 FN_LOGICAL_ID=""
 
-# The state record of one resource, matched by logical-id PREFIX. Hard-fails
-# on no match: a guessed key would make every assertion read `null`.
 record() { # usage: record <logical-id-prefix> <jq-expression-over-the-resource-object>
   local json key
   json=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
@@ -75,8 +44,6 @@ record() { # usage: record <logical-id-prefix> <jq-expression-over-the-resource-
   printf '%s' "${json}" | jq -r --arg k "${key}" ".resources[\$k] | $2"
 }
 
-# The number of statements in the function's resource-based policy whose
-# principal is SNS: 0 when the function has no policy at all (the bug).
 sns_statements() {
   local out
   if ! out=$(aws lambda get-policy --function-name "${FN_NAME}" --region "${REGION}" \
@@ -97,8 +64,7 @@ cleanup() {
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws logs delete-log-group --log-group-name "/aws/lambda/${FN_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
-  # The execution role's name is generated from the stack name. An empty
-  # STACK would widen the prefix to every role, so the guard refuses it.
+  # An empty STACK would widen the role-name prefix to every role, so the guard refuses it.
   case "${STACK}" in
     CdkdRecreateParentChildPermission?*)
       for role in $(aws iam list-roles \
@@ -176,9 +142,6 @@ LAYER1=$(record "${FN_LOGICAL_ID}" '.provisionedBy')
 [ "${LAYER1}" = "cc-api" ] || { echo "FAIL: the function record says provisionedBy=${LAYER1} after the recreate, expected cc-api" >&2; exit 1; }
 P1=$(record "${FN_LOGICAL_ID}" '.physicalId')
 [ "${P1}" = "${P0}" ] || { echo "FAIL: premise: the recreate changed the function's id (${P0} -> ${P1}); a fixed name must keep it, so this run would not witness issue #4411" >&2; exit 1; }
-# PREMISE: the function really was destroyed and re-created, so its policy
-# really went with it. An unchanged LastModified would mean nothing happened
-# and the policy check below would pass on a binary without the fix.
 M1=$(aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}" \
   --query Configuration.LastModified --output text)
 [ "${M1}" != "${M0}" ] || { echo "FAIL: premise: the function's LastModified did not move (${M0}); it was not re-created" >&2; exit 1; }
@@ -194,10 +157,6 @@ grep -q 'No changes detected' <<<"${RECREATE_OUT}" && {
 echo "    OK: function recreated on Cloud Control under ${P1}; its permission re-created"
 
 echo "==> Phase 3b: drift --revert refuses to re-create the permission (go-to-k/cdkd#6638)"
-# A permission has no update API: its SDK update() removes the statement and
-# adds it again, so the function's policy lacks it in between. A revert must
-# refuse that. The statement is re-added OUT OF BAND under the same id with
-# another principal, so the record's Principal differs from AWS's.
 PERM_SID="${PERM_ID##*|}"
 [ -n "${PERM_SID}" ] || { echo "FAIL: phase 3b premise: no statement id in '${PERM_ID}'" >&2; exit 1; }
 [ "$(record "ChildPermission" '.provisionedBy // "sdk"')" = "sdk" ] || {
@@ -206,7 +165,6 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 aws lambda remove-permission --function-name "${FN_NAME}" --statement-id "${PERM_SID}" --region "${REGION}"
 aws lambda add-permission --function-name "${FN_NAME}" --statement-id "${PERM_SID}" --region "${REGION}" \
   --action lambda:InvokeFunction --principal s3.amazonaws.com --source-account "${ACCOUNT_ID}" >/dev/null
-# The statement's principal service, or a hard failure when it is gone.
 statement_principal() {
   aws lambda get-policy --function-name "${FN_NAME}" --region "${REGION}" --query Policy --output text \
     | jq -r --arg s "${PERM_SID}" '[.Statement[] | select(.Sid == $s) | .Principal.Service] | if length == 1 then .[0] else "MISSING" end'
@@ -233,8 +191,6 @@ REFUSAL="$(sed 's/\x1b\[[0-9;]*m//g' <<<"${REVERT_OUT}" | grep -E 'ChildPermissi
 [ -n "${REFUSAL}" ] || { echo "FAIL: phase 3b: no 'could not revert' line for ChildPermission" >&2; exit 1; }
 grep -q 'a drift revert never replaces a resource' <<<"${REFUSAL}" || {
   echo "FAIL: phase 3b: the refusal does not say a revert never replaces: ${REFUSAL}" >&2; exit 1; }
-# THE ARM: the statement was never removed and re-added, so it still carries
-# the out-of-band principal, and the record still names it.
 [ "$(statement_principal)" = "s3.amazonaws.com" ] || {
   echo "FAIL: phase 3b: the statement's principal is '$(statement_principal)' — the revert removed and re-added it" >&2; exit 1; }
 [ "$(record "ChildPermission" '.physicalId')" = "${PERM_ID}" ] || {

@@ -3,22 +3,7 @@ import { Construct } from 'constructs';
 import * as apigw from 'aws-cdk-lib/aws-apigateway';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
-/**
- * covers: AWS::ApiGateway::RestApi, AWS::SSM::Parameter
- *
- * State schema v16 -> v17 migration fixture (issue #6146).
- *
- * v17 is CONDITIONAL: a save writes it only for a state some record of which
- * carries `noEchoValueMacs` (a KMS MAC of a `NoEcho` value a write-only
- * property was sent), and 16 otherwise. The REST API's OpenAPI `Body` embeds
- * the `NoEcho` parameter `Token`, so it is such a property.
- *
- * - `CDKD_TEST_PARAM_VALUE` sets the SSM parameter's value: the ordinary
- *   change that makes a deploy write the state without touching the Body.
- * - `CDKD_TEST_BODY_VERSION` sets the Body's `info.version`, a part of the
- *   Body that is not masked: changing it puts the Body, which records its MAC.
- * - `CDKD_TEST_NOECHO_TOKEN` is the `NoEcho` value (constant within a run).
- */
+/** covers: AWS::ApiGateway::RestApi, AWS::SSM::Parameter */
 export class SchemaV16ToV17MigrationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

@@ -1,25 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// Issue #1866: the synthetic `StackId` handed to every custom-resource handler
-// was `arn:aws:cloudformation:us-east-1:000000000000:stack/cdkd-<id>/cdkd`
-// REGARDLESS of where the deploy ran — a coherent-looking ARN addressing
-// nothing. CloudFormation-authored handlers read `event.StackId` to re-derive
-// the account / region they are running in, so the value has to come from the
-// real deploy context or it is worse than useless.
-//
-// What every case here asserts is the DISCRIMINATOR — the real account and the
-// real region — never merely that a StackId is present, which the defect
-// satisfied too.
 const mockLambdaSend = vi.fn();
 const mockSnsSend = vi.fn();
 const mockS3Send = vi.fn();
 const mockStsSend = vi.fn();
 
-/**
- * The region the mocked client bag reports as EXPLICITLY configured, which is
- * what `cdkd deploy` pins per stack. `undefined` is the no-region-anywhere
- * case, where `getAccountInfo` falls back to `AWS_REGION`.
- */
 let configuredRegion: string | undefined;
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -71,7 +56,6 @@ import {
 
 const SERVICE_TOKEN = 'arn:aws:lambda:us-east-1:123456789012:function:Stack-CrHandler';
 
-/** The value the OLD, fully fabricated builder produced, for every logical id. */
 const FABRICATED_STACK_ID_PREFIX = 'arn:aws:cloudformation:us-east-1:000000000000:stack/cdkd-';
 
 function wire(): void {
@@ -88,7 +72,6 @@ function wire(): void {
   });
 }
 
-/** Every CFn request body the provider handed to `lambda:Invoke`, in order. */
 function sentRequests(): Record<string, unknown>[] {
   return mockLambdaSend.mock.calls
     .map((call) => call[0] as { constructor: { name: string }; input?: { Payload?: string } })
@@ -119,7 +102,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
   });
 
   afterEach(() => {
-    // Never leave this file's one armed case bleeding into the others.
     disarmInterruptWatchForTests();
     delete interruptWatchTestSeam.commandOwnsInterrupts;
     if (originalRegion === undefined) delete process.env['AWS_REGION'];
@@ -129,8 +111,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
   });
 
   it('carries the REAL account and the stack region, not the fabricated pair', async () => {
-    // THE discriminator, in both fields at once: the defect produced a
-    // syntactically identical ARN, so only the VALUES tell the two apart.
     configuredRegion = 'ap-northeast-1';
     const provider = makeProvider();
 
@@ -142,11 +122,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
   });
 
   it('prefers the stack region the client bag was pinned to over the ambient one', async () => {
-    // `cdkd deploy` builds a region-configured `AwsClients` per stack and, at
-    // `--stack-concurrency > 1`, mutates AWS_REGION while siblings are in
-    // flight — so the ambient value is the one that can belong to another
-    // stack. The two are set to DIFFERENT regions here precisely so the
-    // assertion can tell which was read.
     configuredRegion = 'eu-west-2';
     process.env['AWS_REGION'] = 'us-west-1';
     const provider = makeProvider();
@@ -157,19 +132,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
     expect(String(sentRequests()[0]?.['StackId'])).not.toContain('us-west-1');
   });
 
-  /**
-   * Issue [#1882](https://github.com/go-to-k/cdkd/issues/1882). Before the
-   * source-level fold, `resolveSyntheticStackId` was the ONLY reader of
-   * `accountInfo.region` in the repo with no local `canonicalizeRegion` -- the
-   * cloud-control, SSM and AppSync ARN builders all fold at the interpolation.
-   * So a raw region reached the `StackId` this provider hands to the user's
-   * Custom Resource handler, which routinely parses it for the region.
-   *
-   * Both arms are covered because they take DIFFERENT paths into
-   * `effectiveAccountInfoRegion`: the pinned bag arrives as `overrideRegion`,
-   * the ambient one as the `process.env['AWS_REGION']` fallback, and a fold
-   * written over only the first leaves the second raw.
-   */
   it('folds a mis-cased PINNED region in the synthetic StackId (issue #1882)', async () => {
     configuredRegion = 'EU-WEST-2';
     process.env['AWS_REGION'] = 'us-west-1';
@@ -201,10 +163,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
   });
 
   it('derives the PARTITION from the same region, never a mixed ARN', async () => {
-    // Deriving one segment in isolation is worse than deriving none — an
-    // `arn:aws-cn:...:us-east-1` is strictly less coherent than the uniform
-    // fabrication it replaced. So the partition is asserted TOGETHER with the
-    // region it was derived from.
     configuredRegion = 'cn-north-1';
     const provider = makeProvider();
 
@@ -216,8 +174,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
   });
 
   it('hands the same real StackId to the update and delete requests', async () => {
-    // All three request builders used to call the same fabricating helper, so
-    // a fix wired into `create` alone would leave two handlers unchanged.
     configuredRegion = 'ap-northeast-1';
     const provider = makeProvider();
 
@@ -239,9 +195,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
   });
 
   it('never emits the old fabricated account/region pair', async () => {
-    // Stated as its own case because the pair is exactly what a partial
-    // revert re-introduces, and a per-field assertion elsewhere could still
-    // pass while one half regressed.
     configuredRegion = 'ap-northeast-1';
     const provider = makeProvider();
 
@@ -253,10 +206,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
   });
 
   it('REFUSES before invoking the handler when STS cannot answer (issue #1730)', async () => {
-    // `StackId` is a REQUIRED member of the request, so omission (the Cloud
-    // Control enrichment answer) is unavailable, and every stand-in account is
-    // a wrong string a handler may act on. The create fails BEFORE the handler
-    // runs, so nothing is created.
     mockStsSend.mockImplementation(() => Promise.reject(new Error('STS is unreachable')));
     configuredRegion = 'ap-northeast-1';
     const provider = makeProvider();
@@ -297,10 +246,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
   });
 
   describe('a DELETE re-asks for the account before giving up (issue #1730)', () => {
-    // A Delete that is never sent is reported `skipped`, but the same destroy
-    // deletes the backing Lambda and the next destroy drops the record, so a
-    // transient STS blip would orphan whatever the handler manages. The
-    // lookup is never cached, so asking again can recover.
     const realSleep = customResourceRetryDelays.sleep;
     const slept: number[] = [];
 
@@ -340,8 +285,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
     });
 
     it('still failing after the bounded retries: reported skipped, never deleted', async () => {
-      // Delete's catch must keep the record: a `Delete` the handler never
-      // received proves nothing was cleaned up.
       mockStsSend.mockImplementation(() => Promise.reject(new Error('STS is unreachable')));
       const provider = makeProvider();
 
@@ -351,7 +294,6 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
 
       expect(outcome).toMatchObject({ outcome: 'skipped' });
       expect(sentRequests()).toEqual([]);
-      // One first ask plus three re-asks, on the documented schedule.
       expect(mockStsSend).toHaveBeenCalledTimes(4);
       expect(slept.reduce((a, b) => a + b, 0)).toBe(2_000 + 5_000 + 10_000);
     });
@@ -407,20 +349,9 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
   });
 
   it('pins the region at CONSTRUCTION, so a mid-flight bag swap cannot leak in', async () => {
-    // The stated rationale for capturing `configuredRegion` in the constructor
-    // is `--stack-concurrency` (default 4): `cdkd deploy` swaps the
-    // process-global `AwsClients` per stack while siblings are in flight, so a
-    // CALL-TIME read can hand a sibling stack's region.
-    //
-    // Every other case here sets the region once, which makes the
-    // constructor-captured and call-time readings IDENTICAL — so they all pass
-    // against a call-time read and the rationale is unfenced (measured). This
-    // case is the one that separates them: the bag's region CHANGES between
-    // construction and the create.
     configuredRegion = 'eu-west-2';
     const provider = makeProvider();
 
-    // ...another stack's deploy installs its own bag before this create runs.
     configuredRegion = 'us-west-1';
 
     await provider.create('CrResource', 'Custom::CrResource', { ServiceToken: SERVICE_TOKEN });
@@ -431,37 +362,8 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
   });
 
   it('installs the SIGINT watch BEFORE the StackId resolution awaits', async () => {
-    // Resolving the account needs an `await`, and every await that runs before
-    // the invocation's SIGINT watch is installed is a window in which Ctrl-C is
-    // dead — `docs/provider-development.md` requires a new wait site to be
-    // interruptible, and the backoff this method guards is 47.75s long. Reading
-    // the listener list SYNCHRONOUSLY is what pins the order: `create()` runs
-    // to its FIRST await, so a resolution hoisted in front of the watch leaves
-    // this empty.
-    //
-    // Deliberately NOT phrased as "resolve it once per call": `getAccountInfo`
-    // memoizes, so a per-attempt resolution still issues one `GetCallerIdentity`
-    // and a call-count assertion passes under the very edit this guards
-    // against — measured, and it is why that case was replaced by this one.
-    //
-    // The MECHANISM moved in issues #2053 / #1952 / #2104: this provider's
-    // private per-invocation watch became the shared
-    // `src/provisioning/interrupt-watch.ts`. The ORDER property is unchanged and
-    // is still what is asserted; two details of the shared module have to be
-    // set up for it to be observable at all, and each is a real property rather
-    // than a test convenience.
-    //
-    //  - It arms only inside a command that OWNS interrupt handling, because
-    //    any SIGINT listener disables Node's default terminate and a command
-    //    without a shutdown path must not gain one. A provider suite runs no
-    //    command, so the seam stands in for the scope production has opened by
-    //    this point — without it this case would measure the UNARMED path while
-    //    appearing to measure the armed one.
-    //  - The listener is shared and is NOT removed per invocation: one torn
-    //    down between two sequential waits cannot record a signal landing in
-    //    the gap. So the old "back to baseline afterwards" assertion is now
-    //    wrong by design, and what replaces it is the property that actually
-    //    protected: invocations must not ACCUMULATE listeners.
+    // The watch arms only inside a command that owns interrupt handling; without this seam the
+    // test measures the unarmed path.
     disarmInterruptWatchForTests();
     interruptWatchTestSeam.commandOwnsInterrupts = () => true;
     const baseline = process.listeners('SIGINT');
@@ -472,23 +374,18 @@ describe('CustomResourceProvider synthetic StackId (issue #1866)', () => {
     const pending = provider.create('CrResource', 'Custom::CrResource', {
       ServiceToken: SERVICE_TOKEN,
     });
-    // SYNCHRONOUS read — `create()` has run only to its first await.
+    // Must read synchronously: the watch has to be installed before create()'s first await.
     const added = process.listeners('SIGINT').filter((l) => !baseline.includes(l));
     await pending;
 
     expect(added).toHaveLength(1);
     expect(interruptWatchListenerCount()).toBe(1);
 
-    // A second invocation adds none: the listener is shared across every live
-    // watch, which is what keeps a `--concurrency 10` run under Node's
-    // ten-listener warning ceiling.
     await provider.create('CrResource2', 'Custom::CrResource', {
       ServiceToken: SERVICE_TOKEN,
     });
     expect(process.listeners('SIGINT').filter((l) => !baseline.includes(l))).toHaveLength(1);
 
-    // ...and closing the command scope returns the process to baseline, which
-    // is where the per-invocation removal's guarantee now lives.
     disarmInterruptWatchForTests();
     expect(process.listeners('SIGINT')).toEqual(baseline);
   });

@@ -1,44 +1,8 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd held-key create rename integ (go-to-k/cdkd#7372).
-#
-# A construct renamed gives its resource a new logical id, created before the
-# old one is deleted. For Lambda EventInvokeConfig, CloudWatch
-# AnomalyDetector, IAM UserToGroupAddition and EC2
-# SubnetNetworkAclAssociation the create lands on what the old record holds,
-# so both records describe one AWS object: the old id's delete (or a
-# rollback's delete of the new id) used to remove it while the deploy
-# reported success.
-#
-# Phases:
-#   1. Deploy ids A: retries 1, time zone UTC, membership, subnet on ACL X.
-#   2. CDKD_TEST_UPDATE=rename: ids B (retries 2, Asia/Tokyo, ACL Y). The
-#      deploy deletes the A ids; assert the B settings and objects survive.
-#   3. CDKD_TEST_UPDATE=back,fail: ids A again plus a queue whose create
-#      fails after them. The deploy must fail and roll the A creates back;
-#      assert the B records' settings are what AWS holds, and that AssocB
-#      records the association id the rollback's replace minted
-#      (go-to-k/cdkd#7395).
-#   4. Keep AssocB and switch its ACL from Y to X (#8236).
-#   5. Switch back with a failing dependent. Manual rollback restores X.
-#   6. Destroy and assert everything and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -97,7 +60,6 @@ subnet_acl() {
     --filters "Name=association.subnet-id,Values=${SUBNET}" --query 'NetworkAcls[0].NetworkAclId' --output text
 }
 
-# The association id cdkd state records for a SubnetNetworkAclAssociation.
 recorded_assoc() { # usage: recorded_assoc <logicalId>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | node -e '
@@ -105,8 +67,6 @@ const s = JSON.parse(require("fs").readFileSync(0, "utf8"));
 console.log(s.resources[process.argv[1]]?.physicalId ?? "MISSING");' "$1"
 }
 
-# go-to-k/cdkd#7395: the recorded association id is the subnet's live one, on
-# the expected ACL (a retired id leaves the subnet behind on destroy).
 assert_recorded_assoc_live() { # usage: assert_recorded_assoc_live <phase> <logicalId> <acl id>
   local id live q
   q="NetworkAcls[0].Associations[?SubnetId=='${SUBNET}'].NetworkAclAssociationId | [0]"
@@ -123,7 +83,6 @@ assert_recorded_assoc_live() { # usage: assert_recorded_assoc_live <phase> <logi
   echo "    $1: $2 records the live association ${id} on $3"
 }
 
-# The logical ids of the four records in cdkd state, sorted.
 state_ids() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | node -e '
@@ -142,7 +101,6 @@ assert_state_ids() { # usage: assert_state_ids <phase> <expected sorted ids>
   echo "    $1: state records ${got}"
 }
 
-# What AWS holds for the four objects.
 assert_live() { # usage: assert_live <phase> <retries> <time zone> <acl id>
   local got
   got="$(eic_retries)"
@@ -209,7 +167,6 @@ if [ ! -d node_modules ]; then npm install; fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: ids A ----------------------------------------------------
 echo "==> Phase 1: deploy EicA / DetA / AddA / AssocA"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -226,7 +183,6 @@ done
 assert_state_ids "phase 1" "AddA AssocA DetA EicA"
 assert_live "phase 1" 1 UTC "${ACL_X}"
 
-# --- Phase 2: rename to ids B -------------------------------------------
 echo "==> Phase 2: rename to the B ids (the A ids are deleted)"
 CDKD_TEST_UPDATE=rename node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -234,7 +190,6 @@ assert_state_ids "phase 2" "AddB AssocB DetB EicB"
 assert_live "phase 2" 2 Asia/Tokyo "${ACL_Y}"
 assert_recorded_assoc_live "phase 2" AssocB "${ACL_Y}"
 
-# --- Phase 3: rename back + a failing create -> rollback -----------------
 echo "==> Phase 3: rename back to the A ids beside a failing queue (expect failure + rollback)"
 PHASE3_LOG="$(mktemp)"
 set +e
@@ -245,8 +200,6 @@ set -e
 if [ "${rc}" -eq 0 ]; then
   echo "FAIL: phase 3: the deploy with the failing queue succeeded" >&2; exit 1
 fi
-# The rollback must have deleted the A creates: a refusal before any create
-# would also fail the deploy and leave the objects alone.
 for id in EicA DetA AddA AssocA; do
   if ! grep -qE "Rollback: ${id} deleted successfully" "${PHASE3_LOG}"; then
     echo "FAIL: phase 3: the rollback did not delete the created ${id}" >&2; exit 1
@@ -258,8 +211,6 @@ assert_state_ids "phase 3" "AddB AssocB DetB EicB"
 assert_live "phase 3" 2 Asia/Tokyo "${ACL_Y}"
 assert_recorded_assoc_live "phase 3" AssocB "${ACL_Y}"
 
-# #8236: after rollback the id AWS minted is this UPDATE's own holder.
-# A rename reads a settled sibling and cannot exercise that path.
 echo "==> Phase 4: replace AssocB on the same subnet, keeping its logical id"
 CDKD_TEST_UPDATE=rename,move node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -267,7 +218,6 @@ assert_state_ids "phase 4" "AddB AssocB DetB EicB"
 assert_live "phase 4" 2 Asia/Tokyo "${ACL_X}"
 assert_recorded_assoc_live "phase 4" AssocB "${ACL_X}"
 
-# --- Phase 5: undo a same-id replacement from the journal ----------------
 echo "==> Phase 5: fail after switching AssocB to Y, then roll back to X"
 if out="$(CDKD_TEST_UPDATE=rename,fail node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback 2>&1)"; then
@@ -281,7 +231,6 @@ assert_state_ids "phase 5" "AddB AssocB DetB EicB"
 assert_live "phase 5" 2 Asia/Tokyo "${ACL_X}"
 assert_recorded_assoc_live "phase 5 after rollback" AssocB "${ACL_X}"
 
-# --- Phase 6: destroy ---------------------------------------------------
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

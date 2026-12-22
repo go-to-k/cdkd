@@ -1,17 +1,6 @@
 #!/usr/bin/env bash
-# go-to-k/cdkd#8336: restore a secondary count without also assigning the historical IPs.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -32,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../revert-identity.sh
@@ -45,8 +33,8 @@ LOCAL_DIST="$(cd ../../../dist && pwd)/cli.js"
 [ -f "${LOCAL_DIST}" ] || { echo "FAIL: run vp run build first" >&2; exit 1; }
 WORK=""
 
-# The gateways, subnets and VPC have generated IDs. Preserve the state on a
-# failed cleanup so a gateway still deleting can be retried by ID.
+# Preserve state on a failed cleanup so a gateway still deleting can be retried by its generated
+# ID.
 cleanup() {
   (
     set +eu
@@ -68,8 +56,8 @@ nat_record() {
     jq -e '.resources.Nat | select(.provisionedBy == "cc-api" and (.properties | has("SecondaryPrivateIpAddresses") | not))'
 }
 
-# Wait for the released address to leave the list, even after the gateway
-# itself is available. Do not count an unassigning or failed entry as stable.
+# A released address can linger after the gateway is available; unassigning or failed entries are
+# not stable.
 PRIMARY=""
 wait_addresses() {
   local n id="${2:-${NAT}}" primary="${3:-${PRIMARY}}"
@@ -138,8 +126,6 @@ jq -e '[.[].clean[] | select(.logicalId == "Nat")] | length == 1' "${WORK}/after
   echo "FAIL: the NAT gateway did not compare clean" >&2; cat "${WORK}/after.json" >&2; exit 1;
 }
 
-# The last address can have a different read shape. Accept zero, reload
-# state, then check that the next out-of-band allocation is still visible.
 NAMED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
   jq -er '.resources.Named | select(.provisionedBy == "cc-api" and .properties.SecondaryPrivateIpAddresses == ["10.33.1.20"]) | .physicalId')
 wait_addresses 1 "${NAMED}" 10.33.1.10
@@ -192,7 +178,7 @@ wait_addresses 0 "${NAMED}" 10.33.1.10
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-# EC2 keeps a deleted gateway visible for a while.
+# EC2 keeps a deleted NAT gateway visible for a while.
 for gateway in "${NAT}" "${NAMED}"; do
   if ! gone_probe aws ec2 describe-nat-gateways --region "${REGION}" --nat-gateway-ids "${gateway}"; then
     STATE=$(aws ec2 describe-nat-gateways --region "${REGION}" --nat-gateway-ids "${gateway}" --query 'NatGateways[0].State' --output text)

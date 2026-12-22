@@ -1,27 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — issue #6363: a KeySchema change on a custom-named
-# AWS::DynamoDB::GlobalTable is refused by the provider's immutable-property
-# guard, which advises `--replace --force-stateful-recreation`. Before the fix
-# the guard threw a plain ProvisioningError, so the advised command failed with
-# the same refusal. Phases:
-#   1. deploy (pk only) and seed one item
-#   2. add a sort key with no flags        -> refused, table and item untouched
-#   3. same with --replace alone           -> refused by the stateful guard
-#   4. same with both flags                -> replaced in place under its name
-#   5. destroy                             -> table and state gone
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -42,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdGlobalTableKeySchemaReplace"
@@ -78,10 +57,7 @@ key_schema() {
     --query "join(',', Table.KeySchema[].AttributeName)" --output text
 }
 
-# deploy_refused <log> <expected substring> <phase> [flags...]
-# Every refused phase deploys CDKD_TEST_UPDATE=sk, a literal so the mode-gate fence can read it.
-# The deploy must FAIL and its output must carry the expected refusal. The
-# match is REQUIRED, never an absence check, so drifted wording fails loudly.
+# CDKD_TEST_UPDATE=sk must stay a literal so the mode-gate fence can read it.
 deploy_refused() {
   local log="$1" expected="$2" phase="$3"
   shift 3
@@ -107,7 +83,6 @@ aws dynamodb put-item --table-name "${TABLE}" --region "${REGION}" --item '{"pk"
 echo "==> Phase 2: add a sort key with no flags"
 deploy_refused "${LOG_DIR}/phase2.log" \
   "KeySchema is immutable on AWS::DynamoDB::GlobalTable" "Phase 2"
-# The remedy the refusal prints is the one Phase 4 runs.
 grep -qF -- "--replace --force-stateful-recreation" "${LOG_DIR}/phase2.log" \
   || { cat "${LOG_DIR}/phase2.log" >&2; echo "FAIL: Phase 2: the refusal does not name the replace flags" >&2; exit 1; }
 [ "$(key_schema)" = "pk" ] || { echo "FAIL: Phase 2: KeySchema changed to '$(key_schema)' on a refused deploy" >&2; exit 1; }
@@ -123,11 +98,8 @@ deploy_refused "${LOG_DIR}/phase3.log" \
 echo "    OK: table untouched"
 
 echo "==> Phase 4: --replace --force-stateful-recreation replaces the table"
-# Before #6363 this phase failed with Phase 2's refusal again.
 CDKD_TEST_UPDATE=sk node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes --replace --force-stateful-recreation 2>&1 | tee "${LOG_DIR}/phase4.log"
-# Issue #6365: the row of this fallback replacement says `replaced`, not
-# `updated`. ANSI colour is stripped before matching.
 PHASE4_ROW="$(sed -E 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/phase4.log" | grep -F 'TableCD117FA1 (AWS::DynamoDB::GlobalTable)' | grep -F '✓' || true)"
 case "${PHASE4_ROW}" in
   *replaced*) echo "    OK: Phase 4 row: ${PHASE4_ROW}" ;;

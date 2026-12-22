@@ -6,22 +6,6 @@ import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as apigatewayv2 from 'aws-cdk-lib/aws-apigatewayv2';
 
 /**
- * A REST API method with a private integration through a VPC link v2, routed
- * to an internal Application Load Balancer by `Integration.IntegrationTarget`
- * (issue #5391). Before the fix cdkd never sent `integrationTarget` to
- * `PutIntegration`, so the integration had no load balancer to route to.
- *
- * Two internal ALBs answer with different fixed bodies. The baseline routes
- * the method to ALB A; CDKD_TEST_UPDATE=true switches `IntegrationTarget` to
- * ALB B (and swaps the Deployment, since a stage serves the deployment it
- * points at, not the live method). The integration's `Uri` is the same in
- * both phases, so the body the stage answers with can only come from the
- * target. verify.sh reads `integrationTarget` back and curls the stage.
- * CDKD_TEST_RENAME_VPC_LINK=true then changes only the link name. The stage
- * must still route through the same link to ALB B.
- *
- * The VPC has no NAT gateway: everything is in isolated subnets.
- *
  * covers: AWS::ApiGateway::Method
  * covers: AWS::ApiGatewayV2::VpcLink
  */
@@ -43,8 +27,6 @@ export class ApigwVpclinkIntegrationTargetStack extends cdk.Stack {
       subnetConfiguration: [{ name: 'isolated', subnetType: ec2.SubnetType.PRIVATE_ISOLATED }],
     });
 
-    // One group for the load balancers and the VPC link's network interfaces;
-    // the self-reference lets the link reach the listeners.
     const sg = new ec2.SecurityGroup(this, 'Sg', { vpc, description: 'cdkd #5391 VPC link to ALB' });
     sg.addIngressRule(sg, ec2.Port.tcp(80), 'VPC link to the load balancers');
 
@@ -94,13 +76,11 @@ export class ApigwVpclinkIntegrationTargetStack extends cdk.Stack {
         uri: 'http://cdkd-5391.example.com/',
       },
     });
-    // An override, so the fixture does not depend on the aws-cdk-lib version
-    // that added `integrationTarget` to the L1 props.
+    // An override avoids depending on an aws-cdk-lib version whose L1 has `integrationTarget`.
     method.addPropertyOverride(
       'Integration.IntegrationTarget',
       (update ? albB : albA).loadBalancerArn
     );
-    // Both listeners exist before the method routes to either load balancer.
     for (const alb of [albA, albB]) {
       for (const listener of alb.listeners) method.node.addDependency(listener);
     }

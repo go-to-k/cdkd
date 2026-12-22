@@ -1,35 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — SNS subscription ReplayPolicy REMOVAL (issue #7538)
-#
-# Removing `ReplayPolicy` from an AWS::SNS::Subscription used to unsubscribe
-# and subscribe again (a new subscription ARN). CloudFormation clears it in
-# place (real A/B, us-east-1: `SetSubscriptionAttributes ReplayPolicy "{}"`,
-# same subscription ARN, no ReplayPolicy read back), and so must cdkd.
-#
-# Phase 1 deploys a FIFO topic with an archive, a FIFO queue and the L1
-# subscription with no ReplayPolicy. Phase 4 drops the archive so the destroy
-# can delete the topic. Phase 2 adds a ReplayPolicy starting
-# inside the archive (the archive begins at topic creation, so the timestamp
-# is taken after phase 1). Phase 3 removes it again: the subscription ARN must
-# be unchanged and AWS must report no ReplayPolicy.
-#
-# Run via: /run-integ sns-subscription-replay-policy
-#         or: bash tests/integration/sns-subscription-replay-policy/verify.sh
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 CDKD="node ../../../dist/cli.js"
@@ -64,9 +37,8 @@ cleanup() {
   local rc=$?
   echo ""
   echo "==> Cleanup (errors tolerated)"
-  # SNS refuses to delete a topic that still has an archive. The fixture names
-  # its topic, so the cleanup reaches it even when a phase-1 failure left an
-  # archived topic before TOPIC_ARN was read.
+  # SNS refuses to delete a topic that still has an archive, including one left before TOPIC_ARN
+  # was read.
   local topic
   for topic in ${TOPIC_ARN:-} "arn:aws:sns:${AWS_REGION}:${ACCOUNT_ID}:cdkd-integ-replay-policy.fifo"; do
     aws sns set-topic-attributes --region "${AWS_REGION}" --topic-arn "${topic}" \
@@ -85,7 +57,6 @@ import sys, json
 print(json.load(sys.stdin).get("outputs", {}).get(sys.argv[1], ""))
 ' "$1"
 }
-# The topic's subscription ARN, read from AWS by the topic's real ARN.
 sub_arn() {
   aws sns list-subscriptions-by-topic --region "${AWS_REGION}" --topic-arn "${TOPIC_ARN}" \
     --query 'Subscriptions[0].SubscriptionArn' --output text
@@ -124,8 +95,7 @@ if [ "$(sub_count)" != "1" ] || [ -z "${SUB_ARN_1}" ] || [ "${SUB_ARN_1}" = "Non
 fi
 echo "    subscription: ${SUB_ARN_1}"
 
-# The archive starts when the topic is created: a StartingPoint taken now is
-# inside it (SNS refuses one before the archive's start).
+# The archive starts at topic creation, and SNS refuses a StartingPoint before it, hence the wait.
 sleep 15
 REPLAY_FROM="$(date -u -v-5S +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '-5 seconds' +%Y-%m-%dT%H:%M:%SZ)"
 
@@ -145,7 +115,6 @@ echo "    ReplayPolicy=${REPLAY_2} (✓)"
 
 echo ""
 echo "==> Phase 3: remove the ReplayPolicy (cleared in place, as CloudFormation clears it)"
-# The removal arm's premise: the phase-3 template genuinely lacks the key.
 SYNTH_DIR="$(mktemp -d)"
 ${CDKD} synth --region "${AWS_REGION}" --output "${SYNTH_DIR}" >/dev/null
 SYNTH_REPLAY="$(jq '[.Resources[] | select(.Type == "AWS::SNS::Subscription") | .Properties | has("ReplayPolicy")] | any' \

@@ -5,18 +5,6 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * Two S3 buckets created OUTSIDE the stack (by `verify.sh`), each given an
- * event notification through `Bucket.fromBucketName(...).addEventNotification`,
- * which CDK implements as a `Custom::S3BucketNotifications` per bucket. On an
- * imported bucket CDK's handler tags each configuration `<StackId>-<hash>` and,
- * on Delete, removes only the configurations under its own `<StackId>-` prefix
- * (issue #7411).
- *
- * `cdk deploy` creates both through CloudFormation; `cdkd import
- * --migrate-from-cloudformation` adopts them. `CDKD_TEST_UPDATE=true` changes
- * bucket U's prefix filter (`v1/` -> `v2/`), an in-place Update of its custom
- * resource; bucket D's stays as CloudFormation created it until `cdkd destroy`.
- *
  * covers: Custom::S3BucketNotifications
  * covers: AWS::SQS::Queue
  * covers: AWS::SQS::QueuePolicy

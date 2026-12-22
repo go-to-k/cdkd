@@ -4,11 +4,6 @@ import {
   UpdateDestinationCommand,
 } from '@aws-sdk/client-firehose';
 
-/**
- * go-to-k/cdkd#8848: the entries where a legacy S3 Firehose stream's read and
- * its recorded snapshot take the declared key, and what each writer of a
- * snapshot then persists when the block's secret was rotated.
- */
 const mockSend = vi.hoisted(() => vi.fn());
 vi.mock('@aws-sdk/client-firehose', async () => {
   const actual = await vi.importActual<typeof import('@aws-sdk/client-firehose')>(
@@ -71,7 +66,6 @@ let livePrefix: string;
 const provider = (): FirehoseProvider => new FirehoseProvider();
 const read = async (properties: Bag): Promise<Bag> =>
   (await provider().readCurrentState('s', 'Fh', TYPE, properties)) as Bag;
-/** What the save's position walk leaves of `bag`, with nothing known by value. */
 const persisted = (bag: Bag | undefined, source: Bag): Bag =>
   redactForState(bag ?? {}, { provenance: 'state-baseline', secrets: new Map(), source });
 const prefixOf = (bag: Bag | undefined): unknown => (bag?.[LEGACY] as Bag | undefined)?.['Prefix'];
@@ -190,7 +184,6 @@ const capture = (from = provider()): ObservedCapture =>
 describe('every writer of a snapshot, after the secret was rotated', () => {
   const snapshot = (prefix: string): Bag => ({ [LEGACY]: block(prefix) });
 
-  /** A deploy that changes only `Tags`, over `prior`. */
   async function tagsOnlyDeploy(prefix: string, prior: Bag | undefined): Promise<ResourceState> {
     const tags = { Tags: [{ Key: 'k', Value: 'v' }] };
     const before = record(template(prefix), prior && { observedProperties: prior });
@@ -380,7 +373,6 @@ describe('a revert sends the block as the service updates it', () => {
   });
 });
 
-/** A plain import's capture over `resources`, of which it rebuilt `imported`. */
 async function importCapture(
   resources: Record<string, ResourceState>,
   imported: string[],

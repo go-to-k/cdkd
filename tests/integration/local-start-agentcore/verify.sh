@@ -1,41 +1,4 @@
 #!/usr/bin/env bash
-#
-# verify.sh — local-start-agentcore integ test (issues #765 / #766 / #775-#778)
-#
-# Real-Docker validation for `cdkd local start-agentcore` — the long-running
-# serve that boots a Bedrock AgentCore Runtime container ONCE, keeps it WARM,
-# and serves the runtime's native contract: HTTP / AGUI runtimes serve
-# `POST /invocations` + `GET /ping` (proxied to the warm container) AND the
-# bidirectional `/ws` WebSocket endpoint behind a host bridge, both on the same
-# host port (cdk-local #454 slice 1, cdk-local#458; inherited by cdkd via the
-# factory pass-through).
-#
-# Fully local — no AWS resources are deployed. The fixture's single
-# HTTP-protocol Runtime (EchoAgent) is built from a local Dockerfile; the
-# container serves GET /ping + POST /invocations + a /ws REPL, echoing the
-# received session-id / Authorization / GREETING env var.
-#
-# The test boots the serve and asserts, against ONE warm container:
-#   - the new `HTTP contract served on http://...` ready line is printed
-#     (#775), alongside the verbatim `Server listening on ws://...` line
-#   - GET /ping returns 200 unauthenticated (#775/#777)
-#   - POST /invocations round-trips through the warm proxy, with a
-#     bridge-injected session-id the curl client never sent (#775)
-#   - a header-less Node global-WebSocket probe (the browser path) round-trips
-#     through the /ws bridge (session-id injected, loop-echo frame) (#765)
-# Then it reboots with --sigv4 and asserts the forwarded /invocations request
-# carries an AWS4-HMAC-SHA256 Authorization header signed by the host (#777;
-# the EchoAgent has no customJwtAuthorizer, so --sigv4 is the applicable inbound
-# auth mode). Each boot ends with a SIGTERM + a no-`cdkd-local-agentcore-*`
-# orphan-container assertion. Last, a copy of the assembly whose image asset
-# points outside it must be refused before any build (go-to-k/cdkd#3597).
-#
-# Run via `/run-integ local-start-agentcore` (recommended) or directly:
-#
-#     bash tests/integration/local-start-agentcore/verify.sh
-#
-# Requires Docker (+ AWS credentials in the environment for the --sigv4 step).
-# The build pulls a small node base image the first time.
 
 set -euo pipefail
 
@@ -80,9 +43,6 @@ fail() {
   exit 1
 }
 
-# Boot `cdkd local start-agentcore` with any extra flags ($@), wait for BOTH
-# the new `HTTP contract served on http://...` ready line and the verbatim
-# `Server listening on ws://...` line, and set HTTP_URL / WS_URL.
 boot_server() {
   : > "${OUT_FILE}"
   # shellcheck disable=SC2086
@@ -91,9 +51,6 @@ boot_server() {
   HTTP_URL=""
   WS_URL=""
   for _ in $(seq 1 480); do
-    # Ready lines (HTTP / AGUI runtimes, both on the same port):
-    #   "HTTP contract served on http://127.0.0.1:<port> — POST .../invocations, GET .../ping"
-    #   "Server listening on ws://127.0.0.1:<port>/ws  (EchoAgent (AgentCore WebSocket))"
     http_line="$(grep -Eo 'HTTP contract served on http://[^ ]+' "${OUT_FILE}" | head -1 || true)"
     ws_line="$(grep -Eo 'Server listening on ws://[^ ]+/ws' "${OUT_FILE}" | head -1 || true)"
     [ -n "${http_line}" ] && HTTP_URL="${http_line#HTTP contract served on }"
@@ -107,7 +64,6 @@ boot_server() {
 }
 
 assert_orphan_free() {
-  # Give Docker a moment to reflect the removal.
   sleep 1
   local orphans
   orphans="$(docker ps -a --filter name=cdkd-local-agentcore- --format '{{.Names}}' || true)"
@@ -115,12 +71,8 @@ assert_orphan_free() {
 }
 
 echo "[verify] step 1: install fixture deps"
-# --ignore-workspace: the cdkd repo root declares a pnpm-workspace.yaml, so a
-# plain `vp install` here hoists the fixture's aws-cdk-lib resolution to the
-# repo-root's pinned version (2.244.0, which carries only the L1
-# `aws-bedrockagentcore` constructs) instead of the fixture's declared
-# `^2.260.0` (which carries the L2 `Runtime` / `AgentRuntimeArtifact` this
-# fixture uses). Install standalone so the fixture floats to its own aws-cdk-lib.
+# --ignore-workspace: otherwise the repo-root pnpm workspace pins aws-cdk-lib to a version without
+# the L2 AgentCore `Runtime`.
 [ -d node_modules ] || pnpm install --ignore-workspace --prefer-offline
 
 echo "[verify] step 2: Docker available + base image present"
@@ -142,7 +94,6 @@ grep -q 'http-contract' <<<"${INVOKE_RESP}" \
   || fail "POST /invocations did not echo the request body: ${INVOKE_RESP}"
 grep -q '"greeting":"hello-from-agent"' <<<"${INVOKE_RESP}" \
   || fail "POST /invocations did not surface the GREETING env var: ${INVOKE_RESP}"
-# The curl client sent no session-id header; the warm serve must inject one.
 if grep -q '"sessionId":null' <<<"${INVOKE_RESP}"; then
   fail "warm serve did not inject a session-id on the forwarded request: ${INVOKE_RESP}"
 fi
@@ -157,18 +108,13 @@ stop_server
 assert_orphan_free
 
 echo "[verify] step 8: reboot with --sigv4 — the forwarded request is SigV4-signed (#777)"
-# cdk-local's --sigv4 signer reads env credentials (or --profile / --assume-role),
-# not the bare default profile. CI exports AWS_ACCESS_KEY_ID directly; for a
-# local profile-based setup, materialize the resolved profile's creds into the
-# env via `aws configure export-credentials` (portable across env / shared /
-# SSO / process profiles). Skip the assertion only when no creds resolve at all.
+# --sigv4 reads env credentials (or --profile / --assume-role), not the bare default profile, so
+# export them.
 if [ -z "${AWS_ACCESS_KEY_ID:-}" ] && command -v aws >/dev/null 2>&1; then
   CREDS_ENV="$(aws configure export-credentials --format env 2>/dev/null || true)"
   [ -n "${CREDS_ENV}" ] && eval "${CREDS_ENV}"
 fi
 if [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
-  # In CI we expect creds to be present, so a silent skip there would quietly
-  # drop --sigv4 coverage; fail loudly. Locally (no CI), skip is fine.
   [ -n "${CI:-}" ] && fail "no AWS credentials available to exercise --sigv4 signing (CI is set, expected creds)"
   echo "[verify]   SKIP step 8/9: no AWS credentials available to exercise --sigv4 signing"
 else
@@ -185,10 +131,7 @@ else
 fi
 
 echo "[verify] step 10: a Docker build context escaping the assembly is refused (go-to-k/cdkd#3597)"
-# A copy of the assembly the boots above synthesized, with the runtime's image
-# asset pointed at `../victim`: a sibling of the copy holding the fixture's own
-# agent, so a build that FOLLOWED the escape would succeed and boot. The
-# bundled engine must refuse it before building anything.
+# `../victim` holds a working agent, so a build that followed the escape would succeed and boot.
 TAMPER_DIR="$(mktemp -d)"
 cp -R cdk.out "${TAMPER_DIR}/cdk.out"
 cp -R agent "${TAMPER_DIR}/victim"

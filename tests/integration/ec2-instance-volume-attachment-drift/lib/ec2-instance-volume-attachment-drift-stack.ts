@@ -2,31 +2,10 @@ import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#6384: an `AWS::EC2::VolumeAttachment` attaches its volume after
- * the instance settles, and `DescribeInstances` lists it under the instance's
- * `BlockDeviceMappings`. Before the fix `cdkd drift` reported that device as
- * drift on every run of an untouched stack, and `--revert` printed success
- * while changing nothing.
- *
- * Two instances, each with an attached volume:
- *  - `Plain` declares no `BlockDeviceMappings` (the CDK default), so drift
- *    does not compare the list at all;
- *  - `Declared` declares its root device (`blockDevices`), so drift compares
- *    the declared device only, and an out-of-band change to it is still drift.
- *    It also suppresses `/dev/sdb` (`NoDevice`), which no read lists, so its
- *    template baseline never reports that device (go-to-k/cdkd#8438);
- *  - `Suppressed` declares only that suppression, so its template baseline
- *    compares its mappings clean (go-to-k/cdkd#8438);
- *  - `SizeOnly` and `Reordered` (no attachment) are template-baseline
- *    arms for go-to-k/cdkd#8444 and go-to-k/cdkd#8452.
- */
 export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // #8310 uses an unattached Multi-AZ volume and a Cloud Control instance.
-    // Keep these out of the SDK attachment drift check in phases 1–6.
     const phase = process.env.CDKD_TEST_EC2_OMIT;
     if (phase) {
       const vpc = new ec2.CfnVPC(this, 'Network', { cidrBlock: '10.0.0.0/24' });
@@ -35,10 +14,6 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
         vpcId: vpc.ref,
         cidrBlock: '10.0.0.0/24',
       });
-      // Phase 7c: `Extra` is attached through Tagged's `Volumes`, then the
-      // list is removed (go-to-k/cdkd#8705: the root stays attached);
-      // CDKD_TEST_TAGGED_TYPE then asks for an instance type the x86 image
-      // cannot run (go-to-k/cdkd#8707: the refused update starts Tagged again).
       const taggedVolumes = process.env.CDKD_TEST_TAGGED_VOLUMES;
       const extra = taggedVolumes
         ? new ec2.CfnVolume(this, 'Extra', {
@@ -59,10 +34,6 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
         volumes:
           taggedVolumes === 'attach' && extra ? [{ device: '/dev/sdf', volumeId: extra.ref }] : undefined,
       });
-      // go-to-k/cdkd#8477: a Cloud Control instance declaring its root (true)
-      // and /dev/sdb (false). verify.sh arms the seed copy's /dev/sdb before
-      // the recreate. Phase 7b (#8482, #8484) adds a tag, then sets /dev/sdb
-      // true in a DeleteOnTermination-only deploy.
       const armedTag = process.env.CDKD_TEST_ARMED_TAG;
       new ec2.CfnInstance(this, 'Armed', {
         imageId: process.env.CDKD_TEST_AMI,
@@ -91,7 +62,7 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
         encrypted: true,
         tags: [{ key: 'Phase', value: 'seed' }],
       });
-      // The pinned L1 does not yet expose this property.
+      // The pinned L1 does not expose this property yet.
       if (phase !== 'volume') {
         volume.addPropertyOverride('MultiAvailabilityZoneConfiguration', {
           ConfigurationType: 'multi-az-1',
@@ -124,14 +95,10 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
             deleteOnTermination: true,
           }),
         },
-        // go-to-k/cdkd#8438: a suppressed device, which DescribeInstances
-        // never lists.
         { deviceName: '/dev/sdb', volume: ec2.BlockDeviceVolume.ephemeral(0), mappingEnabled: false },
       ],
     });
 
-    // go-to-k/cdkd#8438: a template whose only mapping is a suppressed device:
-    // no declared device can be read, and none of the live ones is its own.
     const suppressed = new ec2.Instance(this, 'Suppressed', {
       vpc,
       instanceType,
@@ -142,9 +109,7 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'SuppressedInstanceId', { value: suppressed.instanceId });
 
-    // go-to-k/cdkd#8444: `ebs(size)` alone leaves the volume type, IOPS,
-    // throughput, encryption, snapshot and DeleteOnTermination to AWS: the
-    // root takes the AMI's, the new /dev/sdc the RunInstances defaults.
+    // Declare only the size: the test needs every other EBS member left to AWS.
     const sizeOnly = new ec2.Instance(this, 'SizeOnly', {
       vpc,
       instanceType,
@@ -156,15 +121,8 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'SizeOnlyInstanceId', { value: sizeOnly.instanceId });
 
-    // go-to-k/cdkd#8452: the data device listed BEFORE the root, each
-    // declaring DeleteOnTermination beside a size and type only. A revert
-    // pairs the read by device and compares it as drift does (the members
-    // the template leaves out, at the launch's values, drop): it clears
-    // /dev/sdb's declared false, and sets the root's true back only on the
-    // volume the drift read found, on the recorded image (#8463). It
-    // launches /dev/sdb `true` and a later deploy declares `false`
-    // (CDKD_TEST_REORDERED_SDB_DOT), so no failed launch leaves a volume
-    // that outlives its instance.
+    // /dev/sdb stays listed before the root on purpose; it launches `true` so a failed launch
+    // leaves no orphan volume.
     const reordered = new ec2.Instance(this, 'Reordered', {
       vpc,
       instanceType,

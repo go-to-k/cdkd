@@ -3,21 +3,9 @@ import { Construct } from 'constructs';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 
 /**
- * A Cloud Control update inside an object holding a nested create-only path
- * (go-to-k/cdkd#6294).
- *
- * `AWS::Route53::HealthCheck` has no SDK provider, so it goes through Cloud
- * Control. `HealthCheckConfig.MeasureLatency` is create-only and is NOT
- * declared here, so AWS defaults it to `false`. Before the fix, changing
- * `Port` sent `replace /HealthCheckConfig` with the template's object, which
- * drops `MeasureLatency`, and Cloud Control refused the update
- * (`createOnlyProperties [/properties/HealthCheckConfig/MeasureLatency] cannot
- * be updated`). CloudFormation applies the same change in place.
- *
+ * HealthCheckConfig.MeasureLatency (create-only) is deliberately undeclared: AWS defaults it to
+ * false.
  *   covers: AWS::Route53::HealthCheck
- *
- * Phase 1 deploys Port 8443 / FailureThreshold 5; Phase 2
- * (CDKD_TEST_UPDATE=true) changes them to 443 / 4 in place.
  */
 export class CcNestedCreateOnlyUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

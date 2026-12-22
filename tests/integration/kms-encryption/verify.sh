@@ -1,37 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd kms-encryption integ + removal of KMS Key properties (#1160).
-#
-# Deploys the kms-encryption fixture, then redeploys with CDKD_TEST_REMOVAL=true:
-#   - EncKey drops RotationPeriodInDays (90, rotation stays on) and KeyPolicy
-#     (a declared policy with a Cdkd1160Extra statement), beside a Description
-#     change. CloudFormation resets the period to 365 and the policy to the
-#     KMS default key policy (`Id: key-default-1`) -- measured A/B, us-east-1.
-#   - DisabledKey (Enabled false, rotation on, period 90) drops Enabled and
-#     RotationPeriodInDays together. CloudFormation enables the key, then
-#     resets the period to 365 (KMS refuses a rotation call on a disabled key).
-#   - IMMUTABLE (issue #5299): SpecKey changes KeyUsage beside Description; the
-#     deploy must fail with the refusal and change nothing, as CloudFormation
-#     fails it.
-#   - BYPASS (issue #5299): LockKey gets a policy without kms:PutKeyPolicy
-#     and BypassPolicyLockoutSafetyCheck: true; the put must land.
-# Then destroys clean: every key pending deletion, alias and bucket gone.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -61,9 +30,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ALIAS="alias/cdkd-kms-test"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -106,12 +72,10 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Prints a resource's physical id from the cdkd state record.
 physical_id() { # usage: physical_id <logical-id>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg l "$1" '.resources[$l].physicalId // empty'
 }
 
-# Prints "<enabled>|<rotation>|<period>" for a key, e.g. "True|True|90".
 key_attrs() { # usage: key_attrs <key-id>
   local e r
   e=$(aws kms describe-key --region "${REGION}" --key-id "$1" \
@@ -121,9 +85,6 @@ key_attrs() { # usage: key_attrs <key-id>
   printf '%s|%s' "${e}" "${r}"
 }
 
-# Prints "<policy Id>|<statement Sids, comma-joined>|<principal of the IAM
-# statement>" for a key's default policy, e.g.
-# "key-default-1|Enable IAM User Permissions|arn:aws:iam::123456789012:root".
 key_policy() { # usage: key_policy <key-id>
   aws kms get-key-policy --region "${REGION}" --key-id "$1" --policy-name default \
     --query Policy --output text \
@@ -131,8 +92,7 @@ key_policy() { # usage: key_policy <key-id>
         ([.Statement[] | select(.Sid == "Enable IAM User Permissions") | .Principal.AWS] | first // "<none>")] | join("|")'
 }
 
-# Polls `<fn> <key-id>` until it prints <want>, for up to 5 minutes: KMS
-# read-after-write can lag for minutes. Prints the last value read.
+# KMS read-after-write can lag for minutes.
 poll_until() { # usage: poll_until <want> <fn> <key-id>
   local want="$1" fn="$2" id="$3" got="" i
   for i in $(seq 1 20); do
@@ -147,12 +107,6 @@ ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 PARTITION=$(aws sts get-caller-identity --query Arn --output text | cut -d: -f2)
 DEFAULT_POLICY="key-default-1|Enable IAM User Permissions|arn:${PARTITION}:iam::${ACCOUNT}:root"
 
-# go-to-k/cdkd#6609: the baseline captured right after a member write (a
-# policy or setting a separate call puts on the resource) matches the settled
-# resource, so drift compares that member and finds nothing. Drift elsewhere
-# (exit 1) or an incomplete comparison of another type (exit 2) is not this
-# check's subject; only the member's path on the named type is read off the
-# report. The phase's env goes after the label, as `env` arguments.
 check_member_baseline() { # usage: check_member_baseline <type> <key> <phase label> [env args...]
   local type="$1" key="$2" label="$3" report rc=0
   shift 3
@@ -177,11 +131,7 @@ check_member_baseline() { # usage: check_member_baseline <type> <key> <phase lab
   echo "    OK: every ${type} ${key} is drift-clean after ${label} (#6609)"
 }
 
-# go-to-k/cdkd#6609: drift alone cannot see a stale baseline while the live
-# member is the declared one (the drift heal rule skips the key then), so this
-# reads the baseline itself. The state record's observed member must be
-# exactly what AWS holds now, key order aside ('<absent>' when neither holds
-# one); a baseline captured before the write showed fails here.
+# Read state directly: drift skips a stale baseline while the live value equals the declared one.
 state_json() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -; }
 state_lids() { # usage: state_lids <resourceType> -- every logical id of that type
   state_json | jq -r --arg t "$1" '.resources | to_entries[] | select(.value.resourceType == $t) | .key'
@@ -215,7 +165,6 @@ check_key_policy_records() { # usage: check_key_policy_records <phase label>
   [ "${n}" -ge 2 ] || { echo "FAIL: expected the fixture's KMS keys in state after $1, found ${n}" >&2; exit 1; }
 }
 
-# --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
 env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -230,8 +179,6 @@ if [ -z "${ENC_KEY}" ] || [ -z "${DIS_KEY}" ] || [ -z "${BUCKET}" ]; then
   exit 1
 fi
 
-# Issue #1160 baseline: each key holds a non-default value first, so the
-# default afterwards is the removal's doing.
 P1_ENC=$(poll_until "True|True|90" key_attrs "${ENC_KEY}")
 P1_DIS=$(poll_until "False|True|90" key_attrs "${DIS_KEY}")
 P1_POLICY=$(key_policy "${ENC_KEY}")
@@ -250,7 +197,6 @@ echo "    OK: baseline EncKey True|True|90 with the declared policy, DisabledKey
 check_member_baseline AWS::KMS::Key KeyPolicy "Phase 1" -u CDKD_TEST_REMOVAL
 check_key_policy_records "Phase 1"
 
-# --- Phase 2: REMOVAL (issue #1160) -----------------------------------
 echo "==> Phase 2: removal (EncKey drops RotationPeriodInDays + KeyPolicy; DisabledKey drops Enabled + RotationPeriodInDays)"
 CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -292,16 +238,11 @@ if [ "${P2_DIS}" != "True|True|365" ]; then
 fi
 echo "    OK: DisabledKey enabled, then its removed RotationPeriodInDays reset to 365 (issue #1160)"
 
-# Prints "<KeySpec>|<KeyUsage>|<Description>" for a key.
 key_shape() { # usage: key_shape <key-id>
   aws kms describe-key --region "${REGION}" --key-id "$1" \
     --query 'KeyMetadata.[KeySpec,KeyUsage,Description]' --output text | tr '\t' '|'
 }
 
-# --- Phase 2b: IMMUTABLE (issue #5299) --------------------------------
-# SpecKey changes KeyUsage ENCRYPT_DECRYPT -> SIGN_VERIFY beside a Description
-# change. CloudFormation fails this update (A/B, us-east-1): KMS has no call
-# that changes a key's usage. cdkd used to report success with neither applied.
 echo "==> Phase 2b: SpecKey KeyUsage change must be refused (issue #5299)"
 SPEC_KEY=$(physical_id SpecKey)
 LOCK_KEY=$(physical_id LockKey)
@@ -342,10 +283,6 @@ if [ "$(physical_id SpecKey)" != "${SPEC_KEY}" ]; then
 fi
 echo "    OK: SpecKey's KeyUsage change refused with nothing applied (issue #5299)"
 
-# --- Phase 2c: BYPASS (issue #5299) -----------------------------------
-# LockKey's new policy grants the account no kms:PutKeyPolicy, so KMS refuses
-# it unless the update sends BypassPolicyLockoutSafetyCheck, as CloudFormation
-# does (A/B, us-east-1).
 echo "==> Phase 2c: LockKey policy put with BypassPolicyLockoutSafetyCheck (issue #5299)"
 CDKD_TEST_REMOVAL=true CDKD_TEST_BYPASS=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -364,7 +301,6 @@ echo "    OK: LockKey's lockout policy put with the bypass (issue #5299)"
 check_member_baseline AWS::KMS::Key KeyPolicy "the LockKey policy put (Phase 2c)" CDKD_TEST_REMOVAL=true CDKD_TEST_BYPASS=true
 check_key_policy_records "the LockKey policy put (Phase 2c)"
 
-# --- Phase 3: destroy -------------------------------------------------
 echo "==> Phase 3: destroy"
 env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \

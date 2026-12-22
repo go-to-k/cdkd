@@ -1,32 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that `cdkd import --migrate-from-cloudformation`
-# records the attribute maps `create()` records (issue #3627) for
-# AWS::SNS::Topic, AWS::DynamoDB::Table, AWS::IAM::Role and
-# AWS::Lambda::EventSourceMapping.
-#
-# Flow:
-#   1. Build cdkd; install the fixture's pinned aws-cdk.
-#   2. `cdk deploy` the stack (the existing CloudFormation stack to migrate).
-#   3. `cdkd import --migrate-from-cloudformation --yes`.
-#   4. Assert: no "Failed to resolve intrinsics" / "Unknown attribute" line, and
-#      each SSM parameter's imported `Value` equals what AWS reports for the
-#      attribute its `Fn::GetAtt` names.
-#   5. `cdkd deploy` (no template change): assert no "Unknown attribute" line
-#      and no resource updated.
-#   6. `cdkd destroy --force`; gone-probes for every resource and the state.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -47,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -61,8 +34,7 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Captured after `cdk deploy`; empty until then so cleanup can read them under
-# `set -u` when it fires earlier.
+# Initialized empty so an early cleanup can read them under `set -u`.
 TOPIC_ARN=""
 TABLE_NAME=""
 ROLE_NAME=""
@@ -90,8 +62,7 @@ cleanup() {
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}" || true
   fi
-  # Retained resources survive a CFn delete after the import's Retain
-  # injection, so reap them by the ids captured after `cdk deploy`.
+  # The import's Retain injection makes these survive a CFn delete, so delete them by id.
   [ -n "${ESM_UUID}" ] && aws lambda delete-event-source-mapping --uuid "${ESM_UUID}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${FN_NAME}" ] && aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" 2>/dev/null
   for n in ${PARAMS}; do
@@ -177,8 +148,7 @@ echo "[verify] step 4: cdkd import --migrate-from-cloudformation"
   --state-bucket "${STATE_BUCKET}" \
   --migrate-from-cloudformation \
   --yes) 2>&1 | tee "${WORK}/import.log"
-# Recorded, not exited on: step 5 then reports EVERY row, so one failing type
-# cannot hide whether the others were fixed.
+# Do not exit on failure here: step 5 must still report every row.
 IMPORT_FAILED=0
 if grep -q 'Failed to resolve intrinsics' "${WORK}/import.log"; then
   echo "[verify] FAIL: import left an unresolved intrinsic (issue #3627)"
@@ -214,9 +184,6 @@ if grep -q 'Unknown attribute' "${WORK}/deploy.log"; then
   echo "[verify] FAIL: deploy fell back to the physical id for an attribute (issue #3627)"
   exit 1
 fi
-# cdkd colours every resource line, so strip ANSI before matching the row.
-# A metadata-only row counts too: the import records the template's policies
-# (issue #3645), so the first deploy has none to write.
 if sed 's/\x1b\[[0-9;]*m//g' "${WORK}/deploy.log" | grep -qE '✓ .* updated'; then
   echo "[verify] FAIL: an unchanged deploy updated a resource the import should have recorded resolved"
   exit 1
@@ -228,7 +195,6 @@ echo "[verify] step 7: cdkd destroy --force"
 assert_gone "event source mapping ${ESM_UUID} still exists after destroy" aws lambda get-event-source-mapping --uuid "${ESM_UUID}" --region "${REGION}"
 assert_gone "function ${FN_NAME} still exists after destroy" aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}"
 assert_gone "role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
-# DeleteTable is asynchronous: poll until the table is gone.
 table_gone=0
 for _ in $(seq 1 60); do
   if gone_probe aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"; then

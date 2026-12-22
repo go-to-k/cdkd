@@ -1,30 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd write-only final-snapshot delete parameters integ (issue
-# #7515). Cloud Control DeleteResource sends only the identifier, so the
-# template's write-only FinalSnapshotName (ElastiCache serverless cache,
-# MemoryDB cluster, Redshift Serverless namespace) and an RDS read replica's
-# DeleteAutomatedBackups: false never reached the handler: no final snapshot
-# was taken, and the replica's automated backups were removed.
-# Phases: deploy -> remove one serverless cache from the template (the
-# deploy's removal delete) -> destroy -> each final snapshot exists, the
-# replica's automated backups are retained -> the cleanup deletes them.
-# go-to-k/cdkd#7906: the replica's source is a Cloud Control-routed standalone
-# instance under CloudFormation's default Snapshot policy; destroy refused it
-# until it was handed to RDS, which takes cdkd's final snapshot
-# (cdkd-fsdp-source-final-<timestamp>) and keeps its automated backups.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,21 +22,16 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 export AWS_PAGER=""
 
-# Shared S3 VERSION-sweep helpers (issue #2096). The replica's source reads a
-# generated master password through a secretsmanager dynamic reference, which
-# the deploy resolves; the state bucket is VERSIONED, so the success path
-# sweeps every version under the stack's prefix and asserts it.
+# The deploy resolves a secret and the state bucket is versioned, so the success path must sweep
+# every version.
 . ../s3-versions.sh
 
 STACK="CdkdFinalSnapshotDeleteParametersExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# Everything this stack owns in the bucket: state.json, lock.json,
-# rollback-journal.json and deployments/**.
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 P="cdkd-fsdp"
 REMOVED_CACHE="${P}-removed"
@@ -72,15 +44,9 @@ REMOVED_SNAP="${P}-removed-final"
 CACHE_SNAP="${P}-cache-final"
 CLUSTER_SNAP="${P}-cluster-final"
 NAMESPACE_SNAP="${P}-namespace-final"
-# cdkd's final-snapshot identifier for the source: <physical id>-final-<UTC ts>.
 SOURCE_SNAP_PREFIX="${SOURCE_DB}-final-"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Poll (bounded) until a deleted snapshot's read answers not-found, so the
-# stale-snapshot premises below do not see one still deleting. Best effort.
 wait_snapshot_gone() { (
   set +eu
   for _ in $(seq 1 40); do
@@ -89,8 +55,6 @@ wait_snapshot_gone() { (
   done
 ) }
 
-# A snapshot can only be deleted once it finished creating: wait for it to
-# leave 'creating' (bounded), then delete it. Best effort (cleanup only).
 delete_cache_snapshot() { (
   set +eu
   for _ in $(seq 1 60); do
@@ -131,10 +95,6 @@ delete_retained_backups() { (
   done
 ) }
 
-# EVERY manual snapshot of the source (go-to-k/cdkd#7906), one id per line:
-# cdkd's final snapshot, and any other (a Cloud Control handler's own would
-# be one). rc != 0 when the listing fails. The instance may be gone: RDS
-# still lists its manual snapshots by the instance identifier.
 source_manual_snapshots() {
   aws rds describe-db-snapshots --db-instance-identifier "${SOURCE_DB}" --snapshot-type manual \
     --region "${REGION}" --output json | jq -r '.DBSnapshots[].DBSnapshotIdentifier'
@@ -145,14 +105,11 @@ delete_source_manual_snapshots() { (
     aws rds wait db-snapshot-available --db-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1
     aws rds delete-db-snapshot --db-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1 \
       && echo "    cleanup: deleted the source's manual snapshot ${snap}"
-    # RDS lists a snapshot still `deleting`: the stale / cleanup checks below
-    # must not see it.
+    # RDS still lists a `deleting` snapshot, which the stale and cleanup checks must not see.
     aws rds wait db-snapshot-deleted --db-snapshot-identifier "${snap}" --region "${REGION}" >/dev/null 2>&1
   done
 ) }
 
-# Best effort: the named resources a failed destroy can leave, deleted
-# directly (no final snapshots), so a failed run stops billing.
 delete_leftovers() { (
   set +eu
   for c in "${REMOVED_CACHE}" "${CACHE}"; do
@@ -164,7 +121,6 @@ delete_leftovers() { (
     aws rds delete-db-instance --db-instance-identifier "${db}" --skip-final-snapshot \
       --delete-automated-backups --region "${REGION}" >/dev/null 2>&1
   done
-  # The namespace delete is refused while its workgroup still exists: retry.
   for _ in $(seq 1 40); do
     out=$(aws redshift-serverless delete-namespace --namespace-name "${NAMESPACE}" --region "${REGION}" 2>&1) && break
     grep -q 'workgroup' <<<"${out}" || break
@@ -191,7 +147,7 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
-    # NONCURRENT only, per ../s3-versions.sh; the success path sweeps all.
+    # Purge NONCURRENT versions only here; the success path sweeps all.
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
   fi
   set -eu
@@ -205,8 +161,8 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# Fixed snapshot names: a leftover from an earlier run would satisfy the
-# existence checks below on a build that takes no snapshot, so none may exist.
+# Snapshot names are fixed: a leftover would satisfy the existence checks vacuously, so none may
+# exist.
 assert_gone "stale snapshot ${REMOVED_SNAP}" aws elasticache describe-serverless-cache-snapshots --serverless-cache-snapshot-name "${REMOVED_SNAP}" --region "${REGION}"
 assert_gone "stale snapshot ${CACHE_SNAP}" aws elasticache describe-serverless-cache-snapshots --serverless-cache-snapshot-name "${CACHE_SNAP}" --region "${REGION}"
 assert_gone "stale snapshot ${CLUSTER_SNAP}" aws memorydb describe-snapshots --snapshot-name "${CLUSTER_SNAP}" --region "${REGION}"
@@ -218,7 +174,6 @@ record_field() { # usage: record_field <logicalId> <jq path under the record>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg id "$1" ".resources[\$id]$2 // \"<absent>\""
 }
 
-# A final snapshot exists (creating or available), read by its name.
 assert_cache_snapshot() {
   if ! aws elasticache describe-serverless-cache-snapshots --serverless-cache-snapshot-name "$1" \
     --region "${REGION}" --query 'ServerlessCacheSnapshots[0].Status' --output text; then
@@ -249,13 +204,10 @@ DAB=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.Replic
 SRC=$(aws rds describe-db-instances --db-instance-identifier "${REPLICA_DB}" --region "${REGION}" \
   --query 'DBInstances[0].ReadReplicaSourceDBInstanceIdentifier' --output text)
 [ "${SRC}" = "${SOURCE_DB}" ] || { echo "FAIL: premise: ${REPLICA_DB} replicates '${SRC}'" >&2; exit 1; }
-# This run's replica, by its never-reused resource id: retained backups of an
-# earlier run's replica of the same name must not count.
+# Match by DbiResourceId: retained backups of an earlier same-named replica must not count.
 DBI=$(aws rds describe-db-instances --db-instance-identifier "${REPLICA_DB}" --region "${REGION}" \
   --query 'DBInstances[0].DbiResourceId' --output text)
 [ -n "${DBI}" ] && [ "${DBI}" != "None" ] || { echo "FAIL: premise: no DbiResourceId for ${REPLICA_DB}" >&2; exit 1; }
-# go-to-k/cdkd#7906: the source records no DeletionPolicy, so CloudFormation's
-# default Snapshot governs its Cloud Control-routed delete.
 POLICY=$(record_field Source '.deletionPolicy')
 [ "${POLICY}" = "<absent>" ] || { echo "FAIL: premise: Source records DeletionPolicy '${POLICY}', expected none (the #4030 default)" >&2; exit 1; }
 SDAB=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.Source.properties.DeleteAutomatedBackups | tostring')
@@ -273,7 +225,6 @@ assert_gone "serverless cache ${REMOVED_CACHE} still exists after its removal" a
 [ "$(record_field RemovedCache '.physicalId')" = "<absent>" ] || { echo "FAIL: the RemovedCache record survived its delete" >&2; exit 1; }
 assert_cache_snapshot "${REMOVED_SNAP}" "the removal delete dropped FinalSnapshotName"
 
-# The premise the replica assertion needs: it HAS automated backups to keep.
 ACTIVE=$(aws rds describe-db-instance-automated-backups --dbi-resource-id "${DBI}" --region "${REGION}" \
   --query "DBInstanceAutomatedBackups[?Status=='active'].DbiResourceId" --output text)
 [ "${ACTIVE}" = "${DBI}" ] || { echo "FAIL: premise: replica ${DBI} has no active automated backups ('${ACTIVE}')" >&2; exit 1; }
@@ -317,11 +268,6 @@ R=$(aws rds describe-db-instance-automated-backups --dbi-resource-id "${DBI}" --
   --query "DBInstanceAutomatedBackups[?Status=='retained'].DbiResourceId" --output text)
 [ "${R}" = "${DBI}" ] || { echo "FAIL: the replica's automated backups were not retained (DeleteAutomatedBackups false dropped): '${R}'" >&2; exit 1; }
 echo "    OK: the replica's automated backups are retained"
-# go-to-k/cdkd#7906: the source took cdkd's final snapshot through RDS (not
-# the Cloud Control handler's own `rds-snapshot-*` / `*-snapshot-*` one), and
-# its declared DeleteAutomatedBackups false reached that delete.
-# EXACTLY one manual snapshot, and it is cdkd's: a second (the handler's
-# untagged one, #3993) would otherwise go unseen.
 SNAPS=$(source_manual_snapshots) || { echo "FAIL: could not list the manual snapshots of ${SOURCE_DB}" >&2; exit 1; }
 [ "$(grep -c . <<<"${SNAPS}")" = "1" ] && [[ "${SNAPS}" == "${SOURCE_SNAP_PREFIX}"* ]] || {
   echo "FAIL: #7906: expected exactly one manual snapshot of ${SOURCE_DB}, cdkd's ${SOURCE_SNAP_PREFIX}*; found: '${SNAPS}'" >&2

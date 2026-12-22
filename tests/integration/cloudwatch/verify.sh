@@ -1,39 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd CloudWatch integ: log group + metric filter + alarm + SNS.
-# Asserts the AWS::CloudWatch::Alarm WarmUpConfiguration / ActionConfiguration
-# backfill (go-to-k/cdkd#2762) and the EvaluationWindow / EvaluationCriteria /
-# EvaluationInterval one (go-to-k/cdkd#5524) reach AWS on the SDK route, that an
-# update changes or REMOVES them on AWS, then destroys clean.
-#
-#   1 deploy             -- WarmUp + ActionConfiguration + a wall-clock
-#                           EvaluationWindow declared; read back from
-#                           DescribeAlarms; cdkd drift clean
-#   2 CDKD_TEST_UPDATE   -- warm-up changed (OnlyStartEvaluating... declared
-#                           false), ActionConfiguration and EvaluationWindow
-#                           removed; drift clean (no phantom default window)
-#   2b out-of-band window -- a wall-clock window set in AWS is drift, and
-#                           drift --revert restores the default
-#   3 + CDKD_TEST_PROMQL -- a PromQL alarm (EvaluationCriteria +
-#                           EvaluationInterval, no metric members) created on
-#                           the SDK route; drift clean
-#   4 drift --revert     -- an out-of-band EvaluationInterval change is
-#                           reported and reverted: the readback goes back
-#                           through PutMetricAlarm without a metric member
-#   5 interval 60 -> 120 -- an in-place update of the PromQL alarm
-#   6 destroy            -- both alarms, topic, log group and state gone
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -54,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 . ../revert-identity.sh
 
@@ -66,8 +33,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 REPO_ROOT="${PWD}/../../.."
 ALARM_NAME=""
 PROMQL_ALARM_NAME="${STACK}-promql"
-# Must equal lib/cloudwatch-stack.ts's query. Exported: jq reads it as
-# $ENV.PROMQL_QUERY and the out-of-band node call as process.env.
+# Must equal the query in lib/cloudwatch-stack.ts. Exported for jq's $ENV and node's process.env.
 export PROMQL_QUERY='avg(rate(http_requests_total[5m])) > 100'
 TOPIC_ARN=""
 REVERT_WORK=""
@@ -103,9 +69,6 @@ echo "==> Pre-run cleanup"; cleanup
 state_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"
 }
-# The record of the alarm whose logical id starts with $1 (`ErrorAlarm` or
-# `PromQLAlarm`): phase 3 adds a second alarm, so the type alone no longer
-# names one.
 record_of() { # usage: record_of <logical-id prefix> <jq-filter applied to the record>
   state_json | jq -r --arg p "$1" '[.resources | to_entries[] | select(.value.resourceType == "AWS::CloudWatch::Alarm" and (.key | startswith($p))) | .value]
     | if length == 1 then .[0] else error("expected exactly one \($p) alarm record, got \(length)") end | '"$2"
@@ -118,11 +81,7 @@ alarm_record() { # usage: alarm_record <jq-filter applied to the ErrorAlarm reco
   record_of ErrorAlarm "$1"
 }
 
-# The alarm's member as JSON (`null` when unset), read through the SDK rather
-# than `aws cloudwatch describe-alarms`: the CLI silently drops a response
-# field its bundled model does not know (measured for EvaluationWindow on
-# aws-cli 2.34.37, see sdk-to-cc-autoroute/verify.sh), which would turn the
-# removal assertion below into a vacuous pass.
+# Read via the SDK: the AWS CLI silently drops response fields its bundled model does not know.
 alarm_member_json() { # usage: alarm_member_json <MetricAlarm member> [alarm name]
   ( cd "${REPO_ROOT}" && REGION="${REGION}" ALARM="${2:-${ALARM_NAME}}" MEMBER="$1" node --input-type=module -e "
 import { CloudWatchClient, DescribeAlarmsCommand } from '@aws-sdk/client-cloudwatch';
@@ -145,11 +104,6 @@ assert_member() { # usage: assert_member <member> <jq-expression over it that mu
   fi
   echo "    OK: ${name} ${1} = ${got}"
 }
-# `cdkd drift` must report the stack clean right after a deploy: the alarm's
-# readCurrentState now carries WarmUpConfiguration / ActionConfiguration as
-# AWS answers them, and a member AWS leaves out (Phase 2 declares
-# OnlyStartEvaluatingAfterWarmUpPeriodEnds: false explicitly) must not read
-# as drift (go-to-k/cdkd#2762).
 assert_no_drift() { # usage: assert_no_drift <phase label> [alarm count, default 1]
   local out rc=0
   out="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || rc=$?
@@ -179,10 +133,6 @@ TOPIC_ARN="$(state_json | jq -r '.resources | to_entries[] | select(.value.resou
 assert_sdk_route
 assert_member WarmUpConfiguration '.WarmUpPeriodDurationInMinutes == 15 and .OnlyStartEvaluatingAfterWarmUpPeriodEnds == true'
 assert_member ActionConfiguration '.AlarmTagsPropagation.Enabled == true and .AlarmTagsPropagation.IncludedTagKeys == ["Team"]'
-# readCurrentState carries this member as read, and `drift --revert` sends that
-# readback to PutMetricAlarm. An EMPTY ExcludedTagKeys beside IncludedTagKeys
-# would then send both lists, which AWS refuses. Fail here so the readback is
-# normalized if AWS ever answers that way.
 EXCLUDED_GOT="$(alarm_member_json ActionConfiguration)"
 if printf '%s' "${EXCLUDED_GOT}" | jq -e '.AlarmTagsPropagation | has("ExcludedTagKeys")' >/dev/null; then
   echo "FAIL: AWS answers ActionConfiguration as ${EXCLUDED_GOT}: an ExcludedTagKeys beside the declared IncludedTagKeys. readCurrentState carries it as read, so a drift --revert would send both lists, which PutMetricAlarm refuses; normalize the readback in cloudwatch-alarm-provider.ts (go-to-k/cdkd#2762)" >&2
@@ -196,27 +146,13 @@ echo "==> Phase 2: update -- warm-up changed, ActionConfiguration and Evaluation
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_sdk_route
 assert_member WarmUpConfiguration '.WarmUpPeriodDurationInMinutes == 30 and (.OnlyStartEvaluatingAfterWarmUpPeriodEnds // false) == false'
-# A removal: PutMetricAlarm replaces the whole configuration, so the absent
-# member must leave the alarm with no tag propagation. AWS may answer the
-# cleared member as absent or as a disabled propagation; either is cleared.
 assert_member ActionConfiguration '. == null or (.AlarmTagsPropagation.Enabled // false) == false'
-# go-to-k/cdkd#5524: the removed window falls back to AWS's default, which AWS
-# may answer as absent or as an explicit `SlidingWindow: {}`. Either is the
-# default; the drift check below is what proves the explicit form is not
-# reported as a phantom change.
 assert_member EvaluationWindow '. == null or . == {"SlidingWindow": {}}'
 assert_no_drift "Phase 2"
-# The readback emits EvaluationInterval for a PromQL alarm only, because
-# PutMetricAlarm refuses it beside MetricName. Whether AWS reports one on a
-# metric alarm is measured here, not assumed; either answer is safe.
 EI_METRIC="$(alarm_member_json EvaluationInterval)"
 [ "${EI_METRIC}" = "null" ] || echo "    NOTE: AWS reports EvaluationInterval=${EI_METRIC} on the metric alarm; the readback leaves it out (go-to-k/cdkd#5524)"
 
 echo "==> Phase 2b: a wall-clock window set out of band is drift, and --revert restores the default"
-# The template is on the default window now, so the recorded baseline carries
-# no EvaluationWindow; getDriftAbsentMeansDefaultKeys is what keeps the key
-# compared (go-to-k/cdkd#5524). The out-of-band call re-sends the alarm's own
-# configuration, as read, plus the window, so the window is the only change.
 ( cd "${REPO_ROOT}" && REGION="${REGION}" ALARM="${ALARM_NAME}" node --input-type=module -e "
 import { CloudWatchClient, DescribeAlarmsCommand, PutMetricAlarmCommand } from '@aws-sdk/client-cloudwatch';
 const client = new CloudWatchClient({ region: process.env.REGION });
@@ -260,18 +196,12 @@ CDKD_TEST_UPDATE=true CDKD_TEST_PROMQL=true \
 assert_sdk_route PromQLAlarm
 assert_member EvaluationCriteria '.PromQLCriteria.Query == $ENV.PROMQL_QUERY' "${PROMQL_ALARM_NAME}"
 assert_member EvaluationInterval '. == 60' "${PROMQL_ALARM_NAME}"
-# The premise of the readback guard: AWS holds none of the metric members for a
-# PromQL alarm, so the readback emitting none of them loses nothing.
 assert_member Dimensions '. == null or . == []' "${PROMQL_ALARM_NAME}"
 assert_member MetricName '. == null' "${PROMQL_ALARM_NAME}"
 assert_member EvaluationWindow '. == null or . == {"SlidingWindow": {}}' "${PROMQL_ALARM_NAME}"
 assert_no_drift "Phase 3" 2
 
 echo "==> Phase 4: drift --revert sends the PromQL alarm's readback back through PutMetricAlarm"
-# Out of band: the same alarm with a different interval. `drift --revert` then
-# sends the recorded readback to update(), which is where an always-emit
-# metric placeholder (`Dimensions: []`) beside EvaluationCriteria would make
-# PutMetricAlarm refuse the call (go-to-k/cdkd#5524).
 ( cd "${REPO_ROOT}" && REGION="${REGION}" ALARM="${PROMQL_ALARM_NAME}" node --input-type=module -e "
 import { CloudWatchClient, PutMetricAlarmCommand } from '@aws-sdk/client-cloudwatch';
 const client = new CloudWatchClient({ region: process.env.REGION });

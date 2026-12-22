@@ -1,57 +1,3 @@
-/**
- * Property test of state.json, the rollback journal and the create-token
- * ledger against AWS, with `kill -9` between any two steps and `cdkd
- * rollback`'s replay: the invariants the TLA+ model
- * `specs/tla/journal/CdkdJournal.tla` checks on its abstraction, checked
- * against the REAL code. A random command sequence (the model's `NextD`) runs
- * real `DeployEngine.deploy` (`--no-rollback`), real `rollbackCommand` and real
- * `runDestroyForStack` (`cdkd destroy`, go-to-k/cdkd#7710) processes over the REAL `S3StateBackend`, on an in-memory S3
- * (`_journal-s3.ts`) and a fake AWS whose creates honour the ledger's
- * idempotency token (EFS `CreationToken`: the same token hands the earlier
- * attempt's file system back).
- *
- * A step is one S3 write (PUT / DELETE) or one AWS effect (create, update,
- * delete). A command may be killed after its k-th step: from then on every
- * call it makes, S3 or AWS, stays pending forever; what it wrote survives.
- *
- * Model invariant -> what is checked here:
- * - NoUntrackedOrphan (CdkdJournal.tla:265), after EVERY step: each live
- *   resource is named by state.json (its physical id), by an op of the
- *   journal (operations or failedOperations), or by the ledger (the
- *   `sent[logicalId].token` it was created with).
- * - NoStaleReplay (CdkdJournal.tla:268), at every rollback AWS effect: the
- *   effect is matched to the newest journal segment that orders it (a CREATE
- *   op of that physical id for a delete; an UPDATE op whose previous `Gen` it
- *   restores), and that segment must not predate the last deploy whose
- *   success save landed (the `deferCleanup` save, deploy-flow.ts:845).
- *   Beyond the model (its RbPop follows RbAct by construction): an effect no
- *   stored segment orders at that moment fails too, since the replay pops a
- *   segment only after acting on it (replay.ts:878). No model invariant
- *   catches a pop moved before the replay; this check does.
- * - PopOnce (CdkdJournal.tla:270), at every journal write: a segment a
- *   rollback removed is never removed again, and no removed segment
- *   reappears.
- * - NoStaleJournal (CdkdJournal.tla:274), whenever no command runs (after
- *   each command ends or is killed): every segment was written by a deploy
- *   after the last success, or is named by state.json's
- *   `supersededJournalSegments` -- the model's weakened form (README,
- *   journal/P4): a kill before the journal delete may leave it, but inert.
- *
- * Scope, as the model's: one stack, resources of a ledger-token type only
- * (WriteAhead), in-place UPDATEs (no replacement), every deploy changes at
- * least one resource (J3), no nested stacks (J2), the journal read at start
- * never fails (J1), and no automatic rollback (`--no-rollback`). Half the
- * runs start with a bootstrap deploy that records BASE, half from an empty
- * stack, whose first deploy's segment is `initialDeploy`: a rollback that
- * empties it deletes the record, which the model's RbPop never does. From an
- * empty stack this property found #7704 -- the case below.
- *
- * Failures print fast-check's `{ seed, path, endOnFailure: true }`. To replay
- * one, paste that object into the `fc.assert` parameters (there is no env knob
- * for `path`); the counterexample is already shrunk. CI runs the fixed SEED
- * below; set CDKD_PBT_SEED to explore another seed and CDKD_PBT_RUNS to raise
- * the run count.
- */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import { cmdArb, runWorld } from './_journal-harness.js';
@@ -81,7 +27,6 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => {
   ).withInertCloudFormationClient(importOriginal);
   return {
     ...inert,
-    // `cdkd rollback` builds a stack-region client set and installs it.
     AwsClients: vi.fn(() => ({ destroy: vi.fn() })),
     setAwsClients: vi.fn(),
     runWithStackAwsClients: (_c: unknown, fn: () => unknown) => fn(),
@@ -102,8 +47,6 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
   CloudControlProvider: { isSupportedResourceType: vi.fn(() => true) },
 }));
 
-// The running command's fake AWS provider (`cdkd rollback` builds its own
-// registry) and its state setup: `_journal-hooks.ts`, set by the harness.
 vi.mock('../../../src/provisioning/register-providers.js', () => ({
   loadProviderClasses: vi.fn(async () => ({})),
   registerAllProviders: vi.fn(),
@@ -138,9 +81,7 @@ function intEnv(name: string, fallback: number): number {
 }
 const SEED = intEnv('CDKD_PBT_SEED', 7524);
 const NUM_RUNS = intEnv('CDKD_PBT_RUNS', 500);
-/** Per run; a command that neither ends nor is killed fails the property instead of the test. */
 const RUN_TIMEOUT_MS = 5_000;
-/** Room for fast-check to shrink a counterexample. */
 const SHRINK_BUDGET_MS = 240_000;
 
 describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => {
@@ -159,24 +100,11 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
     SHRINK_BUDGET_MS
   );
 
-  // go-to-k/cdkd#7704, FOUND by this property run from an EMPTY stack (no
-  // BASE), at every seed tried (7524, 1, 2, 3), always shrinking to this
-  // shape. A failed FIRST deploy journals its segment `initialDeploy`; a later
-  // deploy (fix-forward) is killed right after it created B, before any save,
-  // so only the ledger names B. `cdkd rollback` reverts the first deploy's
-  // segment, finds the journal empty and the record without resources, and
-  // deletes the record (rollback/replay.ts:925) -- and with it the ledger
-  // (s3-state-backend/state-record.ts:607), the one thing naming B. B is
-  // left live and untracked; the next deploy mints a new nonce and creates
-  // another. The model missed it: its RbPop never deleted the record or the
-  // ledger. Fixed: the record (and ledger) stays while the ledger names a
-  // create the replay did not undo.
   it('a rolled-back first deploy keeps the ledger that alone names a later killed create (#7704)', async () => {
     const world = await runWorld(
       [
-        // First deploy: A and C created, B fails; the segment is `initialDeploy`.
         { kind: 'deploy', change: [false, false, false], failOn: 1, crashAt: 0, deleteFails: false },
-        // Fix-forward: B created, killed before any save (step 1 = the create).
+        // `crashAt` counts steps: 1 kills the deploy right after the create, before any save.
         { kind: 'deploy', change: [false, false, false], failOn: -1, crashAt: 1, deleteFails: false },
         { kind: 'rollback', crashAt: 0 },
       ],
@@ -186,12 +114,6 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
     expect(world.violations).toEqual([]);
   });
 
-  // go-to-k/cdkd#7704's first fix kept the record only while the ledger named
-  // a logical id no replayed segment had created. TLC (journal/P1w) found the
-  // hole: a rollback killed after it took A back but before its pop, then a
-  // deploy that re-creates A and is killed before saving -- the next rollback
-  // finds A's CREATE in the segment and let the ledger go, naming the NEW A.
-  // Every kill point of both runs, from an empty stack.
   it('a create re-made after a killed rollback stays named (every kill point)', async () => {
     for (const failMode of ['early', 'plain', 'partial'] as const)
     for (let k = 1; k <= 12; k++) {
@@ -212,11 +134,6 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
     }
   }, 120_000);
 
-  // go-to-k/cdkd#7710: a deploy killed at any step -- after a create only the
-  // create-token ledger names, among others -- then `cdkd destroy`. Before the
-  // fix, the destroy deleted the record and with it the ledger, leaving that
-  // create live and untracked (NoUntrackedOrphan). Now it is found by its
-  // token and deleted first, so the destroy leaves nothing live.
   it('a destroy after a killed deploy leaks nothing (every kill point, #7710)', async () => {
     for (const base of [false, true]) {
       for (let j = 1; j <= 10; j++) {
@@ -230,8 +147,8 @@ describe('journal crash consistency (specs/tla/journal/CdkdJournal.tla)', () => 
         const at = `base ${base}, deploy killed at ${j}`;
         expect(world.s3.unexpected, at).toEqual([]);
         expect(world.violations, at).toEqual([]);
-        // With no record the command skips the stack, and the ledger keeps
-        // naming what the killed deploy made for the next deploy to take back.
+        // With no record, destroy skips the stack and the ledger keeps naming the resources, so
+        // AWS is not empty.
         if (!world.trace.includes('d1:no record')) {
           expect([...world.aws.keys()], `${at}\n${world.trace.join('\n')}`).toEqual([]);
         }

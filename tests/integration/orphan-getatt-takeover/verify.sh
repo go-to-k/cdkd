@@ -1,65 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — `cdkd orphan` after an out-of-band NAME takeover (issue #4186).
-#
-# `cdkd orphan` rewrites every sibling `Fn::GetAtt` to the orphaned resource
-# into a literal. It used to take that literal from a LIVE
-# `provider.getAttribute(...)`, which most SDK providers address by the
-# recorded NAME: once the resource was deleted out of band and another one took
-# its name, the rewrite planted the NEWCOMER's attribute into the sibling's
-# state. It now takes the orphan's RECORDED attribute whenever the resolver
-# would, and reads live only otherwise.
-#
-# Phases:
-#   1. Deploy an IAM role with a fixed name and an SSM parameter whose value is
-#      `Fn::GetAtt [Role, RoleId]`. Assert the recorded RoleId equals the live
-#      one and the parameter holds it.
-#   1b. A deploy persists RESOLVED properties, so the parameter row holds the
-#      id, not the intrinsic. The rewrite acts on a row whose intrinsic
-#      SURVIVED (a `cdkd import` that could not resolve it, a pre-v3 record),
-#      so the row is put in that shape by hand: its `Value` becomes
-#      `{"Fn::GetAtt": [<role>, "RoleId"]}` again. The log-group-ARN
-#      parameter's row likewise, and the log group's recorded `Arn` is
-#      removed (a record that predates the attribute).
-#   1c. The two subnet-attribute parameters' rows likewise get a surviving
-#      `Fn::GetAtt [<subnet>, Ipv6CidrBlocks]` / `[..., NetworkAclAssociationId]`
-#      (issue #5968). Phase 1 already asserted the deployed values equal the
-#      live ones (the deploy resolver's read, #5944).
-#   2. Take the name over: delete the role out of band and create another under
-#      the same name. Assert its RoleId DIFFERS from the recorded one (premise).
-#   3. `cdkd orphan <stack>/Role`.
-#   4. LOAD-BEARING: the parameter's state row holds the RECORDED RoleId as a
-#      literal, never the newcomer's.
-#   4b. LOAD-BEARING (issue #4937): `cdkd orphan <stack>/LogGroup` with the
-#      shell's AWS_REGION pointed at ANOTHER region. Phase 1b stripped the log
-#      group's recorded `Arn`, so the rewrite reads it live; the provider
-#      builds the ARN from its client's region, which before the fix was the
-#      shell's. The second parameter's state row must hold the deployed ARN,
-#      in the stack's region.
-#   4c. LOAD-BEARING (issue #5968): `cdkd orphan <stack>/V6Subnet`. The
-#      provider's `getAttribute` answered neither attribute, so the rewrite
-#      aborted as unresolvable. Each parameter row must hold the LIVE value:
-#      the associated IPv6 blocks as a list, and the subnet's default-ACL
-#      association id.
-#   5. Delete the orphaned subnet out of band (the VPC cannot go while it
-#      exists), destroy, delete the takeover role and the orphaned log group,
-#      assert nothing is left.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -80,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -93,25 +34,19 @@ LOG_GROUP_NAME="/cdkd-integ/orphan-getatt-takeover/region-probe"
 LG_PARAMETER_NAME="/cdkd-integ/orphan-getatt-takeover/log-group-arn"
 SN_BLOCKS_PARAMETER_NAME="/cdkd-integ/orphan-getatt-takeover/subnet-ipv6-blocks"
 SN_NACL_PARAMETER_NAME="/cdkd-integ/orphan-getatt-takeover/subnet-nacl-association"
-# Phase 4b's shell region: any region other than the stack's (issue #4937).
 if [ "${REGION}" = "us-west-2" ]; then OTHER_REGION="us-east-1"; else OTHER_REGION="us-west-2"; fi
 TRUST_POLICY='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG="${TMPDIR:-/tmp}/cdkd-4186-orphan.$$.log"
 
 DEPLOYED=0
-# Set only once the pre-flight proved the role name free, so an early exit
-# never deletes a role this run did not create (a concurrent run's included).
+# Set only after pre-flight proves the name free, so cleanup never deletes another run's role.
 ROLE_OWNED=0
-# Likewise for the log group: `cdkd orphan` leaves it in AWS, so the fixture
-# deletes it.
 LOG_GROUP_OWNED=0
-# The stack's subnet, once phase 1 read it from state. After phase 4c it is in
-# no state record, so the fixture deletes it BEFORE any destroy: the VPC's
-# delete fails while it exists.
+# Delete this subnet before any destroy: after `cdkd orphan` it is in no state, and the VPC delete
+# fails.
 SUBNET_ID=""
 
-# Best-effort, subshell under `set +eu` so the trap never re-arms strict mode.
 delete_role_best_effort() {
   (
     set +eu
@@ -137,8 +72,6 @@ cleanup() {
     aws ssm delete-parameter --region "${REGION}" --name "${SN_BLOCKS_PARAMETER_NAME}" >/dev/null 2>&1
     aws ssm delete-parameter --region "${REGION}" --name "${SN_NACL_PARAMETER_NAME}" >/dev/null 2>&1
   fi
-  # The fixed name covers the stack's role AND the takeover role: at most one
-  # of them exists at a time.
   [ "${ROLE_OWNED}" = "1" ] && delete_role_best_effort
   [ "${LOG_GROUP_OWNED}" = "1" ] &&
     aws logs delete-log-group --region "${REGION}" --log-group-name "${LOG_GROUP_NAME}" >/dev/null 2>&1
@@ -153,8 +86,6 @@ trap '(exit 143); cleanup; exit 143' TERM
 if [ -z "${STATE_BUCKET:-}" ]; then echo "FAIL: STATE_BUCKET required" >&2; exit 1; fi
 if [ ! -f "${LOCAL_DIST}" ]; then echo "FAIL: build dist first (vp run build)" >&2; exit 1; fi
 
-# Read one value out of the stack's state.json. `$1` is a JS expression over
-# `st` (the parsed state); an empty string prints for undefined.
 state_query() {
   local body
   body="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")" || return 1
@@ -165,27 +96,21 @@ state_query() {
       process.stdout.write(v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v));
     });' "$1"
 }
-# The logical id CDK generated for each resource, found by type.
 logical_id_of_type() {
   state_query "Object.keys(st.resources).find((k) => st.resources[k].resourceType === '$1')"
 }
-# The stack holds two parameters, so each is found by its NAME.
 logical_id_of_parameter() {
   state_query "Object.keys(st.resources).find((k) => st.resources[k].resourceType === 'AWS::SSM::Parameter' && st.resources[k].properties?.Name === '$1')"
 }
-# How many log groups carry exactly LOG_GROUP_NAME in REGION. A failed call
-# fails the run (set -e), never reads as zero.
 log_group_count() {
   aws logs describe-log-groups --region "${REGION}" --log-group-name-prefix "${LOG_GROUP_NAME}" \
     --query "length(logGroups[?logGroupName=='${LOG_GROUP_NAME}'])" --output text
 }
-# The subnet's ASSOCIATED IPv6 blocks, sorted and comma-joined (issue #5968).
 live_subnet_blocks() {
   aws ec2 describe-subnets --region "${REGION}" --subnet-ids "${SUBNET_ID}" \
     --query "join(',', sort(Subnets[0].Ipv6CidrBlockAssociationSet[?Ipv6CidrBlockState.State=='associated'].Ipv6CidrBlock || \`[]\`))" \
     --output text
 }
-# The subnet's network ACL association id.
 live_subnet_nacl_association() {
   aws ec2 describe-network-acls --region "${REGION}" \
     --filters "Name=association.subnet-id,Values=${SUBNET_ID}" \
@@ -205,8 +130,7 @@ if ! gone_probe aws iam get-role --role-name "${ROLE_NAME}"; then
   echo "FAIL: role ${ROLE_NAME} already exists - clean up first." >&2
   exit 1
 fi
-# Before `DEPLOYED=1`, so a leftover or concurrent same-named parameter makes
-# the run exit without `cleanup` deleting it.
+# Must run before `DEPLOYED=1`, or cleanup deletes a leftover or concurrent run's parameter.
 if ! gone_probe aws ssm get-parameter --region "${REGION}" --name "${PARAMETER_NAME}"; then
   echo "FAIL: parameter ${PARAMETER_NAME} already exists - clean up first." >&2
   exit 1
@@ -258,7 +182,6 @@ if [ "${PARAM_VALUE}" != "${RECORDED_ID}" ]; then
   exit 1
 fi
 echo "    OK: RoleId ${RECORDED_ID} recorded, live, and deployed into the parameter"
-# Phase 4b's expected value: the ARN the stack deployed, which names REGION.
 RECORDED_LG_ARN="$(state_query "st.resources['${LG_LID}'].attributes?.Arn")"
 case "${RECORDED_LG_ARN}" in
   arn:*:logs:"${REGION}":*:log-group:"${LOG_GROUP_NAME}":*) ;;
@@ -282,7 +205,7 @@ if [ -z "${SUBNET_LID}" ] || [ -z "${VPC_ID}" ] || [ -z "${SN_BLOCKS_LID}" ] || 
   echo "FAIL: state lacks a row (subnet='${SUBNET_LID}', vpc='${VPC_ID}', blocks param='${SN_BLOCKS_LID}', nacl param='${SN_NACL_LID}')" >&2
   exit 1
 fi
-# Checked before it becomes SUBNET_ID, which the trap deletes.
+# Validate before assigning SUBNET_ID: the trap deletes it.
 SUBNET_PHYSICAL_ID="$(state_query "st.resources['${SUBNET_LID}'].physicalId")"
 case "${SUBNET_PHYSICAL_ID}" in
   subnet-*) SUBNET_ID="${SUBNET_PHYSICAL_ID}" ;;
@@ -291,8 +214,6 @@ case "${SUBNET_PHYSICAL_ID}" in
     exit 1
     ;;
 esac
-# Phase 4c tests the SDK provider's getAttribute; a Cloud Control record would
-# read through another provider and pass without exercising it.
 SUBNET_ROUTE="$(state_query "st.resources['${SUBNET_LID}'].provisionedBy")"
 if [ "${SUBNET_ROUTE}" != "sdk" ]; then
   echo "FAIL: premise: ${SUBNET_LID} records provisionedBy '${SUBNET_ROUTE}', not the SDK provider ('sdk')" >&2
@@ -383,8 +304,7 @@ done
 
 echo "==> Phase 2: take the role's name over out of band"
 aws iam delete-role --role-name "${ROLE_NAME}"
-# IAM is eventually consistent: the name can read as taken for a moment after
-# the delete. Retried a bounded number of times, then the last error stands.
+# IAM is eventually consistent: a just-deleted role name can still read as taken.
 for attempt in 1 2 3 4 5; do
   if aws iam create-role --role-name "${ROLE_NAME}" \
     --assume-role-policy-document "${TRUST_POLICY}" >/dev/null 2>"${LOG}"; then
@@ -428,9 +348,6 @@ fi
 echo "    OK: ${PARAM_LID}.Value = ${PARAM_AFTER}"
 
 echo "==> Phase 4b (LOAD-BEARING, issue #4937): cdkd orphan ${STACK}/LogGroup with AWS_REGION=${OTHER_REGION}"
-# The shell's region points AWAY from the stack's; `--stack-region` selects
-# the record. Before the fix the rewrite's providers were built on the
-# shell-region clients, so the live `Arn` read named ${OTHER_REGION}.
 AWS_REGION="${OTHER_REGION}" AWS_DEFAULT_REGION="${OTHER_REGION}" env -u CDKD_TEST_UPDATE \
   node "${LOCAL_DIST}" orphan "${STACK}/LogGroup" \
   --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes > "${LOG}" 2>&1 || {
@@ -466,10 +383,8 @@ if [ -n "$(logical_id_of_type 'AWS::EC2::Subnet')" ]; then
   echo "FAIL: the subnet row is still in state after 'cdkd orphan'" >&2
   exit 1
 fi
-# Read live again: the expected value is what AWS holds NOW.
 LIVE_BLOCKS="$(live_subnet_blocks)"
 LIVE_NACL="$(live_subnet_nacl_association)"
-# A list, never a string that happens to print the same.
 SN_BLOCKS_AFTER="$(state_query "((v) => Array.isArray(v) ? [...v].sort().join(',') : 'NOT-A-LIST:' + JSON.stringify(v))(st.resources['${SN_BLOCKS_LID}'].properties.Value)")"
 if [ "${SN_BLOCKS_AFTER}" != "${LIVE_BLOCKS}" ]; then
   echo "FAIL: ${SN_BLOCKS_LID}'s Value is '${SN_BLOCKS_AFTER}', expected the live list '${LIVE_BLOCKS}'" >&2
@@ -483,7 +398,6 @@ fi
 echo "    OK: ${SN_BLOCKS_LID}.Value = [${SN_BLOCKS_AFTER}]; ${SN_NACL_LID}.Value = ${SN_NACL_AFTER}"
 
 echo "==> Phase 5: delete the orphaned subnet, destroy, then remove the takeover role and the orphaned log group"
-# Left in AWS by `cdkd orphan`; the VPC's delete fails while it exists.
 aws ec2 delete-subnet --region "${REGION}" --subnet-id "${SUBNET_ID}"
 AWS_REGION="${REGION}" node "${LOCAL_DIST}" destroy "${STACK}" --region "${REGION}" \
   --state-bucket "${STATE_BUCKET}" --force > "${LOG}" 2>&1 || {
@@ -492,9 +406,7 @@ AWS_REGION="${REGION}" node "${LOCAL_DIST}" destroy "${STACK}" --region "${REGIO
   exit 1
 }
 DEPLOYED=0
-# `cdkd orphan` leaves the role in AWS by design; this one is the takeover.
 aws iam delete-role --role-name "${ROLE_NAME}"
-# The orphaned log group, left in AWS by design.
 aws logs delete-log-group --region "${REGION}" --log-group-name "${LOG_GROUP_NAME}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"

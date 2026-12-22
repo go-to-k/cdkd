@@ -1,44 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd AWS::CloudWatch::AnomalyDetector SDK provider integ test
-# (issue #1304).
-#
-# The type was NON_PROVISIONABLE in the CloudFormation registry when the SDK
-# provider was written (AWS has since added Cloud Control handlers; cdkd keeps
-# the SDK route, #4668). This test proves the full lifecycle against real AWS:
-#
-#   Phase 1 (create): deploy an SQS queue + an anomaly detection model on its
-#     NumberOfMessagesSent metric; assert DescribeAnomalyDetectors returns it.
-#   Phase 2 (update, CDKD_TEST_UPDATE=true): re-deploy with a Configuration
-#     (MetricTimeZone + ExcludedTimeRanges) — the only in-place-mutable
-#     property per the registry schema; assert the configuration landed, and
-#     (deployed under TZ=Asia/Tokyo) that the offset-less range landed as UTC
-#     (go-to-k/cdkd#5311).
-#   Phase 2b (drift, go-to-k/cdkd#6769): drift clean with the detector
-#     compared (exit 0) -> an out-of-band Configuration change is drift (exit 1)
-#     -> `drift --revert` restores it in place, clean again.
-#   Phase 2c (go-to-k/cdkd#8592): a band alarm on the detector's metric and a
-#     composite alarm over it and a static alarm are changed out of band;
-#     `drift --revert` restores both (no "possible sibling writer" refusal).
-#   Phase 3 (destroy): tear down; assert the detector, queue, and state file
-#     are gone, and that no detector comes back within three minutes
-#     (go-to-k/cdkd#8608).
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../revert-identity.sh
@@ -76,13 +38,8 @@ COMPOSITE_ALARM="cdkd-anomaly-detector-composite"
 NAMESPACE="AWS/SQS"
 METRIC="NumberOfMessagesSent"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Count the fixture's anomaly detectors currently on AWS (strict capture —
-# a probe failure aborts the run under `set -e` rather than reading as 0).
 detector_count() {
   aws cloudwatch describe-anomaly-detectors \
     --namespace "${NAMESPACE}" --metric-name "${METRIC}" --region "${REGION}" \
@@ -93,9 +50,7 @@ detector_count() {
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # Phase 2b's scratch file. Removed HERE rather than under its own
-  # `trap ... EXIT`, because bash replaces a signal's handler instead of
-  # chaining one: a second EXIT trap would disarm everything below it.
+  # Removed here: a second `trap ... EXIT` would replace the AWS teardown trap.
   rm -f "${DRIFT_OUT:-}"
   [ -n "${REVERT_WORK:-}" ] && rm -rf "${REVERT_WORK}"
   if [ -x "${LOCAL_DIST}" ]; then
@@ -105,9 +60,7 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  # Direct sweep in case state-based teardown could not run: the alarms (the
-  # composite first, AWS refuses deleting an alarm a composite names), the
-  # detector (addressed by descriptor) and the queue.
+  # Delete the composite alarm first: AWS refuses to delete an alarm that a composite names.
   aws cloudwatch delete-alarms --alarm-names "${COMPOSITE_ALARM}" --region "${REGION}" >/dev/null 2>&1
   aws cloudwatch delete-alarms --alarm-names "${BAND_ALARM}" "${STATIC_ALARM}" --region "${REGION}" >/dev/null 2>&1
   aws cloudwatch delete-anomaly-detector \
@@ -144,7 +97,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: create -------------------------------------------------------
 echo "==> Phase 1: deploy (queue + single-metric anomaly detector)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -165,9 +117,6 @@ if [ "${COUNT}" -lt 1 ]; then
 fi
 echo "    OK: anomaly detector exists on AWS after create"
 
-# go-to-k/cdkd#8604: the physical id stays cdkd's descriptor, while Ref,
-# GetAtt AnomalyDetectorId and GetAtt Id all resolve to the AWS-assigned id
-# (`<hash>-<Stat>-<period>-<...>`), as CloudFormation returns.
 PHYS_ID_1=$(printf '%s' "${STATE}" | python3 -c "import json,sys; s=json.load(sys.stdin); print(s['resources']['Detector']['physicalId'])")
 AWS_ADID=$(aws cloudwatch describe-anomaly-detectors \
   --namespace "${NAMESPACE}" --metric-name "${METRIC}" --region "${REGION}" \
@@ -186,14 +135,8 @@ for OUTPUT_KEY in DetectorId AnomalyDetectorId DetectorRef; do
 done
 echo "    OK: Ref / GetAtt AnomalyDetectorId / GetAtt Id resolve to the AWS id (${AWS_ADID})"
 
-# --- Phase 2: update (add Configuration — the only mutable property) -------
-# NOTE: the Describe output field is `MetricTimezone` (lowercase z, the SDK /
-# wire casing) even though the CFn property is `MetricTimeZone` — the
-# provider re-keys it on write; asserting the readback here is what catches
-# a client-side silent drop of the miscased key (found live 2026-07-31).
 echo "==> Phase 2: update (add Configuration: MetricTimeZone + ExcludedTimeRanges)"
-# TZ=Asia/Tokyo: the template's offset-less ExcludedTimeRanges must reach AWS
-# as UTC, not shifted by the deployer's offset (go-to-k/cdkd#5311).
+# TZ=Asia/Tokyo: offset-less ExcludedTimeRanges must still reach AWS as UTC.
 TZ=Asia/Tokyo CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -210,9 +153,7 @@ if [ "${CONFIG_SET}" -lt 1 ]; then
 fi
 echo "    OK: Configuration update landed in-place (MetricTimezone + ExcludedTimeRanges read back)"
 
-# go-to-k/cdkd#5311: the EXACT instants, normalized to UTC (the CLI renders
-# timestamps in its own zone, so compare instants, not strings). Pre-fix, the
-# JST deploy above sent 2025-12-31T15:00:00Z for `2026-01-01T00:00:00`.
+# The CLI renders timestamps in its own zone, so compare instants, not strings.
 RANGES_JSON=$(aws cloudwatch describe-anomaly-detectors \
   --namespace "${NAMESPACE}" --metric-name "${METRIC}" --region "${REGION}" \
   --query "AnomalyDetectors[?SingleMetricAnomalyDetector.Dimensions[?Name=='QueueName' && Value=='${QUEUE_NAME}']] | [0].Configuration.ExcludedTimeRanges" \
@@ -235,15 +176,12 @@ if [ "${RANGES_UTC}" != "${EXPECTED_RANGES}" ]; then
 fi
 echo "    OK: ExcludedTimeRanges landed as UTC instants under a TZ=Asia/Tokyo deploy (${RANGES_UTC})"
 
-# In-place means IN PLACE: the descriptor-derived physical id must survive
-# the Configuration update unchanged (a replacement would mint a new record).
 PHYS_ID_2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | python3 -c "import json,sys; s=json.load(sys.stdin); print(s['resources']['Detector']['physicalId'])")
 if [ "${PHYS_ID_2}" != "${PHYS_ID_1}" ]; then
   echo "FAIL: physical id changed across the in-place update (${PHYS_ID_1} -> ${PHYS_ID_2})" >&2
   exit 1
 fi
 echo "    OK: physical id stable across the in-place update"
-# go-to-k/cdkd#8604: the upsert keeps the AWS id, and the update records it.
 REF_2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | python3 -c "import json,sys; s=json.load(sys.stdin); print(s['outputs'].get('DetectorRef',''))")
 if [ "${REF_2}" != "${AWS_ADID}" ]; then
   echo "FAIL: Ref output after the in-place update (${REF_2}) is not the AWS id (${AWS_ADID})" >&2
@@ -251,18 +189,7 @@ if [ "${REF_2}" != "${AWS_ADID}" ]; then
 fi
 echo "    OK: Ref output still the AWS id after the in-place update"
 
-# --- Phase 2b: drift reads the detector back ------------------------------
-# go-to-k/cdkd#6769: the SDK provider reads the detector back through
-# DescribeAnomalyDetectors, filtered by the recorded descriptor (its physicalId
-# is a cdkd descriptor Cloud Control cannot address, #4668). The fresh deploy
-# drifts clean with both rows compared (exit 0); an out-of-band
-# Configuration change (PutAnomalyDetector with another MetricTimezone and no
-# exclusions) is drift (exit 1); `drift --revert` puts the deployed
-# Configuration back in place and drift is clean again.
 echo "==> Phase 2b: drift compares the detector (clean -> out-of-band change -> restored)"
-# NOT given its own `trap ... EXIT`: bash REPLACES a signal's handler rather
-# than chaining, so a second one would disarm the AWS teardown. The file is
-# removed by `cleanup` instead.
 DRIFT_OUT="$(mktemp)"
 run_drift() {
   set +e
@@ -274,8 +201,8 @@ run_drift() {
   cat "${DRIFT_OUT}"
 }
 assert_clean() { # usage: assert_clean <label>
-  # The FULL parenthetical, anchored: a bare `2 resources checked` is a
-  # substring of the `0 of 2 resources checked` warning (go-to-k/cdkd#2154).
+  # Match the full parenthetical: `5 resources checked` alone also matches an `N of 5 resources
+  # checked` warning.
   if [ "${DRIFT_RC}" -ne 0 ] || ! grep -qF "✓ ${STACK} (${REGION}): no drift detected (5 resources checked, 0 unsupported)" "${DRIFT_OUT}"; then
     echo "FAIL: drift after $1 is not clean with all five rows compared (rc=${DRIFT_RC}) (go-to-k/cdkd#6769)" >&2
     exit 1
@@ -291,7 +218,6 @@ DETECTOR_JSON="{\"Namespace\":\"${NAMESPACE}\",\"MetricName\":\"${METRIC}\",\"St
 run_drift
 assert_clean "the Configuration update"
 
-# Out of band: another time zone and no exclusions.
 aws cloudwatch put-anomaly-detector \
   --single-metric-anomaly-detector "${DETECTOR_JSON}" \
   --configuration '{"MetricTimezone":"Asia/Tokyo","ExcludedTimeRanges":[]}' \
@@ -312,9 +238,6 @@ if ! grep -qE '^ +[-+~] Configuration' "${DRIFT_OUT}"; then
 fi
 echo "    OK: drift reports the out-of-band Configuration change (exit 1)"
 
-# `drift --revert` puts the deployed Configuration back IN PLACE
-# (PutAnomalyDetector on the same descriptor): same physical id, the detector
-# still there, the two ranges and the time zone restored (go-to-k/cdkd#6638).
 REVERT_WORK="$(mktemp -d)"
 revert_identity_snapshot "${REVERT_WORK}/revert-ids-before" "${STACK}" Detector || exit 1
 REVERT_RC=0
@@ -332,11 +255,6 @@ echo "    OK: drift --revert restored the Configuration in place"
 run_drift
 assert_clean "the revert"
 
-# --- Phase 2c: alarm reverts beside their siblings (go-to-k/cdkd#8592) -----
-# A metric alarm, a composite alarm and an anomaly detector each write only
-# themselves. Before #8592 the revert refused the band alarm ("possible
-# sibling writer AWS::CloudWatch::AnomalyDetector ... may manage Metrics") and
-# the composite ("... AWS::CloudWatch::Alarm ... may manage AlarmRule"), exit 2.
 echo "==> Phase 2c: drift --revert restores a band alarm and a composite alarm (go-to-k/cdkd#8592)"
 aws cloudwatch put-metric-alarm --alarm-name "${BAND_ALARM}" \
   --namespace "${NAMESPACE}" --metric-name "${METRIC}" \
@@ -381,7 +299,6 @@ echo "    OK: drift --revert restored the band alarm and the composite alarm in 
 run_drift
 assert_clean "the alarm revert"
 
-# --- Phase 3: destroy ------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -404,10 +321,8 @@ if [ -n "${ALARMS_LEFT}" ]; then
 fi
 echo "    OK: the three alarms are gone"
 
-# go-to-k/cdkd#8608: CloudWatch creates the model a band alarm needs when the
-# detector is gone while the alarm exists. With the detector deleted first it
-# was listed again ~16 s after the alarm's delete, so the check above passed.
-# Re-poll for three minutes: a detector that comes back is a leak.
+# CloudWatch can recreate the detector for a band alarm that still exists, so re-poll before
+# calling it gone.
 for _ in $(seq 1 12); do
   sleep 15
   REMAINING=$(detector_count)

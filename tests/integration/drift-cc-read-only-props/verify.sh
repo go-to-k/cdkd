@@ -1,47 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#6485.
-#
-# A Cloud Control routed resource's drift baseline is its whole Cloud Control
-# model, read-only properties included. Before the fix, an out-of-band
-# `Description` edit on an AWS::Location::Tracker also reported its read-only
-# `UpdateTime` as drift, and `cdkd drift --revert -y` failed:
-#   UPDATE failed for Tracker: Invalid patch update: readOnlyProperties
-#   [/properties/UpdateTime] cannot be updated
-# leaving the real drift in place.
-#
-# Phases:
-#   1. Deploy a GeofenceCollection + Tracker (+ TrackerConsumer). Premise: the
-#      Tracker's recorded baseline holds UpdateTime, so the run discriminates.
-#   2. `cdkd drift` exits 0.
-#   3. Change both descriptions OUT OF BAND.
-#   4. `cdkd drift` exits 1, names Description on both, never UpdateTime.
-#   5. `cdkd drift --revert -y` exits 0; both live descriptions are back.
-#   6. `cdkd drift` exits 0 again.
-#   7. go-to-k/cdkd#7007: after a sync deploy (Phase 5's revert left the
-#      reader stale), an in-place Description change moves the Tracker's
-#      UpdateTime; the SSM parameter reading it must hold the LIVE value
-#      (before the fix it stayed NO_CHANGE on the previous one).
-#   8. go-to-k/cdkd#7007: with a consumer stack importing the UpdateTime
-#      export, a tag-only edit is refused only if it moved UpdateTime (the
-#      guard judges the export after the update, as CloudFormation does).
-#   9. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -62,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../revert-identity.sh
@@ -76,7 +35,6 @@ COLLECTION="CdkdIntegDriftRoGeo"
 DRIFT_LOG=""
 REVERT_WORK=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -87,7 +45,6 @@ cleanup() {
     rm -f "${REVERT_WORK}/revert-ids-5-before" "${REVERT_WORK}/revert-ids-5-after"
     rmdir "${REVERT_WORK}" 2>/dev/null
   fi
-  # The consumer first: it imports the producer's export.
   local s
   for s in "${CONSUMER}" "${STACK}"; do
     if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
@@ -160,8 +117,6 @@ echo "==> Phase 1: deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 expect_descriptions integ "Phase 1"
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
-# Premise: the Tracker is Cloud Control routed and its recorded baseline holds
-# the read-only UpdateTime. Without it this run proves nothing.
 if [ "$(jq -r '.resources.Tracker.provisionedBy // empty' <<<"${STATE_JSON}")" != "cc-api" ]; then
   echo "FAIL: premise: the Tracker record is not Cloud Control provisioned" >&2
   exit 1
@@ -183,8 +138,6 @@ expect_descriptions oob "Phase 3"
 echo "==> Phase 4: cdkd drift reports Description, never UpdateTime"
 run_drift
 expect_drift_rc 1 "Phase 4"
-# Sentinel: the drift blocks must be there, so a reworded report cannot pass
-# the UpdateTime grep below vacuously.
 for type in AWS::Location::Tracker AWS::Location::GeofenceCollection; do
   if ! grep -qF "(${type})" "${DRIFT_LOG}"; then
     echo "FAIL: Phase 4: no ${type} drift block — the report wording drifted" >&2
@@ -212,9 +165,7 @@ echo "==> Phase 6: cdkd drift is clean again"
 run_drift
 expect_drift_rc 0 "Phase 6"
 
-# go-to-k/cdkd#7007 helpers. Both sides are ISO-8601 timestamps that may be
-# spelled differently (Cloud Control `...Z`, the CLI `...+00:00`): compare the
-# instants.
+# Cloud Control spells timestamps `...Z`, the CLI `...+00:00`: compare instants.
 live_update_time() {
   aws location describe-tracker --tracker-name "${TRACKER}" --query UpdateTime --output text
 }
@@ -231,10 +182,8 @@ sys.exit(0 if p(sys.argv[1])==p(sys.argv[2]) else 1)' "$1" "$2"
 }
 
 echo "==> Phase 7: an in-place Description change moves the UpdateTime reader (#7007)"
-# Phase 5's revert moved UpdateTime out of band, so the reader is stale
-# already and ANY deploy promotes it on its own value. Sync it first with an
-# unchanged template: the Description deploy below then starts from a reader
-# that equals the live (and recorded) UpdateTime, and only the fix promotes it.
+# Deploy unchanged first: the revert left the reader stale, so any deploy would otherwise update
+# it.
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 LIVE_6="$(live_update_time)"
 READER_6="$(reader_value)"
@@ -247,7 +196,6 @@ CDKD_INTEG_TRACKER_DESCRIPTION=integ-7007 \
 LIVE_7="$(live_update_time)"
 READER_7="$(reader_value)"
 echo "    reader before '${READER_6}', after '${READER_7}', live '${LIVE_7}'"
-# Premise: the update moved UpdateTime, so a stale reader shows.
 if same_instant "${LIVE_6}" "${LIVE_7}"; then
   echo "FAIL: Phase 7 premise: the Description update did not move UpdateTime" >&2
   exit 1

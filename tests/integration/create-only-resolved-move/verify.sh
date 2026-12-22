@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — a create-only value that moves only once resolved, because a
-# resource it reads is replaced in the same deploy, replaces its reader, as
-# CloudFormation does (go-to-k/cdkd#8609).
-#
-# Phases:
-#   1. Deploy baseline: a Firehose delivery stream reads stream A through a
-#      `Stack.formatArn` ARN (a Fn::Join); a Batch Spot compute environment
-#      uses spot fleet role A.
-#   2. `cdkd diff` with CDKD_TEST_UPDATE=true (stream and role renamed, so
-#      replaced): the Join-built, write-only Firehose source is a possible
-#      replacement, and `--fail-on destructive` exits 1. (The compute
-#      environment's nested `ComputeResources.SpotIamFleetRole` sits under a
-#      conditional rule the diff cannot evaluate without values.)
-#   3. Deploy CDKD_TEST_UPDATE=true: both readers are replaced; the live
-#      delivery stream reads B and the live compute environment uses role B,
-#      the job queue reading the environment (which the plan never promoted)
-#      is re-pointed in place at the replacement, state agrees, the old copies
-#      are gone.
-#   4. Destroy; everything and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,10 +22,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
-# The bucket's autoDeleteObjects handler leaves its Lambda log group behind.
 . ../cr-log-groups.sh
 
 STACK="CdkdCreateOnlyResolvedMoveExample"
@@ -72,7 +37,6 @@ SPOT_POLICY="arn:aws:iam::aws:policy/service-role/AmazonEC2SpotFleetTaggingRole"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Every delivery stream / compute environment a state record named here.
 DELIVERY_STREAMS_SEEN=""
 COMPUTE_ENVS_SEEN=""
 QUEUES_SEEN=""
@@ -126,8 +90,8 @@ live_spot_role() { # usage: live_spot_role <compute environment arn or name>
   aws batch describe-compute-environments --compute-environments "$1" --region "${REGION}" \
     --query 'computeEnvironments[0].computeResources.spotIamFleetRole' --output text
 }
-# Batch answers an absent environment with an empty list, not an error, so
-# "gone" is a successful read with no row left that is not DELETED.
+# Batch answers an absent environment with an empty list, not an error: "gone" is a successful
+# read with no row left that is not DELETED.
 ce_rows() { # usage: ce_rows <compute environment arn or name>
   local out
   out="$(aws batch describe-compute-environments --compute-environments "$1" --region "${REGION}" \
@@ -216,7 +180,6 @@ wait_gone "stream ${STREAM_B} left by an earlier run" aws kinesis describe-strea
 assert_gone "role ${ROLE_A} left by an earlier run" aws iam get-role --role-name "${ROLE_A}"
 assert_gone "role ${ROLE_B} left by an earlier run" aws iam get-role --role-name "${ROLE_B}"
 
-# --- Phase 1: deploy baseline -----------------------------------------
 echo "==> Phase 1: deploy baseline (stream ${STREAM_A}, role ${ROLE_A})"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -248,12 +211,10 @@ if [ "${P1_QUEUE_ENV}" != "$(ce_arn "${CE_A}")" ]; then
 fi
 echo "    delivery stream ${FH_A} reads ${STREAM_A}; compute environment ${CE_ID} uses ${ROLE_A}; the job queue sends to it"
 
-# --- Phase 2: diff -------------------------------------------------------
 echo "==> Phase 2: diff with the stream and the role renamed"
 P2_PLAIN="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')"
 P2_ROW="$(grep -E '^ +- KinesisStreamSourceConfiguration:' <<<"${P2_PLAIN}" || true)"
-# Sentinel: the propagation marker proves the row is the one under test.
 if ! grep -qF '[replacement propagated]' <<<"${P2_ROW}"; then
   printf '%s\n' "${P2_PLAIN}" | sed 's/^/  /'
   echo "FAIL: #8609: no propagated KinesisStreamSourceConfiguration row in the diff (output above)" >&2
@@ -275,9 +236,8 @@ if [ "${P2_RC}" -ne 1 ]; then
 fi
 echo "    diff previews the formatArn-built source as a possible replacement; --fail-on destructive exits 1"
 
-# --- Phase 3: deploy the renames ---------------------------------------
 echo "==> Phase 3: deploy the stream and role renames"
-# The stream is stateful (DESTROY), so its replacement needs the opt-in.
+# The stream is stateful, so its replacement needs --force-stateful-recreation.
 P3_PLAIN="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')" || {
   printf '%s\n' "${P3_PLAIN:-}" | sed 's/^/  /'
@@ -289,8 +249,6 @@ if ! grep -qE 'Replacing Fh \(AWS::KinesisFirehose::DeliveryStream\) - immutable
   echo "FAIL: #8609: the delivery stream was not replaced through KinesisStreamSourceConfiguration (output above)" >&2
   exit 1
 fi
-# The backstop's own line names the moved nested path; the Replacing line is
-# the engine's. Sentinel: both must be there.
 if ! grep -qF "${CE_ID}: the create-only ComputeResources moved once resolved" <<<"${P3_PLAIN}"; then
   echo "FAIL: #8609: the compute environment's moved spot fleet role was not decided once resolved (output above)" >&2
   exit 1
@@ -332,7 +290,6 @@ if [ "${LIVE_CE_B}" != "${CE_B_ROLE}" ]; then
   exit 1
 fi
 
-# The job queue the plan never promoted is re-pointed at the replacement.
 P3_QUEUE="$(state_queue)"
 if [ "${P3_QUEUE}" != "${QUEUE}" ]; then
   echo "FAIL: #8609: the job queue was replaced (${QUEUE} -> ${P3_QUEUE}); it must be updated in place" >&2; exit 1
@@ -354,7 +311,6 @@ wait_ce_gone "the old compute environment ${CE_A} survived the replacement" "${C
 wait_gone "the old spot fleet role ${ROLE_A} survived the replacement" aws iam get-role --role-name "${ROLE_A}"
 echo "    delivery stream replaced (${FH_A} -> ${FH_B}) onto ${STREAM_B}; compute environment replaced onto ${ROLE_B}; the job queue re-pointed; state agrees with AWS"
 
-# --- Phase 4: destroy ----------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

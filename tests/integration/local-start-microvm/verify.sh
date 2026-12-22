@@ -1,37 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd local start-microvm integ test (no AWS deploy; Docker)
-#
-# Runs AWS Lambda MicroVMs from the fixture app's AWS::Lambda::MicrovmImage
-# through cdkd's inherited `start-microvm` command (from cdk-local; modeled on
-# cdk-local's own `local-start-microvm` fixture). The app declares two
-# CfnMicrovmImages of the SAME s3assets.Asset directory (app/Dockerfile +
-# app/app.js, a dependency-free server: hooks on 9001, echo endpoints on 8080
-# and 9000). `Image` enables every hook and its /ready answers 503 twice before
-# 200; `NeverReadyImage` answers 503 forever with a 3-second
-# ReadyTimeoutInSeconds. Arms:
-#
-#   1. Hooks + payload: /ready retried until 200, then /validate and /run; the
-#      run payload, the generated microvmId and EnvironmentVariables reach the
-#      app, in hook order.
-#   2. Port routing + stripping: 8080 by default, 9000 by X-aws-proxy-port;
-#      X-aws-proxy-* headers never reach the app; invalid -> 400, unpublished
-#      -> 403, published but not listening -> 502.
-#   3. WebSocket routed by lambda-microvms.port.9000 echoes; the app sees no
-#      MicroVM subprotocol and the 101 selects lambda-microvms.
-#   4. Control endpoint: suspend (container docker-paused) -> 503 -> resume ->
-#      served, with the /suspend and /resume hooks observed; a cross-origin
-#      control request is refused 403.
-#   5. SIGTERM -> /terminate observed, exit 143, no container left.
-#   6. `--count 2`: two URLs with different microvmIds; SIGTERM terminates
-#      both. `--auto-resume`: three concurrent requests to a suspended MicroVM
-#      all get 200 through ONE /resume.
-#   7. `NeverReadyImage`: boot fails non-zero with the /ready timeout message
-#      and leaves no container.
-#
-#     bash tests/integration/local-start-microvm/verify.sh
-#
-# Requires Docker. Uses host ports 18490-18494. Every curl has --max-time, so a
-# broken gate fails the arm instead of hanging it.
 
 set -euo pipefail
 
@@ -43,21 +10,16 @@ BASE_IMAGE="public.ecr.aws/docker/library/node:24-slim"
 PORT=18490
 PAYLOAD="tenant-a"
 
-# The image declares ARM_64. On an amd64 host, build and run natively instead
-# of under emulation (the app is plain JavaScript on a multi-arch base).
 case "$(uname -m)" in
   arm64 | aarch64) PLATFORM="linux/arm64" ;;
   *) PLATFORM="linux/amd64" ;;
 esac
 
 CDKD_PID=""
-# Every pid this script started a run under, so cleanup reaches each one's
-# containers even after CDKD_PID has moved on.
 RUN_PIDS=""
 OUT_FILE="$(mktemp)"
 
-# Containers are named `cdkd-local-microvm-<cdkd pid>-<index>-<rand>`, so a
-# filter on this run's pid never matches a peer session's MicroVMs.
+# Filter on this run's cdkd pid so a peer session's MicroVMs are never matched.
 containers_of() { # usage: containers_of <pid>
   docker ps -a --filter "name=cdkd-local-microvm-$1-" --format '{{.Names}}'
 }
@@ -95,8 +57,6 @@ fail() {
   exit 1
 }
 
-# Boot `cdkd local start-microvm` in the background and wait for its ready
-# banner. Truncates OUT_FILE so each run's lines are read fresh.
 boot_run() {
   : > "${OUT_FILE}"
   ${CDKD} local start-microvm "$@" --platform "${PLATFORM}" > "${OUT_FILE}" 2>&1 &
@@ -110,7 +70,6 @@ boot_run() {
   fail "start-microvm did not print its ready banner in time"
 }
 
-# SIGTERM the run, wait for THAT pid to exit 143 (128 + 15, cdk-local#893 / #6288), and require its containers gone.
 terminate_run() {
   local pid="${CDKD_PID}" rc left
   kill -TERM "${pid}"
@@ -249,8 +208,6 @@ set +e
 ${CDKD} local start-microvm "${STACK}/NeverReadyImage" --platform "${PLATFORM}" > "${OUT_FILE}" 2>&1 &
 NR_PID=$!
 RUN_PIDS="${RUN_PIDS} ${NR_PID}"
-# Bounded: the 3 s /ready timeout plus teardown should end it well within 120 s,
-# so a hung teardown fails the arm instead of stalling the run.
 for _ in $(seq 1 480); do
   if ! kill -0 "${NR_PID}" 2>/dev/null; then break; fi
   sleep 0.25

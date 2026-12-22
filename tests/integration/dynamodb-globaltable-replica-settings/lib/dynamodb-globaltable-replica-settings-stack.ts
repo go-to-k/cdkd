@@ -6,83 +6,13 @@ import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 import * as kms from 'aws-cdk-lib/aws-kms';
 
 export interface DynamoDBGlobalTableReplicaSettingsStackProps extends cdk.StackProps {
-  /** The second replica's region; must differ from the stack's own. */
   readonly secondRegion: string;
-  /** A customer managed key in `secondRegion`, created by verify.sh. */
   readonly replicaKeyArn: string;
-  /** A second customer managed key in `secondRegion`, for the `rotated` mode. */
   readonly replicaKey2Arn: string;
-  /** A Kinesis data stream in `secondRegion`, created by verify.sh (issue #5365). */
   readonly replicaStreamArn: string;
 }
 
-/**
- * Real-AWS fixture for issue #5355: a two-region `TableV2` whose replica
- * settings CDK renders PER REPLICA — `Replicas[].SSESpecification.KMSMasterKeyId`,
- * `Replicas[].TableClass` and `Replicas[].DeletionProtectionEnabled`. cdkd read
- * the first two under names the CFn schema does not have and never sent the
- * third for a cross-region replica.
- *
- * Issue #5365 adds the per-replica settings cdkd never sent: point-in-time
- * recovery, Contributor Insights, a Kinesis stream and a stream resource policy
- * on both replicas from the first deploy, and a table resource policy (which
- * CloudFormation refuses in the deploy that creates a replica) under `policy`.
- *
- * covers: AWS::DynamoDB::GlobalTable, AWS::KMS::Key, AWS::KMS::Alias, AWS::Kinesis::Stream
- *
- * `CDKD_TEST_UPDATE` (comma-separated):
- *   - `tag`:     tag the table, an ordinary change that drives `update()`;
- *   - `rotated`: move both regions to a second customer managed key;
- *   - `managed`: move from the customer managed keys to the AWS managed key
- *                (`TableEncryptionV2.awsManagedKey()`), class kept;
- *   - `policy`:  a table resource policy on both replicas (issue #5365);
- *   - `removed`: drop the customer managed key (no `encryption`), the
- *                `tableClass` and the replica's `deletionProtection` — the
- *                removals CloudFormation resets (measured for #5355) — and
- *                every #5365 setting, which CloudFormation resets too;
- *   - `protect`: with `removed`, protect the replica again (destroy then
- *                needs `--remove-protection`).
- *   - `idx`:     issue #5489: a global secondary index `gsi1` whose per-replica
- *                Contributor Insights is on in both regions, and a tag on each
- *                replica's stream. `removed` drops the insights and the tags
- *                (the index stays while `idx` is set). Also a single-region
- *                `ModeTable` (with a sort key) declaring
- *                `GlobalTableSettingsReplicationMode: ENABLED`;
- *   - `gsi`:     go-to-k/cdkd#5487: `gsi1` alone, which verify.sh's Phase 1a
- *                cuts short with a deadline;
- *   - `lsi`:     issue #5489: add a local secondary index to the live
- *                `ModeTable`, which DynamoDB cannot do (the deploy must be
- *                refused);
- *   - `replmode`: issue #5489: `GlobalTableSettingsReplicationMode` on both
- *                replicas, which CloudFormation refuses on a table with more
- *                than one replica (the deploy must be refused);
- *   - `ssetable`: a second two-region table on the AWS owned key, for the
- *                `drift --revert` phase of issue #5399. The first table has
- *                switched encryption four times by then, and DynamoDB refused a
- *                further switch on it with LimitExceededException;
- *   - `ts`:      go-to-k/cdkd#2762: a two-region `table4` declaring
- *                `VectorIndexes`, `WarmThroughput` and `TableType`, and a
- *                single-region `table5` with settings replication ENABLED and a
- *                table-level `ReadOnDemandThroughputSettings`, and a PROVISIONED
- *                single-region `table6` with the table-level
- *                `ReadProvisionedThroughputSettings`;
- *   - `ts2`:     with `ts`, add a second vector index, raise the warm
- *                throughput, the read ceiling and the read capacity;
- *   - `tsdown`: with `ts2`, lower both capacities on `table7` alone;
- *   - `ts3`:     with `ts`, go-to-k/cdkd#5604: keep `table7`'s `ts2` read capacity
- *                while its write capacity moves back;
- *   - `ts4`:     with `ts3`, `table9`'s second region declares no capacity of its own, so
- *                CDK renders the primary's read on it and both regions move;
- *   - `ts6`:     with `ts4`, `table9`'s write side turns literal (the deploy must be
- *                refused);
- *   - `tsshape`: with `ts`, change `vec1`'s dimensions, which DynamoDB cannot
- *                do in place (the deploy must be refused);
- *   - `tsregional`: with `ts`, `TableType: Regional` on the two-replica table,
- *                which CloudFormation refuses (so must the deploy).
- *
- * verify.sh gives the stack a per-run name, which the table name and the key
- * aliases follow, so a run never meets another run's table or alias.
- */
+/** covers: AWS::DynamoDB::GlobalTable, AWS::KMS::Key, AWS::KMS::Alias, AWS::Kinesis::Stream */
 export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: DynamoDBGlobalTableReplicaSettingsStackProps) {
     super(scope, id, props);
@@ -107,7 +37,7 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
       streamMode: kinesis.StreamMode.ON_DEMAND,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
-    // Account-root grants: valid, and inert for anyone outside the account.
+    // Account-root grants are inert for anyone outside the account.
     const grant = (action: string): iam.PolicyDocument =>
       new iam.PolicyDocument({
         statements: [
@@ -118,8 +48,6 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
           }),
         ],
       });
-    // The same five settings on each replica (issue #5365), each in its own
-    // region; `removed` drops them all.
     const settings = (stream: kinesis.IStream): ddb.TableOptionsV2 =>
       removed
         ? {}
@@ -134,11 +62,7 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
             ...(modes.has('policy') && { resourcePolicy: grant('dynamodb:GetItem') }),
           };
 
-    // Issue #5489: the replica-level options of `gsi1` (CDK renders them per
-    // replica; the deploy region's come from the index's own props).
     const idx = modes.has('idx');
-    // go-to-k/cdkd#5487: `gsi` adds `gsi1` alone (no insights, no stream tags,
-    // no ModeTable), for verify.sh's cut-short Phase 1a.
     const withGsi = idx || modes.has('gsi');
     const indexInsights = idx && !removed;
     const table = new ddb.TableV2(this, 'ReplicaSettingsTable', {
@@ -183,7 +107,6 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
       ],
     });
     if (modes.has('tag')) cdk.Tags.of(table).add('Cdkd5355', 'tagged');
-    // Issue #5489: TableV2 has no prop for these two replica members.
     const cfnTable = table.node.defaultChild as ddb.CfnGlobalTable;
     const replicaCount = 2;
     for (let i = 0; i < replicaCount; i++) {
@@ -197,7 +120,6 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
       }
     }
     if (idx) {
-      // One replica, the only shape the settings replication mode is valid on.
       const modeTable = new ddb.TableV2(this, 'ModeTable', {
         tableName: `${this.stackName}-table3`,
         partitionKey: { name: 'pk', type: ddb.AttributeType.STRING },
@@ -228,8 +150,6 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
       });
     }
 
-    // go-to-k/cdkd#2762: L1 overrides, as `TableV2` has no prop for these. None
-    // of them may route the table to Cloud Control; verify.sh reads the record.
     if (modes.has('ts')) {
       const update2 = modes.has('ts2');
       const vectorTable = new ddb.TableV2(this, 'VectorTable', {
@@ -279,15 +199,13 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
       });
       const cfnCapacity = capacityTable.node.defaultChild as ddb.CfnGlobalTable;
       cfnCapacity.addPropertyOverride('Replicas.0.GlobalTableSettingsReplicationMode', 'ENABLED');
-      // `TableV2` renders the read side on the replica; the table level holds it here.
+      // TableV2 renders the read side on the replica; this case needs it at the table level.
       cfnCapacity.addPropertyDeletionOverride('Replicas.0.ReadProvisionedThroughputSettings');
       cfnCapacity.addPropertyOverride('ReadProvisionedThroughputSettings', {
         ReadCapacityUnits: update2 ? 8 : 7,
       });
-      // go-to-k/cdkd#5604: moving from `ts2` to `ts3` lowers the write target alone.
-      // Keep the write target at a single value so both a rise and a drop
-      // change provisioned capacity even with no traffic. CloudFormation
-      // only accepts auto-scaling settings on this write side.
+      // Keep the write target single-valued so a rise or drop changes capacity without traffic;
+      // CFn auto-scales only the write side.
       const writes = update2 && !modes.has('tsdown') ? 4 : 3;
       new ddb.TableV2(this, 'LocalCapacityTable', {
         tableName: `${this.stackName}-table7`,
@@ -298,11 +216,6 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
         }),
         removalPolicy: cdk.RemovalPolicy.DESTROY,
       });
-      // `ts2` adds a second region holding its own read capacity, which
-      // `ProvisionedThroughput` would clear; `ts3` moves the local read beside it;
-      // `ts4` declares none on the second region, so CDK renders the primary's read on it
-      // and both move in one deploy; `ts6` turns
-      // the write side literal, which the closed schema refuses before deployment.
       const replicaReadCapacity = modes.has('ts4')
         ? {}
         : {
@@ -315,7 +228,6 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
         partitionKey: { name: 'pk', type: ddb.AttributeType.STRING },
         billing: ddb.Billing.provisioned({
           readCapacity: ddb.Capacity.fixed(localRead),
-          // ts3 forces a write adjustment alongside the local read override.
           writeCapacity: ddb.Capacity.autoscaled(
             modes.has('ts3') ? { minCapacity: 6, maxCapacity: 6 } : { maxCapacity: 5 }
           ),
@@ -345,7 +257,6 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
           3
         );
       }
-      // go-to-k/cdkd#5615: two regions and an auto-scaled write side from the first deploy.
       new ddb.TableV2(this, 'TwoRegionCreateTable', {
         tableName: `${this.stackName}-table10`,
         partitionKey: { name: 'pk', type: ddb.AttributeType.STRING },

@@ -3,20 +3,6 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#7371: an SNS subscription, a topic policy and a queue policy
- * whose logical ids change (a construct renamed). Each new id's create lands
- * on the object the old record holds (`Subscribe` hands back the existing
- * subscription; a queue / topic has one policy), so deleting the old id, or a
- * rollback deleting the new one, must leave that object in place.
- *
- * CDKD_TEST_UPDATE (comma-separated modes):
- *   (unset)       ids SubA / QPolA / TPolA
- *   rename        ids SubB / QPolB / TPolB
- *   back,fail     ids SubA / QPolA / TPolA again, plus a queue whose create
- *                 always fails (out-of-range MessageRetentionPeriod), created
- *                 after the three, so the deploy rolls the new ids back.
- */
 export class SnsSqsPolicyRenameStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

@@ -1,22 +1,3 @@
-/**
- * Issue [go-to-k/cdkd#2660](https://github.com/go-to-k/cdkd/issues/2660):
- * the `--remove-protection` help left out `AWS::EMR::Cluster` and
- * `AWS::DynamoDB::GlobalTable`, whose providers honour the flag.
- *
- * The help now renders from `removeProtectionTypes()`. This file binds its SDK
- * half to the provider tree in both directions, so the list cannot drift from
- * what the code does:
- *
- * - every listed type's REGISTERED provider reads `removeProtection`;
- * - every provider file that reads `removeProtection` registers at least one
- *   listed type. This is the direction that caught the two missing types.
- *
- * Known limit: a provider file already in the list that gains the flip for a
- * SECOND type it registers (e.g. another EC2 type) is not caught. Only a
- * per-branch reading of each `delete()` could see that. Nor is a provider that
- * reads the flag through a parameter not named `context`; every provider does
- * today.
- */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
@@ -39,8 +20,6 @@ const providerClasses = await loadProviderClasses();
 const PROVIDERS_DIR = join(import.meta.dirname, '../../../src/provisioning/providers');
 
 const files = readdirSync(PROVIDERS_DIR).filter((f) => f.endsWith('.ts'));
-// A provider file's text includes its companion files
-// (scripts/provider-companion-files.ts), which hold the code split out of it.
 const source = new Map(
   files.map((f) => [
     f,
@@ -50,12 +29,10 @@ const source = new Map(
   ])
 );
 
-/** Provider class name -> the file declaring it. */
 function fileOfClass(className: string): string | undefined {
   return files.find((f) => source.get(f)!.includes(`export class ${className} `));
 }
 
-/** Every registered type -> the file of the provider instance it is registered to. */
 function registeredTypeFiles(): Map<string, string> {
   const registry = new ProviderRegistry();
   registerAllProviders(registry, providerClasses);
@@ -67,13 +44,7 @@ function registeredTypeFiles(): Map<string, string> {
   return out;
 }
 
-/**
- * A `delete()` gating on the flag. The call-site spelling, not the bare
- * identifier, so a mention in a comment does not count.
- * `nested-stack/delete.ts` forwards the flag to the child destroy
- * (`deleteContext?.removeProtection`) without flipping anything, and does not
- * match.
- */
+/** Match the call-site spelling so a mention in a comment does not count. */
 const readsFlag = (file: string): boolean =>
   /\bcontext\?\.removeProtection\b/.test(source.get(file)!);
 
@@ -94,8 +65,7 @@ describe('--remove-protection types match the providers (go-to-k/cdkd#2660)', ()
 
   it('every provider file that reads removeProtection registers a listed type', () => {
     const flipping = files.filter(readsFlag);
-    // Floor: 11 flipping files as of go-to-k/cdkd#2660, so a regex that
-    // stopped matching cannot pass this by finding none.
+    // Floor: a regex that stops matching must not pass by finding no files.
     expect(flipping.length).toBeGreaterThanOrEqual(11);
     const listed = new Set(SDK_REMOVE_PROTECTION_TYPES);
     const unlisted = flipping.filter(
@@ -118,7 +88,6 @@ describe('--remove-protection types match the providers (go-to-k/cdkd#2660)', ()
   ] as const) {
     it(`${label} --remove-protection help names every covered type`, () => {
       expect(removeProtectionTypes().filter((t) => !help.includes(t))).toEqual([]);
-      // The two the hand-written copies had dropped.
       expect(help).toContain('AWS::EMR::Cluster');
       expect(help).toContain('AWS::DynamoDB::GlobalTable');
       expect(help).toMatch(/, and AWS::[A-Za-z0-9]+::[A-Za-z0-9]+\.$/);
@@ -130,12 +99,6 @@ describe('--remove-protection types match the providers (go-to-k/cdkd#2660)', ()
     expect(removeProtectionTypes().filter((t) => !doc.includes(`| \`${t}\` |`))).toEqual([]);
   });
 
-  /**
-   * go-to-k/cdkd#3676: the destroy prompt counts protected resources through
-   * `PROTECTION_PROPERTY_BY_TYPE`, and EMR was missing from it. Presence only:
-   * whether each locator reads the right SHAPE is pinned per type in
-   * `destroy-runner-count-protected.test.ts`.
-   */
   it('the destroy prompt can count every covered type', () => {
     expect(removeProtectionTypes().filter((t) => !(t in PROTECTION_PROPERTY_BY_TYPE))).toEqual(
       []

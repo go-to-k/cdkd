@@ -3,21 +3,6 @@ import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
 /**
- * Integ fixture for issue #4461: a fixed-name IAM role and group re-created
- * under the same name (`--recreate-via-cc-api`) lose what is attached to
- * them, since IAM deletes a principal only once its managed policies, instance
- * profiles and members are gone. The attaching resources survive, and the
- * deploy attaches them again.
- *
- * A fixed-name user is re-created too:
- * - `Guardrail`: a managed policy (a Deny) attached to the role, the group AND
- *   the re-created user.
- * - `Profile`: an instance profile holding the role.
- * - `Member`: a fixed-name user in the group (through its `Groups`).
- * - `Membership`: a `UserToGroupAddition` putting a second user in the group.
- * - `GroupInline` / `UserInline`: an inline policy on the group and on the
- *   re-created user (deleted with them, re-put).
- *
  * covers: AWS::IAM::Role
  * covers: AWS::IAM::Group
  * covers: AWS::IAM::User

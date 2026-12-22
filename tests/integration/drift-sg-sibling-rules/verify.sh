@@ -1,61 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#6418.
-#
-# A rule a sibling standalone AWS::EC2::SecurityGroupIngress / Egress
-# authorizes on a security group is that resource's, not the group's. Before
-# the fix, on a group declaring an inline rule list, `cdkd drift` reported it
-# on a fresh stack as
-#   ~ SgA... (AWS::EC2::SecurityGroup)  SecurityGroupIngress: [443] -> [443, 5432]
-# and `cdkd drift --revert -y` REVOKED it, printing success.
-#
-# Phases:
-#   1. Deploy SgA (inline 443 ingress + inline 443 egress) and SgB (inline 22
-#      ingress) plus three standalone rules: SgA ingress 5432 from SgB, SgA
-#      egress 8080 to SgB, SgB ingress 8080 from SgA. Assert all live, and
-#      (go-to-k/cdkd#7620) that both SG-to-SG ingress records hold a baseline.
-#   1b. A no-change redeploy refreshes no observed baseline (#7620).
-#   2. `cdkd drift` exits 0: no drift on either group.
-#   3. UPDATE SgA (CDKD_TEST_UPDATE=inline adds an inline 8443 ingress) while
-#      the sibling rules exist; its re-captured baseline must not record them,
-#      and `cdkd drift` still exits 0.
-#   4. Authorize a 9999 ingress on SgA OUT OF BAND: `cdkd drift` exits 1 and
-#      names 9999, never the sibling's 5432.
-#   5. `cdkd drift --revert -y` revokes 9999 ONLY: every sibling rule stays.
-#   6. `cdkd drift` exits 0 again.
-#   6b. (go-to-k/cdkd#6420) Plant the sibling's 5432 rule in SgA's recorded
-#      baseline (what a pre-#6418 binary recorded on a group UPDATE), then
-#      remove the standalone 5432 rule (CDKD_TEST_UPDATE=inline,nofrom). The
-#      deploy drops the rule from the baseline, `cdkd drift` exits 0 and
-#      `--revert -y` does not re-authorize 5432.
-#   6c. (go-to-k/cdkd#6609, slice D) UPDATE SgA dropping its inline 8443
-#      ingress (CDKD_TEST_UPDATE=nofrom): its baseline must not hold the
-#      revoked rule. Re-authorize 8443 and the allow-all egress the create
-#      revoked (SgA is allowAllOutbound: false) OUT OF BAND: `cdkd drift`
-#      reports both, `--revert -y` revokes both in place, drift is clean.
-#   6d. (go-to-k/cdkd#6761) SgC declares no SecurityGroupEgress, so it keeps
-#      AWS's default allow-all egress rule and its baseline records it. Revoke
-#      it OUT OF BAND: `cdkd drift` reports SgC's SecurityGroupEgress and
-#      `--revert -y` re-authorizes it in place. Then add a 9443 egress OUT OF
-#      BAND on SgC and on SgB (CDK allowAllOutbound: true): each is reported
-#      on its own group, and drift is clean once it is revoked again.
-#   7. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -76,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../revert-identity.sh
@@ -85,7 +30,7 @@ REVERT_DIR=""
 STACK="CdkdDriftSgSiblingRulesExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# Phase 3 sets the mode; an inherited value would deploy it early.
+# An inherited CDKD_TEST_UPDATE would deploy phase 3's change early.
 unset CDKD_TEST_UPDATE
 DRIFT_LOG=""
 PLANT_FILE=""
@@ -94,7 +39,6 @@ GROUP_B=""
 GROUP_C=""
 VPC_ID=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -140,8 +84,6 @@ echo "==> Pre-run cleanup"
 cleanup
 REVERT_DIR="$(mktemp -d)"
 
-# The FromPort list of one direction of a group, sorted numerically,
-# space-joined. `-1` stands for an all-ports rule.
 ports() { # usage: ports <group-id> IpPermissions|IpPermissionsEgress
   local out
   out="$(aws ec2 describe-security-groups --group-ids "$1" \
@@ -201,10 +143,6 @@ expect_ports "SgA ingress" "${A_IN}" "443 5432"
 expect_ports "SgA egress" "${A_OUT}" "443 8080"
 expect_ports "SgB ingress" "${B_IN}" "22 8080"
 
-# go-to-k/cdkd#7620: each SG-to-SG standalone ingress (no
-# SourceSecurityGroupOwnerId declared) records its baseline on create, so a
-# no-change redeploy has none to refresh. Before the fix neither record got one
-# and every deploy printed the "schema upgrade detected" refresh warning.
 for rule in "${GROUP_A}|tcp|5432|5432" "${GROUP_B}|tcp|8080|8080"; do
   if ! jq -e --arg id "${rule}" '[.resources[] | select(.resourceType == "AWS::EC2::SecurityGroupIngress" and .physicalId == $id)]
       | length == 1 and (.[0].observedProperties | type) == "object"' <<<"${STATE_JSON}" >/dev/null; then
@@ -223,8 +161,7 @@ if [ "${REDEPLOY_RC}" != 0 ]; then
   echo "FAIL: the no-change redeploy exited ${REDEPLOY_RC}" >&2
   exit 1
 fi
-# Sentinel: the redeploy's own no-change line, so a reworded or uncaptured
-# output cannot pass the absence check below.
+# Proves the redeploy output was captured, so the absence check below cannot pass vacuously.
 if ! grep -q 'No changes detected' <<<"${REDEPLOY_LOG}"; then
   echo "FAIL: the redeploy did not report 'No changes detected'" >&2
   exit 1
@@ -234,10 +171,6 @@ if grep -q 'refreshing observed-properties baseline' <<<"${REDEPLOY_LOG}"; then
   exit 1
 fi
 echo "    ok: no baseline refresh on the no-change redeploy"
-# go-to-k/cdkd#6609: the baseline captured right after the create holds each
-# group's own written rules (the sibling-owned 5432 / 8080 stripped), read off
-# the state record itself: drift alone cannot see a stale baseline while the
-# live rules are the declared ones.
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 baseline_ports() { # usage: baseline_ports <group id> <member key>
   jq -r --arg g "$1" --arg k "$2" \
@@ -249,8 +182,6 @@ expect_ports "SgA ingress baseline after the create (#6609)" "$(baseline_ports "
 expect_ports "SgA egress baseline after the create (#6609)" "$(baseline_ports "${GROUP_A}" SecurityGroupEgress)" "443"
 expect_ports "SgB ingress baseline after the create (#6609)" "$(baseline_ports "${GROUP_B}" SecurityGroupIngress)" "22"
 expect_ports "SgB egress baseline after the create (#6609)" "$(baseline_ports "${GROUP_B}" SecurityGroupEgress)" "-1"
-# go-to-k/cdkd#6761: SgC declares no egress and keeps AWS's default rule; the
-# baseline records it, so revoking it later is drift.
 expect_ports "SgC egress" "$(ports "${GROUP_C}" IpPermissionsEgress)" "-1"
 expect_ports "SgC egress baseline after the create (#6761)" "$(baseline_ports "${GROUP_C}" SecurityGroupEgress)" "-1"
 
@@ -289,8 +220,6 @@ aws ec2 authorize-security-group-ingress --group-id "${GROUP_A}" \
   --ip-permissions 'IpProtocol=tcp,FromPort=9999,ToPort=9999,IpRanges=[{CidrIp=10.9.0.0/16}]' >/dev/null
 run_drift
 expect_drift_rc 1 "Phase 4"
-# Sentinel: the drifted block must be the group's (its header line), so a
-# reworded report cannot pass the port greps below vacuously.
 if ! grep -q "(AWS::EC2::SecurityGroup)" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 4: no AWS::EC2::SecurityGroup drift block — the report wording drifted" >&2
   exit 1
@@ -318,9 +247,6 @@ echo "==> Phase 6: cdkd drift is clean again"
 run_drift
 expect_drift_rc 0 "Phase 6"
 
-# go-to-k/cdkd#6609: `cdkd drift --revert` acts on what the capture recorded,
-# so an out-of-band change of a member must report, revert to the template in
-# place (same physical id, no delete / create), and leave drift clean.
 revert_drift_json() { # usage: revert_drift_json [env args...] -- prints `cdkd drift --json`; exit 0..2 is a report
   local out rc=0
   out=$(env "$@" node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || rc=$?
@@ -383,9 +309,7 @@ aws ec2 describe-security-groups --group-ids "${GROUP_A}" --region "${REGION}" >
 assert_drift_clean "the phase 6a revert"
 
 echo "==> Phase 6b: plant the sibling's 5432 rule in SgA's recorded baseline (go-to-k/cdkd#6420)"
-# The capture leaves sibling rules out since #6418, so a baseline holding one
-# is what an older binary recorded on a group UPDATE. Planted so the arm does
-# not depend on that binary.
+# Plants what an older binary recorded: the current capture leaves sibling rules out.
 PLANT_FILE="$(mktemp)"
 if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node -e '
     let d = ""; process.stdin.on("data", (c) => (d += c)).on("end", () => {
@@ -404,7 +328,6 @@ if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node -e '
 fi
 aws s3 cp "${PLANT_FILE}" "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json >/dev/null
 rm -f "${PLANT_FILE}"
-# While the sibling record exists, #6418's strip already hides the planted rule.
 run_drift
 expect_drift_rc 0 "Phase 6b (planted, sibling still recorded)"
 echo "==> Phase 6b: remove the standalone 5432 ingress"
@@ -433,8 +356,6 @@ read_ports
 expect_ports "SgA ingress (8443 dropped)" "${A_IN}" "443"
 expect_ports "SgA egress (8443 dropped)" "${A_OUT}" "443 8080"
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
-# The capture right after the revoke must not record the revoked rule, nor
-# the allow-all egress the create revoked.
 expect_ports "SgA ingress baseline after the revoke (#6609 D)" "$(baseline_ports "${GROUP_A}" SecurityGroupIngress)" "443"
 expect_ports "SgA egress baseline after the revoke (#6609 D)" "$(baseline_ports "${GROUP_A}" SecurityGroupEgress)" "443"
 echo "==> Phase 6c: re-authorize the revoked 8443 ingress and the allow-all egress out of band"
@@ -460,7 +381,6 @@ expect_ports "SgA egress (after the 6c revert)" "${A_OUT}" "443 8080"
 expect_ports "SgB ingress (after the 6c revert)" "${B_IN}" "22 8080"
 assert_drift_clean "the phase 6c revert" CDKD_TEST_UPDATE=nofrom
 
-# go-to-k/cdkd#6761: the drifted members of ONE group, named by logical id.
 group_lid() { # usage: group_lid <group id>; reads the STATE_JSON Phase 6c fetched
   jq -r --arg g "$1" \
     '.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::SecurityGroup" and .value.physicalId == $g) | .key' \

@@ -7,9 +7,6 @@ import * as sm from 'aws-cdk-lib/aws-secretsmanager';
 import * as wsi from 'aws-cdk-lib/aws-workspacesinstances';
 
 /**
- * Integ probe for write-only delete options Cloud Control `DeleteResource`
- * drops (go-to-k/cdkd#7547).
- *
  * covers: AWS::Bedrock::AutomatedReasoningPolicy
  * covers: AWS::RDS::GlobalCluster
  * covers: AWS::RDS::DBCluster
@@ -18,16 +15,6 @@ import * as wsi from 'aws-cdk-lib/aws-workspacesinstances';
  * covers: AWS::WorkspacesInstances::WorkspaceInstance
  * covers: AWS::WorkspacesInstances::Volume
  * covers: AWS::WorkspacesInstances::VolumeAssociation
- *
- * - `Policy` (`ForceDelete: true`): verify.sh publishes a version and a
- *   guardrail referencing it; Bedrock refuses a plain delete of a policy with
- *   versions.
- * - `Cluster` (Aurora Serverless v2, member of `Global`, `DeletionPolicy:
- *   Delete`, `DeleteAutomatedBackups: false`): verify.sh seeds its record's
- *   `GlobalClusterIdentifier` to an unresolved intrinsic, the shape an import
- *   records, which used to stay on Cloud Control and lose the backups.
- * - `Assoc` (`DisassociateMode: FORCE`): verify.sh reads the disassociate call
- *   CloudTrail recorded.
  */
 export class GlobalClusterAndForceOptionsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -45,7 +32,6 @@ export class GlobalClusterAndForceOptionsStack extends cdk.Stack {
       },
     });
 
-    // The master password is a generated secret read by dynamic reference.
     const password = new sm.CfnSecret(this, 'Password', {
       generateSecretString: { passwordLength: 24, excludePunctuation: true },
     });

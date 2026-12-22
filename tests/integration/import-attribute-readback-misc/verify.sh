@@ -1,35 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that `cdkd import --migrate-from-cloudformation`
-# records the attribute maps `create()` records (issue #3627, third batch):
-# SSM Parameter Type / Value, IAM InstanceProfile / User / Group path-bearing
-# Arn, and AgentCore Evaluator Status / CreatedAt.
-#
-# Flow:
-#   1. Build cdkd; install the fixture's pinned aws-cdk.
-#   2. Pre-flight orphan scan.
-#   3. `cdk deploy` the stack (the existing CloudFormation stack to migrate),
-#      capturing CloudFormation's resolved values as the oracle.
-#   4. `cdkd import --migrate-from-cloudformation --yes`.
-#   5. Assert each imported SSM parameter record: the SSM / IAM rows equal what
-#      CloudFormation itself resolved (the parameter values `cdk deploy` wrote);
-#      the Evaluator rows are time-varying (Status moves on, CreatedAt's
-#      rendering is the provider's), so they are checked for SHAPE: a known
-#      status, an ISO timestamp, never the ARN the resolver used to serve.
-#   6. `cdkd deploy` (no template change): nothing updated, no "Unknown attribute".
-#   7. `cdkd destroy --force`; gone-probes for the state and the key resources.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -68,9 +38,8 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-import-attr-misc.XXXXXX")"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The import writes cdkd state BEFORE it retires the CloudFormation stack, so
-# at every point one of the two owns every resource: destroy through whichever
-# holds them.
+# The import writes cdkd state before retiring the CFn stack: destroy through whichever holds the
+# resources.
 cleanup() {
   rc=$?
   set +eu
@@ -129,19 +98,16 @@ USER_NAME="$(physical_of User)"
 GROUP_NAME="$(physical_of Group)"
 PROFILE_NAME="$(physical_of Profile)"
 EVAL_ARN="$(physical_of Evaluator)"
-# The Lambda's logical id carries CDK's hash suffix, so find it by type.
 EVAL_FN="$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
   --query "StackResources[?ResourceType=='AWS::Lambda::Function'].PhysicalResourceId | [0]" --output text)"
-# An empty id would reach a probe as `--function-name ""`, which the aws CLI
-# does not reject: it waits, and the run hangs instead of failing.
+# An empty id would make the aws CLI hang on `--function-name ""` instead of failing.
 for pair in "User=${USER_NAME}" "Group=${GROUP_NAME}" "Profile=${PROFILE_NAME}" "Evaluator=${EVAL_ARN}" "EvalFn=${EVAL_FN}"; do
   case "${pair#*=}" in
     ""|None) echo "[verify] FAIL: could not resolve the physical id of ${pair%%=*}"; exit 1 ;;
   esac
 done
-# The oracle is what CloudFormation ITSELF resolved each `Fn::GetAtt` to: the
-# SSM parameters `cdk deploy` just wrote. Deriving the expected value here would
-# restate cdkd's own derivation and pass whatever it computes.
+# Expected values must be what CloudFormation resolved; deriving them here would repeat cdkd's own
+# logic.
 python3 - "${WORK}/expected.json" <<'PY'
 import json, subprocess, sys
 names = ["SourceTypeParam", "SourceValueParam", "ProfileArnParam", "UserArnParam", "GroupArnParam",
@@ -163,7 +129,7 @@ echo "[verify] step 4: cdkd import --migrate-from-cloudformation"
   --state-bucket "${STATE_BUCKET}" \
   --migrate-from-cloudformation \
   --yes) 2>&1 | tee "${WORK}/import.log"
-# Recorded, not exited on: step 5 then reports EVERY row.
+# Do not exit on failure here: step 5 must still report every row.
 IMPORT_FAILED=0
 if grep -q 'Failed to resolve intrinsics' "${WORK}/import.log"; then
   echo "[verify] FAIL: import left an unresolved intrinsic (issue #3627)"
@@ -212,7 +178,6 @@ if grep -q 'Unknown attribute' "${WORK}/deploy.log"; then
   echo "[verify] FAIL: deploy fell back to the physical id for an attribute (issue #3627)"
   exit 1
 fi
-# cdkd colours every resource line, so strip ANSI before matching the row.
 if sed 's/\x1b\[[0-9;]*m//g' "${WORK}/deploy.log" | grep -qE '✓ .* updated'; then
   echo "[verify] FAIL: an unchanged deploy updated a resource the import should have recorded resolved"
   exit 1

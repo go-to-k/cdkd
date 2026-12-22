@@ -1,67 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd ECS TaskDefinition EnableFaultInjection backfill integ test
-# (issue #609).
-#
-# Asserts that an ECS Fargate TaskDefinition whose template sets
-# `EnableFaultInjection: true` has the flag reach AWS after `cdkd deploy`
-# — the property was SDK-unwired before the #609 backfill. Also
-# asserts `Volumes[].ConfiguredAtLaunch` reaches the registered task
-# definition and that the paired Service carries the managed EBS volume
-# configuration (issue #806), and that the destroy path cleans up.
-#
-# ROUTE FLIP (#609 Service property backfill): this Service sets
-# ServiceConnectConfiguration + VolumeConfigurations, which used to be
-# SDK-unwired properties that flipped it to the #614 Cloud Control fallback route.
-# With the backfill the AWS::ECS::Service SDK-unwired set is EMPTY, so the
-# Service is SDK-routed — ECSProvider.createService() now delivers both
-# blobs itself. The provisionedBy assertion below pins the SDK route, and
-# the deployment-level serviceConnectConfiguration / volumeConfigurations
-# read-backs prove the SDK create carried them to AWS.
-#
-# Phase 0 + Phase 1 (issue #1275) cover the ECS Service wait semantics:
-# `--no-wait --full-wait` is rejected as a contradictory pair, and the
-# Phase 1 deploy passes `--full-wait`, which for an ECS Service waits exactly
-# as the default does (#5571), so the real `waitUntilServicesStable` call runs
-# against AWS. The post-deploy assertion proves the wait was effective rather
-# than a no-op. The default-mode wait and the circuit-breaker arm are covered
-# by `ecs-service-update-props` phases 2d / 2e.
-#
-# Phase 1c and Phase 3 (issue #4272) run `cdkd drift --json` before and after
-# the destroy: the live Cluster / Service / TaskDefinition must be compared,
-# and, with the pre-destroy state put back for one read-only run, the deleted
-# ones must not be. The Service arm discriminates only when ECS still lists it
-# as INACTIVE; the run says which arms it verified.
-#
-# Phase 1b (issue #807) additionally redeploys with CDKD_TEST_UPDATE=true
-# (container command change -> TaskDefinition replacement) and asserts the
-# Service's `taskDefinition` tracks the NEW revision ARN — i.e. the
-# replacement propagated to the Ref-only dependent and UpdateService ran.
-#
-# Phase 1b2 (go-to-k/cdkd#7132) moves the Cluster's ServiceConnectDefaults to
-# a second (HTTP) namespace under the default wait and asserts the cluster
-# reads ACTIVE with its attachments UPDATE_COMPLETE right after the deploy.
-#
-# Phase 1d (go-to-k/cdkd#8510) changes the Service's Service Connect client
-# alias port and its Monitoring resolution out of band, then asserts `cdkd
-# drift` reports exactly those members (no phantom drift before) and that
-# `drift --revert` puts both back.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -82,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -90,17 +29,13 @@ STACK="EcsFargateStack"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   rm -f "${SAVED_STATE:-}" "${DEAD_SVC_ERR:-}"
-  # Phase 3 (issue #4272) put a DESTROYED stack's state back for one drift
-  # run. Interrupted there, remove it directly: `state destroy` over records
-  # of deleted resources may fail, and a failure below keeps the file.
+  # Phase 3's restored state names deleted resources: remove it directly, as `state destroy` may
+  # fail and keep it.
   if [ "${PHASE3_RESTORED:-0}" = "1" ] && [ -n "${STATE_BUCKET:-}" ]; then
     local key
     for key in "${STATE_KEY}" "cdkd/${STACK}/${REGION}/lock.json"; do
@@ -111,9 +46,6 @@ cleanup() {
     PHASE3_RESTORED=0
     return 0
   fi
-  # `set +u` so an early-exit (e.g. STATE_BUCKET unset) does not abort
-  # cleanup on the first `"${STATE_BUCKET}"` expansion — best-effort
-  # cleanup should run as much as it can with the env it has.
   set +eu
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --yes --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
@@ -150,13 +82,8 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# go-to-k/cdkd#7132: Phase 1b2's HttpNamespace has a FIXED name
-# (cdkd-ecs-fargate-7132), and Cloud Map refuses a second namespace of that
-# name, so one an interrupted run left with no state record would fail every
-# later create. `cleanup` cannot see it (it destroys from state); delete it by
-# name. Only one at least an hour old: a younger one can be a parallel run's
-# between its create and its destroy. Best-effort: a failure warns, and the
-# create below then fails naming the duplicate.
+# Fixed-name namespace left by an interrupted run blocks creates; delete only if 1h+ old (may be a
+# parallel run's).
 SECOND_NS_NAME="cdkd-ecs-fargate-7132"
 sweep_second_namespace() { (
   set +eu
@@ -181,7 +108,7 @@ sweep_second_namespace() { (
       echo "WARN: could not delete Cloud Map namespace ${id}; delete it by hand" >&2
       continue
     fi
-    # The delete is asynchronous; a create of the same name before it ends fails.
+    # The delete is asynchronous; a same-name create fails until it finishes.
     for i in $(seq 1 36); do
       status=$(aws servicediscovery get-operation --region "${REGION}" --operation-id "${op}" \
         --query Operation.Status --output text) || status=""
@@ -198,13 +125,7 @@ sweep_second_namespace() { (
 ) }
 sweep_second_namespace
 
-# --- Phase 0: --no-wait / --full-wait are mutually exclusive (issue #1275) ---
-# The two flags are opposite ends of one axis, so the pair is rejected before
-# any AWS call. Checked first because it must NOT provision anything.
 echo "==> Phase 0: reject --no-wait --full-wait"
-# Capture the output rather than silencing it: a bare `if cmd >/dev/null
-# 2>&1` would read ANY failure (missing bucket, bad creds, synth error) as
-# "correctly rejected" and pass for the wrong reason.
 REJECT_OUT="$(node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -220,12 +141,6 @@ if ! grep -q -- '--no-wait and --full-wait cannot be combined' <<<"${REJECT_OUT}
 fi
 echo "    OK: --no-wait --full-wait rejected with the mutual-exclusion error"
 
-# --- Phase 1: deploy --------------------------------------------------
-# cdkd waits for the ECS Service to reach steady state in the default mode
-# and under `--full-wait` alike (#5571); this phase keeps `--full-wait` to
-# cover that flag's path. A wrong cluster /
-# service identifier would leave the waiter polling a MISSING service until
-# it fails, so a green deploy here proves the identifiers are right too.
 echo "==> Phase 1: deploy with the local binary (--full-wait)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -239,12 +154,6 @@ if [ -z "${STATE}" ]; then
   exit 1
 fi
 
-# --- Assertion: the Service is SDK-routed (#609 route flip) ---------------
-# Before the #609 Service-property backfill this Service routed via Cloud
-# Control (ServiceConnectConfiguration + VolumeConfigurations were
-# SDK-unwired -> #614 CC fallback). With the backfill it must be SDK-routed,
-# so this fixture actually exercises ECSProvider.createService() delivering
-# those blobs. `provisionedBy` absent means the SDK legacy default.
 SVC_ROUTING=$(echo "${STATE}" | jq -r '
   [.resources[] | select(.resourceType == "AWS::ECS::Service") | (.provisionedBy // "sdk")] | first // "missing"')
 if [ "${SVC_ROUTING}" != "sdk" ]; then
@@ -254,10 +163,6 @@ if [ "${SVC_ROUTING}" != "sdk" ]; then
 fi
 echo "    OK: ECS Service is SDK-routed (provisionedBy=sdk) — #609 route flip verified"
 
-# --- Assertion: --full-wait actually settled the Service (issue #1275) ---
-# Under `--no-wait` cdkd returns once CreateService is accepted, so a
-# COMPLETED rollout with a single
-# deployment right after deploy returns is what "cdkd waited" looks like.
 WAIT_CLUSTER=$(echo "${STATE}" | jq -r '.outputs.ClusterName // empty')
 WAIT_SERVICE=$(echo "${STATE}" | jq -r '.outputs.ServiceName // empty')
 if [ -z "${WAIT_CLUSTER}" ] || [ -z "${WAIT_SERVICE}" ]; then
@@ -285,10 +190,6 @@ if [ "${RUNNING}" != "${DESIRED}" ]; then
 fi
 echo "    OK: --full-wait left the service at a COMPLETED rollout (running=${RUNNING}/desired=${DESIRED})"
 
-# --- Assertion: EnableFaultInjection reached AWS ----------------------
-# DescribeTaskDefinition returns taskDefinition.enableFaultInjection only
-# when set on the registered revision. Seeing `true` proves the
-# silent-drop is closed by the #609 backfill.
 TD_ARN=$(echo "${STATE}" | jq -r '.outputs.TaskDefinitionArn // "null"')
 if [ "${TD_ARN}" = "null" ] || [ -z "${TD_ARN}" ]; then
   echo "FAIL: state.outputs.TaskDefinitionArn is missing after deploy" >&2
@@ -307,11 +208,6 @@ if [ "${ACTUAL}" != "true" ]; then
 fi
 echo "    OK: taskDefinition.enableFaultInjection == true on AWS (silent-drop CLOSED by #609)"
 
-# --- Assertion: PortMappings[].ContainerPortRange reached AWS (issue #1472) ---
-# The fixture injects a second port mapping `{ ContainerPortRange:
-# '8080-8090', Protocol: 'tcp' }` via addPropertyOverride. Before the
-# #1472 fix, convertPortMappings never wrote the SDK's containerPortRange
-# member, so the range was silently dropped from the registered revision.
 PORT_RANGE=$(aws ecs describe-task-definition \
   --task-definition "${TD_ARN}" --region "${REGION}" \
   --query 'taskDefinition.containerDefinitions[0].portMappings[?containerPortRange!=`null`] | [0].containerPortRange' \
@@ -324,16 +220,7 @@ if [ "${PORT_RANGE}" != "8080-8090" ]; then
 fi
 echo "    OK: taskDefinition port mapping containerPortRange == '8080-8090' on AWS (#1472 silent-drop CLOSED)"
 
-# --- Assertion: Volumes[].ConfiguredAtLaunch reached AWS (issue #806) --
-# The fixture's ServiceManagedVolume synthesizes
-# `Volumes: [{ Name: 'ebs-data', ConfiguredAtLaunch: true }]` on the task
-# definition. Before the #806 fix, convertVolumes silently dropped
-# ConfiguredAtLaunch, so the registered revision had no configuredAtLaunch
-# volume and the paired Service create failed with "Volume configuration
-# provided but no matching configuredAtLaunch volume found in task
-# definition". jq note: booleans must be probed via has() — `.X // "null"`
-# maps an explicit `false` to "null" (the // operator treats false as
-# absent).
+# jq's `//` treats false as absent, so probe booleans with has().
 TD_VOLUMES=$(aws ecs describe-task-definition \
   --task-definition "${TD_ARN}" --region "${REGION}" \
   --query 'taskDefinition.volumes' --output json 2>/dev/null)
@@ -350,20 +237,6 @@ if [ "${CONFIGURED_AT_LAUNCH}" != "true" ]; then
 fi
 echo "    OK: taskDefinition.volumes['ebs-data'].configuredAtLaunch == true on AWS (#806 silent-drop CLOSED)"
 
-# --- Assertion: Volumes[].EFSVolumeConfiguration reached AWS (issue #815) ---
-# The fixture's `taskDefinition.addVolume({ name: 'efs-data',
-# efsVolumeConfiguration: {...} })` synthesizes
-# `Volumes: [{ Name: 'efs-data', EFSVolumeConfiguration: {
-#   FilesystemId, RootDirectory, TransitEncryption,
-#   AuthorizationConfig: { AccessPointId, IAM } } }]` (PascalCase). Before
-# #815, convertVolumes cast EFSVolumeConfiguration through raw, so its
-# nested keys reached the SDK still PascalCase. RegisterTaskDefinition then
-# either rejected the unknown keys or dropped them, so the registered
-# revision had no (or a malformed) efsVolumeConfiguration. Seeing the
-# camelCase fields on AWS proves convertVolumes runs the EFS sub-block
-# through the PascalCase->camelCase converter. jq note: probe nested keys
-# via `// "missing"` (these are strings, never booleans, so the
-# false-becomes-null trap does not apply here).
 EFS_VOL=$(echo "${TD_VOLUMES}" | jq -c \
   '[.[]? | select(.name == "efs-data")] | first // "missing"')
 
@@ -400,18 +273,6 @@ if [ "${EFS_AP_ID}" = "missing" ] || [ -z "${EFS_AP_ID}" ]; then
 fi
 echo "    OK: taskDefinition.volumes['efs-data'].efsVolumeConfiguration reached AWS with camelCase fields (#815 PascalCase->camelCase CLOSED)"
 
-# --- Assertion: ScalableTarget reached AWS ----------------------------
-# The fixture's `service.autoScaleTaskCount({...})` synthesizes an
-# `AWS::ApplicationAutoScaling::ScalableTarget` whose `ResourceId` is
-# `Fn::Join('', ['service/', cluster.clusterName, '/', service.serviceName])`
-# — exercising `Fn::GetAtt(<Service>, 'Name')` end-to-end against cdkd's
-# intrinsic resolver. Before this fix, the resolver had no per-type
-# fallback for `AWS::ECS::Service.Name` and returned the service ARN
-# (sometimes in `<arn>|<clusterName>` composite form), producing a
-# malformed ResourceId AWS rejected with
-# `Unsupported resource type: cluster`. Seeing a ScalableTarget
-# successfully registered for the deployed cluster + service proves the
-# resolver returns the short service name.
 CLUSTER_NAME=$(echo "${STATE}" | jq -r '.outputs.ClusterName // empty')
 SERVICE_NAME=$(echo "${STATE}" | jq -r '.outputs.ServiceName // empty')
 if [ -z "${CLUSTER_NAME}" ] || [ -z "${SERVICE_NAME}" ]; then
@@ -432,18 +293,6 @@ if [ "${SCALABLE_TARGET_RID}" != "${RESOURCE_ID}" ]; then
 fi
 echo "    OK: ScalableTarget registered for ${RESOURCE_ID} (Fn::GetAtt(Service, 'Name') round-trip CLOSED)"
 
-# --- Assertion: Service carries the managed EBS volume config (#806/#609) ---
-# `service.addVolume(ebsVolume)` synthesizes
-# `AWS::ECS::Service.VolumeConfigurations` referencing the
-# ConfiguredAtLaunch volume above. DescribeServices surfaces it on the
-# deployment (deployments[].volumeConfigurations[].name) — seeing the
-# 'ebs-data' entry proves the Service create accepted the pairing that
-# issue #806 broke. Since the #609 backfill the Service is SDK-routed
-# (asserted above), so this read-back now proves ECSProvider.createService()
-# delivered the VolumeConfigurations blob itself — including the
-# ManagedEBSVolume -> managedEBSVolume / SizeInGiB -> sizeInGiB spellings —
-# and the matching configuredAtLaunch volume comes from the SDK-registered
-# task definition, exactly the cross-resource wiring the fixes restore.
 SERVICE_VOLUME_NAME=$(aws ecs describe-services \
   --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" \
   --output json 2>/dev/null | jq -r \
@@ -456,14 +305,6 @@ if [ "${SERVICE_VOLUME_NAME}" != "ebs-data" ]; then
 fi
 echo "    OK: service deployment carries volumeConfigurations['ebs-data'] (#806 pairing + #609 SDK-route delivery VERIFIED)"
 
-# --- Assertion: Service Connect config delivered by the SDK route (#609) ---
-# The Service sets serviceConnectConfiguration (Enabled + Services[{PortName:
-# 'http'}] + the cluster's Cloud Map namespace). DescribeServices surfaces it
-# per-deployment (deployments[].serviceConnectConfiguration) — asserting the
-# enabled flag + port name proves ECSProvider.createService() delivered the
-# blob with camelCase spellings AWS accepts (the serializer would silently
-# drop a mis-flipped member; a missing required `enabled` would fail the
-# deploy outright).
 SC_ENABLED=$(aws ecs describe-services \
   --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" \
   --output json 2>/dev/null | jq -r \
@@ -484,12 +325,6 @@ if [ "${SC_PORT_NAME}" != "http" ]; then
 fi
 echo "    OK: service deployment carries serviceConnectConfiguration (enabled=true, portName=http) (#609 SDK-route delivery VERIFIED)"
 
-# --- Assertion: Cluster ServiceConnectDefaults reached AWS ------------
-# The fixture's `new ecs.Cluster({ defaultCloudMapNamespace: { ... } })`
-# synthesizes an `AWS::ECS::Cluster` whose `ServiceConnectDefaults`
-# property carries the auto-created `AWS::ServiceDiscovery::PrivateDnsNamespace`'s
-# Arn. Seeing the namespace round-trip via DescribeClusters proves the
-# silent-drop is closed by the #609 backfill.
 CLUSTER_SVC_CONNECT=$(aws ecs describe-clusters \
   --clusters "${CLUSTER_NAME}" --region "${REGION}" \
   --query 'clusters[0].serviceConnectDefaults.namespace' --output text 2>/dev/null)
@@ -499,7 +334,6 @@ if [ -z "${CLUSTER_SVC_CONNECT}" ] || [ "${CLUSTER_SVC_CONNECT}" = "None" ]; the
   aws ecs describe-clusters --clusters "${CLUSTER_NAME}" --region "${REGION}" | jq .
   exit 1
 fi
-# Sanity: the namespace ARN starts with the AWS ServiceDiscovery prefix.
 case "${CLUSTER_SVC_CONNECT}" in
   arn:*:servicediscovery:*:namespace/*) ;;
   *)
@@ -509,13 +343,6 @@ case "${CLUSTER_SVC_CONNECT}" in
 esac
 echo "    OK: cluster.serviceConnectDefaults.namespace == '${CLUSTER_SVC_CONNECT}' on AWS (silent-drop CLOSED by #609)"
 
-# --- Phase 1b: UPDATE pass (issue #807 replacement propagation) -------
-# CDKD_TEST_UPDATE=true changes the container command, which registers a
-# NEW TaskDefinition revision (ContainerDefinitions is immutable ->
-# replacement). The Service itself has NO template change — its only
-# "change" is the Ref to the replaced TaskDefinition. Before the #807 fix
-# the Service diffed as NO_CHANGE, UpdateService was never called, and the
-# service kept running the old (deregistered) revision.
 echo "==> Phase 1b: redeploy with CDKD_TEST_UPDATE=true (TaskDefinition replacement -> Service propagation)"
 
 SERVICE_TD_BEFORE=$(aws ecs describe-services \
@@ -523,8 +350,6 @@ SERVICE_TD_BEFORE=$(aws ecs describe-services \
   --query 'services[0].taskDefinition' --output text)
 echo "    service taskDefinition before update: ${SERVICE_TD_BEFORE}"
 
-# `--full-wait` again so the UPDATE-side settleService call (issue #1275)
-# is exercised too, not just the create-side one.
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -545,13 +370,6 @@ if [ "${SERVICE_TD_AFTER}" = "${SERVICE_TD_BEFORE}" ]; then
   exit 1
 fi
 
-# --- Assertion: the UPDATE-side --full-wait actually settled the rollout ---
-# SERVICE_TD_AFTER flips the instant UpdateService returns, so the check
-# above passes even when the update-side settleService is a silent no-op
-# (issue #1291 item 7). Repeating the COMPLETED / runningCount block here is
-# what pins the update-side waitUntilServicesStable call: right after a
-# --full-wait update deploy returns, the NEW rollout must already be
-# COMPLETED with a single deployment.
 UPD_SVC_JSON=$(aws ecs describe-services \
   --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" \
   --output json)
@@ -570,8 +388,6 @@ if [ "${UPD_RUNNING}" != "${UPD_DESIRED}" ]; then
 fi
 echo "    OK: update-side --full-wait left the service at a COMPLETED rollout (running=${UPD_RUNNING}/desired=${UPD_DESIRED})"
 
-# The revision the service now points at must be the NEW one: ACTIVE and
-# carrying the updated container command.
 NEW_TD_STATUS=$(aws ecs describe-task-definition \
   --task-definition "${SERVICE_TD_AFTER}" --region "${REGION}" \
   --query 'taskDefinition.status' --output text)
@@ -588,11 +404,6 @@ if [ "$(echo "${NEW_TD_COMMAND}" | jq -c .)" != '["echo","hello-updated"]' ]; th
 fi
 echo "    OK: service taskDefinition tracks the new ACTIVE revision ${SERVICE_TD_AFTER} (replacement propagated — issue #807 CLOSED)"
 
-# --- Phase 1b2: a ServiceConnectDefaults change settles (go-to-k/cdkd#7132) ---
-# UpdateCluster with a new default namespace leaves the cluster's attachments
-# UPDATE_IN_PROGRESS for ~14 s (measured); CloudFormation's update completes
-# only once they settle. The default-wait deploy now waits too, so ONE read
-# right after it returns must show the settled cluster on the new namespace.
 echo "==> Phase 1b2: move the cluster's ServiceConnectDefaults to a second namespace (go-to-k/cdkd#7132)"
 P1B2_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
 SECOND_NS_ARN=$(echo "${P1B2_STATE}" | jq -r '.outputs.SecondNamespaceArn // ""')
@@ -618,19 +429,6 @@ if [ "${P1B2_CLUSTER}" != "ACTIVE|UPDATE_COMPLETE|${SECOND_NS_ARN}" ]; then
 fi
 echo "    OK: go-to-k/cdkd#7132 cluster ${CLUSTER_NAME} read ACTIVE / attachments UPDATE_COMPLETE on ${SECOND_NS_ARN} right after the deploy"
 
-# --- Phase 1c: drift reads the live ECS resources as present (issue #4272) ---
-# The negative control for Phase 3: with every ECS resource ACTIVE, `cdkd
-# drift` must COMPARE the Cluster, Service and TaskDefinition (clean or
-# drifted), so the "not compared" verdict Phase 3 asserts after the destroy
-# comes from the deleted status, not from a read that never works. The state
-# captured here is what Phase 3 puts back.
-#
-# drift_ecs_verdicts prints `<type> <verdict>` for each of the three ECS
-# types: `compared` (drifted or clean), `deleted` (AWS reports the resource
-# is not there, go-to-k/cdkd#4283), `notSupported` (no read path), `skipped`,
-# or `notCompared` (only in the incomplete list, e.g. a read that threw).
-# It fails the run on a drift exit code that is not a verdict (0 / 1 / 2),
-# or a payload that does not hold exactly one of each type.
 drift_ecs_verdicts() {
   local out rc
   out="$(mktemp)"
@@ -646,8 +444,7 @@ drift_ecs_verdicts() {
       exit 1
       ;;
   esac
-  # Explicit `|| return`: errexit is not inherited into a command
-  # substitution on every bash, so do not lean on it for the verdict.
+  # Explicit `|| return`: not every bash inherits errexit into a command substitution.
   node -e '
 const fs = require("fs");
 const [s] = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -663,8 +460,6 @@ for (const type of ["AWS::ECS::Cluster", "AWS::ECS::Service", "AWS::ECS::TaskDef
   console.log(`${type} ${found[0] ?? "notCompared"}`);
 }' "${out}" || { rm -f "${out}"; return 1; }
   rm -f "${out}"
-  # The drift exit code rides the verdicts as its own line, so a caller can
-  # pin it (go-to-k/cdkd#4283: a deleted resource exits 1).
   echo "drift_rc ${rc}"
 }
 
@@ -677,16 +472,6 @@ if [ "$(echo "${LIVE_VERDICTS}" | grep -c ' compared$')" != "3" ]; then
 fi
 echo "    OK: all three live ECS resources were compared"
 
-# --- Phase 1d: drift compares Service Connect and Monitoring (go-to-k/cdkd#8510) ---
-# Before #8510 both were declared drift-unknown, so `cdkd drift` never
-# reported an out-of-band change to them. Service Connect is read from the
-# PRIMARY deployment, Monitoring from its service revision. An out-of-band
-# UpdateService moves the client alias port (80 -> 8080) and the metric
-# resolution (20 -> 60); drift must report both members and nothing else on
-# the volume configuration, and `drift --revert` must put both back.
-# drift_service_paths prints the Service's drifted top-level keys, sorted,
-# comma-joined ("" when clean); any exit but 0 / 1 / 2 (drift's verdicts, as
-# Phase 1c reads them) fails the run, and the verdict comes from `.drifted`.
 drift_service_paths() {
   local out rc
   out="$(mktemp)"
@@ -703,8 +488,6 @@ drift_service_paths() {
   jq -r '[.[].drifted[]? | select(.type == "AWS::ECS::Service") | .changes[].path | split(".")[0]] | unique | join(",")' "${out}" || { rm -f "${out}"; return 1; }
   rm -f "${out}"
 }
-# Every drifted `<logicalId>.<path>` and every `notCompared:<logicalId>` in the
-# stack, comma-joined ("" when clean).
 drift_stack_paths() {
   local out rc
   out="$(mktemp)"
@@ -718,11 +501,9 @@ drift_stack_paths() {
     rm -f "${out}"
     exit 1
   fi
-  # A resource drift could not compare (`notCompared`) is not clean either.
   jq -r '[(.[].drifted[]? | .logicalId as $id | .changes[] | "\($id).\(.path)"), (.[].notCompared[]? | "notCompared:\(.logicalId // .type)")] | unique | join(",")' "${out}" || { rm -f "${out}"; return 1; }
   rm -f "${out}"
 }
-# The PRIMARY deployment's first client alias port, and its revision's resolution.
 live_sc_port_and_resolution() {
   local svc primary rev port resolution
   svc=$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" --region "${REGION}" --output json) || return 1
@@ -739,9 +520,8 @@ live_sc_port_and_resolution() {
 }
 
 echo "==> Phase 1d: drift reports and reverts an out-of-band Service Connect / Monitoring change (go-to-k/cdkd#8510)"
-# `drift --revert --yes` below reverts the WHOLE stack, so the stack must be
-# drift-clean before the out-of-band change: any drift here (a phantom one on
-# the members read back from the deployment or revision included) fails.
+# `drift --revert` reverts the whole stack, so it must be drift-clean before the out-of-band
+# change.
 P1D_BEFORE=$(drift_stack_paths)
 if [ -n "${P1D_BEFORE}" ]; then
   echo "FAIL: go-to-k/cdkd#8510 -- the stack is not drift-clean before the out-of-band change: ${P1D_BEFORE}" >&2
@@ -796,7 +576,6 @@ echo "    OK: drift --revert put Service Connect and Monitoring back (80|20), an
 SAVED_STATE="$(mktemp)"
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${SAVED_STATE}" >/dev/null
 
-# --- Phase 2: destroy -------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -806,17 +585,7 @@ node "${LOCAL_DIST}" destroy "${STACK}" \
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state file is gone"
 
-# --- Phase 3: drift reads the DELETED ECS resources as gone (issue #4272) ---
-# ECS keeps describing a deleted cluster (and service) as INACTIVE for a while,
-# and a deregistered task definition revision as INACTIVE indefinitely. Before
-# #4272, readCurrentState returned their properties, so drift COMPARED a
-# deleted resource. Put the pre-destroy state back for one read-only drift run,
-# then remove it again before asserting anything, so a failing assertion
-# cannot leave a state file naming deleted resources behind; PHASE3_RESTORED
-# makes the EXIT / INT / TERM cleanup remove it directly if the run is cut
-# short inside that window.
 echo "==> Phase 3: drift over the destroyed stack's saved state (issue #4272)"
-# Probe the ids the saved state RECORDS, which are what drift reads.
 DEAD_CLUSTER_ID=$(jq -r '[.resources[] | select(.resourceType == "AWS::ECS::Cluster") | .physicalId] | if length == 1 then .[0] else "" end' "${SAVED_STATE}")
 DEAD_TD_ID=$(jq -r '[.resources[] | select(.resourceType == "AWS::ECS::TaskDefinition") | .physicalId] | if length == 1 then .[0] else "" end' "${SAVED_STATE}")
 if [ -z "${DEAD_CLUSTER_ID}" ] || [ -z "${DEAD_TD_ID}" ]; then
@@ -827,20 +596,12 @@ DEAD_CLUSTER_STATUS=$(aws ecs describe-clusters --clusters "${DEAD_CLUSTER_ID}" 
   --query 'clusters[0].status' --output text)
 DEAD_TD_STATUS=$(aws ecs describe-task-definition --task-definition "${DEAD_TD_ID}" --region "${REGION}" \
   --query 'taskDefinition.status' --output text)
-# A lookup that FAILS aborts here with AWS's own error (no `|| fallback`:
-# the gone-probe fence forbids swallowing a capture's failure).
-# Premise guard: if ECS already stopped listing the cluster, it reads as gone
-# with or without the fix, and the cluster arm would pass vacuously.
 if [ "${DEAD_CLUSTER_STATUS}" != "INACTIVE" ] || [ "${DEAD_TD_STATUS}" != "INACTIVE" ]; then
   echo "FAIL: premise not met: after destroy ECS reports cluster '${DEAD_CLUSTER_STATUS}' and task definition '${DEAD_TD_STATUS}', expected both INACTIVE" >&2
   exit 1
 fi
 echo "    premise: ECS still lists the deleted cluster and task definition as INACTIVE"
 
-# The Service arm discriminates only when DescribeServices still answers
-# INACTIVE for it. Under a deleted cluster it may instead list nothing or
-# refuse with a not-found error, and then the Service reads as absent with or
-# without the fix: assert it is not compared, but do not claim it verified.
 DEAD_SVC_ID=$(jq -r '[.resources[] | select(.resourceType == "AWS::ECS::Service") | .physicalId] | if length == 1 then .[0] else "" end' "${SAVED_STATE}")
 if [ -z "${DEAD_SVC_ID}" ]; then
   echo "FAIL: the saved state does not record exactly one ECS Service" >&2
@@ -859,9 +620,8 @@ fi
 rm -f "${DEAD_SVC_ERR}"
 echo "    service: ECS reports '${DEAD_SVC_STATUS}' for the deleted service"
 
-# Conditional write: a state file that appeared since the destroy (another run
-# of this fixture) fails the put instead of being overwritten. The flag is set
-# only AFTER the put lands, so that failure leaves the other file alone.
+# Conditional put so another run's state is never overwritten; set the flag only after the put
+# lands.
 aws s3api put-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --body "${SAVED_STATE}" \
   --if-none-match '*' >/dev/null
 PHASE3_RESTORED=1
@@ -879,8 +639,6 @@ if [ "${DEAD_RC}" != "0" ]; then
   exit 1
 fi
 echo "${DEAD_VERDICTS}" | sed 's/^/    /'
-# All three must read as DELETED (go-to-k/cdkd#4283; before it, `notSupported`);
-# only the ones ECS still lists as INACTIVE are named as verified below.
 if ! grep -qx "drift_rc 1" <<<"${DEAD_VERDICTS}"; then
   echo "FAIL: drift over the deleted ECS resources did not exit 1: $(echo "${DEAD_VERDICTS}" | grep '^drift_rc ')" >&2
   exit 1

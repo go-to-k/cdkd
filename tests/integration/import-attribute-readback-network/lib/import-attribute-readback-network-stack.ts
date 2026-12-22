@@ -7,23 +7,6 @@ import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
-/**
- * Integ probe for `cdkd import --migrate-from-cloudformation` recording the
- * attribute maps `create()` records (issue #3627), second batch. Before the
- * fix each of these resolved to the physical id (or was refused) after an
- * import:
- *
- * - ELBv2 LoadBalancer `DNSName` / `CanonicalHostedZoneID` /
- *   `LoadBalancerFullName` / `LoadBalancerName`, TargetGroup
- *   `TargetGroupFullName` / `TargetGroupName` (the resolver has no ELBv2 arm);
- * - EC2 Subnet `AvailabilityZone` (the arm builds only `SubnetId`);
- * - ServiceDiscovery Service `Name`;
- * - EFS AccessPoint `Arn` (refused: the physical id is `fsap-...`);
- * - CloudFront OAI `S3CanonicalUserId`.
- *
- * One SSM parameter per attribute carries the `Fn::GetAtt`; verify.sh compares
- * each imported parameter record against what AWS reports.
- */
 export class ImportAttributeReadbackNetworkStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -34,10 +17,8 @@ export class ImportAttributeReadbackNetworkStack extends cdk.Stack {
       pin(p.node.defaultChild as cdk.CfnResource, logicalId);
     };
 
-    // L1 VPC + two subnets and NO route tables: a CDK `ec2.Vpc` synthesizes
-    // route tables and associations, which `--migrate-from-cloudformation`
-    // cannot adopt yet (issue #3661), so the post-import deploy would re-create
-    // them. Subnets without an explicit association use the main route table.
+    // L1 VPC without route tables: import cannot adopt them, so the post-import deploy would
+    // re-create them.
     const vpc = new ec2.CfnVPC(this, 'Vpc', { cidrBlock: '10.42.0.0/16' });
     pin(vpc, 'Vpc');
     const subnetIn = (logicalId: string, index: number, cidr: string) => {

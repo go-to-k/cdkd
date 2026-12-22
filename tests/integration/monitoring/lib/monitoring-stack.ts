@@ -6,23 +6,10 @@ import * as cloudwatch_actions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sns from 'aws-cdk-lib/aws-sns';
 
-/**
- * Monitoring pattern example stack
- *
- * Demonstrates:
- * - Lambda Function with inline Python code
- * - CloudWatch Dashboard with TextWidget and GraphWidget
- * - CloudWatch Alarm on Lambda errors
- * - CloudWatch Logs LogGroup with retention
- * - SNS Topic for alarm notifications
- * - Alarm action to send to SNS topic
- * - CfnOutputs for dashboard name, alarm name, log group name
- */
 export class MonitoringStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // Lambda Function with inline Python code
     const fn = new lambda.Function(this, 'MonitoredFn', {
       runtime: lambda.Runtime.PYTHON_3_12,
       handler: 'index.handler',
@@ -34,23 +21,19 @@ def handler(event, context):
       description: 'Monitored function for cdkd monitoring test',
     });
 
-    // Tag all resources
     cdk.Tags.of(this).add('Project', 'cdkd');
     cdk.Tags.of(this).add('Example', 'monitoring');
 
-    // CloudWatch Logs LogGroup with retention
     const logGroup = new logs.LogGroup(this, 'AppLogGroup', {
       logGroupName: `/cdkd/monitoring-example/${this.stackName}`,
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // SNS Topic for alarm notifications
     const topic = new sns.Topic(this, 'AlarmTopic', {
       displayName: 'Monitoring Alarm Notifications',
     });
 
-    // CloudWatch Dashboard
     const dashboard = new cloudwatch.Dashboard(this, 'Dashboard', {
       dashboardName: 'cdkd-monitoring-test',
     });
@@ -67,21 +50,17 @@ def handler(event, context):
       })
     );
 
-    // CloudWatch Alarm on Lambda errors
     const alarm = fn.metricErrors().createAlarm(this, 'ErrorAlarm', {
       threshold: 1,
       evaluationPeriods: 1,
     });
 
-    // Alarm action: send to SNS topic
     alarm.addAlarmAction(new cloudwatch_actions.SnsAction(topic));
 
-    // Composite Alarm
     const compositeAlarm = new cloudwatch.CompositeAlarm(this, 'CompositeAlarm', {
       alarmRule: cloudwatch.AlarmRule.allOf(alarm),
     });
 
-    // Outputs
     new cdk.CfnOutput(this, 'DashboardName', {
       value: dashboard.dashboardName,
       description: 'CloudWatch Dashboard name',

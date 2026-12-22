@@ -3,11 +3,8 @@ import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 
 /**
- * The security group each routing phase declares. `SecurityGroupIds` is the
- * mutable property, and consecutive deploys must differ: one the differ calls
- * NO_CHANGE never provisions the endpoint, so it could not flip. verify.sh runs
- * its first `cdkd diff` with `pinned`, because `seed` and `flip` declare one
- * group, and its last with `flip`, which must then diff to no change.
+ * Consecutive phases must differ or nothing flips; the first diff uses `pinned`, the last `flip`
+ * (no change).
  */
 const SECURITY_GROUP_BY_PHASE: Record<string, 'A' | 'B'> = {
   base: 'A',
@@ -16,19 +13,7 @@ const SECURITY_GROUP_BY_PHASE: Record<string, 'A' | 'B'> = {
   flip: 'B',
 };
 
-/**
- * physicalId-parity arm for issue 6943: an Interface VPC endpoint recorded
- * `provisionedBy: 'cc-api'` returns to its SDK provider (go-to-k/cdkd#6939)
- * without churn.
- *
- * covers: AWS::EC2::VPCEndpoint
- *
- * The schema's `primaryIdentifier` is `Id`; `EC2VPCEndpointProvider.create`
- * records the CreateVpcEndpoint `VpcEndpointId`, and Cloud Control returns the
- * same `vpce-...`. Both the endpoint id and its network interface id are
- * AWS-minted: verify.sh proves the mint by watching the recreate change them,
- * so a flip that keeps both is its own identity witness.
- */
+/** covers: AWS::EC2::VPCEndpoint */
 export class CcToSdkRerouteVpcEndpointStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

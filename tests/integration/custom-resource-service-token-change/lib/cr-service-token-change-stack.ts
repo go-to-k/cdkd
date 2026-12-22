@@ -4,23 +4,8 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 /**
- * go-to-k/cdkd#4749: a custom resource whose `ServiceToken` changes must be
- * refused, as CloudFormation refuses it, before either handler is invoked.
- *
  * covers: AWS::CloudFormation::CustomResource
  * covers: AWS::Lambda::Function
- *
- * Two handlers, `HandlerA` and `HandlerB`, both ALWAYS present. Each writes an
- * SSM marker `/cdkd-integ/<stack>/<function name>/<RequestType>` on every
- * request it receives, so verify.sh can read back which handler got which
- * request. The markers are not stack resources: verify.sh sweeps them.
- *
- * Modes (`CDKD_TEST_UPDATE`, comma-separated), none adding or removing a
- * resource:
- *   - `switch-token`: `Cr` points at HandlerB instead of HandlerA. Refused at
- *     plan time.
- *   - `rename-a`: HandlerA's `FunctionName` changes, so it is REPLACED and its
- *     ARN moves. Refused once `Cr`'s token resolves, then rolled back.
  */
 export class CrServiceTokenChangeStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

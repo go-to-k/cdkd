@@ -4,23 +4,8 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 /**
- * Fixture for issue #8469: `cdkd rollback --orphan <reader>` leaves the
- * reader at the failed deploy's configuration, and that configuration names a
- * resource the same failed deploy CREATED. The rollback keeps the created
- * resource (recorded, warned, exit 2) instead of deleting it from under the
- * reader.
- *
  * covers: AWS::SQS::Queue
  * covers: AWS::IAM::Role
- *
- *   - `Reader`: a queue. Baseline: no redrive policy.
- *   - `CDKD_TEST_UPDATE=fail`:
- *     - `Dlq`, a new queue (the created resource);
- *     - `Reader` updated in place onto it (`RedrivePolicy.deadLetterTargetArn`
- *       = Dlq's ARN, a `Fn::GetAtt`, so Reader's record depends on Dlq);
- *     - `Failing`, an IAM role whose permissions boundary names a managed
- *       policy that does not exist (`NoSuchEntity`), created after Reader's
- *       update, so the deploy fails once Reader is on Dlq.
  */
 export class RollbackOrphanReaderKeepStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -57,7 +42,6 @@ export class RollbackOrphanReaderKeepStack extends cdk.Stack {
         permissionsBoundary: `arn:${cdk.Aws.PARTITION}:iam::${cdk.Aws.ACCOUNT_ID}:policy/cdkd-integ-rork-missing-boundary`,
       });
       failing.overrideLogicalId('Failing');
-      // Created after Reader moved onto Dlq.
       failing.addDependency(reader);
     }
   }

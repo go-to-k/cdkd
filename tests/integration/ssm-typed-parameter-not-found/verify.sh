@@ -1,35 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd deploy names a missing SSM-typed template parameter (#6380).
-#
-# `ssm.StringParameter.valueForStringParameter` synthesizes an
-# `AWS::SSM::Parameter::Value<String>` parameter defaulting to a Parameter
-# Store path. SSM answers GetParameter on an absent path with a message-less
-# `ParameterNotFound`, which the deploy relayed raw as
-# `Failed: stack:<stack>: UnknownError` without naming the path.
-#
-# Phases:
-#   1. With the path absent, deploy fails, naming the path, the template
-#      parameter and the region; nothing is created and no state is written.
-#   2. Create the path: the deploy succeeds and the topic's display name is
-#      the parameter's value.
-#   3. Destroy + assert the topic and the state are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -64,8 +35,6 @@ DEPLOY_LOG=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The topic's generated name starts with the stack name; read the live list.
-# A failed list returns non-zero, so it never reads as "no topic".
 topics_of_stack() {
   local out
   out="$(aws sns list-topics --region "${REGION}" --query 'Topics[].TopicArn' --output text)" || return 1
@@ -120,7 +89,6 @@ echo "==> Pre-run cleanup"
 cleanup
 assert_gone "premise: ${PARAM_PATH} still exists before the run" aws ssm get-parameter --name "${PARAM_PATH}" --region "${REGION}"
 
-# --- Phase 1: the path is absent ---------------------------------------
 echo "==> Phase 1: deploy with ${PARAM_PATH} absent (must fail, naming it)"
 DEPLOY_LOG="$(mktemp)"
 set +e
@@ -133,8 +101,6 @@ if [ "${RC}" -eq 0 ]; then
   echo "FAIL: the deploy succeeded with ${PARAM_PATH} absent" >&2
   exit 1
 fi
-# Sentinel: a failure line exists at all, so a reworded message reads as a
-# FAIL below rather than as "the condition did not occur".
 if ! grep -q "Failed: stack:${STACK}:" "${DEPLOY_LOG}"; then
   echo "FAIL: the deploy failed without cdkd's 'Failed: stack:${STACK}:' line" >&2
   exit 1
@@ -160,7 +126,6 @@ if [ -n "${TOPICS}" ]; then
 fi
 echo "    OK: nothing was created and no state was written"
 
-# --- Phase 2: the path exists ------------------------------------------
 echo "==> Phase 2: create ${PARAM_PATH} and deploy"
 aws ssm put-parameter --name "${PARAM_PATH}" --value "${PARAM_VALUE}" --type String \
   --region "${REGION}" >/dev/null
@@ -179,7 +144,6 @@ if [ "${DISPLAY_NAME}" != "${PARAM_VALUE}" ]; then
 fi
 echo "    OK: the topic's DisplayName is ${PARAM_VALUE}"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

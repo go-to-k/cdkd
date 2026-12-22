@@ -1,42 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd names what deleting a CloudWatch Logs OpenSearch
-# integration leaves in AWS (go-to-k/cdkd#8232).
-#
-# CloudWatch Logs creates an OpenSearch Serverless collection (billing OCU
-# hours), its encryption, network, data-access and retention-lifecycle
-# policies, and a direct-query data source for an AWS::Logs::Integration of
-# type OPENSEARCH. Deleting the integration (Cloud Control sends
-# DeleteIntegration with force) leaves all of them, as CloudFormation does.
-# cdkd keeps that parity but must name each survivor with its delete command.
-#
-# Phases:
-#   1. Deploy; the integration is ACTIVE. Record what GetIntegration names.
-#   2. CDKD_TEST_REMOVE=true: the template drops the integration. The deploy
-#      deletes it and warns naming the collection id, the four policies and
-#      the data source, each with its exact command; they still exist (cdkd
-#      deleted nothing beyond the integration). The printed commands are then
-#      run, which also proves them.
-#   3. Re-deploy the integration (a new one: new collection, new policies).
-#   4. Destroy; the same warning for the new survivors, which are then
-#      deleted with the printed commands. Integration, collection, policies,
-#      data source and state are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,13 +22,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdLogsIntegrationCompanionsExample"
 REGION="${AWS_REGION:-us-east-1}"
-# Per run: the state prefix and the integration name are this run's own, so
-# cleanup deletes only what this run created and never another run's state.
+# The state prefix and integration name are per run, so cleanup never touches another run's
+# resources or state.
 RUN_ID="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 STATE_PREFIX="cdkd-integ-8232-${RUN_ID}"
 STATE_KEY="${STATE_PREFIX}/${STACK}/${REGION}/state.json"
@@ -71,15 +35,12 @@ INTEGRATION="cdkd-integ-logs-int-${RUN_ID}"
 export CDKD_TEST_INTEGRATION_NAME="${INTEGRATION}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK="$(mktemp -d)"
-# The record (GetIntegration details) of the integration that exists now, if any.
 CURRENT_RECORD=""
 
-# Reads the integration's details into <file>; fails when it does not exist.
 read_details() { # usage: read_details <file>
   aws logs get-integration --integration-name "${INTEGRATION}" --region "${REGION}" --output json >"$1"
 }
 
-# The fields of a details file, one per call.
 field() { # usage: field <file> <jq path under openSearchIntegrationDetails>
   jq -r ".integrationDetails.openSearchIntegrationDetails.$2 // empty" "$1"
 }
@@ -88,7 +49,6 @@ collection_id() { # usage: collection_id <details file>
   field "$1" 'collection.collectionArn' | sed -n 's#.*:collection/\([a-z0-9][a-z0-9]*\)$#\1#p'
 }
 
-# The commands cdkd must print for a details file, in its order.
 expected_commands() { # usage: expected_commands <details file>
   local f="$1" e n a l
   e="$(field "${f}" 'encryptionPolicy.policyName')"
@@ -103,9 +63,8 @@ expected_commands() { # usage: expected_commands <details file>
   echo "aws opensearchserverless delete-lifecycle-policy --type retention --name ${l} --region ${REGION}"
 }
 
-# Deletes what a details file names (never the shared OpenSearch application).
-# Each name is guarded to CloudWatch Logs' own spelling: an empty field would
-# otherwise address nothing, or the wrong thing.
+# Never delete the shared OpenSearch application. Guard each name's spelling: an empty field could
+# address the wrong thing.
 sweep_survivors() { ( # usage: sweep_survivors <details file>
   set +eu
   f="$1"
@@ -149,13 +108,8 @@ sweep_survivors() { ( # usage: sweep_survivors <details file>
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  # This run's integration (its name is this run's own): read what it names
-  # BEFORE anything deletes it -- the delete erases the link to its
-  # collection, policies and data source.
-  # Retried: a throttle must not read as "gone". Without the details (or a
-  # record of the current integration, or proof it does not exist) nothing
-  # below may delete it, or the collection's id is lost with it.
-  # stdout and stderr apart: a CLI warning must not corrupt the JSON.
+  # Retry the read before anything deletes the integration: deletion erases its links. Delete
+  # nothing unless it is read, recorded or proven absent.
   integ="unknown"
   err=""
   for _ in 1 2 3 4 5; do
@@ -174,13 +128,12 @@ cleanup() {
   if [ "${integ}" = unknown ] && [ -n "${CURRENT_RECORD:-}" ] && [ -s "${CURRENT_RECORD}" ]; then
     integ="recorded"
   fi
-  # The role this run's state recorded, read before the state goes.
+  # Read the role from state before the state is removed.
   if [ ! -s "${WORK}/role" ] && [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - 2>/dev/null \
       | jq -r '.resources.DataSourceRole4B8362A3.physicalId // empty' >"${WORK}/role" 2>/dev/null
   fi
-  # This run's own state prefix only. A failed destroy keeps the state and
-  # its lock, so the record of what is left survives.
+  # A failed destroy must keep the state and its lock as the record of what is left.
   destroyed=false
   if [ "${integ}" = unknown ]; then
     echo "    WARN: could not read integration ${INTEGRATION} (${err:-no valid answer}); left it and this run's state in place." >&2
@@ -190,7 +143,7 @@ cleanup() {
       --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes >/dev/null 2>&1; then
     destroyed=true
   elif [ -n "${STATE_BUCKET:-}" ]; then
-    # No state to destroy only on a CONFIRMED 404; a throttle or timeout keeps it.
+    # Only a confirmed 404 means there is no state to destroy; a throttle or timeout keeps it.
     if aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" \
       >/dev/null 2>"${WORK}/head.err"; then
       :
@@ -227,9 +180,8 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
-# Nothing to pre-clean: the state prefix and the integration name are new.
 
-# CloudWatch Logs holds one integration per account and region.
+# CloudWatch Logs allows one integration per account and region.
 OTHER="$(aws logs list-integrations --region "${REGION}" --query 'integrationSummaries[].integrationName' --output text)"
 [ -z "${OTHER}" ] || { echo "FAIL: premise: another integration exists in ${REGION} (${OTHER}); one per account" >&2; exit 1; }
 
@@ -246,7 +198,6 @@ wait_active() {
   exit 1
 }
 
-# Every survivor of <details file> still exists (cdkd deleted none of them).
 assert_survivors_exist() { # usage: assert_survivors_exist <details file> <label>
   local f="$1" cid n
   cid="$(collection_id "${f}")"
@@ -267,7 +218,6 @@ assert_survivors_exist() { # usage: assert_survivors_exist <details file> <label
     --region "${REGION}" >/dev/null || { echo "FAIL: $2: the data source is gone" >&2; exit 1; }
 }
 
-# The warning names every survivor with its exact command.
 assert_warned() { # usage: assert_warned <details file> <log file> <label>
   local cmd
   grep -q "leaves in AWS" "$2" || { cat "$2"; echo "FAIL: $3: no warning about what the delete leaves" >&2; exit 1; }
@@ -277,8 +227,6 @@ assert_warned() { # usage: assert_warned <details file> <log file> <label>
   done < <(expected_commands "$1")
 }
 
-# Runs the commands the warning printed for these survivors, then waits
-# for each to be gone.
 run_printed() { # usage: run_printed <details file> <log file>
   local cmd cid
   while IFS= read -r cmd; do

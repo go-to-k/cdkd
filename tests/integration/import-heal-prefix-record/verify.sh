@@ -1,35 +1,8 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation of the #3627 heal-residual row: a record
-# imported by a cdkd OLDER than the `import()` read-backs lacks DynamoDB
-# `StreamArn`, IAM `RoleId` and the path-bearing IAM `Arn`, and those resolver
-# arms answered without reaching the #1852 deploy-time heal. This checkout's
-# `cdkd deploy` must heal every row.
-#
-# Flow:
-#   1. Build cdkd; install the fixture's pinned aws-cdk.
-#   2. Pre-flight orphan scan.
-#   3. `cdk deploy`; capture what CloudFormation resolved each `Fn::GetAtt` to
-#      (the SSM parameters it wrote) as the oracle.
-#   4. `cdkd import --migrate-from-cloudformation` with cdkd 0.291.13 (before
-#      the read-backs), then assert the imported records are WRONG — otherwise
-#      the fixture could not tell a heal from an import that was already right.
-#   5. `cdkd deploy` with this checkout: every parameter record AND its live
-#      SSM value must now equal the oracle.
-#   6. A second `cdkd deploy` changes nothing.
-#   7. `cdkd destroy --force`; gone-probes.
+# Step 4 must import with cdkd 0.291.13, which lacks the read-backs; a newer one leaves nothing to
+# heal.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -71,8 +43,6 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-import-heal-prefix.XXXXXX")"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The import writes cdkd state BEFORE it retires the CloudFormation stack, so
-# one of the two owns every resource at every point.
 cleanup() {
   rc=$?
   set +eu
@@ -139,7 +109,6 @@ for pair in "Table=${TABLE_NAME}" "Role=${ROLE_NAME}" "User=${USER_NAME}"; do
     ""|None) echo "[verify] FAIL: could not resolve the physical id of ${pair%%=*}"; exit 1 ;;
   esac
 done
-# The oracle: what CloudFormation itself resolved each Fn::GetAtt to.
 : > "${WORK}/expected.tsv"
 for p in "${PARAMS[@]}"; do
   name="$(physical_of "${p}")"
@@ -208,7 +177,6 @@ echo "[verify] step 7: cdkd destroy --force"
 (cd "${TEST_DIR}" && ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
 assert_gone "role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
 assert_gone "user ${USER_NAME} still exists after destroy" aws iam get-user --user-name "${USER_NAME}"
-# DeleteTable is asynchronous: poll until the table is gone.
 table_gone=0
 for _ in $(seq 1 60); do
   if gone_probe aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"; then

@@ -2,9 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 /**
- * The parameter is declared so the spy's recorded calls stay TYPED. With a
- * zero-arg `vi.fn(() => ...)` every `mock.calls[0][0]` is `undefined` at the
- * type level and the assertions below do not compile.
+ * The declared parameter keeps `mock.calls` typed; with a zero-arg `vi.fn` the assertions do not
+ * compile.
  */
 interface DefaultProviderInit {
   profile?: string;
@@ -45,16 +44,6 @@ afterEach(() => {
   resetAwsClientDefaults();
 });
 
-/**
- * The SHAPE of the injected credential chain (issue #2388).
- *
- * The behavioural fences in `aws-client-defaults-sdk-contract.test.ts` prove
- * the SDK honours `clientConfig.requestHandler`. This file proves cdkd still
- * PASSES it — a distinct failure, and the one a refactor causes. Before this
- * existed the only assertion on the chain was `typeof credentials ===
- * 'function'`, which `defaultProvider({})` satisfies with both the profile and
- * the handler dropped.
- */
 describe('the injected credential chain is built with the agreed arguments', () => {
   it('is not constructed at all on the unproxied path', () => {
     expect(awsClientDefaults({ profile: 'dev' })).toEqual({
@@ -64,9 +53,6 @@ describe('the injected credential chain is built with the agreed arguments', () 
   });
 
   it('threads the SAME requestHandler the client gets, inside `clientConfig`', () => {
-    // The SSO portal client and the SSO-OIDC refresh read `clientConfig` and
-    // nothing else, so this argument is the whole reason an SSO profile works
-    // behind a proxy.
     process.env['HTTPS_PROXY'] = 'http://proxy.example:8080';
     const defaults = awsClientDefaults();
     expect(defaultProviderSpy).toHaveBeenCalledTimes(1);
@@ -75,7 +61,7 @@ describe('the injected credential chain is built with the agreed arguments', () 
   });
 
   it('puts NOTHING but requestHandler in `clientConfig`', () => {
-    // A `region` here would override the SSO portal's own region.
+    // A `region` in `clientConfig` would override the SSO portal's own region.
     process.env['HTTPS_PROXY'] = 'http://proxy.example:8080';
     awsClientDefaults({ profile: 'dev' });
     const init = defaultProviderSpy.mock.calls[0]![0]!;
@@ -83,8 +69,6 @@ describe('the injected credential chain is built with the agreed arguments', () 
   });
 
   it('passes `profile` ALONGSIDE clientConfig, not inside it', () => {
-    // The built-in chain sees a profile through the client config; an injected
-    // chain does not, so dropping this silently resolves the wrong identity.
     process.env['HTTPS_PROXY'] = 'http://proxy.example:8080';
     awsClientDefaults({ profile: 'sso-dev' });
     const init = defaultProviderSpy.mock.calls[0]![0]!;
@@ -93,8 +77,6 @@ describe('the injected credential chain is built with the agreed arguments', () 
   });
 
   it('omits `profile` entirely when the caller has none', () => {
-    // Rather than passing `undefined`, which `exactOptionalPropertyTypes`
-    // forbids and which the SDK would read as a profile named undefined.
     process.env['HTTPS_PROXY'] = 'http://proxy.example:8080';
     awsClientDefaults();
     expect(defaultProviderSpy.mock.calls[0]![0]!).not.toHaveProperty('profile');

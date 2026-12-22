@@ -3,155 +3,19 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative, sep } from 'node:path';
 
-/**
- * Issue [#2828](https://github.com/go-to-k/cdkd/issues/2828) was the SECOND
- * instance of one class, after issue
- * [#1926](https://github.com/go-to-k/cdkd/issues/1926): a live-AWS readback
- * assigned onto `ResourceState.observedProperties` without passing through
- * `redactSecretsForState`, so a resource deployed from a
- * `{{resolve:secretsmanager:...}}` reference persisted its DECRYPTED value into
- * `state.json` (the GHSA-p5qg-v9gv-hc7w disclosure direction).
- *
- * WHY A SWEEP MISSED IT, which is what this file exists to make impossible a
- * third time. The #1926 sweep was framed as "every WRITER passes a position
- * source" and was executed by finding CALLERS of `secret-redaction.ts`.
- * `src/cli/commands/import.ts` already had one — `resolveImportedProperties`
- * redacts the sibling `properties` bag — so the file read as covered while its
- * SECOND writer, `captureObservedForImportedResources`, leaked. A
- * module-caller sweep cannot see a second writer inside a file that already
- * calls the module; only enumerating the WRITE SITES of the field can.
- *
- * So this file enumerates them. Two assertions, and they fail on different
- * regressions:
- *
- *  1. POPULATION — every site is listed below with a reason, in both
- *     directions, plus a literal total. A NEW write site anywhere in `src/`
- *     reds this with a diff naming the file, whatever its RHS.
- *  2. SHAPE — every ASSIGNMENT-form site (`<expr>.observedProperties = ...`)
- *     must have `redactForState(` (or the family-internal `redactAtProvenance(` /
- *     `redactSecretsForState(`) as its RHS, unless it is
- *     in {@link UNREDACTED_AT_SITE} with a reason. This is the one that would
- *     have caught #2828 on the day it was written.
- *
- * WHAT THIS DOES NOT PROVE: that a listed site redacts CORRECTLY — the right
- * secrets map, the right position source, the right `PathSourceRules`. Those
- * are per-site questions fenced by each site's own suite
- * (`tests/unit/cli/import.test.ts`'s `observedProperties redaction` block,
- * `tests/unit/cli/state-refresh-observed.test.ts`, the deploy engine's persist
- * tests). This file only fences the POPULATION and the call SHAPE — the same
- * split `tests/unit/cli/readline-prompt-population.test.ts` makes, which is
- * the fence this one is modelled on.
- *
- * CALIBRATION, measured 2026-09-09 against the PRE-FIX tree
- * (`git show origin/main:<path>` at `93592cf1`) with the regex below: **11
- * sites across 7 files**, identical to the post-fix count — the fix changed a
- * site's RHS, it did not add or remove one. Of the four ASSIGNMENT-form sites
- * there, exactly TWO had a bare RHS: `src/cli/commands/import.ts` (the defect)
- * and `src/deployment/deploy-engine.ts` (the legitimate allow-list entry). So
- * assertion 2 with the allow-list as written goes RED on the pre-fix tree
- * naming `src/cli/commands/import.ts` and nothing else, which is the
- * calibration a scanner fence owes before it is trusted.
- *
- * The pattern is a NEEDLE with a COMMENT-LINE exclusion rather than a comment
- * STRIPPER — a stripper being the fragile part of every scanner fence this
- * repo has written. It refuses a line whose first non-blank characters are `*`
- * or `//`, which is what keeps the ~120 prose mentions of the field across
- * `src/provisioning/providers/**` from counting as sites.
- *
- * KNOWN HOLES, stated rather than overstated, because a fence whose comment
- * overstates its coverage is worse than a narrower honest one:
- *
- *  - A write through a computed key (`record['observed' + 'Properties'] = x`),
- *    a spread that carries the field from another bag
- *    (`{ ...someBagHoldingIt }`), or the shorthand `{ ...rec, observedProperties }`
- *    puts no occurrence of the identifier in a value-carrying position at the
- *    write site and is invisible here. Closing that needs an AST fence that
- *    follows the binding, which this deliberately is not. The logical
- *    assignments (`??=` / `||=` / `&&=`) WERE in this list and are not any
- *    more — a review probe found them evading both regexes, and both now
- *    accept them.
- *  - `ResourceState.attributes` is OUT OF SCOPE, and the reason is a decision
- *    rather than an absence of risk. It is the other bag the import path
- *    persists from a live AWS read (`provider.import()`) and it passes through
- *    no redactor there. Across the `import()` implementations under
- *    `src/provisioning/providers/**` the returned keys are ARNs, ids, names,
- *    endpoints, timestamps and states — `IAMAccessKeyProvider.import` returns
- *    `{Id}` only, never the secret. TWO exceptions, both found by a reviewer
- *    re-deriving an earlier revision of this bullet that claimed the
- *    enumeration was clean, and both left in scope for the follow-up rather
- *    than waved at: `src/provisioning/cloud-control-provider.ts` — which this
- *    glob does not even cover — returns the WHOLE parsed Cloud Control
- *    `ResourceModel` as `attributes`, uncurated, and `cdkd import` reaches it
- *    for any Cloud-Control-routed type; and `AppSyncProvider.import` returns
- *    `{ApiKey, Arn}` for `AWS::AppSync::ApiKey`, which IS a credential, though
- *    a bounded one — it is split out of a physical id state persists anyway.
- *    Fencing this bag means calibrating a second population with its own
- *    allow-list over a wider glob, and neither mechanism `redactSecretsForState`
- *    offers applies directly (no secrets map and no template counterpart to
- *    position against on this path). Tracked as its own issue,
- *    [#2847](https://github.com/go-to-k/cdkd/issues/2847).
- *  - The SHAPE assertion reads one LINE. A site spelled
- *    `record.observedProperties =` with the call on the next line would read as
- *    bare — the safe direction (a false RED naming the file), and no such
- *    spelling exists today.
- *  - A `:`-form site is not shape-checked at all, only counted, because the
- *    object-literal writers in `drift.ts` build their bag in a named variable
- *    on an earlier line. Those two are covered by `drift.ts`'s own suite; what
- *    this file guarantees for them is that a THIRD one cannot appear unlisted.
- */
-
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SRC_ROOT = join(REPO_ROOT, 'src');
 
 /**
- * An occurrence of `observedProperties` in a value-carrying position on a
- * non-comment line: either an ASSIGNMENT (`= `, never `==`) or an
- * object-literal / destructuring KEY (`: `).
- *
- * The optional-property declarations in `src/types/state.ts`
- * (`observedProperties?: Record<...>`) are excluded by `[ \t]*` alone, which
- * refuses the `?` between the name and the colon. An earlier revision also
- * carried a `(?<!\?)` lookbehind and this comment credited it with that
- * exclusion; a reviewer measured it inert — the lookbehind inspects the
- * character before the WHITESPACE RUN, which is always the `s` of
- * `observedProperties` — and removing it left the population at an identical
- * 11 across 7 files. Removed rather than kept, because a construct that
- * appears to do the excluding is what stops the next reader from checking
- * whether anything actually does.
- *
- * The lookbehind is `(?<![\w$])` rather than `(?<![\w.$])`: a member access
- * (`resource.observedProperties`) is exactly the shape being hunted, so the
- * dot must be ALLOWED, while `foo.myObservedProperties` stays blocked by the
- * word character before it.
- *
- * `m` (not `s`) so `.` cannot cross lines and `^` means line-start; at most
- * one match per line, which is the granularity the counts below assume.
- *
- * The separators are `[ \t]*`, NOT `\s*`, and that was a measured correction
- * rather than a style choice: `\s` matches a NEWLINE, so the first draft read
- * `drift.ts`'s wrapped ternary
- * (`? existing.observedProperties` / `: existing.properties` on two lines) as
- * a key. Re-measured on `93592cf1` and on HEAD after a reviewer refuted the
- * first number written here: the `\s*` draft yields **12** sites (`drift.ts`
- * 4), the corrected pattern **11**. The wrong figure sat in this paragraph for
- * one round, which is the argument for re-deriving a number rather than
- * recalling it.
+ * Separators are [ \t]*, not \s*: \s crosses lines and counts a wrapped ternary as a key. The
+ * lookbehind must allow a leading dot.
  */
 const OBSERVED_WRITE_SOURCE = String.raw`^(?![ \t]*(?:\*|\/\/)).*?(?<![\w$])observedProperties(?:[ \t]*(?:\?\?|\|\||&&)?=(?!=)|[ \t]*:)`;
 const OBSERVED_WRITE_LINE = new RegExp(OBSERVED_WRITE_SOURCE);
 const OBSERVED_WRITE_ALL = new RegExp(OBSERVED_WRITE_SOURCE, 'gm');
 
-/**
- * The ASSIGNMENT half of the population — the subset assertion 2 shape-checks.
- * The logical-assignment alternatives (`??=` / `||=` / `&&=`) are here for the
- * same reason they are in the pattern above: a review probe showed
- * `resource.observedProperties ??= observed;` matched NEITHER regex, so it was
- * invisible to both assertions — a new writer in the spelling a future
- * contributor is most likely to reach for.
- */
 const OBSERVED_ASSIGNMENT = /(?<![\w$])observedProperties[ \t]*(?:\?\?|\|\||&&)?=(?!=)/;
 
-/** `path -> { sites, why }`. The COUNT is part of the contract, not just the file. */
 const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: string }>> = {
   'src/cli/commands/import/observed-capture.ts': {
     sites: 1,
@@ -347,15 +211,7 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
   },
 };
 
-/**
- * The ASSIGNMENT-form sites permitted to have a bare RHS, each with the reason
- * the redaction happens elsewhere. Keeping this to ONE entry is the point: an
- * addition here is the exact edit that would reopen #2828, and it should be
- * hard to make without noticing.
- */
 const UNREDACTED_AT_SITE: Readonly<Record<string, string>> = {
-  // A method of `ObservedCapture`, the engine's observed-capture collaborator;
-  // the choke point it relies on is the engine's, asserted below.
   'src/deployment/deploy-engine/observed-capture.ts':
     'The deploy path redacts at its single persist CHOKE POINT — every ' +
     '`stateBackend.saveState` in the engine goes through `withParentInfo` -> ' +
@@ -364,7 +220,6 @@ const UNREDACTED_AT_SITE: Readonly<Record<string, string>> = {
     'replacement / rollback / observed-capture. Redacting again here would be ' +
     'redundant, and — unlike import, which has no such choke point — the engine ' +
     'cannot persist an unredacted record at all.',
-  // go-to-k/cdkd#8661: the drain's refresh install, under the same choke point.
   'src/deployment/deploy-engine/observed-capture-expected.ts':
     'Called only from `drainObservedCaptures`, so the same engine persist choke point ' +
     'redacts it.',
@@ -397,7 +252,6 @@ function scanPopulation(): Record<string, number> {
   return found;
 }
 
-/** Every assignment-form site as `path:line -> the line's text`. */
 function scanAssignments(): Array<{ path: string; line: number; text: string }> {
   const out: Array<{ path: string; line: number; text: string }> = [];
   for (const file of walkTsFiles(SRC_ROOT)) {
@@ -418,41 +272,12 @@ describe('observedProperties write population (issue #2828)', () => {
       Object.entries(EXPECTED).map(([path, entry]) => [path, entry.sites])
     );
 
-    // `toEqual` in BOTH directions on purpose: an unlisted site is a writer
-    // nobody has audited, and a listed site that vanished means this table
-    // documents something that no longer exists.
     expect(actual).toEqual(expectedCounts);
   });
 
   it('holds LITERAL totals, so the table shrinking is visible on its own', () => {
-    // Literals rather than sums over `EXPECTED`: a floor computed from the pool
-    // it guards moves with the pool, so deleting rows would keep a derived
-    // comparison green. 11 across 7 files was the 2026-09-09 measurement in the
-    // header; go-to-k/cdkd#2943 added one READ in `scrub.ts` — the orphan
-    // record's `observedProperties` reaching the needle-learning resolve — for
-    // 12 across 8; go-to-k/cdkd#4043 added the NoEcho mask over the scrubbed
-    // record, for 13 across 9; its Phase C added scrub's twin of it, for 14.
-    // Splitting `drift.ts` into `drift/*.ts` moved its 3 into two files: 14
-    // across 10. Splitting `scrub.ts` into `scrub/*.ts` moved its 2 into two
-    // files: 14 across 11. go-to-k/cdkd#6274's SSM name heal added one: 15
-    // across 12. go-to-k/cdkd#6303 added scrub's template-literal
-    // keep over the redacted observed bag: 16 across 13. go-to-k/cdkd#6343's
-    // sibling-member prune in `observed-capture.ts` added one: 17 across 13.
-    // go-to-k/cdkd#6420's security-group twin of it added one: 18 across 13.
-    // go-to-k/cdkd#6526's rollback baseline refresh added two: 20 across 14.
-    // go-to-k/cdkd#6610's table-driven sibling prune added one: 21 across 14.
-    // go-to-k/cdkd#6958's failed-op re-create strip added one: 22 across 15.
-    // go-to-k/cdkd#7158's off-template echo mask added one: 23 across 16.
-    // go-to-k/cdkd#7154's observed twin positioning added one: 24 across 17.
-    // go-to-k/cdkd#7167's stored reference put-back added one: 25 across 18.
-    // go-to-k/cdkd#7292's revision-reader copy of a stored bag added one: 27 across 20.
-    // go-to-k/cdkd#7538's observed-key drop after a detach added one: 28 across 21.
-    // go-to-k/cdkd#8399's recorded OIDC secret strip added one: 32 across 22.
-    // go-to-k/cdkd#8464's kept-removal snapshot put-back added one: 33 across 23.
-    // go-to-k/cdkd#8493's read-model key read (not a write) added one: 34 across 24.
-    // go-to-k/cdkd#8654's migrated-row baseline with deployed leaves added one: 35 across 24.
-    // go-to-k/cdkd#8661 folded it back into the import's one site and moved the
-    // deploy-start refresh install into its own module: 35 across 25.
+    // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
+    // deleted.
     const actual = scanPopulation();
     expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(35);
     expect(Object.keys(EXPECTED)).toHaveLength(25);
@@ -461,13 +286,8 @@ describe('observedProperties write population (issue #2828)', () => {
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {
     const assignments = scanAssignments();
 
-    // INERTNESS floor first, then the per-site loop, then the exact count.
-    // The order is deliberate and was a review finding: with the exact `toBe(4)`
-    // ahead of the loop, a contributor adding a new BARE writer — the very
-    // class this fence exists to catch — got `expected 5 to be 4` instead of
-    // the message naming their file and telling them what to do. A bare
-    // non-zero floor still catches a scan that stopped matching, which is all
-    // the pre-loop position needs to do.
+    // Keep the exact count after the loop, so a new bare writer is reported by file rather than as
+    // a count mismatch.
     expect(assignments.length, 'the assignment scan found nothing — it is inert').toBeGreaterThan(
       0
     );
@@ -482,17 +302,10 @@ describe('observedProperties write population (issue #2828)', () => {
       ).toBe(true);
     }
 
-    // The exact count LAST, as a literal: it still pins the population, but a
-    // new bare writer now reports itself through the loop above rather than
-    // through an arithmetic mismatch here.
     expect(assignments.length).toBe(5);
   });
 
   it('the allow-list stays at exactly its entries, and names files that still exist', () => {
-    // The allow-list is the fence's own escape hatch, so it gets a cap. Growing
-    // it is the edit that reopens the class, and a cap makes that edit red here
-    // rather than silent. go-to-k/cdkd#8661's entry is the drain's own install,
-    // moved to a module of its own: called only from `drainObservedCaptures`.
     expect(Object.keys(UNREDACTED_AT_SITE)).toEqual([
       'src/deployment/deploy-engine/observed-capture.ts',
       'src/deployment/deploy-engine/observed-capture-expected.ts',
@@ -502,7 +315,6 @@ describe('observedProperties write population (issue #2828)', () => {
       'utf-8'
     );
     expect(callers).toContain('await installExpectedBaseline(');
-    // ...and nothing else calls it, so the choke point covers every install.
     const importers = walkTsFiles(join(REPO_ROOT, 'src')).filter((f) =>
       readFileSync(f, 'utf-8').includes('installExpectedBaseline')
     );
@@ -510,12 +322,6 @@ describe('observedProperties write population (issue #2828)', () => {
       'src/deployment/deploy-engine/observed-capture-expected.ts',
       'src/deployment/deploy-engine/observed-capture.ts',
     ]);
-    // ...and the reason it gives must still be TRUE: the engine's persist choke
-    // point is what makes the bare assignment safe, so assert the choke point
-    // is still wired rather than trusting the paragraph.
-    // The host's `withParentInfo` / `redactStateForPersist` delegate to their
-    // bodies in `deploy-engine/state-persist.ts` (go-to-k/cdkd#5835): each hop
-    // of the choke point is asserted in the file that holds it.
     const engine = readFileSync(join(REPO_ROOT, 'src/deployment/deploy-engine.ts'), 'utf-8');
     expect(engine).toContain('return withParentInfo.call(this, state);');
     expect(engine).toContain('return redactStateForPersist.call(this, state);');

@@ -1,33 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- a rollback reverts an in-place update after the in-place reverts
-# of what its old record depends on (go-to-k/cdkd#7377).
-#
-# Phase 1 deploys v1: a DynamoDB stream mapping with an OnFailure SQS
-# destination, an INSERT filter, bisect and 2 retries; the function role's
-# default policy grants sqs:SendMessage on the destination. Phase 2 deploys v2,
-# which drops those settings (the policy loses its SQS statement, then the
-# mapping updates), plus a queue that fails last. The rollback must restore the
-# policy before the mapping. Before the fix the mapping was restored first, AWS
-# refused its destination, and it was left on v2's settings.
-#
-# go-to-k/cdkd#7535: a second function names a layer v2 replaces and sends
-# failed async invocations to SQS (v1) or SNS (v2). The layer's reversal walls
-# the function's revert off from its policy's, so the policy reverted last and
-# the event invoke config's SQS destination was refused. Phase 3 repeats the
-# failure with --no-rollback and reverts it with `cdkd rollback`.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 . ../s3-versions.sh
 
@@ -100,9 +73,6 @@ assert_v2_rolled_back() { # assert_v2_rolled_back <log file> <phase label>
     echo "FAIL: $2: a rollback op failed (go-to-k/cdkd#7377 / #7535)" >&2
     exit 1
   fi
-  # The premise: v2 updated the policies, the mapping and the event invoke
-  # config and replaced the layer before the queue failed. A reworded line
-  # fails here instead of passing on any binary.
   for id in FnServiceRoleDefaultPolicy FnDynamoDBEventSource AsyncFnServiceRoleDefaultPolicy AsyncFnEventInvokeConfig; do
     if ! grep -qE "Rollback: ${id}[A-Za-z0-9]* restored successfully" "$1"; then
       echo "FAIL: $2: no 'Rollback: ${id}... restored successfully' line (premise not reproduced, or the wording drifted)" >&2

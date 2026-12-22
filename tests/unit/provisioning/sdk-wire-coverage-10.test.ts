@@ -1,10 +1,6 @@
 import { describe, vi } from 'vite-plus/test';
 import { describeWireCases } from './sdk-wire-harness.js';
 
-// The client classes the tenth batch reaches (`sdk-wire-cases-10.ts`), wrapped
-// as in `sdk-wire-coverage.test.ts`. The EMR and RDS proxy providers build
-// their own clients (a create client among them), so the packages are mocked
-// rather than `getAwsClients()`.
 const { wrap } = vi.hoisted(() => ({
   wrap: async (orig: () => Promise<Record<string, unknown>>, className: string) =>
     (await import('./sdk-wire-harness.js')).wrapClientModule(await orig(), className),

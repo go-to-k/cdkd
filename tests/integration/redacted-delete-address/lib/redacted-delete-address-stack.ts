@@ -4,33 +4,10 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 
 /**
- * Failure-seeking integ for go-to-k/cdkd#3952: a resource whose delete
- * ADDRESSES it through a recorded property that cdkd redacted.
- *
  * covers: AWS::ApiGatewayV2::Api
  * covers: AWS::ApiGatewayV2::Stage
  * covers: AWS::CloudFormation::CustomResource
  * covers: AWS::Lambda::Function
- *
- * Shape under test:
- *
- *   HttpApi (AWS::ApiGatewayV2::Api)
- *      |
- *      +--> ApiEcho (custom resource; its handler answers `NoEcho: true` and
- *      |              echoes the ApiId it was given into `Data.ApiId`)
- *      |
- *      +--> EchoedStage (AWS::ApiGatewayV2::Stage, ApiId =
- *                        Fn::GetAtt(ApiEcho, 'ApiId'))
- *
- * `ApiId` resolves to a `NoEcho` value, so it becomes a mask-only redaction
- * needle in the stage's record (issue #2274) and the stage's recorded `ApiId`
- * is `***`. Before #3952 the delete sent `DeleteStage(apiId: '***')`, AWS
- * answered NotFoundException, and the provider read that as "already deleted":
- * the record was dropped and the destroy exited 0 while the stage was live.
- *
- * `EchoedStage` exists only while `CDKD_TEST_UPDATE` names `redacted-stage`.
- * The final clean deploy / destroy omits it and starts from an orphaned,
- * empty stack, so omitting it drops nothing.
  */
 export class RedactedDeleteAddressStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -43,8 +20,8 @@ export class RedactedDeleteAddressStack extends cdk.Stack {
       protocolType: 'HTTP',
     });
 
-    // SIMPLE-HANDLER response shape (no `Status`), which cdkd re-synthesizes an
-    // envelope for and must copy `NoEcho` across explicitly.
+    // Non-Delete responses deliberately omit `Status` (simple-handler shape): cdkd re-synthesizes
+    // the envelope and must copy `NoEcho` across.
     const handler = new lambda.Function(this, 'EchoHandler', {
       runtime: lambda.Runtime.NODEJS_20_X,
       handler: 'index.handler',

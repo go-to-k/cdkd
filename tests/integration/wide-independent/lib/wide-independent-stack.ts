@@ -6,20 +6,12 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
-/** Resources per type: 4 types x 12 = 48, none depending on another. */
 export const PER_TYPE = 12;
-/** The Cloud Control mode's resources per type: 2 types x 24 = 48. */
 export const CC_PER_TYPE = 24;
 
 /**
- * A wide stack: more independent resources than the default `--concurrency`
- * (10), so some wait for a slot (issue #5209). Every name carries the run's
- * `CDKD_WIDE_RUN` token, so a re-create in the same run never meets a name
- * AWS is still releasing (SQS holds a deleted queue's name for 60s).
- *
- * `CDKD_WIDE_KIND=cc` swaps them for 48 resources of types cdkd has no SDK
- * provider for, so every one goes through Cloud Control (issue #5242).
- *
+ * Names carry CDKD_WIDE_RUN so a re-create never meets a name AWS is still releasing (SQS holds a
+ * deleted queue's name 60s).
  * covers: AWS::SQS::Queue
  * covers: AWS::SNS::Topic
  * covers: AWS::SSM::Parameter

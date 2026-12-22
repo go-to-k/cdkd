@@ -1,31 +1,8 @@
-/**
- * Pins the `recreate-nested-logical-id-collision` fixture's needles against the
- * strings cdkd actually emits (issue
- * [#2567](https://github.com/go-to-k/cdkd/issues/2567)).
- *
- * Phases 4 and 4b measure PRE-FLIGHT REFUSALS by grepping the deploy's output,
- * which makes the fixture a CONSUMER of wording this repo changes. When the
- * producer moves, a zero match is indistinguishable from "the refusal did not
- * fire" — `.claude/rules/testing.md`, "A fixture that greps cdkd's OWN output
- * must fail loudly when the format drifts". The sibling
- * `tests/unit/provisioning/stateful-guard-message-sync.test.ts` is the same
- * instrument for the `backup` fixture.
- *
- * Each case pins BOTH sides — the emitting source still contains the template,
- * and the fixture still greps it — so a reword reds here naming the pair to
- * update, instead of silently blinding a real-AWS run that costs minutes to
- * discover. Round 3 of this PR's review is why the file exists: the unit suite
- * pinned the emitter and the fixture pinned a hand-written needle, and nothing
- * connected them, which is the exact shape a typo hides in.
- */
-
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
 
 const REPO_ROOT = join(import.meta.dirname, '../../..');
-// The barrel plus every `recreate-targets/*.ts` module (#4466): the strings
-// below live in different modules.
 const RECREATE_TARGETS = [
   'src/deployment/recreate-targets.ts',
   ...readdirSync(join(REPO_ROOT, 'src/deployment/recreate-targets'))
@@ -59,10 +36,8 @@ describe('the recreate-nested-logical-id-collision fixture greps strings cdkd st
   });
 
   it("the nesting note still renders the list as `nested stack(s) (<ids>)`", () => {
-    // The fixture greps `nested stack(s) (Child)` — the RENDERED list, not the
-    // bare id, because the refusal's own `- ChildOnlyParam` line contains
-    // "Child" and a substring grep would pass with the list empty or wrong.
-    // That only holds while the emitter keeps this exact framing.
+    // Grep the rendered list, not the bare id: the refusal's `- ChildOnlyParam` line also contains
+    // "Child".
     expect(
       RECREATE_TARGETS,
       "the nested-stack list is no longer rendered as `nested stack(s) (<ids>)` — " +
@@ -72,10 +47,7 @@ describe('the recreate-nested-logical-id-collision fixture greps strings cdkd st
   });
 
   it('the nested-row refusal still says `refuses to operate on N nested-stack resource(s)`', () => {
-    // BOTH halves of the fixture's needle. Pinning only the tail
-    // (`nested-stack resource(s):`) left the `refuses to operate on ` prefix
-    // free to be reworded while this case stayed green and the fixture's grep
-    // died — the needle spans the interpolation, so neither half alone is it.
+    // Pin both halves: the fixture's needle spans the interpolation.
     expect(
       RECREATE_TARGETS,
       'the nested-stack-row refusal reworded its prefix — update phase 4b of the fixture'
@@ -88,9 +60,6 @@ describe('the recreate-nested-logical-id-collision fixture greps strings cdkd st
   });
 
   it('the nested-row refusal still states `DELETE the whole child stack`', () => {
-    // Phase 4b asserts the refusal explains the consequence, not merely that it
-    // refused: the message is the only thing standing between a user and a
-    // cascade they did not ask for.
     expect(
       RECREATE_TARGETS,
       'the nested-stack-row refusal no longer states its consequence — update phase 4b'
@@ -99,14 +68,7 @@ describe('the recreate-nested-logical-id-collision fixture greps strings cdkd st
   });
 
   it('phase 4b still PASSES --force-stateful-recreation, so the no-bypass property is measured', () => {
-    // Phase 4b's whole extra value over phase 4 is that the refusal survives
-    // the consent flag that clears the stateful guard. The sentence documents
-    // it; the INVOCATION is what measures it.
-    //
-    // A `toContain('--force-stateful-recreation')` over the whole file was the
-    // first spelling and it was decorative: the fixture's own header comment
-    // carries the flag, so deleting it from the invocation left this green and
-    // phase 4b silently stopped testing the property. Pin the invocation LINE.
+    // Pin the invocation line: the fixture's header comment also carries the flag.
     expect(
       RECREATE_TARGETS,
       'the nested-stack refusal no longer states that no consent flag clears it'

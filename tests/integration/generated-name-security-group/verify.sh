@@ -1,37 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- an un-named security group gets a generated name (issue #5095).
-#
-# Its SDK provider used to send the bare logical id as GroupName, unique per
-# VPC. On a stack with a stack instance id the name is now
-# `{stack}-{logicalId}-{suffix}`, so neither a replacement nor a second stack
-# with the same logical id in the same VPC asks for a name a live group holds.
-# Phases:
-#   1. deploy the first stack (a bare VPC and Group): the group is named
-#      `{stack}-Group-{suffix}` at generation 0, recomputed from state's
-#      stackInstanceId (pre-fix: `Group`);
-#   2. change GroupDescription (create-only) and deploy WITHOUT --replace: the
-#      new group is created first under generation 1's name and the old group
-#      is deleted (pre-fix: InvalidGroup.Duplicate on `Group`);
-#   3. deploy the peer stack, whose Group joins the SAME VPC: it gets its own
-#      stack's name, and both groups live in that VPC (pre-fix: a collision);
-#   4. destroy both: no group of either stack and no VPC of this fixture left.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   -- defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,14 +22,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdGeneratedNameSgExample"
 PEER="CdkdGeneratedNameSgPeerExample"
 REGION="${AWS_REGION:-us-east-1}"
 LOGICAL="Group"
-# CreateSecurityGroup: up to 255 characters.
 MAX_LENGTH=255
 FIXTURE_TAG="generated-name-security-group"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -68,13 +36,11 @@ unset GNSG_SHARED_VPC_ID
 
 state_key() { printf 'cdkd/%s/%s/state.json' "$1" "${REGION}"; }
 
-# This fixture's VPCs, by tag (one normally; a crashed earlier run may leave more).
 fixture_vpcs() { # usage: fixture_vpcs -- ids, one per line, or a hard failure
   aws ec2 describe-vpcs --region "${REGION}" \
     --filters "Name=tag:cdkd-integ,Values=${FIXTURE_TAG}" \
     --query 'Vpcs[].VpcId' --output text | tr '\t' '\n' | awk 'NF'
 }
-# Every group either stack's un-named Group could have created, by name prefix.
 stack_groups() { # usage: stack_groups -- "id name" lines, or a hard failure
   local listed
   listed="$(aws ec2 describe-security-groups --region "${REGION}" \
@@ -100,8 +66,6 @@ cleanup() {
   for vpc in $(fixture_vpcs); do
     case "${vpc}" in
       vpc-?*)
-        # Any non-default group left in this fixture's VPC (a pre-fix run's
-        # bare `Group` too), or the VPC delete fails.
         for gid in $(aws ec2 describe-security-groups --region "${REGION}" \
           --filters "Name=vpc-id,Values=${vpc}" \
           --query "SecurityGroups[?GroupName!='default'].GroupId" --output text 2>/dev/null); do
@@ -130,10 +94,7 @@ echo "==> Pre-run cleanup"; cleanup
 state_field() { # usage: state_field <stack> <jq path>
   aws s3 cp "s3://${STATE_BUCKET}/$(state_key "$1")" - | jq -r "$2"
 }
-# The name cdkd generates for <stack>'s un-named Group (go-to-k/cdkd#5064): the
-# `{stack}-{logicalId}` part cut to maxLength - 13, then `-` and the first 12
-# hex of sha256(id NUL logicalId), with NUL and the generation appended for a
-# generation past 0. The id is read from the raw record and never printed.
+# Must match cdkd's naming formula. Never print the stack instance id.
 expected_name() { # usage: expected_name <stack>
   local id generation
   id="$(state_field "$1" '.stackInstanceId // ""')" || return 1
@@ -154,7 +115,6 @@ group_field() { # usage: group_field <group id> <GroupName|VpcId|Description>
   aws ec2 describe-security-groups --group-ids "$1" --region "${REGION}" \
     --query "SecurityGroups[0].$2" --output text
 }
-# <stack>'s recorded Group: its physical id, live name equal to the formula's.
 check_group() { # usage: check_group <stack> <phase> -- prints the group id
   local gid want live
   gid="$(state_field "$1" ".resources.${LOGICAL}.physicalId // \"\"")" || return 1

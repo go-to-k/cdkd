@@ -1,46 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda Function AcceleratorConfig integ (issue #6352).
-#
-# `AcceleratorConfig` sets the GPU memory of a container-image function on a
-# GPU Lambda Managed Instances capacity provider. Before the backfill the SDK
-# provider did not wire it, so the function auto-routed to Cloud Control.
-# This fixture proves the SDK route delivers it, changes it in place, and
-# refuses its removal (UpdateFunctionConfiguration has no value that removes
-# it) without touching AWS.
-#
-# Prerequisite: the account's EC2 vCPU quota for On-Demand G instances
-# ("Running On-Demand G and VT instances", L-DB2E81BA) in the region must
-# hold the provider's GPU instances. A preflight reads it and stops the run
-# before any deploy when it is below MIN_G_VCPU.
-#
-# Phases:
-#   1. Deploy: AcceleratorMemorySize 12. Assert AWS reports it on $LATEST and
-#      $LATEST.PUBLISHED (read through the fixture's own SDK client), the
-#      function routed through the SDK provider (provisionedBy=sdk), and
-#      `cdkd drift` clean (the readback emits what the create sent).
-#   2. CDKD_TEST_UPDATE=true: 6. Assert AWS holds 6 on both qualifiers, the
-#      function keeps its physical id (in place), still SDK-routed, drift clean.
-#   3. CDKD_TEST_REMOVAL=true: no AcceleratorConfig. Assert the deploy fails
-#      with the refusal, and AWS and state still hold 6.
-#   4. Destroy; assert the function, the capacity provider, the VPC and the
-#      state file are gone, and no instance is left in the VPC.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,9 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
-# DeleteFunction / DeleteCapacityProvider are acknowledged before the read
-# stops answering.
 assert_gone_eventually() { # usage: assert_gone_eventually <timeout-s> "<desc>" aws <service> <verb> [args...]
   local timeout="$1" desc="$2"
   shift 2
@@ -79,7 +37,6 @@ assert_gone_eventually() { # usage: assert_gone_eventually <timeout-s> "<desc>" 
     sleep 5
   done
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -90,7 +47,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 PROVIDER_NAME="${STACK}-gpu"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp)"
-# One subnet, one 4-vCPU GPU instance (g4dn/g5/g6 .xlarge).
 MIN_G_VCPU=4
 FUNCTION_NAME=""
 VPC_ID=""
@@ -184,8 +140,7 @@ cleanup() {
   fi
   case "${STACK}" in
     CdkdLmiGpu?*)
-      # Functions first: deleting one deletes every version, which frees the
-      # provider it runs on.
+      # Delete functions first: that removes every version and frees the capacity provider.
       for fn in $(aws lambda list-functions --region "${REGION}" \
         --query "Functions[?starts_with(FunctionName, '${STACK}-')].FunctionName" --output text 2>/dev/null); do
         [ "${fn}" = "None" ] && continue
@@ -204,7 +159,6 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  # A failed run must not leave GPU capacity billing unnoticed.
   if [ -n "${VPC_ID}" ]; then
     LEFT_INSTANCES="$(aws ec2 describe-instances --region "${REGION}" \
       --filters "Name=vpc-id,Values=${VPC_ID}" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
@@ -237,8 +191,6 @@ echo "    quota ${G_QUOTA} vCPU (need ${MIN_G_VCPU})"
 
 echo "==> Installing fixture deps"
 npm install --no-audit --no-fund
-# fncfg.mjs reads AcceleratorConfig through this client; an older one drops the
-# field and every readback would see null.
 SDK_VERSION="$(node -p "require('./node_modules/@aws-sdk/client-lambda/package.json').version")"
 if [ "${SDK_VERSION}" != "3.1175.0" ]; then
   echo "FAIL: fixture @aws-sdk/client-lambda is ${SDK_VERSION}, want 3.1175.0 (the first that models AcceleratorConfig)" >&2; exit 1
@@ -247,7 +199,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: create with AcceleratorConfig ----------------------------------
 echo "==> Phase 1: deploy with AcceleratorMemorySize 12"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -267,7 +218,6 @@ env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" drift "${STACK
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    cdkd drift clean"
 
-# --- Phase 2: size change in place ---------------------------------------------
 echo "==> Phase 2: re-deploy with AcceleratorMemorySize 6"
 env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -281,7 +231,6 @@ env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STA
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    cdkd drift clean"
 
-# --- Phase 3: removal is refused -------------------------------------------------
 echo "==> Phase 3: re-deploy without AcceleratorConfig (expected to be refused)"
 if CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_LOG}" 2>&1; then
@@ -297,7 +246,6 @@ assert_accelerator '' 6
 assert_accelerator '$LATEST.PUBLISHED' 6
 echo "    removal refused; AWS and state still hold 6"
 
-# --- Phase 4: destroy -------------------------------------------------------------
 echo "==> Phase 4: destroy"
 env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -318,7 +266,6 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    function, capacity provider, VPC and cdkd state removed; no instance left"
 
-# Lambda creates the function's log groups; destroy does not own them.
 for lg in $(aws logs describe-log-groups --region "${REGION}" \
   --log-group-name-prefix "/aws/lambda/${STACK}" --query 'logGroups[].logGroupName' --output text); do
   aws logs delete-log-group --log-group-name "${lg}" --region "${REGION}" >/dev/null

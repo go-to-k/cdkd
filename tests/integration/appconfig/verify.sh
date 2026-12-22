@@ -1,51 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd AppConfig chain (compound-id Ref regression).
-#
-# AppConfig resources are all Cloud-Control-provisioned and several have
-# COMPOUND CC primary identifiers (`<appId>|<profileId>`, and 3-segment
-# `<appId>|<profileId>|<versionNumber>` for HostedConfigurationVersion). CFn
-# `Ref` returns only the trailing id, but cdkd records the compound. The bug:
-# `Ref` of a ConfigurationProfile returned the compound into the Version's
-# ConfigurationProfileId, so the Version CREATE failed ("Configuration Profile
-# ... could not be found"). The chain simply deploying CLEAN is the regression
-# proof; the Version + Deployment also exercise the 3-segment last-pipe path.
-#
-# Phases:
-#   1. Deploy. Assert the application exists, the hosted config has version 1
-#      with content feature=v1, and a deployment exists.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (content feature=v2). Assert a
-#      hosted config version 2 exists with feature=v2.
-#  2b. Re-deploy with CDKD_TEST_REMOVAL=true too (go-to-k/cdkd#7538): the
-#      synthesized environment declares no Description; after the deploy the
-#      environment keeps its id and its Description "desc A" (CloudFormation
-#      keeps it), and `cdkd drift` reports it clean (its provider reads it back).
-#      Phases 3 and on keep CDKD_TEST_REMOVAL=true.
-#   3. Re-deploy with CDKD_TEST_PROFILE_TYPE_CHANGE=true too (go-to-k/cdkd#7083):
-#      the FlagsProfile's Type goes AWS.Freeform -> AWS.AppConfig.FeatureFlags,
-#      which AppConfig refuses in place, so cdkd plans a replacement. The type
-#      is stateful (a hosted profile owns its versions), so:
-#      3a. WITHOUT --force-stateful-recreation: the deploy refuses, naming
-#          FlagsProfile, Type and the flag; the profile keeps its id and type.
-#      3b. WITH the flag: a NEW profile id holds the new type, the old one is
-#          gone, and the SSM parameter holding the profile's Ref follows.
-#   4. Destroy + assert the application and cdkd state are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -66,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -76,9 +31,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 APP_NAME="${STACK}-app"
 FLAGS_PARAM="/${STACK}/flags-profile-id"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 app_id() {
@@ -90,7 +42,6 @@ delete_app() {
   local id
   id="$(app_id)"
   if [ -n "${id}" ] && [ "${id}" != "None" ]; then
-    # Delete children first (profiles/environments) then the application.
     for pid in $(aws appconfig list-configuration-profiles --application-id "${id}" --region "${REGION}" --query 'Items[].Id' --output text 2>/dev/null); do
       for v in $(aws appconfig list-hosted-configuration-versions --application-id "${id}" --configuration-profile-id "${pid}" --region "${REGION}" --query 'Items[].VersionNumber' --output text 2>/dev/null); do
         aws appconfig delete-hosted-configuration-version --application-id "${id}" --configuration-profile-id "${pid}" --version-number "${v}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -102,8 +53,8 @@ delete_app() {
     done
     aws appconfig delete-application --application-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  # DeploymentStrategy's physical id is an auto-generated id, NOT its name, so
-  # resolve the id by name before deleting (a name-as-id delete always 400s).
+  # A DeploymentStrategy's physical id is a generated id, not its name; resolve it by name before
+  # deleting.
   for sid in $(aws appconfig list-deployment-strategies --region "${REGION}" \
     --query "Items[?Name=='${STACK}-strategy'].Id" --output text 2>/dev/null); do
     aws appconfig delete-deployment-strategy --deployment-strategy-id "${sid}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -146,7 +97,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy the full chain -----------------------------------
 echo "==> Phase 1: deploy AppConfig chain (the compound-id Ref regression proof)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_PROFILE_TYPE_CHANGE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -179,7 +129,6 @@ if [ -z "${ENV_ID}" ] || [ "${ENV_ID}" = "None" ] || [ "$(env_description)" != "
   exit 1
 fi
 
-# --- Phase 2: UPDATE the hosted config content ------------------------
 echo "==> Phase 2: re-deploy bumping the hosted config content (feature=v2)"
 CDKD_TEST_UPDATE=true env -u CDKD_TEST_PROFILE_TYPE_CHANGE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -191,7 +140,6 @@ if [ "${VER2}" != "2" ]; then
 fi
 echo "    hosted config version 2 created (UPDATE reached AWS)"
 
-# --- Phase 2b: REMOVAL of the environment's Description (go-to-k/cdkd#7538) ---
 echo "==> Phase 2b: drop the environment's Description (CloudFormation keeps it)"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true env -u CDKD_TEST_PROFILE_TYPE_CHANGE node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
 DECLARED="$(jq -r '[.Resources[] | select(.Type == "AWS::AppConfig::Environment") | .Properties | has("Description")] | map(tostring) | join(",")' "cdk.out/${STACK}.template.json")"
@@ -225,9 +173,6 @@ fi
 rm -f "${DRIFT_JSON}"
 echo "    Description 'desc A' kept, environment ${ENV_ID} unchanged and drift-clean"
 
-# --- Phase 3: change only the FlagsProfile's Type (go-to-k/cdkd#7083) ---
-# Premises first, so the arm cannot pass vacuously: the profile exists as
-# AWS.Freeform, and the SSM reader holds its id.
 flags_profile() { # usage: flags_profile <name> -> "<id>\t<type>" or "None\tNone"
   aws appconfig list-configuration-profiles --application-id "${APP_ID}" --region "${REGION}" \
     --query "Items[?Name=='${1}'] | [0].[Id,Type]" --output text
@@ -250,7 +195,6 @@ CDKD_TEST_UPDATE=true CDKD_TEST_PROFILE_TYPE_CHANGE=true CDKD_TEST_REMOVAL=true 
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${P3A_LOG}"
 P3A_RC=${PIPESTATUS[0]}
 set -e
-# The pre-fix shape: an in-place update AWS refuses, no stateful refusal.
 if grep -qE 'NotUpdatable|Type change is not supported' "${P3A_LOG}"; then
   echo "FAIL: #7083: the FlagsProfile Type change was sent as an in-place update (AWS refused it) instead of a replacement" >&2
   exit 1
@@ -311,10 +255,6 @@ if [ "${NEW_PARAM}" != "${NEW_FLAGS_ID}" ]; then
 fi
 echo "    FlagsProfile replaced (${OLD_FLAGS_ID} -> ${NEW_FLAGS_ID}), old one gone, SSM reader follows"
 
-# --- Phase 3c: Type removed from the template (go-to-k/cdkd#8079) -------
-# CloudFormation applies the removal in place (UPDATE_COMPLETE, same id, AWS
-# keeps AWS.AppConfig.FeatureFlags). cdkd planned it as a stateful
-# replacement and refused it without --force-stateful-recreation.
 echo "==> Phase 3c: remove the FlagsProfile Type (#8079), no --force-stateful-recreation"
 P3C_LOG="$(mktemp)"
 set +e
@@ -338,7 +278,6 @@ if [ "${KEPT_FLAGS_TYPE}" != "AWS.AppConfig.FeatureFlags" ]; then
 fi
 echo "    FlagsProfile kept in place (${KEPT_FLAGS_ID}, ${KEPT_FLAGS_TYPE})"
 
-# --- Phase 4: destroy --------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

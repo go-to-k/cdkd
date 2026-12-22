@@ -1,27 +1,3 @@
-/**
- * Issue #2176 — `SSMParameterProvider`'s masked log sinks.
- *
- * This provider is the reference implementation of the one-masked-sink shape
- * (`.claude/rules/providers.md`), and it is the highest-value place to get it
- * right: `AWS::SSM::Parameter`'s `Value` IS the secret. `Value` itself reaches
- * no message site — checked on every path — but `Name` reaches five, including
- * a paste-ready `aws ssm delete-parameter --name <value>` remediation line,
- * and `Name` is as resolvable from a `{{resolve:...}}` reference as anything
- * else in the bag.
- *
- * Since issue [#3136](https://github.com/go-to-k/cdkd/issues/3136) that line
- * renders through `renderDisableCommand` and is no longer hand-quoted, so the
- * value is BARE when it needs no quoting. That issue's security review also
- * found the sink alone is not enough for it: `shellQuote` rewrites an inner
- * `'` to `'\''`, and a message-level masker matches by literal occurrence, so
- * a secret-bearing name carrying a quote would come through this sink in
- * plaintext. The renderer is handed the masker and SUPPRESSES the command for
- * such a name instead; `pasteable-command-hand-quoted-ids.test.ts` pins that.
- *
- * The sink was shipped unfenced in the first cut of #2176; a review found that
- * two `update()` sites had already drifted back onto the raw logger three lines
- * below the sink that was supposed to make that impossible. Hence this file.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const { mockSend, warnSpy, debugSpy } = vi.hoisted(() => ({
@@ -66,7 +42,6 @@ import {
 } from '../../../src/deployment/retryable-errors.js';
 
 const RESOURCE_TYPE = 'AWS::SSM::Parameter';
-/** A parameter Name that came out of a resolved dynamic reference. */
 const SECRET_NAME = '/app/secret-parameter-name';
 
 function bagOf(...values: string[]): RecordedSecretValues {
@@ -87,11 +62,6 @@ describe('SSMParameterProvider masked log sinks (issue #2176)', () => {
     provider = new SSMParameterProvider();
   });
 
-  // The partial-create cleanup warning these cases used to pin (its pasteable
-  // `aws ssm delete-parameter` command, suppressed for a secret-bearing Name)
-  // is gone: the tags ride on PutParameter (go-to-k/cdkd#4971), so no call
-  // follows it whose failure needs a cleanup.
-
   it('masks the Name across EVERY create() line, not just the one under test', async () => {
     mockSend.mockResolvedValue({});
 
@@ -102,10 +72,6 @@ describe('SSMParameterProvider masked log sinks (issue #2176)', () => {
       { maskSecrets }
     );
 
-    // The sink's whole promise is "a line added later is masked by
-    // construction", so this asserts over the WHOLE transcript rather than one
-    // known line — which is what would have caught the two update() sites that
-    // drifted back onto the raw logger.
     expect(allLines()).not.toContain(SECRET_NAME);
     expect(allLines()).toContain(SECRET_MASK);
   });
@@ -127,7 +93,6 @@ describe('SSMParameterProvider masked log sinks (issue #2176)', () => {
   });
 
   it('leaves a NON-secret Name alone — negative control', async () => {
-    // Without this, a sink that blanked every line would pass the cases above.
     mockSend.mockResolvedValue({});
 
     await provider.create(
@@ -141,8 +106,6 @@ describe('SSMParameterProvider masked log sinks (issue #2176)', () => {
   });
 
   it('behaves exactly as before when no context is supplied — the back-compatible default', async () => {
-    // `create()` / `update()` are also reached from the import path, from
-    // `cdkd drift --revert`, and from tests, and must not require the capability.
     mockSend.mockResolvedValue({});
 
     await provider.create('MyParam', RESOURCE_TYPE, {
@@ -156,9 +119,8 @@ describe('SSMParameterProvider masked log sinks (issue #2176)', () => {
 });
 
 describe('a masked failure still classifies as retryable (issue #4244)', () => {
-  /** A just-created KMS key PutParameter cannot see yet: `does not exist` is a retry-table entry. */
   const TRANSIENT = 'Key arn:aws:kms:us-east-1:111122223333:key/abcd does not exist';
-  /** A recorded secret that spells part of that wording. */
+  /** 'exist' is recorded as a secret so that masking cuts the retry wording `does not exist`. */
   const retryMasker = createSecretMasker(bagOf('exist'));
   const retryable = (error: Error): boolean =>
     isRetryableTransientError(error, retryClassificationText(error));
@@ -210,7 +172,6 @@ describe('a masked failure still classifies as retryable (issue #4244)', () => {
   it.each(SITES)('$site: the stamp keeps it retryable', async ({ run }) => {
     mockSend.mockRejectedValue(failing(TRANSIENT));
     const failure = await failureOf(() => run(retryMasker));
-    // Premise: the mask cut the retry wording out of the message itself.
     expect(failure.message).not.toContain('does not exist');
     expect(isRetryableTransientError(failure, failure.message)).toBe(false);
     expect(hasRedactedCause(failure)).toBe(true);
@@ -218,8 +179,7 @@ describe('a masked failure still classifies as retryable (issue #4244)', () => {
   });
 
   it.each(SITES)('$site: a failure the mask left unchanged is not stamped', async ({ run }) => {
-    // A transport (non-AWS-authored) error: an AWS-authored one is named by its
-    // class and always stamped (go-to-k/cdkd#2319).
+    // Must be a non-AWS-authored error: AWS-authored ones are always stamped.
     mockSend.mockRejectedValue(new Error('Bad request parameter'));
     const failure = await failureOf(() => run(retryMasker));
     expect(failure.message).toContain('Bad request parameter');

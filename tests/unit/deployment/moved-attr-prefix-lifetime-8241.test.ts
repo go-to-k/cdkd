@@ -1,20 +1,7 @@
-/**
- * go-to-k/cdkd#8241: the moved-attribute lifetimes (`moved-attr-lifetime.ts`,
- * #7673) cover every row of the in-place derived-attribute tables, whose
- * population is the whole spec (`gen-in-place-attr-coverage.ts`: SDK pairs by
- * hand, Cloud Control pairs by rule or its shrink-only `ccBaseline`).
- * `moved-attr-lifetime-7673.test.ts` fails on a row with no verdict.
- *
- * The one in-place table outside those rows is the PREFIX twin,
- * `IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES`: an open family of attributes, which
- * `derivedAttrRows()` cannot enumerate. Each prefix carries a reviewed verdict
- * here, so a new one fails until someone decides what happens to its old values.
- */
 import { describe, it, expect } from 'vite-plus/test';
 import { IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES } from '../../../src/analyzer/diff-calculator/shared.js';
 import { derivedAttrRows } from '../../../src/analyzer/diff-calculator/moved-attr-lifetime.js';
 
-/** `<type> <prefix>` -> why it needs no lifetime of its own. */
 const REVIEWED_PREFIXES: Readonly<Record<string, string>> = {
   'AWS::CloudFormation::Stack Outputs.':
     "an open family: which outputs move, and what an output holds (a literal, a Ref, a child resource's attribute), " +
