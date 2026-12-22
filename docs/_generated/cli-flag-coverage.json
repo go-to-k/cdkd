@@ -4370,6 +4370,7 @@
     "--connection-arn",
     "--connection-input",
     "--connection-name",
+    "--consistent-read",
     "--consumer-name",
     "--container-host",
     "--container-repo",
