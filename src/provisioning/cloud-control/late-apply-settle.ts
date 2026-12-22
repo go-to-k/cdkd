@@ -181,8 +181,11 @@ export async function confirmLateApplyRevert(
   const replaying = context?.replayingState === true;
   const elbPolicies = (name: string) =>
     name === 'Policies' && input.resourceType === CLASSIC_ELB_RESOURCE_TYPE;
-  // A live policy the previous side never named is kept by the update too (out-of-band).
-  const previouslyManaged = previouslyManagedNames({ ...(input.previous ?? {}) }, { ...desired });
+  // A live policy the previous sides never named is kept by the update too (out-of-band).
+  const previouslyManaged = previouslyManagedNames(
+    classicElbPreviousSides(input.previous, context),
+    { ...desired }
+  );
   const bound = boundMs(input.resourceType, replaying);
   const now = input.now ?? Date.now;
   const pause =
@@ -228,7 +231,7 @@ export async function confirmLateApplyRevert(
       live !== undefined &&
       input.attachmentsHeld !== undefined &&
       names.includes('Policies') &&
-      off.length === 0
+      !off.includes('Policies')
     ) {
       const attached = await input.attachmentsHeld();
       if (attached !== true) {
@@ -247,7 +250,8 @@ export async function confirmLateApplyRevert(
       }
     } else {
       heldSince = undefined;
-      if (live !== undefined && !unread && t - lastSend >= LATE_APPLY_STABLE_MS) {
+      const onlyUnread = unread && off.length === 1;
+      if (live !== undefined && !onlyUnread && t - lastSend >= LATE_APPLY_STABLE_MS) {
         resends += 1;
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
@@ -357,19 +361,18 @@ export async function confirmedUpdate(
           }
           try {
             const live = await (await elb).describe(current);
-            const held =
+            return (
               live !== undefined &&
-              holdsDesiredAttachments({ ...ids.desired }, live, { ...(ids.previous ?? {}) });
-            provider.noteClassicElbAttachmentsHeld?.(
-              current,
-              held ? { ...ids.desired } : undefined
+              holdsDesiredAttachments(
+                { ...ids.desired },
+                live,
+                classicElbPreviousSides(ids.previous, ids.context)
+              )
             );
-            return held;
           } catch (error) {
             ids.log.debug(
               `${ids.logicalId}: could not read the Classic ELB attachments: ${String(error)}`
             );
-            provider.noteClassicElbAttachmentsHeld?.(current, undefined);
             return undefined;
           }
         }
@@ -384,8 +387,9 @@ export async function confirmedUpdate(
     current = result.physicalId;
     return result;
   };
+  let confirmed = false;
   try {
-    return await confirmLateApplyRevert({
+    const result = await confirmLateApplyRevert({
       ...ids,
       first: await tracked(),
       read: () => provider.readCcResourceModel(ids.resourceType, current, ids.log),
@@ -395,11 +399,30 @@ export async function confirmedUpdate(
       warn: (message) => ids.log.warn(message),
       ...(attachmentsHeld === undefined ? {} : { attachmentsHeld }),
     });
+    confirmed = !(result.leftUnsettled ?? []).includes('Policies');
+    return result;
   } catch (error) {
     if (current === ids.physicalId) throw error;
     markMovedIdentifier(error, ids.logicalId, ids.resourceType, current);
     throw error instanceof Error ? markNonRetryable(error) : error;
   } finally {
+    if (elb !== undefined) {
+      provider.noteClassicElbAttachmentsHeld?.(current, confirmed ? { ...ids.desired } : undefined);
+    }
     if (elb !== undefined) await elb.then((client) => client.destroy()).catch(() => undefined);
   }
+}
+
+/**
+ * The sides a Classic ELB revert's managed policy names come from: a rollback replaces an unsettled
+ * `Policies` in `previous` with AWS's read-back, so the recorded and forward values name them.
+ */
+function classicElbPreviousSides(
+  previous: Readonly<Record<string, unknown>> | undefined,
+  context: UpdateContext | undefined
+): Record<string, unknown>[] {
+  const sides = [{ ...(previous ?? {}), ...(context?.unsettledRecordedValues ?? {}) }];
+  if (context?.unsettledForwardValues !== undefined)
+    sides.push({ ...context.unsettledForwardValues });
+  return sides;
 }

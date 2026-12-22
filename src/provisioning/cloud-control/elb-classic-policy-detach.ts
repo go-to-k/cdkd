@@ -215,17 +215,21 @@ export function classicElbPoliciesShown(
 }
 
 /**
- * The names `previous` manages, less the ELB default SSL policy a read-back side lists although no
- * template names it.
+ * The names the previous sides manage, less the ELB default SSL policy a read-back side lists
+ * although no template names it.
  */
-export function previouslyManagedNames(previous: Bag, desired: Bag): Set<string> {
+export function previouslyManagedNames(previous: Bag | readonly Bag[], desired: Bag): Set<string> {
   const declared = declaredPolicies(desired);
-  const defaults = new Set(
-    [...declaredPolicies(previous)]
-      .filter(([name, entry]) => !declared.has(name) && isDefaultSslPolicy(entry))
-      .map(([name]) => name)
-  );
-  return new Set([...managedNames(previous)].filter((name) => !defaults.has(name)));
+  const out = new Set<string>();
+  for (const side of Array.isArray(previous) ? previous : [previous]) {
+    const defaults = new Set(
+      [...declaredPolicies(side)]
+        .filter(([name, entry]) => !declared.has(name) && isDefaultSslPolicy(entry))
+        .map(([name]) => name)
+    );
+    for (const name of managedNames(side)) if (!defaults.has(name)) out.add(name);
+  }
+  return out;
 }
 
 /**
@@ -235,7 +239,7 @@ export function previouslyManagedNames(previous: Bag, desired: Bag): Set<string>
 export function holdsDesiredAttachments(
   desired: Bag,
   live: ClassicElbAttachments,
-  previous: Bag = {}
+  previous: Bag | readonly Bag[] = {}
 ): boolean {
   const want = desiredAttachments(desired);
   const managed = new Set<string>([

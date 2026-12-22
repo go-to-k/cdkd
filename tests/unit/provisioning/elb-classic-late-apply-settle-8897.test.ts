@@ -289,7 +289,7 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
     await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb.*Policies/);
   });
 
-  it('reads no attachment while another name is still off', async () => {
+  it('reads the attachments on every poll, another name off or not', async () => {
     const attachmentsHeld = vi.fn(async () => true);
     const run = input({
       context: { replayingState: true, unsettledProperties: new Set(['Policies', 'Scheme']) },
@@ -298,7 +298,62 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
       attachmentsHeld,
     });
     await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb/);
-    expect(attachmentsHeld).not.toHaveBeenCalled();
+    expect(attachmentsHeld).toHaveBeenCalled();
+  });
+
+  it('an unread attachment still lets another off name be re-sent', async () => {
+    const run = input({
+      context: { replayingState: true, unsettledProperties: new Set(['Policies', 'Scheme']) },
+      desired: { ...desired, Scheme: 'internal' },
+      read: async () => ({ ...structuredClone(readModel), Scheme: 'internet-facing' }),
+      attachmentsHeld: async () => undefined,
+    });
+    await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb/);
+    expect(run.resend).toHaveBeenCalled();
+  });
+
+  it('keeps Policies at the bound when the last attachment read did not hold, another name off', async () => {
+    let calls = 0;
+    const run = input({
+      context: { unsettledProperties: new Set(['Policies', 'Scheme']) },
+      desired: { ...desired, Scheme: 'internal' },
+      read: async () => ({ ...structuredClone(readModel), Scheme: 'internet-facing' }),
+      attachmentsHeld: async () => (calls += 1) === 1,
+    });
+    const result = await confirmLateApplyRevert(run);
+    expect([...(result.leftUnsettled ?? [])].sort()).toEqual(['Policies', 'Scheme']);
+  });
+
+  it('a rollback judges managed names by the recorded value, not the read-back previous side', async () => {
+    const st = desired.Policies[1]!;
+    const oob = { PolicyName: 'oob', PolicyType: 'ProxyProtocolPolicyType', Attributes: PP.Attributes };
+    const target = { ...desired, Policies: [desired.Policies[0]!] };
+    const readBack = { ...target, Policies: [...readModel.Policies, oob] };
+    const added = input({
+      desired: target,
+      previous: readBack,
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Policies']),
+        unsettledRecordedValues: { Policies: desired.Policies },
+      },
+      read: async () => structuredClone(readModel),
+      attachmentsHeld: async () => true,
+    });
+    await expect(confirmLateApplyRevert(added)).rejects.toThrow(/Failed to restore Lb.*Policies/);
+    const outOfBand = input({
+      desired: { ...target, Listeners: [{ ...desired.Listeners[0]!, PolicyNames: [] }] },
+      previous: readBack,
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Policies']),
+        unsettledRecordedValues: { Policies: [...desired.Policies, st] },
+      },
+      read: async () => ({ ...structuredClone(readModel), Policies: [...readModel.Policies, oob], LBCookieStickinessPolicy: [] }),
+      attachmentsHeld: async () => true,
+    });
+    await confirmLateApplyRevert(outOfBand);
+    expect(outOfBand.resend).not.toHaveBeenCalled();
   });
 });
 
@@ -410,7 +465,18 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
     });
     const run = vi.fn(async () => ({ physicalId: 'lb-1', wasReplaced: false }));
     await expect(confirmedUpdate(p.value, ids(), run)).rejects.toThrow(/Failed to restore Lb/);
-    expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenCalledWith('lb-1', desired);
+    expect(p.value.noteClassicElbAttachmentsHeld).not.toHaveBeenCalledWith('lb-1', desired);
+    expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', undefined);
+  });
+
+  it('a settle that ends unconfirmed leaves no note behind', async () => {
+    const p = provider(async () => restored());
+    let reads = 0;
+    p.value.readCcResourceModel = async () =>
+      (reads += 1) === 1 ? structuredClone(readModel) : { ...structuredClone(readModel), Policies: [] };
+    const run = vi.fn(async () => ({ physicalId: 'lb-1', wasReplaced: false }));
+    await expect(confirmedUpdate(p.value, ids(), run)).rejects.toThrow(/Failed to restore Lb/);
+    expect(p.value.noteClassicElbAttachmentsHeld).not.toHaveBeenCalledWith('lb-1', desired);
     expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', undefined);
   });
 
