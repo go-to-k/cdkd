@@ -28,21 +28,20 @@ export function scalingPropertyKey(target: Omit<RegionalTarget, 'region'>): stri
     : 'GlobalSecondaryIndexes';
 }
 
-/** Where a switch to on demand could not list the targets, and the reads they started at. */
-const UNLISTED_SWITCH = /^BillingMode\.ScalableTargets\.([a-z0-9-]+)\.Start$/;
+/** Where a switch to on demand could not list the targets, per read they started at. */
+const UNLISTED_SWITCH = /^BillingMode\.ScalableTargets\.([a-z0-9-]+)\.Start\.(\d+)$/;
 
 export function leaveUnlistedSwitch(
   region: string,
-  starts: ReadonlyArray<{ indexName?: string | undefined; units: readonly number[] }>,
+  indexName: string | undefined,
+  starts: readonly number[],
   maskSecrets: SecretMasker
 ): void {
-  leaveUnsettled(
-    'BillingMode',
-    `BillingMode.ScalableTargets.${region}.Start`,
-    starts.flatMap(({ indexName, units }) =>
-      units.map((n) => `${indexName === undefined ? TABLE : maskSecrets(indexName)}:${String(n)}`)
-    )
-  );
+  for (const units of starts) {
+    leaveUnsettled('BillingMode', `BillingMode.ScalableTargets.${region}.Start.${String(units)}`, [
+      recordedName(indexName, maskSecrets),
+    ]);
+  }
 }
 
 /** The starting reads {@link leaveUnlistedSwitch} kept: the new properties no longer say them. */
@@ -51,22 +50,29 @@ export function recordedStarts(
   region: string,
   indexName: string | undefined
 ): number[] {
+  const starts: number[] = [];
   for (const [path, names] of items ?? []) {
-    if (UNLISTED_SWITCH.exec(path)?.[1] !== region) continue;
+    const [, at, units] = UNLISTED_SWITCH.exec(path) ?? [];
+    if (at !== region) continue;
     settleItems(path);
-    const prefix = `${indexName ?? TABLE}:`;
-    return [...names]
-      .filter((name) => name.startsWith(prefix))
-      .map((name) => Number(name.slice(prefix.length)));
+    if (names.has(indexName ?? TABLE)) starts.push(Number(units));
   }
-  return [];
+  return starts;
+}
+
+/** A masked name cannot be retried, and must not reach the record in the clear. */
+function recordedName(indexName: string | undefined, maskSecrets: SecretMasker): string {
+  return indexName === undefined ? TABLE : maskSecrets(indexName);
 }
 
 export function leaveRemovedReplicaTargets(region: string): void {
   leaveUnsettled('Replicas', `Replicas.ScalableTargets.${region}.All`, [TABLE]);
 }
 
-/** Applies one target; what AWS refused stays unsettled, a refused removal by its name. */
+/**
+ * Applies one target. One that AWS refused, or that a stop cut between its two writes, is left by
+ * name: a target without its policy reads as unscaled, so a later template would forget it.
+ */
 export async function applyRegionalTarget(
   provider: DynamoDBGlobalTableProvider,
   physicalId: string,
@@ -78,29 +84,34 @@ export async function applyRegionalTarget(
 ): Promise<
   Exclude<Awaited<ReturnType<typeof applyAutoScalingDiff>>, 'refused' | void> | undefined
 > {
-  const outcome = await provider.applyAutoScalingDiff(
-    physicalId,
-    target.dimension,
-    previous,
-    settings,
-    client,
-    target.indexName,
-    undefined,
-    maskSecrets
-  );
-  const key = scalingPropertyKey(target);
-  const policyRefused = typeof outcome === 'object' && outcome.policyRefused === true;
-  // A target without its policy reads as unscaled, so a later template could forget it.
-  if (policyRefused || (outcome === 'refused' && settings === undefined)) {
+  const leave = (): void => {
+    const key = scalingPropertyKey(target);
     const side = target.dimension.includes('Write') ? 'Write' : 'Read';
     leaveUnsettled(key, `${key}.ScalableTargets.${target.region}.${side}`, [
-      // A masked name cannot be retried, and must not reach the record in the clear.
-      target.indexName === undefined ? TABLE : maskSecrets(target.indexName),
+      recordedName(target.indexName, maskSecrets),
     ]);
-  } else if (outcome === 'refused') {
-    leaveUnsettled(key);
+  };
+  try {
+    const outcome = await provider.applyAutoScalingDiff(
+      physicalId,
+      target.dimension,
+      previous,
+      settings,
+      client,
+      target.indexName,
+      undefined,
+      maskSecrets
+    );
+    if (outcome === 'refused') {
+      leave();
+      return undefined;
+    }
+    if (outcome?.policyRefused) leave();
+    return outcome ?? undefined;
+  } catch (error) {
+    leave();
+    throw error;
   }
-  return typeof outcome === 'object' ? outcome : undefined;
 }
 
 /** Removes the targets an earlier update could not, unless the template now declares them. */

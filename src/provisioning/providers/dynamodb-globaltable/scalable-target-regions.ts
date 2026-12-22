@@ -359,12 +359,10 @@ export async function settleRegionalTargets(
     mode === 'on-demand'
       ? [properties, previousProperties, args.recorded]
       : [properties, ...(args.retry ? [previousProperties] : [])];
-  const startsOf = (region: string, indexName: string | undefined): number[] => [
-    ...new Set([
-      ...sourceReads(sent, currentRegion, indexName),
-      ...recordedStarts(args.items, region, indexName),
-    ]),
-  ];
+  const startsOf = (region: string, indexName: string | undefined): number[] => {
+    const known = recordedStarts(args.items, region, indexName);
+    return known.length > 0 ? known : sourceReads(sent, currentRegion, indexName);
+  };
   const registeredTargets = async (region: string): Promise<ScalableTarget[]> => {
     try {
       const client = await provider.autoScalingClientForRegion(region, currentRegion);
@@ -409,14 +407,8 @@ export async function settleRegionalTargets(
         )
       );
       // The next deploy must look again, and only a retried switch looks.
-      leaveUnlistedSwitch(
-        region,
-        [undefined, ...kept].map((indexName) => ({
-          indexName,
-          units: startsOf(region, indexName),
-        })),
-        maskSecrets
-      );
+      const starts = [undefined, ...kept].map((name) => ({ name, units: startsOf(region, name) }));
+      for (const { name, units } of starts) leaveUnlistedSwitch(region, name, units, maskSecrets);
       return [];
     }
   };

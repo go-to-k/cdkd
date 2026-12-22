@@ -34,6 +34,7 @@ import {
   unsettledPropertiesOf,
   unsettledItemsOf,
   leftUnsettledItemsOf,
+  isOwedPath,
   owedItemsOf,
   unsettledItemsTopKey,
   withLeftUnsettled,
@@ -98,6 +99,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
   const convergeNames = new Set(
     [...unsettledPropertiesOf(stateResource)].filter((n) => !keptMarks.includes(n))
   );
+  // A failed revert is asked for no other mark: a later --revert reads the rest from AWS.
+  const owedByFailure = new Map<string, ReadonlySet<string>>();
   try {
     const revertPrevious = await settleUnsettledPrevious({
       provider,
@@ -217,6 +220,9 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           // key's region, which ambient clients may not match.
           {
             desiredFromAwsReadback: true,
+            markAttempted: (path, items) => {
+              if (isOwedPath(path)) owedByFailure.set(path, new Set(items));
+            },
             declaredEmptyProperties: declaredEmptyProperties(stateResource.properties),
             declaredTrueProperties: declaredTrueProperties(stateResource.properties),
             declaredSetProperties: declaredSetProperties(stateResource.properties),
@@ -409,6 +415,13 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     });
     recordReturnedIdentity(args, updateResult, 'reverted');
   } catch (err) {
+    if (owedByFailure.size > 0) {
+      const names = [...owedByFailure.keys()].map(unsettledItemsTopKey);
+      settledByRevert.set(
+        outcome.logicalId,
+        withUnsettledItems(withUnsettledProperties(stateResource, names), owedByFailure)
+      );
+    }
     if (err instanceof ResourceUpdateNotSupportedError) {
       tally.totalUnsupported++;
       // Only revert-owned refusals word a revert remedy; others name deploy-only remedies

@@ -139,7 +139,11 @@ export function withLeftUnsettled(
 const OWED_PATH = /^\w+\.ScalableTargets\./;
 
 export function owedItemsOf(record: unknown): ReadonlyMap<string, ReadonlySet<string>> {
-  return new Map([...unsettledItemsOf(record)].filter(([path]) => OWED_PATH.test(path)));
+  return new Map([...unsettledItemsOf(record)].filter(([path]) => isOwedPath(path)));
+}
+
+export function isOwedPath(path: string): boolean {
+  return OWED_PATH.test(path);
 }
 
 /** `items` without the paths `result` reports; see {@link withoutReportedItems}. */

@@ -66,7 +66,8 @@ import {
 } from '../../../src/provisioning/interrupt-watch.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { recordAfterRollbackUpdate } from '../../../src/deployment/rollback-executor/replay-retry.js';
-import { unsettledContextOf } from '../../../src/state/unsettled-properties.js';
+import { unsettledContextOf, unsettledItemsOf } from '../../../src/state/unsettled-properties.js';
+import { recordedStarts } from '../../../src/provisioning/providers/dynamodb-globaltable/scaling-leftovers.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -346,6 +347,17 @@ describe('a new index whose replicas declare a read (#8889)', () => {
     const had = template(fixed(9), { east: fixed(6), west: fixed(5) });
     await update({ ...had, [WRITE]: { WriteCapacityAutoScalingSettings: auto(3, 8) } }, had);
     expect(sent.filter((call) => /^(Create|Update) /.test(call))).toEqual([]);
+  });
+
+  it('nor does a tag of the replica', async () => {
+    twoRegions();
+    const had = template(fixed(9), { east: fixed(6), west: fixed(5) });
+    const tagged = template(
+      { ...fixed(9), Tags: [{ Key: 'k', Value: 'v' }] },
+      { east: fixed(6), west: fixed(5) }
+    );
+    await update(tagged, had);
+    expect(sent.filter((call) => /^(Create|Update) /.test(call))).toEqual(["Update us-west-2"]);
   });
 
   it('a changed read of an index deleted by hand fails, not in silence', async () => {
@@ -630,6 +642,45 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     expect(last.leftUnsettled).toBeUndefined();
   });
 
+  it('a target of the user at the default start is kept when the recorded start differs', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Read`, '7-40000');
+    refuse = (call) => (call === `DescribeScalableTargets ${WEST}` ? denied() : undefined);
+    const onDemand = {
+      ...template(),
+      BillingMode: 'PAY_PER_REQUEST',
+      [WRITE]: undefined,
+      Replicas: [EAST, WEST].map((Region) => ({ Region })),
+    };
+    const first = await update(onDemand, template(fixed(9)));
+    aws.mode = 'PAY_PER_REQUEST';
+    refuse = () => undefined;
+    aws.targets.set(`${WEST} table Read`, '5-40000');
+    await update(onDemand, onDemand, nextContext(onDemand, first));
+    expect(aws.targets.get(`${WEST} table Read`)).toBe('5-40000');
+  });
+
+  it('an index name of 255 characters keeps its starting read', () => {
+    const name = 'i'.repeat(255);
+    const path = 'BillingMode.ScalableTargets.us-west-2.Start.7';
+    const record = { unsettledProperties: ['BillingMode'], unsettledItems: { [path]: [name] } };
+    const items = unsettledItemsOf(record);
+    expect(recordedStarts(items, WEST, name)).toEqual([7]);
+    expect(recordedStarts(items, EAST, name)).toEqual([]);
+  });
+
+  it('a target whose policy and then whose registration was refused is not forgotten', async () => {
+    twoRegions();
+    const desired = template(scaled(5, 10));
+    refuse = (call) => (call === `PutScalingPolicy ${WEST} table Read` ? denied() : undefined);
+    const first = await update(desired, template(fixed(9)));
+    refuse = (call) => (call === `RegisterScalableTarget ${WEST} table Read` ? denied() : undefined);
+    const second = await update(desired, template(fixed(9)), nextContext(desired, first));
+    refuse = () => undefined;
+    await update(template(fixed(9)), template(fixed(9)), nextContext(desired, second));
+    expect(aws.targets.has(`${WEST} table Read`)).toBe(false);
+  });
+
   it('a target without its policy is removed when the template then drops the scaling', async () => {
     twoRegions();
     refuse = (call) => (call === `PutScalingPolicy ${WEST} table Read` ? denied() : undefined);
@@ -726,7 +777,11 @@ describe('a stop between the two writes of one target', () => {
       if (call === `${first} ${WEST} table Read`) process.emit('SIGINT');
       return undefined;
     };
-    await expect(update(desired, previous)).rejects.toThrow();
+    const attempted = new Map<string, readonly string[]>();
+    await expect(
+      update(desired, previous, { markAttempted: (path, items) => attempted.set(path, items) })
+    ).rejects.toThrow();
+    expect(attempted.get('Replicas.ScalableTargets.us-west-2.Read')).toEqual(['-']);
     expect(sent).toContain(`${first} ${WEST} table Read`);
     expect(sent).not.toContain(`${second} ${WEST} table Read`);
   });

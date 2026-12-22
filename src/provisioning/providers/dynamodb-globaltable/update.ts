@@ -28,9 +28,7 @@ import {
 
 import { guardIndexReplacements } from '../../dynamodb-index-names.js';
 import { vectorIndexesShapeDetail } from '../../dynamodb-vector-indexes.js';
-import {
-  protectedReplacementAdvice,
-} from '../../replacement-protection-advice.js';
+import { protectedReplacementAdvice } from '../../replacement-protection-advice.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
 import {

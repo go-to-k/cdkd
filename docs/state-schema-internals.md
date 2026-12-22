@@ -1748,6 +1748,16 @@ no longer declares them, so without this the next convergence would not read
 them. Every path that clears the names (`withoutUnsettledProperties`:
 success, `drift --accept` / `--revert`, a rollback revert) clears the items.
 
+One kind of path holds work left to do instead: a GlobalTable's
+`<name>.ScalableTargets.<region>.<Read|Write|All>` names the auto-scaling
+targets (`-` for the table, else the index) that AWS refused to change or list,
+and `BillingMode.ScalableTargets.<region>.Start.<units>` those of a switch to
+on demand whose listing failed, with the reads they started at. A successful
+update reports them too (`ResourceUpdateResult.leftUnsettledItems`). No read of
+the table shows them, so `drift --accept` / `--revert` keep them, and the
+provider's next `update()` retries them; a path it reports replaces the
+recorded one, and an empty list says nothing is left.
+
 A name can be secret-derived. The persist pass rewrites it (the
 `scrubResourceRecord` value scan, and the `NoEcho` persist arm by value), as
 does `cdkd scrub`; a name holding `{{resolve:` or `***` never matches a live

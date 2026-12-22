@@ -85,9 +85,14 @@ export async function updatePhaseReplicas(
     unlistedRegions,
     liveIndexNames,
   } = scope;
-  // A recorded index that is not live was deleted by hand; AWS's refusal says so.
+  // A recorded index that is not live was deleted by hand; AWS refuses a changed read of it.
   const recordedIndexes = new Set(indexNamesOf(previousProperties));
-  const exists = (name: string): boolean => liveIndexNames.has(name) || recordedIndexes.has(name);
+  const existsFor =
+    (replica: Record<string, unknown>, recorded?: Record<string, unknown>) =>
+    (name: string): boolean =>
+      liveIndexNames.has(name) ||
+      (recordedIndexes.has(name) &&
+        !deepEqual(replicaIndexEntry(replica, name), replicaIndexEntry(recorded, name)));
   // go-to-k/cdkd#5489: a REMOVED settings replication mode is reset
   // before the replica diff, while the table still has the one replica a
   // mode is valid on; a declared one is sent after it (below).
@@ -157,7 +162,7 @@ export async function updatePhaseReplicas(
     // update(); passing the collector again would warn twice.
     await this.addReplica(
       physicalId,
-      withIndexesIn(replica, exists),
+      withIndexesIn(replica, existsFor(replica)),
       region,
       logicalId,
       newBilling,
@@ -284,7 +289,7 @@ export async function updatePhaseReplicas(
     const updateAction: UpdateReplicationGroupMemberAction = { RegionName: region };
     // Same CFn -> SDK per-replica GSI throughput translation as the
     // create-side `addReplica` (Issue #1387).
-    const existing = withIndexesIn(replica, exists);
+    const existing = withIndexesIn(replica, existsFor(replica, oldReplica));
     const replicaIndexes = toSdkReplicaGlobalSecondaryIndexes(
       existing['GlobalSecondaryIndexes'],
       newBilling,
@@ -501,6 +506,12 @@ export async function updatePhaseReplicas(
     maskSecrets
   );
   return { addedReplicaRegions, replicaKeepOnRemoval };
+}
+
+function replicaIndexEntry(replica: Record<string, unknown> | undefined, name: string): unknown {
+  const declared = replica?.['GlobalSecondaryIndexes'];
+  if (!Array.isArray(declared)) return undefined;
+  return declared.find((entry) => asRecord(entry)?.['IndexName'] === name);
 }
 
 /** DynamoDB answers HTTP 500 for a replica read on an index that does not exist yet. */
