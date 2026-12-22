@@ -1,57 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — the AWS CDK-generated cross-account Fn::GetStackOutput (#4808).
-#
-# aws-cdk-lib answers a cross-account reference with a producer role that
-# trusts only the consumer account's CloudFormation execution role, named as
-# the consumer's `Fn::GetStackOutput` `RoleArn`. cdkd does not use that role:
-# it reads the producer's cdkd state through the producer account's CDK lookup
-# role, or refuses naming both remedies. One account cannot hold a real
-# cross-account pair, so the arms are:
-#
-#   (c) IAM PROBE  — IAM's answer to a trust principal naming a role that does
-#                    not exist (what an unbootstrapped consumer account makes
-#                    of the generated role). Must be MalformedPolicyDocument.
-#   (a) SUCCESS    — the generated SHAPE hand-written in this account: the
-#                    consumer's value must be the producer's output, read
-#                    through cdk-<qualifier>-lookup-role-<account>-<region>
-#                    (debug log), never through the generated role; a second
-#                    consumer reading an output that carries a dynamic
-#                    reference must still be refused as a cross-account secret.
-#   (b1) DENIED    — the REAL generated reference, producer in a fake account:
-#                    the lookup role cannot be assumed, so the consumer deploy
-#                    is refused with both remedies and creates no resource
-#                    (the failed create keeps an empty state record, destroyed).
-#   (b2) NO LOOKUP — the same with a producer synthesizer naming no lookup
-#                    role: refused by the deploy pre-flight, before any lock.
-#
-# Requires the account to be CDK-bootstrapped with the default qualifier
-# (hnb659fds) in AWS_REGION: arm (a) assumes its lookup role, and its
-# generated-role trust names its cfn-exec-role.
-#
-# The PRODUCER's state always goes to cdkd-state-{accountId}, whatever
-# STATE_BUCKET is: a cross-account read derives the producer's bucket from its
-# account id, the only bucket a real producer account would use. A per-run
-# STATE_BUCKET (an integ sweep's) left the consumer reading a bucket the
-# producer never wrote (go-to-k/cdkd#7308). Every stack runs under this
-# fixture's own --state-prefix, which the cross-account read reuses, so the
-# shared bucket's other records are never read.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket for the consumers (any; e.g. cdkd-state-{accountId})
-#   AWS_REGION   — region to deploy into (default us-east-1)
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -72,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -87,9 +36,9 @@ SECRET_CONSUMER="CdkdXaccLookupSecretConsumer"
 DENIED_CONSUMER="CdkdXaccDeniedConsumer"
 NO_LOOKUP_CONSUMER="CdkdXaccNoLookupConsumer"
 ALL_STACKS="${PRODUCER} ${CONSUMER} ${SECRET_CONSUMER} ${DENIED_CONSUMER} ${NO_LOOKUP_CONSUMER}"
-# Every cdkd call and state key of this fixture lives under its own prefix.
 STATE_PREFIX="cdkd-xacc-lookup-role"
-# Set once the account is known: the bucket a cross-account read derives.
+# A cross-account read derives the producer's state bucket from its account id, so its state must
+# go there.
 PRODUCER_STATE_BUCKET=""
 
 READER_ROLE="${PRODUCER}PublishGetStackOutputRole"
@@ -104,7 +53,6 @@ fail() {
   exit 1
 }
 
-# Best-effort, under `set +eu` in its own subshell: never re-arms strict mode.
 sweep_iam_role() { # usage: sweep_iam_role <role-name>
   (
     set +eu
@@ -122,8 +70,6 @@ sweep_iam_role() { # usage: sweep_iam_role <role-name>
   )
 }
 
-# The bucket holding a stack's state: the producer's account-derived one for
-# ${PRODUCER}, STATE_BUCKET for every consumer. Empty while still unknown.
 bucket_of() { # usage: bucket_of <stack>
   if [ "$1" = "${PRODUCER}" ]; then
     printf '%s' "${PRODUCER_STATE_BUCKET:-}"
@@ -197,8 +143,6 @@ aws iam get-role --role-name "cdk-${QUALIFIER}-cfn-exec-role-${ACCOUNT}-${REGION
 aws s3api head-bucket --bucket "${PRODUCER_STATE_BUCKET}" >/dev/null \
   || fail "the producer's state bucket ${PRODUCER_STATE_BUCKET} is missing or not accessible — run 'cdkd bootstrap' first"
 
-# Run cdkd, keep its whole output (stdout AND stderr) in a log, and record the
-# exit code in RC without tripping errexit. Usage: run_cdkd <log> <mode> <args...>
 run_cdkd() {
   local log="$1" mode="$2"
   shift 2
@@ -208,7 +152,6 @@ run_cdkd() {
   set -e
   rm -rf cdk.out
 }
-# Every needle must be present; on a miss, print the log tail.
 assert_log_has() { # usage: assert_log_has <log> <what> <needle>
   if ! grep -qF -- "$3" "$1"; then
     echo "----- ${1} (tail) -----" >&2
@@ -222,16 +165,13 @@ assert_log_lacks() { # usage: assert_log_lacks <log> <what> <needle>
     fail "$2 (present: $3)"
   fi
 }
-# Nothing of a refused consumer reached AWS or the state bucket.
 assert_consumer_untouched() { # usage: assert_consumer_untouched <stack> <param-suffix>
   assert_gone "$1 created its parameter despite the refusal" aws ssm get-parameter --name "${PARAM_PREFIX}/$2" --region "${REGION}"
   assert_gone "$1 has a state record after the refusal" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/$1/${REGION}/state.json"
   assert_gone "$1 left a lock after the refusal" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/$1/${REGION}/lock.json"
 }
 
-# A refusal at RESOLUTION time fails the resource's create, so cdkd's ordinary
-# failed-first-deploy path keeps an EMPTY state record (and its rollback
-# journal). It must hold zero resources; destroy it, then nothing may remain.
+# A refusal at resolution time leaves an EMPTY state record and rollback journal; destroy them.
 settle_refused_create() { # usage: settle_refused_create <stack> <mode>
   local key="${STATE_PREFIX}/$1/${REGION}/state.json" state count
   if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"; then
@@ -246,7 +186,6 @@ settle_refused_create() { # usage: settle_refused_create <stack> <mode>
   assert_gone "$1 left a rollback journal" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/$1/${REGION}/rollback-journal.json"
 }
 
-# --- (c) IAM probe ------------------------------------------------------------
 echo "==> (c) IAM: create a role whose trust names a role that does not exist"
 MISSING_PRINCIPAL="arn:aws:iam::${ACCOUNT}:role/cdkd-does-not-exist-$$-${RANDOM}"
 TRUST="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"${MISSING_PRINCIPAL}\"},\"Action\":\"sts:AssumeRole\"}]}"
@@ -266,7 +205,6 @@ esac
 assert_gone "IAM probe role ${PROBE_ROLE} exists" aws iam get-role --role-name "${PROBE_ROLE}"
 echo "    OK: MalformedPolicyDocument (Invalid principal), no role created"
 
-# --- (a) success: the generated shape, read through the lookup role -----------
 echo "==> (a1) seed the SecureString the producer's SecretValue output references, then deploy ${PRODUCER}"
 aws ssm put-parameter --name "${PARAM_PREFIX}/seed" --type SecureString --value "not-a-secret-${RUN_TOKEN}" \
   --overwrite --region "${REGION}" >/dev/null
@@ -297,7 +235,6 @@ CONSUMER_VALUE="$(aws ssm get-parameter --name "${PARAM_PREFIX}/consumer" --regi
 [ "${CONSUMER_VALUE}" = "${PRODUCER_VALUE}" ] \
   || fail "consumer parameter holds '${CONSUMER_VALUE}', expected the producer output '${PRODUCER_VALUE}'"
 echo "    OK: consumer parameter == producer output (${CONSUMER_VALUE})"
-# The detection line and the STS hop it leads to, and never the generated role.
 assert_log_has "${LOG_DIR}/a2.log" "the reference was not detected as the generated one" \
   "is the AWS CDK-generated cross-account reader role; reading through the producer account's lookup role ${LOOKUP_ROLE_ARN}"
 assert_log_has "${LOG_DIR}/a2.log" "the state read did not assume the lookup role" \
@@ -322,7 +259,6 @@ settle_refused_create "${SECRET_CONSUMER}" success
 grep -m1 -oE 'Fn::GetStackOutput: output SecretValue.*' "${LOG_DIR}/a3.log" | sed 's/^/    refusal: /'
 echo "    OK: refused (exit ${RC}) with the cross-account secret refusal; nothing created"
 
-# --- (b1) the real generated reference, lookup role not assumable -------------
 echo "==> (b1) deploy ${DENIED_CONSUMER} (producer in fake account ${FAKE_PRODUCER_ACCOUNT})"
 run_cdkd "${LOG_DIR}/b1.log" denied deploy "${DENIED_CONSUMER}" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes --verbose
 [ "${RC}" -ne 0 ] || fail "${DENIED_CONSUMER} deployed (exit 0) — expected the lookup-role refusal"
@@ -343,7 +279,6 @@ settle_refused_create "${DENIED_CONSUMER}" denied
 grep -m1 -oE 'Fn::GetStackOutput: cannot read output.*' "${LOG_DIR}/b1.log" | sed 's/^/    refusal: /'
 echo "    OK: refused (exit ${RC}) naming both remedies; no resource created"
 
-# --- (b2) the real generated reference, producer names no lookup role ---------
 echo "==> (b2) deploy ${NO_LOOKUP_CONSUMER} (producer synthesizer names no lookup role)"
 run_cdkd "${LOG_DIR}/b2.log" no-lookup deploy "${NO_LOOKUP_CONSUMER}" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes --verbose
 [ "${RC}" -ne 0 ] || fail "${NO_LOOKUP_CONSUMER} deployed (exit 0) — expected the pre-flight refusal"
@@ -354,14 +289,12 @@ assert_log_has "${LOG_DIR}/b2.log" "the refusal does not say the producer names 
 assert_log_has "${LOG_DIR}/b2.log" "remedy (1) missing" \
   "run 'cdk bootstrap --trust-for-lookup ${ACCOUNT}' (or '--trust ${ACCOUNT}')"
 assert_log_has "${LOG_DIR}/b2.log" "remedy (2) missing" "cdk.Fn.getStackOutput('CdkdXaccNoLookupProducer', "
-# The pre-flight runs before any lock, STS hop or asset publish.
 assert_log_lacks "${LOG_DIR}/b2.log" "a lock was attempted before the refusal" "Attempting to acquire lock"
 assert_log_lacks "${LOG_DIR}/b2.log" "an STS hop ran before the refusal" "Assuming role for cross-account state read"
 assert_consumer_untouched "${NO_LOOKUP_CONSUMER}" no-lookup-consumer
 grep -m1 -oE 'Fn::GetStackOutput: cannot read output.*' "${LOG_DIR}/b2.log" | sed 's/^/    refusal: /'
 echo "    OK: refused (exit ${RC}) by the pre-flight, before any lock; nothing created"
 
-# --- teardown -----------------------------------------------------------------
 echo "==> Destroy ${CONSUMER}, then ${PRODUCER}"
 CDKD_XACC_MODE=success node "${LOCAL_DIST}" destroy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
 CDKD_XACC_MODE=success node "${LOCAL_DIST}" destroy "${PRODUCER}" --state-bucket "${PRODUCER_STATE_BUCKET}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force

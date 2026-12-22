@@ -3,17 +3,9 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
-/** The deploy flow's entry: `doDeployWithPrefetch`, re-exported unchanged. */
 export const DEPLOY_FLOW = 'src/deployment/deploy-engine/deploy-flow.ts';
-/** The modules split out of it (go-to-k/cdkd#5835). */
 export const DEPLOY_FLOW_DIR = 'src/deployment/deploy-engine/deploy-flow/';
 
-/**
- * The modules under `deploy-flow/`, repo-relative and POSIX-separated, the
- * directory read recursively so a new module or subdirectory is never missed.
- * Throws when the read finds none: a renamed directory must not leave a fence
- * reading the entry alone.
- */
 export function deployFlowModules(): string[] {
   const modules = readdirSync(`${REPO_ROOT}${DEPLOY_FLOW_DIR}`, {
     recursive: true,
@@ -29,18 +21,11 @@ export function deployFlowModules(): string[] {
   return modules;
 }
 
-/** The entry, then every module in name order (not run order). */
+/** Name order, not run order. */
 export function deployFlowSourceFiles(): string[] {
   return [DEPLOY_FLOW, ...deployFlowModules()];
 }
 
-/**
- * The whole flow as ONE text in RUN order, for a fence that checks that a
- * guard precedes a read: the entry, with each module's text spliced in at the
- * entry's first call of a function the module exports, where its body runs.
- * A module the entry never calls (a type-only module) is appended last. Each
- * file is read through `read`, so a caller can strip comments first.
- */
 export function readDeployFlowInRunOrder(
   read: (relPath: string) => string = (rel) => readFileSync(`${REPO_ROOT}${rel}`, 'utf8')
 ): string {

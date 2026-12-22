@@ -1,22 +1,3 @@
-/**
- * Sibling writer candidates for the #8241 population check and #8310 revert guard.
- *
- * A CANDIDATE pair (child C, parent P) is one where C names P — a
- * `relationshipRefs` entry at any depth, or, within P's service, a property spelled
- * `<P>`/`<P>s`/`<P>Id`/`<P>Name`/`<P>Arn`... or P's one primary identifier —
- * or C shares P's service, and one of these says C sets what P models:
- *  - shape: a struct reached from P's properties has at least two members,
- *    and at least half its members, that are C's own top-level properties
- *    (an `AWS::SNS::Subscription` against the topic's `Subscription[]`);
- *  - top (C names P): a top-level property of both, other than a create-only
- *    scalar of P, which nothing writes after P exists (`EIPAssociation`
- *    `InstanceId`);
- *  - name (C names P): a P property containing C's type name, less a
- *    trailing `Association` / `Attachment` / `Config` ... (`NetworkInterfaces`
- *    for `NetworkInterfaceAttachment`), or the rest of C's name after P's
- *    (`EventBusPolicy` -> `Policy`).
- * Generic members (`Tags`, `Name`, `Description` ...) never count.
- */
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -26,7 +7,6 @@ const REPO = fileURLToPath(new URL('../', import.meta.url));
 export const BASELINE_FILE = 'scripts/sibling-owned-unreviewed-baseline.txt';
 export const ASG = 'AWS::AutoScaling::AutoScalingGroup';
 
-/** Member names too common to say one type sets another's property. */
 const GENERIC = new Set([
   'Tags',
   'Tag',
@@ -76,24 +56,17 @@ const shortName = (type: string): string => type.split('::')[2] ?? '';
 const SCALAR = new Set(['string', 'number', 'integer', 'boolean', 'json', 'date-time']);
 const REFERENCE_SUFFIX = /^(Ids?|Names?|Arns?|ARNs?|Identifiers?)?$/;
 const CHILD_SUFFIX = /(Associations?|Attachment|Configuration|Config|Addition|Specification)$/;
-/**
- * Writers no spec signal shows: a service acting for the child rewrites the
- * parent's member. Each is a candidate like any other, open until reviewed.
- */
 const KNOWN_WRITERS: ReadonlyArray<{ child: string; parent: string; path: string; why: string }> = [
   {
     child: 'AWS::Glue::TableOptimizer',
     parent: 'AWS::Glue::Table',
     path: 'TableInput.Parameters',
-    // go-to-k/cdkd#8457: the read records every live parameter.
     why: "an optimizer commits new Iceberg metadata, rewriting the table's metadata_location parameter",
   },
 ];
 
-/** Members that place a resource rather than configure it, beside its own primary identifier. */
 const SCOPE_KEYS = new Set(['CatalogId', 'Region', 'AccountId']);
 
-/** A parent struct C's members may fill: its property path (`[]` an array item) and member names. */
 interface Shape {
   readonly path: string;
   readonly names: ReadonlySet<string>;
@@ -121,7 +94,6 @@ function shapesOf(spec: SpecDb, resource: SpecResource): Shape[] {
   return out;
 }
 
-/** C's top-level properties that name P. */
 function linkProperties(child: SpecResource, parent: SpecResource): string[] {
   const p = parent.cloudFormationType;
   const s = shortName(p);
@@ -139,7 +111,6 @@ function linkProperties(child: SpecResource, parent: SpecResource): string[] {
     .map(([key]) => key);
 }
 
-/** The types C names below its top level (a `relationshipRefs` entry inside a struct). */
 function nestedReferences(spec: SpecDb, resource: SpecResource): Set<string> {
   const out = new Set<string>();
   const visit = (props: Record<string, SpecProperty>, seen: ReadonlySet<string>, depth: number): void => {
@@ -159,7 +130,6 @@ function nestedReferences(spec: SpecDb, resource: SpecResource): Set<string> {
   return out;
 }
 
-/** One candidate: its signals, and the parent paths they point at. */
 export interface Candidate {
   readonly signals: string[];
   readonly parentPaths: string[];
@@ -199,10 +169,8 @@ export function deriveCandidates(spec: SpecDb): Map<string, Candidate> {
       const parentPaths: string[] = [];
       for (const shape of shapes(p)) {
         const overlap = own.filter((k) => shape.names.has(k));
-        // go-to-k/cdkd#8457: a struct matched only by the child's own primary
-        // identifier (and its catalog, region or account) is a reference that
-        // NAMES the child (a Glue table's `TargetTable` beside a database's
-        // `CatalogId` / `DatabaseName`), not configuration the child sets.
+        // A struct matched only by the child's primary identifier and scope keys NAMES the child;
+        // it is not configuration the child sets.
         if (overlap.every((k) => SCOPE_KEYS.has(k) || (child.primaryIdentifier ?? []).includes(k))) {
           continue;
         }
@@ -233,8 +201,6 @@ export function deriveCandidates(spec: SpecDb): Map<string, Candidate> {
     }
   }
   for (const w of KNOWN_WRITERS) {
-    // A renamed type must fail loudly: skipping would let a regenerated
-    // baseline drop the writer without a review.
     if (!byType.has(w.child) || !byType.has(w.parent)) {
       throw new Error(`KNOWN_WRITERS names a type the spec lacks: ${w.child} -> ${w.parent}`);
     }
@@ -248,12 +214,6 @@ export function deriveCandidates(spec: SpecDb): Map<string, Candidate> {
   return out;
 }
 
-/**
- * Every type that names an Auto Scaling group at any depth: a
- * `relationshipRefs` entry, or a key containing `AutoScalingGroup` (any
- * case), or `Asg` / `Asgs`. Each is an EC2 Auto Scaling writer, a table row,
- * a reviewed non-writer, or a baseline line.
- */
 export function asgReferrers(spec: SpecDb): string[] {
   const out: string[] = [];
   for (const resource of spec.all('resource')) {
@@ -294,9 +254,8 @@ export function readBaseline(): string[] {
 }
 
 /**
- * Use the top-level write boundary: both SDK updates and Cloud Control patches
- * can replace a complete list or object when just one nested member changes.
- * An ASG referrer can write on the service's behalf with no shape signal.
+ * Compare at top level: SDK updates and Cloud Control patches can replace a whole list or object
+ * when one nested member changes.
  */
 function generate(): string {
   const candidates = deriveCandidates(loadSpec());

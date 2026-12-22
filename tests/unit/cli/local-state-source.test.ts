@@ -32,9 +32,6 @@ describe('resolveCfnStackName', () => {
   });
 
   it('falls back to the cdkd stack name when fromCfnStack is false (defensive)', () => {
-    // Commander never produces `false` from --from-cfn-stack but the helper
-    // tolerates it (returns the cdkd name) so a future grammar change
-    // doesn't crash.
     expect(resolveCfnStackName(false, 'CdkdStack')).toBe('CdkdStack');
   });
 });
@@ -83,12 +80,6 @@ describe('resolveCfnRegion', () => {
   });
 
   it('throws LocalStateSourceError when no region signal is available at all', () => {
-    // The CFn API call needs a concrete region. Silently picking
-    // us-east-1 (as `--from-state`'s state-bucket fallback does) would
-    // query the wrong stack environment for non-us-east-1 users; worst
-    // case it succeeds against a same-named stack in us-east-1 and
-    // returns wrong physical IDs. Throw with a clear remediation
-    // message instead.
     expect(() => resolveCfnRegion({}, undefined)).toThrow(LocalStateSourceError);
     expect(() => resolveCfnRegion({}, undefined)).toThrow(
       /--from-cfn-stack requires a region/
@@ -98,10 +89,6 @@ describe('resolveCfnRegion', () => {
 
 describe('rejectExplicitCfnStackWithMultipleStacks', () => {
   it('throws when explicit --from-cfn-stack <name> + >1 routed stack', () => {
-    // local-start-api / local-start-service can route multiple stacks
-    // in one invocation. An explicit CFn stack name would apply to
-    // every routed stack and silently mismap logical IDs across
-    // siblings. Reject at the CLI layer.
     expect(() =>
       rejectExplicitCfnStackWithMultipleStacks({ fromCfnStack: 'my-cfn-stack' }, 2)
     ).toThrow(LocalStateSourceError);
@@ -123,10 +110,6 @@ describe('rejectExplicitCfnStackWithMultipleStacks', () => {
   });
 
   it('permits bare --from-cfn-stack (boolean true) with multiple routed stacks', () => {
-    // Bare flag is safe: each routed stack uses its own cdkd stack
-    // name as the CFn stack name (the dispatcher's per-stack
-    // `resolveCfnStackName(true, stack.stackName)` call returns the
-    // routed stack's own name).
     expect(() =>
       rejectExplicitCfnStackWithMultipleStacks({ fromCfnStack: true }, 5)
     ).not.toThrow();
@@ -246,9 +229,6 @@ describe('createLocalStateProvider — bare --from-cfn-stack uses cdkd stack nam
       'us-east-1'
     );
     expect(provider).toBeInstanceOf(CfnLocalStateProvider);
-    // We don't have a way to introspect the CFn provider's stack name
-    // post-construction without leaking via the test, but the label is
-    // observable and confirms the CFn branch fired.
     expect(provider!.label).toBe('--from-cfn-stack');
     provider!.dispose();
   });
@@ -316,9 +296,6 @@ describe('isCfnFlagPresent helper (Issue #611 NIT 5)', () => {
   });
 
   it('returns true even when fromCfnStack is the empty string', () => {
-    // Empty-string is still "present" — the createLocalStateProvider
-    // path rejects it explicitly with a clearer message (NIT 1). The
-    // helper itself does not double-validate.
     expect(isCfnFlagPresent({ fromCfnStack: '' })).toBe(true);
   });
 });
@@ -352,10 +329,6 @@ describe('createLocalStateProvider — empty --from-cfn-stack rejection (Issue #
   });
 
   it('rejects empty string even when --from-state is also set (mutex check fires first)', () => {
-    // Mutual exclusion fires before the empty-string check, but the
-    // important contract is: both errors are LocalStateSourceError with
-    // a clear message. Whichever fires first is fine — the user sees
-    // an actionable error either way.
     expect(() =>
       createLocalStateProvider(
         { fromState: true, fromCfnStack: '', statePrefix: 'cdkd' },
@@ -366,22 +339,6 @@ describe('createLocalStateProvider — empty --from-cfn-stack rejection (Issue #
   });
 });
 
-/**
- * Issue [#2527](https://github.com/go-to-k/cdkd/issues/2527): cdkd carried an
- * unreferenced FORK of `CfnLocalStateProvider` at
- * `src/local/cfn-local-state-provider.ts`. It was reachable only from its own
- * unit test, and it called `DescribeStackResources` while the provider that
- * actually runs — cdk-local's, re-exported from this module — calls the
- * paginated `ListStackResources`. So a green test suite was pinning the
- * behaviour of code no `cdkd local * --from-cfn-stack` invocation ever entered.
- *
- * The fork is deleted. What is pinned here is the half of the change that could
- * regress silently: the re-export must still resolve (a deleted file plus a
- * mis-edited export line would fail at IMPORT, which is loud — but a re-export
- * quietly re-pointed at a cdkd-local module would not be), and the symbol must
- * come from the DEPENDENCY, which is the property the fork's existence made
- * ambiguous in the first place.
- */
 describe('CfnLocalStateProvider comes from cdk-local, not from a cdkd fork (#2527)', () => {
   it('the re-exported class is the same object cdk-local exports', async () => {
     const upstream = await import('cdk-local');
@@ -403,8 +360,6 @@ describe('CfnLocalStateProvider comes from cdk-local, not from a cdkd fork (#252
       return out;
     };
     const sources = walk(join(repoRoot, 'src'));
-    // FLOOR first: a walk that returned nothing would satisfy the assertion
-    // below without reading a single file.
     expect(sources.length).toBeGreaterThanOrEqual(200);
     const offenders = sources.filter((file) =>
       readFileSync(file, 'utf8').includes('cfn-local-state-provider')
@@ -413,36 +368,6 @@ describe('CfnLocalStateProvider comes from cdk-local, not from a cdkd fork (#252
   });
 });
 
-/**
- * The API-NAME half of issue [#2527](https://github.com/go-to-k/cdkd/issues/2527),
- * fenced — the half a mutation probe found unprotected after the first fix round.
- *
- * #2527's headline is that cdkd's deleted fork "names a different CloudFormation
- * API than the provider that actually runs". Deleting the fork does not settle
- * that: the WRONG name had also been copied into the user-facing
- * `--from-cfn-stack` help and JSDoc of every `cdkd local` command that takes the
- * flag — 13 sites, all corrected, none of them pinned. Reverting any one stayed
- * green.
- *
- * The claim: the provider these commands actually route through is cdk-local's
- * `CfnLocalStateProvider`, which calls the PAGINATED `ListStackResources`
- * (its only CloudFormation import — cited by symbol, not by the content-hashed
- * bundle chunk, which is regenerated every release and which the previous
- * spelling named after it had stopped existing, go-to-k/cdkd#3551. Measured on
- * cdk-local 0.149.1: two `ListStackResourcesCommand` references, zero
- * `DescribeStackResourcesCommand`; re-check with `grep -c
- * 'ListStackResourcesCommand' node_modules/cdk-local/dist/local-studio-*.js`). `DescribeStackResources` returns at most one page and
- * is a different API with a different failure mode, so naming it sends a user
- * debugging a truncated read to the wrong AWS docs page and the wrong IAM
- * action.
- *
- * The population is derived from the CODE — every `src/**` file that talks about
- * `--from-cfn-stack` — rather than from a path list that would rot. cdkd's OWN
- * `DescribeStackResources` caller (`retire-cfn-stack.ts`, the `cdkd import
- * --migrate-from-cloudformation` path) is correct and falls outside the
- * population on its own, because it never mentions the flag; that is asserted
- * below so the exemption cannot silently widen to cover the local files too.
- */
 describe('the local --from-cfn-stack surface names the API that actually runs (#2527)', () => {
   const WRONG_API = 'DescribeStackResources';
   const RIGHT_API = 'ListStackResources';
@@ -459,21 +384,7 @@ describe('the local --from-cfn-stack surface names the API that actually runs (#
 
   const SRC = joinPath(REPO_ROOT_FOR_API_FENCE, 'src');
 
-  /**
-   * Does this file GENUINELY call `DescribeStackResources`, as opposed to
-   * naming it in prose?
-   *
-   * Exported from the closure so the population filter AND the case that
-   * fences it call the SAME function. An earlier cut re-implemented the
-   * predicate inline in the test, which made the test self-fulfilling:
-   * reverting the filter to the prose-blind `text.includes(...)` left it
-   * green, so the case named after the fix did not fence the fix.
-   *
-   * The construction is matched through an OPTIONAL ALIAS
-   * (`new DescribeStackResourcesCmd(`): renaming a symbol on import is a style
-   * change, and a fence that reddens on it is reporting a defect that is not
-   * there. The SDK import is still required, so prose alone cannot satisfy it.
-   */
+  /** Require an SDK import and a `new` call (aliases allowed), so prose cannot exclude a file. */
   const reallyCallsDescribeStackResources = (text: string): boolean =>
     new RegExp(String.raw`new\s+\w*${WRONG_API}\w*\(`).test(text) &&
     /from '@aws-sdk\/client-cloudformation'/.test(text);
@@ -482,19 +393,6 @@ describe('the local --from-cfn-stack surface names the API that actually runs (#
     const text = readFileSync(file, 'utf8');
     const talksAboutTheFlag =
       text.includes('fromCfnStack') || text.includes('--from-cfn-stack');
-    // EXCLUDE a file that genuinely CALLS `DescribeStackResources`. Today the
-    // two sets are disjoint by luck — `retire-cfn-stack.ts` never mentions the
-    // flag — and this makes it disjoint by rule instead: the day `import.ts`
-    // or `retire-cfn-stack.ts` mentions `--from-cfn-stack` in prose, the fence
-    // would otherwise redden on ~15 correct usages.
-    //
-    // The predicate is a CONSTRUCTION plus the SDK import, not the bare
-    // identifier. Keying on the identifier made the opt-out reachable from
-    // prose: review measured that writing `reads the deployed stack with a
-    // single DescribeStackResourcesCommand call` into `local-start-alb.ts`'s
-    // JSDoc removed the file from the population and ran green, so the more
-    // specific spelling — the one an API reference actually uses — bought
-    // immunity from the fence.
     return talksAboutTheFlag && !reallyCallsDescribeStackResources(text);
   });
 
@@ -502,16 +400,7 @@ describe('the local --from-cfn-stack surface names the API that actually runs (#
     expect(population.length).toBeGreaterThanOrEqual(10);
   });
 
-  /**
-   * The files whose user-facing text must NAME the API, pinned as a SET.
-   *
-   * Purely-negative fences are satisfied by deleting the sentence — the same
-   * principle the `--stage` case asserts about its own help string. A `>=`
-   * floor is only half a fix: a seventh file naming the API would silently buy
-   * slack for a later deletion elsewhere. An exact set fails in both
-   * directions, which is the point.
-   */
-  // The four commands' `--from-cfn-stack` help strings.
+  /** An exact set, not a floor: an extra file must not buy slack for a deletion elsewhere. */
   const MUST_NAME_THE_API = [
     'src/cli/commands/local-invoke-agentcore.ts',
     'src/cli/commands/local-invoke.ts',
@@ -549,24 +438,12 @@ describe('the local --from-cfn-stack surface names the API that actually runs (#
   );
 
   it("cdkd's own DescribeStackResources caller is outside the population, on its own", () => {
-    // Guard-the-guard. `cdkd import --migrate-from-cloudformation` really does
-    // call `DescribeStackResources`, and the fence must not be excusing it by a
-    // rule broad enough to excuse the local files as well. It falls out because
-    // it never mentions the flag — asserted here, not assumed.
-    // The `DescribeStackResources` calls live in `retire-cfn-stack/resource-tree.ts`
-    // since the split (go-to-k/cdkd#5835).
     const retire = joinPath(SRC, 'cli', 'commands', 'retire-cfn-stack', 'resource-tree.ts');
     expect(reallyCallsDescribeStackResources(readFileSync(retire, 'utf8'))).toBe(true);
     expect(population).not.toContain(retire);
   });
 
   it('the exclusion cannot be bought by NAMING the API in prose', () => {
-    // The measured evasion: a file that merely mentions
-    // `DescribeStackResourcesCommand` in a sentence used to drop out of the
-    // population and take its wrong claim with it. The exclusion now needs a
-    // real construction AND the SDK import, neither of which appears in prose.
-    // Every case calls the SAME predicate the population filter uses, so
-    // loosening that filter reddens here.
     const proseOnly = [
       "import { CloudFormationClient } from '@aws-sdk/client-cloudformation';",
       ' * reads the deployed stack with a single DescribeStackResourcesCommand call',
@@ -579,29 +456,18 @@ describe('the local --from-cfn-stack surface names the API that actually runs (#
     ].join('\n');
     expect(reallyCallsDescribeStackResources(realCaller)).toBe(true);
 
-    // An ALIASED import is a style change, not a defect — the fence must not
-    // redden on it.
     const aliased = [
       "import { DescribeStackResourcesCommand as DescribeStackResourcesCmd } from '@aws-sdk/client-cloudformation';",
       'await client.send(new DescribeStackResourcesCmd({ StackName: name }));',
     ].join('\n');
     expect(reallyCallsDescribeStackResources(aliased)).toBe(true);
 
-    // ...and a construction with NO SDK import is not a caller either, so a
-    // same-named local class cannot buy the opt-out.
     const noImport = 'await run(new DescribeStackResourcesCommand({ StackName: name }));';
     expect(reallyCallsDescribeStackResources(noImport)).toBe(false);
   });
 
   it('the shipped provider really does call ListStackResources', () => {
-    // The fence asserts a name; this asserts the name is the RIGHT one, read
-    // from the dependency rather than from memory. Without it the fence would
-    // happily pin a second wrong name.
-    //
-    // The chunk filename is CONTENT-HASHED, so it changes on every cdk-local
-    // bump. Globbing the dist directory keeps a bump reporting a real
-    // disagreement instead of an opaque ENOENT for a path nobody would think
-    // to look at.
+    // The cdk-local chunk filename is content-hashed, so scan the dist directory.
     const dist = joinPath(REPO_ROOT_FOR_API_FENCE, 'node_modules/cdk-local/dist');
     const chunks = readdirSync(dist).filter((f) => f.endsWith('.js'));
     expect(chunks.length, 'cdk-local/dist has no .js chunks — is it installed?').toBeGreaterThan(0);

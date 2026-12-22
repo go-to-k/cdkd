@@ -9,22 +9,6 @@ import {
   type FakeDockerLogs,
 } from '../_fake-docker-logs.js';
 
-/**
- * Issue [#2419](https://github.com/go-to-k/cdkd/issues/2419): `streamLogs`
- * pipes a CONTAINER's stdout into ours. On `cdkd local invoke` /
- * `local invoke-agentcore`, which reserve stdout for the response, the Lambda
- * RIE puts `START` / `END` / `REPORT` and every handler log line there, so
- * `cdkd local invoke X | jq` read log lines ahead of the JSON. The container's
- * stdout now follows the payload reservation, the same way `spawnStreaming`
- * routes its mirror; the long-running servers behind `container-pool.ts`
- * reserve nothing, so their stdout — the human log surface — is unchanged.
- *
- * Both reservation states are driven, because each is a contract: reserved,
- * nothing reaches stdout; unreserved, the old routing holds byte-for-byte.
- * The container's own STDERR is asserted in both, since a fix that moved it
- * would be just as wrong in the other direction.
- */
-
 const EXPECTED_STDOUT = `${CONTAINER_STDOUT_TOKEN}logs -f cdkd-lane2419-container`;
 
 interface Captured {
@@ -88,10 +72,8 @@ describe("streamLogs routes the container's stdout by the payload reservation (i
 
       const { ourStdout, ourStderr } = await captureStreamLogs();
 
-      // Byte-exact, so a partial mirror (a first chunk on stdout) reds too.
       expect(ourStdout).toBe('');
-      // MOVED, not dropped. The two arrive on separate pipes, so their order
-      // on our stderr is a scheduling detail — accept either.
+      // Separate pipes: their order on our stderr is not deterministic.
       expect([
         `${EXPECTED_STDOUT}${CONTAINER_STDERR_TOKEN}`,
         `${CONTAINER_STDERR_TOKEN}${EXPECTED_STDOUT}`,

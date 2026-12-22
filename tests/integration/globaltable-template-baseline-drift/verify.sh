@@ -1,41 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd drift on a GlobalTable compared through its template bag
-# (issues #5789, #5790).
-#
-# A record with no `observedProperties` (a rollback's reverse-replacement
-# re-create, a pre-v3 record) is compared against its template `properties`.
-# The read-back writes every replica's class, deletion protection,
-# contributor insights, point-in-time recovery, tags and (SSE on) key ARN, and
-# arrays compare whole, so a template that declared none of them reported
-# `Replicas` drift on a healthy table. cdkd now completes each at its AWS
-# default, and the key only when KMS reports it AWS managed.
-#
-# Phases:
-#   1. Deploy one replica on the AWS managed key, declaring nothing else on it.
-#   2. Strip the table's `observedProperties` from the state record (the
-#      template-bag baseline), asserting it was there first.
-#   3. `cdkd drift --json` reports nothing drifted (pre-fix: `Replicas`).
-#   4. Turn deletion protection ON out of band: drift reports `Replicas`
-#      (a completed default must not hide a real change), exit 1. Then turn it
-#      back off for the destroy.
-#   5. Destroy; assert the table and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -56,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -68,7 +33,6 @@ LOGICAL_ID="BaselineTable"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
-# Table ACTIVE and its replica ACTIVE.
 wait_settled() {
   local i tbl reps
   for i in $(seq 1 90); do
@@ -86,12 +50,10 @@ wait_settled() {
   exit 1
 }
 
-# Every drifted change path, one per line, sorted.
 drift_paths() { # usage: drift_paths <json file>
   jq -r '[.[] | .drifted[]? | .changes[]? | .path] | unique | .[]' "$1"
 }
 
-# `cdkd drift --json` into a file; echoes the exit code.
 run_drift() { # usage: run_drift <json file>
   local rc
   set +e
@@ -102,10 +64,8 @@ run_drift() { # usage: run_drift <json file>
   echo "${rc}"
 }
 
-# Deletion protection off. DynamoDB refuses a protection change within 15s of
-# the last one ("... within the previous 15000 milliseconds") and any change
-# while the table is UPDATING (ResourceInUseException), so retry those alone,
-# bounded; any other failure is returned to the caller.
+# DynamoDB refuses a protection change within 15 s of the last one, or while the table is
+# UPDATING.
 protection_off() {
   local out i
   for i in $(seq 1 12); do
@@ -158,7 +118,6 @@ echo "==> Pre-run cleanup"
 cleanup
 WORK_DIR="$(mktemp -d)"
 
-# --- Phase 1: deploy ----------------------------------------------------------
 echo "==> Phase 1: deploy (one replica, AWS managed key, nothing else declared)"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 wait_settled
@@ -170,7 +129,6 @@ if [ "${SSE_TYPE}" != "KMS" ]; then
 fi
 echo "    table on KMS SSE"
 
-# --- Phase 2: strip observedProperties ----------------------------------------
 echo "==> Phase 2: strip the table's observedProperties (template-bag baseline)"
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/lock.json"; then
   echo "FAIL: Phase 2: a lock is held on ${STACK}; the state rewrite needs none" >&2
@@ -191,7 +149,6 @@ if [ "${STRIPPED}" != "false" ]; then
 fi
 echo "    observedProperties stripped"
 
-# --- Phase 3: drift is clean ----------------------------------------------------
 echo "==> Phase 3: cdkd drift on the template-bag baseline reports nothing"
 RC="$(run_drift "${WORK_DIR}/drift3.json")"
 PATHS="$(drift_paths "${WORK_DIR}/drift3.json")" || {
@@ -204,8 +161,6 @@ if [ "${RC}" != "0" ] || [ -n "${PATHS}" ]; then
   cat "${WORK_DIR}/drift3.json" "${WORK_DIR}/drift3.json.err" >&2
   exit 1
 fi
-# Not vacuous: the table must be listed as fully compared and clean (an
-# empty or reshaped report, or a skipped table, would also show no paths).
 if ! jq -e --arg lid "${LOGICAL_ID}" 'length > 0 and any(.[]; any(.clean[]?; .logicalId == $lid))' \
   "${WORK_DIR}/drift3.json" >/dev/null; then
   echo "FAIL: Phase 3: drift did not report ${LOGICAL_ID} as compared and clean" >&2
@@ -214,7 +169,6 @@ if ! jq -e --arg lid "${LOGICAL_ID}" 'length > 0 and any(.[]; any(.clean[]?; .lo
 fi
 echo "    drift exit 0, ${LOGICAL_ID} compared and clean"
 
-# --- Phase 4: a real change still drifts ---------------------------------------
 echo "==> Phase 4: deletion protection ON out of band must still drift"
 aws dynamodb update-table --table-name "${TABLE}" --region "${REGION}" \
   --deletion-protection-enabled >/dev/null
@@ -241,7 +195,6 @@ echo "    drift exit 1, Replicas reported with the live protection"
 protection_off || { echo "FAIL: Phase 4: could not turn deletion protection back off" >&2; exit 1; }
 wait_settled
 
-# --- Phase 5: destroy ----------------------------------------------------------
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "table ${TABLE} still exists in ${REGION} after destroy" aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"

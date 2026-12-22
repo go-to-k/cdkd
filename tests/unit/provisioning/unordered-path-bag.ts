@@ -1,10 +1,3 @@
-/**
- * A property bag holding `list` at a snapshot unordered path, in the shape AWS
- * reads it back (go-to-k/cdkd#7271, #7274, #7279): an intermediate segment the
- * snapshot also names is a one-element list, `<key>` is a real map key (one
- * holding a `.`, as a Cognito role-mapping key does), and `<item>` makes the
- * list one element of an array of arrays.
- */
 export const SAMPLE_MAP_KEY = 'idp.example.com:client';
 
 export function bagAt(

@@ -6,73 +6,21 @@ import { describe, expect, it } from 'vite-plus/test';
 import { buildProgram } from '../../../src/cli/program.js';
 
 /**
- * A `parse(argv, { from: 'user' })` call must not carry an argv[0]/argv[1]
- * prefix.
- *
- * `from: 'user'` tells Commander the array is USER arguments — everything
- * after the script name. Handing it an argv-shaped array makes the leading
- * `node` / `cdkd` OPERANDS. Measured on commander 12.1.0 against a command
- * declaring `<target>`:
- *
- *     parse(['node', 'cdkd', 'My/Dist', '--tls'], { from: 'user' })
- *       -> processedArgs = ["node"]        args = ["node","cdkd","My/Dist"]
- *     parse(['My/Dist', '--tls'], { from: 'user' })
- *       -> processedArgs = ["My/Dist"]     args = ["My/Dist"]
- *
- * So the case believed it was targeting `My/Dist` while the command received
- * `node`. Every such site asserted only `opts()`, which parses identically
- * either way, so the whole family passed while exercising a target no user
- * would ever type.
- *
- * The second cost is forward-looking: a command declaring no `.argument()`
- * tolerated the excess operands on commander 12 but ERRORS from 14 on
- * ("too many arguments"). Under `tests/setup.ts`, whose stream fence drops a
- * passing test's stderr, that arrives as a silent `error()` — 19 such sites
- * were found this way while evaluating the bump (go-to-k/cdkd#2533), each in
- * a test reporting green.
- *
- * Both failure modes are invisible from reading the assertion, which is why
- * this is a source-shape lint rather than a runtime one.
- *
- * Out of scope by construction: a call with NO `from` option (or
- * `from: 'node'`) is argv-shaped BY DEFINITION and must keep its prefix —
- * `program.parseAsync(['node', 'cdkd', 'deploy'])` is correct and common.
- *
- * Per "a checker must prove it sees its input" (.claude/rules/testing.md),
- * the scan carries a file-count floor and a floor on the number of
- * `from: 'user'` sites it actually recognized, so a walker or matcher
- * regression cannot pass vacuously.
+ * `from: 'user'` turns a `node cdkd` prefix into operands: a wrong target, or an excess-argument
+ * error on Commander 14+. Calls without it need the prefix.
  */
 
 const TESTS_ROOT = join(import.meta.dirname, '..', '..');
 
-/**
- * One `parse(...)` / `parseAsync(...)` call, matched across line breaks:
- * the sites in this repo wrap in three different shapes (all on one line,
- * array on its own line, options object on its own line), and a line-anchored
- * needle silently misses the wrapped ones — which is exactly how the first
- * sweep of this family left 7 sites behind.
- */
 const PARSE_CALL_RE = /\.parse(?:Async)?\s*\(\s*(\[[\s\S]*?\])\s*,\s*(\{[\s\S]*?\})\s*,?\s*\)/g;
 
-/** An argv[0]/argv[1] prefix: a runtime, then this repo's binary names. */
 const ARGV_PREFIX_RE = /^\[\s*(['"])(?:node|npx|tsx)\1\s*,\s*(['"])(?:cdkd|cdkl|cdk)\2/;
 
 const FROM_USER_RE = /\bfrom\s*:\s*(['"])user\1/;
 
 /**
- * Blank out comments, preserving offsets and line structure.
- *
- * Not optional hygiene — measured. `local-start-cloudfront.test.ts:23` carries
- * the prose ``// `cmd.parse([...])` runs the registered `.action(handler)`
- * body``, and {@link PARSE_CALL_RE}'s non-greedy array ran from that `[` to
- * the first `]` SIXTY-THREE lines later, swallowing the real violating call at
- * line 86 inside one match. The scan reported six sites and zero violations
- * for a file that had one, and only a real-code probe (re-introducing the
- * prefix and watching the lint stay green) exposed it.
- *
- * Quote-aware, because blanking `//` inside a string would corrupt any URL a
- * fixture carries and shift the very offsets this exists to keep honest.
+ * Must preserve offsets and skip strings; unblanked comments let PARSE_CALL_RE swallow a later
+ * real call.
  */
 function stripComments(source: string): string {
   let out = '';
@@ -131,9 +79,6 @@ function walkTestFiles(dir: string, out: string[]): void {
       walkTestFiles(full, out);
     } else if (
       entry.endsWith('.test.ts') &&
-      // Skip this lint itself — its doc comment spells the banned shape out
-      // as prose, and its synthetic sources hold `.parse(` inside string
-      // literals, which the arity scan would read as real sites.
       entry !== 'commander-parse-from-user-convention.test.ts'
     ) {
       out.push(full);
@@ -172,16 +117,10 @@ describe("commander parse(argv, { from: 'user' }) must not carry an argv prefix"
   });
 
   it("recognizes the repo's from: 'user' parse sites (matcher coverage floor)", () => {
-    // ~50 such calls at the time of writing, across the local-* CLI suites.
-    // A matcher that stops recognizing the wrapped call shapes drops well
-    // below this, which is the regression that would make the check vacuous.
     expect(sites.length).toBeGreaterThan(30);
   });
 
   it('matches the wrapped call shapes, not just the single-line one', () => {
-    // The single-line and array-on-its-own-line spellings both occur in this
-    // repo. Deriving the check from a synthetic pair keeps it honest about
-    // the multi-line half even if every real site were reformatted.
     const probe = [
       "cmd.parse(['--flag'], { from: 'user' });",
       "cmd.parse(\n  ['node', 'cdkd', 'Target', '--flag'],\n  { from: 'user' }\n);",
@@ -195,10 +134,6 @@ describe("commander parse(argv, { from: 'user' }) must not carry an argv prefix"
   });
 
   it('a commented-out parse call cannot swallow the real one after it', () => {
-    // The exact shape that defeated the first cut of this check, reduced:
-    // prose whose `[` opens 60-odd lines before the first `]`. Without
-    // `stripComments` the two calls below collapse into ONE match whose array
-    // starts in the comment, so the violation goes unseen.
     const probe = [
       "// `cmd.parse([...])` runs the registered `.action(handler)` body.",
       "cmd.parse(['node', 'cdkd', 'My/Dist', '--tls'], { from: 'user' });",
@@ -220,7 +155,6 @@ describe("commander parse(argv, { from: 'user' }) must not carry an argv prefix"
     const stripped = stripComments(probe);
     expect(stripped).toContain("'https://example.com/x'");
     expect(stripped).not.toContain('trailing');
-    // Offsets are preserved, so a reported position still points at the source.
     expect(stripped).toHaveLength(probe.length);
   });
 
@@ -232,23 +166,7 @@ describe("commander parse(argv, { from: 'user' }) must not carry an argv prefix"
   });
 });
 
-/*
- * Operand count against declared arity.
- *
- * The prefix check above only recognizes `node` / `npx` / `tsx`, and cannot
- * see a surplus operand at all (a target plus a stack name handed to a command
- * fixed at one). From commander 14 on, `allowExcessArguments` defaults to
- * false, so either shape is a hard parse failure — which a test mocking
- * `process.exit` and asserting a non-zero exit reads as its OWN verdict.
- *
- * Each site's operands are counted by replaying commander's option grammar
- * against the REAL command the site parses, built from the factory the
- * receiver was initialized from. Bounds, all biased toward UNRESOLVED rather
- * than a false verdict: the receiver is the nearest preceding declaration of
- * that name (no scope analysis); an identifier argument is resolved one hop,
- * through the enclosing function's same-file call sites; a spread ends the
- * count, so what is reported is a lower bound.
- */
+/** Arity resolution is deliberately biased toward UNRESOLVED over a false verdict. */
 
 interface Token {
   readonly kind: 'lit' | 'val' | 'spread';
@@ -261,7 +179,6 @@ interface Resolved {
   readonly operands: string[];
 }
 
-/** Max operands a command accepts; a group with no positional of its own takes none. */
 function maxOperands(cmd: Command): number {
   const args = cmd.registeredArguments;
   if (args.some((a) => a.variadic)) return Number.POSITIVE_INFINITY;
@@ -272,7 +189,6 @@ function allCommands(root: Command): Command[] {
   return [root, ...root.commands.flatMap((c) => allCommands(c as Command))];
 }
 
-/** Index of the bracket closing the one at `open`, skipping string contents. */
 function closingIndex(source: string, open: number): number {
   let depth = 0;
   for (let i = open; i < source.length; i++) {
@@ -285,7 +201,6 @@ function closingIndex(source: string, open: number): number {
   return -1;
 }
 
-/** Split the inside of a bracket pair on its top-level commas. */
 function splitTopLevel(inner: string): string[] {
   const parts: string[] = [];
   let depth = 0;
@@ -305,7 +220,6 @@ function splitTopLevel(inner: string): string[] {
   return parts.map((p) => p.trim()).filter((p) => p !== '');
 }
 
-/** `const NAME = '...'` declared exactly once in the file. */
 function stringConstants(source: string): Map<string, string> {
   const seen = new Map<string, string | undefined>();
   for (const m of source.matchAll(/\bconst\s+(\w+)\s*(?::\s*string\s*)?=\s*('[^'\\\n]*'|"[^"\\\n]*")\s*;/g)) {
@@ -323,25 +237,15 @@ function toToken(element: string, constants = new Map<string, string>()): Token 
   return { kind: 'val', text: element };
 }
 
-/**
- * Replay commander's grammar: an option consumes its value per its flags
- * (looked up through the ancestors, as commander does without positional
- * options), the first operand of a command with subcommands selects one when
- * it names one, and everything else is an operand. A spread or an unresolved
- * value ends the count — a loop variable may hold an option name — so the
- * result is a lower bound.
- */
 function countOperands(root: Command, tokens: Token[]): Resolved | string {
   let cmd = root;
   const chain = [root];
   const operands: string[] = [];
-  // commander's `maybeOption`: a bare `-` is a value, not an option.
+  // As in commander's `maybeOption`, a bare `-` is a value, not an option.
   const isOption = (t: Token) => t.kind === 'lit' && t.text.length > 1 && t.text.startsWith('-');
   const done = (stoppedOn?: Token): Resolved | string => {
-    // An opaque token may expand to any number of operands, so a count that
-    // stops on one is a usable lower bound only where the arity is unbounded,
-    // or where what was read already exceeds a finite one. In between, the
-    // tail could carry the surplus.
+    // An opaque token may hide surplus operands: a lower bound counts only if arity is unbounded
+    // or already exceeded.
     const max = maxOperands(cmd);
     if (stoppedOn && (operands.length === 0 || (Number.isFinite(max) && operands.length <= max))) {
       return `opaque ${stoppedOn.text}`;
@@ -356,7 +260,7 @@ function countOperands(root: Command, tokens: Token[]): Resolved | string {
     if (t.kind !== 'lit') return done(t);
     if (t.text === '--') {
       const next = tokens[i + 1];
-      // At a command with subcommands commander still dispatches the operand after `--`.
+      // Commander still dispatches a subcommand named right after `--`.
       const dispatches =
         operands.length === 0 &&
         next?.kind === 'lit' &&
@@ -376,8 +280,6 @@ function countOperands(root: Command, tokens: Token[]): Resolved | string {
         .find((o) => o.long === name || o.short === name);
       if (!opt) return `unknown option ${name}`;
       if (t.text.includes('=') || !(opt.required || opt.optional)) continue;
-      // Whether an optional or further variadic value is consumed depends on
-      // the token's own text, so a non-literal there ends the count.
       const next = tokens[i + 1];
       if (opt.required) {
         if (next === undefined) return done();
@@ -410,15 +312,12 @@ function countOperands(root: Command, tokens: Token[]): Resolved | string {
 interface ArgFunction {
   readonly name: string;
   readonly params: string[];
-  /** Each parameter's default expression, as written. */
   readonly defaults: (string | undefined)[];
   readonly rest: boolean[];
   readonly headerAt: number;
-  /** Offsets of the body's braces; an expression-bodied arrow has none. */
   readonly body?: readonly [number, number];
 }
 
-/** The `{...}` body after a parameter list, stepping over a return type's generics and type literals. */
 function bodyRange(source: string, paramsClose: number): [number, number] | undefined {
   let angle = 0;
   for (let i = paramsClose + 1; i < source.length; i++) {
@@ -436,7 +335,6 @@ function bodyRange(source: string, paramsClose: number): [number, number] | unde
   return undefined;
 }
 
-/** Named functions: `function f(...)` and `const f = (async) (...) =>`. */
 function functionHeaders(source: string): ArgFunction[] {
   const out: ArgFunction[] = [];
   const re =
@@ -455,7 +353,6 @@ function functionHeaders(source: string): ArgFunction[] {
       name: (m[1] ?? m[2])!,
       params: parsed.map((p) => p?.[2] ?? ''),
       rest: parsed.map((p) => p?.[1] !== undefined),
-      // A rest parameter left empty is `[]`.
       defaults: parsed.map((p) => (p?.[1] ? '[]' : p?.[3]?.trim())),
       headerAt: m.index,
       body: bodyRange(source, close),
@@ -464,7 +361,6 @@ function functionHeaders(source: string): ArgFunction[] {
   return out;
 }
 
-/** Factory name -> the command it builds, over every exported `create*Command` plus `buildProgram`. */
 const FACTORIES = new Map<string, () => Command>([['buildProgram', buildProgram]]);
 const COMMANDS_DIR = join(TESTS_ROOT, '..', 'src', 'cli', 'commands');
 for (const entry of readdirSync(COMMANDS_DIR, { recursive: true, encoding: 'utf8' })) {
@@ -481,9 +377,8 @@ for (const entry of readdirSync(COMMANDS_DIR, { recursive: true, encoding: 'utf8
 }
 
 /**
- * Calls after a factory that return the SAME command with the same arity rule.
- * `.command('x')` returns a new child, and `.allowExcessArguments()` changes
- * the very rule checked here, so neither resolves.
+ * Only calls returning the same command and arity rule: never add `.command()` or
+ * `.allowExcessArguments()`.
  */
 const SELF_CHAIN =
   '(?:\\s*\\.\\s*(?:exitOverride|configureOutput|allowUnknownOption|showHelpAfterError|hook|action)\\s*\\([^()]*\\))*';
@@ -493,11 +388,6 @@ interface Receiver {
   readonly via: 'direct' | 'chained' | 'helper';
 }
 
-/**
- * The factory a receiver was built from: a factory call chained into the
- * parse, the receiver's nearest preceding declaration calling one, or one hop
- * through a same-file helper whose body calls one.
- */
 function resolveReceiver(
   source: string,
   before: string,
@@ -508,15 +398,14 @@ function resolveReceiver(
   const recv = /(\w+)\s*$/.exec(before)?.[1];
   const at = before.length;
   const enclosing = headers.filter((h) => h.body && h.body[0] < at && at < h.body[1]).at(-1);
-  // A parameter is a binding too, and its argument is not traced.
   if (recv !== undefined && enclosing?.params.includes(recv)) return undefined;
   const called = recv === undefined ? undefined : factoryCalled(initializerOf(before, recv));
   if (called === undefined) return undefined;
   if (FACTORIES.has(called)) return { factory: called, via: 'direct' };
   const body = headers.find((h) => h.name === called)?.body;
   if (!body) return undefined;
-  // What the helper RETURNS, not the first factory it calls: a helper can
-  // build a root and `addCommand` a factory's command under it.
+  // Use what the helper returns, not its first factory call: it may nest that command under
+  // another root.
   const inner = source.slice(body[0] + 1, body[1]);
   const returned = [...inner.matchAll(/\breturn\s+([^;]*);/g)].map((m) => m[1]!.trim());
   if (returned.length !== 1) return undefined;
@@ -525,10 +414,6 @@ function resolveReceiver(
   return factory !== undefined && FACTORIES.has(factory) ? { factory, via: 'helper' } : undefined;
 }
 
-/**
- * The initializer of `name`'s nearest preceding binding, or undefined when
- * that binding is an initializer-less declaration or a reassignment.
- */
 function initializerOf(text: string, name: string): string | undefined {
   const binding = new RegExp(
     `\\b(?:const|let|var)\\s+${name}\\b[^=;]*(?:=\\s*([^;]*))?;|(?<![.\\w])${name}\\s*=(?![=>])`,
@@ -538,9 +423,8 @@ function initializerOf(text: string, name: string): string | undefined {
 }
 
 function factoryCalled(init: string | undefined): string | undefined {
-  // Only the factory's own command, optionally through `this`-returning
-  // calls: `createX().commands[0]` holds a CHILD, which must not be replayed
-  // from the factory's root.
+  // Only `this`-returning calls may follow: `createX().commands[0]` is a child, not the factory's
+  // command.
   const call = new RegExp(`^(?:await\\s+)?(\\w+)\\s*\\(\\s*\\)${SELF_CHAIN}\\s*$`);
   return init === undefined ? undefined : call.exec(init)?.[1];
 }
@@ -549,11 +433,9 @@ interface AritySite {
   readonly where: string;
   readonly receiver: Receiver;
   readonly tokens: Token[];
-  /** Line of the enclosing function's call the tokens were substituted from. */
   readonly callLine?: number;
 }
 
-/** `const NAME = [...];` declared exactly once in the file, as its elements. */
 function arrayConstants(source: string): Map<string, string[]> {
   const seen = new Map<string, string[] | undefined>();
   for (const m of source.matchAll(/\bconst\s+(\w+)\s*(?::[^=;]*)?=\s*\[/g)) {
@@ -566,16 +448,8 @@ function arrayConstants(source: string): Map<string, string[]> {
   return new Map([...seen].flatMap(([k, v]) => (v === undefined ? [] : [[k, v] as [string, string[]]])));
 }
 
-/** Hops through enclosing functions' callers before a parameter stays opaque. */
 const MAX_HOPS = 3;
 
-/**
- * Expand one site's first argument into token lists. A parameter of the
- * enclosing function (bare, spread, or as an element) is substituted from each
- * same-file call of that function, repeatedly while the substituted text is
- * itself the caller's parameter, up to {@link MAX_HOPS}; a spread of a
- * file-level array constant is inlined. Anything else stays opaque.
- */
 function expandSite(
   source: string,
   at: number,
@@ -584,9 +458,7 @@ function expandSite(
 ): { tokens: Token[]; callLine?: number }[] {
   const constants = stringConstants(source);
   const arrays = arrayConstants(source);
-  // `live`: text taken from the previous hop's argument, so it is written in
-  // the scope now being searched and may be the caller's parameter. `frozen`:
-  // a parameter the scan stopped tracing, which stays opaque.
+  // `live`: may be the caller's parameter, so trace further. `frozen`: stays opaque.
   interface Element {
     readonly text: string;
     readonly live: boolean;
@@ -631,14 +503,13 @@ function expandSite(
       const next = elements.flatMap((e): Element[] => {
         const index = param(e);
         if (index < 0) return [{ ...e, live: false }];
-        // A rest parameter collects every argument from its position on.
         const given = fn.rest[index]
           ? callArgs.length > index
             ? `[${callArgs.slice(index).join(', ')}]`
             : undefined
           : callArgs[index];
-        // An omitted argument takes the parameter's default, which is written
-        // in the callee's scope, not the caller's; with no default it is opaque.
+        // A default is written in the callee's scope, so it must not be substituted from the
+        // caller's.
         const value = given ?? fn.defaults[index];
         if (value === undefined) return [{ ...e, frozen: true }];
         const live = given !== undefined;
@@ -686,59 +557,28 @@ function collectAritySites(files: string[]): { sites: AritySite[]; unresolved: s
   return { sites, unresolved };
 }
 
-/**
- * Sites the arity check cannot see, per file. Any dark site not listed here
- * fails, and so does an entry that no longer matches: fix the shape or
- * record it with its reason. Counted per file, not per line, so an edit does
- * not churn it; one change that resolves a dark site and adds another in the
- * same file keeps the count and passes.
- */
 const KNOWN_DARK: Record<string, number> = {
-  // `runDrift([value])`: the stack operand is a paste-payload loop variable.
   'tests/unit/cli/drift.test.ts': 1,
-  // `...baseArgs()` and `...nestedTree(...)`: spreads of a call's result.
   'tests/unit/cli/export-non-interactive-confirm.test.ts': 1,
-  // `dryRunArgs()` / `realRunArgs()` call results passed to `runExport`.
   'tests/unit/cli/export-plan-record-display.test.ts': 1,
-  // `args(...)` call results passed to `runExport`.
   'tests/unit/cli/export-phase1-references-wiring-7445.test.ts': 1,
-  // `args(...)` call results passed to `runExport`.
   'tests/unit/cli/export-ssm-parameter-preflight-wiring-6410.test.ts': 1,
-  // `STACK` is a template literal, which may begin with `-`.
   'tests/unit/cli/force-unlock-display.test.ts': 1,
-  // `realArgs`, a conditional slice of the wrapper's parameter.
   'tests/unit/cli/import.test.ts': 1,
-  // The subcommand is named by a loop variable.
   'tests/unit/cli/local-assume-role-negation.test.ts': 1,
-  // `...(watch ? ['--watch'] : [])` after the target: a conditional spread.
   'tests/unit/cli/local-invoke-agentcore-stdout-stream.test.ts': 1,
-  // A receiver built by `make()`, a factory passed in as a parameter, and
-  // `invoke(args)` called with a loop variable after the target operand.
   'tests/unit/cli/local-invoke-assume-role-entry.test.ts': 2,
-  // The argv spreads a generated case table's state-source flags.
   'tests/unit/cli/local-run-task-image-override-deferred-8418.test.ts': 1,
-  // Three `shim()` receivers built with `new Command`, and one subcommand
-  // named by a loop variable.
   'tests/unit/cli/local-shim-region-fold.test.ts': 4,
-  // `...args` into a bare `new Command('local')` receiver.
   'tests/unit/cli/local-stop-task-selectors.test.ts': 1,
-  // A receiver built per case, and a spread of a loop variable.
   'tests/unit/cli/options.test.ts': 2,
-  // Stack paths built as `${HOSTILE...}/A` templates, which may begin with `-`.
   'tests/unit/cli/orphan-display-safe.test.ts': 1,
-  // The removed `--path` option, passed on purpose to assert its rejection.
   'tests/unit/cli/publish-assets.test.ts': 1,
-  // A `forged` variable and `argv.slice(2)` as operands.
   'tests/unit/cli/state-orphan.test.ts': 1,
-  // `...flags` from `it.each` rows, after the stack operand.
   'tests/unit/cli/state-record-shape.test.ts': 1,
-  // Stack names read off fixture records (`ref.stackName`).
   'tests/unit/cli/state-ref-display-boundary.test.ts': 1,
-  // A `forged` variable as the stack name.
   'tests/unit/cli/state-resources.test.ts': 1,
-  // `...(await argv(app))`: a spread of an awaited call.
   'tests/unit/local/engine-docker-context.test.ts': 1,
-  // A bare `new Command()` receiver.
   'tests/unit/state/lock-contention-message.test.ts': 1,
 };
 
@@ -747,9 +587,6 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
   const tree = allCommands(program);
 
   it('reaches every command in the tree and reads its arity, not just the leaves', () => {
-    // Drive the checker itself to each node by its path plus one operand past
-    // its arity. A leaf-only walk would miss a command carrying a positional
-    // AND a subcommand (`events`), so the sum is taken against the whole tree.
     const reached = tree.map((cmd) => {
       const path: string[] = [];
       for (let c: Command | null = cmd; c && c !== program; c = c.parent) path.unshift(c.name());
@@ -788,19 +625,14 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
     new Set(counted.filter(keep).map(({ s }) => s.where)).size;
 
   it('resolves sites of every shape to a real command (coverage floors per shape)', () => {
-    // A floor per shape the resolver claims, counted in distinct sites that
-    // yielded at least one operand, so a shape that resolves but reads nothing
-    // does not hold its floor up. An aggregate floor would hide one dead shape.
     const read = (c: (typeof counted)[number]) => c.r.operands.length > 0;
     expect(sitesWhere((c) => read(c) && c.s.callLine === undefined), 'literal array').toBeGreaterThan(15);
     expect(sitesWhere((c) => read(c) && c.s.callLine !== undefined), 'wrapper call').toBeGreaterThan(15);
     expect(sitesWhere((c) => read(c) && c.r.path.includes(' ')), 'group descent').toBeGreaterThan(5);
     expect(sitesWhere((c) => c.s.receiver.via === 'direct'), 'direct receiver').toBeGreaterThan(30);
     expect(sitesWhere((c) => c.s.receiver.via === 'helper'), 'helper receiver').toBeGreaterThan(5);
-    // A liveness floor, not a count: the synthetic case pins the shape itself.
     expect(sitesWhere((c) => c.s.receiver.via === 'chained'), 'chained receiver').toBeGreaterThan(0);
-    // A site is dark when ANY of its token lists went uncounted: one trivially
-    // counted call (`run([])`) says nothing about the surplus behind another.
+    // A site is dark if ANY of its token lists is uncounted, even when another one counted.
     const dark = [...new Set(unresolved.map((u) => u.split(': ')[0]!))];
     const darkPerFile: Record<string, number> = {};
     for (const where of dark) {
@@ -875,8 +707,8 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
     expect(expandSite(source, at, 'args', headers)).toEqual([
       { tokens: [{ kind: 'spread', text: 'args' }] },
     ]);
-    // The helper is the last named function and calls no factory itself, so
-    // only its body bound keeps the scan off the file's later factory call.
+    // The helper must stay the last named function, with a factory call after it, to test the body
+    // bound.
     const trailing = [
       'function tree(): Command {',
       "  return new Command('x');",
@@ -923,7 +755,6 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
       expandSite(source, source.indexOf('.parse('), arg, functionHeaders(source)).map((v) =>
         v.tokens.map((t) => `${t.kind}:${t.text}`)
       );
-    // `extra` is inner's own local; the caller's same-named parameter must not replace it.
     const scoped = [
       'function inner(stack: string) {',
       "  const extra = ['--yes'];",
@@ -935,7 +766,6 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
       "outer(['A', 'B']);",
     ].join('\n');
     expect(texts(scoped, '[stack, ...extra]')).toEqual([['lit:S', 'lit:--yes']]);
-    // A non-empty default is used; no default at all is opaque.
     const defaults = [
       "function run(stack = 'MyStack', more?: string[]) {",
       "  cmd.parse([stack, ...more], { from: 'user' });",
@@ -943,8 +773,6 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
       'run();',
     ].join('\n');
     expect(texts(defaults, '[stack, ...more]')).toEqual([['lit:MyStack', 'spread:more']]);
-    // A default is written in the callee's scope, so a caller's same-named
-    // parameter must not replace it.
     const scopedDefault = [
       "const DEFAULT_ARGS = ['S'];",
       'function inner(extra = DEFAULT_ARGS) {',
@@ -956,8 +784,6 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
       "outer(['A', 'B']);",
     ].join('\n');
     expect(texts(scopedDefault, '[...extra]')).toEqual([['lit:S']]);
-    // A rest parameter takes every argument from its position on, and a
-    // function-typed parameter's `=>` is not read as a default.
     const rest = [
       'function run(cb: () => void, ...args: string[]) {',
       "  cmd.parse([...args], { from: 'user' });",
@@ -966,8 +792,6 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
     ].join('\n');
     expect(texts(rest, '[...args]')).toEqual([['lit:A', 'lit:B']]);
     expect(functionHeaders(rest)[0]!.defaults).toEqual([undefined, '[]']);
-    // A parameter still untraced at the hop cap stays opaque even when a
-    // file-level array shares its name.
     const capped = [
       "const ARGS = ['X'];",
       "function f0(ARGS: string[]) { cmd.parse([...ARGS], { from: 'user' }); }",
@@ -983,34 +807,26 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
     const val = (x: string): Token => ({ kind: 'val', text: x });
     const spread = (x: string): Token => ({ kind: 'spread', text: x });
     const runTask = () => FACTORIES.get('createLocalRunTaskCommand')!();
-    // A finite arity can be exceeded by whatever an opaque tail expands to.
     expect(countOperands(runTask(), [lit('TD'), spread('extra')])).toBe('opaque extra');
-    // A surplus already read stays a verdict, whatever the tail holds.
     expect(countOperands(runTask(), [lit('TD'), lit('X'), spread('extra')])).toMatchObject({
       operands: ['TD', 'X'],
     });
-    // An unbounded one cannot, so the operands read are a usable lower bound.
     expect(
       countOperands(FACTORIES.get('createDestroyCommand')!(), [lit('A'), spread('extra')])
     ).toMatchObject({ operands: ['A'] });
-    // Opaque from the first token: nothing was read, so nothing is known.
     expect(countOperands(runTask(), [spread('argv')])).toBe('opaque argv');
     expect(countOperands(FACTORIES.get('createGcCommand')!(), [lit('--region'), lit('r'), spread('extra')])).toBe(
       'opaque extra'
     );
-    // An optional option's value decides whether the next token is consumed,
-    // so a non-literal there ends the count rather than being eaten as a value.
     expect(countOperands(runTask(), [lit('--assume-task-role'), val('flag'), lit('A'), lit('B')])).toBe(
       'opaque flag'
     );
     expect(countOperands(runTask(), [lit('TD'), lit('--assume-task-role'), val('flag'), lit('X')])).toBe(
       'opaque flag'
     );
-    // A bare `-` is a value to commander, so an optional option takes it.
     expect(countOperands(runTask(), [lit('TD'), lit('--assume-task-role'), lit('-')])).toMatchObject({
       operands: ['TD'],
     });
-    // `--` at a command with subcommands still dispatches to the one it names.
     expect(countOperands(FACTORIES.get('createLocalCommand')!(), ['--', 'run-task', 'TD'].map(lit))).toMatchObject({
       path: 'local run-task',
       operands: ['TD'],
@@ -1020,7 +836,6 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
   it('leaves a receiver unresolved when its binding or helper does not name one factory', () => {
     const resolve = (source: string) =>
       resolveReceiver(source, source.slice(0, source.lastIndexOf('\ncmd') + 4), functionHeaders(source));
-    // A helper that builds a root and nests a factory's command under it.
     expect(
       resolve(
         [
@@ -1034,9 +849,7 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
         ].join('\n')
       )
     ).toBeUndefined();
-    // An initializer-less redeclaration shadows an earlier factory binding.
     expect(resolve('const cmd = createDeployCommand();\nlet cmd: Command;\ncmd')).toBeUndefined();
-    // A child of the factory's command is not the factory's command.
     expect(
       resolve("const cmd = buildProgram().commands.find((c) => c.name() === 'deploy');\ncmd")
     ).toBeUndefined();
@@ -1052,14 +865,12 @@ describe("commander parse(argv, { from: 'user' }) passes no more operands than i
       )
     ).toBeUndefined();
     expect(resolve('const cmd = createLocalCommand().commands[0]!;\ncmd')).toBeUndefined();
-    // A parameter shadows an earlier factory binding.
     expect(
       resolve('const cmd = createDeployCommand();\nfunction run(cmd: Command) {\ncmd\n}')
     ).toBeUndefined();
     expect(
       resolveReceiver('createDiffCommand().exitOverride()', 'createDiffCommand().exitOverride()', [])
     ).toEqual({ factory: 'createDiffCommand', via: 'chained' });
-    // `.command('x')` returns a new child, not the factory's command.
     expect(resolve("const cmd = createLocalCommand().command('x');\ncmd")).toBeUndefined();
     expect(resolve('const cmd = createLocalCommand().allowExcessArguments();\ncmd')).toBeUndefined();
     expect(resolveReceiver("createLocalCommand().command('x')", "createLocalCommand().command('x')", [])).toBeUndefined();

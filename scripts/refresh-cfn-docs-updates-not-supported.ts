@@ -1,31 +1,3 @@
-/**
- * Capture every property the CloudFormation template reference marks
- * "Update requires: Updates are not supported." into
- * `tests/fixtures/cfn-docs-updates-not-supported.json` (go-to-k/cdkd#8047).
- *
- * `@aws-cdk/aws-service-spec` reads the same reference but keeps only its
- * "Replacement" / "Some interruptions" categories (`causesReplacement`), so
- * a property documented as not updatable, while the registry schema leaves it
- * mutable, is no spec-replacement candidate (`spec-replacement-candidates.ts`)
- * and cdkd sends its change as an in-place update. An
- * `AWS::CloudFront::KeyValueStore`'s `ImportSource` was one: CloudFormation
- * replaces the store on it, while cdkd recorded the change as applied (#8047).
- *
- * The crawl starts at each registry type's page (the type list of
- * `cfn-registry-create-only-paths.json`) and follows every linked property
- * page (`aws-properties-*.html`), so nested struct members are captured too.
- * Only pages holding a match are written, keyed by the page slug: a struct's
- * page is `aws-properties-<service>-<resource>-<struct name>`, lower case,
- * which the candidate derivation maps back to the spec's struct.
- *
- * Network-only and outside `gen:all-matrices`, like the registry captures;
- * the daily `cfn-schema-refresh` job runs it on Mondays and on a manual
- * dispatch only (13k requests), keeping the last successful capture between. Fails closed on a crawl that
- * reached too few pages, or a page layout the parse no longer reads (too few
- * "Update requires" lines): an empty capture would silently drop the
- * candidates it exists to surface.
- */
-
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,22 +8,16 @@ const REGISTRY_SNAPSHOT = resolve(repoRoot, 'tests/fixtures/cfn-registry-create-
 
 export const DOCS_ORIGIN = 'https://docs.aws.amazon.com';
 export const DOCS_BASE = `${DOCS_ORIGIN}/AWSCloudFormation/latest/TemplateReference/`;
-/** Fewer type pages than this is a broken crawl, never a refresh. */
 const MIN_TYPE_PAGES = 1500;
-/**
- * Fewer parsed "Update requires" lines than this is a layout the parse no
- * longer reads: about 0.8 of the 45,646 measured on 2026-12-11, so a layout
- * change on the struct pages alone (most of the lines) also fails.
- */
+/** Set near 0.8 of the real line count, so a layout change on struct pages alone also fails. */
 const MIN_UPDATE_LINES = 36000;
 const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 const CONCURRENCY = 8;
 const ATTEMPTS = 6;
 
 /**
- * Every "Update requires" value the reference uses. A value outside this set
- * fails the refresh: a reworded or new category could otherwise stop matching
- * {@link isNotSupported} and drop its candidates without a trace.
+ * A value outside this set must fail the refresh, or a reworded category silently drops
+ * candidates.
  */
 export const KNOWN_UPDATE_REQUIRES: ReadonlySet<string> = new Set([
   'No interruption',
@@ -63,23 +29,19 @@ export const KNOWN_UPDATE_REQUIRES: ReadonlySet<string> = new Set([
 export interface DocsNotSupportedSnapshot {
   readonly _comment: readonly string[];
   readonly source: string;
-  /** Page slug -> the properties on it documented as not updatable, sorted. */
   readonly pages: Readonly<Record<string, readonly string[]>>;
 }
 
-/** The type page slug of a registry type, as the reference names it. */
 export function typePageSlug(type: string): string {
   const [, service, resource] = type.split('::');
   return `aws-resource-${service!.toLowerCase()}-${resource!.toLowerCase()}`;
 }
 
-/** The page slug of a struct of `type`, as the reference names it. */
 export function structPageSlug(type: string, structName: string): string {
   const [, service, resource] = type.split('::');
   return `aws-properties-${service!.toLowerCase()}-${resource!.toLowerCase()}-${structName.toLowerCase()}`;
 }
 
-/** What one page says: every property's "Update requires" value, and the linked property pages. */
 export function parsePage(html: string): {
   updateRequires: ReadonlyMap<string, string>;
   links: readonly string[];
@@ -105,13 +67,11 @@ async function fetchPage(slug: string): Promise<string | undefined> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     try {
-      // Never followed: the reference answers a type it has no page for (a
-      // registry type not yet documented) with a redirect to its index, so a
-      // redirect or a 404 is an absent page.
+      // The reference redirects a type with no page to its index, so a redirect or 404 means an
+      // absent page.
       const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(30_000) });
       if (res.status === 404 || (res.status >= 300 && res.status < 400)) return undefined;
       if (!res.ok) {
-        // A throttle names its own wait; honour it (capped) before backing off.
         const after = Number(res.headers.get('retry-after'));
         throw Object.assign(new Error(`HTTP ${res.status}`), {
           waitMs: Number.isFinite(after) && after > 0 ? Math.min(after, 60) * 1000 : undefined,
@@ -185,9 +145,8 @@ async function main(): Promise<void> {
       }
     }
   };
-  // Workers drain a queue the others extend. A worker that finds it empty
-  // stops even while another is still fetching; the last one left drains what
-  // it pushes itself, so no page is lost, only parallelism at the tail.
+  // A worker that finds the queue empty exits; the one still fetching drains what it pushes, so no
+  // page is lost.
   await Promise.all(Array.from({ length: CONCURRENCY }, worker));
   if (queue.length > 0) throw new Error(`${queue.length} pages left unfetched`);
   if (unknown.length > 0) {

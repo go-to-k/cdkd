@@ -1,20 +1,3 @@
-/**
- * go-to-k/cdkd#8427 / #8428: drift's write-only handling over EVERY registry
- * type's write-only paths (the committed snapshot), nested and under lists
- * included. For each type a template holding a sentinel at every write-only
- * position, and a read holding the same containers without them:
- * - a Cloud Control comparison's baseline (`withoutUnreadWriteOnlyLeaves`)
- *   equals the read and holds no sentinel, so nothing drifts and `--json`
- *   prints none;
- * - an SDK revert whose provider declares the nested positions unreadable
- *   names every top-level key holding one (`sdkRevertFillPaths`,
- *   `sdkRevertWriteOnlyNames`) and fills each on BOTH sides
- *   (`withWriteOnlyGapsFilled`).
- * And every SDK-registered type's nested write-only path is DECIDED: its provider
- * declares it unreadable (`getDriftUnknownPaths`, so it leaves both comparison
- * sides and a revert fills it), or it is in the shrink-only list of paths an
- * SDK read compares, so a new type or path fails until someone decides it.
- */
 import { describe, expect, it } from 'vite-plus/test';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import {
@@ -30,7 +13,6 @@ const SENTINEL = 'wo-sentinel-8427';
 type Bag = Record<string, unknown>;
 type Paths = ReadonlyArray<readonly string[]>;
 
-/** The containers of every path, a sentinel leaf at each of `leafPaths` (`true`: all). */
 function build(paths: Paths, leafPaths: boolean | Paths): Bag {
   const root: Bag = {};
   for (const path of paths) {
@@ -40,7 +22,6 @@ function build(paths: Paths, leafPaths: boolean | Paths): Bag {
       const segment = path[i]!;
       const last = i === path.length - 1;
       if (segment === '*') {
-        // A one-element list: its element is the container below.
         const list = node as unknown[];
         if (last) {
           if (leaves && list.length === 0) list.push(SENTINEL);
@@ -62,7 +43,6 @@ function build(paths: Paths, leafPaths: boolean | Paths): Bag {
   return root;
 }
 
-/** Each type's paths, and the leaves among them (a strict prefix of another names a container). */
 const population = [...WRITE_ONLY_PATHS_SNAPSHOT]
   .filter(([, paths]) => paths.length > 0)
   .map(([type, paths]) => {
@@ -73,14 +53,10 @@ const population = [...WRITE_ONLY_PATHS_SNAPSHOT]
   });
 
 /**
- * SDK-registered types' nested write-only paths their read is compared on, as
- * before go-to-k/cdkd#8428, and a revert never fills: the provider declares
- * none of them, nor a container of one, unreadable.
- * SHRINK-ONLY: a path leaves when its provider declares it (or its read is
- * shown to return it, then say so here); a new one is decided, not appended.
+ * SHRINK-ONLY: nested write-only paths an SDK read compares; decide a new one, do not append it
+ * here.
  */
 const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
-  // The read returns the member, same key (audited for go-to-k/cdkd#8428).
   'AWS::EC2::VPC VpcEncryptionControl.EgressOnlyInternetGatewayExclusion',
   'AWS::EC2::VPC VpcEncryptionControl.ElasticFileSystemExclusion',
   'AWS::EC2::VPC VpcEncryptionControl.InternetGatewayExclusion',
@@ -113,21 +89,16 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig',
   'AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.SecretsManagerConfiguration',
   'AWS::Lambda::Function Code.ImageUri',
-  // go-to-k/cdkd#8454: GetFunction returns a ZIP function's source key; a
-  // revert of it sends the template's code source or is refused pre-write.
   'AWS::Lambda::Function Code.SourceKMSKeyArn',
   'AWS::Lambda::Function SnapStart.ApplyOn',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.ExpiredObjectDeleteMarker',
   'AWS::S3::Bucket ReplicationConfiguration.Rules.*.Prefix',
-  // A legacy spelling the read reports in its current one (a peer group's id, the plural / object lifecycle forms): declared unreadable it would be filled beside that one.
+  // Legacy spellings the read reports in current form; declared unreadable, they would be filled
+  // beside the current one.
   'AWS::EC2::SecurityGroup SecurityGroupIngress.*.SourceSecurityGroupName',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionExpirationInDays',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionTransition',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.Transition',
-  // go-to-k/cdkd#8439: the read returns the block (type, secret ARN, KMS key);
-  // its credential members are in no read and the provider's
-  // canonicalizeDriftProperties leaves them out of both sides, never filled:
-  // a revert keeps the credential AWS stores rather than replaying one.
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.AuthenticationType',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.BasicAuthenticationCredentials',
@@ -135,23 +106,12 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.KmsKeyArn',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials',
-  // go-to-k/cdkd#8457: a Glue view. The read returns `SubObjects` and a SPARK
-  // representation's SQL; the provider's canonicalizeDriftProperties leaves
-  // any other representation's SQL (stored rewritten) and every
-  // `ValidationConnection` (never read) out of both sides, and a revert never
-  // sends them: it keeps an unchanged view and refuses a changed one.
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ValidationConnection',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',
   'AWS::Glue::Table TableInput.ViewDefinition.SubObjects',
-  // go-to-k/cdkd#8510: DescribeCertificate returns each validation entry but
-  // never its zone; the provider's canonicalizeDriftPair strips it from the
-  // baseline (the read never holds it), and a revert never fills it: ACM's
-  // update never sends the list, and refuses a changed one.
   'AWS::CertificateManager::Certificate DomainValidationOptions.*.HostedZoneId',
-  // go-to-k/cdkd#8458: the Snowflake description returns it, and the read maps it.
   'AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration',
-  // Unhandled by design on the SDK provider (`unhandledByDesign`): a resource declaring the container is routed through Cloud Control, whose schema lookup covers it.
   'AWS::ApiGatewayV2::Api BodyS3Location.Bucket',
   'AWS::ApiGatewayV2::Api BodyS3Location.Etag',
   'AWS::ApiGatewayV2::Api BodyS3Location.Key',
@@ -192,7 +152,6 @@ describe('write-only positions across the registry snapshot (go-to-k/cdkd#8427, 
       for (const path of listPaths) {
         const row = `${type} ${path.join('.')}`;
         const dotted = path.join('.');
-        // Declared: the path itself, or a container of it (`KerberosAttributes`).
         if ([...unknown].some((u) => dotted === u || dotted.startsWith(`${u}.`))) declared.push(row);
         else if (SDK_NESTED_WRITE_ONLY_COMPARED.has(row)) compared.add(row);
         else undecided.push(row);
@@ -224,7 +183,6 @@ describe('write-only positions across the registry snapshot (go-to-k/cdkd#8427, 
       expect(baseline).toEqual(read);
       expect(JSON.stringify(baseline)).not.toContain(SENTINEL);
 
-      // An SDK revert whose provider declares every position unreadable.
       const fillPaths = sdkRevertFillPaths(
         leaves,
         leaves.map((p) => p.join('.'))

@@ -1,36 +1,6 @@
 #!/usr/bin/env bash
-# verify.sh — `cdkd diff` and `--require-approval` over an old copy a failed
-# deploy kept in `supersededResources` (issue #7235).
-#
-#   1. baseline deploy: role `cdkd-integ-7235-role-a`;
-#   2. rename the role (create-first replacement) plus a queue AWS refuses,
-#      deployed `--no-rollback`: the deploy fails after the replacement, and
-#      the old role stays in AWS and in `supersededResources`;
-#   3. the template without the queue (no resource change): `cdkd diff` names
-#      the old copy, `--fail` and `--fail-on=destructive` fail, `--json` marks
-#      it, and a non-interactive `--require-approval=destructive` deploy (the
-#      no-change path) refuses with the old role untouched;
-#   4. plus a description change (the change path): the same deploy refuses,
-#      then `--yes` deploys it, the plan line counts the old copy, and the old
-#      role is deleted;
-#   4b. issue #8751: rename back under `--no-rollback` with the refused queue
-#      (old copy ROLE_B kept), then revert that rename: the deploy refuses
-#      naming the holder as this
-#      stack's own old copy (never "delete it if it is yours"), and the advised
-#      `cdkd rollback` takes ROLE_B back and deletes ROLE_A;
-#   5. destroy.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -51,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -81,7 +50,6 @@ cleanup() {
   set +eu
   rm -f "${LOG}"
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # By name: a role a failed phase left may be in no state record.
   for r in "${ROLE_A}" "${ROLE_B}"; do
     aws iam delete-role --role-name "${r}" >/dev/null 2>&1 || true
   done
@@ -102,8 +70,6 @@ role_description() {
   aws iam get-role --role-name "$1" --query 'Role.Description' --output text
 }
 
-# Runs a cdkd command with stdin closed (no terminal), capturing its exit code
-# into RC and its combined output into ${LOG}.
 run_cdkd() {
   RC=0
   node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -163,14 +129,13 @@ echo "==> Phase 3: no resource change; the old copy is still a deletion"
 CDKD_TEST_UPDATE=rename run_cdkd diff "${STACK}"
 expect_rc 0 "plain diff"
 expect_log "1 old resource(s) an earlier deploy replaced, to delete: Role"
-# Sentinel: the summary line printed beside it, so a reworded line fails here.
+# Also match the neighbouring summary line, so a reworded line fails here.
 expect_log "0 to create, 0 to update, 0 to delete"
 CDKD_TEST_UPDATE=rename run_cdkd diff "${STACK}" --fail
 expect_rc 1 "diff --fail over an old copy"
 CDKD_TEST_UPDATE=rename run_cdkd diff "${STACK}" --fail-on=destructive
 expect_rc 1 "diff --fail-on=destructive over an old copy"
 expect_log "(the old copy an earlier deploy replaced) will be destroyed"
-# stdout alone is the --json payload.
 RC=0
 CDKD_TEST_UPDATE=rename node "${LOCAL_DIST}" diff "${STACK}" --json \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >"${LOG}" 2>/dev/null || RC=$?
@@ -195,9 +160,8 @@ role_description "${ROLE_A}" >/dev/null
 [ "$(role_description "${ROLE_B}")" = "old copy probe" ] || { echo "FAIL: a refused deploy changed ${ROLE_B}" >&2; exit 1; }
 CDKD_TEST_UPDATE=rename,desc run_cdkd deploy "${STACK}" --require-approval=destructive --yes
 expect_rc 0 "deploy --require-approval=destructive --yes"
-# The count is colored, so the match starts after it.
+# The count is coloured, so the match starts after it.
 expect_log " old resource(s) an earlier deploy replaced to delete"
-# Sentinel: the same line's fixed prefix.
 expect_log "to update, "
 [ "$(role_description "${ROLE_B}")" = "old copy probe v2" ] || { echo "FAIL: description did not reach AWS" >&2; exit 1; }
 assert_gone "old copy ${ROLE_A} survived the approved deploy" \
@@ -213,9 +177,6 @@ if [ "${RC}" = "0" ]; then
 fi
 expect_log "was not deleted: the deploy failed first"
 [ "$(superseded_ids)" = "${ROLE_B}" ] || { echo "FAIL: state does not keep ${ROLE_B} as superseded" >&2; exit 1; }
-# The template the failed deploy started from: the role asks for ROLE_B again.
-# `cdkd diff` does not warn for an IAM role (its sent name depends on the
-# prefix flag, so the deploy may succeed); it still lists the old copy.
 CDKD_TEST_UPDATE=rename,desc run_cdkd diff "${STACK}"
 expect_rc 0 "diff of the reverted rename"
 expect_log "1 old resource(s) an earlier deploy replaced, to delete: Role"
@@ -229,12 +190,10 @@ fi
 expect_log "This stack's state keeps an old copy of this resource under that name"
 expect_log "The holder is this stack's own old copy of Role"
 expect_no_log "delete the resource holding it if it is yours"
-# Refused before applying: the rollback asks for no --revert-failed.
 expect_no_log "AWS may hold part of its update"
 role_description "${ROLE_A}" >/dev/null
 role_description "${ROLE_B}" >/dev/null
 [ "$(superseded_ids)" = "${ROLE_B}" ] || { echo "FAIL: the refused deploy changed supersededResources" >&2; exit 1; }
-# The advised way back: the rollback takes the old copy back and deletes the new one.
 run_cdkd rollback "${STACK}" --yes
 expect_rc 0 "cdkd rollback after the refused revert"
 role_description "${ROLE_B}" >/dev/null

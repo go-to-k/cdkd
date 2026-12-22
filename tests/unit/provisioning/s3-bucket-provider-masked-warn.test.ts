@@ -1,30 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
-/**
- * Issue #2178 — the RUNTIME twin of `scripts/check-provider-secret-mask.ts` for
- * `S3BucketProvider`'s destination-shape refusals.
- *
- * `describeValue` names the offending value inside the analytics / inventory
- * `Destination` refusals, and one of its branches renders it with
- * `JSON.stringify`. A provider's `properties` bag arrives RESOLVED, so a
- * `{{resolve:secretsmanager:...}}` scalar sitting where an object was expected
- * is already PLAINTEXT by the time the refusal quotes it — and masking the
- * FINISHED message cannot recover it, because `JSON.stringify` escapes `"`,
- * `\` and newlines out of the line the mask would search.
- *
- * WHY THIS FILE EXISTS ALONGSIDE THE STATIC CRITIC. The critic goes green the
- * moment the stringified expression is wrapped in something typed as a masker
- * — it cannot tell a REAL masker threaded from `context?.maskSecrets` from a
- * decorative parameter nothing ever passes. These cases drive the provider's
- * public `create()` / `update()` with a real `SecretMasker` on the context and
- * assert over the text that actually comes out, so a masker that stops being
- * threaded fails here even while the critic still passes.
- *
- * The UNMASKED control is load-bearing in the other direction: without it, a
- * refusal that stopped naming the value at all would pass the masked case
- * vacuously.
- */
-
 const { mockSend, childLogger } = vi.hoisted(() => ({
   mockSend: vi.fn(),
   childLogger: {
@@ -36,8 +11,6 @@ const { mockSend, childLogger } = vi.hoisted(() => ({
   },
 }));
 
-// CreateBucket goes through its own S3Client (issue #4639); forward it to the
-// shared double below.
 vi.mock('@aws-sdk/client-s3', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aws-sdk/client-s3')>()),
   ...(await import('./s3-create-client-forward.js')).forwardedS3Client(),
@@ -69,12 +42,6 @@ import {
   type RecordedSecretValues,
 } from '../../../src/deployment/secret-redaction.js';
 
-/**
- * Every send answers `{}`, except the us-east-1 create pre-flight's
- * `GetBucketLocation`, which finds no bucket: a bucket the pre-flight finds
- * under an explicit `BucketName` is refused as already held
- * (go-to-k/cdkd#4684).
- */
 function sendAnsweringNoBucket(cmd: unknown): Promise<unknown> {
   if ((cmd as { constructor: { name: string } }).constructor.name === 'GetBucketLocationCommand') {
     return Promise.reject(
@@ -90,21 +57,12 @@ function sendAnsweringNoBucket(cmd: unknown): Promise<unknown> {
 const RESOURCE_TYPE = 'AWS::S3::Bucket';
 const BUCKET = 'analytics-source-bucket';
 
-/**
- * Distinctive and comfortably over `MIN_NEEDLE_LENGTH`, so the substring arm of
- * `maskSecretsInText` cannot decline it for being too short — the failure this
- * whole contract exists to avoid is a needle that survives BECAUSE the finished
- * message was longer than it.
- */
+/** Must exceed MIN_NEEDLE_LENGTH, or substring masking declines it. */
 const SECRET_PLAINTEXT = 's3-2178-destination-plaintext';
 
 /**
- * The ORDER probe. This value carries a `"` and a newline, so `JSON.stringify`
- * escapes it into a form that no longer CONTAINS the needle — a mask applied to
- * the finished message therefore cannot find it, while `maskDeep` run on the
- * value first replaces the whole leaf. Without a case like this, masking after
- * the stringify passes every assertion above, because an alphanumeric secret
- * survives `JSON.stringify` unchanged and the substring arm still matches it.
+ * Keep the quote and newline: JSON.stringify escapes them, so only this value catches masking
+ * applied after the stringify.
  */
 const SECRET_WITH_ESCAPES = 's3-2178 "quoted" and\nnewlined plaintext';
 
@@ -116,7 +74,6 @@ function masker(): (text: string) => string {
   return createSecretMasker(bag);
 }
 
-/** An inventory configuration whose `Destination` is whatever the case supplies. */
 function inventoryProps(destination: unknown): Record<string, unknown> {
   return {
     BucketName: BUCKET,
@@ -126,7 +83,6 @@ function inventoryProps(destination: unknown): Record<string, unknown> {
   };
 }
 
-/** An analytics configuration whose `Destination` is whatever the case supplies. */
 function analyticsProps(destination: unknown): Record<string, unknown> {
   return {
     BucketName: BUCKET,
@@ -150,7 +106,6 @@ async function refusalFrom(drive: () => Promise<unknown>): Promise<string> {
   throw new Error('expected the destination-shape guard to refuse, but it did not');
 }
 
-/** Every warning the drive emitted, joined so a case can search across them. */
 function warnings(): string {
   return childLogger.warn.mock.calls.map((c) => String(c[0])).join('\n---\n');
 }
@@ -178,9 +133,6 @@ describe('create(): the destination refusal masks a resolved secret (issue #2178
   });
 
   it('masks the same branch on the ANALYTICS applier, not only the inventory one', async () => {
-    // The two appliers are separate methods that each thread the masker into
-    // `resolveS3BucketDestination` on their own; a fix applied to one leaves
-    // the other leaking, which is exactly how this class of gap survives.
     const message = await refusalFrom(() =>
       provider.create('B', RESOURCE_TYPE, analyticsProps(SECRET_PLAINTEXT), {
         maskSecrets: masker(),
@@ -192,9 +144,6 @@ describe('create(): the destination refusal masks a resolved secret (issue #2178
   });
 
   it('masks BEFORE the stringify, so an escapable secret is still caught', async () => {
-    // The whole reason `.claude/rules/provider-masking.md` says PRE-stringify:
-    // move the mask to the finished message and this case leaks while every
-    // other one in this file still passes.
     const message = await refusalFrom(() =>
       provider.create('B', RESOURCE_TYPE, inventoryProps(SECRET_WITH_ESCAPES), {
         maskSecrets: masker(),
@@ -218,9 +167,6 @@ describe('create(): the destination refusal masks a resolved secret (issue #2178
   });
 
   it('CONTROL: with no masker on the context the value is still named verbatim', async () => {
-    // Proves the masked cases above are not passing because the refusal
-    // stopped quoting the value, and pins the back-compatible contract of the
-    // identity default: absent masker means unmasked, not silently changed.
     const message = await refusalFrom(() =>
       provider.create('B', RESOURCE_TYPE, inventoryProps(SECRET_PLAINTEXT))
     );
@@ -231,11 +177,6 @@ describe('create(): the destination refusal masks a resolved secret (issue #2178
 
 describe('update(): the WARN-only twin of the same refusal is masked too', () => {
   it('masks the value in the warning the update path logs', async () => {
-    // A state-borne update never throws here — `rollback-executor.ts` and
-    // `drift --revert` replay `update()` with a historical state record — so
-    // the leak surface is the LOGGED line, a different sink reached through a
-    // different call site of the same helper. (`replayingState`, the revert
-    // arms' flag: since issue #3740 a template-path update refuses instead.)
     await provider.update(
       'B',
       BUCKET,
@@ -280,12 +221,6 @@ describe('update(): the WARN-only twin of the same refusal is masked too', () =>
   });
 });
 
-/**
- * Issue #3740: a TEMPLATE-path update now REFUSES the malformed destination in
- * a pre-flight (`applySubConfigDiffs` on `noWriteProbe()`), so the refusal is a
- * THROWN message rather than a warning. The masker must reach that probe run
- * through the update's `context`, or the thrown text carries the plaintext.
- */
 describe('update() on the template path: the thrown pre-flight refusal masks a resolved secret (issue #3740)', () => {
   it.each([
     ['inventory', inventoryProps],

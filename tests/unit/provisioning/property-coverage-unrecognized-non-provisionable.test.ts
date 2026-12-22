@@ -1,16 +1,5 @@
-/**
- * Issue #3713: `findRoutableUnrecognizedProperties` refuses to route a type
- * Cloud Control has no handlers for (`NON_PROVISIONABLE`) even when the
- * generated coverage table still calls it routable — the mid-transition window
- * where the Tier 3 regen has not run yet. No shipped type sits in that window
- * (every registered NON_PROVISIONABLE type is in
- * `SDK_PROVIDER_NON_PROVISIONABLE_TYPES`, #3871), so the arm is reachable only
- * by mocking the lookup, which is file-scoped in Vitest and so lives in its own
- * file.
- */
 import { describe, it, expect, vi } from 'vite-plus/test';
 
-/** A type the coverage table calls routable, pretended NON_PROVISIONABLE below. */
 const FLAGGED = vi.hoisted(() => ({ type: '' }));
 
 vi.mock('../../../src/provisioning/unsupported-types.js', async (importOriginal) => {
@@ -19,8 +8,7 @@ vi.mock('../../../src/provisioning/unsupported-types.js', async (importOriginal)
     ...actual,
     isNonProvisionable: (resourceType: string) =>
       resourceType === FLAGGED.type || actual.isNonProvisionable(resourceType),
-    // The predicate the route reads calls the module's own isNonProvisionable,
-    // which the override above cannot reach, so it is overridden alike.
+    // The module's hasNoCloudControlHandlers calls its own isNonProvisionable, so override both.
     hasNoCloudControlHandlers: (resourceType: string) =>
       resourceType === FLAGGED.type || actual.hasNoCloudControlHandlers(resourceType),
   };
@@ -35,7 +23,6 @@ import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.
 
 const UNKNOWN_PROP = 'CdkdTotallyNewPropertyFromTheFuture';
 
-/** Two routable Tier 1 types: one to flag, one as the unflagged control. */
 function pickRoutablePair(): [string, string] {
   const routable = [...PROPERTY_COVERAGE_BY_TYPE]
     .filter(([type, cov]) => !cov.ccRouteUnavailable && !isNonProvisionable(type))
@@ -52,8 +39,6 @@ describe('findRoutableUnrecognizedProperties on a NON_PROVISIONABLE type (#3713)
     expect(PROPERTY_COVERAGE_BY_TYPE.get(flagged)?.ccRouteUnavailable).toBe(false);
     expect(isNonProvisionable(flagged)).toBe(true);
     expect(findRoutableUnrecognizedProperties(flagged, { [UNKNOWN_PROP]: 1 }, new Set())).toEqual([]);
-    // Control: an unflagged routable type still routes the same bag, so the
-    // mock did not simply break the predicate.
     expect(findRoutableUnrecognizedProperties(control, { [UNKNOWN_PROP]: 1 }, new Set())).toEqual([
       UNKNOWN_PROP,
     ]);

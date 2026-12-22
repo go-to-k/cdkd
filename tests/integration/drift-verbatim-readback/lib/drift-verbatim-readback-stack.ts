@@ -8,31 +8,6 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
 /**
- * Template-only drift baseline probe for go-to-k/cdkd#6624 and #6627.
- *
- * Every resource policy here is written with an OBJECT-form `Statement` and no
- * `Version` / `Id` / `Sid`, so a key the service adds on its own shows in the
- * readback as a key the template never submitted. verify.sh records each
- * resource's deploy-time readback (`observedProperties`) beside its template
- * properties.
- *
- * - #6624: one resource policy per service (S3, SQS, SNS, KMS, Secrets
- *   Manager; ECR's readback carries no repository policy, so it is not
- *   here) and the Cloud Control-routed IAM inline policies (RolePolicy,
- *   UserPolicy, GroupPolicy), plus an `AWS::IAM::Policy` and an
- *   `AWS::IAM::ManagedPolicy` attaching to the same principals.
- * - #6627: a role, a user and a group that declare no `ManagedPolicyArns`,
- *   `PermissionsBoundary` or `Policies` (the Bare* principals), so the readback
- *   shows which of those keys AWS fills on its own. The Sibling* principals
- *   are the ones the inline and managed policies above attach to, so their
- *   readback shows what a sibling's write looks like on the principal; an
- *   `AWS::IAM::UserToGroupAddition` adds the Sibling user to the Sibling group.
- *   verify.sh grants each principal members out of band on both baselines and
- *   checks that `drift --revert` removes exactly those, keeping the siblings'.
- *
- * Each `Deny` names an action nothing in the deploy / drift / destroy path
- * calls, so the policies cannot lock the fixture out of its own teardown.
- *
  * covers: AWS::S3::BucketPolicy
  * covers: AWS::SQS::QueuePolicy
  * covers: AWS::SNS::TopicPolicy
@@ -54,12 +29,10 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
     super(scope, id, props);
 
     const root = { AWS: `arn:${cdk.Aws.PARTITION}:iam::${cdk.Aws.ACCOUNT_ID}:root` };
-    // No `Version`: the documents CDK's L2s emit carry one, and earlier runs
-    // of this fixture measured those. Without it, a `Version` the service
-    // filled in on its own would show here as phantom drift.
+    // Omit `Version` on purpose: if the service fills one in on its own, it shows here as phantom
+    // drift.
     const doc = (statement: Record<string, unknown>) => ({ Statement: statement });
 
-    // --- #6624: service resource policies -------------------------------
     const bucket = new s3.CfnBucket(this, 'ProbeBucket', {
       bucketName: `cdkd-dvr-${cdk.Aws.ACCOUNT_ID}-${cdk.Aws.REGION}`,
     });
@@ -97,8 +70,7 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
       }),
     });
 
-    // A key policy must keep the account's own access, so this one is the
-    // single root `Allow` (object form) rather than a `Deny`.
+    // A key policy must keep the account's own access, so this is a root `Allow`, not a `Deny`.
     const key = new kms.CfnKey(this, 'ProbeKey', {
       pendingWindowInDays: 7,
       keyPolicy: doc({
@@ -109,8 +81,7 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
       }),
     });
     key.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
-    // A deterministic name, so verify.sh's cleanup can find the key after a
-    // run that died with no state record.
+    // Deterministic name so verify.sh cleanup can find the key when no state record exists.
     new kms.CfnAlias(this, 'ProbeKeyAlias', {
       aliasName: 'alias/cdkd-dvr-key',
       targetKeyId: key.ref,
@@ -131,7 +102,6 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
       }),
     });
 
-    // --- #6624: IAM inline / attached policies on the Sibling* principals --
     const trust = doc({
       Effect: 'Allow',
       Principal: { Service: 'lambda.amazonaws.com' },
@@ -177,8 +147,7 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
       roles: [siblingRole.ref],
       users: [siblingUser.ref],
       groups: [siblingGroup.ref],
-      // IAM refuses a managed policy without `Version`
-      // (MalformedPolicyDocument); its readback was measured with one.
+      // IAM refuses a managed policy without `Version` (MalformedPolicyDocument).
       policyDocument: { Version: '2012-10-17', ...denyLegalHold },
     });
     new iam.CfnUserToGroupAddition(this, 'ProbeUserToGroupAddition', {
@@ -186,7 +155,6 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
       users: [siblingUser.ref],
     });
 
-    // --- #6627: principals declaring no attachment-class key ---------------
     new iam.CfnRole(this, 'BareRole', {
       roleName: 'cdkd-dvr-bare-role',
       assumeRolePolicyDocument: trust,

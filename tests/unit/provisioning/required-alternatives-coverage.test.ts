@@ -1,15 +1,3 @@
-/**
- * Population check for the member-alternatives pre-flight (issue #7942).
- *
- * Every `oneOf` / `anyOf` of member alternatives in a registered type's schema
- * (the fixtures' `requiredAlternatives` section, plus `orphanRequiredAlternatives`
- * under definitions no property reaches (#7953), captured by
- * `scripts/refresh-cfn-schemas.mjs`) must be either a measured rule of
- * `REQUIRED_ALTERNATIVES` with the schema's exact arms, or listed below as
- * measured NOT enforced. A schema refresh that adds one fails here until it is
- * measured, so a new instance cannot slip through as a silently forwarded or
- * dropped block.
- */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +10,6 @@ interface Fixture {
   resourceType?: string;
   nestedPropertyPaths?: Record<string, string[]>;
   requiredAlternatives?: Record<string, { kind: 'oneOf' | 'anyOf'; arms: string[][] }>;
-  /** Keyed `<Definition>.<path>`: a template path only where a rule was measured there. */
   orphanRequiredAlternatives?: Record<string, { kind: 'oneOf' | 'anyOf'; arms: string[][] }>;
 }
 
@@ -42,8 +29,8 @@ const schemaRows = fixtures.flatMap((fixture) =>
 );
 
 /**
- * Schema alternatives CloudFormation was measured NOT to enforce: the
- * none-case CREATE change set passed early validation (#7942, us-west-2).
+ * Add only alternatives measured NOT enforced: a CREATE change set with none passes early
+ * validation.
  */
 const NOT_ENFORCED: ReadonlyMap<string, string> = new Map([
   [
@@ -52,10 +39,6 @@ const NOT_ENFORCED: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
-/**
- * Measured rules with no schema combinator behind them: the schema states the
- * constraint only in prose. Each is fenced against the fixture's paths below.
- */
 const NOT_IN_SCHEMA: ReadonlySet<string> = new Set([
   'AWS::AutoScaling::AutoScalingGroup LaunchTemplate',
   'AWS::AutoScaling::AutoScalingGroup MixedInstancesPolicy.LaunchTemplate.LaunchTemplateSpecification',
@@ -70,9 +53,6 @@ const key = (row: { resourceType: string; path: string }): string =>
 
 describe('required-alternatives coverage', () => {
   it('captures the schema population it was measured on (floor)', () => {
-    // 24 combinators across 10 types at capture time (2026-12-10), one of
-    // them under an orphan definition (#7953). A drop means the capture
-    // broke, not that the schemas changed.
     expect(schemaRows.length).toBeGreaterThanOrEqual(24);
     expect(
       fixtures.some((f) => Object.keys(f.orphanRequiredAlternatives ?? {}).length > 0)
@@ -92,7 +72,6 @@ describe('required-alternatives coverage', () => {
         continue;
       }
       expect(rule.arms, key(row)).toEqual(row.arms);
-      // `anyOf` permits several arms; only a `oneOf` may refuse them.
       if (row.kind === 'anyOf') expect(rule.refuseSeveral, key(row)).toBe(false);
     }
     expect(unclassified).toEqual([]);
@@ -104,7 +83,6 @@ describe('required-alternatives coverage', () => {
       .map(key)
       .filter((row) => !schemaKeys.has(row) && !NOT_IN_SCHEMA.has(row));
     expect(orphans).toEqual([]);
-    // Every NOT_IN_SCHEMA entry is still a table rule.
     expect([...NOT_IN_SCHEMA].filter((row) => !tableRows.some((r) => key(r) === row))).toEqual(
       []
     );

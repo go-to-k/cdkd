@@ -3,7 +3,6 @@ import * as servicecatalog from 'aws-cdk-lib/aws-servicecatalog';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
-/** The product's template: one SQS queue, never deployed by this stack. */
 class QueueProduct extends servicecatalog.ProductStack {
   constructor(scope: Construct, id: string, retentionSeconds: number) {
     super(scope, id);
@@ -12,17 +11,6 @@ class QueueProduct extends servicecatalog.ProductStack {
 }
 
 /**
- * A Service Catalog product built from a `ProductStack` (issue #8027).
- *
- * aws-cdk-lib writes the product's template as a `<id>.product.template.json`
- * FILE ASSET, and Service Catalog reads it from S3 through
- * `ProvisioningArtifactParameters[].Info.LoadTemplateFromURL`. cdkd used to
- * treat every `.template.json` asset as a template it deploys itself and never
- * uploaded it, so the product's create failed with "Invalid templateBody".
- *
- * `CDKD_TEST_UPDATE=true` adds a second version (`v2`) from a second
- * ProductStack, whose template is a NEW asset published on the update.
- *
  * covers: AWS::ServiceCatalog::Portfolio
  * covers: AWS::ServiceCatalog::CloudFormationProduct
  * covers: AWS::ServiceCatalog::PortfolioProductAssociation
@@ -63,7 +51,7 @@ export class ServicecatalogProductStackStack extends cdk.Stack {
     });
     const cfnProduct = product.node.defaultChild as cdk.CfnResource;
     cfnProduct.overrideLogicalId('Product');
-    // #8310: omit both request options when adding the second version.
+    // The update must omit both request options.
     if (!update) {
       cfnProduct.addPropertyOverride('AcceptLanguage', 'jp');
       cfnProduct.addPropertyOverride('ReplaceProvisioningArtifacts', true);

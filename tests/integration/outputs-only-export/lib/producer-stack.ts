@@ -3,16 +3,6 @@ import { Construct } from 'constructs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 
 export interface ProducerStackProps extends cdk.StackProps {
-  /**
-   * When true, the stack adds a `CfnOutput` with an `Export.Name` carrying
-   * the bucket ARN. When false, the stack has the SAME resources but NO
-   * output/export.
-   *
-   * Flipping this from false → true between two deploys produces an
-   * Outputs-only change (the bucket resource is identical; only the
-   * template's Outputs section gains an entry) — exactly the #875 case
-   * where the no-op resource diff must still persist the new export.
-   */
   readonly exportArn: boolean;
 }
 

@@ -7,26 +7,6 @@ import {
   PHYSICAL_ID_ATTRIBUTES,
 } from '../../../src/deployment/intrinsic-resolver/getatt-refusals.js';
 
-/**
- * go-to-k/cdkd#8241: the identifier members `guardedPhysicalIdFallback` serves
- * as the physical id (the #6280 identifier rule), held to the whole SDK-backed
- * population rather than to the types someone measured.
- *
- * `scripts/gen-sdk-attr-coverage.ts` derives the list from every SDK-backed
- * type's committed schema (`primaryIdentifier` ∩ top-level `readOnlyProperties`)
- * minus what a provider records, a resolver arm builds, the measured
- * `PHYSICAL_ID_ATTRIBUTES` / `CFN_REJECTED_GETATT_ATTRIBUTES`, and the types of
- * `IDENTIFIER_NOT_PHYSICAL_ID_TYPES`. CI regenerates it (`gen:all-matrices`),
- * so a schema refresh or a provider change that adds an entry lands here, and
- * `audit:sdk-attr-coverage:check` (which the schema refresh runs) fails on the
- * same entries (`findServedIdentifierGaps`).
- *
- * A MULTI-member identifier never passes: cdkd's physical id cannot be one
- * member alone (`AWS::EC2::Route` served `<routeTableId>|<destination>` as its
- * `CidrBlock`). A single-member one is a line of {@link BASELINE_FILE} until
- * measured; that file only shrinks.
- */
-
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/getatt-served-identifier-unmeasured-baseline.txt';
@@ -55,9 +35,7 @@ const baseline = readFileSync(resolve(REPO, BASELINE_FILE), 'utf8')
 
 describe('GetAtt identifier attributes served as the physical id (#8241)', () => {
   it('the generated list is present over a non-trivial input population', () => {
-    // A floor on the INPUT, so a generator change that classifies nothing
-    // cannot pass as "no entry lacks a verdict", while the last measured
-    // entry can still leave the list.
+    // The floor is on the input count, not the served list, so that list may become empty.
     expect(Array.isArray(served)).toBe(true);
     expect(REPORT.summary.classifiedCount).toBeGreaterThanOrEqual(100);
   });

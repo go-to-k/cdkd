@@ -48,12 +48,6 @@ import { KMSProvider } from '../../../src/provisioning/providers/kms-provider.js
 const KEY_ID = 'abcd-1234';
 const ALIAS_NAME = 'alias/my-key';
 
-/**
- * Mutating SDK commands the round-trip test verifies do NOT fire when
- * state == AWS. Any of these in mock.calls means the diff logic
- * misclassified an "equal" snapshot as a change — the load-bearing bug
- * `cdkd drift --revert` exposes via observed-property round-trip.
- */
 const MUTATING_COMMANDS = [
   EnableKeyRotationCommand,
   DisableKeyRotationCommand,
@@ -82,13 +76,6 @@ describe('KMSProvider read-update round-trip', () => {
   });
 
   it('symmetric key no-drift round-trip is a logical no-op (zero mutating SDK calls)', async () => {
-    // State == AWS implies update() must make no AWS-side mutations.
-    // The snapshot mirrors what readCurrentState produces for a
-    // SYMMETRIC_DEFAULT key: Description always-emitted ('' on no
-    // description), KeySpec / KeyUsage / Enabled / MultiRegion / Origin
-    // surfaced from DescribeKey, Tags always-emitted as []. KeyPolicy /
-    // EnableKeyRotation / RotationPeriodInDays are NOT in the snapshot
-    // because they are declared in getDriftUnknownPaths.
     const observed = {
       Description: 'my key',
       KeySpec: 'SYMMETRIC_DEFAULT',
@@ -105,11 +92,6 @@ describe('KMSProvider read-update round-trip', () => {
   });
 
   it('symmetric key with empty description and no tags round-trips with zero mutating calls', async () => {
-    // The minimum-shape AWS response: Description '' (always-emit), no
-    // user tags (Tags: []). Truthy-gate regression on Description ('')
-    // would silently drop the empty string and look correct here, so
-    // this test pairs with the "drift --revert push '' explicitly" case
-    // — but the load-bearing assertion is "no mutating call when equal".
     const observed = {
       Description: '',
       KeySpec: 'SYMMETRIC_DEFAULT',
@@ -126,15 +108,6 @@ describe('KMSProvider read-update round-trip', () => {
   });
 
   it('asymmetric key round-trip does NOT push EnableKeyRotation (Class 1 — invalid for non-SYMMETRIC_DEFAULT)', async () => {
-    // Mechanical guard for Class 1 placeholder regression on
-    // EnableKeyRotation, which AWS rejects on asymmetric keys
-    // ("UnsupportedOperationException: Key rotation is not supported
-    // for asymmetric KMS keys"). readCurrentState must NOT emit it as
-    // an always-on placeholder — and getDriftUnknownPaths must keep it
-    // out of the round-trip diff. Either way EnableKeyRotation /
-    // DisableKeyRotation must NEVER fire on an asymmetric snapshot.
-    //
-    // See docs/provider-rules.md#readcurrentstate-for-drift-detection for the Class 1 rationale.
     const observed = {
       Description: 'asymmetric signing key',
       KeySpec: 'RSA_2048',
@@ -143,9 +116,6 @@ describe('KMSProvider read-update round-trip', () => {
       MultiRegion: false,
       Origin: 'AWS_KMS',
       Tags: [] as Array<{ Key: string; Value: string }>,
-      // EnableKeyRotation absent (correct: getDriftUnknownPaths
-      // declares it as unreadable, so observedProperties never carries
-      // it on round-trip).
     };
 
     await provider.update('K', KEY_ID, 'AWS::KMS::Key', observed, observed);
@@ -159,12 +129,6 @@ describe('KMSProvider read-update round-trip', () => {
   });
 
   it('alias no-drift round-trip on identical TargetKeyId still performs UpdateAlias (no diff path in updateAlias)', async () => {
-    // updateAlias does NOT diff old vs new — it always sends
-    // UpdateAlias. That's the documented contract for this provider
-    // (Alias has only one mutable field; the API call is cheap). This
-    // test pins the contract so a future "skip if no diff"
-    // optimization can't silently regress drift --revert correctness
-    // for aliases.
     const observed = {
       AliasName: ALIAS_NAME,
       TargetKeyId: KEY_ID,
@@ -186,12 +150,6 @@ describe('KMSProvider read-update round-trip', () => {
 
 describe('KMSProvider.getDriftUnknownPaths', () => {
   it('declares only create/delete-time-only AWS::KMS::Key paths as drift-unknown', () => {
-    // KeyPolicy / EnableKeyRotation / RotationPeriodInDays are now read
-    // by readCurrentState (GetKeyPolicy / GetKeyRotationStatus). Only
-    // BypassPolicyLockoutSafetyCheck / PendingWindowInDays remain — both
-    // are create / delete-time-only inputs not visible via DescribeKey,
-    // so without this declaration any user who templates them would see
-    // guaranteed false drift on every clean run.
     const provider = new KMSProvider();
     expect(provider.getDriftUnknownPaths('AWS::KMS::Key')).toEqual([
       'BypassPolicyLockoutSafetyCheck',

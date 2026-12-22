@@ -1,28 +1,6 @@
 #!/usr/bin/env bash
-#
-# run-benchmark.sh - Compare cdkd vs CloudFormation deployment speed
-#
-# Usage:
-#   ./tests/benchmark/run-benchmark.sh [scenario]
-#
-# Scenarios:
-#   bench-sdk    - 5 resources, all served by cdkd SDK providers (default)
-#   bench-ccapi  - 5 resources, all fall through to Cloud Control API
-#   basic        - single S3 bucket (legacy scenario)
-#   all          - runs bench-sdk then bench-ccapi
-#
-# Environment variables:
-#   STATE_BUCKET  - S3 bucket for cdkd state (optional: auto-resolved from STS account)
-#   AWS_REGION    - AWS region (default: us-east-1)
-#   CDKD_BIN      - Path to cdkd binary (default: ./dist/cli.js)
-#   SKIP_CFN      - Set to "true" to skip CloudFormation benchmark
-#   SKIP_CDKD     - Set to "true" to skip cdkd benchmark
-#   RUNS          - Number of runs (last result is used) (default: 1)
-#
 
 set -euo pipefail
-
-# ─── Configuration ───────────────────────────────────────────────────────────
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -34,8 +12,6 @@ SKIP_CDKD="${SKIP_CDKD:-false}"
 RUNS="${RUNS:-1}"
 
 SCENARIO="${1:-bench-sdk}"
-
-# ─── Color helpers ───────────────────────────────────────────────────────────
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -50,10 +26,6 @@ warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
 err()   { echo -e "${RED}[ERROR]${NC} $*"; }
 phase() { echo -e "${CYAN}>>> $*${NC}"; }
 
-# ─── Scenario configuration ──────────────────────────────────────────────────
-
-# Resolves scenario name → (EXAMPLE_DIR, CDKD_STACK, CFN_STACK, LABEL).
-# Sets globals: EXAMPLE_DIR, CDKD_STACK, CFN_STACK, SCENARIO_LABEL.
 configure_scenario() {
   local name="$1"
   case "$name" in
@@ -84,8 +56,6 @@ configure_scenario() {
   CDK_APP="node bin/app.ts"
 }
 
-# ─── Utility functions ───────────────────────────────────────────────────────
-
 now_ms() {
   if [[ "$(uname)" == "Darwin" ]]; then
     python3 -c 'import time; print(int(time.time() * 1000))'
@@ -112,8 +82,6 @@ fmt_time() {
     python3 -c "print(f'{$ms / 1000:.1f}s')"
   fi
 }
-
-# ─── Prerequisite checks ────────────────────────────────────────────────────
 
 check_prerequisites() {
   phase "Checking prerequisites"
@@ -155,8 +123,6 @@ check_prerequisites() {
   echo ""
 }
 
-# ─── cdkd benchmark ─────────────────────────────────────────────────────────
-
 cdkd_synth() {
   local start end
   start=$(now_ms)
@@ -195,10 +161,8 @@ cdkd_destroy() {
   fi
 }
 
-# SQS refuses CreateQueue for 60s after a queue of the same name is deleted.
-# cdkd derives the queue name from the stack, so a deploy right after a destroy
-# spends that minute in retries and times AWS's cooldown instead of cdkd. The
-# CloudFormation side is unaffected: its names carry a random suffix.
+# SQS refuses reusing a queue name for 60s after delete, and cdkd's name is fixed per stack;
+# without the wait the deploy times AWS's cooldown.
 SQS_NAME_COOLDOWN_MS=65000
 LAST_CDKD_DESTROY_MS=0
 
@@ -239,8 +203,6 @@ run_cdkd_benchmark() {
 
   echo ""
 }
-
-# ─── CloudFormation benchmark ────────────────────────────────────────────────
 
 cfn_synth() {
   local start end
@@ -289,8 +251,6 @@ run_cfn_benchmark() {
 
   echo ""
 }
-
-# ─── Results output ──────────────────────────────────────────────────────────
 
 print_results() {
   local cdkd_synth_s cfn_synth_s cdkd_deploy_s cfn_deploy_s cdkd_total_s cfn_total_s
@@ -383,11 +343,6 @@ EOF
   info "Results saved to: $RESULTS_FILE"
 }
 
-# ─── Cleanup on exit ────────────────────────────────────────────────────────
-
-# Fires on any exit path (normal, set -e failure, INT, TERM, HUP). Only
-# destroys when the script exited abnormally — the happy path already
-# cleans up inside run_*_benchmark. SIGKILL cannot be trapped.
 cleanup() {
   local exit_code=$?
   if [[ $exit_code -ne 0 ]]; then
@@ -402,8 +357,6 @@ cleanup() {
 }
 
 trap cleanup EXIT
-
-# ─── Scenario run ────────────────────────────────────────────────────────────
 
 run_scenario() {
   local scenario_name="$1"
@@ -424,7 +377,6 @@ run_scenario() {
   CFN_SYNTH_MS=0
   CFN_DEPLOY_MS=0
   CFN_TOTAL_MS=0
-  # Another scenario's queue does not share this one's name.
   LAST_CDKD_DESTROY_MS=0
 
   if [[ "$SKIP_CDKD" != "true" ]]; then
@@ -447,8 +399,6 @@ run_scenario() {
     print_results
   fi
 }
-
-# ─── Main ────────────────────────────────────────────────────────────────────
 
 main() {
   local timestamp

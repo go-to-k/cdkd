@@ -1,93 +1,40 @@
 /**
- * Every place cdkd refuses or fails BECAUSE a CloudFormation A/B showed
- * CloudFormation refusing or failing the same input, with the date of that
- * measurement (go-to-k/cdkd#8006).
- *
- * A verdict like that is one measurement. When CloudFormation's handler later
- * starts accepting the input, cdkd keeps refusing what CloudFormation now
- * deploys, and nothing in a deploy notices: #6226 kept an SNS
- * `SignatureVersion` removal failing on a 2026-11-13 A/B, and by 2026-12-10
- * CloudFormation reset it to `1` (#8000). So each verdict is dated here, and
- * `.github/workflows/cfn-verdict-staleness.yml` lists the rows older than
- * {@link MAX_AGE_DAYS} in one issue every week. The re-measurement is a
- * hunt or session task; no deploy ever probes AWS for it.
- *
- * What belongs here:
- *
- * - `plan-time`: a refusal before any AWS call of the deploy (a pre-flight
- *   check, a measured `CFN_ENFORCED_*` set, a provider's refusal of a
- *   declared value before its first call). It stops a deploy before it
- *   half-applies, so it stays a refusal; a stale one refuses a template
- *   CloudFormation deploys.
- * - `runtime`: a failure cdkd keeps inside create / update / delete /
- *   rollback because CloudFormation fails there too, and whose only success
- *   would be a guess. A removal whose meaning is well defined (reset to
- *   AWS's documented default) is NOT kept as a failure because CloudFormation
- *   fails it: cdkd succeeds instead, and no row is needed.
- *
- * What does not: a refusal that holds whatever CloudFormation does — the AWS
- * API cannot do it at all, it would delete data or take over a resource cdkd
- * does not own, or it is CloudFormation template-language semantics
- * (`Fn::Select` bounds, an export in use, parameter constraints).
- *
- * Each row's `id` appears as `cfn-verdict: <id>` in a comment of `file` (under
- * `src/` or `scripts/`), at the verdict; `cfn-verdicts.test.ts` fails on a marker with no row and on a
- * row with no marker. `cfn-verdict-population-8241.test.ts` finds the sites
- * that state no such phrase: every file naming a CloudFormation refusal in an
- * identifier or literal (`CFN_REFUSED_*`, `'refuse-cfn-fails'`) carries a
- * marker or a reviewed reason. Re-measuring a row means running its `remeasure` A/B
- * and setting `measuredOn` to that day. Where CloudFormation now succeeds,
- * fix cdkd instead (as #8000 did) and delete the row with its marker.
+ * Only for failures kept because CloudFormation fails too, not ones that hold regardless (API
+ * limits, data loss, ownership, template semantics).
+ * Each row's `id` appears as `cfn-verdict: <id>` in a comment of `file`.
  */
 
-/** A dated CloudFormation verdict cdkd refuses or fails on. */
 export interface CfnVerdict {
   /** The marker id: `cfn-verdict: <id>` in a comment of {@link file}. */
   readonly id: string;
-  /** Repository path holding the marker. */
   readonly file: string;
-  /** What is refused or kept failing, and on which type. */
   readonly subject: string;
-  /** When cdkd refuses: before any AWS call, or inside the operation. */
   readonly kind: 'plan-time' | 'runtime';
   /**
-   * The day (UTC, `YYYY-MM-DD`) of the latest CloudFormation A/B this verdict
-   * rests on; `null` when no dated measurement could be found, which counts
-   * as stale until one is taken.
+   * UTC `YYYY-MM-DD` of the latest CloudFormation A/B; `null` means no dated measurement and
+   * counts as stale.
    */
   readonly measuredOn: string | null;
-  /** The issue or PR carrying that A/B. */
   readonly evidence: string;
-  /** How to measure it again: the CloudFormation template change to deploy. */
   readonly remeasure: string;
 }
 
-/** Days after which a verdict is listed for re-measurement, by kind. */
 export const MAX_AGE_DAYS: Readonly<Record<CfnVerdict['kind'], number>> = {
-  // A deploy or rollback failure is the #8000 shape, which went stale in
-  // under a month.
   runtime: 30,
-  // A plan-time refusal fails before anything is applied, and the measured
-  // sets hold hundreds of types re-measured in one campaign.
   'plan-time': 90,
 };
 
-/** The comment marker naming a row. */
 export const VERDICT_MARKER = /cfn-verdict: ([a-z0-9][a-z0-9-]*)/g;
 
-/** Whole days from `measuredOn` to `today`, both `YYYY-MM-DD`. */
 export function ageInDays(measuredOn: string, today: string): number {
   return Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${measuredOn}T00:00:00Z`)) / 86_400_000);
 }
 
-/** The rows due for re-measurement on `today`: undated, or older than their kind's limit. */
 export function staleVerdicts(rows: readonly CfnVerdict[], today: string): CfnVerdict[] {
   return rows.filter((row) => row.measuredOn === null || ageInDays(row.measuredOn, today) > MAX_AGE_DAYS[row.kind]);
 }
 
 export const CFN_VERDICTS: readonly CfnVerdict[] = [
-  // The measured pre-flight sets. One row per set: a set is re-measured as
-  // one campaign, and its doc comment names the method.
   {
     id: 'nested-required-types',
     file: 'src/provisioning/nested-required.ts',
@@ -346,7 +293,6 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     evidence: '#7921',
     remeasure: 'per `refuse` row, an UPDATE declaring that struct as `{}`',
   },
-  // Site verdicts: one row per comment-and-refusal site, sorted by file.
   {
     id: 'import-required-properties',
     file: 'src/cli/commands/import/required-properties.ts',
@@ -1171,8 +1117,6 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     evidence: '#8173',
     remeasure: 'a single-instance environment whose OperationsRole holds only AWSElasticBeanstalkService + AWSElasticBeanstalkManagedUpdatesCustomerRolePolicy (no ec2:CreateTags); expect CREATE_FAILED "The stack ... associated with environment ... is in CREATE_FAILED state"',
   },
-  // Found by the refusal-table population (go-to-k/cdkd#8241): each table was
-  // dated in its own comment but had no row.
   {
     id: 'getatt-cfn-rejected-attributes',
     file: 'src/deployment/intrinsic-resolver/getatt-refusals.ts',

@@ -4,19 +4,8 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import type { Construct } from 'constructs';
 
 /**
- * A Lambda network connector in the account's default VPC (go-to-k/cdkd#4928).
- * verify.sh looks the subnets and the default security group up and hands them
- * in, so the stack creates no VPC resource a lingering ENI could hold.
- *
- * ELASTIC_IP_TYPE declares Configuration.VpcEgressConfiguration.ElasticIpConfiguration
- * with that Type (#6567). The operator role carries the EC2 Elastic IP actions
- * a ServiceManaged connector needs: without them AWS refuses the call (measured).
- *
- * TAG_KEY / TAG_VALUE change the tag (a tags-only update: untag the old key,
- * tag the new one); a different SUBNET_IDS pair is an UpdateNetworkConnector
- * (a new version). `AssociatedComputeResourceTypes` stays fixed: AWS refuses
- * to change it on an existing connector.
- *
+ * A ServiceManaged connector needs EC2 Elastic IP actions on the operator role. AWS refuses
+ * changing AssociatedComputeResourceTypes.
  * covers: AWS::Lambda::NetworkConnector
  */
 export class LambdaNetworkConnectorStack extends cdk.Stack {
@@ -68,8 +57,8 @@ export class LambdaNetworkConnectorStack extends cdk.Stack {
       },
     });
 
-    // ROLE_ONLY=1 deploys just the role, so a following deploy creates the
-    // connector against a role whose permissions have had time to propagate.
+    // ROLE_ONLY=1 deploys just the role, so its permissions can propagate before the connector is
+    // created.
     if (process.env['ROLE_ONLY'] === '1') return;
 
     const connector = new lambda.CfnNetworkConnector(this, 'Connector', {
@@ -80,7 +69,7 @@ export class LambdaNetworkConnectorStack extends cdk.Stack {
           subnetIds: required('SUBNET_IDS').split(','),
           securityGroupIds: [required('SECURITY_GROUP_ID')],
           networkProtocol: 'IPv4',
-          // At most one type (measured: the API refuses two).
+          // The API accepts at most one type.
           associatedComputeResourceTypes: ['WebFunction'],
         },
       },
@@ -88,9 +77,6 @@ export class LambdaNetworkConnectorStack extends cdk.Stack {
     });
     // The connector's ENIs are created with the operator role's permissions.
     connector.node.addDependency(operatorRole);
-    // ELASTIC_IP_TYPE declares ElasticIpConfiguration with that Type, which cdkd
-    // sends on create and update (#6567); a later deploy without it must reset
-    // the live value to None.
     const elasticIpType = process.env['ELASTIC_IP_TYPE'];
     if (elasticIpType) {
       connector.addPropertyOverride('Configuration.VpcEgressConfiguration.ElasticIpConfiguration', {

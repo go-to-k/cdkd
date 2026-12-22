@@ -1,35 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd update of a VPC Lambda function that is still Pending (#6605).
-#
-# cdkd's create returns before the function is Active, and a VPC function stays
-# Pending for minutes. An update in that window was refused by AWS
-# ("...is currently in the following state: 'Pending'"), the retry table missed
-# the quoted wording, and the deploy failed and rolled back. cdkd now waits for
-# Active once on that refusal and resends the call.
-#
-# Phases:
-#   1. Deploy the function in two isolated subnets; assert it is in the VPC.
-#   2. Redeploy AT ONCE with CDKD_TEST_UPDATE=true (VPC removed). Assert exit 0,
-#      that cdkd took the Pending wait (otherwise the update missed the window
-#      and the run proves nothing), and that the live VpcConfig has no subnets.
-#   3. Destroy; assert the function, VPC, security group and state are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -63,7 +34,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 PHASE2_LOG="$(mktemp -t cdkd-lambda-vpc-pending.XXXXXX)"
 DESTROY_LOG="$(mktemp -t cdkd-lambda-vpc-pending-destroy.XXXXXX)"
 
-# The line cdkd's update writes when AWS refused it for the Pending state.
+# Must match the line cdkd's update logs when AWS refuses it for the Pending state.
 PENDING_WAIT_LINE="is still Pending; waiting for it to be Active"
 
 fn_config() { # usage: fn_config <JMESPath query>
@@ -82,8 +53,6 @@ cleanup() {
   aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" >/dev/null 2>&1
   aws lambda delete-function --function-name "${HOOK_FN}" --region "${REGION}" >/dev/null 2>&1
   aws logs delete-log-group --log-group-name "/aws/lambda/${HOOK_FN}" --region "${REGION}" >/dev/null 2>&1
-  # A failed state destroy (a pre-#7888 binary refuses this stack) keeps the
-  # state, so a later destroy can still find the VPC, subnets and group.
   if [ "${state_destroyed}" = false ] && [ -n "${STATE_BUCKET:-}" ] &&
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
     echo "    state destroy failed: state kept for s3://${STATE_BUCKET}/${STATE_KEY}; destroy ${STACK} with a fixed cdkd" >&2
@@ -112,7 +81,6 @@ if [ ! -d node_modules ]; then npm install; fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: create the function in the VPC ---------------------------
 echo "==> Phase 1: deploy the function in two isolated subnets"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -128,7 +96,6 @@ case "${VPC_ID}" in vpc-?*) ;; *) echo "FAIL: no VPC id on ${FN} (got '${VPC_ID}
 case "${SG_ID}" in sg-?*) ;; *) echo "FAIL: no security group on ${FN} (got '${SG_ID}')" >&2; exit 1 ;; esac
 echo "    function in ${VPC_ID} (2 subnets, ${SG_ID}), State=${PHASE1_STATE}"
 
-# --- Phase 2: remove the VPC while the function is still Pending --------
 echo "==> Phase 2: redeploy at once with the VPC removed"
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose 2>&1 | tee "${PHASE2_LOG}"; then
@@ -146,9 +113,7 @@ if [ "${SUBNETS}" != "0" ]; then
 fi
 echo "    VpcConfig.SubnetIds is empty"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
-# The security group depends on HookFn, a function outside the VPC (#7888).
 if ! node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DESTROY_LOG}"; then
   if grep -q "Circular dependency detected" "${DESTROY_LOG}"; then
     echo "FAIL: destroy refused the stack on a cycle the type-based delete order added (#7888)" >&2

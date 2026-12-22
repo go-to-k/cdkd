@@ -8,19 +8,8 @@ import * as wisdom from 'aws-cdk-lib/aws-wisdom';
 import type { Construct } from 'constructs';
 
 /**
- * Three Cloud Control removals cdkd refuses at plan only while a sibling
- * keeps the refusal in force (go-to-k/cdkd#8040 batch 13). `CDKD_TEST_REMOVAL=true`
- * takes the shape a sibling lifts, which the deploy must send. The RCS
- * agent's inbound media is added by an update (`CDKD_TEST_UPDATE=true`), as
- * #8040 measured it: on the create the fresh role cannot write to the bucket
- * yet (`RESOURCE_NOT_ACCESSIBLE`).
- *
- * - RcsAgent: TwoWayMediaS3BucketName, TwoWayMediaS3KeyPrefix and
- *   TwoWayMediaS3Role removed together (each alone is refused).
- * - Bedrock Flow: Definition removed while DefinitionString is declared.
- * - Q in Connect AI guardrail: WordPolicyConfig removed while
- *   TopicPolicyConfig stays (removing the last policy is refused).
- *
+ * Add RCS inbound media by update: on create the new role can't write yet
+ * (RESOURCE_NOT_ACCESSIBLE).
  * covers: AWS::SMSVOICE::RcsAgent
  * covers: AWS::SMSVOICE::OptOutList
  * covers: AWS::Bedrock::Flow
@@ -34,7 +23,6 @@ export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
     const removal = process.env.CDKD_TEST_REMOVAL === 'true';
     const media = process.env.CDKD_TEST_UPDATE === 'true' && !removal;
 
-    // --- RcsAgent: the inbound media triple -------------------------------
     const smsRole = new iam.Role(this, 'SmsRole', {
       roleName: `cdkd-clr-sms-${suffix}`,
       assumedBy: new iam.ServicePrincipal('sms-voice.amazonaws.com'),
@@ -46,13 +34,12 @@ export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
         }),
       },
     });
-    // The agent writes a setup notification into the bucket, so it is not
-    // empty at destroy: cdkd empties a bucket carrying CDK's auto-delete tag.
+    // The agent writes into the bucket; the CDK auto-delete tag makes cdkd empty it at destroy.
     const mediaBucket = new s3.CfnBucket(this, 'MediaBucket', {
       bucketName: `cdkd-clr-media-${suffix}`,
       tags: [
         { key: 'aws-cdk:auto-delete-objects', value: 'true' },
-        // verify.sh's trap deletes the bucket only under this run's tag.
+        // verify.sh's trap deletes the bucket only when it carries this run's tag.
         { key: 'cdkd-integ-run', value: suffix },
       ],
     });
@@ -75,7 +62,6 @@ export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
           }),
     });
 
-    // --- Bedrock Flow: Definition -> DefinitionString ---------------------
     const flowRole = new iam.Role(this, 'FlowRole', {
       roleName: `cdkd-clr-flow-${suffix}`,
       assumedBy: new iam.ServicePrincipal('bedrock.amazonaws.com'),
@@ -85,10 +71,7 @@ export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
         }),
       },
     });
-    // The output node's name tells the two definitions apart in GetFlow.
-    // CloudFormation's spelling (PascalCase): DefinitionString holds "a
-    // Definition with the same schema as the Definition property". Both
-    // phases send this one shape, so only the carrying key differs.
+    // DefinitionString takes CloudFormation's PascalCase spelling; keep one shape for both phases.
     const definition = (outputNode: string) => ({
       Nodes: [
         {
@@ -121,7 +104,6 @@ export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
     });
     if (!removal) flow.addPropertyOverride('Definition', definition('OutDefinition'));
 
-    // --- Q in Connect AI guardrail: one of two policies removed -----------
     const assistant = new wisdom.CfnAssistant(this, 'Assistant', {
       name: `cdkd-clr-${suffix}`,
       type: 'AGENT',

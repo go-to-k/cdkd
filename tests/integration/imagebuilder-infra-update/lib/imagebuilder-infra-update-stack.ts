@@ -4,20 +4,6 @@ import * as imagebuilder from 'aws-cdk-lib/aws-imagebuilder';
 import type { Construct } from 'constructs';
 
 /**
- * An EC2 Image Builder infrastructure configuration WITHOUT `resourceTags`
- * (issue #6569).
- *
- * `AWS::ImageBuilder::InfrastructureConfiguration` has no SDK provider, so it
- * goes through Cloud Control, whose read model for such a configuration
- * carries `"ResourceTags": {}`. Cloud Control applies an update patch on top
- * of that model, so every update sent the empty map and
- * `UpdateInfrastructureConfiguration` refused it (`resourceTags length must
- * satisfy min_items 1`). cdkd now removes the read-back empty key.
- *
- * `CDKD_TEST_UPDATE=true` changes `instanceTypes` and
- * `terminateInstanceOnFailure` and removes `description`: all mutable, so the
- * configuration must update in place.
- *
  * covers: AWS::ImageBuilder::InfrastructureConfiguration
  * covers: AWS::ImageBuilder::DistributionConfiguration
  * covers: AWS::ImageBuilder::ImagePipeline
@@ -49,14 +35,14 @@ export class ImageBuilderInfraUpdateStack extends cdk.Stack {
       ...(updating ? {} : { description: 'cdkd integ #6569' }),
     });
 
-    // #8779: UpdateImagePipeline rejects the empty ImageTags map that
-    // Cloud Control reads for this pipeline. No build is scheduled or run.
     const recipe = new imagebuilder.CfnImageRecipe(this, 'Recipe', {
       name: `${this.stackName}-recipe`,
       version: '1.0.0',
       parentImage: `arn:${this.partition}:imagebuilder:${this.region}:aws:image/amazon-linux-2023-x86/x.x.x`,
       components: [{ componentArn: `arn:${this.partition}:imagebuilder:${this.region}:aws:component/update-linux/x.x.x` }],
     });
+    // Leave ImageTags undeclared: the empty map Cloud Control reads back, which
+    // UpdateImagePipeline rejects, is the case under test.
     new imagebuilder.CfnImagePipeline(this, 'Pipeline', {
       name: `${this.stackName}-pipeline`,
       imageRecipeArn: recipe.attrArn,
@@ -65,8 +51,8 @@ export class ImageBuilderInfraUpdateStack extends cdk.Stack {
       description: process.env.CDKD_TEST_REMOVAL === 'true' ? undefined : updating ? 'updated pipeline' : 'initial pipeline',
     });
 
-    // #8219: only one distribution has AMI tags. The other reads back
-    // AmiTags: {}, which Image Builder refuses on a description removal.
+    // Only one distribution has AMI tags: the other's read-back `AmiTags: {}` is the case under
+    // test.
     new imagebuilder.CfnDistributionConfiguration(this, 'Distribution', {
       name: `${this.stackName}-distribution`,
       ...(updating ? {} : { description: 'cdkd distribution update' }),

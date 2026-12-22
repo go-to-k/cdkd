@@ -1,41 +1,9 @@
-/**
- * WHICH resolver contexts carry `redactedAttributeReads`, and what the answer
- * costs when it is wrong (issue
- * [#2847](https://github.com/go-to-k/cdkd/issues/2847), round-4 review — found
- * independently by the code and security reviewers).
- *
- * The bag started as a pure RECORD: `noteAttributeSecrecy` pushed into it and
- * returned the value unchanged, so putting it on every context the deploy
- * engine builds cost an array nobody consulted, and `buildResolverContext` set
- * one unconditionally with a comment saying so.
- *
- * That stopped being true when `resolveRefValue` began deciding, from the bag's
- * PRESENCE, whether `refStateLookupFromResource` may SKIP a masked leaf. On the
- * deploy-internal DIFF context — which has no refusal reader — the skip fired
- * anyway: `{Ref: X}` resolved to the raw physical id and was compared against
- * the `'***'` in state. A pre-existing issue #2274 stack (a `NoEcho` value in
- * `properties.TableName`, a sibling `{Ref: Tbl}`) reported NO_CHANGE and
- * deployed clean on `main`; with the bag present it reported a spurious UPDATE
- * and then hard-failed at the provisioning refusal. Fail-closed, so never an
- * exposure — but a regression for existing users, and divergent from standalone
- * `cdkd diff`, which is bagless and still reports NO_CHANGE.
- *
- * So the bag is now supplied by the CALLER and only where a reader exists. This
- * file asserts BOTH directions, because either alone is satisfied by the wrong
- * answer: the diff resolution must serve the MASK, and a provisioning
- * resolution must still REFUSE. The observable in each case is chosen so the
- * broken behaviour is not merely absent but positively excluded — the diff case
- * pins the value served rather than "no failure happened", since a diff that
- * resolved nothing at all would satisfy that.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 
-// No real AWS client: the create-only DescribeType prefetch reads the
-// process-global client factory (see _inert-cloudformation-client.ts).
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
 );
@@ -60,11 +28,6 @@ vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 
 const TABLE_TYPE = 'AWS::S3Tables::Table';
-/**
- * The SDK-routed composite, whose `Ref` (the TableARN, issue #5316) is
- * recovered from the `TableARN` state key. Its shape is what makes the two
- * outcomes distinguishable — no assertion here can mistake it for an ARN.
- */
 const TABLE_COMPOSITE = 'arn:aws:s3tables:us-east-1:123456789012:bucket/b|ns|eeee';
 
 const STACK = 'resolver-context-bag-scope-stack';
@@ -78,8 +41,6 @@ function makeState(): StackState {
       Tbl: {
         physicalId: TABLE_COMPOSITE,
         resourceType: TABLE_TYPE,
-        // The pre-existing issue #2274 record: the KEY survives, its value is
-        // the mask.
         properties: { TableName: SECRET_MASK },
         attributes: { TableARN: SECRET_MASK },
         dependencies: [],
@@ -102,8 +63,6 @@ const TEMPLATE: CloudFormationTemplate = {
     Tbl: { Type: TABLE_TYPE, Properties: { TableName: 'x' } },
     Ok: {
       Type: 'AWS::SSM::Parameter',
-      // The sibling that READS the masked record — the leaf both passes
-      // resolve, and the whole reason the two contexts must answer differently.
       Properties: { Name: '/app/token', Type: 'String', Value: { Ref: 'Tbl' } },
     },
   },
@@ -162,11 +121,6 @@ describe('the masked-read bag is scoped to contexts that READ it (#2847)', () =>
   });
 
   it('the DIFF resolution serves the MASK, so an untouched #2274 stack still reports NO_CHANGE', async () => {
-    // The diff pass is handed a resolve function bound to its own context, so
-    // calling it from the DiffCalculator double observes exactly what the diff
-    // sees. That is the discriminating observable: with the bag present the
-    // lookup skips the masked leaf and this resolves to `TABLE_COMPOSITE`, which is
-    // then compared against the `'***'` in state — a change that is not real.
     let diffResolved: unknown;
     const calculateDiff = vi.fn(
       async (
@@ -182,20 +136,11 @@ describe('the masked-read bag is scoped to contexts that READ it (#2847)', () =>
     await makeEngine({ calculateDiff }).deploy(STACK, TEMPLATE);
 
     expect(calculateDiff).toHaveBeenCalled();
-    // POSITIVE: the value served is the mask itself, which the persisted bag
-    // also holds — so the comparison is `***` against `***`.
     expect(diffResolved).toBe(SECRET_MASK);
-    // NEGATIVE, and it is the one that fails under the regression: the raw
-    // physical id is what the skip's fall-through emits.
     expect(diffResolved).not.toBe(TABLE_COMPOSITE);
   });
 
   it('a PROVISIONING resolution still REFUSES, so the guard is scoped rather than removed', async () => {
-    // The control, and it is not optional: a fix that dropped the bag from
-    // every context passes the case above while removing the refusal this PR
-    // exists to add. `Ok` is UPDATEd and its `Value` reads the masked record,
-    // so the CREATE/UPDATE arm's `refuseRedactedAttributeReads` must fire
-    // before the provider is called.
     const update = vi.fn();
     const calculateDiff = vi.fn().mockResolvedValue(
       new Map([
@@ -220,11 +165,7 @@ describe('the masked-read bag is scoped to contexts that READ it (#2847)', () =>
       );
 
     expect(failure).toBeInstanceOf(Error);
-    // Read off the CAUSE — the engine wraps every per-resource failure, so
-    // asserting the wrapper alone would pass for any failure at all.
     expect(String(failure?.cause?.message)).toContain('Ref Tbl (state key TableARN)');
-    // And nothing was sent: the refusal precedes the provider call, which is
-    // the property that keeps the literal mask off the live resource.
     expect(update).not.toHaveBeenCalled();
   });
 });

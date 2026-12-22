@@ -1,29 +1,4 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation for `cdkd local invoke-agentcore --from-state`
-# (G2 follow-up to PR #717's 3-axis review).
-#
-# Why this exists: PR #717's `tests/integration/local-invoke-agentcore/` is
-# fully local — no AWS deploy. The cdkd-port-specific 3-arg
-# `createLocalStateProvider` shim signature for the agentcore command had no
-# end-to-end verification. This integ closes that gap:
-#
-#   1. cdkd deploy a stack with an `AWS::BedrockAgentCore::Runtime` that
-#      carries an INTRINSIC-valued env var (BUCKET_NAME = Ref: <S3 bucket>).
-#   2. PR baseline: `cdkd local invoke-agentcore <target>` (no --from-state)
-#      — assert BUCKET_NAME comes through as "unset" (intrinsic dropped).
-#   3. G2: `cdkd local invoke-agentcore <target> --from-state` — assert
-#      BUCKET_NAME is the actual deployed S3 bucket name, and STATIC_VALUE
-#      still passes through unchanged.
-#   4. cdkd destroy --force
-#
-# Run via `/run-integ local-invoke-agentcore-from-state` (recommended) or
-# directly:
-#
-#     bash tests/integration/local-invoke-agentcore-from-state/verify.sh
-#
-# Requires Docker AND AWS credentials with deploy permissions in the target
-# account (real AgentCore Runtime + S3 bucket are provisioned).
 
 set -euo pipefail
 
@@ -50,14 +25,10 @@ if [ ! -d node_modules ]; then
   vp install --prefer-offline
 fi
 
-# stderr of each `local invoke-agentcore` capture below. The old
-# `2>/dev/null | grep ... | tail -1` shape aborted the script at the assignment
-# when the CLI exited non-zero, with the error text already gone (#3126).
 CLI_ERR="$(mktemp)"
 
-# Lambda creates `/aws/lambda/<stack>-CustomS3AutoDeleteObjects...` when the S3
-# auto-delete custom resource runs, and nothing in the stack owns it, so destroy
-# leaves it behind (#3885).
+# The S3 auto-delete custom resource's Lambda log group is owned by no stack, so destroy leaves it
+# behind.
 . ../cr-log-groups.sh
 
 cleanup() {
@@ -87,11 +58,7 @@ echo "[verify] deployed bucket: ${BUCKET}"
 
 BUCKET_ARN="arn:aws:s3:::${BUCKET}"
 
-# Pin assertions on the JSON line via `grep '"env":'` rather than `tail -1`:
-# `cdkd local invoke-agentcore` may grow a trailing log line on stdout
-# (container teardown, timing summary) — `tail -1` would silently capture
-# that instead of the response, producing a confusing assertion failure
-# with no JSON in the captured value.
+# Match the `"env":` line, not just the last line: the CLI may print trailing log lines on stdout.
 
 echo "[verify] step 3: baseline — cdkd local invoke-agentcore WITHOUT --from-state"
 RESULT_BASELINE=$(${CLI} local invoke-agentcore "${TARGET}" --no-pull 2>"${CLI_ERR}" | grep '"env":' | tail -1) || {
@@ -134,10 +101,6 @@ grep -q '"STATIC_VALUE":"cdkd-static"' <<<"${RESULT_FROMSTATE}" || {
   exit 1
 }
 
-# Step 4b — upper-cased AWS_REGION / AWS_DEFAULT_REGION with NO --region
-# (issue #3622). The handler folded only the flag, so the env spelling reached
-# the SDK clients cdkd builds with no region (the `--from-state` S3 client
-# among them), whose region the AWS SDK reads from AWS_REGION directly.
 UPPER_REGION="$(printf '%s' "${REGION}" | tr '[:lower:]' '[:upper:]')"
 [ "${UPPER_REGION}" != "${REGION}" ] || { echo "FAIL: region-case arm is vacuous for '${REGION}'"; exit 1; }
 echo "[verify] step 4b: AWS_REGION=${UPPER_REGION} --from-state (no --region)"

@@ -1,48 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd auto-named SSM parameter read through grantRead (#6272).
-#
-# An `ssm.StringParameter` without `parameterName` was created by cdkd as
-# `/<stack>-<logicalId>-<suffix>`, and Ref returned that name. CDK builds the
-# grant's resource as `arn:...:parameter/` + Ref, so the function's role was
-# granted `parameter//<name>` and its GetParameter was denied. CloudFormation
-# names such a parameter without a leading slash, which CDK assumes.
-#
-# go-to-k/cdkd#6274: a record written before #6272 keeps `/<name>`; the next
-# deploy re-spells it `<name>` (SSM stores a one-level `/x` as `x`, so it is
-# the same parameter) and updates every dependent holding the old Ref.
-#
-# go-to-k/cdkd#6282: the same pair inside a nested stack whose template the
-# redeploy leaves unchanged. The parent's first deploy by this build reads its
-# nested children's records once, updates the nested stack so the child
-# re-spells its record, and marks the parent record (`nestedSsmNamesChecked`).
-#
-# Phases:
-#   0. Deploy with the previous release (@cdkd/cli@${OLD_CDKD_VERSION}), which
-#      still generates `/<name>`: the pre-fix record.
-#   1. Redeploy with this build. The record is re-spelled `<name>`, and the
-#      function's PARAM_NAME and the Ref output follow it; the nested child's
-#      record, grant and PARAM_NAME too, and the parent record is marked.
-#   1b. Redeploy again: no change, nothing re-spelled, no nested update.
-#   2. Functional: invoking each function reads its value (not AccessDenied),
-#      and the parameter names have no leading slash.
-#   3. Destroy + assert the parameters, the functions and the states are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -72,14 +30,11 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 EXPECTED_VALUE="cdkd-6272-value"
 EXPECTED_CHILD_VALUE="cdkd-6282-value"
-# The last release that generates `/<name>` (go-to-k/cdkd#6272 shipped after it).
+# Pinned: the last release that generates `/<name>`.
 OLD_CDKD_VERSION="0.350.2"
 OLD_TMPDIR=""
 DEPLOY_LOG=""
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 FUNCTION_NAME=""
@@ -106,14 +61,11 @@ cleanup() {
   fi
   case "${STACK}" in
     CdkdSsmGeneratedNameGrant?*)
-      # The generated name is known only after a deploy: sweep by the stack
-      # prefix it starts with (either spelling, `/` included, reads as one name).
       for p in $(aws ssm describe-parameters --region "${REGION}" \
         --parameter-filters "Key=Name,Option=BeginsWith,Values=${STACK}-" \
         --query 'Parameters[].Name' --output text 2>/dev/null); do
         aws ssm delete-parameter --name "${p}" --region "${REGION}" >/dev/null 2>&1 || true
       done
-      # The nested pair's names, when a deploy recorded them (go-to-k/cdkd#6282).
       if [ -n "${CHILD_PARAM_NAME:-}" ]; then
         aws ssm delete-parameter --name "${CHILD_PARAM_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
       fi
@@ -128,7 +80,6 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
-    # The nested child's record and lock (go-to-k/cdkd#6282), under `<stack>~<id>`.
     case "${STACK}" in
       CdkdSsmGeneratedNameGrant?*)
         aws s3 rm "s3://${STATE_BUCKET}/cdkd/" --recursive --exclude '*' \
@@ -186,7 +137,6 @@ case "${OLD_REPORTED}" in
     ;;
 esac
 
-# --- Phase 0: the pre-fix record ---------------------------------------
 echo "==> Phase 0: deploy with @cdkd/cli@${OLD_CDKD_VERSION} (generates /<name>)"
 node "${OLD_BIN}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -211,7 +161,6 @@ if [ "${OLD_ENV}" != "${OLD_PARAM_NAME}" ]; then
   echo "FAIL: premise: the function's PARAM_NAME '${OLD_ENV}' is not the recorded '${OLD_PARAM_NAME}'" >&2
   exit 1
 fi
-# The #6272 symptom itself: the grant's recorded policy names parameter//<name>.
 grant_names_double_slash() {
   jq -e '[.resources[] | select(.resourceType == "AWS::IAM::Policy") | .properties.PolicyDocument | tostring | contains("parameter//")] | any' <<<"$1" >/dev/null
 }
@@ -221,7 +170,6 @@ if ! grant_names_double_slash "${STATE}"; then
 fi
 echo "    OK: premise: the previous release's grant names parameter//<name>"
 
-# The nested child's pre-fix record (go-to-k/cdkd#6282).
 NESTED_ID="$(jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::CloudFormation::Stack") | .key' <<<"${STATE}")"
 if [ -z "${NESTED_ID}" ]; then
   echo "FAIL: premise: the parent record holds no nested stack row" >&2
@@ -253,7 +201,6 @@ if ! grant_names_double_slash "${CHILD_STATE}"; then
 fi
 echo "    OK: premise: the previous release's nested grant names parameter//<name>"
 
-# --- Phase 1: redeploy with this build ---------------------------------
 echo "==> Phase 1: redeploy with this build (re-spells the record, #6274)"
 DEPLOY_LOG="$(mktemp)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -288,8 +235,6 @@ if grant_names_double_slash "${STATE}"; then
 fi
 echo "    OK: the record, the grant policy and the function's PARAM_NAME now read ${PARAM_NAME}"
 
-# go-to-k/cdkd#6282: the nested template is unchanged, so only the parent's
-# one-time check of its children updates the nested stack.
 if ! grep -q 'go-to-k/cdkd#6282' "${DEPLOY_LOG}"; then
   echo "FAIL: the redeploy did not report updating the nested stack to re-spell its record (#6282)" >&2
   exit 1
@@ -339,7 +284,6 @@ if ! grep -q 'No changes detected' "${DEPLOY_LOG}"; then
 fi
 echo "    OK: no change on the next deploy"
 
-# --- Phase 2: functional ----------------------------------------------
 echo "==> Phase 2: the function reads its auto-named parameter through grantRead"
 OUTPUT_NAME="$(jq -r '.outputs.ParameterName // empty' <<<"${STATE}")"
 if [ "${OUTPUT_NAME}" != "${PARAM_NAME}" ]; then
@@ -347,8 +291,7 @@ if [ "${OUTPUT_NAME}" != "${PARAM_NAME}" ]; then
   exit 1
 fi
 
-# A new role's inline policy can take a few seconds to apply: retry an
-# AccessDenied for about a minute before calling it the #6272 grant.
+# A new role's inline policy takes a few seconds to apply, so retry AccessDenied.
 assert_reads() { # usage: assert_reads <function> <expected value> <parameter name> <issue>
   local body="" status attempt
   for attempt in 1 2 3 4 5 6 7; do
@@ -382,7 +325,6 @@ assert_reads() { # usage: assert_reads <function> <expected value> <parameter na
 assert_reads "${FUNCTION_NAME}" "${EXPECTED_VALUE}" "${PARAM_NAME}" "#6272"
 assert_reads "${CHILD_FUNCTION_NAME}" "${EXPECTED_CHILD_VALUE}" "${CHILD_PARAM_NAME}" "#6282"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

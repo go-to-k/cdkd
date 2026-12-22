@@ -1,22 +1,4 @@
 #!/usr/bin/env node
-/**
- * Real-AWS probe for `EC2Provider.isSameResource` on `AWS::EC2::Instance`
- * (go-to-k/cdkd#4606).
- *
- * A successful deploy deletes a journaled failed-CREATE instance only when this
- * read answers 'different'. The fix-forward that journals such an instance
- * cannot be driven on real AWS (the create marks one only when its wiring AND
- * its cleanup terminate both fail), so this drives cdkd's OWN provider (from
- * `dist/`) against live instances instead. The unit suite mocks EC2, so it
- * cannot prove what only AWS settles: that a `terminated` instance still
- * describes (for about an hour) with that state, and which error a
- * well-formed id that never existed gets.
- *
- * Every case prints a receipt, so a probe that silently did not run cannot be
- * read as a pass.
- *
- * usage: node same-resource-probe.mjs <region> <live-id> <other-live-id> <terminated-id> <never-existed-id>
- */
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -30,12 +12,10 @@ if (!region || !liveId || !otherLiveId || !terminatedId || !neverId) {
 }
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'dist');
-// The global client bag must be created with the stack's region BEFORE the
-// provider's constructor reads it.
+// The global client bag must be created with the stack's region before the provider's constructor
+// reads it.
 const { getAwsClients } = await import(pathToFileURL(join(dist, 'index.js')).href);
 getAwsClients({ region });
-// `EC2Provider` ships only in the provider-classes chunk, whose name carries a
-// content hash: exactly one match, or the build is not the one expected.
 const chunks = readdirSync(dist).filter((f) => /^provider-classes-[^.]+\.js$/.test(f));
 if (chunks.length !== 1) {
   console.error(`[probe] FAIL: expected one dist/provider-classes-*.js chunk, found ${chunks.length}`);
@@ -73,28 +53,18 @@ async function expectVerdict(label, journaled, recorded, expected, ctx = CTX) {
   }
 }
 
-// (a) The deployed instance against its own record: the same resource.
 await expectVerdict('own id vs its record', liveId, liveId, 'same');
-// (b) Another live instance of the stack: both read back running, so the
-// journaled one is a different resource.
 await expectVerdict('other live instance vs the record', otherLiveId, liveId, 'different');
-// (c) A terminated instance EC2 still describes: gone as a journaled id
-// (different, the settle deletes it), and never proof as the record's.
 await expectVerdict('terminated journaled instance vs a live record', terminatedId, liveId, 'different');
 await expectVerdict('live journaled instance vs a terminated record', liveId, terminatedId, 'unknown');
-// (d) An 8-hex id that never existed (verify.sh draws one EC2 answers
-// InvalidInstanceID.NotFound; a synthetic 17-hex id answers Malformed, which
-// the provider throws on, so the caller reads it unknown): not found, which is
-// gone as a journaled id and never proof as the record's.
+// The never-existed id must be 8-hex: a synthetic 17-hex one answers Malformed, which the provider
+// throws on.
 await expectVerdict('never-existed journaled id vs a live record', neverId, liveId, 'different');
 await expectVerdict('live journaled instance vs a never-existed record', liveId, neverId, 'unknown');
-// (e) A client in another region than the stack's proves nothing.
 await expectVerdict('another region', otherLiveId, liveId, 'unknown', {
   expectedRegion: region === 'us-west-2' ? 'us-east-1' : 'us-west-2',
 });
 
-// (f) The settle's delete of a journaled instance that is already terminated
-// completes rather than failing the deploy.
 try {
   await provider.delete('ProbeOrphan', terminatedId, TYPE, {}, {
     expectedRegion: region,
@@ -109,8 +79,6 @@ try {
   );
 }
 
-// (g) The settle's delete of a journaled instance EC2 no longer lists
-// (`InvalidInstanceID.NotFound`): completes, and names it once at info.
 const infoLines = [];
 const logger = provider.logger;
 const originalInfo = logger?.info;

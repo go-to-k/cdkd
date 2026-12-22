@@ -1,23 +1,5 @@
-/**
- * Issue [#2610] sites 5-7: `AWS::DynamoDB::GlobalTable`'s three immutable
- * property guards advised `deploy with --replace`, which is wrong twice — the
- * type is in `STATEFUL_TYPES` (so the engine's replace fallback refuses it
- * again with `STATEFUL_REPLACE_BLOCKED`), and no deploy-side flag can clear
- * `DeletionProtectionEnabled`.
- *
- * Its own file because the provider's client comes from `getAwsClients()`,
- * which has to be mocked at module scope. Every assertion below is reached
- * before the first `send`, which the mock enforces.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
-// `mockRegion` is a SPY, not the plain arrow every other DynamoDB suite uses.
-// Two things depend on that, and the round-3 review of PR go-to-k/cdkd#2662
-// found both missing: a plain arrow cannot be made to REJECT, so the
-// `catch { guardRegion = '' }` arm was unreachable from any test; and it
-// records no calls, so the ORDER of the region read against the guards -- the
-// whole subject of the withdrawn hoist -- was unobservable. With the arrow, a
-// probe that re-applied the hoist stayed GREEN across 8249 tests.
 const { mockSend, mockRegion } = vi.hoisted(() => ({
   mockSend: vi.fn(),
   mockRegion: vi.fn(),
@@ -80,7 +62,6 @@ async function refusal(
   throw new Error('expected update() to refuse, but it resolved');
 }
 
-/** The three guards, each driven by the property it is about. */
 const SITES: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
   ['TableName', { TableName: 'renamed' }, { TableName: TABLE }],
   [
@@ -173,8 +154,6 @@ describe('DynamoDB GlobalTable immutable-property refusals (sites 5-7)', () => {
     });
 
     it(`${label}: names a protected cross-region replica (go-to-k/cdkd#5355)`, async () => {
-      // AWS refuses a protected replica's drop, so the replacement's delete is
-      // blocked by it as by the local table's guard.
       const message = await refusal(next, {
         ...prev,
         Replicas: [
@@ -209,29 +188,11 @@ describe('DynamoDB GlobalTable immutable-property refusals (sites 5-7)', () => {
   });
 });
 
-/**
- * The withdrawn region HOIST, fenced.
- *
- * Round 2 of PR go-to-k/cdkd#2662's review found a blocker inside round 1's own
- * fix: the region read had been hoisted above these guards and its rejection
- * wrapped in a method-scoped `try/catch`, which degraded `currentRegion` to
- * `''` for its ~40 other uses -- including the replica diff loops, where
- * `region === currentRegion` is the only thing keeping the LOCAL replica from
- * being issued a `Delete`. The hoist was withdrawn; the method's read is
- * fail-CLOSED and back where `main` had it, and only the remedy thunk resolves
- * a region, lazily and defensively.
- *
- * Round 3 then found the WITHDRAWAL unfenced: re-applying the hoist left 8249
- * tests passing. These cases are what makes that probe RED.
- */
 describe('the region read is lazy, fail-closed for the method, and defensive in the thunk', () => {
   beforeEach(() => {
     mockSend.mockReset();
     mockRegion.mockReset();
-    // A DEFAULT, so a case added here later gets a resolving region rather
-    // than an unprimed `undefined` that silently becomes `guardRegion = ''` --
-    // which is the degraded arm, and would make a new case pass for the wrong
-    // reason. Cases that need a rejection override it explicitly.
+    // Default region: an unprimed mock silently takes the degraded `guardRegion = ''` path.
     mockRegion.mockResolvedValue('us-east-1');
     mockSend.mockRejectedValue(
       new Error('the refusal must fire before any AWS call on this path')
@@ -239,24 +200,17 @@ describe('the region read is lazy, fail-closed for the method, and defensive in 
   });
 
   it('resolves NO region at all before a guard refuses', async () => {
-    // The hoist's actual signature. A refusal reached without any region read
-    // is what "the guards refuse before touching anything" means, and it is
-    // the assertion the plain-arrow mock could not make.
     const provider = new DynamoDBGlobalTableProvider();
     await expect(
       provider.update('Table', TABLE, TYPE, { TableName: 'renamed' }, { TableName: TABLE })
     ).rejects.toThrow(/TableName is immutable/);
-    // Exactly one: the remedy thunk's own lazy read. A hoisted read makes this
-    // two (thunk + method) or moves it before the throw.
+    // Exactly one call is the remedy thunk's lazy read; a region read hoisted into the method
+    // would break this.
     expect(mockRegion).toHaveBeenCalledTimes(1);
     expect(mockSend).not.toHaveBeenCalled();
   });
 
   it('still refuses with its OWN message when the region resolver REJECTS', async () => {
-    // The `catch { guardRegion = '' }` arm, previously unreachable. The
-    // discriminator is WHICH error surfaces: hoisted + unwrapped, the region
-    // rejection pre-empts the refusal and the user sees "no region" instead of
-    // the immutable-property message.
     mockRegion.mockRejectedValue(new Error('no region configured'));
     const provider = new DynamoDBGlobalTableProvider();
     const error = await provider
@@ -269,8 +223,6 @@ describe('the region read is lazy, fail-closed for the method, and defensive in 
   });
 
   it('degrades to the SHORT advice when the region cannot be resolved', async () => {
-    // An unresolvable region means no local replica is identifiable, so the
-    // per-replica flag cannot be read and the message must not claim it.
     mockRegion.mockRejectedValue(new Error('no region configured'));
     const message = await refusal(
       { TableName: 'renamed' },
@@ -284,9 +236,6 @@ describe('the region read is lazy, fail-closed for the method, and defensive in 
   });
 
   it('still reads the TOP-LEVEL flag when the region is unresolvable', async () => {
-    // The degradation is bounded: losing the region loses the PER-REPLICA
-    // read, not the top-level fallback. Without this the case above would also
-    // pass on a thunk that gave up entirely.
     mockRegion.mockRejectedValue(new Error('no region configured'));
     const message = await refusal(
       { TableName: 'renamed' },
@@ -296,9 +245,6 @@ describe('the region read is lazy, fail-closed for the method, and defensive in 
   });
 
   it('does not let a non-array Replicas turn the refusal into a TypeError', async () => {
-    // `extractLocalDeletionProtection` did `(props['Replicas'] ?? []).find(...)`,
-    // so an unresolved intrinsic or a hand-edited state record replaced three
-    // informative ProvisioningErrors with a stack trace.
     for (const replicas of [{ Ref: 'SomeParam' }, 'us-east-1', 42, null]) {
       const message = await refusal(
         { TableName: 'renamed' },
@@ -310,20 +256,8 @@ describe('the region read is lazy, fail-closed for the method, and defensive in 
   });
 });
 
-/**
- * The SHARED `Replicas` predicate, tested directly.
- *
- * Its two readers had drifted: issue [#2610]'s review guarded
- * `extractLocalDeletionProtection` and left `update()`'s inline
- * `extractLocalTags` on the unguarded spelling -- and a probe removing that
- * guard came back GREEN, because reaching `extractLocalTags` needs the whole
- * apply path while the defect is a two-line predicate. Testing the predicate
- * itself is what makes BOTH readers fenced by one case.
- */
 describe('localReplicaEntry', () => {
   it('returns undefined rather than throwing for a non-array Replicas', () => {
-    // The shapes a state record can really carry: an unresolved intrinsic, a
-    // hand-edited scalar, an absent key.
     for (const raw of [{ Ref: 'SomeParam' }, 'us-east-1', 42, null, undefined, true]) {
       expect(() => localReplicaEntry({ Replicas: raw }, 'us-east-1')).not.toThrow();
       expect(localReplicaEntry({ Replicas: raw }, 'us-east-1')).toBeUndefined();
@@ -337,8 +271,6 @@ describe('localReplicaEntry', () => {
   });
 
   it('still FINDS the local replica, and only the local one (negative control)', () => {
-    // Without this, a predicate that always returned `undefined` would satisfy
-    // every assertion above.
     const local = { Region: 'us-east-1', Tags: [{ Key: 'a', Value: 'b' }] };
     const remote = { Region: 'eu-west-1' };
     expect(localReplicaEntry({ Replicas: [remote, local] }, 'us-east-1')).toBe(local);
@@ -347,17 +279,6 @@ describe('localReplicaEntry', () => {
   });
 });
 
-/**
- * G2: the ROUTING, not just the predicate.
- *
- * Sharing `localReplicaEntry` is only worth anything while the readers actually
- * CALL it, and nothing checked that: reverting `update()`'s inline
- * `extractLocalTags` to its pre-fix `(props['Replicas'] ?? []).find((r) =>
- * r['Region'] === ...)` was GREEN across all 906 files. This drives a malformed
- * `Replicas` down the TAG path -- the apply-path reader, which runs ~400 lines
- * before the refusal-path one -- so the revert throws a bare `TypeError` and
- * the case goes red.
- */
 describe('the tag path routes through the shared predicate (routing fence)', () => {
   beforeEach(() => {
     mockSend.mockReset();
@@ -379,7 +300,6 @@ describe('the tag path routes through the shared predicate (routing fence)', () 
     });
   });
 
-  /** Run an update that reaches the tag diff, and report what it threw. */
   const updateWith = async (replicas: unknown): Promise<Error | null> => {
     const provider = new DynamoDBGlobalTableProvider();
     return provider
@@ -397,16 +317,12 @@ describe('the tag path routes through the shared predicate (routing fence)', () 
   it('does not throw a TypeError on a malformed Replicas', async () => {
     for (const replicas of [{ Ref: 'SomeParam' }, 'us-east-1', 42, true]) {
       const error = await updateWith(replicas);
-      // It may still fail for unrelated reasons on this stubbed client; what it
-      // must never do is die inside a `.find` over a non-array.
       expect(error?.name, String(replicas)).not.toBe('TypeError');
       expect(error?.message ?? '', String(replicas)).not.toMatch(/is not a function/);
     }
   });
 
   it('premise: the tag path really was reached (a DescribeTable was issued)', async () => {
-    // Without this, a case that failed BEFORE the tag diff would satisfy the
-    // assertion above while exercising nothing.
     await updateWith({ Ref: 'SomeParam' });
     const sent = mockSend.mock.calls.map(
       (c) => (c[0] as { constructor: { name: string } }).constructor.name

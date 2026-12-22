@@ -1,15 +1,6 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 
-/**
- * Regression coverage for the missing-replacement-rule bug (bug-hunt 2026-06-29):
- * `AWS::Kinesis::Stream` and `AWS::SecretsManager::Secret` `Name` are immutable in
- * CloudFormation ("Update requires: Replacement"), but the registry had no rule
- * for either type, so it defaulted them to updateable. A rename was attempted as
- * an in-place update — AWS has no rename API, so the change was silently dropped
- * and cdkd's state diverged from AWS (deploy reported success; the resource kept
- * its old name). The fix adds replacement rules so a rename drives DELETE+CREATE.
- */
 const KINESIS = 'AWS::Kinesis::Stream';
 const SECRET = 'AWS::SecretsManager::Secret';
 

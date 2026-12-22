@@ -4,28 +4,7 @@ import * as rds from 'aws-cdk-lib/aws-rds';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#6445 case 3: a create-first replacement under
- * `UpdateReplacePolicy: Snapshot` deletes the old resource in the deploy's
- * cleanup phase, and that deferred delete takes the final snapshot. A deploy
- * failing after the replacement never reaches the cleanup phase, so its
- * rollback re-adopts the old instance whole and no final snapshot is taken.
- *
- * - `Db` is a standalone RDS instance (the smallest class, 20 GiB gp2, no
- *   automated backups) whose `DBInstanceIdentifier` (create-only) is
- *   `cdkd-rsfr-db-${DB_SUFFIX ?? 'a'}`, so `DB_SUFFIX=b` replaces it, the new
- *   instance first. `UpdateReplacePolicy: Snapshot` (an atomic final snapshot:
- *   the delete call takes it) and `DeletionPolicy: Delete`, so a destroy takes
- *   none.
- * - `BREAK=true` adds `BadQueue`, an `AWS::SQS::Queue` with an out-of-range
- *   `MessageRetentionPeriod` that depends on `Db`, so it fails after the
- *   replacement.
- *
- * L1 resources on the SDK route; the RDS-managed master password lives in a
- * secret RDS deletes with the instance. Two isolated subnets, no NAT.
- *
- * covers: AWS::RDS::DBInstance, AWS::RDS::DBSubnetGroup, AWS::SQS::Queue
- */
+/** covers: AWS::RDS::DBInstance, AWS::RDS::DBSubnetGroup, AWS::SQS::Queue */
 export class ReplaceSnapshotFailedRollbackStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -64,7 +43,8 @@ export class ReplaceSnapshotFailedRollbackStack extends cdk.Stack {
     db.cfnOptions.updateReplacePolicy = cdk.CfnDeletionPolicy.SNAPSHOT;
 
     if (process.env.BREAK === 'true') {
-      // MessageRetentionPeriod must be 60..1209600; AWS rejects 1.
+      // Deliberately invalid: MessageRetentionPeriod must be 60..1209600, so this create fails the
+      // deploy.
       const badQueue = new sqs.CfnQueue(this, 'BadQueue', { messageRetentionPeriod: 1 });
       badQueue.addDependency(db);
     }

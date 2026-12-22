@@ -1,33 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that a plain `cdkd import --resource` of a
-# resource AWS holds differently from the template records AWS's value, so
-# `cdkd diff` shows the template's change and `cdkd deploy` applies it
-# (issue #8212).
-#
-# Flow:
-#   1. Build cdkd; install the fixture's deps.
-#   2. Pre-flight: no cdkd state, no queue of the fixed name.
-#   3. `cdkd deploy` WITHOUT CDKD_TEST_UPDATE: VisibilityTimeout 30.
-#   4. `cdkd state orphan --resource PendingQueue --force`: the queue stays.
-#   5. `cdkd import --resource PendingQueue=<url> --yes` WITH
-#      CDKD_TEST_UPDATE=true (the template now says 45). The import names the
-#      queue and the property; state records 30, the value AWS holds.
-#   6. `cdkd diff` shows PendingQueue as an UPDATE, and only that.
-#   7. `cdkd deploy` applies it: AWS holds 45, and the next diff is clean.
-#   8. `cdkd destroy --force`; gone-probes for both queues and the state file.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -69,12 +41,8 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-import-pending-change.XXXXXX")"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# Between step 4 and step 5 the queue is in no state record, so a failure there
-# leaves it to the name sweep below. The anchor queue's name is generated; it
-# is destroyed through the state record, which holds it throughout.
-# Armed only once the pre-flight proved neither the state record nor the
-# fixed-name queue existed before this run: a cleanup before that point would
-# destroy someone else's stack or queue.
+# Arm cleanup only after pre-flight proves the state and queue did not exist, or it could destroy
+# someone else's.
 CLEANUP_ARMED=0
 cleanup() {
   rc=$?
@@ -108,8 +76,6 @@ live_visibility_timeout() {
     --region "${REGION}" --query 'Attributes.VisibilityTimeout' --output text
 }
 
-# Prints the `cdkd diff --json` verdict for this stack: `undetermined: ...`,
-# `no-change`, or the sorted `logicalId:changeType` list of changed resources.
 diff_verdict() {
   python3 -c '
 import json, sys
@@ -130,8 +96,6 @@ print(" ".join(changes) if changes else "no-change")
 ' "$1"
 }
 
-# Prints `<properties.VisibilityTimeout> <observedProperties.VisibilityTimeout>`
-# of the queue's state record, read by its synthesized logical id.
 recorded_visibility_timeouts() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/state.json" --region "${REGION}" >/dev/null || return 1
   python3 -c '
@@ -189,7 +153,6 @@ echo "[verify] step 5: cdkd import --resource WITH the template change (45)"
   --resource "${QUEUE_ID}=${QUEUE_URL}" \
   --yes) 2>&1 | tee "${WORK}/import.log"
 PLAIN_IMPORT="$(sed 's/\x1b\[[0-9;]*m//g' "${WORK}/import.log")"
-# Sentinel: the import's own summary line, independent of the #8212 line.
 if ! grep -qE '^Summary: ' <<<"${PLAIN_IMPORT}"; then
   echo "[verify] FAIL: the import printed no 'Summary:' line (its wording changed?)"
   exit 1

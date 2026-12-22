@@ -1,24 +1,3 @@
-/**
- * Issue [#1874](https://github.com/go-to-k/cdkd/issues/1874) review:
- * `--strict-getatt` re-wraps an Output-resolution failure in a fresh `Error`,
- * which DROPS the non-retryable marker unless the cause is threaded.
- *
- * The marker is a non-enumerable symbol on the ORIGINAL error, and the wrapper
- * inlines the refusal's full text — which for a resolver refusal includes
- * template-controlled identifiers. So a logical id like
- * `MyDependencyViolationHandler` puts `DependencyViolation` (a whitespace-free
- * entry in the substring table — the only one until issue #2116 added the
- * name-cooldown error codes) into the wrapper's message, and the
- * classifier reads it as transient.
- *
- * That is reachable, which is why it matters: the throw leaves
- * `executeDeployment`, leaves the child `deploy()`, passes through
- * `NestedStackProvider.create`, and lands in the PARENT's `withRetry` — so a
- * nested stack would re-run a whole child deploy plus rollback per retry on a
- * path that can never succeed. `isMarkedNonRetryable` walks the `.cause`
- * chain, so threading the cause preserves the marker across the wrap.
- */
-
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import {
@@ -32,24 +11,8 @@ import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
 /**
- * `DeployEngine.deploy()` warms the create-only DescribeType cache for every
- * distinct resource type in the template (`deploy-engine.ts` -> {@link
- * getCreateOnlyPropertyPaths} -> `describe-type.ts` ->
- * `getAwsClients().cloudFormation`), so without a mock this file issues a REAL
- * `cloudformation:DescribeType` against whatever account the runner is
- * authenticated to (issue #2081).
- *
- * The lookup is mocked to SUCCEED with the type's real registry
- * `createOnlyProperties`, not to fail. The prefetch is fire-and-forget and its
- * result is never read here (`calculateDiff` is itself a mock), so neither
- * choice can move an assertion — which makes the healthy-account path the
- * honest default: it exercises the same branch a real deploy takes, and it keeps
- * a "Grant cloudformation:DescribeType" warning — which has nothing to do with
- * what this file asserts — out of the run.
- *
- * `send` reads `command.input.TypeName` and returns the `{ Schema }` shape
- * `fetchCreateOnlyPropertyPaths` parses; an unlisted type gets `{}`, which that
- * parser treats as a successful lookup carrying no create-only paths.
+ * `deploy()` issues real `cloudformation:DescribeType` calls unless this is mocked; an unlisted
+ * type returns `{}` (success).
  */
 const CREATE_ONLY_SCHEMAS: Record<string, string[]> = {
   'AWS::SSM::Parameter': ['/properties/Name'],
@@ -81,18 +44,8 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => fns };
 });
 
-// A resolver stand-in that rejects the sentinel Output with a MARKED refusal
-// whose message carries a retryable substring via the logical id — the shape
-// `resolveSplit` produces for `{"Fn::Split": [",", {"Fn::GetAtt":
-// ["MyDependencyViolationHandler", "NameServers"]}]}`.
-//
-// The message is DERIVED FROM THE REAL PRODUCER, not hand-copied: a literal
-// copy of `resolveSplit`'s wording has nothing binding it to the source, so it
-// drifts silently on the next reword and the test keeps passing against a
-// message that no longer exists (the same class the retryable-table test avoids
-// by importing the real table). `realSplitRefusalMessage()` runs the actual
-// resolver over the actual shape; the assertions below then key on a KERNEL of
-// it rather than the full sentence.
+// The logical id embeds the retryable `DependencyViolation` on purpose; the message comes from the
+// real resolver so it cannot drift.
 const REFUSAL_LOGICAL_ID = 'MyDependencyViolationHandler';
 
 async function realSplitRefusalMessage(): Promise<string> {
@@ -246,8 +199,6 @@ describe('--strict-getatt output re-wrap preserves the non-retryable marker (#18
     throw new Error('expected the strict-getatt output failure to reject');
   };
 
-  // go-to-k/cdkd#2319: the refusal reaches the persisted RUN_FINISHED event,
-  // and AWS words a denial with the caller's account, role and session.
   it('names an AWS-authored read failure by its class, its text in debug and on the cause', async () => {
     const { getLogger } = await import('../../../src/utils/logger.js');
     const error = await deployAndCatch({
@@ -281,12 +232,9 @@ describe('--strict-getatt output re-wrap preserves the non-retryable marker (#18
   it('re-wraps the refusal but keeps it non-retryable via the cause chain', async () => {
     const error = await deployAndCatch();
 
-    // It really is the WRAPPER, not the original refusal passed through...
     expect(error.message).toContain('Failed to resolve output Refused');
     expect(error.message).toContain('--strict-getatt');
     expect(error).not.toBeInstanceOf(IntrinsicResolutionRefusalError);
-    // ...and the wrapper inlined the refusal text, so the marker is the only
-    // thing standing between it and the retry loop.
     expect(error.message).toContain('is ALREADY a list');
 
     expect(isMarkedNonRetryable(error)).toBe(true);
@@ -298,8 +246,6 @@ describe('--strict-getatt output re-wrap preserves the non-retryable marker (#18
   it('is classified non-retryable even though its message carries a retryable pattern', async () => {
     const error = await deployAndCatch();
 
-    // The wrapper inlined the template-controlled logical id, so the message
-    // DOES contain a retryable substring — the marker has to win.
     expect(error.message).toContain('DependencyViolation');
     expect(isRetryableTransientError(error, error.message)).toBe(false);
   });

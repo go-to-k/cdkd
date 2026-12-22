@@ -9,25 +9,8 @@ import type { Construct } from 'constructs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * A deployed Lambda Web Function for `cdkd local start-web-function
- * --from-state --assume-role` (go-to-k/cdkd#5295): one function, one revision
- * whose `ServiceConfig.ExecutionRoleArn` is the `Fn::GetAtt` of a role in the
- * stack, and one endpoint routing all traffic to it.
- *
- * The code is an `s3assets.Asset` of `web/`, which is what the local command
- * runs: it finds the bundle in cdk.out by the revision's literal
- * `S3Object.Key` (`<hash>.zip`). The DEPLOYED revision reads the same key from
- * a versioned bucket verify.sh owns (CODE_BUCKET / CODE_VERSION), as the other
- * web-function fixtures do, because AWS fetches it as the Lambda service and
- * the asset bucket grants that service nothing.
- *
- * The role trusts the account as well as Lambda, so the bare `--assume-role`
- * hop (signed by the caller) can assume it. `ROLE_NAME` is a `Ref`, filled
- * only by `--from-state`.
- *
- * Every name carries the run's `CDKD_WEBFN_RUN` token, so a re-run never meets
- * a name AWS still holds.
- *
+ * AWS fetches revision code as the Lambda service, which the asset bucket grants nothing; hence
+ * verify.sh's own bucket.
  * covers: AWS::Lambda::WebFunction
  * covers: AWS::Lambda::WebFunctionRevision
  * covers: AWS::Lambda::WebFunctionEndpoint

@@ -1,49 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd VPC endpoint integ (SDK provider, go-to-k/cdkd#6939).
-#
-# An Interface endpoint (STS) and a Gateway endpoint (S3) in an isolated VPC
-# go through cdkd's SDK provider; an SSM parameter reads the Interface
-# endpoint's NetworkInterfaceIds and DnsEntries through Fn::GetAtt. Each phase
-# prints how long it took.
-#
-# Phases:
-#   1. Deploy (default wait mode): both endpoints are recorded `provisionedBy:
-#      sdk` and are `available`; the Interface endpoint has one subnet,
-#      private DNS off and the tag `base`; the parameter equals the live
-#      network interfaces and first DNS entry (`<hosted zone>:<name>`).
-#   2. Drift: both endpoints report CLEAN.
-#   3. UPDATE under --no-wait (CDKD_TEST_UPDATE=true): a second subnet,
-#      private DNS on, a narrower policy and the tag `updated` on the
-#      Interface endpoint, a policy on the Gateway endpoint; both ids are
-#      unchanged. The parameter's GetAtt waited for the modified endpoint, so
-#      it names both network interfaces.
-#   3b. REMOVAL (CDKD_TEST_REMOVAL=true, go-to-k/cdkd#7538): the synthesized
-#      Interface endpoint declares no PrivateDnsEnabled; after the deploy its
-#      tag is `removed` (the update ran) and private DNS is still ON, as
-#      CloudFormation keeps it; drift still reports both endpoints CLEAN.
-#   4. Destroy: endpoints, VPC, parameter and state file are gone (the
-#      destroy waits for each endpoint to be gone before the VPC's subnets
-#      and security group, which its interfaces hold).
-#   5. Re-deploy under --no-wait: returns while the Interface endpoint is
-#      still `pending` (asserted), the parameter still equals the live values once it is
-#      available. Then destroy again.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -64,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -97,8 +54,6 @@ wait_available() { # $1 = id; bounded at ~5 min
   echo "FAIL: endpoint $1 is still '${state}' after ~5 min" >&2
   exit 1
 }
-# The parameter the stack derives from the Interface endpoint's GetAtts,
-# against what the endpoint reports live.
 check_network_param() { # $1 = interface id, $2 = expected interface count
   local enis first want got count
   enis="$(aws ec2 describe-vpc-endpoints --vpc-endpoint-ids "$1" --region "${REGION}" --output json \
@@ -162,7 +117,6 @@ echo "==> Pre-run cleanup"
 cleanup
 CLEANED_UP=0
 
-# --- Phase 1: deploy ---------------------------------------------------------
 echo "==> Phase 1: deploy (default wait mode)"
 T0="$(date +%s)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -181,7 +135,6 @@ for id in StsEndpoint S3Endpoint; do
     exit 1
   fi
 done
-# The default deploy waited for `available`.
 SHAPE="$(endpoint_field "${IFACE_ID}" 'join(`/`, [State, to_string(PrivateDnsEnabled), to_string(length(SubnetIds))])')"
 if [ "${SHAPE}" != "available/false/1" ]; then
   echo "FAIL: Interface endpoint state/privateDns/subnets is '${SHAPE}', expected available/false/1" >&2
@@ -198,7 +151,6 @@ fi
 check_network_param "${IFACE_ID}" 1
 echo "    Interface ${IFACE_ID} + Gateway ${GW_ID} available (deploy took ${DEPLOY_SECS}s)"
 
-# --- Phase 2: drift ----------------------------------------------------------
 echo "==> Phase 2: cdkd drift reports both endpoints clean"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --json >"${DRIFT_JSON}" 2>/dev/null || true
@@ -217,7 +169,6 @@ if [ "$(vpce_count drifted)" != "0" ] || [ "$(vpce_count notSupported)" != "0" ]
 fi
 echo "    both endpoints CLEAN"
 
-# --- Phase 3: in-place UPDATE under --no-wait --------------------------------
 echo "==> Phase 3: second subnet, private DNS on, new policies + tag (--no-wait)"
 T0="$(date +%s)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -248,7 +199,6 @@ fi
 check_network_param "${IFACE_ID}" 2
 echo "    updated in place (update took ${UPDATE_SECS}s)"
 
-# --- Phase 3b: REMOVAL of PrivateDnsEnabled (go-to-k/cdkd#7538) -------------
 echo "==> Phase 3b: drop PrivateDnsEnabled, tag 'removed' (CloudFormation keeps private DNS on)"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
 TEMPLATE="cdk.out/${STACK}.template.json"
@@ -284,14 +234,13 @@ if [ "$(vpce_count drifted)" != "0" ] || [ "$(vpce_count notSupported)" != "0" ]
 fi
 echo "    private DNS kept on, both endpoints CLEAN (removal took ${REMOVAL_SECS}s)"
 
-# --- Phase 4: destroy --------------------------------------------------------
 echo "==> Phase 4: destroy"
 VPC_ID="$(endpoint_field "${IFACE_ID}" VpcId)"
 T0="$(date +%s)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 DESTROY_SECS=$(( $(date +%s) - T0 ))
-# A deleted endpoint stays describable for up to a minute, in state `deleted`
-# (it already let the VPC go): poll until NotFound, and accept `deleted`.
+# A deleted endpoint stays describable for up to a minute in state `deleted`: poll, and accept
+# `deleted`.
 assert_endpoint_gone() { # usage: assert_endpoint_gone <id> <label>
   local attempt state
   for attempt in $(seq 1 24); do
@@ -317,7 +266,6 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    destroyed (destroy took ${DESTROY_SECS}s)"
 
-# --- Phase 5: re-deploy under --no-wait --------------------------------------
 echo "==> Phase 5: re-deploy under --no-wait"
 T0="$(date +%s)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \

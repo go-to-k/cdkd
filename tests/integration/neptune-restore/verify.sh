@@ -1,48 +1,8 @@
 #!/usr/bin/env bash
-#
-# go-to-k/cdkd#5638: `AWS::Neptune::DBCluster` restored through the SDK
-# provider. A restore's source keys are write-only, so no read names them: the
-# restored cluster's INHERITED values show it was restored, and CloudTrail's
-# request parameters show which keys reached AWS.
-#
-# Phases:
-#   1. Baseline deploy: VPC, DB subnet group, the source cluster and its
-#      instance (a copy-on-write restore refuses a source with none).
-#   2. A cluster snapshot of the source, under a run-unique name: several
-#      peers share this account. A restorable time is read for the next step.
-#   3. The deploy adding four restored clusters, one encrypting an unencrypted
-#      snapshot. Asserted per cluster:
-#      `provisionedBy: sdk`; the source's maintenance window, which a plain
-#      create would not hold; port 8182, not the source's 8183; each declared
-#      value CloudFormation sends or drops (retention, backup window, IAM auth,
-#      CopyTagsToSnapshot); CloneGroupId set only for the copy-on-write one. A
-#      declared window AWS refuses warns, costing no other value.
-#   4. CloudTrail: the call each cluster was made with, and its restore keys
-#      (`SnapshotIdentifier`, `SourceDBClusterIdentifier`, `RestoreType`,
-#      `RestoreToTime`, `UseLatestRestorableTime`). Delivery lags 5 to 15
-#      minutes, so this polls.
-#   5. An ordinary update applies in place to a restored cluster and to the
-#      one holding a refused window, whose update must not resend it, and
-#      replaces none of them (the keys are create-only and never read back);
-#      drift reports nothing on them.
-#   6. Destroy, and everything is gone. The snapshot is deleted by this script.
-#
-# Cost: one db.t3.medium instance, five clusters with almost no storage.
-# A note for whoever runs this, read by nothing: a run takes roughly an hour, so
-# until the ledger holds a PASS, give the watchdog a budget of 7200s; its floor
-# of 1500s would kill the run.
+# A run takes about an hour: until the ledger holds a PASS, give the watchdog 7200s (its 1500s
+# floor would kill the run).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -73,8 +32,6 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/neptune-restore"
 CLI="node ${REPO_ROOT}/dist/cli.js"
 
-# Shared S3 VERSION-sweep helpers (issue #2096). Sourced by absolute path,
-# before the `cd` below, so the first `cleanup` already has it.
 . "${REPO_ROOT}/tests/integration/s3-versions.sh"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -82,7 +39,6 @@ STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
-# The identifiers the stack derives from its lower-cased name.
 ID_PREFIX="$(printf '%s' "${STACK}" | tr '[:upper:]' '[:lower:]')"
 SOURCE_CLUSTER="${ID_PREFIX}-source"
 SOURCE_DB="${ID_PREFIX}-source-db"
@@ -93,11 +49,11 @@ TO_TIME="${ID_PREFIX}-to-time"
 SNAPSHOT_ID="${ID_PREFIX}-${RUN_ID:-$(date +%s)-$$}"
 SOURCE_MAINTENANCE="sat:03:11-sat:03:41"
 
-# Set once the preconditions below pass: before that, the identifiers or the
-# stack may belong to a concurrent or earlier run.
+# Armed only after the preconditions pass: before that, the identifiers or stack may belong to
+# another run.
 CLEANUP_ARMED=""
-# Set once step 1 deployed: until then an identifier may be a peer's cluster,
-# since a deploy that lost the name race fails with the peer's still standing.
+# Set only after step 1 deploys: a deploy that lost the name race leaves a peer's cluster under
+# the identifier.
 IDS_OWNED=""
 SNAPSHOT_CREATED=""
 LOG_DIR="$(mktemp -d)"
@@ -109,7 +65,7 @@ TIMEOUT_OVERRIDES=(
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET} snapshot=${SNAPSHOT_ID}"
 
-# The Neptune CLI has instance waiters only: a cluster's status is polled.
+# The Neptune CLI has no cluster waiters, so cluster status is polled.
 cluster_status() { # usage: cluster_status <identifier>
   local out
   if out="$(aws neptune describe-db-clusters --db-cluster-identifier "$1" --region "${REGION}" \
@@ -169,12 +125,12 @@ cleanup() {
   rm -rf "${LOG_DIR}"
   if [ "${rc}" -ne 0 ] && [ -n "${CLEANUP_ARMED}" ]; then
     echo "[verify] FAIL (exit ${rc}) -- attempting cleanup"
-    # First: it costs storage, and the slow deletes below can be interrupted.
+    # Snapshot first: it costs storage, and the slow deletes below can be interrupted.
     if [ -n "${SNAPSHOT_CREATED}" ] && delete_snapshot; then
       SNAPSHOT_CREATED=""
     fi
     if [ -n "${IDS_OWNED}" ]; then
-      # Clones and restores first, then the source's member, then the source.
+      # Order matters: clones and restores, then the source's instance, then the source cluster.
       delete_cluster_by_id "${LATEST_CLONE}"
       delete_cluster_by_id "${TO_TIME}"
       delete_cluster_by_id "${FROM_SNAPSHOT}"
@@ -182,26 +138,25 @@ cleanup() {
       delete_instance_by_id "${SOURCE_DB}"
       delete_cluster_by_id "${SOURCE_CLUSTER}"
     fi
-    # From the fixture directory: a failure before the script's own `cd` would
-    # otherwise synthesize whatever app the caller's cwd holds.
+    # Run from TEST_DIR: an early failure would otherwise synthesize whatever app is in the
+    # caller's cwd.
     (cd "${TEST_DIR}" && ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force "${TIMEOUT_OVERRIDES[@]}")
   elif [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) before the preconditions passed -- nothing of this run to clean up"
   fi
-  # Again after the clusters: one still restoring can hold it.
+  # Retry after the clusters are deleted: one still restoring can hold the snapshot.
   if [ -n "${SNAPSHOT_CREATED}" ]; then
     delete_snapshot
   fi
-  # NONCURRENT only, per ../s3-versions.sh: on a failure a live state.json may
-  # be the only record of what is still standing. The success path sweeps all.
+  # Noncurrent only: on failure a live state.json may be the only record of what is still
+  # standing.
   if [ -n "${CLEANUP_ARMED}" ]; then
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   fi
   exit "${rc}"
 }
 trap cleanup EXIT
-# Drop the EXIT trap first: the signal handler's own `exit` would otherwise
-# run the (slow) cleanup a second time.
+# Drop the EXIT trap first, or cleanup runs a second time.
 trap 'trap - EXIT; (exit 130); cleanup; exit 130' INT
 trap 'trap - EXIT; (exit 143); cleanup; exit 143' TERM
 
@@ -213,8 +168,6 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# A record or resource left by an earlier, interrupted run would be blamed on
-# the steps below.
 if HEAD_PRE="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" 2>&1)"; then
   echo "[verify] FAIL: a state record for ${STACK} already exists at ${STATE_KEY} (left by an earlier run); destroy it first" >&2
   exit 1
@@ -256,8 +209,8 @@ if [ "${SNAPSHOT_STATUS}" != "available" ]; then
   echo "[verify] FAIL: snapshot ${SNAPSHOT_ID} is '${SNAPSHOT_STATUS}' after 20 minutes" >&2
   exit 1
 fi
-# Whole seconds, rounded down, inside the restorable window: the instance has
-# been up for minutes. CloudTrail shows the value in the same spelling.
+# Truncate to whole seconds with `Z`: inside the restorable window, and spelled as CloudTrail
+# shows it.
 LATEST_TIME="$(aws neptune describe-db-clusters --db-cluster-identifier "${SOURCE_CLUSTER}" --region "${REGION}" \
   --query 'DBClusters[0].LatestRestorableTime' --output text)"
 RESTORE_TO_TIME="$(printf '%s' "${LATEST_TIME}" | cut -c1-19)Z"
@@ -271,7 +224,8 @@ esac
 export RESTORE_SNAPSHOT_ID="${SNAPSHOT_ID}" RESTORE_TO_TIME
 
 echo "[verify] step 3: deploy the four restored clusters"
-# The identifiers are fixed, so CloudTrail still holds an earlier run's events.
+# The identifiers are fixed, so CloudTrail still holds earlier runs' events: filter from this
+# time.
 TRAIL_START="$(date +%s)"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" "${TIMEOUT_OVERRIDES[@]}" 2>&1 | tee "${LOG_DIR}/restore.log"
 

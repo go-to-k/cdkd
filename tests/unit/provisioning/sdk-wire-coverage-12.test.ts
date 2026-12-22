@@ -2,12 +2,6 @@ import { describe, vi } from 'vite-plus/test';
 import { STSClient } from '@aws-sdk/client-sts';
 import { describeWireCases } from './sdk-wire-harness.js';
 
-// The client classes the twelfth batch reaches (`sdk-wire-cases-12.ts`),
-// wrapped as in `sdk-wire-coverage.test.ts`. Every provider here builds its own
-// clients (a create client among them), so each package is mocked; the Auto
-// Scaling provider also builds an EC2 client. `CreateApi` / `UpdateApi` build
-// `ExecuteApiArn` through `getAccountInfo`, which reads STS through
-// `getAwsClients()`.
 const { wrap } = vi.hoisted(() => ({
   wrap: async (orig: () => Promise<Record<string, unknown>>, className: string) =>
     (await import('./sdk-wire-harness.js')).wrapClientModule(await orig(), className),
@@ -34,5 +28,4 @@ describe('SDK wire coverage (batch 12)', () => {
 
 describeEcsExtras();
 
-// The emulator-only listener rule provider (#8391) pins its serialized requests directly.
 describeListenerRuleWire(LISTENER_RULE_CASES);

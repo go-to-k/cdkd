@@ -1,29 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda SQS ESM ScalingConfig.MaximumConcurrency integ.
-# Base phase: asserts maxConcurrency + FilterCriteria reach AWS.
-# UPDATE phase (issue #976): removes FilterCriteria + ScalingConfig from the
-# template and asserts AWS actually CLEARS both (removal-on-UPDATE, not a
-# silent drop); it also removes BatchSize and asserts the SQS default 10
-# (issue #1160), and removes `Enabled: false` and asserts the mapping is
-# enabled again (issue #1160). KMS phases (go-to-k/cdkd#7538, CDKD_TEST_KMS):
-# `set` encrypts the re-added filter with key A; `removed` deletes KmsKeyArn
-# (asserted absent in the synthesized template first) beside BatchSize 7 and
-# asserts key A is kept, as CloudFormation keeps it; `rollback` declares key B
-# beside a queue SQS refuses and asserts the rollback puts key A back from the
-# restored record's observed snapshot. Then destroys clean.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -44,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdSqsEsmMaxConcurrencyExample"
@@ -53,9 +30,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 FN="${STACK}-fn"
 QUEUE="${STACK}-queue"
 EXPECTED_MAXCONC=5
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -92,32 +66,21 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# Reads the ESM's ScalingConfig.MaximumConcurrency (or "None" when unset).
 esm_maxconc() {
   aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
     --query 'EventSourceMappings[0].ScalingConfig.MaximumConcurrency' --output text 2>/dev/null
 }
-# Reads the ESM's FilterCriteria.Filters count (0 when cleared / unset). The
-# `|| ` + backtick-empty-array coalesces a null Filters (the cleared state) to
-# `[]` INSIDE JMESPath, so `length()` never receives null — otherwise the AWS
-# CLI errors ("invalid type for value: None") with a non-zero exit, and under
-# this script's `set -e` a bare `length(... .Filters)` would abort the whole
-# run at the `$( )` assignment the instant the filter is (correctly) cleared.
+# Coalesce null Filters to `[]` inside JMESPath: `length(null)` errors and `set -e` would abort.
 esm_filter_count() {
   aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
     --query 'length(EventSourceMappings[0].FilterCriteria.Filters || `[]`)' --output text 2>/dev/null
 }
 
-# Reads the ESM's BatchSize. Not silenced: a failed read aborts under `set -e`.
 esm_batch_size() {
   aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
     --query 'EventSourceMappings[0].BatchSize' --output text
 }
 
-# Reads the ESM's State once it settles: cdkd does not wait on a mapping's
-# State, so a read right after a deploy can see Creating / Updating /
-# Enabling / Disabling. Polls up to 60 s, then prints the last State read.
-# A failed read is not silenced: it aborts under `set -e`.
 esm_state() {
   local st=""
   for _ in $(seq 1 30); do
@@ -165,7 +128,6 @@ echo "    OK: base mapping State == ${STATE} on AWS"
 echo "==> Deploy (UPDATE: FilterCriteria + ScalingConfig + BatchSize + Enabled removed from template)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# Removal must CLEAR the cap on AWS — ScalingConfig.MaximumConcurrency gone.
 MAXCONC_AFTER=$(esm_maxconc)
 if [ "${MAXCONC_AFTER}" != "None" ] && [ -n "${MAXCONC_AFTER}" ]; then
   echo "FAIL: after removal, ScalingConfig.MaximumConcurrency is still '${MAXCONC_AFTER}', expected cleared (None) — removal silently dropped (issue #976)" >&2
@@ -173,7 +135,6 @@ if [ "${MAXCONC_AFTER}" != "None" ] && [ -n "${MAXCONC_AFTER}" ]; then
 fi
 echo "    OK: ScalingConfig.MaximumConcurrency CLEARED on AWS after removal"
 
-# Removal must CLEAR the filter on AWS — no Filters remain.
 FILTERS_AFTER=$(esm_filter_count)
 if [ "${FILTERS_AFTER}" != "None" ] && [ "${FILTERS_AFTER}" != "0" ] && [ -n "${FILTERS_AFTER}" ]; then
   echo "FAIL: after removal, FilterCriteria still has '${FILTERS_AFTER}' filter(s), expected cleared — removal silently dropped (issue #976)" >&2
@@ -181,7 +142,6 @@ if [ "${FILTERS_AFTER}" != "None" ] && [ "${FILTERS_AFTER}" != "0" ] && [ -n "${
 fi
 echo "    OK: FilterCriteria CLEARED on AWS after removal"
 
-# Removal must RESET BatchSize to the SQS default, as CloudFormation does.
 BATCH_AFTER=$(esm_batch_size)
 if [ "${BATCH_AFTER}" != "10" ]; then
   echo "FAIL: after removal, BatchSize is '${BATCH_AFTER}', expected the SQS default '10' — removal silently dropped (issue #1160)" >&2
@@ -189,8 +149,6 @@ if [ "${BATCH_AFTER}" != "10" ]; then
 fi
 echo "    OK: BatchSize RESET to 10 on AWS after removal"
 
-# Removal of `Enabled: false` must turn the mapping back on, as CloudFormation
-# does (it sends `Enabled: true`).
 STATE_AFTER=$(esm_state)
 if [ "${STATE_AFTER}" != "Enabled" ]; then
   echo "FAIL: after removal, mapping State is '${STATE_AFTER}', expected Enabled — the mapping stayed disabled (issue #1160)" >&2
@@ -198,7 +156,6 @@ if [ "${STATE_AFTER}" != "Enabled" ]; then
 fi
 echo "    OK: mapping State == ${STATE_AFTER} on AWS after Enabled removal"
 
-# --- KMS phases: a removed KmsKeyArn stays live (go-to-k/cdkd#7538) --------
 esm_kms() { # the mapping's KMSKeyArn, "None" when the AWS-owned key
   aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" \
     --query 'EventSourceMappings[0].KMSKeyArn' --output text

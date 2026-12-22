@@ -1,39 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd destroy of an Auto Scaling group with running instances
-# (issue #6466).
-#
-# AWS refuses DeleteAutoScalingGroup without ForceDelete while the group holds
-# instances. CloudFormation scales the group to 0, waits for the instances to
-# terminate, then deletes it; before the fix cdkd sent the plain delete and the
-# destroy failed unless --remove-protection was passed.
-#
-# Phases:
-#   A. CdkdAsgDestroyRunningExample: deploy (1 instance), wait for it to be
-#      InService, plain `cdkd destroy`. Assert: the destroy succeeds, it took
-#      the scale-in path (its log line), the group is gone, the instance is
-#      terminated, and the launch template, VPC and state file are gone.
-#   B. CdkdAsgDestroyScaleInProtectedExample: the same with the instance
-#      protected from scale in. Assert: the plain destroy FAILS naming the
-#      instance, and nothing was scaled (desired capacity still 1, the instance
-#      still InService, the record kept). Then `destroy --remove-protection`
-#      force-deletes the group: everything gone, the instance terminated.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -54,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 REGION="${AWS_REGION:-us-east-1}"
@@ -64,11 +31,9 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG="$(mktemp)"
 
 state_key() { echo "cdkd/$1/${REGION}/state.json"; }
-# ${LOG} without colour codes, on one line (a long line may wrap).
 plain_log() { sed $'s/\x1b\\[[0-9;]*m//g' "${LOG}" | tr '\n' ' ' | tr -s ' '; }
 asg_name() { echo "$1-asg"; }
 
-# Instance ids seen by this run, terminated by cleanup on any exit path.
 SEEN_INSTANCES=()
 
 cleanup() {
@@ -101,8 +66,6 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# The group's one instance, once it is InService (up to 6 minutes). A failed
-# read aborts the run (set -e), so an empty answer means "not yet".
 wait_in_service() { # usage: wait_in_service <group name>
   local id=""
   for _ in $(seq 1 72); do
@@ -116,8 +79,7 @@ wait_in_service() { # usage: wait_in_service <group name>
   exit 1
 }
 
-# DescribeAutoScalingGroups answers an EMPTY list for a missing group, not a
-# not-found error, so the count is read strictly.
+# DescribeAutoScalingGroups answers an empty list for a missing group, not a not-found error.
 assert_group_gone() { # usage: assert_group_gone <group name>
   local left=""
   for _ in $(seq 1 36); do
@@ -130,8 +92,7 @@ assert_group_gone() { # usage: assert_group_gone <group name>
   exit 1
 }
 
-# EC2 keeps a terminated instance visible for about an hour, so the state is
-# read: it must reach `terminated` (it may still be `shutting-down` briefly).
+# EC2 keeps a terminated instance visible for about an hour, so check its state.
 assert_terminated() { # usage: assert_terminated <instance id>
   local state=""
   for _ in $(seq 1 36); do
@@ -144,7 +105,6 @@ assert_terminated() { # usage: assert_terminated <instance id>
   exit 1
 }
 
-# The VPC and launch template ids from the stack's state, before its destroy.
 record_id() { # usage: record_id <stack> <resource type>
   aws s3 cp "s3://${STATE_BUCKET}/$(state_key "$1")" - \
     | jq -r --arg t "$2" '[.resources[] | select(.resourceType == $t) | .physicalId] | if length == 1 then .[0] else error("expected one \($t) record") end'
@@ -160,7 +120,6 @@ assert_rest_gone() { # usage: assert_rest_gone <stack> <vpc id> <launch template
 echo "==> Deploy both stacks"
 node "${LOCAL_DIST}" deploy "${RUN_STACK}" "${PROT_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# --- Phase A: a plain destroy scales the group in --------------------------
 echo "==> Phase A: plain destroy of ${RUN_STACK} with a running instance"
 RUN_INSTANCE="$(wait_in_service "$(asg_name "${RUN_STACK}")")"
 SEEN_INSTANCES+=("${RUN_INSTANCE}")
@@ -178,7 +137,6 @@ assert_group_gone "$(asg_name "${RUN_STACK}")"
 assert_terminated "${RUN_INSTANCE}"
 assert_rest_gone "${RUN_STACK}" "${RUN_VPC}" "${RUN_LT}"
 
-# --- Phase B: a scale-in-protected instance is refused, untouched ----------
 echo "==> Phase B: plain destroy of ${PROT_STACK} (instance protected from scale in)"
 PROT_GROUP="$(asg_name "${PROT_STACK}")"
 PROT_INSTANCE="$(wait_in_service "${PROT_GROUP}")"

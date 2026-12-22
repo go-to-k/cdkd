@@ -1,37 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Neptune DBCluster in-place DBPort change (issue #7006):
-# a REGRESSION NET, not a fix's proof.
-#
-# Issue #7006 suspected Neptune of the RDS instance's stale-port window, but a
-# probe (us-east-1, a cluster with no instance) read the new port in the
-# ModifyDBCluster response and in every DescribeDBClusters after it, never
-# `modifying`. So Neptune needed no change, and this run passes without one.
-# It guards that a reader of `Fn::GetAtt [Cluster, Port]` (an SSM parameter),
-# the output and the record keep following an in-place DBPort change.
-#
-# Phase 1 deploys one Neptune cluster (no instance) on port 8182 and asserts
-# the reader, the output and the record against DescribeDBClusters. Phase 2
-# changes DBPort to 8183 in place, asserts the premise (the live port moved and
-# the cluster was not replaced), then the same three against the live port.
-# Phase 3 destroys and asserts everything is gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-# Runtime: ~15 min expected (a Neptune cluster create, a port change, a delete).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 export AWS_PAGER=""
@@ -73,10 +42,6 @@ cleanup() {
   fi
   aws neptune delete-db-cluster --region "${REGION}" --db-cluster-identifier "${CLUSTER_ID}" \
     --skip-final-snapshot >/dev/null 2>&1 || true
-  # A re-run right after would collide with a cluster still `deleting`
-  # (bounded: a cleanup never blocks for long). Only a cluster read as still
-  # there keeps polling; any other answer (gone, or an undetermined probe,
-  # reported once) ends the wait.
   for _ in $(seq 1 60); do
     probe_msg="$( ( gone_probe aws neptune describe-db-clusters --region "${REGION}" --db-cluster-identifier "${CLUSTER_ID}" ) 2>&1 )"
     probe_rc=$?
@@ -119,7 +84,6 @@ live_cluster() {
     --query 'DBClusters[0]' --output json
 }
 
-# The reader, the output and the record against the live port.
 assert_port() { # usage: assert_port <phase> <port>
   local state live_port
   state="$(state_json)" || return 1
@@ -135,8 +99,6 @@ assert_port() { # usage: assert_port <phase> <port>
 echo "==> Phase 1: deploy on port 8182"
 CDKD_TEST_DB_PORT=8182 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# The fix is on the SDK provider's path; a Cloud Control record would pass
-# without exercising it.
 ROUTE="$(state_json | jq -r '[.resources[] | select(.resourceType == "AWS::Neptune::DBCluster") | .provisionedBy // "sdk"] | first // empty')"
 if [ "${ROUTE}" = "cc-api" ] || [ -z "${ROUTE}" ]; then
   echo "FAIL: the Neptune cluster was provisioned by '${ROUTE:-<none>}', not the SDK provider" >&2
@@ -148,9 +110,7 @@ assert_port "phase 1" 8182
 
 echo "==> Phase 2: change DBPort to 8183 in place (issue #7006)"
 CDKD_TEST_DB_PORT=8183 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# Compare the record with the port the cluster SETTLES on: wait until it is
-# out of `modifying` (bounded), so a record taken mid-change cannot match a
-# live read taken mid-change too.
+# Wait out `modifying` first, so a mid-change record cannot match a mid-change live read.
 SETTLE_START="$(date +%s)"
 for _ in $(seq 1 60); do
   STATUS="$(live_cluster | jq -r '.Status')"
@@ -162,9 +122,6 @@ if [ "${STATUS}" = "modifying" ]; then
   exit 1
 fi
 echo "    OK: cluster ${STATUS} $(( $(date +%s) - SETTLE_START ))s after the deploy returned"
-# Premise, read once the cluster settled: the port really moved, on the same
-# cluster. A replacement records a fresh cluster and would pass the checks
-# below without the fix.
 LIVE="$(live_cluster)"
 if [ "$(jq -r '.Port' <<<"${LIVE}")" = "8182" ]; then
   echo "FAIL: premise: the live cluster port is still 8182 after the DBPort change" >&2

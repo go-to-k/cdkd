@@ -9,29 +9,8 @@ import {
 } from '../../../src/utils/aws-partition.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 
-/**
- * Issue #2143 — the layer-version ARN parse rejected five of eight partitions
- * and carried the issue #2001 two-letter region prefix.
- *
- * This is a CLASSIFIER change (an ARN in, accept/reject plus parsed fields
- * out), so hand-picked cases cannot fence it: a pattern widened until it
- * accepts everything satisfies every positive assertion ever written. The file
- * therefore has three layers:
- *
- * 1. a DIFFERENTIAL fence (`describe('differential fence')`) that runs the
- *    pre-fix regex and the shipped code over a generated input space and fails
- *    on any difference outside an enumerated set of intended classes, with a
- *    FLOOR per class so a pool that stops covering one cannot pass as "no
- *    regressions";
- * 2. per-partition cases driven through the REAL CALLER, so what is asserted
- *    is the hard-throw at `resolveLambdaLayers` rather than the regex in
- *    isolation; and
- * 3. negative controls that must still be REJECTED after the fix.
- */
-
 const ACCOUNT = '111122223333';
 
-/** The caller needs no resources: a string Layers entry is handled first. */
 const STACK: StackInfo = {
   stackName: 'ArnLayerStack',
   displayName: 'ArnLayerStack',
@@ -44,12 +23,6 @@ type Verdict =
   | { accepted: true; region: string; accountId: string; name: string; version: string }
   | { accepted: false; message: string };
 
-/**
- * Drive one literal ARN through `resolveLambdaLayers` — the real caller, which
- * HARD-THROWS on an unparsed ARN (`lambda-resolver.ts`, the `!parsed` arm).
- * Every assertion below reads this verdict, so the throw path is what is
- * fenced, not `parseLayerVersionArn` in isolation.
- */
 function callerVerdict(arn: string): Verdict {
   try {
     const layers = resolveLambdaLayers(STACK, 'Fn', { Layers: [arn] });
@@ -68,17 +41,10 @@ function callerVerdict(arn: string): Verdict {
   }
 }
 
-/**
- * The pre-fix pattern, transcribed from
- * `git show origin/main:src/local/lambda-resolver.ts` line 878 — NOT from
- * memory. Its two defects are the point of the exercise: a three-of-eight
- * partition alternation, and a region group whose first token is exactly two
- * letters with interior `<word>-` chunks capped at two.
- */
+/** The superseded pattern, verbatim, as the differential baseline; do not fix its defects. */
 const OLD_PATTERN =
   /^arn:(aws|aws-cn|aws-us-gov):lambda:([a-z]{2}-(?:[a-z]+-){1,2}\d+):(\d{12}):layer:([A-Za-z0-9_-]+):(\d+)$/;
 
-/** The pre-fix `parseLayerVersionArn`, field for field. */
 function oldVerdict(arn: string): Verdict {
   const m = OLD_PATTERN.exec(arn);
   if (!m) return { accepted: false, message: 'old: no match' };
@@ -86,14 +52,8 @@ function oldVerdict(arn: string): Verdict {
 }
 
 /**
- * INDEPENDENT oracle for "this ARN should be accepted after the fix".
- *
- * Deliberately built from `split(':')` / `split('-')` plus per-token tests
- * rather than from a regex, and using a hand-written prefix table rather than
- * calling `derivePartitionAndUrlSuffix`, so it cannot agree with the
- * implementation by construction. The hand-written table is pinned against
- * `PARTITION_TABLE` by a test below, so a stale copy here fails loudly instead
- * of quietly weakening the oracle.
+ * Hand-written on purpose: the oracle must not take these from `derivePartitionAndUrlSuffix`, or
+ * it would agree with the implementation by construction.
  */
 const EXPECTED_PARTITION_PREFIXES: ReadonlyArray<readonly [string, string]> = [
   ['cn-', 'aws-cn'],
@@ -112,7 +72,6 @@ function expectedPartition(region: string): string {
   return 'aws';
 }
 
-/** Token-wise region grammar: `<2+ letters>(-<letters>)+-<digits>`. */
 function isRegionShaped(region: string): boolean {
   const tokens = region.split('-');
   if (tokens.length < 3) return false;
@@ -137,11 +96,6 @@ function intendedAccept(arn: string): boolean {
   return true;
 }
 
-// ---------------------------------------------------------------------------
-// The generated input space.
-// ---------------------------------------------------------------------------
-
-/** Every partition string cdkd knows, plus two that are not partitions. */
 const PARTITIONS = [
   'aws',
   'aws-cn',
@@ -156,7 +110,6 @@ const PARTITIONS = [
 ];
 
 const REGIONS = [
-  // real regions, at least one per partition prefix
   'us-east-1',
   'eu-west-1',
   'ap-southeast-7',
@@ -174,12 +127,9 @@ const REGIONS = [
   'us-isof-south-1',
   'us-isof-east-1',
   'eusc-de-east-1',
-  // region-shaped but unknown to the partition table
   'zz-nowhere-9',
   'abcd-ef-gh-1',
-  // more interior hyphen groups than the pre-fix `{1,2}` cap allowed
   'us-central-north-east-1',
-  // malformed region shapes
   'us-east',
   'useast1',
   'u-east-1',
@@ -190,7 +140,6 @@ const REGIONS = [
   'evil.example.com#',
 ];
 
-/** Structural mutations applied to a well-formed, self-consistent base ARN. */
 function malformedVariants(): string[] {
   const bases = [
     ['aws', 'us-east-1'],
@@ -201,24 +150,24 @@ function malformedVariants(): string[] {
   const out: string[] = [];
   for (const [p, r] of bases) {
     out.push(
-      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1`, // control: well formed
-      `arn:${p}:lambda:${r}:${ACCOUNT}:function:MyLayer:1`, // wrong keyword
-      `arn:${p}:s3:${r}:${ACCOUNT}:layer:MyLayer:1`, // wrong service
-      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer`, // unversioned
-      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:latest`, // non-numeric version
-      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:`, // empty version
-      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1:2`, // extra segment
-      `arn:${p}:lambda:${r}:11112222333:layer:MyLayer:1`, // 11-digit account
-      `arn:${p}:lambda:${r}:1111222233334:layer:MyLayer:1`, // 13-digit account
-      `arn:${p}:lambda:${r}:not-an-account:layer:MyLayer:1`, // non-numeric account
-      `arn:${p}:lambda:${r}:${ACCOUNT}:layer::1`, // empty name
-      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:My.Layer:1`, // dot in name
-      `ARN:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1`, // upper-case literal
-      `${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1`, // no `arn:`
-      ` arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1`, // leading space
-      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1 `, // trailing space
-      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1\n`, // trailing newline
-      `arn::lambda:${r}:${ACCOUNT}:layer:MyLayer:1` // empty partition
+      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1`,
+      `arn:${p}:lambda:${r}:${ACCOUNT}:function:MyLayer:1`,
+      `arn:${p}:s3:${r}:${ACCOUNT}:layer:MyLayer:1`,
+      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer`,
+      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:latest`,
+      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:`,
+      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1:2`,
+      `arn:${p}:lambda:${r}:11112222333:layer:MyLayer:1`,
+      `arn:${p}:lambda:${r}:1111222233334:layer:MyLayer:1`,
+      `arn:${p}:lambda:${r}:not-an-account:layer:MyLayer:1`,
+      `arn:${p}:lambda:${r}:${ACCOUNT}:layer::1`,
+      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:My.Layer:1`,
+      `ARN:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1`,
+      `${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1`,
+      ` arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1`,
+      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1 `,
+      `arn:${p}:lambda:${r}:${ACCOUNT}:layer:MyLayer:1\n`,
+      `arn::lambda:${r}:${ACCOUNT}:layer:MyLayer:1`
     );
   }
   return out;
@@ -236,17 +185,6 @@ function inputSpace(): string[] {
 }
 
 describe('layer-ARN classifier: differential fence vs the pre-#2143 pattern', () => {
-  // `classifyLayerVersionArn` reports `derivedFromTable` as `derived !== 'aws'`
-  // rather than re-walking `PARTITION_TABLE`, because a second walk is a second
-  // DECISION and can drift from the one `derivePartitionAndUrlSuffix` made: that
-  // helper walks `canonicalizeRegion(region)`, so the moment the ARN's region
-  // group admits upper case, a re-walk over the RAW region misses while `derived`
-  // still says `aws-cn`, and the miss arm renders the self-contradiction
-  // "resolves it to the commercial partition 'aws-cn'".
-  //
-  // The two are equivalent only because no `PARTITION_TABLE` row carries `aws` --
-  // commercial is the fallback `return`, not a row. Both halves are pinned here,
-  // over the whole region pool, so the substitution cannot silently stop holding.
   it('no PARTITION_TABLE row carries the commercial partition', () => {
     expect(PARTITION_TABLE.filter((row) => row.partition === 'aws')).toEqual([]);
     expect(PARTITION_TABLE.length).toBeGreaterThanOrEqual(7);
@@ -260,7 +198,6 @@ describe('layer-ARN classifier: differential fence vs the pre-#2143 pattern', ()
       if (walk !== viaDerived) disagreements.push(`${region}: walk=${walk} derived=${viaDerived}`);
     }
     expect(disagreements).toEqual([]);
-    // Both verdicts must actually OCCUR in the pool, or the equality is vacuous.
     const hits = REGIONS.filter((r) => derivePartitionAndUrlSuffix(r).partition !== 'aws');
     expect(hits.length).toBeGreaterThanOrEqual(8);
     expect(REGIONS.length - hits.length).toBeGreaterThanOrEqual(8);
@@ -290,8 +227,6 @@ describe('layer-ARN classifier: differential fence vs the pre-#2143 pattern', ()
 
       if (oldV.accepted && newV.accepted) {
         bothAccepted.push(arn);
-        // Nothing about the parsed FIELDS was meant to change. Compare them
-        // for every cell both implementations accept.
         if (
           oldV.region !== newV.region ||
           oldV.accountId !== newV.accountId ||
@@ -306,66 +241,36 @@ describe('layer-ARN classifier: differential fence vs the pre-#2143 pattern', ()
         bothRejected.push(arn);
         continue;
       }
-      // Classified by the value the NEW code returns, not by the input's
-      // shape — so a total regression (everything rejected) lands wholly in
-      // `newlyRejected` and fails that bucket's predicate, instead of being
-      // silently sorted into "expected" buckets by input shape.
+      // Bucket by the new code's verdict, not input shape, so rejecting everything cannot pass.
       if (newV.accepted) newlyAccepted.push(arn);
       else newlyRejected.push(arn);
     }
 
-    // ---- no unintended differences -------------------------------------
     expect(fieldDrift).toEqual([]);
 
-    // Class A — newly ACCEPTED. Intended iff the independent oracle says the
-    // ARN is well formed AND its partition agrees with its region.
     expect(newlyAccepted.filter((a) => !intendedAccept(a))).toEqual([]);
 
-    // Class B — newly REJECTED. Intended iff the pair is INCONSISTENT: the
-    // pre-fix pattern accepted `arn:aws-cn:...` in a commercial region.
     expect(newlyRejected.filter((a) => intendedAccept(a))).toEqual([]);
 
-    // ---- and the pool still covers each class ---------------------------
-    // The floors below read the OUTCOME, which is not enough on its own: several
-    // cells are reachable from BOTH the partition x region cross-product AND the
-    // `malformedVariants` control bases, and for `eusc-de-east-1` / `us-isob-east-1`
-    // the two sources produce the IDENTICAL string. So an outcome floor of ">= 1"
-    // survives deleting that member from `REGIONS`, and A1's set match survives
-    // deleting `aws-iso-b` from `PARTITIONS` -- redundant coverage, not a false
-    // pass, but exactly the "floor names only the central member" mode. Assert the
-    // POOL directly as well, so removing a member from either source list reds
-    // here even when the control base still supplies the cell.
-    //
-    // All three are CONTAINMENT or a floor, never an exact match, and that is a
-    // deliberate choice rather than laziness. What they owe the floors below is
-    // only "REGIONS / PARTITIONS still SOURCE a cell of this class". A second
-    // legitimate `eusc-` region -- `eusc-fr-west-2`, say -- would be added
-    // coverage, not a regression, and it moves NO floor below it: every one is a
-    // `>=`, and A1's exact set is unmoved because such a region lands in the
-    // `aws-eusc` partition that set already names. So pinning the list exactly
-    // would red on an improvement while catching nothing a `>= 1` misses --
-    // DELETION, the only real regression here, reds under both forms (probed).
+    // Assert the source pools too, since control bases duplicate some cells; containment, not
+    // exact lists, on purpose.
     expect(REGIONS.filter((r) => r.startsWith('eusc-')).length).toBeGreaterThanOrEqual(1);
     expect(REGIONS.filter((r) => r.split('-').length > 4).length).toBeGreaterThanOrEqual(1);
     for (const p of ['aws-iso', 'aws-iso-b', 'aws-iso-e', 'aws-iso-f', 'aws-eusc']) {
       expect(PARTITIONS).toContain(p);
     }
 
-    // A1: the five partitions the alternation omitted.
     const a1 = new Set(
       newlyAccepted.map((a) => a.split(':')[1]!).filter((p) => p !== 'aws' && p !== 'aws-cn' && p !== 'aws-us-gov')
     );
     expect([...a1].sort()).toEqual(['aws-eusc', 'aws-iso', 'aws-iso-b', 'aws-iso-e', 'aws-iso-f']);
 
-    // A2: the four-letter region first token (issue #2001's defect).
     expect(newlyAccepted.filter((a) => a.split(':')[3]!.startsWith('eusc-')).length).toBeGreaterThanOrEqual(1);
 
-    // A3: more interior hyphen groups than the pre-fix `{1,2}` cap.
     expect(
       newlyAccepted.filter((a) => a.split(':')[3]!.split('-').length > 4).length
     ).toBeGreaterThanOrEqual(1);
 
-    // B: partition/region mismatches the pre-fix pattern let through.
     expect(newlyRejected.length).toBeGreaterThanOrEqual(10);
     expect(
       newlyRejected.filter((a) => {
@@ -374,8 +279,6 @@ describe('layer-ARN classifier: differential fence vs the pre-#2143 pattern', ()
       }).length
     ).toBe(newlyRejected.length);
 
-    // Unchanged cells: the commercial-partition happy path and the malformed
-    // pool must both still be represented, or "no regressions" is vacuous.
     expect(bothAccepted.length).toBeGreaterThanOrEqual(10);
     expect(bothRejected.length).toBeGreaterThanOrEqual(60);
   });
@@ -425,9 +328,6 @@ describe('layer-ARN parse through the real caller (issue #2143)', () => {
   });
 
   it('resolves an unknown-prefix region to the commercial partition', () => {
-    // `derivePartitionAndUrlSuffix` answers `aws` for a region it does not
-    // know, so a brand-new COMMERCIAL region keeps working before the table
-    // hears about it.
     const v = callerVerdict(`arn:aws:lambda:zz-nowhere-9:${ACCOUNT}:layer:MyLayer:1`);
     expect(v.accepted).toBe(true);
   });
@@ -461,14 +361,6 @@ describe('layer-ARN negative controls (must still be REJECTED)', () => {
     });
   }
 
-  // The refusal message (issue #2143). A mismatch is the one rejection a
-  // reader cannot see in the ARN's own shape AND the one class this change
-  // newly refuses, so it is the only one that earns a hint.
-  // The message has TWO partition arms, and the split is about what cdkd
-  // actually knows rather than about the input's shape.
-  // `derivePartitionAndUrlSuffix` answers `aws` both for a real commercial
-  // region and for one no `PARTITION_TABLE` prefix matches, so only a table
-  // HIT licenses stating membership as fact.
   it('states membership as fact when PARTITION_TABLE matches the region', () => {
     const v = callerVerdict(`arn:aws:lambda:eusc-de-east-1:${ACCOUNT}:layer:MyLayer:1`);
     expect(v.accepted).toBe(false);
@@ -477,14 +369,6 @@ describe('layer-ARN negative controls (must still be REJECTED)', () => {
     );
   });
 
-  // `PARTITION_TABLE` has no commercial ROW -- `aws` is the fallback `return`
-  // in `derivePartitionAndUrlSuffix` -- so this MISS arm is the arm every
-  // genuinely commercial region takes, and `us-east-1` is the canonical
-  // example the docs, the integ fixture and the changelog all use. Its wording
-  // therefore has to read correctly for a region cdkd recognises perfectly
-  // well, which an earlier revision ("no partition prefix CDKD KNOWS matches
-  // that region") did not: true of the mechanism, and readable as cdkd not
-  // recognising the commonest AWS region. The negative pins that regression.
   it('names the FALLBACK, not a membership claim, when no table prefix matches', () => {
     const v = callerVerdict(`arn:aws-cn:lambda:us-east-1:${ACCOUNT}:layer:MyLayer:1`);
     expect(v.accepted).toBe(false);
@@ -496,10 +380,6 @@ describe('layer-ARN negative controls (must still be REJECTED)', () => {
     expect(message).not.toContain('cdkd knows');
   });
 
-  // The case the fact-arm would get WRONG. `us-isog-east-1` matches no
-  // `PARTITION_TABLE` prefix (`us-iso-` does not cover `us-isog-`), so it
-  // derives `aws` by fallback -- and it is plainly not a commercial region.
-  // A single assertive arm would tell the reader it "is in partition 'aws'".
   it('does not claim a hypothetical future partition region is commercial', () => {
     const v = callerVerdict(`arn:aws-iso-g:lambda:us-isog-east-1:${ACCOUNT}:layer:MyLayer:1`);
     expect(v.accepted).toBe(false);

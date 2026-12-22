@@ -4,25 +4,9 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
-/** The export the producer publishes its topic ARN under. */
 export const TOPIC_ARN_EXPORT = 'CdkdNoEchoNamedProducerTopicArn';
 
-/**
- * A resource NAMED from a `NoEcho` parameter (go-to-k/cdkd#4849). `verify.sh`
- * generates the name per run and passes it in as the parameter's `Default`.
- *
- * - `Topic`: an SNS topic whose `TopicName` is the parameter. AWS publishes the
- *   name inside the topic's ARN, so cdkd keeps every copy of that ARN in
- *   state as AWS returns it: the record's physical id, its `TopicArn`
- *   attribute, the `TopicArnOut` output and its export. The `TopicName`
- *   attribute IS the value and stays `***`.
- * - `Sub`: an SQS subscription reading `Fn::GetAtt Topic.TopicArn`. With
- *   `CDKD_TEST_UPDATE=true` it turns on raw delivery, so the second deploy
- *   re-resolves that attribute from state.
- * - `NameOut`: an output of the value itself, which stays `***`.
- *
- * covers: AWS::SNS::Topic, AWS::SNS::Subscription, AWS::SQS::Queue
- */
+/** covers: AWS::SNS::Topic, AWS::SNS::Subscription, AWS::SQS::Queue */
 export class NoEchoNamedProducerStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -56,10 +40,8 @@ export class NoEchoNamedProducerStack extends cdk.Stack {
 }
 
 /**
- * Imports the producer's exported topic ARN in a LATER `cdkd deploy`, so it
- * reads the export from the persisted exports index, not from the producer's
- * in-process outputs.
- *
+ * Must deploy after the producer in a separate `cdkd deploy`, so the import reads the persisted
+ * exports index.
  * covers: AWS::SSM::Parameter
  */
 export class NoEchoNamedConsumerStack extends cdk.Stack {

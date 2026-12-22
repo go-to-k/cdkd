@@ -1,48 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd --no-wait and a custom resource whose VPC handler calls out
-# through a NAT gateway (go-to-k/cdkd#6940, rule 2).
-#
-# Phase 1 deploys with --no-wait. The NAT gateway's create returns while it is
-# `pending`; the custom resource `Probe` is upstream-linked to it only through
-# its handler function's DependsOn on the private subnet's default route. The
-# handler fetches https://checkip.amazonaws.com on Create and answers FAILED
-# when it cannot, so the deploy passes only if cdkd waited for the gateway to
-# be `available` before the invoke. Asserted: the deploy succeeds, prints the
-# readiness wait naming the gateway and the custom resource, the gateway is on
-# the SDK provider and `available`, and the handler's IP is the gateway's
-# public IP (its call really left through that gateway).
-# Before #6940 the deploy failed: "egress through the NAT gateway failed".
-#
-# The handler's only path to the gateway is its function's DependsOn on the
-# private subnet's default route. --aggressive-vpc-parallel (on by default)
-# relaxes that edge for other functions, but keeps it for one upstream of a
-# custom resource.
-#
-# Phase 2 destroys and asserts every resource and the state file are gone.
-# Phase 3 deploys again in the DEFAULT mode: the deploy's own event log must
-# show the handler function's create starting only after the default route
-# finished (the kept edge), and the handler's IP must again be the gateway's.
-# Then it destroys and asserts everything gone again.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-# Runtime: ~12 min (NAT gateway create + delete, VPC Lambda ENI release).
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -94,24 +54,20 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  # Only drop the state when the destroy succeeded: a NAT gateway still
-  # `deleting` makes the VPC delete fail, and the per-hour-billed gateway must
-  # stay retryable from state.
+  # Drop state only if destroy succeeded: a billed NAT gateway still `deleting` must stay
+  # retryable from state.
   if [ -n "${STATE_BUCKET:-}" ] && [ "${destroy_rc}" -eq 0 ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
   elif [ -n "${STATE_BUCKET:-}" ]; then
     echo "    NOTE: state destroy exited ${destroy_rc}; keeping cdkd state so the stack stays retryable" >&2
   fi
-  # A VPC left with no state is named by its tag; report it rather than tear a
-  # NAT gateway, its address and the VPC apart by hand.
   leftover_vpc="$(aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Values=${VPC_NAME}" \
     --query 'Vpcs[0].VpcId' --output text)"
   if [[ "${leftover_vpc}" == vpc-* ]]; then
     echo "    WARN: VPC ${leftover_vpc} (${VPC_NAME}) is still present; delete its NAT gateway, Elastic IP and the VPC by hand" >&2
   fi
-  # The function's log group: Lambda creates it on invoke, and nothing deletes
-  # it. Scope guard first: an empty STACK would match every Lambda log group.
+  # Scope guard: an empty STACK would match every Lambda log group.
   case "${STACK}" in
     CdkdNoWaitCrNatEgress?*)
       for group in $(aws logs describe-log-groups --region "${REGION}" --log-group-name-prefix "${LOG_GROUP_PREFIX}" \
@@ -147,7 +103,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy with --no-wait ----------------------------------------
 echo "==> Phase 1: deploy --no-wait"
 DEPLOY_LOG="$(mktemp)"
 if ! node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -157,7 +112,6 @@ if ! node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --r
 fi
 DEPLOY_OUT="$(cat "${DEPLOY_LOG}")"
 
-# The readiness wait the custom resource asked for, naming the gateway.
 if ! grep -qE 'NATGateway[0-9A-F]+ \(AWS::EC2::NatGateway\), whose readiness wait --no-wait skipped: custom resource Probe is invoked after it' <<<"${DEPLOY_OUT}"; then
   echo "FAIL: the deploy printed no readiness wait for the NAT gateway before Probe" >&2
   exit 1
@@ -189,7 +143,6 @@ if [ -z "${NAT_IP}" ] || [ "${PROBE_IP}" != "${NAT_IP}" ]; then
 fi
 echo "    OK: the handler's call left through NAT gateway ${NAT_ID} (${NAT_IP})"
 
-# --- Phase 2: destroy -------------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -206,7 +159,6 @@ esac
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: function, role, NAT gateway, VPC and state gone"
 
-# --- Phase 3: default mode (the handler keeps CDK's route ordering) --------
 echo "==> Phase 3: deploy (default mode)"
 DEPLOY_LOG="$(mktemp)"
 if ! node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -214,7 +166,6 @@ if ! node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --r
   echo "FAIL: the default-mode deploy failed" >&2
   exit 1
 fi
-# The ordering, from the run's recorded events (every run records them).
 RUNS="$(node "${LOCAL_DIST}" events "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json)"
 RUN_ID="$(jq -r '[.runs[] | select(.command == "deploy")] | sort_by(.startedAt) | last | .runId // empty' <<<"${RUNS}")"
 [ -n "${RUN_ID}" ] || { echo "FAIL: no deploy run in cdkd events: ${RUNS}" >&2; exit 1; }

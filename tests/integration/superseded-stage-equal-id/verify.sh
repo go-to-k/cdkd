@@ -1,39 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- an old stage on another API whose delete fails stays tracked
-# in supersededResources (issue #7088).
-#
-# A stage moved to another REST API is replaced, and its new copy carries the
-# same physical id (`prod`). When the old stage's delete failed, the deploy's
-# save read the new record as the old copy's holder ("same id, same type"),
-# dropped the superseded entry, and left the old stage in AWS untracked,
-# although the warning said cdkd kept it.
-# Phases:
-#   1. deploy v1: APIs A and B, the stage `prod` on A;
-#   2. an out-of-band base path mapping (a regional custom domain on a
-#      self-signed certificate imported into ACM) uses A's `prod`, so API
-#      Gateway refuses its delete; deploy v2 moves the stage to B: state keeps
-#      the old stage (RestApiId A) in supersededResources (THE ARM; pre-fix:
-#      empty, the old stage untracked);
-#   3. the mapping is deleted; deploy v2 again: the kept old stage is deleted
-#      and its entry dropped;
-#   4. destroy: no API, stage, domain, certificate or state file left.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   -- defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -54,12 +22,10 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdSupersededStageEqualIdExample"
 REGION="${AWS_REGION:-us-east-1}"
-# Per run: the cleanup sweeps only this run's APIs and domain, never a peer run's.
 RUN_ID="$(date +%s)-$$"
 export CDKD_INTEG_RUN_ID="${RUN_ID}"
 API_PREFIX="cdkd-integ-superseded-stage-${RUN_ID}-"
@@ -69,7 +35,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CERT_DIR="$(mktemp -d)"
 unset CDKD_TEST_UPDATE
 
-# This fixture's certificates, by domain (one normally; a crashed run may leave more).
 fixture_certs() { # usage: fixture_certs -- ARNs, one per line, or a hard failure
   aws acm list-certificates --region "${REGION}" \
     --query "CertificateSummaryList[?DomainName=='${DOMAIN}'].CertificateArn" --output text | tr '\t' '\n' | awk 'NF'
@@ -116,9 +81,8 @@ trap '(exit 143); cleanup; exit 143' TERM
 command -v openssl >/dev/null || { echo "FAIL: openssl is required (the self-signed certificate)" >&2; exit 1; }
 command -v jq >/dev/null || { echo "FAIL: jq is required" >&2; exit 1; }
 [ -d node_modules ] || npm install
-# An earlier run that crashed left its own names behind; sweep those started
-# over 2 hours ago (their names carry the start time), never a live peer run's:
-# a domain (its mappings first) before the API it maps and the certificate it uses.
+# Sweep only runs over 2h old (peers may be live); delete a domain's mappings and the domain
+# before its API and certificate.
 sweep_stale_runs() {
   set +eu
   local cutoff=$(( $(date +%s) - 7200 )) name id started
@@ -194,7 +158,6 @@ deploy "phase 2" "${DEPLOY_LOG}"
 [ "$(state_field '.resources.Stage | [.physicalId, .properties.RestApiId] | join(" ")')" = "prod ${API_B}" ] || {
   echo "FAIL: phase 2 premise: the stage was not moved to ${API_B}" >&2; exit 1; }
 stage_live "${API_A}" || { echo "FAIL: phase 2 premise: the old stage on ${API_A} is gone (its delete was to fail on the mapping)" >&2; exit 1; }
-# THE ARM: the old stage is still tracked.
 KEPT="$(state_field "[(.supersededResources // [])[] | select(.logicalId == \"Stage\") | [.state.physicalId, .state.properties.RestApiId] | join(\" \")] | join(\",\")")"
 [ "${KEPT}" = "prod ${API_A}" ] || {
   echo "FAIL: phase 2: supersededResources holds '${KEPT}', expected 'prod ${API_A}' (go-to-k/cdkd#7088: the new stage on another API was read as the old one's holder and the entry dropped)" >&2
@@ -219,7 +182,6 @@ for api in "${API_A}" "${API_B}"; do
 done
 assert_gone "state file of ${STACK} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-# The out-of-band domain and certificate this run made.
 aws apigateway delete-domain-name --domain-name "${DOMAIN}" --region "${REGION}"
 assert_gone "domain ${DOMAIN} still exists" aws apigateway get-domain-name --domain-name "${DOMAIN}" --region "${REGION}"
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do

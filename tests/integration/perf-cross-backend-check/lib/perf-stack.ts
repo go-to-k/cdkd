@@ -6,11 +6,6 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
- * A small SDK-path stack for timing deploy / redeploy / destroy across two
- * cdkd builds (go-to-k/cdkd#4705's performance check). Four independent
- * resources, all on native SDK providers, none named explicitly except the
- * parameter, which is scoped by the per-run stack name.
- *
  * covers: AWS::SQS::Queue
  * covers: AWS::SNS::Topic
  * covers: AWS::SSM::Parameter

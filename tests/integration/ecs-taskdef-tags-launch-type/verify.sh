@@ -1,53 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd ECS TaskDefinition Tags in-place update + Service
-# LaunchType replacement integ (issue #5392).
-#
-# CloudFormation A/B (us-east-1, recorded on #5392):
-#   - TaskDefinition Tags-only change: change set `Modify`, `Replacement:
-#     False`; the SAME revision ARN carries the new tags.
-#   - Service LaunchType EC2 -> EXTERNAL, and absent -> EC2: the service is
-#     REPLACED (a new ARN). LaunchType removed: updated in place, and the
-#     service KEEPS its live launch type.
-#
-# Before the fix every TaskDefinition update threw (the deploy failed pointing
-# at --replace), and a LaunchType change was recorded in state while
-# UpdateService (which has no launchType member) left AWS unchanged.
-#
-# Phases:
-#   1. Deploy: TaskDefinition tagged {cdkd-5392: v1, cdkd-5392-gone: x},
-#      Service LaunchType EC2. Assert both reached AWS.
-#   2. CDKD_TEST_UPDATE=true: tags -> {cdkd-5392: v2} (one key removed),
-#      LaunchType -> EXTERNAL. Assert the TaskDefinition kept its revision ARN
-#      and carries exactly the new tags, and the Service was replaced (new
-#      ARN, launch type EXTERNAL, the old one no longer ACTIVE).
-#   3. CDKD_TEST_UPDATE=true,rm-lt: LaunchType removed. Assert the Service
-#      was NOT replaced and still runs EXTERNAL (the CloudFormation parity
-#      negative control).
-#   4. Destroy; assert the cluster and service are inactive and the state
-#      file is gone.
-#
-# Throughout, `IsolatedTaskDef` carries TrustedExecutionConfiguration
-# {IsolationMode: ISOLATED_SANDBOX} (issue #6301): phase 1 reads it back from
-# AWS and asserts the record's provisionedBy is sdk (before the backfill the
-# property was SDK-unwired, so the resource auto-routed to Cloud Control);
-# phases 2 and 3 assert the unchanged block kept the same revision.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -68,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -132,17 +85,12 @@ read_outputs() {
   fi
 }
 
-# Tags as a sorted "k=v,k=v" string.
 taskdef_tags() {
   aws ecs list-tags-for-resource --resource-arn "${TASKDEF_ARN}" --region "${REGION}" --output json |
     jq -r '[.tags[] | "\(.key)=\(.value)"] | sort | join(",")'
 }
 
-# The live trustedExecutionConfiguration of the isolated revision, as JSON
-# (`null` when AWS returns none). Read through the SDK, not `aws ecs
-# describe-task-definition`: the CLI's bundled model predates the member and
-# silently drops it from the response (measured on aws-cli 2.38.4), which
-# would make the assertion below fail for the wrong reason.
+# Read via the SDK: the AWS CLI's older model silently drops trustedExecutionConfiguration.
 isolated_tec_json() {
   ( cd "${REPO_ROOT}" && REGION="${REGION}" ARN="${ISOLATED_TASKDEF_ARN}" node --input-type=module -e "
 import { ECSClient, DescribeTaskDefinitionCommand } from '@aws-sdk/client-ecs';
@@ -152,9 +100,6 @@ process.stdout.write(JSON.stringify(res.taskDefinition?.trustedExecutionConfigur
 " ) || return 1
 }
 
-# "<launchType> <status>" of one service ARN. A service missing from the reply
-# reads as "NONE MISSING"; so does every service of a cluster that is gone
-# (ClusterNotFoundException, after destroy). Any other failure is fatal.
 service_shape() {
   local out
   if ! out="$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "$1" --region "${REGION}" --output json 2>&1)"; then
@@ -168,7 +113,6 @@ service_shape() {
   printf '%s' "${out}" | jq -r '.services[0] | "\(.launchType // "NONE") \(.status // "MISSING")"'
 }
 
-# --- Phase 1: deploy (base) -------------------------------------------------
 echo "==> Phase 1: deploy (tags v1 + gone key, LaunchType EC2)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -197,8 +141,7 @@ if [ "${ISOLATED_PROVISIONED_BY}" != "sdk" ]; then
   echo "FAIL: IsolatedTaskDef provisionedBy is '${ISOLATED_PROVISIONED_BY}', expected 'sdk' — TrustedExecutionConfiguration routed the resource off the SDK provider (#6301)" >&2
   exit 1
 fi
-# Captured first: inside `$(... | jq)` a failed read would only end that
-# subshell, and the assertion below would blame the wire for a read failure.
+# Capture first: inside `$(... | jq)` a failed read would be blamed on the wire value.
 if ! TEC_JSON="$(isolated_tec_json)" || [ -z "${TEC_JSON}" ]; then
   echo "FAIL: could not read trustedExecutionConfiguration of ${ISOLATED_TASKDEF_ARN} through the SDK (#6301)" >&2
   exit 1
@@ -210,7 +153,6 @@ if [ "${ISOLATION_MODE}" != "ISOLATED_SANDBOX" ]; then
 fi
 echo "    OK: TrustedExecutionConfiguration reached AWS on the SDK route (isolationMode ISOLATED_SANDBOX, provisionedBy sdk) (#6301)"
 
-# --- Phase 2: Tags change + LaunchType change -------------------------------
 echo "==> Phase 2: redeploy with CDKD_TEST_UPDATE=true (tags -> v2 with a key removed, LaunchType -> EXTERNAL)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -249,7 +191,6 @@ case "${OLD_STATUS}" in
 esac
 echo "    OK: LaunchType change replaced the service (new one EXTERNAL, old one ${OLD_STATUS##* }) (#5392)"
 
-# --- Phase 3: LaunchType removed (negative control) -------------------------
 echo "==> Phase 3: redeploy with CDKD_TEST_UPDATE=true,rm-lt (LaunchType removed)"
 REPLACED_SERVICE_ARN="${SERVICE_ARN}"
 CDKD_TEST_UPDATE=true,rm-lt node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -275,7 +216,6 @@ if [ "${ISOLATED_TASKDEF_ARN}" != "${BASE_ISOLATED_TASKDEF_ARN}" ]; then
 fi
 echo "    OK: the unchanged TrustedExecutionConfiguration kept its revision through phases 2 and 3 (#6301)"
 
-# --- Phase 4: destroy --------------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -299,9 +239,8 @@ case "${CLUSTER_STATUS}" in
     exit 1
     ;;
 esac
-# cdkd deregisters the revision, which then reads INACTIVE (DELETE_IN_PROGRESS
-# once deleted); a revision AWS no longer describes counts as gone through
-# the canonical gone-probe. An empty or null status is fatal.
+# A deregistered revision reads INACTIVE or DELETE_IN_PROGRESS; one AWS no longer describes is
+# also gone.
 if ! gone_probe aws ecs describe-task-definition --task-definition "${TASKDEF_ARN}" --region "${REGION}"; then
   TASKDEF_STATUS="$(aws ecs describe-task-definition --task-definition "${TASKDEF_ARN}" --region "${REGION}" --output json |
     jq -r '.taskDefinition.status // empty')"

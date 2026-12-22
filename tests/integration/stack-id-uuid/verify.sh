@@ -1,31 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd AWS::StackId per-stack UUID tail (go-to-k/cdkd#6170).
-#
-# Two stacks name an SSM parameter and an SNS topic from AWS::StackId with the
-# common CDK unique-suffix idiom (Fn.select(2, Fn.split('/', STACK_ID)), then
-# its first / last `-` group). Asserts:
-#   1. both deploy (before the fix the last-group form failed every create with
-#      an `{{Fn::Select:4:OutOfBounds}}` name), each record is schema v16 with
-#      `stackIdFromInstance`, and each AWS::StackId ends in a UUID -- not
-#      `/cdkd` -- that differs between the two stacks;
-#   2. the parameter and topic exist on AWS under those per-stack names;
-#   3. an UPDATE of the parameter's value keeps every physical id and the
-#      stack id (no replacement), and lands on AWS;
-#   4. a no-op `cdkd diff --fail` exits 0 after it;
-#   5. destroy removes everything, state included.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -46,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACKS=(CdkdStackIdUuidA CdkdStackIdUuidB)
@@ -58,8 +33,6 @@ UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 
 state_key() { printf 'cdkd/%s/%s/state.json' "$1" "${REGION}"; }
 
-# Sweep what the stacks name, by the fixture's own literal prefixes. Each
-# guard refuses an empty or foreign scope before anything is deleted.
 sweep() { (
   set +eu
   case "${PARAM_PATH}" in
@@ -105,7 +78,6 @@ echo "==> Pre-run cleanup"; cleanup
 
 read_state() { aws s3 cp "s3://${STATE_BUCKET}/$(state_key "$1")" - --region "${REGION}"; }
 
-# The stack id's tail, after checking the record carries the v16 marker.
 stack_tail() {
   local s="$1" state version marker stack_id tail
   state="$(read_state "${s}")" || return 1

@@ -1,36 +1,6 @@
 /**
- * Capture every resource type's SECRET-CAPABLE property paths from the public
- * CloudFormation schema bundle into
- * `tests/fixtures/cfn-registry-secret-paths.json` (go-to-k/cdkd#7061, slice (c)).
- *
- * Two kinds, per type:
- * - `writeOnly`: the schema's `writeOnlyProperties` (a value AWS never reads
- *   back: a password, a key, a token);
- * - `secretNamed`: every property path, through `$ref` definitions, objects,
- *   array items and map values, whose NAME says it carries a secret: cdkd's own
- *   name heuristic (`isSensitiveAttributeName`, `src/utils/stringify.ts`) as it
- *   is, or {@link SAMPLING_EXTRA_NAME};
- * - `mapValue` (go-to-k/cdkd#7151): every map's value at an arbitrary key
- *   (`patternProperties`, or an object `additionalProperties`), spelled
- *   {@link MAP_KEY}. A map's key is the user's, so no name selects it.
- *
- * The names only SELECT which paths the invariant samples. State redaction is
- * driven by value and provenance, never by a property's name, and nothing at
- * runtime reads this list. The `writeOnly` paths alone reach the runtime:
- * `scripts/gen-property-coverage.ts` renders them into
- * `src/provisioning/write-only-snapshot.generated.ts`, the answer of a failed
- * write-only lookup (go-to-k/cdkd#7253).
- *
- * `tests/unit/deployment/schema-redaction-invariant-7061.test.ts` reads the
- * committed snapshot OFFLINE and asserts that a secret placed at each path is
- * redacted on persist and plans no change on an unchanged redeploy. This
- * script is the only part that needs the network; the weekly
- * `cfn-schema-refresh` workflow runs it beside `gen:cfn-registry-create-only-paths`.
- *
- * The download and unzip reuse `refresh-cfn-schemas.mjs` (origin pinned, no
- * redirect, size caps), and a `writeOnlyProperties` pointer is parsed by the
- * live resolver's own pointer parse, so the snapshot cannot spell a path the
- * runtime would not.
+ * Secret names only select sampled paths, never drive redaction; of this snapshot only `writeOnly`
+ * reaches the runtime.
  */
 import { renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -45,22 +15,16 @@ export const SNAPSHOT_PATH = resolve(repoRoot, 'tests/fixtures/cfn-registry-secr
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
 const BUNDLE_URL = bundleUrl('us-east-1');
-/** The create-only snapshot's regions, the one list every capture reads (go-to-k/cdkd#8241). */
 export { FALLBACK_REGIONS };
-/** Fewer types than this is a truncated or replaced bundle, never a refresh. */
 const MIN_TYPES = 1500;
-/** Deeper than any registry schema nests a property; a cyclic `$ref` stops here. */
 const MAX_DEPTH = 8;
 
 /**
- * SAMPLING ONLY: names beyond `isSensitiveAttributeName` that also carry
- * secrets (a token, private key or key material, a passphrase, an API key).
- * Widening the runtime heuristic would change the getatt, orphan-rewriter and
- * cross-stack refusals; this list changes no runtime behaviour.
+ * Sampling only: widening isSensitiveAttributeName instead would change the getatt,
+ * orphan-rewriter and cross-stack refusals.
  */
 export const SAMPLING_EXTRA_NAME = /token|private[-_]?key|key[-_]?material|passphrase|api[-_]?key/i;
 
-/** Whether a property NAME selects its path for sampling. */
 export function isSampledSecretName(key: string): boolean {
   return isSensitiveAttributeName(key) || SAMPLING_EXTRA_NAME.test(key);
 }
@@ -68,7 +32,6 @@ export function isSampledSecretName(key: string): boolean {
 export interface SecretPaths {
   readonly writeOnly: readonly (readonly string[])[];
   readonly secretNamed: readonly (readonly string[])[];
-  /** Each map's value at an arbitrary key ({@link MAP_KEY}), go-to-k/cdkd#7151. */
   readonly mapValue: readonly (readonly string[])[];
 }
 
@@ -76,34 +39,22 @@ export interface RegistrySecretPathsSnapshot {
   readonly _comment: readonly string[];
   readonly source: string;
   readonly homeRegions: Readonly<Record<string, string>>;
-  /** Resource type -> its paths (segments after `/properties/`, `*` for an array item); types with none are left out. */
   readonly types: Readonly<Record<string, SecretPaths>>;
 }
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Every property path of `schema` whose last segment {@link isSampledSecretName} selects. */
 export function secretNamedPaths(schema: Json): string[][] {
   return schemaPaths(schema).secretNamed;
 }
 
-/**
- * The segment for a map's value at an arbitrary key (`patternProperties`, or an
- * object `additionalProperties`): `Environment.Variables.<key>`.
- */
 export const MAP_KEY = '<key>';
 
-/**
- * Every secret-named path ({@link secretNamedPaths}) and every MAP VALUE path
- * (go-to-k/cdkd#7151): a map's key is the user's, never the schema's, so no
- * name selects what it carries, and every map value is a case.
- */
 export function schemaPaths(schema: Json): { secretNamed: string[][]; mapValue: string[][] } {
   const definitions = isObject(schema['definitions']) ? schema['definitions'] : {};
   const out: string[][] = [];
   const seen = new Set<string>();
-  // A `$ref` chain (a definition that is itself a `$ref`) is followed to its end.
   const deref = (node: unknown, refs: ReadonlySet<string>): { node: Json; refs: Set<string> } | undefined => {
     let at: unknown = node;
     let seen = new Set(refs);
@@ -117,7 +68,6 @@ export function schemaPaths(schema: Json): { secretNamed: string[][]; mapValue: 
       at = definitions[name];
     }
   };
-  /** A node and each `oneOf` / `anyOf` / `allOf` branch of it, dereferenced. */
   const branches = (at: { node: Json; refs: Set<string> }): Array<{ node: Json; refs: Set<string> }> => {
     const out = [at];
     for (const combinator of ['oneOf', 'anyOf', 'allOf']) {
@@ -136,16 +86,13 @@ export function schemaPaths(schema: Json): { secretNamed: string[][]; mapValue: 
     ids.add(id);
     into.push(path);
   };
-  /** The value schema(s) a node gives an arbitrary key: `patternProperties`, or an object `additionalProperties`. */
   const mapValues = (node: Json): unknown[] => [
     ...(isObject(node['patternProperties']) ? Object.values(node['patternProperties']) : []),
     ...(isObject(node['additionalProperties']) ? [node['additionalProperties']] : []),
   ];
-  /** A property's schema at `path`: array items (one `*` per level), combinator branches, properties, map values. */
   const visit = (raw: unknown, path: string[], refs: ReadonlySet<string>): void => {
     let at = deref(raw, refs);
     let itemPath = path;
-    // An array (of arrays): its items, one `*` per level.
     while (at !== undefined && isObject(at.node['items']) && itemPath.length < MAX_DEPTH) {
       itemPath = [...itemPath, '*'];
       at = deref(at.node['items'], at.refs);
@@ -153,7 +100,6 @@ export function schemaPaths(schema: Json): { secretNamed: string[][]; mapValue: 
     if (at === undefined) return;
     for (const b of branches(at)) {
       walk(b.node['properties'], itemPath, b.refs);
-      // A map (go-to-k/cdkd#7151): its value at an arbitrary key, `MAP_KEY`.
       const values = mapValues(b.node);
       if (values.length === 0 || itemPath.length >= MAX_DEPTH) continue;
       const valuePath = [...itemPath, MAP_KEY];
@@ -172,7 +118,6 @@ export function schemaPaths(schema: Json): { secretNamed: string[][]; mapValue: 
   const maps: string[][] = [];
   const mapIds = new Set<string>();
   walk(schema['properties'], [], new Set());
-  // A property declared only inside a top-level combinator branch.
   for (const b of branches({ node: schema, refs: new Set() }).slice(1)) walk(b.node['properties'], [], b.refs);
   return { secretNamed: out.sort(comparePaths), mapValue: maps.sort(comparePaths) };
 }
@@ -181,7 +126,6 @@ function comparePaths(a: readonly string[], b: readonly string[]): number {
   return a.join('/').localeCompare(b.join('/'));
 }
 
-/** One type's secret-capable paths, or `undefined` when it has none. */
 export function extractSecretPaths(schemaJson: string): SecretPaths | undefined {
   const schema = JSON.parse(schemaJson) as Json;
   const writeOnly = parseCreateOnlyPropertyPointers(schema['writeOnlyProperties']).sort(comparePaths);
@@ -235,7 +179,6 @@ export function buildSnapshot(
   };
 }
 
-/** One type per line, so a refresh diffs per type. */
 export function serializeSnapshot(snapshot: RegistrySecretPathsSnapshot): string {
   const lines = [
     '{',

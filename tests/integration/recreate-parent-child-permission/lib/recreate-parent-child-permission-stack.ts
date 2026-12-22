@@ -4,17 +4,6 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 /**
- * Integ fixture for issue #4411: a sub-resource AWS stores INSIDE a parent is
- * re-created when the deploy destroys the parent and re-creates it under the
- * same physical id.
- *
- * The parent is a Lambda function with a FIXED name, so a
- * `--recreate-via-cc-api` of it is delete-first and the new function holds the
- * old id. Its `AWS::Lambda::Permission` is a statement of the function's
- * resource-based policy and is deleted with the function, while its
- * `FunctionName` resolves exactly as recorded: before the fix the deploy
- * skipped it as unchanged and the new function had no policy at all.
- *
  * covers: AWS::Lambda::Function
  * covers: AWS::Lambda::Permission
  */

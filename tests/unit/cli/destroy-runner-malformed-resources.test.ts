@@ -1,30 +1,3 @@
-/**
- * Issue go-to-k/cdkd#3161: `runDestroyForStack` routes on
- * `Object.keys(state.resources).length`, and that COUNT is the list of what to
- * delete. A hand-edited or truncated record splits into three outcomes there,
- * which is why each shape gets its own case below rather than one table row:
- *
- * - `[]` / a number / a boolean enumerate NO keys, so the count is 0 and — with
- *   no orphans — the run takes the empty-stack FAST PATH, which deletes
- *   `state.json`. The destroy reports success having deleted nothing and every
- *   resource the record named is left live in AWS, unreferenced. This is the
- *   silent-orphaning outcome the issue is about.
- * - a string enumerates one fabricated logical id per character, so the run
- *   proceeds against resources that do not exist.
- * - `null` / absent throw a bare `TypeError` out of `Object.keys` — unhelpful,
- *   but loud.
- *
- * REPAIRING is not the safe half here, and the case below marked as the
- * MEASUREMENT says why: the repaired shape is `{}`, which is byte-identical to
- * a legitimately empty stack, which takes the fast path and deletes the record.
- * So a repair reproduces the damaging outcome rather than avoiding it — the
- * same measurement go-to-k/cdkd#3191 recorded one container down.
- *
- * The cases are DOMINANCE cases as much as verdict ones: the fast path sits
- * immediately below the count, so a guard written anywhere below it refuses a
- * record it has already deleted. `deleteState` not being called is what
- * discriminates.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -90,7 +63,6 @@ function stateWithResources(resources: unknown): StackState {
   };
 }
 
-/** A record whose `resources` key is genuinely absent — a defect, unlike `outputs`. */
 function stateWithoutResources(): StackState {
   const state = stateWithResources({});
   delete (state as Partial<StackState>).resources;
@@ -112,7 +84,6 @@ function makeCtx() {
     ctx: {
       stateBackend: {
         getState: vi.fn().mockResolvedValue(null),
-        // go-to-k/cdkd#7710: no create-token ledger.
         loadCreateTokenLedger: vi.fn(async () => null),
         deleteState,
         saveState: vi.fn(),
@@ -135,22 +106,12 @@ function makeCtx() {
 describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3161)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  /**
-   * One entry per OUTCOME the unguarded count produces, not one per JavaScript
-   * type — the three groups behave differently and a fence covering only one
-   * of them leaves the other two open. The `emptyEnumerating` group is the
-   * damaging one: it is the shape that reaches the fast path.
-   */
   const MALFORMED: Array<[string, unknown]> = [
-    // Enumerate NO keys -> count 0 -> empty-stack fast path -> state deleted,
-    // success reported, every live resource orphaned.
     ['a list bag', []],
     ['a populated list bag', [{ physicalId: 'p' }]],
     ['a number bag', 5],
     ['a boolean bag', true],
-    // Enumerates one fabricated logical id per character.
     ['a string bag', 'ab'],
-    // Throws a bare TypeError out of `Object.keys`.
     ['a null bag', null],
   ];
 
@@ -165,19 +126,12 @@ describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3
       }
       expect(thrown).toBeInstanceOf(CdkdError);
       expect((thrown as CdkdError).code).toBe(STATE_RESOURCES_MALFORMED);
-      // DOMINANCE. The empty-stack fast path sits immediately below the count
-      // this guard must precede, and that path DELETES the record — so a guard
-      // one line too low refuses a record that is already gone.
       expect(
         h.deleteState,
         'the destroy deleted the state record before refusing, so the damaged record is gone ' +
           'and the live resources it named are now untraceable'
       ).not.toHaveBeenCalled();
-      // ...and it refuses without taking the lock: the refusal is a pre-flight,
-      // and a lock taken here is one more thing to strand.
       expect(h.acquireLock).not.toHaveBeenCalled();
-      // Nor did it start deleting anything down the ordinary path — the shape
-      // the string bag would have taken with two fabricated logical ids.
       expect(h.getProviderFor).not.toHaveBeenCalled();
     });
   }
@@ -208,29 +162,14 @@ describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3
     const message = (err as Error).message;
     expect(message).toContain('DELETES state');
     expect(message).toContain('empty-stack fast path');
-    // It must not borrow `malformedStateRefusalMessage`, whose harm is the SAVE
-    // — a destroy never saves over the record, it removes it.
     expect(
       message,
       'the destroy refusal borrowed the generic write-capable text, which describes a save ' +
         'that never happens here'
     ).not.toContain('saving over a record');
-    // And it must offer the supported way to drop the record deliberately,
-    // which is the objection go-to-k/cdkd#3161 raises against refusing at all.
     expect(message).toContain('cdkd state orphan');
   });
 
-  /**
-   * THE MEASUREMENT the contract rests on, driven rather than asserted in
-   * prose: `{}` IS what a repair would produce, and it takes the fast path and
-   * deletes the record. So repairing `[]` / `5` / `true` — every shape that
-   * enumerates no keys — reproduces the damaging outcome instead of avoiding
-   * it, and only a refusal closes the class.
-   *
-   * It doubles as the OTHER-DIRECTION case: a guard that refused every record
-   * would satisfy every case above while making `cdkd destroy` unusable on a
-   * stack that is genuinely empty.
-   */
   it('lets a LEGITIMATELY EMPTY `{}` bag through to the fast path — which is also why repairing is not the safe half', async () => {
     const h = makeCtx();
     const result = await runDestroyForStack(STACK, stateWithResources({}), h.ctx);
@@ -238,15 +177,6 @@ describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3
     expect(h.deleteState).toHaveBeenCalledWith(STACK, REGION);
   });
 
-  /**
-   * The SECOND record this function counts. The fast path re-reads state under
-   * the lock, because emptiness has to be established under the lock rather
-   * than inherited from the caller's snapshot — so the entry guard has cleared
-   * a DIFFERENT object from the one that decides. A concurrent writer, or a
-   * hand edit landing between the two reads, leaves the re-read unreadable, its
-   * count 0, `stillEmpty` true, and `deleteState` running on the very line the
-   * re-read exists to protect.
-   */
   it('refuses a re-read record whose bag went unreadable under the lock', async () => {
     const h = makeCtx();
     (h.ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -262,16 +192,10 @@ describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3
       h.deleteState,
       'the re-read record counted 0 through an unreadable bag and the state was deleted anyway'
     ).not.toHaveBeenCalled();
-    // This refusal fires with the lock HELD — unlike the entry guard, which is
-    // a pre-flight. Moving it a few lines up, outside the `try` whose `finally`
-    // releases, strands the lock for its full TTL with every other assertion
-    // here still green.
     expect(
       h.releaseLock,
       'the re-read refusal escaped the try/finally, so it strands the stack lock'
     ).toHaveBeenCalledWith(STACK, REGION);
-    // ...and it really did take the lock, so the assertion above is not
-    // satisfied by a path that never acquired one.
     expect(h.acquireLock).toHaveBeenCalled();
   });
 
@@ -286,14 +210,6 @@ describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3
     expect(h.deleteState).toHaveBeenCalledWith(STACK, REGION);
   });
 
-  /**
-   * The two halves of the measurement, JOINED — the case above deploys a
-   * literal `{}` and could be read as merely restating the control. This one
-   * takes an actually-malformed `[]` record, applies the READ-ONLY REPAIR the
-   * class offers elsewhere, and drives the RESULT through the runner. That is
-   * what a "just repair it" implementation would have done, and it reaches
-   * `deleteState`.
-   */
   it('MEASUREMENT: a `[]` record put through the read-only repair reaches deleteState', async () => {
     const h = makeCtx();
     const repaired = stateWithResources([]);
@@ -311,12 +227,6 @@ describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3
     ).toHaveBeenCalledWith(STACK, REGION);
   });
 
-  /**
-   * PRECEDENCE. A record can be malformed in BOTH containers, both refusals
-   * carry the same code, and only the TEXT tells them apart — so a reorder of
-   * the two guards is invisible without this. `resources` wins here because
-   * it is the container the fast path acts on.
-   */
   it('names `resources` when BOTH containers are malformed', async () => {
     const h = makeCtx();
     const state = stateWithResources([]);
@@ -334,8 +244,6 @@ describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3
   });
 
   it('still names `outputs` when only that container is malformed', async () => {
-    // The control for the case above: without it, a guard that always reported
-    // `resources` would satisfy the precedence assertion.
     const h = makeCtx();
     const state = stateWithResources({});
     state.outputs = 'abcdef' as unknown as StackState['outputs'];
@@ -346,11 +254,6 @@ describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3
     expect(err.message).toContain('SKIPS the check');
   });
 
-  /**
-   * A legacy `version: 1` record records no region, so the hoisted
-   * `regionForState` falls back to the caller's `baseRegion` — and that value
-   * is what the refusal NAMES. Without this case the fallback arm is unread.
-   */
   it('names the caller`s baseRegion for a legacy record that carries none', async () => {
     const h = makeCtx();
     const state = stateWithResources([]);
@@ -366,8 +269,6 @@ describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3
     const state = stateWithResources({
       Param: { physicalId: 'p', resourceType: 'AWS::SSM::Parameter', properties: {} },
     });
-    // Under-lock re-read (#5220): same record, so it must not block the
-    // delete path this case is actually about.
     (h.ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockResolvedValue({
       state,
       etag: 'e',
@@ -379,11 +280,6 @@ describe('runDestroyForStack refuses a malformed `resources` bag (go-to-k/cdkd#3
     ).toHaveBeenCalled();
   });
 
-  /**
-   * The discriminator is the container's SHAPE, never its size. `{}` and `[]`
-   * both count 0, so a guard written as a count test cannot tell them apart —
-   * this pins that the two reach OPPOSITE verdicts through the same count.
-   */
   it('separates the unreadable from the empty although both count zero', async () => {
     const readable = makeCtx();
     await runDestroyForStack(STACK, stateWithResources({}), readable.ctx);

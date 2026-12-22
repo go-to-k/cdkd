@@ -3,21 +3,7 @@ import * as lattice from 'aws-cdk-lib/aws-vpclattice';
 import type { Construct } from 'constructs';
 
 /**
- * A VPC Lattice listener rule whose `match.httpMatch` declares no
- * `headerMatches` (issue #8033).
- *
- * The types have no SDK provider, so they go through Cloud Control, whose
- * read model spells the unset `Match.HttpMatch.HeaderMatches` as `[]`. Cloud
- * Control applies an update patch on top of that model, and `UpdateRule`
- * refuses the empty list (`Value '[]' at 'match.httpMatch.headerMatches'
- * failed to satisfy constraint: Member must have length greater than or equal
- * to 1`) in the update's FAILED event, so a priority-only update failed on
- * `cdkd deploy` and on `cdkd drift --revert`. cdkd now re-sends the patch once
- * with that member removed (`src/provisioning/cc-model-validation-empty-key-retry.ts`).
- *
- * `CDKD_TEST_UPDATE=true` changes ONLY `priority` (20 -> 25), so the patch
- * never rewrites `match`. No VPC is needed: the service is not associated.
- *
+ * CDKD_TEST_UPDATE=true must change only `priority`, so the update patch never rewrites `match`.
  * covers: AWS::VpcLattice::Service
  * covers: AWS::VpcLattice::Listener
  * covers: AWS::VpcLattice::Rule

@@ -13,59 +13,17 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/**
- * AppSync GraphQL API example stack
- *
- * Demonstrates:
- * - AppSync GraphQL API (L1 CfnGraphQLApi)
- * - Inline GraphQL schema (CfnGraphQLSchema)
- * - DynamoDB table as data source (CfnDataSource)
- * - Resolver connecting query to DynamoDB (CfnResolver)
- * - EventBridge data source (EventBridgeConfig + MetricsConfig, #609)
- * - IAM-signed HTTP data source (HttpConfig.AuthorizationConfig, #1597)
- * - Versioned DynamoDB data source (DynamoDBConfig.Versioned +
- *   .DeltaSyncConfig, #1597)
- * - Resolver with S3-sourced mapping templates
- *   (Request/ResponseMappingTemplateS3Location via aws-s3-assets, #609)
- * - IAM Role for AppSync to access DynamoDB
- * - In-place GraphQLApi rename and DataSource Type change, and the refused
- *   GraphQLSchema ApiId move (#5359)
- * - CfnOutputs for API URL and API ID
- */
 export class AppSyncStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // Issue #609: the 13 config properties cdkd used to silently drop.
-    //
-    // Three phases drive the fixture:
-    //   - baseline  (no env)            — every property present
-    //   - update    (CDKD_TEST_UPDATE)  — every property CHANGED
-    //   - removal   (CDKD_TEST_REMOVAL) — the removable properties are
-    //                                     DROPPED, while
-    //                                     EnhancedMetricsConfig is RETAINED
-    //                                     so a blanket reset cannot pass
     const updateMode = process.env['CDKD_TEST_UPDATE'] === 'true';
     const removalMode = process.env['CDKD_TEST_REMOVAL'] === 'true';
-    // Issue #3781, on top of the update template (verify.sh phases 2b / 2c):
-    //   - envMalformed — a per-key EnvironmentVariables value the PUT cannot
-    //     carry, beside an ownerContact change that would fire UpdateGraphqlApi
-    //     first. The deploy must be REFUSED before any write.
-    //   - envRevert — an ordinary env-var change, then a queue AWS refuses, so
-    //     `--no-rollback` leaves a journal for verify.sh to doctor and replay.
     const envMalformed = updateMode && process.env['CDKD_TEST_ENV_MALFORMED'] === 'true';
     const envRevert = updateMode && process.env['CDKD_TEST_ENV_REVERT'] === 'true';
-    // Issue #5359, on top of the update template (verify.sh phase 2d): the
-    // schema's ApiId moves to another id with the definition UNCHANGED. Pre-fix
-    // the update returned success with no call, leaving the schema where it
-    // was; CloudFormation fails this update, so cdkd now refuses it. A literal
-    // id is enough: the refusal comes before any call, and a pre-fix run never
-    // calls AWS for it either.
+    // A literal ApiId is enough: the move is refused before any AWS call.
     const schemaMove = updateMode && process.env['CDKD_TEST_SCHEMA_MOVE'] === 'true';
 
-    // An extra Cognito user pool + Lambda authorizer, so the two nested auth
-    // blobs (CognitoUserPoolConfig / LambdaAuthorizerConfig) are exercised
-    // against real AWS rather than only in unit tests.
     const userPool = new cognito.CfnUserPool(this, 'AppSyncUserPool', {
       userPoolName: 'cdkd-appsync-example-pool',
     });
@@ -99,8 +57,6 @@ export class AppSyncStack extends cdk.Stack {
       principal: 'appsync.amazonaws.com',
     });
 
-    // The role AppSync writes its logs with (#7538: LogConfig is set in the
-    // baseline / update phases and REMOVED in the removal phase).
     const logsRole = new iam.CfnRole(this, 'AppSyncLogsRole', {
       assumeRolePolicyDocument: {
         Version: '2012-10-17',
@@ -117,11 +73,6 @@ export class AppSyncStack extends cdk.Stack {
       ],
     });
 
-    // Issue #7538, on top of the update template (verify.sh phase 2e): a
-    // second API whose PRIMARY auth is OPENID_CONNECT loses its
-    // OpenIDConnectConfig beside an ownerContact change. AppSync refuses that
-    // update (CloudFormation's deploy fails), so cdkd must refuse it before any
-    // write: the live config and owner contact stay.
     const authGap = updateMode && process.env['CDKD_TEST_AUTH_GAP'] === 'true';
     new appsync.CfnGraphQLApi(this, 'AuthGapApi', {
       name: 'cdkd-appsync-example-authgap',
@@ -134,24 +85,16 @@ export class AppSyncStack extends cdk.Stack {
           }),
     });
 
-    // GraphQL API
     const graphqlApi = new appsync.CfnGraphQLApi(this, 'GraphQLApi', {
-      // Issue #5359: a rename is an in-place UpdateGraphqlApi (the API id
-      // stays), as CloudFormation does it. The update phase renames it and the
-      // removal phase renames it back. Pre-fix both deploys were refused.
       name: updateMode ? 'cdkd-appsync-example-renamed' : 'cdkd-appsync-example',
       authenticationType: 'API_KEY',
-      // Create-only on AWS (no UpdateGraphqlApi member) — a change here is a
-      // REPLACEMENT, so the fixture keeps both constant across all phases.
+      // apiType and visibility are create-only (a change replaces the API): keep them constant
+      // across phases.
       apiType: 'GRAPHQL',
       visibility: 'GLOBAL',
-      // Removable members, each RESET by the removal phase to CloudFormation's
-      // end state (`UpdateGraphqlApi` replaces every member, #7538).
       ...(removalMode
         ? {}
         : {
-            // #7538: removed, X-Ray must read false and the API must have NO
-            // log config (not a `FieldLogLevel: NONE` one).
             xrayEnabled: true,
             logConfig: {
               cloudWatchLogsRoleArn: logsRole.attrArn,
@@ -175,10 +118,6 @@ export class AppSyncStack extends cdk.Stack {
                 authenticationType: 'AWS_IAM',
               },
               {
-                // `openIDConnectConfig` / `iatTTL` / `authTTL` are the
-                // irregular SDK spellings — if the mapper gets any of them
-                // wrong the serializer drops the block and the readback below
-                // fails.
                 authenticationType: 'OPENID_CONNECT',
                 openIdConnectConfig: {
                   issuer: 'https://accounts.google.com',
@@ -203,8 +142,7 @@ export class AppSyncStack extends cdk.Stack {
               },
             ],
           }),
-      // RETAINED through the removal phase: proves the removal resets only
-      // what the template dropped rather than clearing the whole config.
+      // RETAINED in the removal phase, so a reset of the whole config cannot pass.
       enhancedMetricsConfig: {
         resolverLevelMetricsBehavior: 'PER_RESOLVER_METRICS',
         dataSourceLevelMetricsBehavior: 'PER_DATA_SOURCE_METRICS',
@@ -212,10 +150,7 @@ export class AppSyncStack extends cdk.Stack {
       },
     });
 
-    // `addPropertyOverride` on purpose: the L1 types `environmentVariables` as
-    // `Record<string, string>` and its validator refuses an object value, so
-    // the shape is unreachable through the construct API — a hand-written or
-    // imported template carries exactly it.
+    // addPropertyOverride on purpose: the L1 validator refuses an object value.
     if (envMalformed) {
       graphqlApi.addPropertyOverride('EnvironmentVariables.CdkdExtra', {
         nested: 'cdkd-integ-not-a-string',
@@ -228,21 +163,16 @@ export class AppSyncStack extends cdk.Stack {
         queueName: `${cdk.Stack.of(this).stackName}-failing-queue`,
         messageRetentionPeriod: 9999999,
       });
-      // After the API's env-var update has landed, so the journal holds it.
+      // Must follow the API's env-var update, so the rollback journal holds it.
       failing.addDependency(graphqlApi);
     }
 
-    // API Key
     const apiKey = new appsync.CfnApiKey(this, 'ApiKey', {
       apiId: graphqlApi.attrApiId,
     });
 
-    // Inline GraphQL schema. It deliberately has NO `schema { query: Query }`
-    // block (how most CDK apps write it): AWS's introspection SDL always adds
-    // one, and verify.sh Phase 1b asserts drift stays clean (#6779).
-    // `getItemV2` backs the S3-sourced-template
-    // resolver added by the #609 Resolver/DataSource batch (present in ALL
-    // phases so no phase ever deletes the resolver).
+    // No `schema {}` block on purpose (drift must stay clean though AWS's SDL adds one);
+    // `getItemV2` stays in all phases.
     const schema = new appsync.CfnGraphQLSchema(this, 'GraphQLSchema', {
       apiId: schemaMove ? 'cdkdintegnosuchapi5359' : graphqlApi.attrApiId,
       definition: `
@@ -258,7 +188,6 @@ type Query {
 `,
     });
 
-    // DynamoDB table for data source
     const table = new dynamodb.Table(this, 'AppSyncDataTable', {
       partitionKey: {
         name: 'id',
@@ -268,14 +197,12 @@ type Query {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // IAM Role for AppSync to access DynamoDB
     const appsyncRole = new iam.Role(this, 'AppSyncDynamoDBRole', {
       assumedBy: new iam.ServicePrincipal('appsync.amazonaws.com'),
     });
 
     table.grantReadWriteData(appsyncRole);
 
-    // DynamoDB data source
     const dataSource = new appsync.CfnDataSource(this, 'DynamoDBDataSource', {
       apiId: graphqlApi.attrApiId,
       name: 'ItemsTableDataSource',
@@ -287,15 +214,6 @@ type Query {
       serviceRoleArn: appsyncRole.roleArn,
     });
 
-    // Resolver for getItem query.
-    //
-    // #609 Resolver batch: `MetricsConfig` is live-asserted here (the API's
-    // EnhancedMetricsConfig above is PER_RESOLVER_METRICS in every phase, so
-    // the per-resolver flag is meaningful). The REMOVAL phase drops it —
-    // `UpdateResolver` is a full-replace write, so cdkd omits the member and
-    // AppSync must clear it to DISABLED server-side (the live pin of the
-    // no-reset-sentinel removal story; the EventBridge data source below
-    // RETAINS its own MetricsConfig so a blanket wipe cannot pass).
     const resolver = new appsync.CfnResolver(this, 'GetItemResolver', {
       apiId: graphqlApi.attrApiId,
       typeName: 'Query',
@@ -312,17 +230,9 @@ type Query {
       ...(removalMode ? {} : { metricsConfig: 'ENABLED' }),
     });
 
-    // Ensure resolver is created after schema and data source
     resolver.addDependency(schema);
     resolver.addDependency(dataSource);
 
-    // #609 Resolver batch: a second resolver whose mapping templates come
-    // from S3 (`RequestMappingTemplateS3Location` /
-    // `ResponseMappingTemplateS3Location` — `aws-s3-assets` Assets, so the
-    // files ride the asset-publishing pipeline with no custom resource).
-    // cdkd must fetch the S3 bodies and inline them, mirroring CFn; the
-    // UPDATE phase points the request template at a v2 asset (a different
-    // key), which must re-fetch and re-upload the body.
     const requestTemplateAsset = new assets.Asset(this, 'GetItemV2RequestTemplate', {
       path: path.join(
         __dirname,
@@ -344,11 +254,8 @@ type Query {
     s3TemplateResolver.addDependency(schema);
     s3TemplateResolver.addDependency(dataSource);
 
-    // #609 DataSource batch: an EventBridge data source (EventBridgeConfig +
-    // MetricsConfig). The bus is a cheap L1; the role lets AppSync PutEvents.
-    // MetricsConfig here is deliberately RETAINED through the removal phase —
-    // it is the sibling that proves the resolver's MetricsConfig removal is
-    // targeted rather than a blanket metrics wipe.
+    // The EventBridge data source keeps its MetricsConfig in the removal phase, proving the
+    // resolver's MetricsConfig removal is not a blanket wipe.
     const eventBus = new events.CfnEventBus(this, 'AppSyncEventBus', {
       name: 'cdkd-appsync-example-bus',
     });
@@ -371,17 +278,6 @@ type Query {
       metricsConfig: 'ENABLED',
     });
 
-    // #1597 DataSource NESTED-config batch: the two nested blobs the
-    // nested-key critic opt-in exposed. Both live INSIDE a config block that
-    // top-level property coverage already counted as handled, which is why
-    // neither was visible until `AWS::AppSync::DataSource` became a critic
-    // target.
-    //
-    // 1. `HttpConfig.AuthorizationConfig` — an IAM-signed HTTP data source.
-    //    Dropping it does not fail the deploy: the data source is created
-    //    UNSIGNED, so every request to the endpoint goes out without SigV4.
-    //    The endpoint is a real AWS service endpoint, which costs nothing to
-    //    point at and makes the signing config meaningful.
     const httpRole = new iam.Role(this, 'AppSyncHttpRole', {
       assumedBy: new iam.ServicePrincipal('appsync.amazonaws.com'),
     });
@@ -397,10 +293,8 @@ type Query {
       type: 'HTTP',
       serviceRoleArn: httpRole.roleArn,
       httpConfig: {
-        // Endpoint is the RETAINED sibling of the removal phase below, so it
-        // is deliberately CONSTANT across all three phases: it proves the
-        // removal targets `AuthorizationConfig` rather than wiping the whole
-        // `HttpConfig` block.
+        // Endpoint stays constant: removal must drop AuthorizationConfig without wiping the whole
+        // HttpConfig.
         endpoint: `https://states.${this.region}.amazonaws.com`,
         ...(removalMode
           ? {}
@@ -408,13 +302,8 @@ type Query {
               authorizationConfig: {
                 authorizationType: 'AWS_IAM',
                 awsIamConfig: {
-                  // The UPDATE phase moves the signing region off the deploy
-                  // region — a real change to a member two levels deep, which
-                  // an update path wired only for the top-level block drops.
-                  // DERIVED from the deploy region rather than hardcoded: a
-                  // literal would equal the baseline value whenever the
-                  // harness runs in that region, silently making the update
-                  // assertion vacuous.
+                  // Derived from the deploy region: a literal could equal the baseline and make
+                  // the update assertion vacuous.
                   signingRegion:
                     updateMode === false
                       ? this.region
@@ -428,11 +317,6 @@ type Query {
       },
     });
 
-    // 2. `DynamoDBConfig.DeltaSyncConfig` + `.Versioned` — a versioned
-    //    (conflict-detection) DynamoDB data source. The two TTLs are the one
-    //    CFn->SDK TYPE divergence in the batch: CFn declares them as STRINGS
-    //    and the SDK models them as longs, so a verbatim forward is dropped
-    //    by the serializer and a number on readback would be phantom drift.
     const deltaSyncTable = new dynamodb.Table(this, 'AppSyncDeltaSyncTable', {
       partitionKey: { name: 'ds_pk', type: dynamodb.AttributeType.STRING },
       sortKey: { name: 'ds_sk', type: dynamodb.AttributeType.STRING },
@@ -452,9 +336,8 @@ type Query {
       dynamoDbConfig: {
         awsRegion: this.region,
         tableName: table.tableName,
-        // `Versioned` is the RETAINED sibling of the removal phase: it stays
-        // true while `DeltaSyncConfig` is dropped, so a reset that cleared
-        // the whole DynamoDBConfig block cannot pass.
+        // `versioned` stays true in the removal phase, so a reset of the whole DynamoDBConfig
+        // cannot pass.
         versioned: true,
         ...(removalMode
           ? {}
@@ -468,10 +351,6 @@ type Query {
       },
     });
 
-    // Issue #5359: `Type` changes in place through UpdateDataSource (the data
-    // source and its ARN stay), as CloudFormation does it. NONE in the baseline
-    // and removal phases, HTTP in the update phase; the removal phase's switch
-    // back also drops the HttpConfig. Pre-fix the change was refused.
     new appsync.CfnDataSource(this, 'TypeSwitchDataSource', {
       apiId: graphqlApi.attrApiId,
       name: 'TypeSwitchDataSource',
@@ -479,7 +358,6 @@ type Query {
       ...(updateMode ? { httpConfig: { endpoint: 'https://example.com' } } : {}),
     });
 
-    // Outputs
     new cdk.CfnOutput(this, 'GraphQLApiUrl', {
       value: graphqlApi.attrGraphQlUrl,
       description: 'AppSync GraphQL API URL',
@@ -500,20 +378,6 @@ type Query {
       description: 'DynamoDB table name',
     });
 
-    // Issue #1681: `Ref` to any of the three AppSync CHILD types returns the
-    // resource ARN (all docs-verified), while cdkd stores a compound
-    // physicalId (`<apiId>|<name>`, `<apiId>|<typeName>|<fieldName>`,
-    // `<apiId>|<apiKeyId>`). The ARN is no SEGMENT of that id, so it cannot be
-    // extracted — the resolver recovers it from the ARN attribute the provider
-    // records at create time. Pre-fix these outputs resolved to the raw
-    // compound id.
-    //
-    // These also fence the SECOND half of #1681: the recorded attribute was
-    // string-built as `arn:aws:appsync:*:*:...`, with a literal `*` in the
-    // region AND account positions, so `Fn::GetAtt` on the same attribute was
-    // broken too. Asserting the output carries the real account / region is
-    // what distinguishes the fix from the bug — a placeholder ARN is produced
-    // by exactly the same code path.
     new cdk.CfnOutput(this, 'DataSourceRef', {
       value: dataSource.ref,
       description: 'Ref of the DynamoDB DataSource — must be its real ARN',

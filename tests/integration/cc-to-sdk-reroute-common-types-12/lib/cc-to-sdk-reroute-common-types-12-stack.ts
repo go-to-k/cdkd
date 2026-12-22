@@ -3,13 +3,7 @@ import { Construct } from 'constructs';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as logs from 'aws-cdk-lib/aws-logs';
 
-/**
- * The value each routing phase declares on all four subjects. Consecutive
- * deploys must differ: one the differ calls NO_CHANGE
- * never provisions a resource, so it could not flip. `announce` is deployed by
- * no phase: verify.sh's `cdkd diff` reads it, as a template that changes all
- * four resources under test.
- */
+/** Consecutive deploys must differ or nothing flips; `announce` is only read by `cdkd diff`. */
 const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
   base: 'a',
   seed: 'b',
@@ -19,26 +13,11 @@ const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
 };
 
 /**
- * physicalId-parity arm for issue 6588: an `AWS::Events::Archive` and the three
- * CloudWatch Logs delivery resources, each recorded `provisionedBy: 'cc-api'`,
- * return to the SDK provider without churn.
- *
+ * Each generation needs its own bus and log group: Logs allows one delivery source per resource.
  * covers: AWS::Events::Archive
  * covers: AWS::Logs::DeliverySource
  * covers: AWS::Logs::DeliveryDestination
  * covers: AWS::Logs::Delivery
- *
- * Each schema primaryIdentifier is what the SDK provider records: the archive
- * name, the source name, the destination name and the AWS-minted delivery id.
- * The archive changes its Description; the three Logs resources change a tag.
- *
- * The names change once, at the `seed` deploy that recreates them on Cloud
- * Control, and stay fixed from then on. The source and destination of each
- * generation point at that generation's own bus and log group, so the two
- * generations never share one: CloudWatch Logs refuses a second delivery
- * source for a resource that already has one ("This ResourceId has already
- * been used in another Delivery Source", measured us-east-1, 2026-11-19).
- * Each logical id under test is fixed.
  */
 export class CcToSdkRerouteCommonTypes12Stack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -47,11 +26,9 @@ export class CcToSdkRerouteCommonTypes12Stack extends cdk.Stack {
     const phaseName = process.env.CDKD_TEST_PHASE ?? 'base';
     const value = VALUE_BY_PHASE[phaseName];
     if (value === undefined) throw new Error(`unknown CDKD_TEST_PHASE '${phaseName}'`);
-    // 1 for the SDK create, 2 from the Cloud Control recreate onwards.
     const generation = phaseName === 'base' ? '1' : '2';
     const tags = [{ key: 'cdkd-reroute', value }];
 
-    // NOT under test: one bus and one log group per generation.
     const buses: Record<string, events.EventBus> = {};
     const groups: Record<string, logs.LogGroup> = {};
     for (const gen of ['1', '2']) {
@@ -91,8 +68,6 @@ export class CcToSdkRerouteCommonTypes12Stack extends cdk.Stack {
     });
     destination.overrideLogicalId('RerouteDeliveryDestination');
 
-    // Ref of an archive, a source and a destination is its name, and of a
-    // delivery its id, on both layers; the ARNs are read beside them.
     new cdk.CfnOutput(this, 'ArchiveRef', { value: archive.ref });
     new cdk.CfnOutput(this, 'ArchiveArn', { value: archive.attrArn });
     new cdk.CfnOutput(this, 'SourceRef', { value: source.ref });

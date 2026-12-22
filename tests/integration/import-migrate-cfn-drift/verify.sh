@@ -1,36 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that a change made OUT OF BAND while
-# CloudFormation still managed a stack is reported by `cdkd drift` after
-# `cdkd import --migrate-from-cloudformation` (issue #8654), while the next
-# deploy leaves it alone, as CloudFormation's next update does (#6840).
-#
-# Flow:
-#   1. Build cdkd; install the fixture's pinned aws-cdk.
-#   2. Pre-flight: no CloudFormation stack, no cdkd state.
-#   3. `cdk deploy`; read every physical id (root and nested).
-#   4. Out of band: queue VisibilityTimeout 60 -> 61, log retention 7 -> 14,
-#      a new default policy version granting sqs:* on *, nested queue 45 -> 46.
-#   5. `cdkd import --migrate-from-cloudformation --yes`: the import names the
-#      migrated resources that differ, root and nested.
-#   6. `cdkd drift --json` reports exactly those four, exit 1.
-#   7. `cdkd diff` reports no change; `cdkd deploy` leaves AWS at 61.
-#   8. `cdkd drift --revert --yes` restores the deployed values (read back),
-#      and the next `cdkd drift` exits 0.
-#   9. `cdkd destroy --force`; gone-probes for every resource, the state
-#      files and the CloudFormation stack.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -51,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -64,7 +33,6 @@ STACK="CdkdImportMigrateCfnDriftExample"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# Step 3 reads them; cleanup deletes by them when neither tool holds a record.
 QUEUE_URL=""
 CHILD_QUEUE_URL=""
 LOG_GROUP=""
@@ -74,9 +42,6 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-import-migrate-cfn-drift.XXXXXX")"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The import writes cdkd state BEFORE it retires the CloudFormation stack (with
-# every resource Retained), so destroy through whichever holds the stack, then
-# sweep the recorded ids a half-finished migration can leave to neither.
 cleanup() {
   rc=$?
   set +eu
@@ -125,21 +90,17 @@ log_retention() {
   aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" \
     --query 'logGroups[0].retentionInDays' --output text
 }
-# The policy's default version document, as JSON.
 policy_document() {
   local version
   version="$(aws iam get-policy --policy-arn "${POLICY_ARN}" --query 'Policy.DefaultVersionId' --output text)" || return 1
   aws iam get-policy-version --policy-arn "${POLICY_ARN}" --version-id "${version}" \
     --query 'PolicyVersion.Document' --output json
 }
-# One stack's (root or nested) physical id for a logical-id prefix and type.
 cfn_physical_id() { # usage: cfn_physical_id <stack> <type> <logical-id prefix>
   aws cloudformation describe-stack-resources --stack-name "$1" --region "${REGION}" \
     --query "StackResources[?ResourceType=='$2' && starts_with(LogicalResourceId, '$3')].PhysicalResourceId | [0]" \
     --output text
 }
-# Every drifted `<logical-id prefix>:<top-level path>` of `cdkd drift --json`,
-# sorted, with the record's nesting depth; `undetermined: ...` on a bad payload.
 drift_verdict() {
   python3 -c '
 import json, re, sys
@@ -163,8 +124,6 @@ for node in payload:
 print(" ".join(sorted(set(rows))) if rows else "clean")
 ' "$1"
 }
-# Prints the `cdkd diff --json` verdict: `undetermined: ...`, `no-change`, or
-# the sorted `logicalId:changeType` list.
 diff_verdict() {
   python3 -c '
 import json, sys
@@ -205,14 +164,13 @@ if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --regio
 fi
 
 echo "[verify] step 3: cdk deploy"
-# Default synth flags, as a user deploys: the nested template's asset hash
-# (the parent row's `TemplateURL`) must match cdkd's own synth, or step 7's
-# diff shows the nested row changed.
+# Keep default synth flags: the nested template's asset hash must match cdkd's synth, or the diff
+# shows the nested row changed.
 (cd "${TEST_DIR}" && cdk deploy "${STACK}" \
   --require-approval never \
   --region "${REGION}")
-# Read into locals first: cleanup deletes by these, so they take only an id
-# this stack's own record validated (never the CLI's `None`).
+# Read into locals first: cleanup deletes by these, so assign only validated ids (never the CLI's
+# `None`).
 queue_found="$(cfn_physical_id "${STACK}" AWS::SQS::Queue Queue)"
 log_found="$(cfn_physical_id "${STACK}" AWS::Logs::LogGroup Logs)"
 policy_found="$(cfn_physical_id "${STACK}" AWS::IAM::ManagedPolicy ReadPolicy)"
@@ -265,8 +223,6 @@ if [ -z "${SUMMARY}" ] || ! grep -q ' 0 failed' <<<"${SUMMARY}"; then
   echo "[verify] FAIL: the import summary is '${SUMMARY}' (its wording changed, or a resource failed)"
   exit 1
 fi
-# Sentinel: an independent marker of the import's info line, so a reworded
-# line fails here instead of reading as "nothing differed".
 NAMED="$(printf '%s\n' "${PLAIN_IMPORT}" | grep -c 'CloudFormation last deployed' || true)"
 DIFFERS="$(printf '%s\n' "${PLAIN_IMPORT}" | grep 'migrated resource(s) in' || true)"
 if [ "${NAMED}" -lt 2 ] || [ -z "${DIFFERS}" ]; then

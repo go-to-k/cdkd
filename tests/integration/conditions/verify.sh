@@ -1,34 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh - conditions: CfnParameter + CfnCondition + Fn::If conditional
-# resource creation. With the default parameters (Environment=Development,
-# EnableVersioning=false) the `isProduction` condition is FALSE, so the
-# production S3 bucket (guarded by `cfnOptions.condition = isProduction`) must
-# NOT be created, while the always-on basic bucket IS.
-#
-# Converted from a standard-flow smoke test to a verify.sh so it owns its own
-# deploy + assert + destroy cycle. A bare `cdkd deploy` / `cdkd destroy --force`
-# invoked directly from a shell is refused by the auto-mode classifier (it looks
-# like a skill bypass / Blind Apply); wrapping the same calls inside verify.sh
-# lets `/run-integ conditions` exercise the path end-to-end.
-#
-# LOAD-BEARING assertion: the condition-suppressed ProductionBucket
-# (cdkd-prod-bucket-<account>) does NOT exist after deploy, proving Fn::If /
-# condition evaluation gated the resource out; the always-on basic bucket does.
-#
-# BSD/macOS-portable (no grep -P, no date -d). Real rc captured. Explicit PASS.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -49,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdConditionsExample"
@@ -106,10 +78,6 @@ fi
 echo "    OK: deploy exited 0"
 
 echo "==> Step 2 (LOAD-BEARING): assert the condition-gated ProductionBucket was NOT created"
-# The bucket is guarded by `isProduction` (Environment==Production). Under the
-# default Development environment the condition is false, so CFn must not create
-# it. head-bucket returns 404 when it does not exist; gone_probe hard-fails on
-# any non-not-found error (e.g. a 403 that would mean it exists elsewhere).
 assert_gone "ProductionBucket ${PROD_BUCKET} exists despite non-production condition (Fn::If gate failed)" \
   aws s3api head-bucket --bucket "${PROD_BUCKET}"
 echo "    OK: ProductionBucket suppressed by the Development condition"

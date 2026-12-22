@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
-# go-to-k/cdkd#8546: destroying an ECR registry replication configuration names
-# the destination repository replication created, cautiously and with no --force.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -33,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -55,13 +42,10 @@ LOCK_KEY="${STATE_PREFIX}lock.json"
 test -f "${LOCAL_DIST}"
 echo "==> Testing ${STACK} (${REGION} -> ${DEST_REGION}), state prefix ${STATE_PREFIX}"
 
-# The registry replication configuration of a region, compact JSON.
 registry_rules() {
   aws ecr describe-registry --region "${REGION}" --output json | jq -c '.replicationConfiguration.rules // []'
 }
 
-# A replication configuration is registry-wide: deploying over a non-empty one
-# would replace another workload's replication. Refuse, never overwrite.
 PRE_RULES="$(registry_rules)"
 if [ "${PRE_RULES}" != "[]" ]; then
   echo "FAIL: teardown sweep refused before deploy: the ${REGION} registry already has a replication configuration (${PRE_RULES}); this fixture replaces it, so it runs only on an empty one" >&2
@@ -88,7 +72,7 @@ cleanup() {
       [ "${destroy_rc}" -eq 0 ] || rc=1
     fi
   fi
-  # This run's repositories only, by exact name (the run id is in the name).
+  # Delete only this run's repositories, by exact name.
   case "${REPO}" in
     cdkd-integ-?*/app)
       for r in "${REGION}" "${DEST_REGION}"; do
@@ -97,13 +81,12 @@ cleanup() {
       ;;
     *) echo "WARN: teardown sweep refused: '${REPO}' is not this fixture's repository name" >&2; return 1 ;;
   esac
-  # The configuration this run put must be gone, the registry as found.
   if [ "$(registry_rules)" != "[]" ]; then
     echo "FAIL: the ${REGION} registry replication configuration is not empty after cleanup: $(registry_rules)" >&2
     rc=1
   fi
-  # Every version goes only once a destroy finished cleanly; otherwise keep
-  # the current state.json a later `cdkd state destroy` needs.
+  # Purge the current state.json only after a clean destroy: otherwise a later `cdkd state
+  # destroy` needs it, so only noncurrent versions go.
   if [ "${rc}" -eq 0 ] && [ "${destroy_rc}" -eq 0 ]; then
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
   else
@@ -151,7 +134,6 @@ STATUS=""
 for _ in $(seq 1 60); do
   if ! STATUS="$(aws ecr describe-image-replication-status --region "${REGION}" --repository-name "${REPO}" \
       --image-id imageTag=v1 --query 'replicationStatuses[0].status' --output text 2>&1)"; then
-    # Only the image not yet visible is a wait; any other failure stops the run.
     grep -q 'ImageNotFoundException' <<<"${STATUS}" || { echo "FAIL: replication status undetermined: ${STATUS}" >&2; exit 1; }
     STATUS="pending"
   fi
@@ -174,11 +156,9 @@ STACK_PHASE=destroyed
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "source repository ${REPO} still exists after destroy" aws ecr describe-repositories --region "${REGION}" --repository-names "${REPO}"
 test "$(registry_rules)" = "[]" || { echo "FAIL: the destroy left the replication configuration: $(registry_rules)" >&2; exit 1; }
-# The copy outlives the destroy (cleanup removes it).
 aws ecr describe-repositories --region "${DEST_REGION}" --repository-names "${REPO}" >/dev/null ||
   { echo "FAIL: #8546 premise: the destroy removed the replicated repository ${REPO} in ${DEST_REGION}" >&2; exit 1; }
 
-# --- #8546: the destroy names the replicated repository it leaves ---------
 grep -Fq "ECR repository ${REPO} in ${DEST_REGION}, which may have been created by replication" "${DESTROY_LOG}" &&
   grep -Eq "aws( --profile [^ ]+)? ecr describe-images --repository-name ${REPO} --region ${DEST_REGION}" "${DESTROY_LOG}" &&
   grep -Eq "aws( --profile [^ ]+)? ecr delete-repository --repository-name ${REPO} --region ${DEST_REGION}" "${DESTROY_LOG}" || {

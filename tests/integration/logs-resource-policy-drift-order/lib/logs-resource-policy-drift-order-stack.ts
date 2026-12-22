@@ -3,12 +3,8 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import type { Construct } from 'constructs';
 
 /**
- * One account-scoped CloudWatch Logs resource policy (Cloud Control-routed)
- * whose `PolicyDocument` STRING lists two values at each unordered position:
- * `Principal.Service`, `Action` and `Resource`, each in a non-sorted order.
- * CloudWatch Logs returns such lists in either order from read to read
- * (go-to-k/cdkd#7264). The `Resource` ARNs name log groups that need not
- * exist.
+ * Keep each list non-sorted: CloudWatch Logs returns them in either order. The Resource log groups
+ * need not exist.
  */
 export class LogsResourcePolicyDriftOrderStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -36,12 +32,7 @@ export class LogsResourcePolicyDriftOrderStack extends cdk.Stack {
   }
 }
 
-/**
- * The object-form sibling (go-to-k/cdkd#7264): a log group whose
- * log-group-scoped `ResourcePolicyDocument` lists two service principals, which
- * Cloud Control reads back in either order. In its own stack, so each stack's
- * `cdkd drift --revert` writes only its own arm.
- */
+/** Separate stack, so each `cdkd drift --revert` writes only its own arm. */
 export class LogsResourcePolicyDriftOrderGroupStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

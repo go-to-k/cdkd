@@ -1,31 +1,3 @@
-/**
- * The registry captures against `@aws-cdk/aws-service-spec` (go-to-k/cdkd#8241).
- *
- * Most #8241 populations read the committed registry captures
- * (`tests/fixtures/cfn-registry-*.json`), so a type or property the captures
- * lack is silently outside every one of them. This holds the captures to the
- * spec: every spec resource type, each of its top-level properties, and each
- * member of a nested object the closed-object capture lists (walked through
- * the spec's type definitions, arrays transparent; a path the spec walk cannot
- * follow is not compared) must be in the captures, carry a reason in
- * {@link SPEC_ONLY}, or be a line of `scripts/registry-spec-gap-baseline.txt`.
- *
- * Why an entry can be missing, and where it goes:
- * - the type is a SAM transform (`AWS::Serverless::*`): never a registry type
- *   ({@link isTransformType});
- * - every regional registry bundle dropped it (a discontinued service, a
- *   member AWS removed) while the spec kept it: {@link SPEC_ONLY};
- * - the capture is older than the bundle, the us-east-1 schema lags the
- *   regions the spec read, or the type lives only in a region outside
- *   `FALLBACK_REGIONS`: the baseline. Such a line clears on a later refresh,
- *   and `vp run gen:registry-spec-gap` (run by the schema refresh) drops a
- *   cleared line and lowers the ceiling. It never adds one.
- *
- * The reverse, a registry type the pinned spec lacks, is reported, not held:
- * the registry leads the spec by design, and a spec bump closes it.
- *
- * `--check` prints every problem and exits 1. Offline.
- */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -48,25 +20,20 @@ export interface SpecResource {
 }
 export interface SpecView {
   readonly resources: readonly SpecResource[];
-  /** A type definition's members, by its `$ref` id. */
   readonly typeDefinition: (
     id: string
   ) => { readonly properties: Readonly<Record<string, { readonly type: SpecPropertyType }>> } | undefined;
 }
 export interface Captures {
-  /** Type -> its top-level properties, one-segment paths. */
   readonly topLevelProperties: Readonly<Record<string, readonly (readonly string[])[]>>;
-  /** Type -> closed nested object path (dotted, arrays transparent) -> its members. */
   readonly closedObjects: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
 }
 
-/** A SAM resource: the `AWS::Serverless-2016-10-31` transform expands it before any registry type. */
 export const isTransformType = (type: string): boolean => type.startsWith('AWS::Serverless::');
 
 const DISCONTINUED = 'service discontinued: in no regional registry bundle, the spec keeps it';
 const REMOVED = 'in no regional registry schema (15 regions read), the spec keeps it';
 
-/** Entries the spec carries and no registry bundle does, each with why. */
 export const SPEC_ONLY: Readonly<Record<string, string>> = {
   'type AWS::IoTEvents::AlarmModel': DISCONTINUED,
   'type AWS::IoTEvents::DetectorModel': DISCONTINUED,
@@ -110,12 +77,9 @@ export const SPEC_ONLY: Readonly<Record<string, string>> = {
 
 type Members = Readonly<Record<string, { readonly type: SpecPropertyType }>>;
 const STRING: SpecPropertyType = { type: 'string' };
-/** A `tag`: the `{Key, Value}` object CloudFormation's `Tags` lists carry. */
 const TAG_MEMBERS: Members = { Key: { type: STRING }, Value: { type: STRING } };
-/** The member a map's entries share, under any key (no CloudFormation name holds a space). */
 const ANY_KEY = ' any key';
 
-/** The member sets a property type reaches: a reference or a tag, through arrays, maps and unions. */
 function memberSets(spec: SpecView, type: SpecPropertyType | undefined): Members[] {
   if (type === undefined) return [];
   if (type.type === 'ref' && type.reference) {
@@ -124,28 +88,18 @@ function memberSets(spec: SpecView, type: SpecPropertyType | undefined): Members
   }
   if (type.type === 'tag') return [TAG_MEMBERS];
   if (type.type === 'array') return memberSets(spec, type.element);
-  // A map's keys are free: the next path segment is any key, its value the element.
   if (type.type === 'map' && type.element) return [{ [ANY_KEY]: { type: type.element } }];
   if (type.type === 'union') return (type.types ?? []).flatMap((t) => memberSets(spec, t));
   return [];
 }
 
 export interface Gaps {
-  /** Spec entries the captures lack: `type <T>`, `property <T> <P>`, `member <T> <path>.<M>`. */
   readonly forward: readonly string[];
-  /** Registry types the spec lacks. */
   readonly reverse: readonly string[];
-  /** Closed-object paths compared with the spec, and those the spec walk cannot follow. */
   readonly walked: number;
   readonly unwalked: number;
 }
 
-/**
- * Every spec entry the captures lack, and every captured type the spec lacks.
- * Nested members are compared under the paths the closed-object capture
- * lists: closedness is the registry's alone, so a closed path the capture
- * drops entirely is outside this check.
- */
 export function computeGaps(spec: SpecView, captures: Captures): Gaps {
   const forward: string[] = [];
   const specTypes = new Set<string>();
@@ -223,7 +177,6 @@ export function serializeBaseline(lines: readonly string[], ceiling = lines.leng
   return [...HEADER, `# Ceiling: ${ceiling}`, ...[...lines].sort(), ''].join('\n');
 }
 
-/** Each way the gaps disagree with the reasons and the baseline. Empty means clean. */
 export function problems(gaps: Gaps, baseline: Baseline): string[] {
   const out: string[] = [];
   const forward = new Set(gaps.forward);
@@ -253,10 +206,7 @@ export function problems(gaps: Gaps, baseline: Baseline): string[] {
   return out;
 }
 
-/**
- * The baseline after a refresh: the lines still a gap, never a new one, and a
- * ceiling that never rises, so a hand-added line beyond it stays a problem.
- */
+/** Never add a line or raise the ceiling, so a hand-added line stays a problem. */
 export function pruneBaseline(baseline: Baseline, gaps: Gaps): Baseline {
   const forward = new Set(gaps.forward);
   const lines = [
@@ -301,7 +251,7 @@ function main(): void {
     `registry-spec-gap: ${gaps.reverse.length} registry types the pinned spec lacks (a spec bump closes them)\n`
   );
   for (const problem of found) process.stderr.write(`  ${problem}\n`);
-  // Pruning reports and exits 0: the refresh collects the red from `--check`.
+  // Pruning exits 0: the schema refresh collects the failure from `--check`.
   if (found.length > 0 && process.argv.includes('--check')) process.exit(1);
 }
 

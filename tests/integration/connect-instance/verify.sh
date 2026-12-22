@@ -1,54 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Amazon Connect instance integ (SDK provider, go-to-k/cdkd#6912).
-#
-# The instance goes through cdkd's SDK provider; its dependents (an S3
-# chat-transcript storage config, a contact flow and a Lambda integration
-# association, all referencing the instance ARN) through Cloud Control. The
-# stack also outputs `ServiceRole`, which exists only once the instance is
-# ACTIVE. Each phase prints how long it took.
-#
-# Phases:
-#   1. Deploy (default wait mode): the instance is recorded `provisionedBy:
-#      sdk`, ACTIVE with inbound + outbound calls, contact-flow logs and early
-#      media off, tagged `base`; transcripts under prefix `chat`; the flow and
-#      the Lambda association exist; the ServiceRole output equals the
-#      instance's live ServiceRole.
-#   2. Drift: every Connect resource reports CLEAN.
-#   3. UPDATE (CDKD_TEST_UPDATE=true): contact-flow logs and early media on,
-#      tag `updated`, prefix `chat-v2`; all reach AWS and the instance id is
-#      unchanged (no replacement).
-#   3b. Drop both members from Attributes (CDKD_TEST_ATTRS_REMOVED=true): each
-#      reads false again, as CloudFormation resets a removed member (#7901).
-#   4. Destroy: instance, bucket and state file are gone.
-#   5. Re-deploy at once with the SAME alias under --no-wait: the create must
-#      not trip over anything the delete left settling. The dependents are
-#      created against the instance, and the ServiceRole output still waits
-#      for ACTIVE and matches. This deploy uses the UPDATE props, so contact-flow
-#      logs and early media `true` are written at readiness without waiting
-#      for the instance's own defaults, and must still read `true` after
-#      ACTIVE. Then destroy again.
-#
-# Account limit to keep in mind: Amazon Connect caps how many instances an
-# account may create and delete within 30 days, so do not loop this fixture.
-# The instance alias is a global URL and carries no region, so run this fixture
-# in ONE region at a time.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
+# Connect caps instance creates/deletes per 30 days: do not loop. The alias is global, so run in
+# ONE region at a time.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -69,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -84,16 +38,13 @@ INSTANCE_ALIAS="cdkd-connect-${ACCOUNT}"
 BUCKET_NAME="cdkd-connect-integ-${ACCOUNT}-${REGION}"
 
 instance_id_by_alias() { # -> the instance id, or "None"
-  # JSON, not --output text: text applies --query PER PAGE, so a second page
-  # would print "None" beside the real id.
+  # JSON, not --output text: text applies --query per page, so a second page would print "None"
+  # beside the real id.
   local listing
   listing="$(aws connect list-instances --region "${REGION}" --output json)" || return 1
   jq -r --arg a "${INSTANCE_ALIAS}" 'first(.InstanceSummaryList[] | select(.InstanceAlias == $a) | .Id) // "None"' <<<"${listing}"
 }
 
-# Delete the leftover instance by alias, retrying, and wait until it is gone.
-# Connect caps instance creates and deletes per account per 30 days, so a
-# silently leaked instance costs future runs, not just money. Bounded at ~10 min.
 reap_instance() {
   (
     set +eu
@@ -123,13 +74,13 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DRIFT_JSON}"
-  # Exact names only; refuse the sweep when the account lookup came back empty.
+  # Exact names only: refuse the sweep when the account lookup came back empty.
   case "${ACCOUNT}" in
     [0-9]?*)
       reap_instance
       aws s3 rb "s3://${BUCKET_NAME}" --force --region "${REGION}" >/dev/null 2>&1 || true
-      # Connect creates this group when contact-flow logs are turned on
-      # (Phases 3 and 5), and deleting the instance leaves it.
+      # Connect creates this log group when contact-flow logs are turned on, and deleting the
+      # instance leaves it.
       aws logs delete-log-group --log-group-name "/aws/connect/${INSTANCE_ALIAS}" \
         --region "${REGION}" >/dev/null 2>&1 || true
       for lg in $(aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/${STACK}" \
@@ -173,7 +124,6 @@ echo "==> Pre-run cleanup"
 cleanup
 CLEANED_UP=0
 
-# --- Phase 1: deploy ---------------------------------------------------------
 echo "==> Phase 1: deploy the Connect instance + storage config"
 T0="$(date +%s)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_ATTRS_REMOVED node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -206,7 +156,6 @@ instance_tag() {
 state_output() { # $1 = output key
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg k "$1" '.outputs[$k] // empty'
 }
-# The dependents created against the instance: "<flows> <lambda-associations>".
 dependents() {
   local flows lambdas
   flows="$(aws connect list-contact-flows --instance-id "${INSTANCE_ID}" --region "${REGION}" --output json \
@@ -257,7 +206,6 @@ if [ "${CONFIG_COUNT}" != "1" ] || [ "${TARGET}" != "${BUCKET_NAME}/chat" ]; the
 fi
 echo "    instance ${INSTANCE_ID} ACTIVE, transcripts -> ${BUCKET_NAME}/chat (deploy took ${DEPLOY_SECS}s)"
 
-# --- Phase 2: drift ----------------------------------------------------------
 echo "==> Phase 2: cdkd drift reports every Connect resource clean"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --json >"${DRIFT_JSON}" 2>/dev/null || true
@@ -276,7 +224,6 @@ if [ "$(connect_count drifted)" != "0" ] || [ "$(connect_count notSupported)" !=
 fi
 echo "    all four Connect resources CLEAN"
 
-# --- Phase 3: in-place UPDATE ------------------------------------------------
 echo "==> Phase 3: turn on contact-flow logs and move the transcript prefix"
 T0="$(date +%s)"
 env -u CDKD_TEST_ATTRS_REMOVED CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -294,16 +241,12 @@ if [ "$(early_media)" != "true" ] || [ "$(instance_tag)" != "updated" ]; then
   echo "FAIL: EARLY_MEDIA/tag is '$(early_media)/$(instance_tag)' after the update, expected true/updated" >&2
   exit 1
 fi
-# Same association, still one: the storage config was updated, not re-created.
 if [ "$(transcript_target)" != "1 ${ASSOCIATION_ID} ${BUCKET_NAME}/chat-v2" ]; then
   echo "FAIL: chat transcript storage is '$(transcript_target)' after the update, expected '1 ${ASSOCIATION_ID} ${BUCKET_NAME}/chat-v2'" >&2
   exit 1
 fi
 echo "    updated in place: flow logs on, transcripts -> chat-v2 (update took ${UPDATE_SECS}s)"
 
-# --- Phase 3b: remove two Attributes members, the block staying ---------------
-# CloudFormation turns a removed member off (go-to-k/cdkd#7901); cdkd used to
-# log `updated` and leave both on.
 echo "==> Phase 3b: drop ContactflowLogs and EarlyMedia from Attributes"
 CDKD_TEST_UPDATE=true CDKD_TEST_ATTRS_REMOVED=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -317,12 +260,10 @@ if [ "$(flow_logs)" != "false" ] || [ "$(early_media)" != "false" ]; then
 fi
 echo "    removed members turned off: flow logs and early media false"
 
-# --- Phase 4: destroy --------------------------------------------------------
 echo "==> Phase 4: destroy"
 T0="$(date +%s)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 DESTROY_SECS=$(( $(date +%s) - T0 ))
-# The delete may settle shortly after the call returns; bounded at ~5 min.
 for _ in $(seq 1 60); do
   gone_probe aws connect describe-instance --instance-id "${INSTANCE_ID}" --region "${REGION}" && break
   sleep 5
@@ -333,16 +274,12 @@ assert_gone "bucket ${BUCKET_NAME} still exists after destroy" \
   aws s3api head-bucket --bucket "${BUCKET_NAME}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-# Not a cdkd resource: Connect made it when Phase 3 turned contact-flow logs on.
-# (Phase 3b turned them off again; the group stays.)
 aws logs delete-log-group --log-group-name "/aws/connect/${INSTANCE_ALIAS}" \
   --region "${REGION}" >/dev/null 2>&1 || true
 echo "    destroyed (destroy took ${DESTROY_SECS}s)"
 
-# --- Phase 5: immediate re-create with the same alias under --no-wait --------
-# The UPDATE props this time: contact-flow logs and early media `true`, written
-# at readiness without waiting for the instance's own defaults (#6912). Phase
-# 1's `false` early media is the case that waits for them.
+# UPDATE props on purpose: `true` attributes are written at readiness, without waiting for the
+# instance's own defaults.
 echo "==> Phase 5: re-deploy at once with the same alias, --no-wait"
 T0="$(date +%s)"
 env -u CDKD_TEST_ATTRS_REMOVED CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -358,8 +295,6 @@ if [ "$(dependents)" != "1 1" ]; then
   exit 1
 fi
 check_service_role_output
-# The ServiceRole output waited for ACTIVE, so every default has landed by now:
-# the attributes written before them must still hold.
 if [ "$(flow_logs)" != "true" ] || [ "$(early_media)" != "true" ]; then
   echo "FAIL: after ACTIVE, CONTACTFLOW_LOGS=$(flow_logs) EARLY_MEDIA=$(early_media), expected true true" >&2
   exit 1
@@ -373,7 +308,6 @@ assert_gone "Connect instance ${INSTANCE_ID} still exists after the second destr
   aws connect describe-instance --instance-id "${INSTANCE_ID}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after the second destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-# Phase 5 turned contact-flow logs on again, so Connect made the group again.
 aws logs delete-log-group --log-group-name "/aws/connect/${INSTANCE_ALIAS}" \
   --region "${REGION}" >/dev/null 2>&1 || true
 

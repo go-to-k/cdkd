@@ -6,31 +6,6 @@ import {
   type StackState,
 } from '../../../src/types/state.js';
 
-/**
- * Schema v10 — `ResourceState.observedBaselineRefused`, the PROVENANCE of
- * `cdkd import`'s observed-baseline refusal (issue
- * [#2944](https://github.com/go-to-k/cdkd/issues/2944)).
- *
- * The integ test `tests/integration/schema-v9-to-v10-migration/` proves the
- * transparent auto-migration round-trip against real AWS AND reproduces the
- * refill under the v9 binary first (markgate's `integ-schema-migration` gate
- * enforces it on merge). This unit test pins the in-memory contract:
- *
- *   - the version literal type includes 10 and the readable set accepts it
- *   - a v9 state blob deserializes cleanly and every record reads as NOT
- *     refused — which is exactly the pre-v10 behaviour of both writers
- *   - the field is PRESENCE-tested, never `=== false`, because only `true` is
- *     ever written
- *   - it survives a JSON round trip, and an ABSENT field does not materialize
- *
- * The behaviour of the writers that set, clear and honour the field is pinned
- * where those writers live, not here:
- * `tests/unit/cli/import-observed-baseline-refusal-matrix.test.ts` (set, clear,
- * and the preserved-record gate), `tests/unit/deployment/deploy-engine-auto-refresh.test.ts`
- * (the deploy-start refresh, and the clear a real UPDATE performs),
- * `tests/unit/cli/state-refresh-observed.test.ts` (the real loop and the
- * `--dry-run` plan) and `tests/unit/cli/drift.test.ts` (`--accept` / `--revert`).
- */
 describe('State schema v10 — observedBaselineRefused (#2944)', () => {
   it('current schema version is at least 10 (subsequent bumps may carry this forward)', () => {
     expect(STATE_SCHEMA_VERSION_CURRENT).toBeGreaterThanOrEqual(10);
@@ -43,11 +18,6 @@ describe('State schema v10 — observedBaselineRefused (#2944)', () => {
   });
 
   it('a v9 state blob (no observedBaselineRefused) deserializes cleanly and reads as NOT refused', () => {
-    // Real-world shape: an existing user has a v9 state file in S3. The v10
-    // binary reads it, sees the field absent on every record, and both later
-    // writers behave exactly as they did before the field existed — which is
-    // the transparent auto-migration contract (AGENTS.md: a user must do
-    // nothing on upgrade).
     const v9Blob = JSON.stringify({
       version: 9,
       stackName: 'LegacyV9Stack',
@@ -66,16 +36,10 @@ describe('State schema v10 — observedBaselineRefused (#2944)', () => {
     const parsed = JSON.parse(v9Blob) as StackState;
     expect(parsed.version).toBe(9);
     expect(parsed.resources['Bucket']!.observedBaselineRefused).toBeUndefined();
-    // The exact test both writers apply. Stated here so a writer switching to
-    // a truthiness test (which would agree) or to `!== false` (which would
-    // NOT, and would skip every pre-v10 record) is a visible change.
     expect(parsed.resources['Bucket']!.observedBaselineRefused === true).toBe(false);
   });
 
   it('a v9 record and a v10 record with the field absent are indistinguishable to a reader', () => {
-    // The migration's whole claim. If any reader could tell them apart, the
-    // upgrade would not be transparent -- so the ONLY discriminator is the
-    // field, never `version`.
     const record = (): ResourceState => ({
       physicalId: 'p',
       resourceType: 'AWS::S3::Bucket',
@@ -105,10 +69,6 @@ describe('State schema v10 — observedBaselineRefused (#2944)', () => {
         Db: {
           physicalId: 'db-1',
           resourceType: 'AWS::RDS::DBInstance',
-          // The wrong-branch literal the refusal distrusted: a plain string
-          // that pairs with a live readback as an ordinary drifted literal,
-          // which is why no in-walk remedy exists and the refusal has to be
-          // carried on the record instead.
           properties: { MasterUserPassword: 'dev-placeholder' },
           observedBaselineRefused: true,
         },
@@ -122,12 +82,6 @@ describe('State schema v10 — observedBaselineRefused (#2944)', () => {
   });
 
   it('an ABSENT field does not materialize on the wire (a `delete` clears it for real)', () => {
-    // The clearing writers use `delete`, not `= undefined`, because a reader
-    // tests PRESENCE. `JSON.stringify` drops an `undefined` value too, so this
-    // case exists to state the contract rather than to catch that one spelling
-    // -- what it would catch is a writer switching to `= false`, which
-    // serializes and then reads as "present but not refused" in any reader
-    // that tested presence rather than `=== true`.
     const cleared: ResourceState = {
       physicalId: 'p',
       resourceType: 'AWS::S3::Bucket',

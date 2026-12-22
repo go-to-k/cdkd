@@ -6,38 +6,23 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as apigatewayv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import * as iam from 'aws-cdk-lib/aws-iam';
-/**
- * Serverless API example stack
- *
- * Demonstrates a realistic serverless API pattern combining:
- * - API Gateway V2 HTTP API (CfnApi, CfnStage, CfnIntegration, CfnRoute L1 constructs)
- * - Lambda Function with inline Python handler returning JSON
- * - DynamoDB Table for data persistence
- * - SNS Topic for notifications
- * - IAM permissions via grantReadWriteData / grantPublish
- * - CfnOutputs for API URL, table name, topic ARN
- */
 export class ServerlessApiStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // Tags for identification
     cdk.Tags.of(this).add('Project', 'cdkd');
     cdk.Tags.of(this).add('Example', 'serverless-api');
 
-    // DynamoDB Table
     const table = new dynamodb.Table(this, 'ItemsTable', {
       partitionKey: { name: 'id', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // SNS Topic for notifications
     const topic = new sns.Topic(this, 'NotificationTopic', {
       displayName: 'Serverless API Notifications',
     });
 
-    // Lambda Function with inline Python handler
     const fn = new lambda.Function(this, 'ApiHandler', {
       runtime: lambda.Runtime.PYTHON_3_12,
       code: lambda.Code.fromInline(
@@ -67,27 +52,21 @@ def handler(event, context):
       },
     });
 
-    // Grant permissions
     table.grantReadWriteData(fn);
     topic.grantPublish(fn);
 
-    // Lambda permission for API Gateway V2 to invoke the function
     new lambda.CfnPermission(this, 'ApiInvokePermission', {
       action: 'lambda:InvokeFunction',
       functionName: fn.functionName,
       principal: 'apigateway.amazonaws.com',
     });
 
-    // Cognito UserPool for JWT auth
     const userPool = new cognito.UserPool(this, 'ApiUserPool', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
     const userPoolClient = userPool.addClient('ApiClient');
 
-    // API Gateway V2 HTTP API (L1 constructs)
-    // disableExecuteApiEndpoint / version / ipAddressType exercise the
-    // #609 Api backfill (all ride on CreateApi/UpdateApi for HTTP APIs).
     const httpApi = new apigatewayv2.CfnApi(this, 'HttpApi', {
       name: 'cdkd-serverless-api',
       protocolType: 'HTTP',
@@ -97,8 +76,6 @@ def handler(event, context):
       ipAddressType: 'dualstack',
     });
 
-    // Default stage with auto-deploy.
-    // stageVariables / defaultRouteSettings exercise the #609 Stage backfill.
     new apigatewayv2.CfnStage(this, 'DefaultStage', {
       apiId: httpApi.ref,
       stageName: '$default',
@@ -113,9 +90,6 @@ def handler(event, context):
       },
     });
 
-    // Lambda integration.
-    // timeoutInMillis / requestParameters / description exercise the
-    // #609 Integration backfill (all ride on CreateIntegration/UpdateIntegration).
     const integration = new apigatewayv2.CfnIntegration(this, 'LambdaIntegration', {
       apiId: httpApi.ref,
       integrationType: 'AWS_PROXY',
@@ -128,7 +102,6 @@ def handler(event, context):
       },
     });
 
-    // JWT Authorizer
     const authorizer = new apigatewayv2.CfnAuthorizer(this, 'JwtAuthorizer', {
       apiId: httpApi.ref,
       authorizerType: 'JWT',
@@ -140,9 +113,6 @@ def handler(event, context):
       },
     });
 
-    // Default route with JWT authorization.
-    // authorizationScopes / operationName exercise the #609 Route backfill
-    // (both ride on CreateRoute/UpdateRoute directly).
     new apigatewayv2.CfnRoute(this, 'DefaultRoute', {
       apiId: httpApi.ref,
       routeKey: '$default',
@@ -153,8 +123,6 @@ def handler(event, context):
       target: cdk.Fn.join('/', ['integrations', integration.ref]),
     });
 
-    // IAM role API Gateway assumes to invoke the REQUEST authorizer Lambda.
-    // This is what authorizerCredentialsArn (below) points at.
     const requestAuthorizerRole = new iam.Role(this, 'RequestAuthorizerRole', {
       assumedBy: new iam.ServicePrincipal('apigateway.amazonaws.com'),
     });
@@ -165,27 +133,19 @@ def handler(event, context):
       })
     );
 
-    // Standalone REQUEST authorizer (not attached to any route). It exists
-    // solely to exercise the #609 Authorizer backfill props
-    // authorizerResultTtlInSeconds / enableSimpleResponses /
-    // identityValidationExpression / authorizerCredentialsArn (all ride on
-    // CreateAuthorizer/UpdateAuthorizer directly). authorizerCredentialsArn
-    // is the REQUEST-only IAM role ARN API Gateway assumes to invoke the
-    // authorizer Lambda.
     new apigatewayv2.CfnAuthorizer(this, 'RequestAuthorizer', {
       apiId: httpApi.ref,
       authorizerType: 'REQUEST',
       name: 'request-authorizer',
       identitySource: ['$request.header.Authorization'],
       authorizerUri: `arn:aws:apigateway:${this.region}:lambda:path/2015-03-31/functions/${fn.functionArn}/invocations`,
-      authorizerPayloadFormatVersion: '2.0', // 2.0 required for enableSimpleResponses
+      authorizerPayloadFormatVersion: '2.0',
       enableSimpleResponses: true,
       authorizerResultTtlInSeconds: 300,
       identityValidationExpression: '^Bearer .+$',
       authorizerCredentialsArn: requestAuthorizerRole.roleArn,
     });
 
-    // Outputs
     new cdk.CfnOutput(this, 'ApiUrl', {
       value: httpApi.attrApiEndpoint,
       description: 'HTTP API URL',

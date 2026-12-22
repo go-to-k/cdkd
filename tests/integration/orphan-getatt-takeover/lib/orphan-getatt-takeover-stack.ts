@@ -5,7 +5,7 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
-/** The role's FIXED name: verify.sh re-creates a role under it out of band. */
+/** Fixed name: verify.sh re-creates a role under it out of band. */
 export const ROLE_NAME = 'cdkd-orphan-getatt-takeover-role';
 export const PARAMETER_NAME = '/cdkd-integ/orphan-getatt-takeover/role-id';
 /** Fixed names: verify.sh deletes the orphaned log group itself. */
@@ -16,27 +16,6 @@ export const SUBNET_BLOCKS_PARAMETER_NAME = '/cdkd-integ/orphan-getatt-takeover/
 export const SUBNET_NACL_PARAMETER_NAME = '/cdkd-integ/orphan-getatt-takeover/subnet-nacl-association';
 
 /**
- * `cdkd orphan` over a resource whose NAME was taken over out of band
- * (issue #4186).
- *
- * The parameter's value is `Fn::GetAtt [Role, RoleId]`. `RoleId` is unique
- * per role INSTANCE while the provider's live read addresses the role by
- * NAME, so after verify.sh deletes the role and creates another under the
- * same name, a live read answers with the newcomer's id. `cdkd orphan` must
- * substitute the RECORDED id — the one the parameter was deployed with.
- *
- * The second parameter holds `Fn::GetAtt [LogGroup, Arn]` (issue #4937):
- * verify.sh strips the recorded `Arn` so `cdkd orphan` reads it live, with the
- * shell's `AWS_REGION` pointed at another region. The provider derives the ARN
- * from its client's region, so a read outside the stack's region writes a
- * wrong-region ARN into the parameter's state row.
- *
- * The last two parameters read an IPv6 subnet's `Ipv6CidrBlocks` and
- * `NetworkAclAssociationId` (issue #5968): `cdkd orphan` of the subnet reads
- * both live through the provider's `getAttribute`, which answered neither, so
- * the rewrite aborted as unresolvable. A minimal VPC (no gateways, no NAT)
- * holds the subnet; its default network ACL supplies the association.
- *
  * covers: AWS::IAM::Role
  * covers: AWS::SSM::Parameter
  * covers: AWS::Logs::LogGroup

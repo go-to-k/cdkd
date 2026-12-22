@@ -1,48 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda Function RuntimeConfig integ (issue #6352).
-#
-# `RuntimeConfig` names a customer-managed runtime and one of its aliases.
-# Before the backfill the SDK provider did not wire it, so the function
-# auto-routed to Cloud Control. This fixture proves the SDK route delivers it,
-# changes it in place, and removes it.
-#
-# The runtime has no CloudFormation type, so this script builds it out of
-# band: an ECR repository Lambda may read, a one-file custom-runtime image
-# (runtime-image/), and through runtime.mjs (the CLI has no `lambda-core`) a
-# runtime with version v1 and aliases a / b. The CDK app reads its ARN from
-# CDKD_IT_RUNTIME_ARN.
-#
-# Phases:
-#   1. Deploy: Runtime custom, alias a. Assert RuntimeConfig on AWS, the
-#      function routed through the SDK provider (provisionedBy=sdk), the
-#      runtime's bootstrap answering an invoke, and `cdkd drift` clean (the
-#      readback emits what the create sent).
-#   2. CDKD_TEST_UPDATE=alias: alias b. Assert AWS holds b, still SDK-routed.
-#   2b. CDKD_TEST_UPDATE=alias,drop-config: RuntimeConfig leaves the template
-#      while Runtime stays custom. Assert the deploy succeeds, warns that the
-#      live config stays, and AWS still holds alias b, as CloudFormation keeps
-#      it (issue #7538: cdkd refused this removal).
-#   3. CDKD_TEST_REMOVAL=true: Runtime nodejs22.x, no RuntimeConfig. Assert AWS
-#      dropped it and the Node.js handler answers.
-#   4. Destroy; assert the function and the state file are gone. Then delete
-#      the runtime and the repository, and assert the runtime left ACTIVE.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,8 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
-# DeleteFunction is acknowledged before GetFunction stops answering.
 assert_gone_eventually() { # usage: assert_gone_eventually <timeout-s> "<desc>" aws <service> <verb> [args...]
   local timeout="$1" desc="$2"
   shift 2
@@ -80,7 +37,6 @@ assert_gone_eventually() { # usage: assert_gone_eventually <timeout-s> "<desc>" 
     sleep 3
   done
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -90,8 +46,8 @@ export AWS_REGION="${REGION}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 FN="${STACK}-fn"
 REPO="cdkd-it-lambda-runtime-config"
-# Runtime deletion is asynchronous (minutes in PENDING_DELETION), so each run
-# takes a fresh name under one fixed prefix that cleanup sweeps.
+# Runtime deletion takes minutes, so each run takes a fresh name under one prefix that cleanup
+# sweeps.
 RT_PREFIX="cdkditrtcfg"
 RT_NAME="${RT_PREFIX}$(date +%s)"
 
@@ -146,8 +102,8 @@ cleanup() {
   fi
   aws lambda delete-function --function-name "${FN}" --region "${REGION}" >/dev/null 2>&1
   aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" >/dev/null 2>&1
-  # The runtime sweep runs once the function is gone, so it never races a
-  # function that still names the runtime.
+  # Sweep runtimes only after the function is gone, so it never races a function that still names
+  # one.
   local i out
   for i in $(seq 1 20); do
     out="$(aws lambda get-function --function-name "${FN}" --region "${REGION}" 2>&1)"
@@ -183,7 +139,6 @@ if [ ! -d node_modules ]; then npm install; fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Prerequisite: the customer-managed runtime ------------------------------
 echo "==> Building the customer-managed runtime ${RT_NAME}"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 REGISTRY="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com"
@@ -201,7 +156,6 @@ esac
 export CDKD_IT_RUNTIME_ARN="${RUNTIME_ARN}"
 echo "    runtime ${RUNTIME_ARN} with aliases a, b"
 
-# --- Phase 1: create with RuntimeConfig --------------------------------------
 echo "==> Phase 1: deploy with Runtime custom, RuntimeConfig alias a"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -218,7 +172,6 @@ env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" drift "${STACK
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    cdkd drift clean"
 
-# --- Phase 2: alias change in place -------------------------------------------
 echo "==> Phase 2: re-deploy with RuntimeConfig alias b"
 CDKD_TEST_UPDATE=alias node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -227,7 +180,6 @@ assert_cfg "{\"Runtime\":\"custom\",\"RuntimeConfig\":{\"RuntimeArn\":\"${RUNTIM
 assert_sdk_route
 echo "    RuntimeConfig live (alias b), provisionedBy=sdk"
 
-# --- Phase 2b: removal under Runtime custom keeps the config (issue #7538) -----
 echo "==> Phase 2b: re-deploy with Runtime custom and no RuntimeConfig (kept, as CloudFormation keeps it)"
 KEEP_LOG="$(mktemp)"
 KEEP_RC=0
@@ -245,13 +197,11 @@ rm -f "${KEEP_LOG}"
 assert_cfg "{\"Runtime\":\"custom\",\"RuntimeConfig\":{\"RuntimeArn\":\"${RUNTIME_ARN}\",\"RuntimeAlias\":\"b\"}}"
 assert_sdk_route
 echo "    RuntimeConfig kept (alias b) and named"
-# Declare it again, so Phase 3 removes a RECORDED RuntimeConfig beside the
-# Runtime switch, as it did before Phase 2b existed.
+# Declare it again so Phase 3 removes a RECORDED RuntimeConfig together with the Runtime switch.
 CDKD_TEST_UPDATE=alias node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_cfg "{\"Runtime\":\"custom\",\"RuntimeConfig\":{\"RuntimeArn\":\"${RUNTIME_ARN}\",\"RuntimeAlias\":\"b\"}}"
 
-# --- Phase 3: removal by the Runtime switch ------------------------------------
 echo "==> Phase 3: re-deploy with Runtime nodejs22.x and no RuntimeConfig"
 CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -264,7 +214,6 @@ if [ "${PAYLOAD}" != '{"ok":"nodejs"}' ]; then
 fi
 echo "    RuntimeConfig removed, Node.js runtime served the invoke"
 
-# --- Phase 4: destroy -----------------------------------------------------------
 echo "==> Phase 4: destroy"
 CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -287,7 +236,6 @@ aws ecr delete-repository --repository-name "${REPO}" --region "${REGION}" --for
 assert_gone "ECR repository ${REPO} still exists" aws ecr describe-repositories --repository-names "${REPO}" --region "${REGION}"
 echo "    runtime ${RT_STATE}, repository deleted"
 
-# Both invokes created the function's log group, which destroy does not own.
 LG_OUT="$(aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" --region "${REGION}" 2>&1)" \
   || grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${LG_OUT}" \
   || { echo "FAIL: delete-log-group /aws/lambda/${FN}: ${LG_OUT}" >&2; exit 1; }

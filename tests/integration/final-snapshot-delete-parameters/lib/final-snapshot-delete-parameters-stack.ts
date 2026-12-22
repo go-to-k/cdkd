@@ -8,10 +8,6 @@ import * as rss from 'aws-cdk-lib/aws-redshiftserverless';
 import * as sm from 'aws-cdk-lib/aws-secretsmanager';
 
 /**
- * Integ probe for the write-only delete parameters Cloud Control
- * `DeleteResource` drops (go-to-k/cdkd#7515): CloudFormation hands the
- * delete handler the template's values, Cloud Control the identifier alone.
- *
  * covers: AWS::ElastiCache::ServerlessCache
  * covers: AWS::MemoryDB::Cluster
  * covers: AWS::MemoryDB::SubnetGroup
@@ -19,27 +15,6 @@ import * as sm from 'aws-cdk-lib/aws-secretsmanager';
  * covers: AWS::RedshiftServerless::Workgroup
  * covers: AWS::RDS::DBInstance
  * covers: AWS::SecretsManager::Secret
- *
- * - `RemovedCache` (ElastiCache serverless, `FinalSnapshotName`) is removed
- *   from the template in phase 2 (CDKD_TEST_REMOVAL=true): the deploy's
- *   removal delete takes the final snapshot.
- * - `Cache`, `Cluster` (MemoryDB) and `Namespace` (Redshift Serverless, with
- *   `FinalSnapshotRetentionPeriod`) are destroyed: each leaves its final
- *   snapshot.
- * - `Replica` is a MySQL read replica under `DeletionPolicy: Snapshot`
- *   declaring `DeleteAutomatedBackups: false`, routed through Cloud Control
- *   by its SDK-unwired `ApplyImmediately`: CloudFormation deletes a replica
- *   without a final snapshot (#6047), and its automated backups are kept.
- * - `Source`, the replica's source, is a standalone instance with NO
- *   `DeletionPolicy` (CloudFormation's default `Snapshot`, #4030) declaring
- *   `DeleteAutomatedBackups: false`, which routes it through Cloud Control
- *   (go-to-k/cdkd#7906). Destroy hands it to RDS with cdkd's final snapshot
- *   (`cdkd-fsdp-source-final-<timestamp>`) instead of refusing it, and its
- *   automated backups are kept.
- *
- * Every resource is Cloud Control-routed (no SDK provider handles these
- * types; the replica by the unwired property); verify.sh asserts that
- * premise from the state records.
  */
 export class FinalSnapshotDeleteParametersStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -81,9 +56,8 @@ export class FinalSnapshotDeleteParametersStack extends cdk.Stack {
       finalSnapshotName: `${prefix}-namespace-final`,
       finalSnapshotRetentionPeriod: 1,
     });
-    // A namespace with no workgroup cannot be snapshotted: AWS refuses the
-    // final snapshot. Destroy removes the workgroup first (it depends on the
-    // namespace), as CloudFormation does.
+    // AWS refuses the final snapshot of a namespace with no workgroup, and destroy removes the
+    // workgroup first because it depends on the namespace.
     const workgroup = new rss.CfnWorkgroup(this, 'Workgroup', {
       workgroupName: `${prefix}-workgroup`,
       namespaceName: namespace.namespaceName,
@@ -91,8 +65,8 @@ export class FinalSnapshotDeleteParametersStack extends cdk.Stack {
     });
     workgroup.addDependency(namespace);
 
-    // RDS refuses a MySQL replica of a source with ManageMasterUserPassword,
-    // so the password is a generated secret, read by dynamic reference.
+    // RDS refuses a MySQL replica of a source with ManageMasterUserPassword, so use a generated
+    // secret.
     const password = new sm.CfnSecret(this, 'SourcePassword', {
       generateSecretString: { passwordLength: 24, excludePunctuation: true },
     });
@@ -105,9 +79,8 @@ export class FinalSnapshotDeleteParametersStack extends cdk.Stack {
       masterUserPassword: `{{resolve:secretsmanager:${password.ref}}}`,
       backupRetentionPeriod: 1,
       publiclyAccessible: false,
-      // go-to-k/cdkd#7906: SDK-unwired, so the instance is routed through
-      // Cloud Control; no DeletionPolicy, so CloudFormation's default
-      // Snapshot governs its delete.
+      // SDK-unwired, so routed through Cloud Control; keep DeletionPolicy unset so
+      // CloudFormation's default Snapshot governs.
       deleteAutomatedBackups: false,
     });
     const replica = new rds.CfnDBInstance(this, 'Replica', {

@@ -1,45 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd ec2-vpc integ + removal of the VPC DNS attributes (#1160).
-#
-# Deploys the ec2-vpc fixture, then redeploys with CDKD_TEST_REMOVAL=true,
-# where both VPCs drop EnableDnsHostnames and EnableDnsSupport. CloudFormation
-# resets each removed attribute to the VPC default (measured A/B, us-east-1:
-# hostnames true -> false, support false -> true), while ModifyVpcAttribute
-# changes only the attribute it is sent. The same deploy changes the NACL
-# entry AllowHTTPIn's action and CIDR, asserted to be one in-place
-# ReplaceNetworkAclEntry with no DeleteNetworkAclEntry / CreateNetworkAclEntry
-# (the SDK call log, issue #5070). It also drops `VPCs` whole from a private
-# hosted zone: CloudFormation keeps every association (A/B, us-east-1), so
-# cdkd must send no DisassociateVPCFromHostedZone, keep the zone on the VPC,
-# and print one warning naming the kept associations (issue #1160). It also
-# changes one tag and drops another on the IGW, the public RouteTable and the
-# custom NACL, asserted in place on the same physical ids (issue #5448), and
-# changes two VPCs' InstanceTenancy: a removal from dedicated is one in-place
-# ModifyVpcTenancy, default -> dedicated replaces the VPC (issue #5449). A
-# fifth VPC carries VpcEncryptionControl, read back after create on the SDK
-# path (issue #5633). The same deploy adds a secondary address to a network
-# interface, applied through EC2 AssignPrivateIpAddresses; a following deploy
-# (CDKD_TEST_ENI_UNASSIGN=true) drops it again through one
-# UnassignPrivateIpAddresses on the same interface (go-to-k/cdkd#7099). Then
-# destroys clean. Phase 2 also releases a delegated prefix, replaces a tracking
-# interface and switches the event window to cron. Phase 2b switches it back.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -60,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -68,9 +29,6 @@ STACK="Ec2VpcStack"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -88,8 +46,6 @@ cleanup() {
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  # Phase 2's SDK call log and deploy log, left behind when a run fails
-  # before they are read.
   if [ -n "${DRIFT_JSON:-}" ]; then
     rm -f "${DRIFT_JSON}"
   fi
@@ -126,7 +82,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Prints "<hostnames>/<support>" for a VPC, e.g. "True/False".
 dns_attrs() { # usage: dns_attrs <vpc-id>
   local h s
   h=$(aws ec2 describe-vpc-attribute --vpc-id "$1" --attribute enableDnsHostnames \
@@ -136,19 +91,15 @@ dns_attrs() { # usage: dns_attrs <vpc-id>
   printf '%s/%s' "${h}" "${s}"
 }
 
-# Prints a resource's physical id from the cdkd state record.
 physical_id() { # usage: physical_id <logical-id>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg l "$1" '.resources[$l].physicalId // empty'
 }
 
-# The physical id of the ingress NACL entry at rule 100 (AllowHTTPIn), from
-# the cdkd state record: `<aclId>|100|false`.
 nacl_entry_id() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '[.resources[]
     | select(.resourceType == "AWS::EC2::NetworkAclEntry")
     | select(.physicalId | endswith("|100|false")) | .physicalId] | .[0] // empty'
 }
-# The live entry as JSON ('null' when absent), and one field of it ('' when absent).
 nacl_entry() { # usage: nacl_entry <acl-id>
   aws ec2 describe-network-acls --region "${REGION}" --network-acl-ids "$1" \
     --query "NetworkAcls[0].Entries[?RuleNumber==\`100\` && Egress==\`false\`] | [0]" --output json
@@ -157,7 +108,6 @@ entry_field() { # usage: entry_field <entry JSON> <field>
   printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s.trim()===""?"null":s);const v=r===null?undefined:r[process.argv[1]];process.stdout.write(v===undefined||v===null?"":String(v))})' "$2"
 }
 
-# --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
 env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -170,8 +120,6 @@ if [ -z "${MAIN_VPC}" ] || [ -z "${OFF_VPC}" ]; then
   echo "FAIL: VPC physical ids missing from state: Vpc8378EB38='${MAIN_VPC}' DnsOffVpc='${OFF_VPC}'" >&2
   exit 1
 fi
-# Issue #1160 baseline: each VPC holds a non-default attribute first, so the
-# default afterwards is the removal's doing.
 MAIN_DNS=$(dns_attrs "${MAIN_VPC}")
 OFF_DNS=$(dns_attrs "${OFF_VPC}")
 if [ "${MAIN_DNS}" != "True/True" ] || [ "${OFF_DNS}" != "False/False" ]; then
@@ -180,8 +128,6 @@ if [ "${MAIN_DNS}" != "True/True" ] || [ "${OFF_DNS}" != "False/False" ]; then
 fi
 echo "    OK: baseline DNS hostnames/support True/True and False/False"
 
-# Issue #5449 baseline: TenancyDownVpc is dedicated and TenancyUpVpc default
-# first, so default / dedicated afterwards are the Phase 2 update's doing.
 tenancy() { # usage: tenancy <vpc-id>
   aws ec2 describe-vpcs --vpc-ids "$1" --region "${REGION}" --query 'Vpcs[0].InstanceTenancy' --output text
 }
@@ -199,9 +145,7 @@ if [ "${P1_DOWN_TENANCY}" != "dedicated" ] || [ "${P1_UP_TENANCY}" != "default" 
 fi
 echo "    OK: baseline InstanceTenancy dedicated on ${DOWN_VPC}, default on ${UP_VPC}"
 
-# Issue #5633: VpcEncryptionControl reached CreateVpc on the SDK path. The
-# route guard comes first: Cloud Control applies the control too, so only
-# `provisionedBy` tells the SDK wiring from the auto-route it replaced.
+# Cloud Control applies the control too, so only provisionedBy proves the SDK path.
 ENC_VPC=$(physical_id EncryptedVpc)
 if [ -z "${ENC_VPC}" ]; then
   echo "FAIL: EncryptedVpc physical id missing from state (issue #5633)" >&2
@@ -224,8 +168,6 @@ if [ "${ENC_CONTROL}" != "$(printf 'enforce\tenabled\tdisabled')" ]; then
 fi
 echo "    OK: ${ENC_VPC} created on the SDK path with encryption control enforce, internet-gateway exclusion enabled (issue #5633)"
 
-# Issue #5633: `cdkd drift` reads the control back through the SDK provider's
-# readCurrentState; the VPC must be compared and CLEAN right after the deploy.
 DRIFT_JSON="$(mktemp -t cdkd-ec2-vpc-drift.XXXXXX)"
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_JSON}"
@@ -239,9 +181,6 @@ if [ "${ENC_CLEAN}" != "1" ]; then
 fi
 echo "    OK: EncryptedVpc reads back drift-clean (issue #5633)"
 
-# go-to-k/cdkd#7980: the two routes' ids keep the template's non-canonical
-# destination while EC2 holds the canonical one (the premise), and drift
-# reads each back CLEAN (it reported them deleted: an exact id match).
 for pair in "NonCanonicalRouteV4|10.99.0.5/24|10.99.0.0/24|DestinationCidrBlock" \
   "NonCanonicalRouteV6|2001:DB8:0:0::5/64|2001:db8::/64|DestinationIpv6CidrBlock"; do
   IFS='|' read -r ROUTE_LID ROUTE_SPELLED ROUTE_HELD ROUTE_KEY <<<"${pair}"
@@ -271,11 +210,6 @@ for pair in "NonCanonicalRouteV4|10.99.0.5/24|10.99.0.0/24|DestinationCidrBlock"
 done
 rm -f "${DRIFT_JSON}"
 
-# go-to-k/cdkd#7985: four Cloud-Control-routed records whose template CIDR is
-# non-canonical. Premise: each is on Cloud Control and its observed baseline
-# holds the canonical value Cloud Control read back. Then the observed
-# baselines are dropped (a record with no capture compares against the
-# template's spelling) and `cdkd drift` must still read each CLEAN.
 CC_CIDRS="NonCanonicalVpcCidr|CidrBlock|10.97.0.5/16|10.97.0.0/16
 NonCanonicalReservation|Cidr|10.0.0.133/26|10.0.0.128/26
 NonCanonicalEgressV4|CidrIp|10.96.0.5/16|10.96.0.0/16
@@ -312,8 +246,6 @@ while IFS='|' read -r CC_LID CC_KEY CC_SPELLED CC_HELD; do
 done <<<"${CC_CIDRS}"
 rm -f "${DRIFT_JSON}"
 
-# Issue #1160 baseline: the private zone is associated with the main VPC
-# only, so an association still there after the removal is the keep.
 zone_vpcs() { # usage: zone_vpcs <zone-id> -> sorted VPC ids, space-separated
   aws route53 get-hosted-zone --id "$1" --query 'VPCs[].VPCId' --output text | tr '\t' '\n' | sort | tr '\n' ' ' | sed 's/ $//'
 }
@@ -330,8 +262,6 @@ if [ "${P1_ZONE_VPCS}" != "${MAIN_VPC}" ]; then
 fi
 echo "    OK: baseline private zone ${ZONE_ID} is associated with ${MAIN_VPC}"
 
-# Issue #5070 baseline: the entry allows 0.0.0.0/0 first, so deny and
-# 10.0.0.0/8 afterwards are the Phase 2 update's doing.
 ENTRY_ID=$(nacl_entry_id)
 NACL_ID="${ENTRY_ID%%|*}"
 if [ -z "${ENTRY_ID}" ] || [ "${NACL_ID}" = "${ENTRY_ID}" ]; then
@@ -345,11 +275,7 @@ if [ "$(entry_field "${P1_ENTRY}" RuleAction)" != "allow" ] || [ "$(entry_field 
 fi
 echo "    OK: baseline NACL entry ${ENTRY_ID} allows 0.0.0.0/0"
 
-# Issue #5448 baseline: the IGW, the public RouteTable and the custom NACL
-# carry cdkd-5448=one and cdkd-5448-gone=x first, so 'two' and no
-# cdkd-5448-gone afterwards are the Phase 2 update's doing.
 TAGGED_LOGICAL_IDS="VpcIGWD7BA715C VpcPublicSubnet1RouteTable6C95E38E CustomNacl7930CF70"
-# Prints "<cdkd-5448>/<cdkd-5448-gone>" for a resource, '' for an absent tag.
 tag_pair() { # usage: tag_pair <resource-id>
   local v g
   v=$(aws ec2 describe-tags --region "${REGION}" --filters "Name=resource-id,Values=$1" "Name=key,Values=cdkd-5448" \
@@ -381,8 +307,6 @@ for lid in ${TAGGED_LOGICAL_IDS}; do
 done
 echo "    OK: baseline tags one/x on ${P1_TAGGED_IDS}"
 
-# go-to-k/cdkd#7099 baseline: the interface holds its primary 10.0.0.200
-# only, so 10.0.0.201 afterwards is the Phase 2 update's doing.
 eni_addresses() { # usage: eni_addresses <eni-id> -> "<addr>:<primary>" sorted, space-separated
   aws ec2 describe-network-interfaces --region "${REGION}" --network-interface-ids "$1" \
     --query 'NetworkInterfaces[0].PrivateIpAddresses[].[PrivateIpAddress,Primary]' --output text |
@@ -397,7 +321,6 @@ if [ "${P1_ENI}" != "10.0.0.200:true" ]; then
 fi
 echo "    OK: baseline ${ENI_ID} holds its primary 10.0.0.200 only"
 
-# #8040: prove the non-default values were present before the removal.
 LIST_ENI=$(physical_id RemovedListEni)
 if [[ "${LIST_ENI}" != eni-?* ]] || [ "$(eni_addresses "${LIST_ENI}")" != '10.0.0.210:true 10.0.0.211:false' ]; then
   echo "FAIL: missing primary or secondary on RemovedListEni (#8040)" >&2
@@ -434,14 +357,11 @@ if [[ "${PREFIX_ENI}" != eni-?* || "${TRACKING_ENI}" != eni-?* ]] ||
   exit 1
 fi
 
-# --- Phase 2: REMOVAL drops both DNS attributes (issue #1160) ---------
 echo "==> Phase 2: removal (drop EnableDnsHostnames, EnableDnsSupport from both VPCs; change the NACL entry; drop the private zone's VPCs)"
-# A private directory, so nothing can pre-place the path cdkd appends to; the
-# file starts absent, so its existence below proves the log took effect.
+# Private directory so nothing can pre-place the log; its later existence proves the log took
+# effect.
 P2_CALLS_DIR="$(mktemp -d -t cdkd-ec2-vpc-p2-calls.XXXXXX)"
 P2_CALLS="${P2_CALLS_DIR}/calls.jsonl"
-# The deploy's own output too, for the issue #1160 warning (pipefail keeps
-# the deploy's exit code).
 P2_LOG="${P2_CALLS_DIR}/deploy.log"
 set +e
 env -u CDKD_TEST_ENI_UNASSIGN CDKD_SDK_CALL_LOG="${P2_CALLS}" CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -451,15 +371,11 @@ env -u CDKD_TEST_ENI_UNASSIGN CDKD_SDK_CALL_LOG="${P2_CALLS}" CDKD_TEST_REMOVAL=
 P2_RC=${PIPESTATUS[0]}
 set -e
 if [ "${P2_RC}" -ne 0 ]; then
-  # go-to-k/cdkd#7099: Cloud Control left the interface's added secondary
-  # address unapplied and cdkd did not apply it through EC2 (#7115 fails the
-  # update with this tag).
   if grep -qF '[cc-silent-noop]' "${P2_LOG}"; then
     echo "FAIL: Phase 2 failed with [cc-silent-noop]: Cloud Control left a change unapplied and cdkd did not apply it; CloudFormation adds the SecondaryIpEni secondary address in place (issue #7099)" >&2
     grep -F '[cc-silent-noop]' "${P2_LOG}" >&2
     exit 1
   fi
-  # Issue #5448: a tag change on these three was refused as not updatable.
   if grep -qE 'AWS::EC2::(InternetGateway|RouteTable|NetworkAcl) \([^)]*\) cannot be updated in place' "${P2_LOG}"; then
     echo "FAIL: Phase 2 refused an in-place tag change on an InternetGateway / RouteTable / NetworkAcl; CloudFormation applies it in place (issue #5448)" >&2
     exit 1
@@ -482,16 +398,13 @@ if [ "${RM_MAIN_DNS}" != "False/True" ] || [ "${RM_OFF_DNS}" != "False/True" ]; 
 fi
 echo "    OK: removed DNS hostnames reset to False, removed DNS support reset to True, in place (issue #1160)"
 
-# Issue #5449: dropping InstanceTenancy from a dedicated VPC is an in-place
-# ModifyVpcTenancy to default; default -> dedicated creates a new VPC and
-# deletes the old one, as CloudFormation does (measured, us-east-1).
 P2_DOWN_VPC=$(physical_id TenancyDownVpc)
 P2_UP_VPC=$(physical_id TenancyUpVpc)
 if [ "${P2_DOWN_VPC}" != "${DOWN_VPC}" ]; then
   echo "FAIL: TenancyDownVpc was replaced by an InstanceTenancy removal (must change in place): '${DOWN_VPC}' -> '${P2_DOWN_VPC}' (issue #5449)" >&2
   exit 1
 fi
-# Bounded read: EC2's describe APIs are eventually consistent.
+# Bounded read: EC2 describe APIs are eventually consistent.
 P2_DOWN_TENANCY=""
 for _ in 1 2 3 4 5 6; do
   P2_DOWN_TENANCY=$(tenancy "${DOWN_VPC}") || P2_DOWN_TENANCY="<describe-vpcs failed>"
@@ -519,15 +432,10 @@ fi
 assert_gone "the replaced TenancyUpVpc '${UP_VPC}' still exists after Phase 2 (issue #5449)" aws ec2 describe-vpcs --vpc-ids "${UP_VPC}" --region "${REGION}"
 echo "    OK: ${DOWN_VPC} changed to default in place, ${UP_VPC} replaced by dedicated ${P2_UP_VPC} (issue #5449)"
 
-# Issue #5070: a NACL entry rule change is "Update requires: No interruption"
-# in CloudFormation, served by one atomic ReplaceNetworkAclEntry. A delete +
-# create leaves rule 100 absent between the two calls, so the SDK call log
-# pins which calls the update sent even when the timing does not bite.
 if [ ! -s "${P2_CALLS}" ]; then
   echo "FAIL: the SDK call log ${P2_CALLS} was not written - CDKD_SDK_CALL_LOG did not take effect" >&2
   exit 1
 fi
-# Summed over every line (one per cdkd process); 0 when the command is absent.
 sdk_calls() { # <call log> <command name> [client name, default EC2Client]
   node -e 'const fs=require("fs");let n=0;for(const l of fs.readFileSync(process.argv[1],"utf8").split("\n")){if(l.trim()==="")continue;n+=JSON.parse(l).counts[process.argv[3]+"."+process.argv[2]]??0}process.stdout.write(String(n))' "$1" "$2" "${3:-EC2Client}"
 }
@@ -550,10 +458,7 @@ if [ "${P2_REPLACE}" != "1" ] || [ "${P2_DELETE}" != "0" ] || [ "${P2_CREATE}" !
   exit 1
 fi
 
-# Issue #1160: `VPCs` dropped whole from the private zone. CloudFormation
-# keeps every association, so cdkd sends no DisassociateVPCFromHostedZone and
-# names the kept associations in one warning. The UpdateHostedZoneComment
-# count is the positive control: the zone update ran and was logged.
+# UpdateHostedZoneComment is the positive control: it proves the zone update ran and was logged.
 P2_R53_COMMENT="$(p2_calls UpdateHostedZoneCommentCommand Route53Client)"
 P2_R53_DISASSOC="$(p2_calls DisassociateVPCFromHostedZoneCommand Route53Client)"
 echo "    Phase 2 Route 53 calls: UpdateHostedZoneComment=${P2_R53_COMMENT} DisassociateVPCFromHostedZone=${P2_R53_DISASSOC}"
@@ -579,13 +484,7 @@ if [ "${P2_KEPT_WARN}" != "1" ]; then
 fi
 echo "    OK: VPCs removal kept ${MAIN_VPC} on the private zone, sent no Disassociate, and warned once (issue #1160)"
 
-# go-to-k/cdkd#7099: Cloud Control reports the added secondary address
-# SUCCESS without applying it. CloudFormation applies it in place (measured),
-# and cdkd applies it through one EC2 AssignPrivateIpAddresses on the same
-# interface. Before the fix the deploy reported success with the address
-# absent (the AssignPrivateIpAddresses count below fails), or, over #7115,
-# failed with the [cc-silent-noop] tag (the failed-deploy branch above). This
-# grep catches the tag at WARN level, where the deploy still succeeds.
+# Also needed on a successful deploy: [cc-silent-noop] can be only a warning.
 if grep -qF '[cc-silent-noop]' "${P2_LOG}"; then
   echo "FAIL: Phase 2 warned [cc-silent-noop]: Cloud Control left a change unapplied on some resource (issue #7099)" >&2
   grep -F '[cc-silent-noop]' "${P2_LOG}" >&2
@@ -627,7 +526,7 @@ if [ "${P2_ENTRY_ID}" != "${ENTRY_ID}" ]; then
   echo "FAIL: the NACL entry physical id changed (must update in place): '${ENTRY_ID}' -> '${P2_ENTRY_ID}'" >&2
   exit 1
 fi
-# Bounded read: EC2's describe APIs are eventually consistent.
+# Bounded read: EC2 describe APIs are eventually consistent.
 P2_ENTRY=""
 for _ in 1 2 3 4 5 6; do
   P2_ENTRY=$(nacl_entry "${NACL_ID}")
@@ -640,9 +539,6 @@ if [ "$(entry_field "${P2_ENTRY}" RuleAction)" != "deny" ] || [ "$(entry_field "
 fi
 echo "    OK: NACL entry ${ENTRY_ID} changed to deny 10.0.0.0/8 with one ReplaceNetworkAclEntry (issue #5070)"
 
-# Issue #5448: the same physical ids, cdkd-5448 changed to 'two' and
-# cdkd-5448-gone removed. Bounded read: EC2's describe APIs are eventually
-# consistent.
 P2_TAGGED_IDS=""
 for lid in ${TAGGED_LOGICAL_IDS}; do
   P2_TAGGED_IDS="${P2_TAGGED_IDS}${P2_TAGGED_IDS:+ }$(physical_id "${lid}")"
@@ -691,14 +587,7 @@ if [[ "${NEW_TRACKING_ENI}" != eni-?* || "${NEW_TRACKING_ENI}" == "${TRACKING_EN
 fi
 assert_gone "old tracking interface still exists (#8040)" aws ec2 describe-network-interfaces --network-interface-ids "${TRACKING_ENI}" --region "${REGION}"
 
-# --- Phase 2b: drop the ENI's secondary address again (go-to-k/cdkd#7099) ---
-# Phase 2 proved the assign path; this phase proves the unassign path. The
-# template keeps the other ENI settings and drops 10.0.0.201 from
-# SecondaryIpEni (CDKD_TEST_ENI_UNASSIGN), so cdkd must send one EC2
-# UnassignPrivateIpAddresses on the same interface. Only SecondaryIpEni
-# changes private addresses, so the call count belongs to that interface.
-# Premises first: the interface and the record hold .201 now, so its absence
-# afterwards is this phase's doing.
+# Only SecondaryIpEni changes private addresses here, so the Unassign call count is its own.
 P2B_PRE_ENI=$(eni_addresses "${ENI_ID}") || P2B_PRE_ENI="<describe-network-interfaces failed>"
 P2B_PRE_RECORD=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '[.resources.SecondaryIpEni.properties.PrivateIpAddresses[]?.PrivateIpAddress] | sort | join(" ")')
 if [ "${P2B_PRE_ENI}" != "10.0.0.200:true 10.0.0.201:false" ] || [ "${P2B_PRE_RECORD}" != "10.0.0.200 10.0.0.201" ]; then
@@ -767,7 +656,6 @@ rmdir "${P2B_CALLS_DIR}"
 
 assert_window $'-\t1'
 
-# --- Phase 3: destroy -------------------------------------------------
 echo "==> Phase 3: destroy"
 env -u CDKD_TEST_REMOVAL -u CDKD_TEST_ENI_UNASSIGN node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \

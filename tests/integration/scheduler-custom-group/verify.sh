@@ -1,24 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Scheduler custom-group SDK provider integ (issue #961).
-# A schedule in a CUSTOM ScheduleGroup was unaddressable via Cloud Control:
-# UPDATE failed NotFound and a schedule-only removal silently orphaned the
-# live schedule. Phases: deploy -> UPDATE (expression) -> schedule-only
-# removal (group kept; the schedule MUST actually leave AWS) -> re-add, then
-# `--recreate-via-cc-api` on it must be refused touching nothing (issue #4119)
-# -> destroy.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -39,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdSchedulerCustomGroupExample"
@@ -47,9 +29,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 GROUP="${STACK}-grp"
 SCHED="${STACK}-sched"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -107,8 +86,7 @@ aws scheduler get-schedule-group --name "${GROUP}" --region "${REGION}" >/dev/nu
 echo "    OK: schedule group survived"
 
 echo "==> Phase 3b: --recreate-via-cc-api on the cc-broken schedule is refused, touching nothing (issue #4119)"
-# The schedule was removed in phase 3; re-add it so there is a live resource
-# the refused recreate could have deleted.
+# Re-add the removed schedule so the refused recreate has a live resource it could have deleted.
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVE_SCHED \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 SCHED_LOGICAL=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::Scheduler::Schedule") | .key] | first // ""')

@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-/**
- * Summarize a `cdkd state show <stack> --json` dump into the per-resource key
- * comparison go-to-k/cdkd#6624 / #6627 decide on: which keys the deploy-time
- * readback (`observedProperties`, written by the provider's
- * `readCurrentState`) holds that the template-recorded `properties` do not.
- *
- * For every resource it prints the top-level keys only the readback holds,
- * and, under each top-level key both sides hold as an object, every nested
- * path only the readback holds (arrays are walked by index) and every path
- * only the template holds. The full values of both sides are kept too, so a
- * value the service rewrote (an action's case, a principal's spelling) is
- * visible.
- *
- * Usage: `node summarize-readback.ts <state-show.json>`; writes JSON to stdout.
- * It reads a local file only and calls no AWS API.
- */
 import { readFileSync } from 'node:fs';
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -28,7 +12,6 @@ if (!isRecord(state) || !isRecord(state['resources'])) {
   throw new Error(`${path} has no state.resources map`);
 }
 
-/** Every leaf-or-container path under `v`, as `a.b[0].c`. */
 function paths(v: unknown, prefix: string, out: Set<string>): Set<string> {
   if (Array.isArray(v)) {
     v.forEach((item, i) => {
@@ -72,8 +55,6 @@ for (const [logicalId, rec] of Object.entries(state['resources']).sort(([a], [b]
       const t = props[k];
       const o = observed[k];
       if (!isRecord(t) || !isRecord(o)) {
-        // One side an object and the other not (a document read back as a
-        // JSON string, or not read back at all): keep both values verbatim.
         if (isRecord(t) || isRecord(o)) nested[k] = { shapeMismatch: true, template: t, observed: o };
         continue;
       }

@@ -1,52 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd DocDB clusters in global clusters (go-to-k/cdkd#5628).
-#
-# `AWS::DocDB::DBCluster.GlobalClusterIdentifier` on the SDK route. A real
-# CloudFormation A/B (us-east-1, engine 5.0.0) measured the handler: a REMOVAL
-# updates in place (the cluster is detached and stays available, standalone);
-# an ADD or a CHANGE to another global cluster fails ("... not supported unless
-# the cluster is already part of the target global cluster"); a stack delete
-# deletes a member. cdkd matches all three.
-#
-# Two clusters, each the primary of its own global cluster (a same-region
-# secondary is not possible): `Cluster` in `Global` stays a member to the end,
-# so the destroy's detach runs; `ClusterB` in `Global2` is the removal subject.
-#
-# Phases:
-#   1. Deploy. Both clusters are members (DescribeGlobalClusters), both
-#      provisionedBy=sdk, both records hold GlobalClusterIdentifier.
-#   2. CDKD_TEST_UPDATE=true: BackupRetentionPeriod 1 -> 2 on both, membership
-#      unchanged. The change reached AWS; both still members.
-#   2b. go-to-k/cdkd#8510: `ClusterC` (in `Global3`) reads drift-clean while a
-#      member; detached out of band, `cdkd drift` reports exactly its declared
-#      GlobalClusterIdentifier, and `drift --revert` is refused before any
-#      write (no call re-joins a cluster), leaving it detached.
-#   3. + CDKD_TEST_CHANGE=true: `Cluster` asks for Global -> Global2. The deploy
-#      FAILS with cdkd's refusal; `Cluster` is still in `Global`.
-#   4. + CDKD_TEST_REMOVAL=true: `ClusterB` drops GlobalClusterIdentifier. The
-#      deploy succeeds; `ClusterB` is the SAME cluster (resource id), available,
-#      no longer listed by `Global2`, provisionedBy=sdk, its record has no key.
-#   5. + CDKD_TEST_READD=true: `ClusterB` asks to re-join Global2. The deploy
-#      FAILS with cdkd's refusal; `ClusterB` is still not a member.
-#   6. Destroy: `Cluster` is detached (its line asserted), then everything is
-#      deleted. Both clusters, both global clusters and the state are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -67,12 +22,10 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-# Shared S3 VERSION-sweep helpers (issue #2096): the template's literal master
-# password reaches the state records, and the state bucket is versioned.
-# Sourced before the `cd` below, so the first `cleanup` already has it.
+# Source before the `cd` so the first cleanup can sweep versions: the literal master password
+# reaches the versioned state bucket.
 . "${REPO_ROOT}/tests/integration/s3-versions.sh"
 
 cd "$(dirname "$0")"
@@ -91,12 +44,8 @@ SUBNET_GROUP="cdkd-integ-docdb-global-5628"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 REFUSAL="Changing GlobalClusterIdentifier to a different global cluster is not supported"
 DETACH_LINE="Detaching DocDB DBCluster Cluster from global cluster ${GLOBAL_ID} before the delete"
-# Sentinel: the global cluster id on any line, independent of the wording.
 DETACH_SENTINEL="from global cluster ${GLOBAL_ID}"
 
-# Best-effort teardown of one cluster left in a global cluster: detach, wait for
-# the member list to drop it, then for `available`, delete it, and wait until it
-# is gone only when AWS took the delete.
 sweep_cluster() { ( # usage: sweep_cluster <cluster id> <global cluster id>
   set +eu
   arn="$(aws docdb describe-db-clusters --db-cluster-identifier "$1" \
@@ -133,9 +82,6 @@ sweep_cluster() { ( # usage: sweep_cluster <cluster id> <global cluster id>
   fi
 ) }
 
-# Best-effort teardown of a partial destroy, by fixed name and by the CDK Name
-# tag: the clusters, the global clusters, the subnet group, then the VPC
-# leaf-first.
 sweep() { (
   set +eu
   sweep_cluster "${CLUSTER_ID}" "${GLOBAL_ID}"
@@ -188,7 +134,7 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
-    # NONCURRENT only, per ../s3-versions.sh; the success path sweeps all.
+    # NONCURRENT versions only here (see ../s3-versions.sh); the success path sweeps all.
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   fi
   set -eu
@@ -221,7 +167,6 @@ cluster_field() { # usage: cluster_field <cluster id> <query>
     --region "${REGION}" --query "DBClusters[0].$2" --output text
 }
 
-# The member ARNs a global cluster lists (space-separated).
 member_arns() { # usage: member_arns <global cluster id>
   aws docdb describe-global-clusters --global-cluster-identifier "$1" \
     --region "${REGION}" --query 'GlobalClusters[0].GlobalClusterMembers[].DBClusterArn' \
@@ -243,7 +188,6 @@ assert_membership() { # usage: assert_membership <phase> <cluster id> <global id
   echo "    ${1}: ${2} is ${listed} of ${3}"
 }
 
-# A record's field, read from `cdkd state show --json`.
 record_field() { # usage: record_field <logical id> <provisionedBy | properties.GlobalClusterIdentifier>
   node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --json \
@@ -259,7 +203,6 @@ assert_record() { # usage: assert_record <phase> <logical id> <field> <want>
   fi
 }
 
-# A deploy that cdkd must refuse for <logical id>, before any write.
 assert_deploy_refused() { # usage: assert_deploy_refused <phase> <logical id> <env assignments...>
   local phase="$1" logical="$2" rc
   shift 2
@@ -275,7 +218,6 @@ assert_deploy_refused() { # usage: assert_deploy_refused <phase> <logical id> <e
     exit 1
   fi
   if ! grep -qF "${REFUSAL}" "${DEPLOY_LOG}"; then
-    # Sentinel: the refusal's line opens with this, independent of the wording.
     if grep -qF "DocDB DBCluster ${logical}:" "${DEPLOY_LOG}"; then
       echo "FAIL: ${phase}: the ${logical} failure line no longer carries '${REFUSAL}' (wording drift?)" >&2
     else
@@ -288,7 +230,6 @@ assert_deploy_refused() { # usage: assert_deploy_refused <phase> <logical id> <e
   echo "    ${phase}: deploy refused (rc=${rc}) for ${logical}"
 }
 
-# --- Phase 1: deploy baseline ------------------------------------------
 echo "==> Phase 1: deploy baseline (each cluster joins its global cluster)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_CHANGE -u CDKD_TEST_REMOVAL -u CDKD_TEST_READD \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -304,7 +245,6 @@ assert_record "Phase 1" ClusterB properties.GlobalClusterIdentifier "${GLOBAL2_I
 B_RESOURCE_ID="$(cluster_field "${CLUSTER_B_ID}" DbClusterResourceId)"
 echo "    both clusters provisionedBy=sdk; ClusterB resource id ${B_RESOURCE_ID}"
 
-# --- Phase 2: UPDATE with the membership unchanged ----------------------
 echo "==> Phase 2: UPDATE (BackupRetentionPeriod 1 -> 2, membership unchanged)"
 env -u CDKD_TEST_CHANGE -u CDKD_TEST_REMOVAL -u CDKD_TEST_READD CDKD_TEST_UPDATE=true \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -318,9 +258,8 @@ done
 assert_membership "Phase 2" "${CLUSTER_ID}" "${GLOBAL_ID}" member
 assert_membership "Phase 2" "${CLUSTER_B_ID}" "${GLOBAL2_ID}" member
 
-# --- Phase 2b: a membership detached out of band is drift (#8510) ---------
-# The drifted paths of one logical id, comma-joined; FAILs when drift did not
-# compare it (a failed read lands in notCompared, and a crash prints nothing).
+# Must FAIL when drift did not compare the resource: a failed read lands in notCompared, and a
+# crash prints nothing.
 drift_paths() { # usage: drift_paths <logical id>
   local json seen
   json="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -381,7 +320,6 @@ if [ "${C_PATHS}" != "GlobalClusterIdentifier" ]; then
 fi
 echo "    ClusterC: clean while a member, detached out of band reads as drift, revert refused"
 
-# --- Phase 3: a change to another global cluster is refused ---------------
 echo "==> Phase 3: Cluster Global -> Global2 must be refused"
 assert_deploy_refused "Phase 3" Cluster -u CDKD_TEST_REMOVAL -u CDKD_TEST_READD \
   CDKD_TEST_UPDATE=true CDKD_TEST_CHANGE=true
@@ -389,7 +327,6 @@ assert_membership "Phase 3" "${CLUSTER_ID}" "${GLOBAL_ID}" member
 assert_membership "Phase 3" "${CLUSTER_ID}" "${GLOBAL2_ID}" not-member
 assert_record "Phase 3" Cluster properties.GlobalClusterIdentifier "${GLOBAL_ID}"
 
-# --- Phase 4: a removal detaches in place --------------------------------
 echo "==> Phase 4: ClusterB drops GlobalClusterIdentifier (detached in place)"
 env -u CDKD_TEST_CHANGE -u CDKD_TEST_READD CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -409,16 +346,14 @@ assert_record "Phase 4" ClusterB provisionedBy sdk
 assert_record "Phase 4" ClusterB properties.GlobalClusterIdentifier ""
 echo "    ClusterB detached in place (same resource id, available, sdk, no recorded key)"
 
-# --- Phase 5: re-joining is refused ----------------------------------------
 echo "==> Phase 5: ClusterB re-joining Global2 must be refused"
 assert_deploy_refused "Phase 5" ClusterB -u CDKD_TEST_CHANGE \
   CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_READD=true
 assert_membership "Phase 5" "${CLUSTER_B_ID}" "${GLOBAL2_ID}" not-member
 assert_record "Phase 5" ClusterB properties.GlobalClusterIdentifier ""
 
-# --- Phase 6: destroy (Cluster detached, then everything deleted) -----------
 echo "==> Phase 6: destroy"
-# --verbose: the provider's detach line is an info line, asserted below.
+# --verbose: the provider's detach line is info-level and asserted below.
 DESTROY_LOG="$(mktemp)"
 set +e
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_CHANGE -u CDKD_TEST_REMOVAL -u CDKD_TEST_READD \
@@ -431,8 +366,6 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
   tail -n 60 "${DESTROY_LOG}" >&2
   exit 1
 fi
-# The detach must have RUN, not merely the delete succeeding: a clean destroy
-# alone would also pass if AWS deleted a member without it.
 if ! grep -qF "${DETACH_LINE}" "${DESTROY_LOG}"; then
   if grep -qF "${DETACH_SENTINEL}" "${DESTROY_LOG}"; then
     echo "FAIL: Phase 6: a detach line no longer reads '${DETACH_LINE}' (wording drift?)" >&2
@@ -452,8 +385,8 @@ assert_gone "DocDB global cluster ${GLOBAL_ID} still exists after destroy" aws d
 assert_gone "DocDB global cluster ${GLOBAL2_ID} still exists after destroy" aws docdb describe-global-clusters --global-cluster-identifier "${GLOBAL2_ID}" --region "${REGION}"
 assert_gone "DocDB global cluster ${GLOBAL3_ID} still exists after destroy" aws docdb describe-global-clusters --global-cluster-identifier "${GLOBAL3_ID}" --region "${REGION}"
 assert_gone "DocDB subnet group ${SUBNET_GROUP} still exists after destroy" aws docdb describe-db-subnet-groups --db-subnet-group-name "${SUBNET_GROUP}" --region "${REGION}"
-# A tag-filtered listing answers empty, not not-found: count its rows (a strict
-# capture, so a failed read fails the run rather than reading as zero).
+# A tag-filtered listing answers empty, not not-found: count rows, with a strict capture so a
+# failed read fails the run.
 VPC_LEFT="$(aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Values=${STACK}/Vpc" \
   --query 'Vpcs[].VpcId' --output text)"
 if [ -n "${VPC_LEFT}" ]; then

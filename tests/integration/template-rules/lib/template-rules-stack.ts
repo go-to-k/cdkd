@@ -2,28 +2,9 @@ import * as cdk from 'aws-cdk-lib';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
-/** The SSM parameter names this fixture creates, read back by verify.sh. */
 export const PARAM_PREFIX = '/cdkd/template-rules';
 
-/**
- * Issue #7438 fixture: CloudFormation evaluates a template's `Rules` before it
- * touches any resource, and cdkd used to skip the section.
- *
- * - `InThisRegion` asserts `Fn::Contains [[<deploy region>], Ref AWS::Region]`:
- *   it passes only when the pseudo parameter really resolves, so every clean
- *   deploy proves the positive direction.
- * - `CDKD_TEST_RULE=top` defaults the parent's `Stage` parameter to `blocked`,
- *   failing `StageGuard`.
- * - `CDKD_TEST_RULE=nested` passes `blocked` to the nested child's
- *   `ChildStage`, failing the child's `ChildGuard`; the child's parameter value
- *   follows `ChildStage`, so an applied update would be visible.
- * - `CDKD_TEST_RULE=constraint` defaults the parent's `Size` to 0, under its
- *   `MinValue` of 1 (a parameter constraint, the same pre-deploy validation).
- * - `CDKD_TEST_RULE=nested-constraint` passes `other`, outside `ChildStage`'s
- *   `AllowedValues`, to the nested child.
- *
- * covers: AWS::SSM::Parameter, AWS::CloudFormation::Stack
- */
+/** covers: AWS::SSM::Parameter, AWS::CloudFormation::Stack */
 export class TemplateRulesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: cdk.StackProps & { deployRegion: string }) {
     super(scope, id, props);

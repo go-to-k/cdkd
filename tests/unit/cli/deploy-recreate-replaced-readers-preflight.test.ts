@@ -1,18 +1,3 @@
-/**
- * go-to-k/cdkd#4383 review: `cdkd deploy`'s pre-lock `--recreate-via-*` check
- * names, in its confirmation prompt, the same-stack resources the recreate
- * would REPLACE. The REFUSAL of a stateful one is the engine's, pinned
- * behaviourally through `DeployEngine.deploy` in
- * `tests/unit/deployment/deploy-engine-recreate-target-dependents.test.ts`
- * (no provider call happens first); the finder in
- * `tests/unit/deployment/recreate-target-readers.test.ts`; the rendering in
- * `tests/unit/cli/commands/recreate-confirm-prompt.test.ts`.
- *
- * What is left is the CLI wiring of the list, and `runStackInner` is too deep
- * to drive (it synthesizes a CDK app, resolves a state bucket and builds an
- * engine), so this reads the SOURCE, the precedent
- * `deploy-recreate-malformed-state-refusal.test.ts` set for the same block.
- */
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

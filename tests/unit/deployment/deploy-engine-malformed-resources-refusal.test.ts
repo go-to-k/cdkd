@@ -1,23 +1,3 @@
-/**
- * Issue [go-to-k/cdkd#3161](https://github.com/go-to-k/cdkd/issues/3161), deploy
- * half — the ROOT `resources` bag, not the per-entry `properties` map its
- * sibling `deploy-engine-malformed-properties-refusal.test.ts` covers.
- *
- * That sibling's guard lives in `DiffCalculator.calculateDiff` and keys on
- * `unreadableResourcePropertyBags`, which deliberately returns `[]` when the
- * ROOT bag is itself unreadable. So before this lane, a record spelling
- * `"resources": "abcdef"` reached the deploy diff and enumerated two fabricated
- * logical ids, while `[]` / `5` / `true` enumerated none and made the change
- * calculation plan every resource the template declares as a CREATE —
- * re-provisioning a stack that already exists. `refuseMalformedState`'s callers
- * were `import.ts`, `orphan.ts` and `rollback.ts`, none of them on this path.
- *
- * The REAL `DiffCalculator` is used, as in the sibling, so the "nothing was
- * provisioned and no state was written" claim in the refusal's own text is
- * driven rather than restated: the guard sits at the engine's state LOAD, which
- * is AFTER the lock is taken, so a refusal that stranded the lock would make
- * the sentence false.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
@@ -31,8 +11,7 @@ import {
 import { CdkdError } from '../../../src/utils/error-handler.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 
-// No real AWS client: the create-only DescribeType prefetch reads the
-// process-global client factory (see _inert-cloudformation-client.ts).
+// Keep inert CloudFormation: the DescribeType prefetch reads the process-global client factory.
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
 );
@@ -86,7 +65,6 @@ describe('DeployEngine refuses an unreadable root resources bag (go-to-k/cdkd#31
     lookup: ReturnType<typeof vi.fn>;
     patchEntry: ReturnType<typeof vi.fn>;
   };
-  /** Every provider call the run made — the "nothing was provisioned" claim. */
   let provisioned: string[];
 
   beforeEach(() => {
@@ -170,14 +148,6 @@ describe('DeployEngine refuses an unreadable root resources bag (go-to-k/cdkd#31
     );
   }
 
-  /**
-   * One entry per OUTCOME the unguarded reads produce. `[]` / `5` / `true`
-   * enumerate no keys and are therefore the repaired-to-`{}` case; a string
-   * enumerates one fabricated logical id per character; `null` and an absent
-   * key throw the bare `TypeError` go-to-k/cdkd#3018 exists to remove, out of
-   * the `Object.keys(currentState.resources)` debug line that sits immediately
-   * below the guard.
-   */
   const MALFORMED: Array<[string, unknown]> = [
     ['a list bag', []],
     ['a number bag', 5],
@@ -206,7 +176,6 @@ describe('DeployEngine refuses an unreadable root resources bag (go-to-k/cdkd#31
           'well-formed one'
       ).not.toHaveBeenCalled();
       expect(exportIndexStore.updateForStack).not.toHaveBeenCalled();
-      // The lock IS held by this point, so the refusal must not strand it.
       expect(lockManager.releaseLock).toHaveBeenCalledWith(STACK, REGION);
     });
   }
@@ -223,13 +192,6 @@ describe('DeployEngine refuses an unreadable root resources bag (go-to-k/cdkd#31
     expect(provisioned).toEqual([]);
   });
 
-  /**
-   * PRECEDENCE, and it is the OPPOSITE of the destroy's — deliberately. Both
-   * refusals carry the same code and differ only in TEXT, so a reorder is
-   * invisible without a case. `deploy` refuses `outputs` first because that
-   * guard predates this one and dominates the same reads; `destroy` refuses
-   * `resources` first because that is the container its fast path acts on.
-   */
   it('names `outputs` when BOTH containers are malformed — the opposite order to destroy', async () => {
     const state = makeState([]);
     state.outputs = 'abcdef' as unknown as StackState['outputs'];
@@ -247,8 +209,6 @@ describe('DeployEngine refuses an unreadable root resources bag (go-to-k/cdkd#31
   });
 
   it('still names `resources` when only that container is malformed', async () => {
-    // The control: without it, a guard that always reported `outputs` would
-    // satisfy the precedence assertion above.
     stateBackend.getState.mockResolvedValue({ state: makeState([]), etag: 'etag-old' });
     const err = (await makeEngine()
       .deploy(STACK, template)
@@ -271,20 +231,11 @@ describe('DeployEngine refuses an unreadable root resources bag (go-to-k/cdkd#31
       .catch((e: unknown) => e)) as CdkdError;
     expect(err.message).toContain('re-provisions a stack that already exists');
     expect(err.message).toContain('Nothing was provisioned and no state was written');
-    // Not the destroy text — that one describes a fast path this command never
-    // reaches, and offers `cdkd state orphan`, which would be advice to delete
-    // the record the deploy is refusing to act on.
     expect(err.message).not.toContain('empty-stack fast path');
     expect(err.message).not.toContain('cdkd state orphan');
   });
 
   it('refuses under --dry-run too, and says so in terms that are TRUE there', async () => {
-    // Provisioning is gated below the diff and the guard is at the LOAD, well
-    // above both, so a dry run reaches it. Decided rather than incidental: the
-    // repaired preview is available from `cdkd diff`, so refusing here costs
-    // nothing that is not offered one command over, while a plausible
-    // `--dry-run` plan followed by a refusal when the flag comes off would be
-    // the worst arm of all.
     stateBackend.getState.mockResolvedValue({ state: makeState('ab'), etag: 'etag-old' });
     const err = (await makeEngine(true)
       .deploy(STACK, template)
@@ -298,21 +249,6 @@ describe('DeployEngine refuses an unreadable root resources bag (go-to-k/cdkd#31
     expect(lockManager.releaseLock).toHaveBeenCalledWith(STACK, REGION);
   });
 
-  /**
-   * THE MEASUREMENT the refuse-not-repair contract rests on, driven rather than
-   * asserted in prose.
-   *
-   * A repair turns `[]` / `5` / `true` into `{}` — and `{}` is what this case
-   * deploys. The plan it produces is a CREATE of every resource the template
-   * declares, against a stack whose resources are standing in AWS. So repairing
-   * reproduces the damaging outcome instead of avoiding it, exactly as
-   * go-to-k/cdkd#3191 measured one container down, and only a refusal closes
-   * the class.
-   *
-   * It doubles as the OTHER-DIRECTION control: a guard that refused every
-   * record would satisfy every case above while making `cdkd deploy` refuse a
-   * first-ever deploy.
-   */
   it('a readable EMPTY bag — what a repair would produce — CREATES the whole stack', async () => {
     stateBackend.getState.mockResolvedValue({ state: makeState({}), etag: 'etag-old' });
     const result = await makeEngine()
@@ -326,13 +262,6 @@ describe('DeployEngine refuses an unreadable root resources bag (go-to-k/cdkd#31
     ).toEqual(['create']);
   });
 
-  /**
-   * The two halves of the measurement, JOINED — the case above deploys a
-   * literal `{}` and could be read as merely restating the control. This one
-   * takes an actually-malformed `[]` record, applies the READ-ONLY REPAIR the
-   * class offers elsewhere, and deploys the RESULT. That is what a "just
-   * repair it" implementation would have done, and it CREATES the resource.
-   */
   it('MEASUREMENT: a `[]` record put through the read-only repair still CREATEs', async () => {
     const repaired = makeState([]);
     expect(

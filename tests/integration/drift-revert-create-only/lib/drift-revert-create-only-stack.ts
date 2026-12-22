@@ -4,15 +4,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * A VPC with its own DHCP options. The association has no SDK provider, so it
- * is provisioned through Cloud Control, whose update handler refuses a change
- * to its create-only `DhcpOptionsId` (go-to-k/cdkd#7989).
- *
- * Context (go-to-k/cdkd#8076): `domain` changes the options set's
- * `DomainName`, which replaces it and the association (a new identifier on
- * the VPC's one DHCP options slot); `fail=1` adds a queue AWS refuses
- * (out-of-range `MessageRetentionPeriod`), created after the association, so
- * the deploy fails and rolls the replacement back.
+ * `fail=1` adds a deliberately invalid queue, created after the association, so the replacement
+ * rolls back.
  */
 export class DriftRevertCreateOnlyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

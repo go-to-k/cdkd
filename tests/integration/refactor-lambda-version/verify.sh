@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — go-to-k/cdkd#6097 against real AWS: a CDK `fn.currentVersion`
-# after a code change, and an API Gateway deployment after a method change, are
-# NEW resources whose own properties match the old ones'. `cdkd diff` must not
-# advise `cdkd refactor` for them, `cdkd refactor` must not rename them, and the
-# deploy must publish the new version and the new deployment.
-#
-# Phases:
-#   1. Deploy generation "a"; record alias version N and the stage deployment.
-#   2. Under generation "b" (CDKD_TEST_UPDATE=true):
-#      a. `cdkd diff` shows both removals, neither with a `moved to` hint; nor
-#         the subscription and queue policy moved to the other existing queue
-#         (go-to-k/cdkd#6797); nor the permission whose SourceArn Fn::Join
-#         changes only in its literal route path (go-to-k/cdkd#7389).
-#      b. `cdkd refactor --dry-run` reports both as not refactored, naming the
-#         changed reference; `cdkd refactor --yes` leaves the state ETag as is.
-#      c. `cdkd deploy`: alias on N+1 returning code 'b'; stage on a new
-#         deployment, the old one deleted.
-#      d. The new permission is live for /b and the old one for /a is gone.
-#   3. Destroy; the functions, the API and the state record are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -71,7 +37,6 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cdkd() { node "${LOCAL_DIST}" "$@"; }
 STATE_FLAGS=(--state-bucket "${STATE_BUCKET:-}" --region "${REGION}")
 
-# The state ETag (quotes included), or "absent".
 state_etag() {
   local out
   if out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
@@ -87,7 +52,6 @@ state_etag() {
   return 1
 }
 
-# The logical id of the ONE state resource of type $1.
 logical_id_of_type() { # usage: logical_id_of_type <resource-type> <resources-listing>
   local matches
   matches="$(printf '%s\n' "$2" | awk -v t="$1" '$2 == t { print $1 }')"
@@ -98,7 +62,6 @@ logical_id_of_type() { # usage: logical_id_of_type <resource-type> <resources-li
   printf '%s' "${matches}"
 }
 
-# What the alias `live` returns when invoked.
 invoke_live() {
   local out_file="${WORK_DIR}/invoke.json"
   aws lambda invoke --function-name "${FN_NAME}" --qualifier live --region "${REGION}" \
@@ -137,7 +100,6 @@ cleanup() {
         ;;
     esac
   done
-  # Unset until the pre-run cleanup has run (see below).
   [ -n "${WORK_DIR:-}" ] && rm -rf "${WORK_DIR}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -171,7 +133,6 @@ cleanup
 # Made AFTER the pre-run cleanup, which would otherwise remove it.
 WORK_DIR="$(mktemp -d)"
 
-# --- Phase 1: deploy generation "a" ------------------------------------------
 echo "==> Phase 1: deploy generation a"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -200,7 +161,6 @@ STAGE_DEPLOYMENT_A="$(aws apigateway get-stage --rest-api-id "${API_ID}" --stage
 echo "    alias live on version ${VERSION_A}; stage live on deployment ${STAGE_DEPLOYMENT_A}"
 echo "    old logical ids: ${OLD_VERSION_ID}, ${OLD_DEPLOYMENT_ID}"
 
-# --- Phase 2: generation "b" -------------------------------------------------
 export CDKD_TEST_UPDATE=true
 
 echo "==> Phase 2a: diff shows both removals, with no refactor hint"
@@ -208,7 +168,6 @@ OUT_2A="$(cdkd diff "${STACK}" "${STATE_FLAGS[@]}" 2>&1)"
 printf '%s\n' "${OUT_2A}"
 for id in "${OLD_VERSION_ID}" "${OLD_DEPLOYMENT_ID}" "${OLD_SUB_ID}" "${OLD_QPOLICY_ID}" "${OLD_PERM_ID}"; do
   ROW="$(printf '%s\n' "${OUT_2A}" | grep -F "[-] ${id} " || true)"
-  # Sentinel: the removal row itself must be there, or "no hint" proves nothing.
   [ -n "${ROW}" ] || { echo "FAIL: diff shows no removal row for ${id}" >&2; exit 1; }
   case "${ROW}" in
     *"moved to"*) echo "FAIL: diff advises a refactor for ${id}, a new resource: ${ROW}" >&2; exit 1 ;;
@@ -224,8 +183,6 @@ for id in "${OLD_VERSION_ID}" "${OLD_DEPLOYMENT_ID}"; do
   printf '%s\n' "${OUT_2B}" | grep -E "Not refactored: ${id} -> .* also changes the resource it references, " >/dev/null \
     || { echo "FAIL: refactor --dry-run does not report ${id} as not refactored for a changed reference" >&2; exit 1; }
 done
-# go-to-k/cdkd#7389: refactor refuses the permission pair too, so a hint for it
-# (Phase 2a) would send the user to a command that does nothing.
 printf '%s\n' "${OUT_2B}" | grep -E "Not refactored: ${OLD_PERM_ID} -> .* also changes SourceArn" >/dev/null \
   || { echo "FAIL: refactor --dry-run does not report ${OLD_PERM_ID} as not refactored for its SourceArn" >&2; exit 1; }
 if printf '%s\n' "${OUT_2B}" | grep -E "^  ${OLD_VERSION_ID} -> |^  ${OLD_DEPLOYMENT_ID} -> |^  ${OLD_PERM_ID} -> " >/dev/null; then
@@ -267,12 +224,10 @@ case "${POLICY_B}" in
 esac
 echo "    ${TARGET_FN_NAME} allows /*/GET/b only"
 
-# --- Phase 3: destroy --------------------------------------------------------
 echo "==> Phase 3: destroy"
 cdkd destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 trap - EXIT INT TERM
-# The alias invocations created the function's log group; no stack owns it.
-# Removed before the assertions, which exit on a failure.
+# Delete the invocation-created log group before the assertions, which exit on failure.
 aws logs delete-log-group --log-group-name "/aws/lambda/${FN_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
 rm -rf "${WORK_DIR}"
 

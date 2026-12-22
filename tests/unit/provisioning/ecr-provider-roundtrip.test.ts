@@ -44,20 +44,6 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { ECRProvider } from '../../../src/provisioning/providers/ecr-provider.js';
 
-/**
- * Read-update round-trip property tests for ECRProvider.
- *
- * See docs/provider-rules.md#readcurrentstate-for-drift-detection for the convention. The
- * mechanical guard is: "if state is already exactly what AWS reports
- * (the no-drift case), update() must produce zero mutating SDK calls."
- *
- * On `cdkd drift --revert`, `buildRevertNewProperties` round-trips the
- * AWS-current snapshot back through `provider.update`, so any
- * placeholder shape that readCurrentState always-emits is at risk of
- * being re-submitted to AWS. The round-trip test catches that class of
- * regression up front.
- */
-
 const REPO = 'my-repo';
 const REPO_ARN = 'arn:aws:ecr:us-east-1:123:repository/my-repo';
 const REPO_URI = '123.dkr.ecr.us-east-1.amazonaws.com/my-repo';
@@ -84,10 +70,6 @@ describe('ECRProvider read-update round-trip', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     provider = new ECRProvider();
-    // Default DescribeRepositories used at the tail of update() to
-    // re-read attributes. The round-trip itself shouldn't need it
-    // unless an actual mutation fired, but mocks-by-default keeps the
-    // test resilient to internal call additions.
     mockSend.mockResolvedValue({
       repositories: [
         {
@@ -99,14 +81,8 @@ describe('ECRProvider read-update round-trip', () => {
     });
   });
 
-  // Issue #3077: the attribute refresh at the tail of update() records what
-  // the describe returned and OMITS what it did not -- never `''`. A transient
-  // miss (no repository in the response) therefore records an empty map, which
-  // REPLACES the record, and the resolver rebuilds `Arn` / `RepositoryUri`
-  // from the physical id on the next read instead of serving `''`.
-  // `repositories: []` is not what the real API answers for a missing
-  // repository (it throws `RepositoryNotFoundException`); it is the shape that
-  // reaches `repo === undefined`, which is the branch under test.
+  // The real API throws `RepositoryNotFoundException` for a missing repo; `[]` is only to reach
+  // `repo === undefined`.
   it('records an empty attribute map when the post-update describe returns no repository (issue #3077)', async () => {
     mockSend.mockResolvedValue({ repositories: [] });
     const observed = {
@@ -137,11 +113,6 @@ describe('ECRProvider read-update round-trip', () => {
   });
 
   it('AES256 (default) repository: no-drift round-trip is a no-op (zero mutating SDK calls; KmsKey not pushed)', async () => {
-    // Class 1 guard — `KmsKey` is only valid on `EncryptionType=KMS`.
-    // readCurrentState now omits `KmsKey` on AES256 (the AWS API may
-    // return it as `''`); the round-trip therefore never tries to push
-    // it back. Even if `EncryptionConfiguration` were ever made mutable,
-    // this guard would prevent the AWS rejection.
     const observed = {
       RepositoryName: REPO,
       ImageTagMutability: 'MUTABLE',
@@ -152,11 +123,8 @@ describe('ECRProvider read-update round-trip', () => {
 
     await provider.update('L', REPO, 'AWS::ECR::Repository', observed, observed);
 
-    // The state==AWS round-trip must produce no mutating calls.
     expect(countMutatingCalls()).toBe(0);
 
-    // And — even if mutating calls were made — none of them should
-    // ever reference KmsKey (it's not in the snapshot at all on AES256).
     expect(JSON.stringify(observed)).not.toContain('KmsKey');
   });
 
@@ -175,18 +143,12 @@ describe('ECRProvider read-update round-trip', () => {
     await provider.update('L', REPO, 'AWS::ECR::Repository', observed, observed);
 
     expect(countMutatingCalls()).toBe(0);
-    // KmsKey legitimately appears in the snapshot for KMS encryption.
     expect((observed.EncryptionConfiguration as Record<string, unknown>)['KmsKey']).toBe(
       'arn:aws:kms:us-east-1:123:key/abcd'
     );
   });
 
   it('repository without lifecycle policy: no-drift round-trip does NOT leak `LifecyclePolicy: {}` placeholder', async () => {
-    // Class 2 guard — readCurrentState omits the LifecyclePolicy key
-    // entirely when no policy is configured (it's not always-emitted as
-    // an empty placeholder). The round-trip therefore never sends a
-    // `PutLifecyclePolicy` with an empty body (which AWS would reject
-    // with "lifecyclePolicyText cannot be empty").
     const observed = {
       RepositoryName: REPO,
       ImageTagMutability: 'MUTABLE',
@@ -205,10 +167,6 @@ describe('ECRProvider read-update round-trip', () => {
   });
 
   it('repository with lifecycle policy: no-drift round-trip is a no-op', async () => {
-    // The complement of the placeholder test: when a real lifecycle
-    // policy exists in both state and AWS-current, the round-trip
-    // should still be a no-op (diff-based) — not a redundant
-    // `PutLifecyclePolicy`.
     const observed = {
       RepositoryName: REPO,
       ImageTagMutability: 'MUTABLE',
@@ -224,18 +182,12 @@ describe('ECRProvider read-update round-trip', () => {
   });
 
   it('truthy-gate guard: clearing a lifecycle policy issues DeleteLifecyclePolicy (not a silent no-op)', async () => {
-    // Drift-revert path coverage — when AWS-current has a policy and
-    // state wants it cleared, update() must actually delete it instead
-    // of falling through the truthy gate. Pre-fix this was a silent
-    // no-op (`if (newLifecycle?.LifecyclePolicyText)` skipped the
-    // change); post-fix it issues `DeleteLifecyclePolicyCommand`.
     const oldProps = {
       RepositoryName: REPO,
       LifecyclePolicy: { LifecyclePolicyText: '{"rules":[]}' },
     };
     const newProps = {
       RepositoryName: REPO,
-      // Lifecycle cleared.
     };
 
     await provider.update('L', REPO, 'AWS::ECR::Repository', newProps, oldProps);
@@ -250,16 +202,12 @@ describe('ECRProvider read-update round-trip', () => {
   });
 
   it('truthy-gate guard: clearing the repository policy issues DeleteRepositoryPolicy (not a silent no-op)', async () => {
-    // Same shape as the lifecycle guard — pre-fix the gate was
-    // `&& newPolicy`, which silently dropped the clear; post-fix the
-    // diff is detected via `!== undefined` and the delete fires.
     const oldProps = {
       RepositoryName: REPO,
       RepositoryPolicyText: '{"Version":"2012-10-17","Statement":[]}',
     };
     const newProps = {
       RepositoryName: REPO,
-      // Policy cleared.
     };
 
     await provider.update('L', REPO, 'AWS::ECR::Repository', newProps, oldProps);

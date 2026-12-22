@@ -1,62 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda EventInvokeConfig async-invoke UPDATE integ.
-#
-# Regression coverage for the bug where an async Lambda's EventInvokeConfig
-# (onFailure destination + maxEventAge + retryAttempts) could be CREATEd but
-# NOT UPDATEd. The type had no SDK provider, so it routed through Cloud
-# Control, whose JSON-patch read-modify-write UPDATE picks up the AWS-injected
-# empty `DestinationConfig.OnSuccess: {}` from the read handler and hard-fails
-# model validation (`#/DestinationConfig/OnSuccess: required key [Destination]
-# not found`) on every change to maxEventAge / retryAttempts. The fix adds an
-# SDK provider whose create/update both PutFunctionEventInvokeConfig (a
-# full-replace write, exactly what CloudFormation uses), sending only the
-# configured OnFailure and never an empty OnSuccess.
-#
-# Phases:
-#   1. Deploy (maxEventAge 2 min / retryAttempts 1 / onFailure -> DLQ). Assert
-#      the async-invoke config reached AWS with MaxAge 120 / Retries 1 / the DLQ.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (maxEventAge 5 min / retryAttempts
-#      2). Assert the UPDATE succeeds (this exact change was undeployable
-#      pre-fix) and AWS now reports MaxAge 300 / Retries 2 / the same DLQ.
-#   2b. Re-spell FunctionName as the function ARN (CDKD_TEST_FN_ARN=true).
-#      It must update in place and the config must survive (issue #4118).
-#   2c/2d. Feed FunctionName from a custom resource, then flip it name -> ARN:
-#      the propagated replacement ceiling must lower to in place (issue #4134).
-#   2e. CDKD_TEST_REMOVAL=retry-dest (go-to-k/cdkd#7538): MaximumRetryAttempts
-#      and DestinationConfig deleted (asserted absent in the synthesized
-#      template first), MaxAge 180. Assert MaxAge 180 (the update ran) and
-#      Retries 2 + the DLQ kept, as CloudFormation keeps them.
-#   2f. CDKD_TEST_REMOVAL=age-dest: MaxAge and DestinationConfig deleted,
-#      Retries 0. Assert Retries 0 and MaxAge 180 + the DLQ kept.
-#   2r. CDKD_TEST_REMOVAL=rollback: MaxAge 600 beside a queue SQS refuses, so
-#      the deploy rolls back. Assert both writes ran and MaxAge 180, Retries 0
-#      and the DLQ are back: the restored record names only Retries; the rest
-#      comes from its observed snapshot.
-#   3. Destroy + assert the function is gone and the cdkd state file is removed.
-#
-# Issue #4091 (EventInvokeConfig is a cc-broken sticky exemption): before
-# phase 2 the record is rewritten to provisionedBy=cc-api -- what a binary
-# before the SDK provider recorded -- after asserting Cloud Control addresses
-# the resource by the SAME id cdkd stored (the parity the exemption requires).
-# Phase 2's UPDATE then must go through the SDK provider (Cloud Control's
-# UPDATE fails on this type), flip the record to sdk in place and keep the id.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -77,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -87,11 +31,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 FN_NAME="cdkd-event-invoke-config-update-test-fn"
 DLQ_NAME="cdkd-event-invoke-config-update-test-dlq"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# Phase 2's and 2b's captured deploy output (issues #4091, #4118), removed by cleanup too.
 DEPLOY_P2_LOG=""
 DEPLOY_2B_LOG=""
 DEPLOY_2D_LOG=""
@@ -110,15 +50,12 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # The EventInvokeConfig is deleted with the function; delete the function +
-  # DLQ explicitly in case a partial run left them.
   aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   DLQ_URL="$(aws sqs get-queue-url --queue-name "${DLQ_NAME}" --region "${REGION}" \
     --query 'QueueUrl' --output text 2>/dev/null)"
   if [ -n "${DLQ_URL}" ] && [ "${DLQ_URL}" != "None" ]; then
     aws sqs delete-queue --queue-url "${DLQ_URL}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  # The function's auto-created log group survives a function delete.
   aws logs delete-log-group --log-group-name "/aws/lambda/${FN_NAME}" \
     --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -151,12 +88,10 @@ echo "==> Pre-run cleanup"
 cleanup
 
 eic_field() {
-  # $1 = jq query against get-function-event-invoke-config
   aws lambda get-function-event-invoke-config --function-name "${FN_NAME}" \
     --region "${REGION}" --query "$1" --output text
 }
 
-# --- Phase 1: deploy baseline (MaxAge 120 / Retries 1) ----------------
 echo "==> Phase 1: deploy async Lambda (maxEventAge 2 min / retryAttempts 1)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -173,13 +108,6 @@ case "${ONFAIL_P1}" in
 esac
 echo "    Phase 1 config reached AWS"
 
-# --- Phase 1.5: the EventInvokeConfig must NOT show phantom drift -----------
-# CDK always synthesizes `Qualifier: '$LATEST'` into the EventInvokeConfig, so
-# cdkd state stores it; the provider's readCurrentState must emit it back or
-# `cdkd drift` reports a false positive on every base async Lambda. We assert
-# only that the EventInvokeConfig resource is drift-clean (the assertion is
-# scoped to this type — an unrelated drift false-positive elsewhere in the
-# stack is out of scope for this fixture).
 echo "==> Phase 1.5: EventInvokeConfig shows no drift"
 DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 || true)"
 if grep -q 'AWS::Lambda::EventInvokeConfig' <<<"${DRIFT_OUT}"; then
@@ -189,7 +117,6 @@ if grep -q 'AWS::Lambda::EventInvokeConfig' <<<"${DRIFT_OUT}"; then
 fi
 echo "    EventInvokeConfig is drift-clean"
 
-# --- Phase 1.6: seed a cc-api record (issue #4091) ---------------------
 EIC_TYPE="AWS::Lambda::EventInvokeConfig"
 eic_record() { # usage: eic_record <jq path under the resource>; prints "" when absent
   local state
@@ -201,21 +128,19 @@ EIC_LOGICAL=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg t "$
 [ "${EIC_ID}" = "${FN_NAME}|\$LATEST" ] || { echo "FAIL: #4091 premise: EventInvokeConfig physicalId is '${EIC_ID}', expected '${FN_NAME}|\$LATEST'" >&2; exit 1; }
 PRE_LAYER=$(eic_record .provisionedBy)
 [ "${PRE_LAYER}" = "sdk" ] || { echo "FAIL: #4091 premise: the EventInvokeConfig is provisionedBy '${PRE_LAYER}' before seeding, expected sdk" >&2; exit 1; }
-# Parity, observed: Cloud Control reads the resource by the id cdkd stored.
 CC_FN=$(aws cloudcontrol get-resource --type-name "${EIC_TYPE}" --identifier "${EIC_ID}" \
   --region "${REGION}" --query 'ResourceDescription.Identifier' --output text)
 [ "${CC_FN}" = "${EIC_ID}" ] || { echo "FAIL: #4091: Cloud Control's identifier '${CC_FN}' differs from cdkd's physicalId '${EIC_ID}'" >&2; exit 1; }
 echo "    OK: Cloud Control addresses the EventInvokeConfig by cdkd's physicalId (${EIC_ID})"
 echo "==> Phase 1.6: seed the EventInvokeConfig record to provisionedBy=cc-api"
-# Assignments, not argument substitutions, so a failed read or jq aborts here
-# under `set -e` instead of uploading an empty state file.
+# Keep these as assignments: a failed read or jq must abort under `set -e`, not upload an empty
+# state file.
 SEED_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
 SEEDED=$(echo "${SEED_STATE}" | jq --arg t "${EIC_TYPE}" '.resources |= with_entries(if .value.resourceType == $t then .value.provisionedBy = "cc-api" else . end)')
 printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
 SEEDED_LAYER=$(eic_record .provisionedBy)
 [ "${SEEDED_LAYER}" = "cc-api" ] || { echo "FAIL: #4091: seeding the record to cc-api did not stick (got '${SEEDED_LAYER}')" >&2; exit 1; }
 
-# --- Phase 2: UPDATE (MaxAge 300 / Retries 2) — undeployable pre-fix ---
 echo "==> Phase 2: re-deploy with maxEventAge 5 min / retryAttempts 2 (UPDATE)"
 DEPLOY_P2_LOG="$(mktemp)"
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -233,15 +158,13 @@ POST_LAYER=$(eic_record .provisionedBy)
 POST_ID=$(eic_record .physicalId)
 [ "${POST_LAYER}" = "sdk" ] || { echo "FAIL: #4091: the cc-api record did not flip back to sdk (got '${POST_LAYER}')" >&2; exit 1; }
 [ "${POST_ID}" = "${EIC_ID}" ] || { echo "FAIL: #4091: the flip changed the physicalId (${EIC_ID} -> ${POST_ID})" >&2; exit 1; }
-# The id is name-keyed, so a delete + create would keep it: the log is the
-# only replacement witness. Every replacement wording the engine prints names
-# the logical id beside some form of "replac".
+# The id is name-keyed, so delete + create keeps it: the deploy log is the only witness of a
+# replacement.
 if grep -F "${EIC_LOGICAL}" <<<"${DEPLOY_P2_PLAIN}" | grep -qi 'replac'; then
   echo "FAIL: #4091: the flip REPLACED ${EIC_LOGICAL} instead of updating it in place:" >&2
   grep -F "${EIC_LOGICAL}" <<<"${DEPLOY_P2_PLAIN}" | grep -i 'replac' >&2
   exit 1
 fi
-# Sentinel: the flipped record above -- a flip with no line means the wording drifted.
 if ! grep -qF "${EIC_LOGICAL} (${EIC_TYPE}): moving to the SDK provider" <<<"${DEPLOY_P2_PLAIN}"; then
   echo "FAIL: #4091: the record flipped, but no 'moving to the SDK provider' line names ${EIC_LOGICAL} -- the wording drifted" >&2
   exit 1
@@ -260,7 +183,6 @@ case "${ONFAIL_P2}" in
 esac
 echo "    Phase 2 UPDATE reached AWS (the change that was undeployable pre-fix)"
 
-# --- Phase 2b: FunctionName re-spelled as the ARN (issue #4118) --------
 echo "==> Phase 2b: re-spell FunctionName as the function ARN (same function)"
 DEPLOY_2B_LOG="$(mktemp)"
 if ! CDKD_TEST_UPDATE=true CDKD_TEST_FN_ARN=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -286,7 +208,6 @@ case "${RECORDED_FN}" in
 esac
 POST_ID=$(eic_record .physicalId)
 [ "${POST_ID}" = "${EIC_ID}" ] || { echo "FAIL: #4118: the physicalId changed (${EIC_ID} -> ${POST_ID})" >&2; exit 1; }
-# The discriminator: before #4118 the replacement's delete left NO config.
 MAXAGE_2B="$(eic_field 'MaximumEventAgeInSeconds')"
 RETRIES_2B="$(eic_field 'MaximumRetryAttempts')"
 ONFAIL_2B="$(eic_field 'DestinationConfig.OnFailure.Destination')"
@@ -297,15 +218,6 @@ case "${ONFAIL_2B}" in
 esac
 echo "    OK: the re-spelled FunctionName updated in place and the config survived (#4118)"
 
-# --- Phase 2c/2d: a PROPAGATED ceiling on a same-function move (issue #4134)
-# 2c0 adds a custom resource that returns the function's NAME, unwired (the
-# config keeps 2b's ARN spelling). 2c wires FunctionName to it: the value the
-# diff resolves from state is the name, the same function as the recorded
-# ARN, so an in-place update. 2d flips the CR to return the ARN: the CR updates
-# in place, the diff raises a replacement ceiling on the config, and the
-# resolved FunctionName moves name -> ARN of the SAME function. The engine
-# must lower the ceiling to in place; a replacement would Put the config and
-# then delete it from the same function.
 echo "==> Phase 2c0: add the custom resource (returns the NAME), not yet wired"
 CDKD_TEST_UPDATE=true CDKD_TEST_FN_ARN=true CDKD_TEST_FN_VIA_CR=name node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -345,9 +257,6 @@ RETRIES_2D="$(eic_field 'MaximumRetryAttempts')"
 [ "${MAXAGE_2D}" = "300" ] && [ "${RETRIES_2D}" = "2" ] || { echo "FAIL: #4134: the async-invoke config is MaxAge=${MAXAGE_2D} Retries=${RETRIES_2D} after the propagated move, expected 300 / 2" >&2; exit 1; }
 echo "    OK: the propagated same-function move updated the config in place and it survived (#4134)"
 
-# --- Phases 2e/2f/2r: removed fields stay live (go-to-k/cdkd#7538) ---------
-# Every phase keeps phase 2d's FunctionName wiring, so only the config's own
-# fields change.
 removal_env() { # usage: removal_env <phase> <command...>
   local phase="$1"
   shift
@@ -405,8 +314,6 @@ fi
 DEPLOY_2R_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${DEPLOY_2R_LOG}")"
 rm -f "${DEPLOY_2R_LOG}"
 DEPLOY_2R_LOG=""
-# The values first: a revert that restores nothing still fails here, naming
-# the field, before the write count below.
 MAXAGE_2R="$(eic_field 'MaximumEventAgeInSeconds')"
 RETRIES_2R="$(eic_field 'MaximumRetryAttempts')"
 [ "${MAXAGE_2R}" = "180" ] || { echo "FAIL: #7538 2r: MaxAge is '${MAXAGE_2R}' after the rollback, expected 180 put back" >&2; exit 1; }
@@ -426,7 +333,6 @@ if grep -qiE "Rollback completed with [0-9]+ failed|Rollback failed|recorded no 
 fi
 echo "    OK: the rollback put back MaxAge 180 and the DLQ from the observed snapshot"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

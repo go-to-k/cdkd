@@ -77,37 +77,6 @@ export function mapExtendedS3DescriptionToCfn(
   return out;
 }
 
-/**
- * AWS reports these fills on a disabled block and cannot delete it, so such a block equals the
- * `{}` placeholder.
- */
-const DISABLED_BLOCK_FILLS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-  ProcessingConfiguration: { Processors: [] },
-  DataFormatConversionConfiguration: {},
-  DynamicPartitioningConfiguration: { RetryOptions: { DurationInSeconds: 300 } },
-};
-
-export function canonicalizeDisabledExtendedS3Blocks(
-  properties: Record<string, unknown>
-): Record<string, unknown> {
-  const dest = properties['ExtendedS3DestinationConfiguration'];
-  if (!isPlainRecord(dest)) return properties;
-  let out: Record<string, unknown> | undefined;
-  for (const [key, fills] of Object.entries(DISABLED_BLOCK_FILLS)) {
-    const block = dest[key];
-    if (!isPlainRecord(block) || block['Enabled'] !== false) continue;
-    const onlyFills = Object.entries(block).every(
-      ([member, value]) =>
-        member === 'Enabled' ||
-        (Object.hasOwn(fills, member) && JSON.stringify(value) === JSON.stringify(fills[member]))
-    );
-    if (!onlyFills) continue;
-    out ??= { ...dest };
-    out[key] = {};
-  }
-  return out ? { ...properties, ExtendedS3DestinationConfiguration: out } : properties;
-}
-
 export const PASS_THROUGH_DESTINATION_KEYS = [
   'ElasticsearchDestinationConfiguration',
   'AmazonopensearchserviceDestinationConfiguration',

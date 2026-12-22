@@ -1,22 +1,5 @@
 #!/usr/bin/env bash
-# go-to-k/cdkd#8605: an IAM policy, a managed policy attachment and two
-# security-group rules a CONSUMER stack writes into the PRODUCER stack's role
-# and group are the consumer's. `cdkd drift` on the producer does not report
-# them (after the first deploys, and after the producer re-captures its
-# baselines with them inside), and `drift --revert` removes only out-of-band
-# members: it never deletes, rewrites or revokes the consumer's, and never
-# re-authorizes a rule the consumer has since dropped.
 set -euo pipefail
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -37,7 +20,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 PROD="CdkdDriftCrossStackWritersProd"
@@ -81,8 +63,6 @@ physical_id() { # stack construct-path
   state_json "$1" | jq -r --arg p "$1/$2" \
     '[.resources[] | select(.constructPath == $p) | .physicalId] | if length == 1 then .[0] else error("no single record for " + $p) end'
 }
-# cdkd drift --json on one stack: "<drifted logical ids, sorted>|<notCompared + notSupported count>".
-# Exit 0 (clean) and 1 (drift) are the only answers either arm expects.
 drifted_ids() { # stack
   local report rc=0
   report=$(cdkd drift "$1" --json) || rc=$?

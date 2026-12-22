@@ -3,19 +3,7 @@ import * as codebuild from 'aws-cdk-lib/aws-codebuild';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
 
-/**
- * cdkd integration fixture: AWS::CodeBuild::Project `Triggers` (go-to-k/cdkd#5627).
- *
- * A webhook lands on a real source repository, so the repository and the
- * CodeConnections connection that reaches it are PARAMETERS:
- *
- * - `CDKD_INTEG_WEBHOOK_REPO`: `<owner>/<name>` of a repository dedicated to this
- *   fixture. Never point it at a repository anything else uses.
- * - `CDKD_INTEG_WEBHOOK_CONNECTION_ARN`: an AVAILABLE GitHub connection that can
- *   reach that repository.
- *
- * `CDKD_TEST_WEBHOOK` picks what the template declares; see `verify.sh`.
- */
+/** CDKD_INTEG_WEBHOOK_REPO must be a repository dedicated to this fixture: the webhook lands on it. */
 type Mode = 'filters' | 'filters-changed' | 'no-filters' | 'no-triggers' | 'disabled';
 
 function webhookSettings(mode: Mode): Pick<codebuild.GitHubSourceProps, 'webhook' | 'webhookFilters'> {
@@ -56,8 +44,7 @@ export class CodeBuildWebhookStack extends cdk.Stack {
 
     const project = new codebuild.Project(this, 'Project', {
       projectName: `${this.stackName}-project`,
-      // Varied per mode, so a mode that leaves the template's `Triggers`
-      // unchanged still reaches `update()`.
+      // Varied per mode, so a mode that leaves `Triggers` unchanged still reaches update().
       description: `webhook mode ${mode}`,
       source: codebuild.Source.gitHub({ owner, repo: name, ...webhookSettings(mode) }),
       environment: { buildImage: codebuild.LinuxBuildImage.STANDARD_7_0 },
@@ -66,9 +53,8 @@ export class CodeBuildWebhookStack extends cdk.Stack {
         phases: { build: { commands: ['echo never run'] } },
       }),
     });
-    // `CreateProject` checks the connection with this role, so the grant comes
-    // first. Its own policy: the role's DefaultPolicy references the project, so
-    // the project cannot depend on that one.
+    // CreateProject checks the connection with this role, so grant first, in a separate policy:
+    // the role's DefaultPolicy references the project (a cycle).
     const connectionPolicy = new iam.Policy(this, 'ConnectionPolicy', {
       roles: [project.role!],
       statements: [
@@ -84,8 +70,8 @@ export class CodeBuildWebhookStack extends cdk.Stack {
       ],
     });
 
-    // On the L1: `node.addDependency` would also order the project's role after
-    // a policy that references that role.
+    // Depend on the L1: node.addDependency would also order the project's role after a policy that
+    // references that role.
     const cfnProject = project.node.defaultChild as codebuild.CfnProject;
     cfnProject.addResourceDependency(connectionPolicy.node.defaultChild as cdk.CfnResource);
     cfnProject.addPropertyOverride('Source.Auth', { Type: 'CODECONNECTIONS', Resource: connectionArn });

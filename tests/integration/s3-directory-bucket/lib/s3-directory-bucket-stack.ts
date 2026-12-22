@@ -9,16 +9,10 @@ export class S3DirectoryBucketStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // go-to-k/cdkd#2007 (Phase 5): ONLY a directory bucket whose name is built
-    // from a Secrets Manager secret, `<secret>--<az id>--x-s3`. Each phase
-    // gives it an object, then deletes it through one delete site: a destroy,
-    // a rollback (S3DIR_FAIL=true adds RollbackBreaker, which SSM refuses
-    // after the bucket's create), or a deploy that drops it (S3DIR_DROP=true).
-    // That delete's not-empty refusal must not print an `aws s3 rm` for it.
     const secretName = process.env.S3DIR_SECRET_NAME;
     if (secretName) {
       if (process.env.S3DIR_DROP === 'true') {
-        // Something for the dropped bucket's stack to keep.
+        // Keeps the stack non-empty once the bucket is dropped.
         new cdk.CfnWaitConditionHandle(this, 'KeepAlive');
         return;
       }
@@ -42,19 +36,11 @@ export class S3DirectoryBucketStack extends cdk.Stack {
       return;
     }
 
-    // S3 Express Directory Bucket WITHOUT the auto-delete opt-in: the
-    // destroy data guard (issue #1344) must refuse to delete it while it
-    // holds an out-of-band object.
     const bucket = new s3express.CfnDirectoryBucket(this, 'DirectoryBucket', {
       dataRedundancy: 'SingleAvailabilityZone',
-      locationName: `${this.region}c--x-s3`, // us-east-1c (use1-az4, S3 Express supported)
+      locationName: `${this.region}c--x-s3`, // us-east-1c is use1-az4, which supports S3 Express.
     });
 
-    // go-to-k/cdkd#2762: the WHOLE-configuration removals. The guard bucket
-    // declares an explicit SSE-S3 default encryption and a lifecycle rule
-    // outside UPDATE mode only, so the UPDATE redeploy sends
-    // DeleteBucketEncryption and DeleteBucketLifecycle. The updateMode read
-    // is repeated here because the tagged bucket's block below defines it.
     if (process.env.CDKD_TEST_UPDATE !== 'true') {
       bucket.addPropertyOverride('BucketEncryption', {
         ServerSideEncryptionConfiguration: [
@@ -66,16 +52,8 @@ export class S3DirectoryBucketStack extends cdk.Stack {
       });
     }
 
-    // Sibling bucket WITH template Tags (a handled property since issue
-    // #609), including the `aws-cdk:auto-delete-objects` opt-in — its
-    // data-carrying auto-empty must succeed in the same destroy that the
-    // guard refuses on the untagged sibling. Tags are injected via
-    // addPropertyOverride so the fixture does not depend on the aws-cdk-lib
-    // codegen version that added the L1 `tags` prop.
-    //
-    // UPDATE mode (CDKD_TEST_UPDATE=true) mutates the tag set to exercise
-    // the S3 Control TagResource / UntagResource update path live:
-    // `cdkd-integ` changes value, `transient` is removed.
+    // Tags go through addPropertyOverride so the fixture does not depend on an aws-cdk-lib version
+    // with the L1 `tags` prop.
     const updateMode = process.env.CDKD_TEST_UPDATE === 'true';
     const autoBucket = new s3express.CfnDirectoryBucket(this, 'AutoDeleteBucket', {
       dataRedundancy: 'SingleAvailabilityZone',
@@ -87,12 +65,8 @@ export class S3DirectoryBucketStack extends cdk.Stack {
       ...(updateMode ? [] : [{ Key: 'transient', Value: 'drop-me' }]),
     ]);
 
-    // go-to-k/cdkd#2762: SSE-KMS default encryption on CREATE. SSE-S3 is what
-    // a directory bucket reads as without any, so only a KMS key observes that
-    // the create sent PutBucketEncryption. A directory bucket keeps ONE
-    // customer managed key for its lifetime, so this is never changed. On the
-    // TAGGED bucket, which Phase 3 deletes before the key: the untagged one
-    // outlives that destroy, and its object must stay readable.
+    // A directory bucket keeps one customer managed key for life, so never change it. Keep it on
+    // the tagged bucket, which is destroyed before the key.
     const configKey = new kms.Key(this, 'ConfigKey', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       pendingWindow: cdk.Duration.days(7),
@@ -109,11 +83,6 @@ export class S3DirectoryBucketStack extends cdk.Stack {
       ],
     });
 
-    // go-to-k/cdkd#2762: lifecycle, metrics and inventory configurations on
-    // the tagged bucket. UPDATE mode changes one lifecycle rule and drops the
-    // other, swaps one metrics configuration for another, and removes the
-    // inventory configuration entirely, so the Put, the per-Id Delete and the
-    // whole-configuration Delete each run live.
     const inventoryDest = new s3.Bucket(this, 'InventoryDestination', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });

@@ -1,21 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that `cdkd drift` reports a property set out
-# of band that an SDK provider's read left out as UNSET at capture
-# (go-to-k/cdkd#8234), and that `--revert` / `--accept` handle it as
-# documented. See README.md for the steps.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -36,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -76,7 +60,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# $1 = expected exit, rest = the cdkd command. Output goes to ${LOG}.
 expect_exit() {
   local want="$1" got=0
   shift
@@ -88,7 +71,6 @@ expect_exit() {
   fi
 }
 
-# Prints "<route> <physicalId> <absent|present> <listed|unlisted>" for a logical id and key.
 record_of() { # usage: record_of <logicalId> <key>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "
 import json, sys
@@ -98,9 +80,7 @@ listed = sys.argv[2] in (r.get('ccUnsetKeysAtCapture') or [])
 print(r.get('provisionedBy', 'sdk'), r['physicalId'], 'absent' if absent else 'present', 'listed' if listed else 'unlisted')" "$1" "$2"
 }
 
-# SQS applies an attribute change within 60 s: poll the queue's
-# RedriveAllowPolicy up to 90 s until it reads `set` (the denyAll policy) or
-# `unset` (empty or None). Sets LIVE_RAP; returns 1 when it never does.
+# SQS applies an attribute change within 60 s, so poll.
 wait_rap() { # usage: wait_rap set|unset
   local attempt
   for attempt in $(seq 1 19); do
@@ -119,18 +99,15 @@ read -r S_ROUTE SUB_ARN S_ABSENT S_LISTED <<<"$(record_of Sub FilterPolicy)"
 read -r F_ROUTE FN F_ABSENT F_LISTED <<<"$(record_of Fn ReservedConcurrentExecutions)"
 read -r A_ROUTE ALARM A_ABSENT A_LISTED <<<"$(record_of Alarm ExtendedStatistic)"
 read -r U_ROUTE IAM_USER U_ABSENT U_LISTED <<<"$(record_of User Tags)"
-# go-to-k/cdkd#8448: schema write-only keys each SDK read reports whenever set.
 read -r C_ROUTE CLUSTER C_ABSENT C_LISTED <<<"$(record_of Cluster ServiceConnectDefaults)"
 read -r K_ROUTE KEY_ID K_ABSENT K_LISTED <<<"$(record_of Key RotationPeriodInDays)"
 read -r R_ROUTE WS_ROUTE R_ABSENT R_LISTED <<<"$(record_of WsRoute RequestParameters)"
 read -r D_ROUTE DEST D_ABSENT D_LISTED <<<"$(record_of Dest DeliveryDestinationPolicy)"
 WS_API="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['WsApi']['physicalId'])")"
 DEST_GROUP="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['DestGroup']['physicalId'])")"
-# The default namespace `verify.sh` sets out of band: ECS creates it in Cloud
-# Map, and nothing in the stack owns it.
 SC_NAMESPACE="cdkd-8448-drift-sdk-unset-keys"
 delete_sc_namespace() {
-  # Every namespace of that name: an earlier failed run may have left one.
+  # Delete every namespace of that name: an earlier failed run may have left one.
   local id
   for id in $(aws servicediscovery list-namespaces --region "${REGION}" --query "Namespaces[?Name=='${SC_NAMESPACE}'].Id" --output text); do
     [ "${id}" = None ] || aws servicediscovery delete-namespace --id "${id}" --region "${REGION}" >/dev/null
@@ -139,8 +116,6 @@ delete_sc_namespace() {
 TOPIC_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['Topic']['physicalId'])")"
 ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['FnRole']['physicalId'])")"
 echo "[verify] queue=${QUEUE_URL} (${Q_ROUTE} ${Q_ABSENT} ${Q_LISTED}) sub=${SUB_ARN} (${S_ROUTE} ${S_ABSENT} ${S_LISTED}) fn=${FN} (${F_ROUTE} ${F_ABSENT} ${F_LISTED})"
-# The premise, true before the fix too: all three on the SDK route, each
-# property absent from the snapshot (the provider's read omits it unset).
 for row in "Queue:${Q_ROUTE}:${Q_ABSENT}" "Sub:${S_ROUTE}:${S_ABSENT}" "Fn:${F_ROUTE}:${F_ABSENT}" "User:${U_ROUTE}:${U_ABSENT}" \
   "Cluster:${C_ROUTE}:${C_ABSENT}" "Key:${K_ROUTE}:${K_ABSENT}" "WsRoute:${R_ROUTE}:${R_ABSENT}" "Dest:${D_ROUTE}:${D_ABSENT}"; do
   IFS=: read -r lid route absent <<<"${row}"
@@ -189,7 +164,6 @@ aws sns set-subscription-attributes --subscription-arn "${SUB_ARN}" --attribute-
 aws lambda put-function-concurrency --function-name "${FN}" --reserved-concurrent-executions 1 \
   --region "${REGION}" </dev/null >/dev/null
 aws iam tag-user --user-name "${IAM_USER}" --tags Key=cdkd-oob,Value=oob </dev/null
-# go-to-k/cdkd#8448: the four write-only keys.
 aws ecs update-cluster --cluster "${CLUSTER}" --service-connect-defaults "namespace=${SC_NAMESPACE}" \
   --region "${REGION}" </dev/null >/dev/null
 aws kms enable-key-rotation --key-id "${KEY_ID}" --rotation-period-in-days 90 --region "${REGION}" </dev/null
@@ -206,7 +180,6 @@ for needle in "Queue (AWS::SQS::Queue)" "RedriveAllowPolicy" "Sub (AWS::SNS::Sub
   "ServiceConnectDefaults" "RotationPeriodInDays" "RequestParameters" "DeliveryDestinationPolicy"; do
   grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle} (#8234)"; exit 1; }
 done
-# The fix's proof, after the user-visible assertion: each capture listed the key.
 for row in "Queue:${Q_LISTED}" "Sub:${S_LISTED}" "Fn:${F_LISTED}" "User:${U_LISTED}" \
   "Cluster:${C_LISTED}" "Key:${K_LISTED}" "WsRoute:${R_LISTED}" "Dest:${D_LISTED}"; do
   IFS=: read -r lid listed <<<"${row}"
@@ -250,8 +223,7 @@ o = r.get('observedProperties') or {}
 v = o.get(sys.argv[2], 'MISSING') if sys.argv[2] in o else 'MISSING'
 print(r['physicalId'], 'missing' if v == 'MISSING' else ('empty' if v in (None, [], {}) else 'set'))" "$1" "$2"
 }
-# A bucket's capture right after its create can record no baseline at all
-# (go-to-k/cdkd#8569); refresh-observed records the read every key is in.
+# A bucket's capture right after create can record no baseline; refresh-observed records one.
 expect_exit 0 ${CLI} state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --yes
 read -r BUCKET B_WEB <<<"$(read_empty Bucket WebsiteConfiguration)"
 read -r _ B_TAGS <<<"$(read_empty Bucket Tags)"
@@ -259,14 +231,13 @@ read -r DLQ_URL Q_TAGS <<<"$(read_empty Dlq Tags)"
 read -r _ Q_RDP <<<"$(read_empty Dlq RedrivePolicy)"
 read -r _ F_TAGS <<<"$(read_empty Fn Tags)"
 read -r _ K_TAGS <<<"$(read_empty Key Tags)"
-# The premise: each key is in the snapshot, recorded empty (the #1498 skip's shape).
 for row in "Bucket.WebsiteConfiguration:${B_WEB}" "Bucket.Tags:${B_TAGS}" "Dlq.Tags:${Q_TAGS}" \
   "Dlq.RedrivePolicy:${Q_RDP}" "Fn.Tags:${F_TAGS}" "Key.Tags:${K_TAGS}"; do
   IFS=: read -r what how <<<"${row}"
   [ "${how}" = empty ] || { echo "[verify] FAIL: ${what} is ${how} in the snapshot, not recorded empty; the fixture no longer reaches #8568"; exit 1; }
 done
-# The arms sit on `Dlq`: `Queue` is an SNS subscription endpoint, and drift --revert
-# refuses a queue another type of the stack may write a RedrivePolicy for.
+# Use `Dlq`: revert refuses a queue (`Queue`, SNS endpoint) another type may write a RedrivePolicy
+# for.
 QUEUE_ARN="$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names QueueArn --region "${REGION}" --query Attributes.QueueArn --output text)"
 aws s3api put-bucket-website --bucket "${BUCKET}" --region "${REGION}" \
   --website-configuration '{"IndexDocument":{"Suffix":"index.html"}}' </dev/null
@@ -278,7 +249,6 @@ aws sqs set-queue-attributes --queue-url "${DLQ_URL}" --region "${REGION}" \
 FN_ARN="arn:aws:lambda:${REGION}:${ACCOUNT_ID}:function:${FN}"
 aws lambda tag-resource --resource "${FN_ARN}" --tags cdkd-8568=oob --region "${REGION}" </dev/null
 aws kms tag-resource --key-id "${KEY_ID}" --tags TagKey=cdkd-8568,TagValue=oob --region "${REGION}" </dev/null
-# SQS applies an attribute change within 60 s: poll the RedrivePolicy.
 wait_rdp() { # usage: wait_rdp set|unset
   local attempt
   for attempt in $(seq 1 19); do
@@ -303,8 +273,6 @@ WEB_OUT="$(aws s3api get-bucket-website --bucket "${BUCKET}" --region "${REGION}
 grep -qF NoSuchWebsiteConfiguration <<<"${WEB_OUT}" || { echo "[verify] FAIL: the bucket website was not removed: ${WEB_OUT}"; exit 1; }
 TAG_OUT="$(aws s3api get-bucket-tagging --bucket "${BUCKET}" --region "${REGION}" 2>&1 || true)"
 grep -qF NoSuchTagSet <<<"${TAG_OUT}" || { echo "[verify] FAIL: the bucket tag was not removed: ${TAG_OUT}"; exit 1; }
-# The stack holds an SNS subscription, which never writes a queue's
-# RedrivePolicy (#8570): the revert removes it too.
 wait_rdp unset || { echo "[verify] FAIL: RedrivePolicy not removed (${LIVE_RDP}) (#8570)"; exit 1; }
 [ "$(aws sqs list-queue-tags --queue-url "${DLQ_URL}" --region "${REGION}" --query 'Tags."cdkd-8568"' --output text)" = None ] || { echo "[verify] FAIL: the queue tag was not removed"; exit 1; }
 [ "$(aws lambda list-tags --resource "${FN_ARN}" --region "${REGION}" --query 'Tags."cdkd-8568"' --output text)" = None ] || { echo "[verify] FAIL: the function tag was not removed"; exit 1; }
@@ -344,7 +312,7 @@ assert_gone "user ${IAM_USER} leaked" aws iam get-user --user-name "${IAM_USER}"
 [ "$(aws kms describe-key --key-id "${KEY_ID}" --region "${REGION}" --query KeyMetadata.KeyState --output text)" = PendingDeletion ] || { echo "FAIL: key ${KEY_ID} not scheduled for deletion"; exit 1; }
 assert_gone "WebSocket API ${WS_API} leaked" aws apigatewayv2 get-api --api-id "${WS_API}" --region "${REGION}"
 assert_gone "delivery destination ${DEST} leaked" aws logs get-delivery-destination --name "${DEST}" --region "${REGION}"
-# The Cloud Map namespace delete (step 6) is asynchronous: wait until it is gone.
+# The Cloud Map namespace delete is asynchronous.
 for attempt in $(seq 1 24); do
   [ -z "$(aws servicediscovery list-namespaces --region "${REGION}" --query "Namespaces[?Name=='${SC_NAMESPACE}'].Id" --output text)" ] && break
   [ "${attempt}" = 24 ] && { echo "FAIL: Cloud Map namespace ${SC_NAMESPACE} leaked"; exit 1; }

@@ -4,19 +4,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * Issue #7235: an old copy a failed deploy kept in `supersededResources`.
- *
- * `CDKD_TEST_UPDATE` is a comma-separated mode list:
- * - `rename`: the role's create-only `RoleName` changes, so it is replaced
- *   create-first and its old copy waits for the cleanup phase;
- * - `fail`: a queue AWS refuses (retention out of range), created after the
- *   role, so a `--no-rollback` deploy fails after the replacement and keeps
- *   the old role in `supersededResources`;
- * - `desc`: an in-place description change, so the next deploy takes the
- *   change path rather than the no-change one.
- *
- * An IAM role, not an SSM parameter: cdkd treats a parameter as stateful, and
- * its replacement would need `--force-stateful-recreation`.
+ * Use an IAM role, not an SSM parameter: replacing a stateful parameter needs
+ * `--force-stateful-recreation`.
  */
 export class DiffSupersededOldCopyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

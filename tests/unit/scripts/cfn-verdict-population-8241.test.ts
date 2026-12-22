@@ -65,15 +65,15 @@ const REFUSAL_DECLARATION = new RegExp(
  */
 const NOT_A_ROW: Readonly<Record<string, { readonly tokens: number; readonly reason: string }>> = {
   'scripts/gen-closed-object-members.ts': {
-    tokens: 3,
+    tokens: 2,
     reason: 'Generates the measured closed-member set; dated at undeclared-nested-types.',
   },
   'scripts/gen-nested-required.ts': {
-    tokens: 5,
+    tokens: 4,
     reason: 'Generates the measured nested-required sets; dated at nested-required-types and nested-required-paths.',
   },
   'scripts/gen-property-shape.ts': {
-    tokens: 3,
+    tokens: 2,
     reason: 'Generates the measured property-shape set; dated at property-shape.',
   },
   'scripts/gen-top-level-required.ts': {
@@ -85,12 +85,8 @@ const NOT_A_ROW: Readonly<Record<string, { readonly tokens: number; readonly rea
     reason: 'Reads the generated measured sets to refresh the registry captures; refuses nothing.',
   },
   'scripts/gen-sdk-attr-coverage.ts': {
-    tokens: 4,
-    reason: 'Reads CFN_REJECTED_GETATT_ATTRIBUTES to leave it out of a coverage report; dated at getatt-cfn-rejected-attributes.',
-  },
-  'scripts/refresh-cfn-schemas.mjs': {
     tokens: 2,
-    reason: 'Names the measured nested-required sets in its refresh guidance; dated at nested-required-types and nested-required-paths.',
+    reason: 'Reads CFN_REJECTED_GETATT_ATTRIBUTES to leave it out of a coverage report; dated at getatt-cfn-rejected-attributes.',
   },
   'scripts/held-key-creates.ts': {
     tokens: 3,

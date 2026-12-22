@@ -6,20 +6,8 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
 
 /**
- * Issue #5635: `AWS::ElastiCache::CacheCluster` `SnapshotArns` on the SDK route.
- *
+ * DescribeCacheClusters returns no SnapshotArns, so it is verified through the seeded data.
  * covers: AWS::ElastiCache::CacheCluster
- *
- * A single-node redis cluster seeded from an RDB file in S3. verify.sh writes
- * the file (one string key) to a bucket it owns and passes the object ARN in
- * `CDKD_TEST_SEED_RDB_ARN`; the placeholder default only lets the app synth
- * without verify.sh, and a deploy of it fails at CreateCacheCluster.
- *
- * DescribeCacheClusters has no SnapshotArns member, so verify.sh reads the
- * value back through the DATA it seeds: the `SeedReader` function, in the
- * cluster's VPC, GETs the seeded key over RESP and returns it.
- *
- * Cheap: one cache.t4g.micro node and a VPC with no NAT gateway.
  */
 export class ElastiCacheSnapshotArnsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -60,7 +48,6 @@ export class ElastiCacheSnapshotArnsStack extends cdk.Stack {
       numCacheNodes: 1,
       cacheSubnetGroupName: subnetGroup.ref,
       vpcSecurityGroupIds: [redisSg.securityGroupId],
-      // The property under test (create-only).
       snapshotArns: [seedArn],
     });
     redis.addDependency(subnetGroup);
@@ -71,16 +58,8 @@ export class ElastiCacheSnapshotArnsStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // GET <event.key> from <event.host>:<event.port> over RESP with nothing
-    // but `net`: no bundled client. Returns { found: false } for a nil reply,
-    // { found: true, value } else.
-    //
-    // The endpoint arrives in the PAYLOAD, not as an environment variable
-    // naming the cluster's attributes: that made the function wait for the
-    // cluster, so it was created last and invoked while still `Pending` (a
-    // VPC function takes minutes to go Active, and cdkd, by design, does not
-    // wait for it). Independent of the cluster, it is created at the start of
-    // the deploy and goes Active while the cluster is being created.
+    // Endpoint comes in the payload: env vars would make the function wait for the cluster and
+    // still be Pending at invoke.
     new lambda.Function(this, 'SeedReader', {
       functionName: `${this.stackName}-seed-reader`,
       runtime: lambda.Runtime.NODEJS_22_X,

@@ -3,18 +3,8 @@ import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 
 /**
- * go-to-k/cdkd#4492: two `AWS::EC2::SecurityGroupIngress` resources of ONE
- * stack describing the same rule — what an Aurora cluster plus a
- * `DatabaseProxy` on one security group emits, since CDK cannot dedupe a rule
- * whose port is a token. AWS keeps one rule for both; only the descriptions
- * differ. The group is the ambiguity arm's, outside this stack, so a revoke is
- * observable after this stack is gone.
- *
- * - `twin: false` drops `TwinIngress` (the template-removal DELETE of one
- *   holder while the other survives).
- * - `failAfter: true` adds a rule on a group that does not exist, created
- *   after `TwinIngress`, so the deploy fails and the automatic rollback
- *   deletes the twin it just recorded.
+ * Two ingress resources describe one rule on purpose; the group is outside this stack so a revoke
+ * stays observable after destroy.
  */
 export class SgIngressSharedStack extends cdk.Stack {
   constructor(

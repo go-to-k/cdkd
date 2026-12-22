@@ -1,62 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd CodeDeploy Lambda canary deployment group integ.
-#
-# AWS::CodeDeploy::Application / ::DeploymentGroup have NO SDK provider in
-# cdkd, so they route via Cloud Control. The DeploymentGroup create references
-# the same-stack service role created ~1s earlier, and CodeDeploy validates
-# the trust policy at create time — so every fresh deploy re-opens the
-# IAM-propagation race this fixture's retry pattern fixes ("AWS CodeDeploy
-# does not have the permissions required to assume the role ...", which the
-# pre-fix classifier did NOT retry).
-#
-# Phases (go-to-k/cdkd#6437 added the UpdatePolicy assertions of 2-5):
-#   1. Deploy baseline (code v1) with --update-policy (a create: no CodeDeploy
-#      deployment). Assert the CodeDeploy application (compute platform
-#      Lambda) + deployment group (LambdaCanary10Percent5Minutes, BLUE_GREEN)
-#      reached AWS, the alias points at a freshly published version N (Lambda
-#      never reuses version numbers for a function name, even across delete +
-#      re-create, so N is 1 only on the account's very first run), the
-#      DeploymentGroup routed via cc-api, and the group has no deployment.
-#   1b. (go-to-k/cdkd#7412) The group declares two alarms, so two rollback
-#      events: five `cdkd drift` runs on the untouched group are clean (CodeDeploy
-#      reorders both lists on read), an alarm removed out of band is drift, and
-#      `drift --revert` restores it.
-#   2. --update-policy, CDKD_TEST_UPDATE=true (code v1 -> v2, a NEW
-#      Lambda::Version logical id): the alias's CodeDeployLambdaAliasUpdate
-#      shifts it through ONE CodeDeploy deployment (the fixture's canary,
-#      ~6 min), which Succeeded; the alias serves N+1 with no traffic split
-#      and an invoke returns v2.
-#   3. --update-policy --no-rollback, code v3 plus a queue AWS refuses
-#      (CDKD_TEST_FAIL=true, created after the alias): the alias's shift
-#      Succeeds (alias at N+2), then the deploy fails. `cdkd rollback` shifts
-#      the alias back through a SECOND CodeDeploy deployment (~6 min), which
-#      Succeeds: alias at N+1 live and in state, no split, nothing running.
-#   4. --update-policy, code v4 with the BeforeAllowTraffic hook reporting
-#      Failed: the deployment fails before any traffic moves, so the deploy
-#      fails and its automatic rollback leaves the alias at N+1 (live and in
-#      state) and puts the hook function's code back, with no deployment left
-#      running.
-#   5. No flag, code v5: the alias is switched directly (no new deployment),
-#      cdkd prints the "skipped by default" hint, and an invoke returns v5.
-#   6. Destroy + assert the application / deployment group / functions are
-#      gone, the cdkd state file is removed, and Lambda log groups are swept.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -77,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -86,14 +30,10 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 FN_NAME="cdkd-codedeploy-canary-fn"
 HOOK_NAME="cdkd-codedeploy-canary-hook"
-# The alias's logical id (CDK's hash of the construct path `Alias`).
 ALIAS_ID="Alias325C5727"
 APP_NAME="cdkd-codedeploy-integ-app"
 DG_NAME="cdkd-codedeploy-integ-dg"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 sweep_log_groups() {
@@ -106,9 +46,8 @@ sweep_log_groups() {
   done
 }
 
-# Every deployment id of the fixture's deployment group, one per line (all
-# pages: `--query 'deployments[]'` prints one line per page, so split on tabs
-# and count lines, never length()).
+# `--query 'deployments[]'` prints one line per page, so split on tabs and count lines, never
+# length().
 deployment_ids() {
   local out
   out="$(aws deploy list-deployments --application-name "${APP_NAME}" \
@@ -117,7 +56,6 @@ deployment_ids() {
   printf '%s\n' "${out}" | tr '\t' '\n' | grep -v -e '^$' -e '^None$' || true
 }
 
-# The group's running deployments (the statuses cdkd treats as active).
 active_deployment_ids() {
   local out
   out="$(aws deploy list-deployments --application-name "${APP_NAME}" \
@@ -127,23 +65,17 @@ active_deployment_ids() {
   printf '%s\n' "${out}" | tr '\t' '\n' | grep -v -e '^$' -e '^None$' || true
 }
 
-# Non-empty lines in $1 (a captured list, so a failed read aborts at its capture).
 count_lines() { grep -c . <<<"$1" || true; }
 
-# How many extra versions the alias routes traffic to (0: no split).
 alias_weights() {
   aws lambda get-alias --function-name "${FN_NAME}" --name live --region "${REGION}" \
     --query 'length(keys(RoutingConfig.AdditionalVersionWeights || `{}`))' --output text
 }
 
-# The IAM roles THIS run created (the two function roles and the CodeDeploy
-# service role), read from this run's own state record: IAM is global, so a
-# name-prefix listing would also match a concurrent run of this fixture in
-# another region. Only names under this stack's `<stack>-` prefix are kept.
-# Strict: an unreadable record fails, never reads as none.
+# IAM is global: take roles from this run's state, not a name listing, which would match a
+# concurrent run elsewhere.
 state_roles() {
   local json
-  # stderr kept: a strict caller's failure then shows why.
   json="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --json)" || return 1
   printf '%s' "${json}" | STACK="${STACK}" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).state.resources;for(const k of Object.keys(r)){const x=r[k];if(x.resourceType==="AWS::IAM::Role"&&typeof x.physicalId==="string"&&x.physicalId.startsWith(process.env.STACK+"-"))console.log(x.physicalId)}})'
@@ -162,7 +94,6 @@ delete_role() { # <role name> -- best effort: its managed and inline policies, t
     true )
 }
 
-# The fixture's Lambda log groups, one per line. Strict.
 fixture_log_groups() {
   local prefix out
   for prefix in "/aws/lambda/${FN_NAME}" "/aws/lambda/${HOOK_NAME}"; do
@@ -172,9 +103,8 @@ fixture_log_groups() {
   done
 }
 
-# The status the live hook function's code reports (Succeeded / Failed), read
-# from its deployment package: the package is zipped at deploy time with a
-# fresh timestamp, so its CodeSha256 differs on every update of the same code.
+# CodeSha256 differs on every update of the same code (fresh zip timestamp), so read the
+# deployment package.
 hook_code_status() {
   local url dir
   url="$(aws lambda get-function --function-name "${HOOK_NAME}" --region "${REGION}" \
@@ -189,7 +119,6 @@ hook_code_status() {
   rm -rf "${dir}"
 }
 
-# The alias's FunctionVersion as cdkd state records it.
 state_alias_version() {
   local json
   json="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -213,8 +142,7 @@ invoke_returns() { # usage: invoke_returns <version string>
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # This run's roles, read before the state record goes (none when there is
-  # no record: a pre-run cleanup, or a destroy that already finished).
+  # Read this run's roles before the state record goes.
   local cleanup_roles=""
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     cleanup_roles="$(state_roles 2>/dev/null)"
@@ -222,23 +150,19 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Stop a deployment still in flight (an interrupted phase) before the
-  # application goes, so CodeDeploy does not keep shifting a deleted alias.
+  # Stop in-flight deployments before deleting the application, so CodeDeploy does not keep
+  # shifting a deleted alias.
   for d in $(active_deployment_ids 2>/dev/null); do
     aws deploy stop-deployment --deployment-id "${d}" --region "${REGION}" >/dev/null 2>&1 || true
   done
-  # Deleting the application cascades to its deployment groups.
   aws deploy delete-application --application-name "${APP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws lambda delete-function --function-name "${HOOK_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
-  # Only this run's roles (from its state record), and only under this
-  # fixture's own stack name.
   case "${STACK}" in
     CdkdCodedeployLambdaDeploymentGroupExample)
       for r in ${cleanup_roles}; do
         case "${r}" in "${STACK}"-?*) delete_role "${r}" ;; esac
       done
-      # The two CloudWatch alarms (#7412), named under the stack's prefix.
       for a in $(aws cloudwatch describe-alarms --alarm-name-prefix "${STACK}-" \
           --region "${REGION}" --query 'MetricAlarms[].AlarmName' --output text 2>/dev/null); do
         case "${a}" in "${STACK}"-?*) aws cloudwatch delete-alarms --alarm-names "${a}" --region "${REGION}" >/dev/null 2>&1 ;; esac
@@ -275,7 +199,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy baseline (code v1) --------------------------------
 echo "==> Phase 1: deploy baseline (code v1, --update-policy)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_HOOK node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --update-policy
@@ -297,9 +220,8 @@ if [ "${DG_JSON}" != "CodeDeployDefault.LambdaCanary10Percent5Minutes	BLUE_GREEN
 fi
 echo "    Application (Lambda) + DeploymentGroup (Canary10Percent5Minutes, BLUE_GREEN) reached AWS"
 
-# Lambda never reuses version numbers for a function name, even across a
-# delete + re-create, so the fresh deploy publishes :1 only on the very
-# first run in an account. Capture the version and assert relatively.
+# Lambda never reuses a function name's version numbers, even after delete and re-create, so
+# assert relatively.
 ALIAS_V1="$(aws lambda get-alias --function-name "${FN_NAME}" --name live \
   --region "${REGION}" --query 'FunctionVersion' --output text)"
 case "${ALIAS_V1}" in
@@ -309,7 +231,6 @@ case "${ALIAS_V1}" in
 esac
 echo "    Alias 'live' -> version ${ALIAS_V1}"
 
-# Assert the DeploymentGroup routed via Cloud Control (no SDK provider).
 PROVISIONED_BY="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --json 2>/dev/null \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const r=j.state.resources;const k=Object.keys(r).find(x=>r[x].resourceType==="AWS::CodeDeploy::DeploymentGroup");process.stdout.write((r[k]&&r[k].provisionedBy)||"")})')"
@@ -327,11 +248,6 @@ if [ "${BASE_DEPLOYMENTS}" != "0" ]; then
 fi
 echo "    No CodeDeploy deployment after the create"
 
-# --- Phase 1b: drift compares the group's events and alarms as sets (#7412) --
-# CodeDeploy reads AutoRollbackConfiguration.Events back in a different order
-# on each read and AlarmConfiguration.Alarms in an order other than the one
-# sent. Five clean drift runs on the untouched group: before #7412 about half
-# of them reported Events drift (exit 1).
 echo "==> Phase 1b: cdkd drift on the untouched group, five times"
 EVENTS_N="$(aws deploy get-deployment-group --application-name "${APP_NAME}" \
   --deployment-group-name "${DG_NAME}" --region "${REGION}" \
@@ -356,7 +272,6 @@ for i in 1 2 3 4 5; do
 done
 echo "    Five drift runs clean"
 
-# A real change is still drift: drop one alarm out of band, then revert it.
 FIRST_ALARM="$(awk '{print $1}' <<<"${ALARMS}")"
 aws deploy update-deployment-group --application-name "${APP_NAME}" \
   --current-deployment-group-name "${DG_NAME}" --region "${REGION}" \
@@ -392,7 +307,6 @@ echo "    An alarm removed out of band is drift; --revert restored both, then dr
 
 LOG_DIR="$(mktemp -d)"
 
-# --- Phase 2: --update-policy, v1 -> v2 through CodeDeploy -------------
 echo "==> Phase 2: UPDATE with --update-policy (code v1 -> v2 through a CodeDeploy deployment)"
 CDKD_TEST_UPDATE=true env -u CDKD_TEST_HOOK node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --update-policy \
@@ -424,8 +338,6 @@ if [ "${P2_INFO}" != "Succeeded	CodeDeployDefault.LambdaCanary10Percent5Minutes"
   echo "FAIL: unexpected Phase 2 deployment status/config: '${P2_INFO}'" >&2
   exit 1
 fi
-# cdkd's own lines, each carrying the deployment id AWS reports as a second,
-# independent marker.
 if ! grep -q "CodeDeploy deployment ${P2_ID} started" "${LOG_DIR}/phase2.log" \
   || ! grep -q "CodeDeploy deployment ${P2_ID} succeeded" "${LOG_DIR}/phase2.log"; then
   echo "FAIL: cdkd did not log the start and success of deployment ${P2_ID}" >&2
@@ -433,7 +345,6 @@ if ! grep -q "CodeDeploy deployment ${P2_ID} started" "${LOG_DIR}/phase2.log" \
 fi
 echo "    Deployment ${P2_ID} Succeeded (canary); alias 'live' -> version ${ALIAS_V2}; invoke returns v2"
 
-# --- Phase 3: a shift that succeeds, then a failing deploy; `cdkd rollback` --
 echo "==> Phase 3: UPDATE with --update-policy --no-rollback that fails after the alias shifted"
 set +e
 CDKD_TEST_UPDATE=v3 CDKD_TEST_FAIL=true env -u CDKD_TEST_HOOK node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -446,7 +357,6 @@ if [ "${P3_RC}" = "0" ]; then
   echo "FAIL: Phase 3 deploy succeeded although its queue is invalid" >&2
   exit 1
 fi
-# The forward shift, from cdkd's line; AWS must list it and report Succeeded.
 P3_FWD_ID="$(grep -oE 'CodeDeploy deployment d-[A-Z0-9]+ started' "${LOG_DIR}/phase3.log" | head -1 | awk '{print $3}' || true)"
 P3_FWD_LISTED="$(deployment_ids)"
 if [ -z "${P3_FWD_ID}" ] || ! grep -q -x -e "${P3_FWD_ID}" <<<"${P3_FWD_LISTED}"; then
@@ -504,7 +414,6 @@ fi
 invoke_returns v2
 echo "    Rollback deployment ${P3_REV_ID} Succeeded; alias back at ${ALIAS_V2}"
 
-# --- Phase 4: --update-policy, a failing BeforeAllowTraffic hook ---------
 echo "==> Phase 4: UPDATE with --update-policy whose BeforeAllowTraffic hook fails"
 HOOK_STATUS_BEFORE="$(hook_code_status)"
 if [ "${HOOK_STATUS_BEFORE}" != "Succeeded" ]; then
@@ -522,9 +431,8 @@ if [ "${P4_RC}" = "0" ]; then
   echo "FAIL: Phase 4 deploy succeeded although the hook reported Failed" >&2
   exit 1
 fi
-# The deployment cdkd started, from its own line (CodeDeploy's rollback of a
-# failed deployment is a second deployment in the same group, so the list
-# alone does not say which is which); it must also be one AWS lists.
+# CodeDeploy's rollback is a second deployment in the group, so take the id from cdkd's own log
+# line.
 P4_ID="$(grep -oE 'CodeDeploy deployment d-[A-Z0-9]+ started' "${LOG_DIR}/phase4.log" | head -1 | awk '{print $3}' || true)"
 P4_LISTED="$(deployment_ids)"
 if [ -z "${P4_ID}" ] || ! grep -q -x -e "${P4_ID}" <<<"${P4_LISTED}"; then
@@ -557,8 +465,6 @@ if [ -n "${P4_ACTIVE}" ]; then
   echo "FAIL: a CodeDeploy deployment is still running after Phase 4: ${P4_ACTIVE}" >&2
   exit 1
 fi
-# A positive mark of the automatic rollback: the hook function's failing
-# code (this deploy's update of it) was put back, read from its package.
 HOOK_STATUS_AFTER="$(hook_code_status)"
 if [ "${HOOK_STATUS_AFTER}" != "Succeeded" ]; then
   echo "FAIL: the hook function's code was not rolled back (it reports '${HOOK_STATUS_AFTER}')" >&2
@@ -567,7 +473,6 @@ fi
 invoke_returns v2
 echo "    Deployment ${P4_ID} Failed; the deploy failed and rolled back; alias still at ${ALIAS_V2}"
 
-# --- Phase 5: no flag, the alias is switched directly --------------------
 echo "==> Phase 5: UPDATE without --update-policy (alias switched directly)"
 BEFORE_P5_IDS="$(deployment_ids)"
 BEFORE_P5="$(count_lines "${BEFORE_P5_IDS}")"
@@ -599,10 +504,7 @@ invoke_returns v5
 rm -rf "${LOG_DIR}"
 echo "    Alias 'live' -> version ${ALIAS_V5} directly; no new deployment; hint printed"
 
-# --- Phase 6: destroy + orphan-zero -------------------------------------
 echo "==> Phase 6: destroy"
-# This run's roles, from its state record before the destroy: the
-# function's, the hook's and the CodeDeploy service role.
 STACK_ROLES="$(state_roles)"
 STACK_ROLE_COUNT="$(count_lines "${STACK_ROLES}")"
 if [ "${STACK_ROLE_COUNT}" != "3" ]; then
@@ -613,14 +515,11 @@ node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "CodeDeploy application still exists after destroy" aws deploy get-application --application-name "${APP_NAME}" --region "${REGION}"
-# Errors with ApplicationDoesNotExistException / DeploymentGroupDoesNotExist-
-# Exception once either level is gone — both count as "deployment group gone".
 assert_gone "CodeDeploy deployment group still exists after destroy" aws deploy get-deployment-group --application-name "${APP_NAME}" --deployment-group-name "${DG_NAME}" --region "${REGION}"
 assert_gone "Lambda function still exists after destroy" aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}"
 assert_gone "hook Lambda function still exists after destroy" aws lambda get-function --function-name "${HOOK_NAME}" --region "${REGION}"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-# DescribeAlarms answers an unknown name with an empty list, never not-found,
-# so count by name with the read's own rc (#7412's two alarms).
+# DescribeAlarms answers an unknown name with an empty list, never not-found, so count.
 LEFT_ALARMS="$(aws cloudwatch describe-alarms --alarm-names ${ALARMS} --region "${REGION}" \
   --query 'length(MetricAlarms)' --output text)"
 if [ "${LEFT_ALARMS}" != "0" ]; then
@@ -632,8 +531,6 @@ for r in ${STACK_ROLES}; do
 done
 echo "    Application / functions / roles / state all gone"
 
-# The invokes (and CodeDeploy's hook invocations) auto-created the
-# /aws/lambda/<fn> log groups: sweep them, then assert none is left.
 sweep_log_groups
 LEFT_LOG_GROUPS="$(fixture_log_groups)"
 if [ -n "${LEFT_LOG_GROUPS}" ]; then

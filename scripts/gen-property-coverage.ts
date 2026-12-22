@@ -1,51 +1,6 @@
 /**
- * Codegen: ship per-Tier-1-type property coverage into the runtime.
- *
- * Reads:
- *   - tests/fixtures/cfn-schemas/*.json — per-type CFn schema (refreshed by
- *     `node scripts/refresh-cfn-schemas.mjs`; carries `properties` +
- *     `readOnlyProperties` for each Tier 1 type).
- *   - src/provisioning/providers/*.ts — parses each SDK provider's
- *     `handledProperties = new Map<...>([...])` and (optional)
- *     `unhandledByDesign = new Map<...>([...])` declarations via the
- *     TypeScript Compiler API. Bootstrap-free (no dist/, no src/ runtime
- *     load) so the codegen can run on a fresh checkout without prior
- *     build.
- *
- * Writes: src/provisioning/property-coverage.generated.ts, plus the offline
- * fallbacks of two DescribeType lookups: create-only-snapshot.generated.ts
- * (from the fixtures above) and write-only-snapshot.generated.ts (from
- * tests/fixtures/cfn-registry-*-paths.json, go-to-k/cdkd#7253), plus
- * read-only-snapshot.generated.ts (from cfn-registry-read-only-paths.json,
- * go-to-k/cdkd#8009) and its array-element subset
- * read-only-element-paths.generated.ts (go-to-k/cdkd#8077), plus
- * primary-identifier-snapshot.generated.ts (from
- * cfn-registry-primary-identifiers.json, go-to-k/cdkd#8359).
- *
- * The pre-flight check (`ProviderRegistry.validateResourceProperties`)
- * consults the generated module to REPORT top-level properties the SDK
- * provider does not write (SDK-unwired); the resource is then auto-routed
- * through Cloud Control so the property reaches AWS. Not writing one takes
- * an explicit `--prefer-sdk-route <Type:Prop>,...`, which keeps the
- * resource on the SDK path instead.
- * Pre-flight does still REJECT the sub-case Cloud Control cannot serve — a
- * NON_PROVISIONABLE type, or a provider with `disableCcApiFallback` — since
- * there the auto-route would fail later with an opaque error.
- *
- * Tier 2 (CC API) types are NOT in the output — CC forwards the full
- * property map to AWS, so no property goes unwritten there.
- *
- * Why a generated TS module and not a runtime JSON read: package.json
- * `files` ships only `dist/`, so tests/fixtures/*.json is not in the
- * npm package. A generated .ts under src/ compiles into dist/ and is
- * importable at runtime.
- *
- * Usage:
- *   node --experimental-strip-types scripts/gen-property-coverage.ts
- *
- * CI runs this task then `git diff --quiet` on the output (see ci.yml),
- * so a stale module (provider declaration or fixture changed but module
- * not regenerated) fails the build — mirroring gen-unsupported-types.
+ * package.json `files` ships only dist/, so this data must be generated into src/, not read from
+ * tests/fixtures at runtime.
  */
 import {
   existsSync,
@@ -56,15 +11,11 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-// `typescript-v6` is an npm alias of typescript@6: TypeScript 7's package no
-// longer ships the stable JS compiler API (createSourceFile / forEachChild
-// live only under `typescript/unstable/*`), so syntactic parsing stays on the
-// v6 library while the toolchain `tsc` is v7.
+// TypeScript 7 lacks the stable JS compiler API, so parsing uses `typescript-v6` (an alias of
+// typescript@6).
 import ts from 'typescript-v6';
-// NOTE: same-directory import uses `.ts` (not `.js`) — Node 24 native type
-// stripping resolves imports literally when the script runs directly via
-// `node scripts/gen-property-coverage.ts`; see the matching note in
-// audit-provider-coverage.ts.
+// Import with `.ts`, not `.js`: Node's native type stripping resolves literally when this script
+// runs directly.
 import { parseRegisteredTypes } from './audit-provider-coverage.ts';
 import { readOnlyPathsFromSegments } from '../src/provisioning/read-only-paths.ts';
 
@@ -119,34 +70,9 @@ function loadFixture(resourceType: string): SchemaFixture | null {
   return JSON.parse(readFileSync(path, 'utf8')) as SchemaFixture;
 }
 
-/**
- * Parse one provider .ts file and extract its `handledProperties` and
- * `unhandledByDesign` Map literal declarations.
- *
- * Both declarations live on the provider class as instance fields:
- *
- *   handledProperties = new Map<string, ReadonlySet<string>>([
- *     ['AWS::Lambda::Function', new Set(['FunctionName', ...])],
- *     ...
- *   ]);
- *
- *   unhandledByDesign = new Map<string, ReadonlyMap<string, string>>([
- *     ['AWS::ApiGatewayV2::Api', new Map([
- *       ['Body', 'OpenAPI/Swagger inline spec; ...'],
- *       ...
- *     ])],
- *   ]);
- */
 export interface ParsedProvider {
   handled: Map<string, Set<string>>;
   byDesign: Map<string, Map<string, string>>;
-  /**
-   * The `handledProperties` types of every class declaring
-   * `disableCcApiFallback = true` (issue #3713): the types Cloud Control cannot
-   * take over from the SDK provider, so an unrecognized property on them must
-   * not route there. Class-scoped, so a second class in the same file does not
-   * inherit the flag.
-   */
   ccFallbackDisabled: Set<string>;
 }
 
@@ -154,16 +80,12 @@ function parseProvider(filePath: string): ParsedProvider {
   return parseProviderSource(readFileSync(filePath, 'utf8'), filePath);
 }
 
-/**
- * Source-string variant of {@link parseProvider}. Exported for unit tests so
- * they can feed synthetic provider declarations without touching disk.
- */
 export function parseProviderSource(sourceText: string, filePath = 'provider.ts'): ParsedProvider {
   const sourceFile = ts.createSourceFile(
     filePath,
     sourceText,
     ts.ScriptTarget.ESNext,
-    /* setParentNodes */ true,
+ true,
     ts.ScriptKind.TS
   );
 
@@ -203,7 +125,6 @@ export function parseProviderSource(sourceText: string, filePath = 'provider.ts'
   return { handled, byDesign, ccFallbackDisabled };
 }
 
-/** True for a class declaring `disableCcApiFallback = true` as a field. */
 function declaresCcFallbackDisabled(node: ts.ClassDeclaration): boolean {
   return node.members.some(
     (member) =>
@@ -214,14 +135,10 @@ function declaresCcFallbackDisabled(node: ts.ClassDeclaration): boolean {
   );
 }
 
-/**
- * Extract `new Map<...>([['TYPE', new Set([STR, ...])], ...])` shape.
- */
 function extractTypeToSetMap(
   expr: ts.Expression,
   out: Map<string, Set<string>>
 ): void {
-  // Walk down through `new Map<...>([ ... ])` to the outer ArrayLiteral.
   const arr = unwrapMapConstructor(expr);
   if (!arr) return;
   for (const entry of arr.elements) {
@@ -242,9 +159,6 @@ function extractTypeToSetMap(
   }
 }
 
-/**
- * Extract `new Map<...>([['TYPE', new Map([['PROP', 'RATIONALE'], ...])], ...])` shape.
- */
 function extractTypeToRationaleMap(
   expr: ts.Expression,
   out: Map<string, Map<string, string>>
@@ -284,16 +198,8 @@ function unwrapMapConstructor(
 }
 
 /**
- * Return the element expressions of a `new Set([...])` constructor call.
- *
- * An argless `new Set()` / `new Set<string>()` is a legitimate empty
- * declaration and returns `[]` — before issue #1034 it returned `null`,
- * which silently dropped a zero-property provider (e.g. the
- * WaitConditionHandle no-op provider) from the generated map. `null` is
- * reserved for expressions that are not a parseable Set constructor at
- * all (not a `new Set`, or a non-literal argument like a spread from a
- * variable) — those still skip the entry, and the registry cross-check
- * in {@link findMissingCoverageTypes} turns the skip into a hard error.
+ * `[]` is a legitimately empty Set (argless `new Set()`); `null` means unparseable, which skips
+ * the entry.
  */
 function setConstructorElements(expr: ts.Expression): readonly ts.Expression[] | null {
   if (!ts.isNewExpression(expr)) return null;
@@ -313,14 +219,8 @@ function stringLiteralValue(node: ts.Node | undefined): string | null {
   return null;
 }
 
-// `JSON.stringify`, not a hand-quoted literal, in BOTH renderers below. One of
-// them interpolates a name that comes from AWS's public schema bundle — which
-// this repo downloads over TLS with no checksum — straight into generated
-// TypeScript that is then executed by the same workflow step, by the bot PR's
-// own CI, and shipped to npm on merge. A key containing `', '` escapes the
-// literal. `renderHandled` reads provider sources rather than the bundle, so it
-// was never exposed; it takes the same treatment because the two are read as a
-// pair and the next editor should not have to work out which is which.
+// Use JSON.stringify: names from AWS's unchecksummed schema bundle go into executed TypeScript,
+// and a quote could escape a hand-quoted literal.
 export const renderHandled = (handled: string[]): string => {
   if (handled.length === 0) return 'new Set<string>()';
   return `new Set<string>([\n${handled
@@ -337,15 +237,7 @@ export const renderSdkUnwired = (
     .join('\n')}\n      ])`;
 };
 
-/**
- * The `'cc-broken'` members of `STICKY_CC_MIGRATION_EXEMPT`, read from
- * `provider-registry/sticky-exempt.ts` as TEXT (issue #3713): a type whose Cloud Control
- * handler cannot manage it must not receive an unrecognized property, so it
- * folds into `ccRouteUnavailable`. Text rather than an import because this
- * script stays bootstrap-free; `property-coverage-cc-fallback-binding.test.ts`
- * binds the result to the runtime table in both directions, so a shape this
- * parser misses fails there. Refuses a read it cannot vouch for.
- */
+/** Read as text, not imported, so this script stays bootstrap-free. */
 export function parseCcBrokenTypes(registrySource: string): Set<string> {
   const table =
     /STICKY_CC_MIGRATION_EXEMPT[^=]*=\s*new Map(?:<[^>]*>)?\(\s*\[([\s\S]*?)\n\]\s*\)/.exec(
@@ -358,7 +250,7 @@ export function parseCcBrokenTypes(registrySource: string): Set<string> {
   for (const entry of entries) {
     const key = /^\s*'(AWS::[\w:]+)'\s*,/.exec(entry);
     if (!key) throw new Error(`unparseable STICKY_CC_MIGRATION_EXEMPT entry: ${entry.slice(0, 80)}`);
-    // Comments stripped first: prose inside an entry may quote a mode.
+    // Strip comments first: prose inside an entry may quote a mode.
     const code = entry.replace(/\/\/.*$/gm, '');
     if (/\bmode:\s*'cc-broken'/.test(code)) broken.add(key[1]!);
   }
@@ -366,12 +258,8 @@ export function parseCcBrokenTypes(registrySource: string): Set<string> {
 }
 
 /**
- * `SDK_PROVIDER_NON_PROVISIONABLE_TYPES`, read from `unsupported-types.ts` as
- * TEXT for the same bootstrap-free reason as {@link parseCcBrokenTypes}
- * (issue #3871): registered types Cloud Control has no handlers for, so an
- * unrecognized property on one must not route there. Bound to the runtime set
- * by `property-coverage-cc-fallback-binding.test.ts`. An unread or empty set
- * REFUSES — it would silently reopen the Cloud Control route for every member.
+ * An unread or empty set must refuse: it would silently reopen the Cloud Control route for every
+ * member.
  */
 export function parseSdkNonProvisionableTypes(unsupportedTypesSource: string): Set<string> {
   const table =
@@ -389,18 +277,6 @@ export function parseSdkNonProvisionableTypes(unsupportedTypesSource: string): S
   return new Set(types);
 }
 
-/**
- * Registry-vs-output cross-check (issue #1034): every type registered in
- * `register-providers.ts` that HAS a CFn schema fixture on disk MUST end up
- * in the generated coverage map. A miss means the provider's
- * `handledProperties` declaration is absent or unparseable by this script
- * (the seen-live case: an argless `new Set<string>()` before
- * {@link setConstructorElements} learned to accept it) — previously a silent
- * one-type shrink of the output, now a hard error. Types without a fixture
- * are exempt (they cannot be judged here; other test guards cover them).
- *
- * Pure and exported for unit tests; the caller resolves the three sets.
- */
 export function findMissingCoverageTypes(
   registeredTypes: ReadonlySet<string>,
   hasFixture: (resourceType: string) => boolean,
@@ -411,51 +287,22 @@ export function findMissingCoverageTypes(
     .sort((a, b) => a.localeCompare(b));
 }
 
-// Only types with both a fixture AND a handledProperties declaration land
-// in the output. (A registered Tier 1 type without a fixture cannot be
-// judged here; a fixture without a handled declaration would be a
-// declaration bug — surface as an empty entry so the pre-flight rejects
-// every prop as SDK-unwired, matching the test layer's expectations.)
 const NOT_IMPLEMENTED_RATIONALE = 'not yet implemented by cdkd';
 
 interface PerTypeCoverage {
   handled: string[];
   sdkUnwired: Array<[prop: string, rationale: string]>;
-  /**
-   * The subset of `sdkUnwired` this type's schema marks CREATE-ONLY (issue
-   * [#2750](https://github.com/go-to-k/cdkd/issues/2750)).
-   *
-   * Only the intersection is emitted, not the whole `createOnlyProperties`
-   * list: the one consumer is the record narrowing, which iterates the drops.
-   * The routing decision (`findSdkUnwiredProperties` /
-   * `findActionableSdkUnwired`) does NOT read it — a create-only property is
-   * still SDK-unwired and still auto-routes.
-   */
   createOnlyDrops: string[];
   /**
-   * The schema's top-level `readOnlyProperties` (issue
-   * [#3713](https://github.com/go-to-k/cdkd/issues/3713)). CloudFormation
-   * IGNORES a read-only key set in a template rather than rejecting it, so an
-   * unrecognized key that is read-only must not route through Cloud Control.
+   * CloudFormation ignores a read-only key in a template, so an unrecognized read-only key must
+   * not route through Cloud Control.
    */
   readOnly: string[];
-  /**
-   * The schema's `primaryIdentifier` property names (go-to-k/cdkd#6242): an
-   * attribute among them is the resource's identifier, which the physical id
-   * holds, so the `Fn::GetAtt` physical-id fallback keeps serving it.
-   */
   primaryIdentifier: string[];
-  /**
-   * Cloud Control cannot take an unrecognized property for this type (issue
-   * #3713): it is in `SDK_PROVIDER_NON_PROVISIONABLE_TYPES` (#3871), its SDK
-   * provider declares `disableCcApiFallback`, or the type is a `'cc-broken'`
-   * sticky-CC exemption whose handler cannot manage it.
-   */
   ccRouteUnavailable: boolean;
 }
 
 function main(): void {
-  // Walk every provider .ts file, merging their declarations into one combined map.
   const providerFiles = readdirSync(PROVIDERS_DIR)
     .filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts'))
     .map((f) => join(PROVIDERS_DIR, f));
@@ -490,15 +337,13 @@ function main(): void {
   const allTypes = new Set<string>(combinedHandled.keys());
   for (const type of allTypes) {
     const fixture = loadFixture(type);
-    if (!fixture) continue; // No CFn schema fixture — skip (covered by other test guards).
+    if (!fixture) continue;
 
     const handled = combinedHandled.get(type) ?? new Set<string>();
     const byDesign = combinedByDesign.get(type) ?? new Map<string, string>();
     const readOnly = new Set(fixture.readOnlyProperties);
-    // The fixture writer already strips the `/properties/` pointer prefix and
-    // drops nested paths (`scripts/refresh-cfn-schemas.mjs`), so these are
-    // bare top-level names. Read them as such -- a pointer-shaped parse here
-    // silently yields an EMPTY set and every consumer below goes inert.
+    // Fixture names are already bare top-level names; parsing them as `/properties/` pointers
+    // silently yields an empty set.
     const createOnly = new Set(fixture.createOnlyProperties ?? []);
 
     const sdkUnwired: Array<[string, string]> = [];
@@ -526,8 +371,6 @@ function main(): void {
     totalDrops += sdkUnwired.length;
   }
 
-  // Fail loudly (before writing) when a registered type with a fixture is
-  // missing from the output — see findMissingCoverageTypes.
   const registered = parseRegisteredTypes(readFileSync(REGISTER_PROVIDERS_FILE, 'utf8'));
   const missing = findMissingCoverageTypes(
     registered,
@@ -648,8 +491,6 @@ ${body}
 ]);
 `;
 
-  // Atomic write: Ctrl-C between open and close would otherwise leave the
-  // generated module truncated and break the next build's module load.
   const tmp = `${OUT_FILE}.tmp`;
   writeFileSync(tmp, content);
   renameSync(tmp, OUT_FILE);
@@ -659,27 +500,13 @@ ${body}
   );
 }
 
-/** A path list as an order-free set key, for comparing two captures of one type. */
 function pathSetKey(paths: ReadonlyArray<readonly string[]>): string {
   return JSON.stringify(paths.map((p) => JSON.stringify(p)).sort());
 }
 
 /**
- * Render `create-only-snapshot.generated.ts`: every type's create-only paths,
- * the offline fallback `getCreateOnlyPropertyPaths` resolves when the live
- * `DescribeType` lookup FAILS (issue #3718).
- *
- * EVERY registry type (go-to-k/cdkd#8007), from the every-type capture
- * `cfn-registry-create-only-paths.json`: built from the per-type fixtures alone,
- * the fallback answered "no create-only property" for every type without one —
- * most Cloud Control routed types — so a throttled lookup previewed a
- * replacement as an in-place update. Both captures hold full nested paths
- * (#960). A fixture type the capture lacks (an unsupported type AWS dropped from
- * the bundle) is kept from its fixture; a type both hold must agree, else the
- * two captures drifted apart and are refused rather than one picked. A fixture
- * WITHOUT the field is refused rather than skipped — skipping would silently
- * turn that type's fallback back into "no create-only properties", the miss the
- * snapshot exists to close. Exported for unit tests.
+ * Covers every registry type; a fixture lacking the field is refused, since skipping it would read
+ * as "no create-only property".
  */
 export function renderCreateOnlySnapshot(
   fixtures: ReadonlyArray<{ file: string; fixture: SchemaFixture }>,
@@ -762,7 +589,6 @@ function writeCreateOnlySnapshot(): void {
   console.log(`Wrote create-only path snapshot to ${CREATE_ONLY_SNAPSHOT_OUT_FILE}.`);
 }
 
-/** The `types` of a committed registry capture under tests/fixtures. */
 function readRegistryCapture(file: string): unknown {
   return (
     JSON.parse(readFileSync(resolve(repoRoot, 'tests/fixtures', file), 'utf8')) as {
@@ -771,33 +597,19 @@ function readRegistryCapture(file: string): unknown {
   ).types;
 }
 
-/** The two committed registry captures {@link renderWriteOnlySnapshot} reads. */
 export interface RegistryCaptures {
-  /** `tests/fixtures/cfn-registry-create-only-paths.json` `types`: EVERY registry type. */
   readonly createOnly: Readonly<Record<string, ReadonlyArray<readonly string[]>>>;
-  /** `tests/fixtures/cfn-registry-secret-paths.json` `types`: a type with none is left out. */
+  /** A type with no such paths is left out. */
   readonly secretPaths: Readonly<Record<string, { readonly writeOnly: ReadonlyArray<readonly string[]> }>>;
 }
 
-/** `prefix` equals or is an ancestor of `path` (the live resolver's `pathCovers`). */
 function pathCovers(prefix: readonly string[], path: readonly string[]): boolean {
   return prefix.length <= path.length && prefix.every((segment, index) => segment === path[index]);
 }
 
 /**
- * Render `write-only-snapshot.generated.ts` (go-to-k/cdkd#7253): every registry
- * type's write-only paths, the offline answer `getTopLevelWriteOnlyProperties`
- * and `drift --revert` take when the live `DescribeType` lookup FAILS.
- *
- * Read from the two committed registry captures, not tests/fixtures/cfn-schemas:
- * those carry no `writeOnlyProperties` and only the SDK provider types, while
- * the lookup serves the Cloud Control routed ones. The create-only capture lists
- * every type, so a type it holds that the secret-path capture leaves out has NO
- * write-only path (`[]`), and a type absent from the snapshot is unknown: the
- * caller refuses it. A secret-path type the create-only capture lacks means the
- * two captures drifted apart and is refused rather than guessed. Each type's
- * create-only paths overlapping a write-only one are rendered beside it, as the
- * live lookup derives them (go-to-k/cdkd#4416). Exported for unit tests.
+ * In captures, a type missing from secretPaths has no write-only path; one missing from the output
+ * is unknown and the caller refuses it.
  */
 export function renderWriteOnlySnapshot(captures: RegistryCaptures): string {
   const orphans = Object.keys(captures.secretPaths).filter(
@@ -879,19 +691,6 @@ function writeWriteOnlySnapshot(): void {
   console.log(`Wrote write-only path snapshot to ${WRITE_ONLY_SNAPSHOT_OUT_FILE}.`);
 }
 
-/**
- * Render `read-only-snapshot.generated.ts` (go-to-k/cdkd#8009): every registry
- * type's read-only paths (segment arrays after `/properties/`, `*` for an
- * array element), the offline answer `getReadOnlyPropertyPaths` takes when the
- * live `DescribeType` lookup FAILS. Without it a failed lookup read as "no
- * read-only path", so the Cloud Control update carry dropped a nested
- * read-only member and Cloud Control refused the update.
- *
- * The read-only capture is written by the same refresh run as the create-only
- * one, so the two hold the same type set; a difference means one was refreshed
- * without the other, and is refused rather than guessed. Exported for unit
- * tests.
- */
 export function renderReadOnlySnapshot(
   registryCreateOnly: RegistryCaptures['createOnly'],
   registryReadOnly: Readonly<Record<string, ReadonlyArray<readonly string[]>>>
@@ -950,15 +749,6 @@ function writeReadOnlySnapshot(): void {
   console.log(`Wrote read-only path snapshot to ${READ_ONLY_SNAPSHOT_OUT_FILE}.`);
 }
 
-/**
- * Render `read-only-element-paths.generated.ts` (go-to-k/cdkd#8077): the
- * read-only pointers of each registry type that pass through an array element
- * (`['FirewallRules', '*', 'Status']`), read through the same
- * `readOnlyPathsFromSegments` as the live schema. The drift comparator strips
- * them from each element on both sides, synchronously and on every route, so
- * it reads this small subset rather than loading the every-type snapshot.
- * A type with no such pointer is left out. Exported for unit tests.
- */
 export function renderReadOnlyElementPaths(
   registryReadOnly: Readonly<Record<string, ReadonlyArray<readonly string[]>>>
 ): string {
@@ -1006,20 +796,7 @@ function writeReadOnlyElementPaths(): void {
   console.log(`Wrote read-only element paths to ${READ_ONLY_ELEMENT_PATHS_OUT_FILE}.`);
 }
 
-/**
- * Render `primary-identifier-snapshot.generated.ts` (go-to-k/cdkd#8359): every
- * registry type's `primaryIdentifier` pointers as published, in schema order,
- * the offline answer of the export and import identifier lookups when the live
- * `DescribeType` fails or returns a schema without one (AWS Emulator's registry).
- *
- * The capture is written by the same refresh run as the create-only one, so the
- * two hold the same type set; a difference is refused rather than guessed. A
- * tests/fixtures/cfn-schemas type the capture lacks (an unsupported type AWS
- * dropped from the bundle, as the create-only snapshot keeps it) is taken from
- * its fixture, which holds the names SORTED: only a single-member identifier
- * has no order to lose, so a composite one is refused. A type both hold must
- * name the same top-level members. Exported for unit tests.
- */
+/** Fixtures hold identifier names sorted, so only a single-member identifier can be taken from one. */
 export function renderPrimaryIdentifierSnapshot(
   fixtures: ReadonlyArray<{ file: string; fixture: SchemaFixture }>,
   registryCreateOnly: RegistryCaptures['createOnly'],

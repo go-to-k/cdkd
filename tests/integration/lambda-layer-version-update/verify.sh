@@ -1,67 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda LayerVersion content-change REPLACEMENT integ.
-#
-# Regression coverage for the bug where editing a Lambda LayerVersion's content
-# (same logical id) was misclassified as an in-place UPDATE. A LayerVersion is
-# fully immutable on AWS (no UpdateLayerVersion API), so the provider's update()
-# hard-failed — suggesting a `cdkd deploy --replace` flag that does not even
-# exist — leaving the change undeployable. CloudFormation / `cdk deploy` handle
-# this transparently: a content change publishes a NEW version and re-points the
-# consuming function. The fix adds a replacement rule for AWS::Lambda::LayerVersion
-# so the diff drives a DELETE + CREATE and promoteReplacementDependents re-points
-# the function at the new layer version ARN.
-#
-# Phases:
-#   1. Deploy the layer (content `v1`) + a function consuming it. Capture the
-#      layer version N the function points at. (Layer version numbers are
-#      per-name monotonic and NEVER reset — even after every version is
-#      deleted — so N is :1 only on the very first run in an account.)
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (content `v2`). Assert: deploy
-#      succeeds WITHOUT any manual --replace flag, a new layer version :N+1
-#      is published, and the function now points at :N+1 (the replacement
-#      was propagated to the dependent).
-#   1.5 Issue #6761: reorder OrderFn's two layers out of band; `cdkd drift`
-#      must report OrderFn's `Layers`, and read it clean again once the
-#      configured order is restored.
-#   1.6 Issue #7357: replace the layer permission's statement out of band
-#      with one granting `Principal: *` under the same statement id;
-#      `cdkd drift --revert --yes` must count it update-not-supported (a `⊘`
-#      line naming a stack destroy + redeploy), never a failed update of an
-#      unsupported type. The statement is then restored by hand.
-#   2.5 Re-deploy with CDKD_TEST_REMOVAL=true as well: RefFn drops
-#      S3ObjectStorageMode together with a code change (issue #5300).
-#   3. Destroy + assert the function is gone and the cdkd state file is removed.
-#
-# Issue #5300 arm (Phases 1, 2 and 2.5): RefLayer and RefFn ask for
-# `S3ObjectStorageMode: REFERENCE`; Layer and CopyFn are the default-COPY
-# controls. Lambda accepts REFERENCE only for an object in a VERSIONED bucket
-# whose policy lets the Lambda service principal read it (measured: an
-# unversioned bucket is refused with "You must enable S3 versioning", a
-# bucket without the grant with "Lambda service principal ... does not have
-# s3:GetObject and s3:GetObjectVersion permission"), so this script creates
-# that bucket, uploads the zips and passes its name in CDKD_TEST_REF_BUCKET.
-# No read API returns the mode itself; a REFERENCE package comes back as
-# `ResolvedS3Object` (the bucket, key and version Lambda reads), a COPY one as
-# a `Location` URL and no `ResolvedS3Object`. Phase 2 points both REFERENCE
-# resources at new objects, so each check repeats after the layer replacement
-# and the UpdateFunctionCode the second deploy sends.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -82,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -99,9 +38,6 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 REF_BUCKET="cdkd-integ-ref-${ACCOUNT_ID}-${REGION}"
 export CDKD_TEST_REF_BUCKET="${REF_BUCKET}"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 REF_TMP="$(mktemp -d)"
@@ -115,7 +51,6 @@ cleanup() {
   for f in "${FN_NAME}" "${REF_FN}" "${COPY_FN}" "${ORDER_FN}"; do
     aws lambda delete-function --function-name "${f}" --region "${REGION}" >/dev/null 2>&1 || true
   done
-  # Delete every published version of the test layers.
   for l in "${LAYER_NAME}" "${REF_LAYER_NAME}"; do
     for v in $(aws lambda list-layer-versions --layer-name "${l}" --region "${REGION}" \
       --query 'LayerVersions[].Version' --output text 2>/dev/null); do
@@ -123,8 +58,6 @@ cleanup() {
         --region "${REGION}" >/dev/null 2>&1 || true
     done
   done
-  # The REFERENCE bucket goes last: nothing above needs its objects. It is
-  # versioned, so every version and delete marker is removed before it.
   if aws s3api head-bucket --bucket "${REF_BUCKET}" >/dev/null 2>&1; then
     aws s3api list-object-versions --bucket "${REF_BUCKET}" --output json \
       --query '{Objects: [Versions, DeleteMarkers][][].{Key: Key, VersionId: VersionId}, Quiet: `true`}' \
@@ -175,8 +108,6 @@ fn_layer_arn() {
     --query 'Layers[0].Arn' --output text
 }
 
-# --- Issue #5300: the versioned bucket the REFERENCE packages live in ---
-# usage: put_ref_objects <v1|v2|v3> -- uploads layer-<v>.zip and fn-<v>.zip
 put_ref_objects() {
   local v="$1" d="${REF_TMP}/$1"
   mkdir -p "${d}/layer/nodejs" "${d}/fn"
@@ -210,11 +141,7 @@ fn_sha() {
     --query 'CodeSha256' --output text
 }
 
-# usage: assert_mode <label> <REFERENCE|COPY> <expected key or -> \
-#          <ResolvedS3Object.S3Bucket> <ResolvedS3Object.S3Key> <Location>
-# A REFERENCE package names the object Lambda reads; a COPY one has a
-# Location URL instead. The URL's presigned query string carries a signature
-# and a session token, so only "set" / "unset" is ever printed for it.
+# The Location URL is presigned (signature and session token): print only "set" / "unset" for it.
 assert_mode() {
   local label="$1" want="$2" key="$3" bucket="$4" got_key="$5" loc="$6" got has_loc
   case "${loc}" in https://*) has_loc=set ;; *) has_loc=unset ;; esac
@@ -234,18 +161,16 @@ assert_mode() {
   echo "    ${label}: S3ObjectStorageMode ${got}"
 }
 
-# usage: assert_fn_mode <label> <function> <REFERENCE|COPY> <expected key or ->
 assert_fn_mode() {
   local out
   out="$(aws lambda get-function --function-name "$2" --region "${REGION}" \
     --query '[Code.ResolvedS3Object.S3Bucket, Code.ResolvedS3Object.S3Key, Code.Location]' \
     --output text)" || return 1
-  # Word splitting is the point: three tab-separated fields.
+  # Unquoted on purpose: word splitting yields the three tab-separated fields.
   # shellcheck disable=SC2086
   assert_mode "$1" "$3" "$4" ${out}
 }
 
-# usage: assert_layer_mode <label> <layer name> <version> <REFERENCE|COPY> <expected key or ->
 assert_layer_mode() {
   local out
   out="$(aws lambda get-layer-version --layer-name "$2" --version-number "$3" --region "${REGION}" \
@@ -260,7 +185,6 @@ ref_layer_version() {
     --query 'LayerVersions[0].Version' --output text
 }
 
-# usage: assert_issue_5300 <phase label> <Layer version> <v1|v2>
 assert_issue_5300() {
   local phase="$1" ref_v
   ref_v="$(ref_layer_version)" || return 1
@@ -270,7 +194,6 @@ assert_issue_5300() {
   assert_fn_mode "${phase} ${COPY_FN} (default)" "${COPY_FN}" COPY -
 }
 
-# --- Phase 1: deploy baseline (layer content v1) ----------------------
 echo "==> Phase 1: deploy layer (v1) + consuming function"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -289,11 +212,6 @@ echo "    function points at layer version :${V1}"
 assert_issue_5300 "Phase 1" "${V1}" v1
 REF_SHA_P1="$(fn_sha "${REF_FN}")"
 
-# --- Phase 1.5: reorder OrderFn's layers out of band (issue #6761) -----
-# Lambda returns the layers in their configured order, and that order is
-# configuration, so a reorder must read as drift on `Layers`. Only OrderFn is
-# asserted: the issue #5300 resources are not part of this claim.
-# usage: order_fn_drift -> the drifted paths of OrderFn, comma-joined ("" = clean)
 order_fn_drift() {
   local report
   report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true
@@ -337,13 +255,6 @@ GOT="$(order_fn_drift)"
 [ -z "${GOT}" ] || { echo "FAIL: OrderFn still drifted after restoring the order: ${GOT}" >&2; exit 1; }
 echo "    OK: OrderFn clean again once the order is restored"
 
-# --- Phase 1.6: revert of a type with no update handler (issue #7357) ---
-# The layer's AWS::Lambda::LayerVersionPermission is on Cloud Control and
-# every property is create-only, so the type ships no UPDATE handler: a revert
-# would need a replacement, which a drift revert never runs. It must be
-# counted update-not-supported, not "AWS update failed" over a "not supported
-# by Cloud Control API ... Please report this issue" text.
-# usage: drifted_ids -> the stack's drifted logical ids, sorted, comma-joined
 drifted_ids() {
   local report
   report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true
@@ -398,22 +309,18 @@ if grep -qF "✗ ${STACK}/${PERM_ID}" <<<"${REVERT_OUT}" || grep -qF "Please rep
   exit 1
 fi
 echo "    OK: drift --revert counts the layer permission update-not-supported"
-# Restore the declared grant by hand: no `Principal: *` is left on the layer.
 replace_layer_statement "${ACCOUNT_ID}"
 GOT="$(drifted_ids)"
 [ -z "${GOT}" ] || { echo "FAIL: the stack still drifted after restoring the statement: ${GOT}" >&2; exit 1; }
 echo "    OK: the stack is clean again once the statement is restored"
 
-# --- Phase 2: change layer content (REPLACEMENT, must NOT need --replace) ---
 echo "==> Phase 2: re-deploy with v2 layer content (replacement + dependent re-point)"
 put_ref_objects v2
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# A new version :V1+1 must have been published.
 V2=$((V1 + 1))
-# `--output text` list projections are TAB-separated; normalize to spaces so
-# the case pattern below matches even when multiple versions coexist.
+# `--output text` lists are TAB-separated; the space-delimited case pattern below needs spaces.
 VERSIONS="$(aws lambda list-layer-versions --layer-name "${LAYER_NAME}" --region "${REGION}" \
   --query 'LayerVersions[].Version' --output text | tr '\t' ' ')"
 echo "    published layer versions: ${VERSIONS}"
@@ -423,7 +330,6 @@ case " ${VERSIONS} " in
 esac
 echo "    new layer version :${V2} published"
 
-# The function must now follow to :V2 (replacement propagated to dependent).
 ARN_P2="$(fn_layer_arn)"
 echo "    function layer arn (Phase 2): ${ARN_P2}"
 case "${ARN_P2}" in
@@ -432,19 +338,12 @@ case "${ARN_P2}" in
 esac
 echo "    function re-pointed at layer version :${V2} (replacement propagated)"
 
-# The mode must ride UpdateFunctionCode too: prove the code was replaced,
-# then re-read the mode off the updated function.
 if [ "$(fn_sha "${REF_FN}")" = "${REF_SHA_P1}" ]; then
   echo "FAIL: ${REF_FN}: CodeSha256 unchanged after the Phase 2 asset change -- UpdateFunctionCode never ran" >&2
   exit 1
 fi
 assert_issue_5300 "Phase 2" "${V2}" v2
 
-# --- Phase 2.5: RefFn drops S3ObjectStorageMode (issue #5300) ---------
-# The template removes the mode together with a code change (fn-v3.zip).
-# CloudFormation stores the new package as a COPY then (measured A/B,
-# 2026-10-26), so cdkd's UpdateFunctionCode must leave it the same way:
-# a Location URL and no ResolvedS3Object.
 echo "==> Phase 2.5: RefFn drops S3ObjectStorageMode with a code change"
 put_ref_objects v3
 REF_SHA_P2="$(fn_sha "${REF_FN}")"
@@ -456,7 +355,6 @@ if [ "$(fn_sha "${REF_FN}")" = "${REF_SHA_P2}" ]; then
 fi
 assert_fn_mode "Phase 2.5 ${REF_FN} (mode removed)" "${REF_FN}" COPY -
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

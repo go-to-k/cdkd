@@ -7,19 +7,6 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
- * Issue #6243: `Ref` on four types resolved to a value CloudFormation never
- * returns, with no warning — `AWS::S3Vectors::VectorBucket` and
- * `AWS::AppSync::GraphQLApi` to the bucket name / API id instead of the ARN,
- * `AWS::S3Tables::Namespace` to the bare name instead of
- * `<tableBucketARN>|<namespace>`, and `AWS::EC2::VPCGatewayAttachment` to
- * `<igwId>|<vpcId>` instead of `IGW|<vpcId>`.
- *
- * Each `Ref` lands in an Output that verify.sh compares with the value AWS
- * reports; the vector bucket's also reaches a resource property (an SSM
- * parameter's value). Under `CDKD_TEST_UPDATE=true` only that parameter's
- * description changes, so the second deploy re-resolves every `Ref` from the
- * stored records.
- *
  * covers: AWS::S3Vectors::VectorBucket
  * covers: AWS::AppSync::GraphQLApi
  * covers: AWS::S3Tables::TableBucket
@@ -43,8 +30,7 @@ export class RefShapeVectorNamespaceAttachmentStack extends cdk.Stack {
       authenticationType: 'API_KEY',
     });
 
-    // Table bucket names are account-regional; the stack-id suffix keeps a
-    // re-run from colliding with a bucket still being deleted.
+    // The stack-id suffix keeps a re-run from colliding with a table bucket still being deleted.
     const suffix = cdk.Fn.select(0, cdk.Fn.split('-', cdk.Fn.select(2, cdk.Fn.split('/', cdk.Aws.STACK_ID))));
     const tableBucket = new s3tables.CfnTableBucket(this, 'TableBucket', {
       tableBucketName: cdk.Fn.join('-', ['cdkd-ref-shape', suffix]),

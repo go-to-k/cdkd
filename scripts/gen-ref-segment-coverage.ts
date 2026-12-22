@@ -1,82 +1,3 @@
-/**
- * Codegen + CI critic: every compound-id type has a decided CloudFormation `Ref`.
- *
- * THE GAP THIS CLOSES (issue #6612)
- * ---------------------------------
- * A Cloud-Control-routed type whose schema `primaryIdentifier` has several
- * fields is recorded by cdkd under the field VALUES joined with `|`
- * (`<group>|<stream>`). CloudFormation's `Ref` often returns ONE of them, and
- * `cfnRefValueFromPhysicalId` (`src/deployment/intrinsic-resolver/ref-values.ts`)
- * maps those by hand: the `REF_RETURNS_SEGMENT_*` sets plus a few per-type
- * cases. A type missing from them makes `Ref` return the whole joined id
- * SILENTLY — AWS often accepts it, and the consumer points at nothing (#6293:
- * an SSM maintenance window task ran against no target). Nothing checked for a
- * type that SHOULD be mapped and is not; this critic does.
- *
- * THE UNIVERSE
- * ------------
- * - Every Tier 1 (SDK provider) or Tier 2 (Cloud Control) type of
- *   `docs/_generated/provider-coverage.json` whose `primaryIdentifier` has more
- *   than one field. Tier 2 always routes through Cloud Control; a Tier 1 type
- *   does when its template sets an SDK-unwired property (the #614 rule), and
- *   then stores the same joined id. Tier 3 is refused pre-flight.
- * - Plus every Tier 1 / Tier 2 type whose `primaryIdentifier` is ONE field but
- *   whose CloudFormation `Ref` is another value, per the pinned CDK service
- *   spec's `cfnRefIdentifier` (go-to-k/cdkd#7286: #6243, #7285). Its physical id
- *   is that one field, so a missing mapping serves it as `Ref`. The spec is a
- *   candidate list, not proof: its claim was wrong for ElastiCache::User.
- * - Plus {@link SDK_COMPOUND_ID_TYPES}: SDK providers that pack a `|`-joined
- *   physical id of their OWN (`packCompositeId`) for a type whose schema
- *   identifier is a single field, so the schema alone cannot name them.
- * - Plus every single-identifier type `SDK_PHYSICAL_ID_CLASSES` classifies
- *   `composite`, `generated` or `no-create-only` (go-to-k/cdkd#8625): its SDK
- *   provider builds the physical id itself, so it need not be the value
- *   CloudFormation's `Ref` returns (#8604: AnomalyDetector, #8625:
- *   SNS::TopicPolicy).
- *
- * The identifiers come from `tests/fixtures/cfn-primary-identifiers.json`, an
- * ORDERED snapshot (segment order is the whole point) captured from AWS's
- * public schema bundle by `--refresh-identifiers`. The per-type
- * `tests/fixtures/cfn-schemas/` fixtures cannot serve: they exist for SDK types
- * only, and they store the identifier SORTED.
- *
- * CLASSIFICATION (per type in the universe)
- * -----------------------------------------
- * - mapped        — `ref-values.ts` names the type in a `REF_RETURNS_*` table,
- *                   `ref-values/type-refs.ts` in `REF_FROM_PHYSICAL_ID_HELPERS`,
- *                   or a `resourceType === '<type>'` case of
- *                   `cfnRefValueFromPhysicalId`.
- * - compound      — CloudFormation's `Ref` IS the joined id too (docs give the
- *                   `a|b` format, or it was measured).
- * - no-ref        — the type's docs page documents no `Ref` at all.
- * - not-a-segment — `Ref` returns a value no segment holds (a generated id, an
- *                   ARN outside the identifier), so no segment table can fix it.
- * - physical-id   — a single-identifier type whose CloudFormation `Ref` IS
- *                   cdkd's physical id, measured (the spec's claim did not hold).
- * - cfn-generated — CloudFormation's `Ref` is a value it generates per resource
- *                   (a `<stack>-<logical>-<random>` name, or a stack ARN path),
- *                   which no cdkd id can equal; cdkd keeps its own id
- *                   (maintainer decision, go-to-k/cdkd#8625). Measured or docs.
- * - unverified    — the docs are unclear or wrong-looking and the value was not
- *                   measured (account-closed service, quota, cost). `Ref` keeps
- *                   returning the joined id, which is what measured Cloud
- *                   Control-native types return (#6612 probes).
- * - gap           — none of the above. FAILS `--check`.
- *
- * A disposition is a CLAIM about CloudFormation and carries its source. A
- * mapping is added only after verification: a wrong segment is as silent as a
- * missing one.
- *
- * `--check` also fails on a disposition for a type that is mapped or outside
- * the universe (stale), and on a Tier 1 / Tier 2 type the identifier snapshot
- * does not cover (refresh it).
- *
- * Usage:
- *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts                        # write the matrix
- *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --check                # fail on a gap
- *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --refresh-identifiers  # re-capture the snapshot + create-handler verbs + create/update/delete-handler actions (network)
- */
-
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -91,7 +12,6 @@ const REF_VALUES_FILE = resolve(repoRoot, 'src/deployment/intrinsic-resolver/ref
 const TYPE_REFS_FILE = resolve(repoRoot, 'src/deployment/intrinsic-resolver/ref-values/type-refs.ts');
 const PROVIDER_COVERAGE_FILE = resolve(repoRoot, 'docs/_generated/provider-coverage.json');
 export const IDENTIFIERS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-primary-identifiers.json');
-/** go-to-k/cdkd#8105: captured beside the identifiers, read by `scripts/gen-held-key-creates.ts`. */
 export const CREATE_VERBS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-create-handler-verbs.json');
 export const DELETE_ACTIONS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-delete-handler-actions.json');
 export const CREATE_ACTIONS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-create-handler-actions.json');
@@ -102,18 +22,16 @@ const PUBLIC_SCHEMA_ZIP_URL =
   'https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip';
 
 /**
- * SDK providers that store a `|`-joined physical id of their own for a type
- * whose schema `primaryIdentifier` is ONE field (the `packCompositeId` writers
- * and `Route53Provider`'s record-set group). Multi-field types need no entry:
- * the schema already brings them in.
+ * SDK-built `|`-joined ids for types with a ONE-field primaryIdentifier; multi-field types need no
+ * entry.
  */
 export const SDK_COMPOUND_ID_TYPES: readonly string[] = [
-  'AWS::AppSync::DataSource', // `<apiId>|<name>`
-  'AWS::AppSync::Resolver', // `<apiId>|<typeName>|<fieldName>`
-  'AWS::EC2::NetworkAclEntry', // `<aclId>|<ruleNumber>|<egress>`
-  'AWS::EC2::SecurityGroupIngress', // `<groupId>|<protocol>|<from>|<to>`
-  'AWS::Route53::RecordSetGroup', // `<hostedZoneId>|<groupName>`
-  'AWS::S3Tables::Table', // `<tableBucketARN>|<namespace>|<name>`
+  'AWS::AppSync::DataSource',
+  'AWS::AppSync::Resolver',
+  'AWS::EC2::NetworkAclEntry',
+  'AWS::EC2::SecurityGroupIngress',
+  'AWS::Route53::RecordSetGroup',
+  'AWS::S3Tables::Table',
 ];
 
 export type DispositionKind =
@@ -124,10 +42,8 @@ export type DispositionKind =
   | 'cfn-generated'
   | 'unverified';
 
-/** go-to-k/cdkd#8625: the `SDK_PHYSICAL_ID_CLASSES` classes whose physical id the SDK provider builds. */
 export const SDK_DERIVED_ID_CLASSES: readonly string[] = ['composite', 'generated', 'no-create-only'];
 
-/** The types of `rows` in {@link SDK_DERIVED_ID_CLASSES} (go-to-k/cdkd#8625). */
 export function sdkDerivedIdTypes(
   rows: ReadonlyArray<readonly [string, string, string]> = SDK_PHYSICAL_ID_CLASSES
 ): string[] {
@@ -136,7 +52,6 @@ export function sdkDerivedIdTypes(
 
 export interface Disposition {
   readonly kind: DispositionKind;
-  /** Where the claim comes from: the docs' wording, or a measurement. */
   readonly source: string;
 }
 
@@ -158,21 +73,13 @@ const PROBE_7286 =
   'measured, cdkd and CloudFormation stacks CdkdBughuntr230121477Ref / RefCfn (us-east-1, 2026-11-29): both Refs';
 
 /**
- * The recorded `Ref` of every compound-id type cdkd does NOT map. Checked
- * against the docs page of each type ("Return values"), measured where the
- * docs were unclear (issue #6612). A docs claim of a single segment for a type
- * Cloud Control serves natively was NOT trusted on its own: three such claims
- * measured as the joined id (S3Tables::Namespace #6243,
- * EC2::TransitGatewayMulticastDomainAssociation and Cognito::ManagedLoginBranding
- * #6612), so an unmeasured one stays `unverified`. Issue #6628 measured 88 of
- * the 119 left: 85 returned the joined id, two a trailing segment (now mapped)
- * and NetworkAclEntry a generated id. An `unverified` entry left says why.
+ * Verify before mapping: docs claiming one segment for a Cloud Control type have measured as the
+ * joined id; else keep `unverified`.
  */
 export const REF_SEGMENT_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Map<
   string,
   Disposition
 >([
-  // ---- compound: CloudFormation's Ref is the joined id ----
   ['AWS::ApiGateway::Method', compound('measured, issue #6243')],
   ['AWS::AppStream::ApplicationEntitlementAssociation', compound(docs('`StackName|EntitlementName|ApplicationIdentifier`'))],
   ['AWS::AppStream::ApplicationFleetAssociation', compound(docs('`FleetName|ApplicationArn`'))],
@@ -289,7 +196,6 @@ export const REF_SEGMENT_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Ma
   ['AWS::WAFv2::RegexPatternSet', compound(docs('`name|id|scope`'))],
   ['AWS::WAFv2::RuleGroup', compound(docs('`name|id|scope`'))],
 
-  // Measured, issue #6628: each Ref equalled the Cloud Control identifier.
   ['AWS::ARCZonalShift::AutoshiftObserverNotificationStatus', compound(PROBE_6628)],
   ['AWS::AppConfig::ExperimentDefinition', compound(PROBE_6628)],
   ['AWS::AppConfig::ExperimentRun', compound(PROBE_6628)],
@@ -376,7 +282,6 @@ export const REF_SEGMENT_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Ma
   ['AWS::Wisdom::AIPrompt', compound(PROBE_6628)],
   ['AWS::Wisdom::AIPromptVersion', compound(PROBE_6628)],
   ['AWS::Wisdom::AssistantAssociation', compound(PROBE_6628)],
-  // ---- no-ref: the docs document no Ref value ----
   ['AWS::ACMPCA::Certificate', noRef(docs('nothing usable: "This reference should not be used in CloudFormation templates"'))],
   ['AWS::ACMPCA::Permission', noRef(NO_RETURN_VALUES)],
   ['AWS::AmplifyUIBuilder::Component', noRef(NO_REF_ENTRY)],
@@ -419,7 +324,6 @@ export const REF_SEGMENT_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Ma
   ['AWS::SupportApp::SlackChannelConfiguration', noRef(NO_RETURN_VALUES)],
   ['AWS::WorkspacesInstances::VolumeAssociation', noRef(NO_RETURN_VALUES)],
 
-  // ---- not-a-segment: Ref returns a value no segment of the id holds ----
   ['AWS::AutoScalingPlans::ScalingPlan', notASegment(docs('the scaling plan ARN'))],
   ['AWS::CodePipeline::CustomActionType', notASegment(docs('a generated name such as `custo-MyCus-A1BCDEFGHIJ2`'))],
   ['AWS::Cognito::UserPoolRiskConfigurationAttachment', notASegment(docs('`UserPoolRiskConfigurationAttachment-<UserPoolId>-<ClientId>`'))],
@@ -428,7 +332,6 @@ export const REF_SEGMENT_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Ma
   ['AWS::Config::AggregationAuthorization', notASegment(docs('the aggregation authorization ARN'))],
   ['AWS::EC2::NetworkAclEntry', notASegment(`${PROBE_6628}: a generated id such as \`cdkd-p-AclEn-Ige4PmWgSxQE\``)],
 
-  // ---- unverified: docs unclear, value not measured ----
   ['AWS::AccountAccess::Entitlement', unverified(docs('"the unique identifier of the entitlement"; not measured (needs IAM Identity Center)'))],
   ['AWS::BackupExternal::ApplianceNode', unverified('docs: no page published yet (2026-12-11); not measured (needs an AWS Backup external appliance and a launched EC2 cluster node)')],
   ['AWS::CleanRooms::IdMappingTable', unverified(docs('"the resource name"'))],
@@ -465,12 +368,7 @@ export const REF_SEGMENT_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Ma
   ['AWS::ServiceCatalogAppRegistry::ResourceAssociation', unverified(docs('"the application Id"; closed to new customers'))],
 ]);
 
-/**
- * go-to-k/cdkd#7286: the recorded `Ref` of every single-identifier type the
- * service spec lists with a different `cfnRefIdentifier` and cdkd does NOT
- * map. A spec claim is not trusted on its own (measured wrong for
- * ElastiCache::User); an unmeasured type says why.
- */
+/** A service-spec `cfnRefIdentifier` claim can be wrong: verify it before mapping. */
 export const REF_IDENTIFIER_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Map<
   string,
   Disposition
@@ -486,11 +384,6 @@ export const REF_IDENTIFIER_DISPOSITIONS: ReadonlyMap<string, Disposition> = new
 
 const PROBE_8625 = 'measured, CloudFormation stacks Cdkd8625* (us-east-1, 2026-12-18)';
 
-/**
- * go-to-k/cdkd#8625: the recorded `Ref` of every single-identifier type whose
- * SDK provider builds its physical id (`SDK_PHYSICAL_ID_CLASSES` class
- * `composite` / `generated` / `no-create-only`) and cdkd does NOT map.
- */
 export const REF_SDK_DERIVED_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Map<
   string,
   Disposition
@@ -507,16 +400,11 @@ export const REF_SDK_DERIVED_DISPOSITIONS: ReadonlyMap<string, Disposition> = ne
   ['AWS::SQS::QueuePolicy', cfnGenerated(`${PROBE_8625}: a generated id such as \`Cdkd8625P2-QPol-OnO1ZY07VubD\`, for one queue and for three; cdkd keeps the first queue URL`)],
 ]);
 
-// ---------------------------------------------------------------------------
-// Inputs
-// ---------------------------------------------------------------------------
-
 export interface IdentifierSnapshot {
   readonly source: string;
   readonly generatedAt: string;
-  /** Every Tier 1 / Tier 2 type the bundle carries, its identifier in SCHEMA order. */
+  /** Identifier fields are in SCHEMA order; segment order matters. */
   readonly primaryIdentifiers: Readonly<Record<string, readonly string[]>>;
-  /** Tier 1 / Tier 2 types the bundle lacks at capture time. */
   readonly absentFromBundle: readonly string[];
 }
 
@@ -525,9 +413,7 @@ export interface TierLists {
   readonly tier2: readonly string[];
 }
 
-/** The `'AWS::…'` literals of a `const <name> = new Set|Map…([ … ]);` declaration. */
 export function tableEntriesOf(source: string, name: string): string[] {
-  // A type annotation may sit between the name and `=` (`: ReadonlyMap<…>`).
   const start = source.search(new RegExp(`const ${name}\\b(?::[^;]*?)? = new (Set|Map)<`));
   if (start === -1) return [];
   const end = source.indexOf(']);', start);
@@ -535,7 +421,6 @@ export function tableEntriesOf(source: string, name: string): string[] {
   return [...source.slice(start, end).matchAll(/'(AWS::[^']+)'/g)].map((m) => m[1]!);
 }
 
-/** The `REF_RETURNS_*` tables `cfnRefValueFromPhysicalId` consults. */
 export const MAPPING_TABLES: readonly string[] = [
   'REF_RETURNS_SEGMENT_AFTER_PIPE',
   'REF_RETURNS_SEGMENT_BEFORE_FIRST_PIPE',
@@ -545,10 +430,6 @@ export const MAPPING_TABLES: readonly string[] = [
   'REF_FROM_PHYSICAL_ID_HELPERS',
 ];
 
-/**
- * Every type `ref-values.ts` maps, with the mechanism: a table name, or
- * `case` for a `resourceType === '<type>'` arm of `cfnRefValueFromPhysicalId`.
- */
 export function parseMappedTypes(source: string): Map<string, string> {
   const mapped = new Map<string, string>();
   for (const table of MAPPING_TABLES) {
@@ -558,8 +439,7 @@ export function parseMappedTypes(source: string): Map<string, string> {
   if (fn !== -1) {
     const end = source.indexOf('\n}\n', fn);
     const body = source.slice(fn, end === -1 ? undefined : end);
-    // Only an `if (` condition's comparison counts: a comment or a non-returning
-    // mention is no mapping. A `||` continuation line inside one is matched too.
+    // Only condition lines count: a comment or non-returning mention of a type is no mapping.
     for (const m of body.matchAll(/^\s*(?:if \(|\|\| |\(?)\s*resourceType === '(AWS::[^']+)'/gm)) {
       if (!mapped.has(m[1]!)) mapped.set(m[1]!, 'case');
     }
@@ -567,22 +447,15 @@ export function parseMappedTypes(source: string): Map<string, string> {
   return mapped;
 }
 
-// ---------------------------------------------------------------------------
-// Classification
-// ---------------------------------------------------------------------------
-
 export type Status = 'mapped' | DispositionKind | 'gap';
 
 export interface TypeRow {
   readonly resourceType: string;
   readonly tier: 1 | 2;
   readonly primaryIdentifier: readonly string[];
-  /** A single-identifier row: the spec's `cfnRefIdentifier` that brought it in (#7286). */
   readonly specRefIdentifier?: readonly string[];
-  /** A single-identifier row whose SDK provider builds the physical id (#8625). */
   readonly sdkDerivedId?: true;
   readonly status: Status;
-  /** `mapped`: the table or `case`; otherwise the disposition's source. */
   readonly detail?: string;
 }
 
@@ -590,9 +463,7 @@ export interface RefSegmentCoverageReport {
   readonly schemaVersion: 1;
   readonly summary: Readonly<Record<Status, number>> & { readonly types: number };
   readonly types: readonly TypeRow[];
-  /** Dispositions for a type that is mapped or outside the universe. */
   readonly staleDispositions: readonly string[];
-  /** Tier 1 / Tier 2 types the identifier snapshot does not cover. */
   readonly missingFromSnapshot: readonly string[];
 }
 
@@ -602,9 +473,7 @@ export interface BuildInput {
   readonly mapped: ReadonlyMap<string, string>;
   readonly dispositions?: ReadonlyMap<string, Disposition>;
   readonly sdkCompoundIdTypes?: readonly string[];
-  /** go-to-k/cdkd#7286: type -> the spec's `cfnRefIdentifier`, where it differs from the `primaryIdentifier`. */
   readonly refDivergentTypes?: ReadonlyMap<string, readonly string[]>;
-  /** go-to-k/cdkd#8625: SDK types whose provider builds the physical id ({@link sdkDerivedIdTypes}). */
   readonly sdkDerivedIdTypes?: readonly string[];
 }
 
@@ -624,7 +493,6 @@ export function buildReport(input: BuildInput): RefSegmentCoverageReport {
   const rows: TypeRow[] = [];
   for (const [resourceType, tier] of [...tierOf].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const pi = input.snapshot.primaryIdentifiers[resourceType] ?? [];
-    // Compared with the registry identifier cdkd records, not the spec's own.
     const spec = pi.length === 1 ? divergent.get(resourceType) : undefined;
     const specRef = spec !== undefined && JSON.stringify(spec) !== JSON.stringify(pi) ? spec : undefined;
     const sdkDerived = pi.length === 1 && derived.has(resourceType);
@@ -644,8 +512,8 @@ export function buildReport(input: BuildInput): RefSegmentCoverageReport {
     });
   }
   const universe = new Set(rows.map((r) => r.resourceType));
-  // A `physical-id` disposition is a single-identifier claim (#7286): on a
-  // compound row it would overwrite a measured segment verdict.
+  // `physical-id` applies only to single-identifier rows; on a compound row it would overwrite a
+  // measured segment verdict.
   const singleRows = new Set(
     rows.filter((r) => r.specRefIdentifier !== undefined || r.sdkDerivedId === true).map((r) => r.resourceType)
   );
@@ -692,7 +560,6 @@ export function loadReport(): RefSegmentCoverageReport {
 }
 
 const SPEC_PACKAGE = '@aws-cdk/aws-service-spec';
-/** The 0.1.235 spec lists 50; a read finding far fewer has lost its input. */
 export const MIN_REF_DIVERGENT_TYPES = 40;
 
 interface SpecResource {
@@ -701,10 +568,6 @@ interface SpecResource {
   readonly cfnRefIdentifier?: unknown;
 }
 
-/**
- * The two disposition maps as one; a type in both is refused, since the later
- * would silently override the earlier's verdict.
- */
 export function mergedDispositions(
   segment: ReadonlyMap<string, Disposition> = REF_SEGMENT_DISPOSITIONS,
   identifier: ReadonlyMap<string, Disposition> = REF_IDENTIFIER_DISPOSITIONS,
@@ -724,13 +587,7 @@ export function mergedDispositions(
   return new Map([...segment, ...identifier, ...derived]);
 }
 
-/**
- * go-to-k/cdkd#7286: every spec resource's `cfnRefIdentifier`, for the types
- * whose `Ref` the spec gives as something other than its `primaryIdentifier`
- * (`buildReport` compares it with the registry identifier). Throws below
- * {@link MIN_REF_DIVERGENT_TYPES} such types, so a spec bump that renames the
- * field cannot empty the universe silently.
- */
+/** Throws below the minimum so a spec bump renaming the field cannot silently empty the universe. */
 export function refDivergentTypesOf(entities: readonly SpecResource[]): Map<string, readonly string[]> {
   const out = new Map<string, readonly string[]>();
   let differing = 0;
@@ -759,11 +616,6 @@ export function loadRefDivergentTypes(): Map<string, readonly string[]> {
   return refDivergentTypesOf(Object.values(entities));
 }
 
-// ---------------------------------------------------------------------------
-// Snapshot refresh (network; never in CI)
-// ---------------------------------------------------------------------------
-
-/** The `primaryIdentifier` of a schema document, in schema order. */
 export function orderedPrimaryIdentifier(schemaJson: string): string[] {
   const schema = JSON.parse(schemaJson) as { primaryIdentifier?: unknown };
   if (!Array.isArray(schema.primaryIdentifier)) return [];
@@ -789,13 +641,8 @@ export function buildSnapshot(
 }
 
 /**
- * go-to-k/cdkd#8105: the verbs of a schema's create-handler actions with their IAM namespace,
- * read-only and tagging ones dropped (`cognito-identity:SetIdentityPoolRoles` -> `cognito-identity:Set`,
- * `apigateway:POST` -> `apigateway:POST`), sorted. The namespace stays so a reader can tell the
- * type's own service from a helper call (`iam:CreateServiceLinkedRole`). An action whose name
- * starts with a wildcard (`glue:*`, `s3:*Object`) may send any verb and stays as `namespace:*`, a bare `*` as `*:*`
- * (go-to-k/cdkd#8583): dropping it read `AWS::SecurityLake::DataLake`'s create as making nothing
- * outside Security Lake. `undefined` when the schema has no create handler.
+ * Keeps the IAM namespace; an action whose name starts with a wildcard stays as `namespace:*`
+ * (bare `*` as `*:*`), since it may send any verb.
  */
 export function createHandlerVerbs(schemaJson: string): string[] | undefined {
   const schema = JSON.parse(schemaJson) as { handlers?: { create?: { permissions?: unknown } } };
@@ -804,7 +651,6 @@ export function createHandlerVerbs(schemaJson: string): string[] | undefined {
   const verbs = new Set<string>();
   for (const p of permissions) {
     if (typeof p !== 'string') continue;
-    // A bare `*` grants every action of every service.
     if (p === '*') {
       verbs.add('*:*');
       continue;
@@ -812,7 +658,6 @@ export function createHandlerVerbs(schemaJson: string): string[] | undefined {
     const colon = p.indexOf(':');
     if (colon <= 0) continue;
     const action = p.slice(colon + 1);
-    // A tagging call (`ec2:CreateTags`, `s3:PutBucketTagging`) makes nothing of the type's own.
     if (/(?:Tags|Tagging)$|Tags(?:To|From|For|On)[A-Z]/.test(action)) continue;
     if (action.startsWith('*')) {
       verbs.add(`${p.slice(0, colon)}:*`);
@@ -834,7 +679,6 @@ const READ_ONLY_VERBS: ReadonlySet<string> = new Set([
 export interface CreateVerbSnapshot {
   readonly source: string;
   readonly generatedAt: string;
-  /** Every Tier 1 / Tier 2 type with a create handler: the `namespace:Verb`s it sends. */
   readonly createVerbs: Readonly<Record<string, readonly string[]>>;
 }
 
@@ -866,44 +710,26 @@ export function serializeCreateVerbSnapshot(s: CreateVerbSnapshot): string {
   );
 }
 
-/** A schema handler's IAM actions, `namespace:Action`, sorted and de-duplicated; `undefined` without the handler. */
 function handlerActions(schemaJson: string, handler: 'create' | 'update' | 'delete'): string[] | undefined {
   const schema = JSON.parse(schemaJson) as { handlers?: Record<string, { permissions?: unknown } | undefined> };
   const permissions = schema.handlers?.[handler]?.permissions;
   if (!Array.isArray(permissions)) return undefined;
   const actions = new Set<string>();
   for (const p of permissions) {
-    // A bare `*` (every action) is kept: dropping it would read the handler as sending nothing.
     if (typeof p === 'string' && (p === '*' || p.indexOf(':') > 0)) actions.add(p);
   }
   return [...actions].sort();
 }
 
-/**
- * go-to-k/cdkd#8172: a schema's delete-handler IAM actions, `namespace:Action`, sorted and
- * de-duplicated; `undefined` when the schema has no delete handler. The full action, not its
- * verb, so a reader sees what the delete sends (`cloudformation:SetTypeConfiguration`,
- * `iam:DeactivateMFADevice`) and can tell a delete from a reset or a detach.
- */
 export const deleteHandlerActions = (schemaJson: string): string[] | undefined => handlerActions(schemaJson, 'delete');
 
-/**
- * go-to-k/cdkd#8241: a schema's create-handler IAM actions, in full (`cfn-create-handler-verbs.json`
- * keeps only the verb), so a reader of a create that also writes something existing sees what it
- * writes (`ec2:AssociateRouteTable` beside `ec2:CreateRoute`).
- */
 export const createHandlerActions = (schemaJson: string): string[] | undefined => handlerActions(schemaJson, 'create');
 
-/**
- * go-to-k/cdkd#8546: a schema's update-handler IAM actions, in full, so a copy an update makes
- * (a replica a property adds after the create) reaches the same-service copy population.
- */
 export const updateHandlerActions = (schemaJson: string): string[] | undefined => handlerActions(schemaJson, 'update');
 
 export interface UpdateActionSnapshot {
   readonly source: string;
   readonly generatedAt: string;
-  /** Every Tier 1 / Tier 2 type with an update handler: the IAM actions it declares. */
   readonly updateActions: Readonly<Record<string, readonly string[]>>;
 }
 
@@ -920,14 +746,12 @@ export function buildUpdateActionSnapshot(
 export interface DeleteActionSnapshot {
   readonly source: string;
   readonly generatedAt: string;
-  /** Every Tier 1 / Tier 2 type with a delete handler: the IAM actions it declares. */
   readonly deleteActions: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface CreateActionSnapshot {
   readonly source: string;
   readonly generatedAt: string;
-  /** Every Tier 1 / Tier 2 type with a create handler: the IAM actions it declares. */
   readonly createActions: Readonly<Record<string, readonly string[]>>;
 }
 
@@ -988,7 +812,6 @@ export const serializeCreateActionSnapshot = (s: CreateActionSnapshot): string =
 export const serializeUpdateActionSnapshot = (s: UpdateActionSnapshot): string =>
   serializeActions(s.source, s.generatedAt, 'updateActions', s.updateActions);
 
-/** One type per line, so a refresh diffs per type. */
 export function serializeSnapshot(s: IdentifierSnapshot): string {
   const ids = Object.entries(s.primaryIdentifiers)
     .map(([t, pi]) => `    ${JSON.stringify(t)}: ${JSON.stringify(pi)}`)
@@ -1004,8 +827,7 @@ export function serializeSnapshot(s: IdentifierSnapshot): string {
 }
 
 async function refreshIdentifiers(): Promise<void> {
-  // The schema refresh's bounded download + zip reader (redirects refused,
-  // size-capped), so this path inherits its hardening rather than copying it.
+  // Reuse the schema refresh's downloader: it refuses redirects and caps size.
   const { downloadSchemaBundle, readSchemaBundle, zipEntryName } = (await import(
     './refresh-cfn-schemas.mjs'
   )) as {
@@ -1035,10 +857,6 @@ async function refreshIdentifiers(): Promise<void> {
       `${Object.keys(updates.updateActions).length} update-handler action lists.\n`
   );
 }
-
-// ---------------------------------------------------------------------------
-// Output
-// ---------------------------------------------------------------------------
 
 function renderMarkdown(report: RefSegmentCoverageReport): string {
   const s = report.summary;

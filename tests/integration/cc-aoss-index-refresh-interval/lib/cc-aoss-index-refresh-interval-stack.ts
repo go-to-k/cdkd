@@ -2,21 +2,10 @@ import * as cdk from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
 import * as aoss from 'aws-cdk-lib/aws-opensearchserverless';
 
-/** The collection's name, shared with verify.sh's sweep. */
+/** Shared with verify.sh's sweep. */
 export const COLLECTION = 'cdkd-aoss-8485';
 
 /**
- * go-to-k/cdkd#8485: an OpenSearch Serverless index declaring
- * `Settings.Index.RefreshInterval`, a write-only member. Re-sending the
- * unchanged `Settings` on every Cloud Control update was refused ("Update to
- * setting [index.refresh_interval] is not supported"), so every update of such
- * an index failed. `CDKD_TEST_UPDATE=true` adds a mapping field, the only
- * other in-place change an index takes.
- *
- * The data access policy grants the deploying principal
- * (`CDKD_TEST_PRINCIPAL`, set by verify.sh): the index handler calls the
- * collection's API with the caller's credentials.
- *
  * covers: AWS::OpenSearchServerless::Index
  * covers: AWS::OpenSearchServerless::Collection
  * covers: AWS::OpenSearchServerless::SecurityPolicy

@@ -5,31 +5,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * An IoT topic rule whose SQS action role is created in the SAME stack
- * (issue #6559).
- *
- * `AWS::IoT::TopicRule` has no SDK provider, so it is created through Cloud
- * Control seconds after the role, and IoT refuses it with "AWS IoT
- * (iot.amazonaws.com) is unable to assume role (sts:AssumeRole)" until IAM has
- * propagated the role. cdkd now retries that wording as IAM propagation.
- * CDK's stable library has no topic rule L2, so the rule is the L1
- * `CfnTopicRule`, with no `ruleName`, as an app writes it.
- *
- * `CDKD_TEST_UPDATE=true` changes the rule's SQL and description and removes
- * the error action: all mutable, so the rule must be updated in place.
- *
- * Two unnamed thing types ride the same update (go-to-k/cdkd#7083).
- * CloudFormation replaces a thing type when `ThingTypeProperties` changes its
- * `SearchableAttributes` or `ThingTypeDescription`, and updates it in place on
- * a `Mqtt5Configuration` change (measured). `SearchThingType` gains a
- * searchable attribute, so cdkd must replace it; `MqttThingType` changes only
- * its propagated user property key, so cdkd must keep it.
- *
- * `CDKD_TEST_REMOVE_THING_TYPE_PROPS=true` (on top of the update) removes
- * `SearchThingType`'s whole `ThingTypeProperties`, which held a description
- * and searchable attributes. CloudFormation replaces the thing type on that
- * removal (go-to-k/cdkd#8799), so cdkd must too.
- *
+ * CloudFormation replaces a ThingType on description/searchable-attribute change or properties
+ * removal; Mqtt5 is in place.
  * covers: AWS::IoT::TopicRule
  * covers: AWS::IoT::ThingType
  */

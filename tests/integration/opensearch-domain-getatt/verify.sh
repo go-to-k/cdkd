@@ -1,44 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — AWS::OpenSearchService::Domain CC-API GetAtt endpoint enrichment
-# (failure-seeking).
-#
-# OpenSearch Domain has NO SDK provider → always CC-routed. Pre-fix,
-# Fn::GetAtt(<Domain>, 'DomainEndpoint') / 'Arn' fell through the resolver's
-# constructAttribute to the physicalId (the domain NAME) instead of the real
-# *.es.amazonaws.com endpoint / arn:aws:es:... ARN. This fixture stores those
-# GetAtts into SSM Parameters and asserts the stored values are the real
-# endpoint / ARN, not the domain name.
-#
-# BSD/macOS-portable (no grep -P, no date -d). Real rc captured. Explicit PASS.
-# NOTE: OpenSearch domain create + delete are SLOW (~15-20 min each).
-#
-# Step 2b (issue #6676) updates the access policy and `drift --revert`s an
-# out-of-band change: Cloud Control reads back defaults the template never
-# declared (`AdvancedOptions.override_main_response_version`, `AIMLOptions`)
-# that `UpdateDomainConfig` refused on every update.
-#
-# Step 2c (issue #8716) fails an update of `EncryptionAtRestOptions` and deploys
-# the restored template: the unsettled block AWS filled in must re-send only its
-# declared leaves.
-#
-# Step 2d (issue #8724) leaves `AdvancedOptions` unsettled with `--no-rollback`
-# and deploys a template that dropped one option: the next deploy's patch
-# removes it (OpenSearch keeps an omitted advanced option either way).
-#
-# Runs ~100 min with Steps 2c and 2d (each domain update ~20-35 min).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdOpenSearchDomainExample"
@@ -67,9 +29,6 @@ REGION="${AWS_REGION:-us-east-1}"
 ENDPOINT_PARAM="/cdkd-integ/opensearch-domain/endpoint"
 ARN_PARAM="/cdkd-integ/opensearch-domain/arn"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp -t osd-deploy.XXXXXX)"
 
@@ -115,8 +74,6 @@ DEPLOY_RC=$?
 set -e
 if [ "${DEPLOY_RC}" -ne 0 ]; then
   echo "FAIL: deploy exited ${DEPLOY_RC}" >&2
-  # Surface the actual CREATE-failure reason first — a verbose rollback can
-  # push it out of a plain `tail`, forcing a manual diagnostic re-deploy.
   echo "--- CREATE failure reason(s) ---" >&2
   grep -iE "Failed to create|CREATE failed for|Invalid|ValidationException|not valid|not authorized|exceeded|quota" "${DEPLOY_LOG}" >&2 || true
   echo "--- deploy log tail ---" >&2
@@ -152,9 +109,6 @@ case "${ARN}" in
 esac
 
 echo "==> Step 2b: update the access policy, then drift --revert an out-of-band change (issue #6676)"
-# Cloud Control reads back `AdvancedOptions.override_main_response_version` and
-# `AIMLOptions` defaults the template never declared, and `UpdateDomainConfig`
-# refused them on every update until cdkd drops them from the patch.
 DOMAIN_NAME="cdkd-opensearch-getatt"
 domain_policy() {
   aws opensearch describe-domain-config --domain-name "${DOMAIN_NAME}" --region "${REGION}" \
@@ -199,11 +153,6 @@ CDKD_TEST_UPDATE=policy node "${LOCAL_DIST}" drift "${STACK}" \
 echo "    OK: drift --revert restored the policy and drift is clean"
 
 echo "==> Step 2c: a failed update leaves EncryptionAtRestOptions unsettled; the restored template deploys (issue #8716)"
-# AWS fills `KmsKeyId` / `EncryptionMode` beside the declared `Enabled: true`.
-# Disabling encryption at rest is refused, which leaves the block unsettled;
-# every later send of it (the rollback's revert, the restored template's
-# deploy) re-sent the template's whole block, dropping `KmsKeyId`, and
-# OpenSearch refused that `NotUpdatable` until the stack was destroyed.
 kms_key() {
   aws opensearch describe-domain --domain-name "${DOMAIN_NAME}" --region "${REGION}" \
     --query 'DomainStatus.EncryptionAtRestOptions.KmsKeyId' --output text
@@ -266,9 +215,6 @@ esac
 echo "    OK: the restored template deployed, the KMS key stayed and nothing is unsettled"
 
 echo "==> Step 2d: a failed update leaves AdvancedOptions unsettled; its next deploy removes the dropped option (issue #8724)"
-# The re-send of an unsettled block sends only its declared leaves (#8716);
-# the member the template dropped must still be removed, from the record's
-# own value, while the defaults AWS filled in beside it stay.
 advanced_options() {
   aws opensearch describe-domain-config --domain-name "${DOMAIN_NAME}" --region "${REGION}" \
     --query 'DomainConfig.AdvancedOptions.Options' --output json
@@ -314,13 +260,8 @@ if [ "${NEXT_RC}" -ne 0 ]; then
   tail -40 "${DEPLOY_LOG}" >&2
   exit 1
 fi
-# What cdkd sent, from the patch's debug line (operations and paths only):
-# the member the record declared and the template dropped is removed, the one
-# the template keeps goes as its own leaf, and the block is never re-sent
-# whole. Whether AWS then drops the option is OpenSearch's: an omitted advanced
-# option keeps its value on `UpdateDomainConfig` (measured for #6676, see
-# src/provisioning/cc-read-back-default-paths.ts), as under CloudFormation,
-# so the arm asserts the patch, not the domain.
+# OpenSearch keeps an omitted advanced option on UpdateDomainConfig, so assert the patch, not the
+# domain.
 PATCH_LINES="$(grep 'patch operations for Domain' "${DEPLOY_LOG}" || true)"
 case "${PATCH_LINES}" in
   *'"op":"remove","path":"/AdvancedOptions/indices.fielddata.cache.size"'*) ;;

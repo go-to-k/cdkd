@@ -3,18 +3,9 @@ import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import type { Construct } from 'constructs';
 
 /**
- * SDK -> Cloud Control identifier translation fixture (issue #6976).
- *
  * covers: AWS::ApiGateway::RestApi
  * covers: AWS::ApiGateway::Method
  * covers: AWS::ApiGateway::Deployment
- *
- * Phase 1 creates the Deployment through the SDK provider (physical id = the
- * bare deployment id). Phase 2 (CDKD_TEST_UPDATE=true) adds `StageDescription`,
- * which is SDK-unwired for the type and not create-only, so the UPDATE is
- * auto-routed to Cloud Control, whose primary identifier is
- * `<DeploymentId>|<RestApiId>`. Without the translation the bare id is sent to
- * Cloud Control and the update fails.
  */
 export class SdkToCcIdentifierStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

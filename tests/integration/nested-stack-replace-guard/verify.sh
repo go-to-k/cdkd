@@ -1,38 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — issue #2548: replacing a nested stack must require
-# --force-stateful-recreation.
-#
-# A nested stack's `StackName` is createOnly in the registry schema, and the
-# SDK-unwired narrowing keeps createOnly drops, so adding one (accepted with
-# `--prefer-sdk-route AWS::CloudFormation::Stack:StackName`) diffs as a
-# REPLACEMENT of the `AWS::CloudFormation::Stack` row. `NestedStackProvider`
-# answers a create with the same physical id, and under `--replace` the
-# delete-first fallback then destroys EVERY resource in the child stack. The
-# deploy must instead refuse before anything is touched.
-#
-# Phase 0: (issue #3866, go-to-k/cdkd#6012) add NotificationARNs, an
-#          SDK-unwired property of a type that cannot fall back to Cloud
-#          Control, and deploy WITHOUT --prefer-sdk-route on a fresh stack;
-#          assert the pre-flight refusal wording, a non-zero exit, and that
-#          nothing was provisioned (no state file, no child parameter).
-# Phase 1: deploy; record the child parameter's LastModifiedDate.
-# Phase 2: add StackName, deploy with the drop accepted AND `--replace`;
-#          assert the property-driven stateful refusal, a non-zero exit, and
-#          the child parameter untouched.
-# Phase 3: destroy; assert the parameter and both state files are gone.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdNestedStackReplaceGuardExample"
@@ -90,13 +58,7 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# --- Phase 0: an SDK-unwired property is refused pre-flight -----------------
-# The refusal on a type Cloud Control cannot serve (issue #3866) has no live
-# subject on a NON_PROVISIONABLE type today (go-to-k/cdkd#6012; the unit test
-# non-provisionable-cc-route-refusal-3866.test.ts pins that reason arm). The
-# nested stack reaches the same refusal through NestedStackProvider's
-# disableCcApiFallback. It runs before Phase 1 so "nothing provisioned" is a
-# plain absence: the pre-run cleanup left no state behind.
+# Phase 0 must run before Phase 1, so "nothing provisioned" is a plain absence.
 echo "==> Phase 0: add NotificationARNs, deploy without --prefer-sdk-route; must refuse pre-flight"
 for KEY in "${STATE_KEY}" "${CHILD_STATE_KEY}"; do
   assert_gone "state file ${KEY} exists before Phase 0 (the pre-run cleanup did not remove it)" \
@@ -115,10 +77,8 @@ if [ "${REFUSAL_RC}" = "0" ]; then
   echo "FAIL: Phase 0 deploy exited 0; NotificationARNs on AWS::CloudFormation::Stack must be refused" >&2
   exit 1
 fi
-# The pre-flight check prefixes the refusal with the logical id (`Child: `).
-# The same refusal raised later by getProviderFor at create time would reach
-# the output through provision.ts's `Failed to create <id>: <message>` wrapper,
-# which these needles also match, so that wrapper's line is ruled out below.
+# The needles also match a create-time refusal wrapped in `Failed to create Child:`, so rule that
+# line out.
 if grep -qF -- 'Failed to create Child:' <<<"${REFUSAL_PLAIN}"; then
   echo "FAIL: Phase 0 refused at create time (provision.ts 'Failed to create Child:'), not pre-flight" >&2
   exit 1
@@ -142,7 +102,6 @@ assert_gone "Phase 0 created the child parameter ${PARAM}; the refusal must prec
   aws ssm get-parameter --name "${PARAM}" --region "${REGION}"
 echo "    OK: refused pre-flight with rc=${REFUSAL_RC}, nothing provisioned"
 
-# --- Phase 1: baseline ------------------------------------------------------
 echo "==> Phase 1: deploy (no StackName)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -154,7 +113,6 @@ echo "    child parameter: ${BEFORE}"
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" >/dev/null
 echo "    OK: child state ${CHILD_STATE_KEY} exists"
 
-# --- Phase 2: the StackName edit must be refused ----------------------------
 echo "==> Phase 2: add StackName, deploy with the drop accepted and --replace; must refuse"
 set +e
 OUT=$(CDKD_TEST_UPDATE=stackname node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -164,8 +122,6 @@ RC=$?
 set -e
 echo "${OUT}"
 
-# Premise sentinels first, so a failure that never reached the guard is
-# reported as itself rather than as an issue #2548 regression.
 if grep -q 'uses properties cdkd' <<<"${OUT}"; then
   echo "FAIL: premise -- the StackName drop was not accepted, so the diff never ran." >&2
   exit 1
@@ -175,8 +131,7 @@ if ! grep -q 'Deploying stack:' <<<"${OUT}"; then
   exit 1
 fi
 
-# ONE line, from the PROPERTY-DRIVEN guard: the type and `StackName` also
-# appear in ordinary plan output, so whole-output greps prove nothing.
+# Match the guard's own line: the type and `StackName` also appear in ordinary plan output.
 GUARD_LINE=$(printf '%s\n' "${OUT}" \
   | grep -m1 'requires replacement (immutable property changed:' || true)
 if [ -z "${GUARD_LINE}" ]; then
@@ -215,7 +170,6 @@ echo "    OK: child parameter untouched"
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" >/dev/null
 echo "    OK: child state still exists"
 
-# --- Phase 3: destroy -------------------------------------------------------
 echo "==> Phase 3: destroy"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

@@ -5,22 +5,6 @@ import type { LockManager } from '../../../src/state/lock-manager.js';
 import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
 
-/**
- * Issues #2053 / #1952 — a USER ABORT must never be read as "already deleted".
- *
- * `destroy-runner.ts` decides a failed delete means the resource is already
- * gone by SUBSTRING-matching the error message for `not found` / `NoSuchEntity`
- * / `NotFoundException`. An interrupt's message embeds a name the USER chose —
- * `DynamoDB auto-scaling for ${tableName}`, `Custom resource ${logicalId}` — so
- * a logical id containing one of those needles made an interrupted delete read
- * as a success and DROPPED a live resource's state row.
- *
- * The typed `isInterruptedWaitError` check therefore runs AHEAD of the
- * substring match, mirroring the `isFinalSnapshotError` guard already there for
- * the same class of mistake. The substring match cannot be made safe on its
- * own: any needle can appear in a user-chosen name.
- */
-
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
     setLevel: vi.fn(),
@@ -32,8 +16,6 @@ vi.mock('../../../src/utils/logger.js', () => ({
   }),
 }));
 
-// Keep the import graph light: the runner only touches these on the
-// cross-region path, which these tests never exercise.
 vi.mock('../../../src/provisioning/register-providers.js', () => ({
   loadProviderClasses: vi.fn(async () => ({})),
   registerAllProviders: vi.fn(),
@@ -69,10 +51,8 @@ import { nestedStackChildFailureMessage } from '../../../src/provisioning/nested
 const REGION = 'us-east-1';
 
 /**
- * A logical id carrying the classifier's own needle.
- *
- * Not a contrived name: `HandleNotFoundException` is an ordinary thing to call
- * a construct, and the interrupt message interpolates it verbatim.
+ * The logical id deliberately contains `NotFoundException`, an already-deleted needle of the
+ * classifier.
  */
 const NEEDLE_LOGICAL_ID = 'HandleNotFoundException';
 
@@ -94,9 +74,6 @@ function makeState(logicalId: string): StackState {
   };
 }
 
-// `current` is what the under-lock re-read (#5220) sees; pass the same
-// StackState the case hands to `runDestroyForStack` so it matches (nothing
-// changed).
 function makeCtx(mockProviderDelete: ReturnType<typeof vi.fn>, current: StackState) {
   const saveState = vi.fn().mockResolvedValue('"etag"');
   const deleteState = vi.fn().mockResolvedValue(undefined);
@@ -106,7 +83,6 @@ function makeCtx(mockProviderDelete: ReturnType<typeof vi.fn>, current: StackSta
     ctx: {
       stateBackend: {
         saveState,
-        // go-to-k/cdkd#7710: no create-token ledger.
         loadCreateTokenLedger: vi.fn(async () => null),
         deleteState,
         getState: vi.fn(async () => ({ state: current, etag: 'e' })),
@@ -133,9 +109,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
   });
 
   it('keeps the state row when the interrupt message carries the needle', async () => {
-    // The interrupt error is what `onInterrupted()` builds, with the user's
-    // logical id in it. Pre-fix the substring arm matched `NotFoundException`,
-    // reported the delete a success, and removed a LIVE table from state.
     const interrupt = new InterruptedWaitError(`DynamoDB Table ${NEEDLE_LOGICAL_ID} delete`);
     expect(interrupt.message).toContain('NotFoundException');
 
@@ -150,13 +123,10 @@ describe('an interrupted delete is never read as "already deleted"', () => {
 
     expect(result.deletedCount).toBe(0);
     expect(result.errorCount).toBe(1);
-    // The state row survives, so a re-run still knows about the table.
     expect(deleteState).not.toHaveBeenCalled();
   });
 
   it('...and when the interrupt is WRAPPED, which is the normal shape', async () => {
-    // Every provider catch re-wraps as a `ProvisioningError` threading the
-    // original as `cause` (issue #2040), so the classifier has to walk it.
     const wrapped = new ProvisioningError(
       `Failed to delete DynamoDB table ${NEEDLE_LOGICAL_ID}: interrupted`,
       'AWS::DynamoDB::Table',
@@ -175,17 +145,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
   });
 
   it('keeps the state row for a REGION REFUSAL carrying the needle (issue #2301)', async () => {
-    // The THIRD member of this family, after the final-snapshot failure
-    // (#1352) and the user abort (#2053 / #1952). `CloudControlProvider`'s
-    // pre-flight region check refuses with a message that interpolates the
-    // LOGICAL ID, so the same user-chosen name that defeated the matcher for
-    // an interrupt defeats it for a deliberate refusal — and here the resource
-    // it would drop is not merely live, it is live IN ANOTHER REGION, which is
-    // the orphan the guard exists to prevent.
-    //
-    // The error is produced by the PRODUCTION helpers rather than paraphrased,
-    // so a reworded refusal cannot leave this test fencing a string that no
-    // longer ships.
     let refusal: Error | undefined;
     try {
       assertRegionMatch(
@@ -199,8 +158,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
     } catch (error) {
       refusal = markNonRetryable(error as Error);
     }
-    // Non-vacuity: the refusal really does carry the classifier's needle, via
-    // the logical id it names.
     expect(refusal?.message).toContain('NotFoundException');
 
     const mockProviderDelete = vi.fn().mockRejectedValue(refusal);
@@ -210,8 +167,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
 
     expect(result.deletedCount).toBe(0);
     expect(result.errorCount).toBe(1);
-    // The row SURVIVES — the load-bearing half. An error that is merely logged
-    // while the record is dropped is the failure this fences.
     expect(deleteState).not.toHaveBeenCalled();
     const lastSave = saveState.mock.calls.at(-1);
     expect(lastSave, 'expected the runner to persist the surviving state').toBeDefined();
@@ -219,19 +174,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
   });
 
   it('keeps the state row for an ABANDONED WAIT carrying the needle (issue #3236)', async () => {
-    // The FOURTH member of this family, and the one `isMarkedNonRetryable`
-    // cannot cover: a DELETE abandonment is deliberately left RETRYABLE, since
-    // the whole point is that THIS loop can re-issue an idempotent delete. So
-    // it carries no non-retryable marker and fell straight through to the
-    // substring match below.
-    //
-    // `CloudControlWaitAbandonedError` means cdkd stopped WATCHING a delete
-    // that may still be running — the opposite of already-gone — and its
-    // message interpolates the logical id, so the same needle-bearing name
-    // defeats the matcher here as it does for the three siblings above.
-    //
-    // Built by the PRODUCTION constructor rather than paraphrased, so a
-    // reworded message cannot leave this fencing a string that no longer ships.
     const abandoned = new CloudControlWaitAbandonedError(
       `DELETE of ${NEEDLE_LOGICAL_ID} was accepted by Cloud Control API, but cdkd stopped waiting for it`,
       'AWS::DynamoDB::Table',
@@ -240,8 +182,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
       'DELETE',
       undefined
     );
-    // Non-vacuity, both halves: the message really carries a needle, AND the
-    // error really is retryable — i.e. the pre-existing guards do not cover it.
     expect(abandoned.message).toContain('NotFoundException');
     expect(isMarkedNonRetryable(abandoned)).toBe(false);
 
@@ -259,9 +199,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
   });
 
   it('keeps the state row for a NOT-GONE-marked failure carrying the needle (go-to-k/cdkd#5228)', async () => {
-    // A provider's typed verdict that the failure is not its resource's
-    // not-found (another object's `*NotFound` class). Apart from retryability
-    // by design, so the non-retryable guard does not cover it.
     const notGone = markNotGone(
       new ProvisioningError(
         `Failed to delete ECS cluster ${NEEDLE_LOGICAL_ID}: KeyNotFoundFault`,
@@ -284,9 +221,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
   });
 
   describe('a TRANSIENT failure carrying the needle (go-to-k/cdkd#5228)', () => {
-    // A throttle on a resource whose logical id spells the needle: the
-    // provider marks it not gone, which must neither cost it a retry nor let
-    // the exhausted failure read as "already deleted".
     const throttle = (): Error =>
       new ProvisioningError(
         `Failed to delete ECS cluster ${NEEDLE_LOGICAL_ID}: Rate exceeded`,
@@ -303,8 +237,8 @@ describe('an interrupted delete is never read as "already deleted"', () => {
       const run = runDestroyForStack('TestStack', makeState(NEEDLE_LOGICAL_ID), ctx).finally(() => {
         settled = true;
       });
-      // The retry backoff is 5s, 10s, 20s: step well past it, never near the
-      // minutes-long slow-delete warning.
+      // Step past the 5s/10s/20s retry backoff without reaching the minutes-long slow-delete
+      // warning.
       for (let i = 0; i < 200 && !settled; i++) await vi.advanceTimersByTimeAsync(1_000);
       return { result: await run, mockProviderDelete, deleteState };
     }
@@ -314,7 +248,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
         markNotGone(throttle())
       );
 
-      // 1 attempt + 3 retries: the mark cost no retry.
       expect(mockProviderDelete).toHaveBeenCalledTimes(4);
       expect(result.deletedCount).toBe(0);
       expect(result.errorCount).toBe(1);
@@ -332,8 +265,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
   });
 
   it('INVERTED CONTROL — a genuine not-found IS still read as already deleted', async () => {
-    // The guard must not disable the arm it fences. Without this the first two
-    // cases pass with the whole substring match deleted.
     const mockProviderDelete = vi
       .fn()
       .mockRejectedValue(new Error('Requested resource not found'));
@@ -347,12 +278,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
   });
 
   it('keeps the parent row for a nested child failure whose child id spells the needle (go-to-k/cdkd#1889)', async () => {
-    // `NestedStackProvider.delete` throws this message with the CHILD's
-    // `<parent>~<logicalId>` name in it, marked non-retryable on both arms
-    // (fenced in nested-stack-provider.test.ts). Built by the PRODUCTION
-    // builder, and driven in BOTH polarities: unmarked, the runner really did
-    // read it as "already deleted" and drop the parent's row — the defect —
-    // so the marked arm surviving is the marker's doing.
     const message = nestedStackChildFailureMessage(
       `TestStack~${NEEDLE_LOGICAL_ID}`,
       1,
@@ -378,9 +303,6 @@ describe('an interrupted delete is never read as "already deleted"', () => {
   });
 
   it('INVERTED CONTROL — a needle-named resource with a REAL not-found still passes', async () => {
-    // ...and the guard is on the ERROR TYPE, not on the name: the same logical
-    // id whose name defeated the matcher must still take the already-deleted
-    // arm when AWS really says not found.
     const mockProviderDelete = vi
       .fn()
       .mockRejectedValue(new Error('Requested resource not found'));

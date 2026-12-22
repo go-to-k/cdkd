@@ -7,34 +7,6 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as pipes from 'aws-cdk-lib/aws-pipes';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
-/**
- * Issue #6233: `UpdatePipe` keeps a member it is not sent, so removing an
- * `InputTemplate` used to leave the live input transformer in place.
- *
- * Baseline: SQS -> FIFO SQS pipe with a Lambda enrichment, an
- * `EnrichmentParameters.InputTemplate` and a `TargetParameters.InputTemplate`
- * beside `SqsQueueParameters.MessageGroupId`. `CDKD_TEST_REMOVAL=true` drops the
- * whole `EnrichmentParameters` block and ONLY the target's `InputTemplate`,
- * keeping `MessageGroupId` (the case cdkd used to miss without a warning).
- * `Description` and `Enrichment` are the retained siblings.
- * `CDKD_TEST_REMOVE_ENRICHMENT=true` (from the baseline) removes `Enrichment`
- * TOGETHER with `EnrichmentParameters`, as dropping an enrichment from a CDK
- * app does: the update then carries `Enrichment: ''` beside the
- * `EnrichmentParameters: { InputTemplate: '' }` clear.
- *
- * go-to-k/cdkd#7538: the pipe also declares a customer managed
- * `KmsKeyIdentifier` and an ERROR-level `LogConfiguration` to an in-stack log
- * group. `CDKD_TEST_REMOVAL=true` removes both from the pipe while the key and
- * the log group stay: CloudFormation keeps both live values, so cdkd must too.
- * go-to-k/cdkd#7603, in two steps: `CDKD_TEST_DROP_KEY_PROP=true` removes only
- * the pipe's `KmsKeyIdentifier` (the key is kept, as CloudFormation keeps it)
- * and `CDKD_TEST_RUNNING=true` starts the pipe; `CDKD_TEST_REMOVE_KEY=true`
- * then deletes the key resource while the pipe's template is unchanged. cdkd
- * switches the pipe to the AWS owned key before the key's deletion, where
- * CloudFormation keeps the reference and the pipe stops delivering.
- *
- * The pipe is STOPPED until `CDKD_TEST_RUNNING`.
- */
 export class PipesInputTemplateRemovalStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

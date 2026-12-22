@@ -1,23 +1,4 @@
-/**
- * Codegen: ship every registry type's `insertionOrder: false` array paths into
- * the runtime (go-to-k/cdkd#7271).
- *
- * Reads: tests/fixtures/cfn-registry-unordered-paths.json, written by
- * `scripts/refresh-registry-unordered-paths.ts` (network, weekly).
- *
- * Writes: src/provisioning/unordered-paths-snapshot.generated.ts, read by
- * `CloudControlProvider.getDriftUnorderedPaths`. Each path is rendered in the
- * drift normalizer's spelling (`matchesPathPrefix`, `src/analyzer/drift-normalize.ts`):
- * dotted property names, array elements transparent, and the LEAF-ONLY `[]`
- * suffix, because `insertionOrder` is a property of one array: a list nested
- * in an unordered list's elements keeps its own schema answer.
- *
- * A generated module rather than a runtime JSON read for the reason
- * `gen-property-coverage.ts` gives: `package.json` `files` ships only `dist/`.
- *
- * Usage: node --experimental-strip-types scripts/gen-unordered-paths.ts
- * CI runs it through `vp run gen:all-matrices` and fails on a diff.
- */
+/** A generated module, not a runtime JSON read: package.json `files` ships only `dist/`. */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,14 +8,12 @@ const repoRoot = resolve(dirname(__filename), '..');
 const CAPTURE = resolve(repoRoot, 'tests/fixtures/cfn-registry-unordered-paths.json');
 const OUT_FILE = resolve(repoRoot, 'src/provisioning/unordered-paths-snapshot.generated.ts');
 
-/**
- * A CloudFormation property name, or one of the normalizer's two segment
- * tokens (`<key>` any map key, `<item>` an element of an array of arrays,
- * go-to-k/cdkd#7279): the segments the dotted spelling can carry.
- */
 const SEGMENT = /^(?:[A-Za-z0-9_]+|<key>|<item>)$/;
 
-/** One capture path in the normalizer's leaf-only spelling (`Conditions.Values[]`). */
+/**
+ * Leaf-only `[]`: `insertionOrder` belongs to one array, so nested lists keep their own schema
+ * answer.
+ */
 export function driftPathOf(segments: readonly string[]): string {
   if (segments.length === 0) throw new Error('an unordered path has at least one segment');
   for (const segment of segments) {
@@ -48,7 +27,6 @@ export function driftPathOf(segments: readonly string[]): string {
   return `${segments.join('.')}[]`;
 }
 
-/** Render the generated module from the capture's `types`. Exported for unit tests. */
 export function renderUnorderedPathsSnapshot(
   types: Readonly<Record<string, ReadonlyArray<readonly string[]>>>
 ): string {

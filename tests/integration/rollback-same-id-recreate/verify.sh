@@ -1,53 +1,7 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation for issue #5096: `cdkd rollback` of a
-# replacement that deleted the old resource first and re-created it under the
-# SAME physical id. The classifier used to read such an op as an in-place
-# update (the id did not change), so the rollback called the provider's
-# update(), which cannot change a create-only property: it printed success and
-# wrote the old record while AWS kept the new resource.
-#
-# What this asserts:
-#   PHASE A (the reversal):
-#     A1. Deploy v1: table `<stack>-table` with key `pk`. AWS reports key pk.
-#     A2. Deploy TABLE_KEY=id + INJECT_FAIL under --replace
-#         --force-stateful-recreation --no-rollback: exit NON-ZERO. The premise
-#         is read back, not assumed: AWS reports key `id` under the SAME table
-#         name, and the journal holds the table's op stamped
-#         `oldDeletedBeforeCreate` with an unchanged physical id.
-#     A3. `cdkd rollback --force`: exit 0, and THE POINT: AWS reports key `pk`
-#         again (describe-table), the state record says `pk`, and the journal
-#         is gone. Before the fix AWS kept `id` while state said `pk`.
-#   PHASE B (the refusal):
-#     B1. Deploy LOG_CLASS=INFREQUENT_ACCESS + INJECT_FAIL under the same
-#         flags: exit NON-ZERO. Premise: the log group (fixed name) has the new
-#         class and its log stream exists (re-created with it), and state
-#         records the stream.
-#     B2. `cdkd rollback --force`: exit NON-ZERO with the same-id parent
-#         refusal (reversing would delete the group again, and the stream it
-#         stores). Nothing deleted: the group keeps the new class, the stream
-#         still exists, and the journal is kept.
-#     B3. The remedy the refusal names: `cdkd deploy --replace
-#         --force-stateful-recreation` of the previous template. Exit 0, class
-#         STANDARD, stream present, journal gone.
-#   PHASE C: destroy clean, 0 orphans, sidecars removed.
-#
-# BSD/macOS-portable: no grep -P, no date -d. Integ-exit-code-capture pattern
-# (cmd; rc=$?) so a piped/teed harness can't mask a failure; the script prints
-# an explicit "[verify] PASS" only at the very end.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -68,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -94,7 +47,6 @@ LOG_DIR="$(mktemp -d)"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET} logs=${LOG_DIR}"
 
-# --- Live readbacks. Each is a strict capture: a failed read fails the run. ---
 table_key() { # echoes the live table's partition key name
   aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}" \
     --query 'Table.KeySchema[0].AttributeName' --output text
@@ -143,8 +95,6 @@ cleanup() {
     fi
     aggressive_cleanup
   fi
-  # ALWAYS remove the events / journal / state sidecars so the integ leaves
-  # nothing behind (events deliberately survive destroy).
   echo "[verify] cleanup: remove sidecars"
   aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
   exit "${rc}"
@@ -161,9 +111,6 @@ if [ ! -d node_modules ]; then
   CI=true pnpm install --ignore-workspace
 fi
 
-# ---------------------------------------------------------------------------
-# PHASE A: a same-id delete-first replacement is reversed (issue #5096)
-# ---------------------------------------------------------------------------
 echo "[verify] step A1: deploy ${STACK} v1 (table key pk, log group STANDARD)"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}"
 A1_KEY="$(table_key)"
@@ -230,9 +177,6 @@ if journal_present; then
 fi
 echo "[verify] step A3 ok: live key pk, state agrees, journal gone"
 
-# ---------------------------------------------------------------------------
-# PHASE B: a same-id parent holding a child is refused, then fixed forward
-# ---------------------------------------------------------------------------
 echo "[verify] step B1: deploy LOG_CLASS=INFREQUENT_ACCESS + INJECT_FAIL --replace --force-stateful-recreation --no-rollback (expect FAILURE)"
 set +e
 LOG_CLASS=INFREQUENT_ACCESS INJECT_FAIL=true \
@@ -276,8 +220,6 @@ if [ "${B2_RC}" -eq 0 ]; then
   echo "[verify] FAIL: the rollback exited 0 (expected the same-id parent refusal)"
   exit 1
 fi
-# The parsed marker, and an independent sentinel on the same line so a reworded
-# refusal fails loudly instead of reading as "the refusal did not fire".
 B2_OUT="$(cat "${LOG_DIR}/b2-rollback.log")"
 if ! grep -q 'what AWS stores inside it' <<<"${B2_OUT}"; then
   if grep -q 'Cannot reverse the replacement of' <<<"${B2_OUT}"; then
@@ -334,14 +276,11 @@ if journal_present; then
 fi
 echo "[verify] step B3 ok: class STANDARD, stream present, journal gone"
 
-# ---------------------------------------------------------------------------
-# PHASE C: destroy clean
-# ---------------------------------------------------------------------------
 echo "[verify] step C1: cdkd destroy ${STACK} --force"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
 
 assert_gone "state.json still present after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-# A table can still answer DELETING right after DeleteTable: poll briefly.
+# DynamoDB can still answer DELETING right after DeleteTable, so poll.
 TABLE_GONE=false
 for _ in $(seq 1 30); do
   if gone_probe aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"; then

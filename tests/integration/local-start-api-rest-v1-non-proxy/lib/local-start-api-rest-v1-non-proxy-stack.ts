@@ -7,36 +7,6 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/**
- * Fixture stack for `cdkd local start-api` REST v1 non-AWS_PROXY
- * integrations (#457).
- *
- * Deploys NOTHING — the integ exercises `cdkd local start-api` end-to-
- * end against Docker + the AWS Lambda Node.js base image (which
- * bundles RIE). The test runner verifies that each non-AWS_PROXY
- * integration kind responds correctly when curl'd.
- *
- * Routes exercised:
- *
- *   - `GET /mock-200` — MOCK integration with a request template that
- *     selects `{"statusCode": 200}` and a response template that
- *     returns `{"source":"mock"}`. Asserts cdkd's MOCK dispatcher
- *     (VTL evaluation against an empty input) round-trips correctly.
- *
- *   - `GET /mock-404` — MOCK integration with a request template that
- *     drives the 404 IntegrationResponses[] entry. Asserts status-code
- *     selection on MOCK.
- *
- *   - `GET /http-proxy` — HTTP_PROXY to https://httpbin.org/get. Without
- *     network access in CI sandboxes this typically returns a 502; the
- *     integ tolerates either the upstream 200 response OR the 502.
- *
- *   - `POST /aws-lambda` — AWS (Lambda non-proxy) integration with VTL
- *     request templates that synthesize `{action, name}` from the
- *     request body, invoke the Lambda, and shape the response via VTL
- *     into `{"data": "Hello, <name>"}`. The integ asserts that the
- *     request-side AND response-side VTL both fired.
- */
 export class LocalStartApiRestV1NonProxyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -52,8 +22,6 @@ export class LocalStartApiRestV1NonProxyStack extends cdk.Stack {
       restApiName: 'rest-v1-non-proxy-integ',
     });
 
-    // MOCK 200 — request template selects statusCode 200, response
-    // template returns a literal JSON payload.
     const mock200 = api.root.addResource('mock-200');
     mock200.addMethod(
       'GET',
@@ -75,7 +43,6 @@ export class LocalStartApiRestV1NonProxyStack extends cdk.Stack {
       }
     );
 
-    // MOCK 404 — request template selects statusCode 404.
     const mock404 = api.root.addResource('mock-404');
     mock404.addMethod(
       'GET',
@@ -104,8 +71,6 @@ export class LocalStartApiRestV1NonProxyStack extends cdk.Stack {
       }
     );
 
-    // HTTP_PROXY — public upstream. May 502 in network-isolated CI; the
-    // integ tolerates either a connection error or a 200.
     const httpProxy = api.root.addResource('http-proxy');
     httpProxy.addMethod(
       'GET',
@@ -115,9 +80,6 @@ export class LocalStartApiRestV1NonProxyStack extends cdk.Stack {
       })
     );
 
-    // AWS Lambda non-proxy — request-side VTL synthesizes `{action, name}`
-    // from the request body; response-side VTL wraps `$inputRoot.greeting`
-    // into `{"data": <value>}`.
     const awsLambda = api.root.addResource('aws-lambda');
     awsLambda.addMethod(
       'POST',

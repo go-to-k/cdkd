@@ -1,36 +1,3 @@
-/**
- * Codegen: the `Fn::GetAtt` attribute paths whose VALUE is a credential, per
- * resource type (go-to-k/cdkd#7391).
- *
- * `isSecretValuedAttribute` (`src/utils/stringify.ts`) reads the generated
- * table, so every reader that masks or refuses to reuse a credential (cdkd
- * diff / state display, `cdkd local`, a signal receiver's Metadata, the orphan
- * rewriter) sees an attribute the name rule `isSensitiveAttributeName` cannot
- * (an IVS `StreamKey`, an AppSync `ApiKey`, a Managed Blockchain
- * `BillingToken`).
- *
- * SOURCE: `@aws-cdk/aws-service-spec` (the pinned devDependency
- * `gen-getatt-attributes.ts` reads). Every attribute path whose last name
- * segment matches {@link CREDENTIAL_NAME_PATTERN}, {@link URL_NAME_PATTERN},
- * {@link ONE_TIME_CODE_NAME_PATTERN} or {@link ENROLLMENT_CODE_NAME_PATTERN}
- * (the attribute name, and each struct member of its value), or whose spec
- * documentation matches {@link CREDENTIAL_DOC_PATTERN}, and every free-form
- * map / json value,
- * must carry a reviewed row in
- * `CREDENTIAL_ATTRIBUTE_CLASSIFICATION`; the run THROWS on a path with no row
- * and on a row the spec no longer yields. Every other path needs a row too,
- * unless the frozen baseline ({@link BASELINE_FILE}, go-to-k/cdkd#7838) lists
- * it. CI runs the writer through `gen:all-matrices`, so a spec bump that adds
- * any attribute path fails the build until a human classifies it, and a
- * baseline line the writer dropped fails it until committed.
- *
- * Only the `credential` rows reach the generated module, with `[]` steps
- * dropped: a recorded attribute path does not spell an array index.
- *
- * Usage:
- *   node --experimental-strip-types scripts/gen-credential-attributes.ts          # write the module
- *   node --experimental-strip-types scripts/gen-credential-attributes.ts --check  # fail if it is stale
- */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,63 +19,32 @@ const SPEC_PACKAGE = '@aws-cdk/aws-service-spec';
 const PRINT_WIDTH = 100;
 
 /**
- * A name segment that MAY name a credential. Broad on purpose: every match
- * needs a human row, and a `not` row costs one line, while a narrow pattern
- * lets a credential through unseen. The union of `SECRET_NAME_PATTERN`
- * (`gen-getatt-attributes.ts`) and the terms #7391 lists.
+ * Broad on purpose: a `not` row costs one line, while a narrow pattern lets a credential through
+ * unseen.
  */
 export const CREDENTIAL_NAME_PATTERN =
   /pass|secret|token|key|cred|value|private|auth|cert|signature|connection/i;
 
-/**
- * A name segment for a URL, which may carry its secret in the query or path:
- * an Amplify `WebhookUrl` (`?id=…&token=…`), an EventBridge event source's
- * `WebhookUrl`, a pending OAuth consent link (go-to-k/cdkd#7823). Most such
- * URLs are plain endpoints, so most rows say `not`; a URL is still reviewed
- * one by one, since nothing in the name tells the two apart. `uri` not after
- * `sec` keeps `SecurityGroup*` out.
- */
+/** `(?<!sec)uri` keeps `SecurityGroup*` out. */
 export const URL_NAME_PATTERN = /url|(?<!sec)uri|webhook/i;
 
 /**
- * A name segment for a one-time code: a WorkSpaces Thin Client
- * `ActivationCode` registers a device to the environment (go-to-k/cdkd#7829).
- * Every match needs a row, like the other name arms. `otp` (and `totp` /
- * `hotp`) is matched only as a word: `Otp` / `OTP`, `Totp` / `Hotp` /
- * `TOTP`, a leading lowercase `otp` / `totp` / `hotp`, none followed by a
- * lowercase letter, or a snake_case `_otp_` segment. A case-insensitive `otp`
- * runs across word boundaries in `SnapshotPolicy`, `SpotPrice`, `RootPrefix`,
- * `IoTPolicy` and every other name in the spec that contains it, none of
- * them a code.
+ * `otp` matches only as a word: case-insensitive, it hits `SnapshotPolicy`, `SpotPrice`,
+ * `IoTPolicy` and the like.
  */
 export const ONE_TIME_CODE_NAME_PATTERN =
   /[Aa]ctivation|ACTIVATION|[Pp]asscode|PASSCODE|(?:O(?:tp|TP)|[TH](?:otp|OTP)|^[th]?otp)(?![a-z])|(?:^|_)[th]?otp(?:_|$)/;
 
-/**
- * A name segment for a code that enrolls or pairs a client or device: a
- * registration, enrollment or pairing code (go-to-k/cdkd#7829). Only with
- * `code` after it: `registration` alone names ARNs, ids and states
- * (`RegistrationArn`, `RegistrationState`), and `key` / `token` / `secret`
- * already match {@link CREDENTIAL_NAME_PATTERN}.
- */
+/** Require `code`: `registration` alone names ARNs, ids and states. */
 export const ENROLLMENT_CODE_NAME_PATTERN = /(?:registration|enrol{1,2}ment|pairing)_?code/i;
 
 /**
- * Spec documentation that says the value must be held as a secret ("Treat the
- * URL as a credential", go-to-k/cdkd#7823; "treat it as sensitive", "is
- * confidential", "must be kept secret", "keep your activation code secret",
- * go-to-k/cdkd#7829): such a path needs a row whatever its name. Narrow on
- * purpose: words like "credential", "secret" or "sensitive" alone in a
- * description mostly describe the resource ("the ARN of the secret",
- * "case-sensitive", "sensitive data discovery"), not the value.
+ * Narrow on purpose: bare "secret" / "sensitive" / "credential" mostly describe the resource, not
+ * the value.
  */
 export const CREDENTIAL_DOC_PATTERN =
   /\bas (?:an? )?(?:credential|secret|password|sensitive|confidential)s?\b|\b(?:is|are) (?:an? )?(?:secret|sensitive|confidential)\b|\b(?:kept|keep (?:it|them|(?:this|the|your) (?:\w+ )?\w+)) (?:secret|confidential)\b/i;
 
-/**
- * Whether a path, by its last name segment or its spec documentation, may
- * hold a credential and so needs a reviewed row.
- */
 export function needsCredentialReview(path: string, documentation?: string): boolean {
   const leaf = path.slice(path.lastIndexOf('.') + 1);
   return (
@@ -122,28 +58,16 @@ export function needsCredentialReview(path: string, documentation?: string): boo
 
 export interface DeriveCredentialOptions {
   classification?: ReadonlyMap<string, AttributeClassification>;
-  /** Struct definitions by `$id`; an empty map is a deliberate "no structs". */
   typeDefinitions: ReadonlyMap<string, SpecTypeDefinition>;
-  /**
-   * The frozen unreviewed paths ({@link BASELINE_FILE}). When given, every
-   * path the spec yields needs a row unless it is listed here.
-   */
   baseline?: ReadonlySet<string>;
 }
 
-/** One `Type.path` the spec yields, with its documentation where it has one. */
 interface SpecAttributePath {
   key: string;
   documentation: string | undefined;
-  /** A free-form map / json value (`Type.<map>@path`). */
   opaque: boolean;
 }
 
-/**
- * Every `Type.path` the spec yields: each attribute name, each struct member
- * of its value, and each free-form map / json value; plus the `$ref`s the
- * struct walk could not resolve.
- */
 function walkAttributePaths(
   resources: Iterable<SpecResource>,
   typeDefinitions: ReadonlyMap<string, SpecTypeDefinition>
@@ -178,12 +102,6 @@ function walkAttributePaths(
   return { paths, unresolved: unresolved.sort() };
 }
 
-/**
- * Every `Type.path` {@link needsCredentialReview} names, and every free-form
- * map / json value (`Type.<map>@path`),
- * sorted, plus the `$ref`s the struct walk could not resolve (a walk that saw
- * nothing must fail closed, not pass).
- */
 export function matchedCredentialPaths(
   resources: Iterable<SpecResource>,
   typeDefinitions: ReadonlyMap<string, SpecTypeDefinition>
@@ -191,8 +109,6 @@ export function matchedCredentialPaths(
   const { paths, unresolved } = walkAttributePaths(resources, typeDefinitions);
   const matched = new Set<string>();
   for (const { key, documentation, opaque } of paths) {
-    // A free-form map / json value has keys no name check can see: it needs
-    // a row whatever its name, as in `gen-getatt-attributes.ts`.
     if (opaque || needsCredentialReview(key.slice(key.indexOf('.') + 1), documentation)) {
       matched.add(key);
     }
@@ -200,7 +116,6 @@ export function matchedCredentialPaths(
   return { matched: [...matched].sort(), unresolved };
 }
 
-/** Every `Type.path` the spec yields, matched or not, sorted. */
 export function allAttributePaths(
   resources: Iterable<SpecResource>,
   typeDefinitions: ReadonlyMap<string, SpecTypeDefinition>
@@ -208,16 +123,7 @@ export function allAttributePaths(
   return [...new Set(walkAttributePaths(resources, typeDefinitions).paths.map((p) => p.key))].sort();
 }
 
-/**
- * The ratchet over every other path (go-to-k/cdkd#7838): the name and
- * documentation arms miss a secret with a plain name and a silent doc (an
- * Amplify `WebhookUrl`, a Thin Client `ActivationCode`), so every path a spec
- * bump adds needs a reviewed row whatever its name. The paths no one had
- * reviewed when the ratchet landed are frozen here, one type per header line
- * with its paths indented under it. The writer only drops lines from it (a
- * path the spec no longer yields, or one a row now classifies); it never adds
- * one, and the unit test fails on a version that grew.
- */
+/** Shrink-only: the writer drops lines and never adds one. */
 export const BASELINE_FILE = resolve(
   repoRoot,
   'scripts/credential-attribute-unreviewed-baseline.txt'
@@ -229,7 +135,6 @@ const BASELINE_HEADER = [
   "# scripts/credential-attribute-classification.ts saying 'credential' or 'not', and why.",
 ];
 
-/** Read the baseline file's `Type.path` keys, refusing a shape it would not write. */
 export function parseBaseline(text: string): Set<string> {
   const keys = new Set<string>();
   let type: string | undefined;
@@ -255,7 +160,6 @@ export function parseBaseline(text: string): Set<string> {
   return keys;
 }
 
-/** Render `Type.path` keys as the baseline file (sorted, grouped by type). */
 export function renderBaseline(keys: Iterable<string>): string {
   const byType = new Map<string, string[]>();
   for (const key of [...new Set(keys)].sort()) {
@@ -270,10 +174,6 @@ export function renderBaseline(keys: Iterable<string>): string {
   return `${lines.join('\n')}\n`;
 }
 
-/**
- * Split the baseline against the spec: `stale` entries (the spec no longer
- * yields the path, or a row now classifies it) and the `kept` rest.
- */
 export function reconcileBaseline(
   allPaths: readonly string[],
   classification: ReadonlyMap<string, AttributeClassification>,
@@ -286,25 +186,15 @@ export function reconcileBaseline(
   return { stale, kept };
 }
 
-/** Split a `Type.path` key at the first `.` (a type name has none). */
 function splitKey(key: string): { type: string; path: string } {
   const dot = key.indexOf('.');
   return { type: key.slice(0, dot), path: key.slice(dot + 1) };
 }
 
-/**
- * Derive `type -> sorted credential paths` (`[]` steps dropped). Throws on a
- * matching path with no classification row, on any other path with neither a
- * row nor a baseline entry (when a baseline is given), on a row the spec no longer
- * yields, on an unresolved struct `$ref`, and on a credential path through a
- * map (`{}`), whose recorded key no fixed path can name.
- */
 export function deriveCredentialAttributes(
   specResources: Iterable<SpecResource>,
   options: DeriveCredentialOptions
 ): Map<string, string[]> {
-  // Walked twice (matched paths, then every path): a one-shot iterable must not
-  // come up empty the second time.
   const resources = [...specResources];
   const classification = options.classification ?? CREDENTIAL_ATTRIBUTE_CLASSIFICATION;
   const { matched, unresolved } = matchedCredentialPaths(resources, options.typeDefinitions);
@@ -362,11 +252,6 @@ function quote(value: string): string {
   return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 }
 
-/**
- * Render the module, laid out the way the repo formatter does (one line per
- * type when it fits, one path per line otherwise), so `vp fmt` leaves it
- * unchanged and `--check` can compare bytes.
- */
 export function renderCredentialAttributesModule(
   table: ReadonlyMap<string, readonly string[]>,
   specVersion: string
@@ -412,11 +297,6 @@ function writeAtomic(file: string, content: string): void {
   renameSync(tmp, file);
 }
 
-/**
- * One run over a spec and the committed baseline text: the module, the
- * baseline with its stale entries dropped, and those entries. Throws where
- * {@link deriveCredentialAttributes} does, with the baseline applied.
- */
 export function generate(
   spec: {
     resources: readonly SpecResource[];
@@ -451,8 +331,8 @@ export function generate(
 }
 
 function main(): void {
-  // A missing baseline fails closed (readFileSync throws): rebuilding it from
-  // the spec would freeze every path a bump added as "reviewed".
+  // A missing baseline must fail: rebuilding it from the spec would freeze newly added paths as
+  // accepted.
   const spec = loadSpec();
   const { version } = spec;
   const { table, rendered, renderedBaseline, stale, kept } = generate(

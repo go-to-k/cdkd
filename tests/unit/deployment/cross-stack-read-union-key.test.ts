@@ -2,18 +2,6 @@ import { describe, it, expect } from 'vite-plus/test';
 import { crossStackReadsForPartialSave } from '../../../src/deployment/deploy-engine.js';
 import type { StackState } from '../../../src/types/state.js';
 
-/**
- * The cross-stack read union keys each entry by an INJECTIVE encoding of its
- * (source stack, region, name) triple (go-to-k/cdkd#3496).
- *
- * `state.imports` is what `cdkd destroy` refuses a destroy on, and the union
- * keeps one entry per key. The previous record reaches it through `parseState`,
- * which only casts, so nothing guarantees a half is free of the NUL the key
- * used to be joined with. Two DISTINCT entries whose separated keys coincide
- * made the union drop the second one: a strong reference silently gone from
- * the destroy guard's input. The pairs below are exactly such collisions under
- * the old `a<NUL>b<NUL>c` spelling.
- */
 const NUL = String.fromCharCode(0);
 const identity = (name: string): string => name;
 
@@ -33,7 +21,6 @@ describe('crossStackReadsForPartialSave keys the union injectively (go-to-k/cdkd
   it('keeps two distinct imports whose NUL-separated keys would coincide', () => {
     const first = { sourceStack: 'A', sourceRegion: 'us-east-1', exportName: `x${NUL}Y` };
     const second = { sourceStack: `A${NUL}us-east-1`, sourceRegion: 'x', exportName: 'Y' };
-    // The collision the old key had, spelled out: both join to one string.
     expect([first.sourceStack, first.sourceRegion, first.exportName].join(NUL)).toBe(
       [second.sourceStack, second.sourceRegion, second.exportName].join(NUL)
     );
@@ -73,7 +60,6 @@ describe('crossStackReadsForPartialSave keys the union injectively (go-to-k/cdkd
       identity
     );
 
-    // First-seen wins, so the stored spelling survives.
     expect(result.imports).toEqual([stored]);
   });
 });

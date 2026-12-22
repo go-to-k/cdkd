@@ -4,21 +4,9 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import type { Construct } from 'constructs';
 
 /**
+ * `ApplyImmediately` is unwired in the SDK provider, so it routes the replica and SQL Server
+ * instance to Cloud Control.
  * covers: AWS::RDS::DBInstance
- *
- * Cloud Control updates of DB instances (#8748, #8749). `ApplyImmediately`,
- * which cdkd's SDK provider does not wire, routes the replica and the SQL
- * Server instance to Cloud Control; the source stays on the SDK route.
- *
- * `CDKD_TEST_REMOVAL=true`:
- *  - Replica: a tag changes. Before #8749 every Cloud Control update of a read
- *    replica re-sent its unchanged `SourceDBInstanceIdentifier`, which the RDS
- *    handler refused ("Resource is immutable").
- *  - Sql: `AdditionalStorageVolumes` is removed. The handler deletes the volume
- *    and then fails `ResourceConflict` while the instance backs up; before
- *    #8748 cdkd surfaced that and its rollback re-added the volume. The
- *    unchanged `MasterUserPassword` is no longer re-sent, so RDS does not reset
- *    the master credentials.
  */
 export class CcRdsInstanceUpdatesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -88,8 +76,8 @@ export class CcRdsInstanceUpdatesStack extends cdk.Stack {
     });
     replica.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // SQL Server Standard Edition on db.m6i.large: the smallest engine and class
-    // that takes additional storage volumes (rds-dbinstance-additional-storage-volumes).
+    // SQL Server SE on db.m6i.large is the smallest engine and class that takes additional storage
+    // volumes.
     const sql = new cdk.CfnResource(this, 'Sql', {
       type: 'AWS::RDS::DBInstance',
       properties: {
@@ -101,8 +89,8 @@ export class CcRdsInstanceUpdatesStack extends cdk.Stack {
         MasterUsername: 'cdkdadmin',
         MasterUserPassword: secret.secretValue.unsafeUnwrap(),
         ApplyImmediately: true,
-        // The volume removal's pre-delete backup keeps the instance busy: the
-        // handler's ResourceConflict comes from it.
+        // Keeps a pre-delete backup on volume removal, which causes the handler's ResourceConflict
+        // under test.
         BackupRetentionPeriod: 1,
         ...network,
         ...(!removal && {

@@ -10,47 +10,24 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 export const STREAM_NAME = 'CdkdFirehoseMsk5636';
 export const CLUSTER_NAME = 'cdkd-firehose-msk-5636';
 export const TOPIC_NAME = 'cdkd-5636-events';
-/** The VPC's Name tag, how verify.sh's cleanup finds a VPC no state recorded. */
 export const VPC_NAME = 'cdkd-firehose-msk-5636';
 /** IAM is global: the region suffix keeps runs in two regions apart. */
 export const ROLE_NAME_PREFIX = 'CdkdFirehoseMsk5636Role';
 /**
- * 2026-01-01T00:00:00Z as a string of epoch MILLISECONDS, the one spelling
- * CloudFormation reads (an ISO 8601 date is refused with `For input string`,
- * and `1761955200` reached Firehose as 1970-01-21; measured 2026-11-03).
+ * Epoch MILLISECONDS as a string: CloudFormation refuses ISO 8601, and a seconds value lands in
+ * 1970.
  */
 export const READ_FROM_TIMESTAMP = '1767225600000';
 
 /**
- * Firehose `MSKSourceConfiguration` on the SDK route (issue #5636).
- *
+ * No topic is created: MSK topic APIs refuse a serverless cluster, and the stream reaches ACTIVE
+ * without one.
  * covers: AWS::KinesisFirehose::DeliveryStream
  * covers: AWS::MSK::ServerlessCluster
  * covers: AWS::MSK::ClusterPolicy
  * covers: AWS::EC2::VPC
  * covers: AWS::EC2::Subnet
  * covers: AWS::EC2::SecurityGroup
- *
- * Before the fix the property was not in the provider's `handledProperties`,
- * so the stream routed through Cloud Control (recorded `provisionedBy:
- * "cc-api"`). The SDK route now sends it, `ReadFromTimestamp` converted from
- * epoch milliseconds to the SDK's `Date`.
- *
- * Mode list (`CDKD_TEST_UPDATE`): '' (phase 1) | 'true' (phase 2: a stream tag
- * added, an in-place `TagDeliveryStream`; the create-only MSK block is
- * unchanged and must not be sent or replace the stream).
- *
- * The cluster is MSK SERVERLESS (IAM auth only): it reaches ACTIVE in about two
- * minutes where a provisioned one takes 20-40. No topic is created: MSK's topic
- * APIs refuse a serverless cluster, and Firehose does not need the topic to
- * exist for the stream to reach ACTIVE (measured 2026-11-03: a PRIVATE
- * stream on a fresh serverless cluster with no topic went ACTIVE in ~2.5 min).
- * No record is ever put. The cluster policy lets the Firehose service reach the
- * cluster privately, as Firehose's MSK source docs require; the stream waits
- * for it.
- *
- * The VPC has two isolated subnets and no route out: MSK places its own
- * endpoint network interfaces there, and nothing else needs one.
  */
 export class FirehoseMskSourceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

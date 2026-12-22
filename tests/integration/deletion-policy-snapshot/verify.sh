@@ -1,46 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh - DeletionPolicy: Snapshot integ (issue #1352).
-#
-# CloudFormation creates a final snapshot BEFORE deleting a resource whose
-# DeletionPolicy is Snapshot; cdkd historically plain-deleted (live-A/B
-# confirmed data loss). This fixture proves BOTH cdkd delete paths now honor
-# the policy on the cheapest Snapshot-capable type (AWS::EC2::Volume,
-# CC-API-routed → the engine-side pre-delete CreateSnapshot+wait):
-#
-#   Phase 1: deploy two 1 GiB gp3 volumes, both DeletionPolicy: Snapshot.
-#   Phase 2: redeploy with CDKD_TEST_UPDATE=true (VolumeRemove dropped from
-#            the template) — the DEPLOY ENGINE's DELETE branch must create a
-#            completed, tagged final snapshot before deleting the volume.
-#   Phase 2b: redeploy with CDKD_TEST_REPLACE=true (VolumeKeep moves to a
-#            different AZ — an immutable property, issue #1356) — the
-#            REPLACEMENT's delete of the OLD volume must honor
-#            UpdateReplacePolicy: Snapshot (issue #1357). EC2 Volume is a
-#            stateful type, so the deploy needs --force-stateful-recreation.
-#   Phase 3a: take a tagged, COMPLETED `cdkd:final-snapshot-of` snapshot of
-#            the replacement VolumeKeep by hand, standing in for an older
-#            destroy attempt whose delete failed (issue #6473).
-#   Phase 3: cdkd destroy — the DESTROY RUNNER must do the same for the
-#            replacement VolumeKeep, taking a NEW snapshot rather than reusing
-#            phase 3a's, which it leaves untouched; state file gone afterwards.
-#   Phase 4: delete the four snapshots (test artifacts; a real user would keep
-#            them) and verify zero orphans.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -72,11 +32,8 @@ IDS_FILE="/tmp/cdkd-integ-deletion-policy-snapshot-ids"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# snapshot_id_for <volume-id> — first cdkd-tagged snapshot of the volume, or
-# empty when none exists (`--query` returns the literal None on an empty
-# result set; a filtered describe never not-founds). Deliberately strict: a
-# real probe failure (throttle, auth) aborts the run instead of reading as
-# "no snapshot" (in cleanup the surrounding `set +eu` keeps it best-effort).
+# A probe failure must return 1, never read as "no snapshot". An empty result is the literal
+# `None` from `--query`.
 snapshot_id_for() {
   local id
   id=$(aws ec2 describe-snapshots --owner-ids self --region "${REGION}" \
@@ -86,8 +43,6 @@ snapshot_id_for() {
   printf '%s' "${id}"
 }
 
-# snapshot_ids_for <volume-id> — EVERY cdkd-tagged snapshot of the volume,
-# one per line (phase 3a leaves two on the replacement VolumeKeep).
 snapshot_ids_for() {
   aws ec2 describe-snapshots --owner-ids self --region "${REGION}" \
     --filters "Name=volume-id,Values=$1" "Name=tag-key,Values=cdkd:final-snapshot-of" \
@@ -97,9 +52,8 @@ snapshot_ids_for() {
 cleanup() {
   echo "==> Cleanup: dropping any leftover snapshots + volumes + state"
   set +eu
-  # Recorded volume ids from this (or a previous failed) run — snapshots
-  # outlive their volumes, so the sweep is keyed on the recorded ids, never
-  # on a broad tag scan that could touch a parallel session's snapshots.
+  # Sweep only recorded volume ids, never a broad tag scan: a parallel session's snapshots must
+  # survive.
   if [ -f "${IDS_FILE}" ]; then
     while read -r vol_id; do
       [ -n "${vol_id}" ] || continue
@@ -109,7 +63,6 @@ cleanup() {
       done
     done < "${IDS_FILE}"
   fi
-  # Volumes by this fixture's tags (survive a failed run without state).
   for tag in deletion-policy-snapshot-keep deletion-policy-snapshot-remove; do
     for vol_id in $(aws ec2 describe-volumes --region "${REGION}" \
       --filters "Name=tag:cdkd-integ,Values=${tag}" \
@@ -150,16 +103,13 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy (two Snapshot-policy volumes)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
 
-# `deleting` / `deleted` excluded for the same reason as phase 2b below: the
-# pre-run cleanup's `delete-volume` is async and a just-deleted leftover keeps
-# showing up in describe-volumes for a while.
+# `delete-volume` is async: exclude `deleting`/`deleted`, or a pre-run leftover can be picked.
 VOL_KEEP_ID=$(aws ec2 describe-volumes --region "${REGION}" \
   --filters "Name=tag:cdkd-integ,Values=deletion-policy-snapshot-keep" \
   --query "Volumes[?State!='deleting' && State!='deleted'].VolumeId | [0]" --output text)
@@ -174,7 +124,6 @@ fi
 printf '%s\n%s\n' "${VOL_KEEP_ID}" "${VOL_REMOVE_ID}" > "${IDS_FILE}"
 echo "    VolumeKeep=${VOL_KEEP_ID} VolumeRemove=${VOL_REMOVE_ID}"
 
-# --- Phase 2: template-removal redeploy (deploy engine DELETE branch) -------
 echo "==> Phase 2: redeploy with VolumeRemove dropped (engine DELETE path)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -197,11 +146,6 @@ if [ "${SNAP_REMOVE_STATE}" != "completed" ]; then
 fi
 echo "    engine path OK: ${SNAP_REMOVE_ID} completed for ${VOL_REMOVE_ID}"
 
-# --- Phase 2b: AZ flip → replacement (engine create-first cleanup delete) ----
-# `AvailabilityZone` is immutable on an EBS volume. Without the issue #1356
-# classification cdkd attempted an in-place UPDATE here and AWS rejected the
-# deploy ("Volume properties other than AutoEnableIO, type, size, and IOPS
-# cannot be updated"), which is why this phase could not exist before.
 echo "==> Phase 2b: redeploy with VolumeKeep in another AZ (replacement path)"
 CDKD_TEST_UPDATE=true CDKD_TEST_REPLACE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -209,10 +153,6 @@ CDKD_TEST_UPDATE=true CDKD_TEST_REPLACE=true node "${LOCAL_DIST}" deploy "${STAC
   --force-stateful-recreation \
   --yes
 
-# The replacement volume carries the same fixture tag; identify it as the one
-# that is NOT the original physical id. `deleting` / `deleted` are excluded so
-# the pre-run cleanup's async `delete-volume` (or a crashed prior run's
-# leftover) cannot be picked instead of the live replacement.
 VOL_KEEP_NEW_ID=$(aws ec2 describe-volumes --region "${REGION}" \
   --filters "Name=tag:cdkd-integ,Values=deletion-policy-snapshot-keep" \
   --query "Volumes[?VolumeId!='${VOL_KEEP_ID}' && State!='deleting' && State!='deleted'].VolumeId | [0]" \
@@ -238,10 +178,8 @@ if [ "${SNAP_REPLACE_STATE}" != "completed" ]; then
   exit 1
 fi
 
-# The replacement must actually have landed in the other AZ (proves the AZ
-# change reached AWS rather than being silently dropped). cdkd resolves
-# Fn::GetAZs as the available zone names SORTED (see the resolver's
-# getAvailabilityZones), so index 1 is the second name alphabetically.
+# cdkd resolves Fn::GetAZs as the available zone names sorted, so index 1 is the second
+# alphabetically.
 EXPECTED_NEW_AZ=$(aws ec2 describe-availability-zones --region "${REGION}" \
   --filters "Name=region-name,Values=${REGION}" "Name=state,Values=available" \
   --query "sort(AvailabilityZones[].ZoneName)[1]" --output text)
@@ -253,10 +191,6 @@ if [ "${NEW_VOL_AZ}" != "${EXPECTED_NEW_AZ}" ]; then
 fi
 echo "    replacement path OK: ${SNAP_REPLACE_ID} completed for ${VOL_KEEP_ID}; new volume ${VOL_KEEP_NEW_ID} in ${NEW_VOL_AZ}"
 
-# --- Phase 3a: a completed snapshot from an "older attempt" (issue #6473) ---
-# The tag cdkd's reuse probe reads. A destroy whose delete failed after its
-# snapshot completed leaves exactly this; the volume may take writes since, so
-# the next destroy must take a fresh snapshot, not stand this one in.
 echo "==> Phase 3a: pre-made completed cdkd-tagged snapshot of ${VOL_KEEP_NEW_ID}"
 SNAP_STALE_ID=$(aws ec2 create-snapshot --volume-id "${VOL_KEEP_NEW_ID}" --region "${REGION}" \
   --description "cdkd integ: stale final snapshot stand-in (issue #6473)" \
@@ -271,7 +205,6 @@ SNAP_STALE_START=$(aws ec2 describe-snapshots --snapshot-ids "${SNAP_STALE_ID}" 
   --region "${REGION}" --query 'Snapshots[0].StartTime' --output text)
 echo "    pre-made ${SNAP_STALE_ID} completed (started ${SNAP_STALE_START})"
 
-# --- Phase 3: destroy (destroy-runner path) ---------------------------------
 echo "==> Phase 3: cdkd destroy (runner final-snapshot path)"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -281,7 +214,6 @@ node "${LOCAL_DIST}" destroy "${STACK}" \
 assert_gone "VolumeKeep still exists after destroy" \
   aws ec2 describe-volumes --volume-ids "${VOL_KEEP_NEW_ID}" --region "${REGION}"
 
-# The destroy's own snapshot: the tagged one that is NOT phase 3a's.
 SNAP_KEEP_ID=$(aws ec2 describe-snapshots --owner-ids self --region "${REGION}" \
   --filters "Name=volume-id,Values=${VOL_KEEP_NEW_ID}" "Name=tag-key,Values=cdkd:final-snapshot-of" \
   --query "Snapshots[?SnapshotId!='${SNAP_STALE_ID}'].SnapshotId | [0]" --output text)
@@ -290,8 +222,7 @@ if [ -z "${SNAP_KEEP_ID}" ]; then
   echo "FAIL: destroy took no NEW final snapshot of ${VOL_KEEP_NEW_ID}: it reused the older completed ${SNAP_STALE_ID} (issue #6473), or ignored DeletionPolicy: Snapshot on the destroy-runner path" >&2
   exit 1
 fi
-# Phase 3a's snapshot is left as it was: still there, completed, same start,
-# still tagged. `|| true` so a deleted snapshot reaches the FAIL line below.
+# `|| true` so a deleted snapshot reaches the FAIL line below.
 SNAP_STALE_AFTER=$(aws ec2 describe-snapshots --snapshot-ids "${SNAP_STALE_ID}" \
   --region "${REGION}" \
   --query "Snapshots[0].[State,StartTime,Tags[?Key=='cdkd:final-snapshot-of'].Value | [0]]" \
@@ -310,10 +241,6 @@ if [ "${SNAP_KEEP_STATE}" != "completed" ]; then
 fi
 echo "    runner path OK: ${SNAP_KEEP_ID} completed for ${VOL_KEEP_NEW_ID}"
 
-# Issue #3455: all three deletes (engine DELETE, replacement, runner) must use
-# EC2 `DeleteVolume`, never a Cloud Control `DeleteResource`, whose registry
-# handler was seen snapshotting the volume on its own and then hanging. The
-# DELETE request list (kept 7 days) is the direct read of which route ran.
 if ! CC_DELETES=$(aws cloudcontrol list-resource-requests --region "${REGION}" \
   --resource-request-status-filter Operations=DELETE \
   --query 'ResourceRequestStatusSummaries[].Identifier' --output text); then
@@ -321,8 +248,7 @@ if ! CC_DELETES=$(aws cloudcontrol list-resource-requests --region "${REGION}" \
   exit 1
 fi
 for vol in "${VOL_REMOVE_ID}" "${VOL_KEEP_ID}" "${VOL_KEEP_NEW_ID}"; do
-  # No `-q`: grep exiting at the first match SIGPIPEs the upstream on a large
-  # listing, and pipefail would then read the HIT as a miss.
+  # No `-q`: an early grep exit SIGPIPEs upstream, and pipefail then reads the hit as a miss.
   if printf '%s\n' "${CC_DELETES}" | tr '\t' '\n' | grep -xF "${vol}" >/dev/null; then
     echo "FAIL: ${vol} was deleted through Cloud Control DeleteResource — expected EC2 DeleteVolume (issue #3455)" >&2
     exit 1
@@ -333,11 +259,9 @@ echo "    delete route OK: no Cloud Control DeleteResource for any of the three 
 assert_gone "state file still present after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
-# --- Phase 4: artifact cleanup + zero-orphan verification -------------------
 echo "==> Phase 4: deleting the four snapshots (test artifacts)"
-# Delete all four FIRST, then assert all four gone: DescribeSnapshots is
-# eventually consistent and can still return a snapshot immediately after its
-# DeleteSnapshot, which `gone_probe` would hard-FAIL on.
+# Delete all first, then assert: DescribeSnapshots is eventually consistent and `gone_probe` would
+# hard-fail.
 for snap in "${SNAP_REMOVE_ID}" "${SNAP_REPLACE_ID}" "${SNAP_KEEP_ID}" "${SNAP_STALE_ID}"; do
   aws ec2 delete-snapshot --snapshot-id "${snap}" --region "${REGION}"
 done

@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd AWS::KinesisVideo::Stream and AWS::KinesisVideo::SignalingChannel
-# update and drift revert without `Tags` (issue #7798).
-#
-# Neither type has an SDK provider, so both go through Cloud Control, whose read
-# model for an untagged resource carries `"Tags": []`. Cloud Control applies the
-# update patch on top of that model and its own model validation refuses the
-# merged model (`#/Tags: expected minimum item count: 1, found: 0`), on
-# `cdkd deploy` and on `cdkd drift --revert` alike. cdkd now adds `remove /Tags`
-# (`src/provisioning/cc-read-back-empty-keys.ts`).
-#
-# Phases:
-#   1. Deploy a stream (24 h retention) and a signaling channel (TTL 60 s), both
-#      without tags. Assert: state records both on the Cloud Control route, AWS
-#      reports the template's values, and the premise holds: the Cloud Control
-#      read model carries `Tags: []`.
-#   2. UPDATE (CDKD_TEST_UPDATE=true: retention 48 h, TTL 120 s). Assert both
-#      reached AWS and neither was replaced (same ARN, same creation time).
-#   3. Change both out of band (retention 36 h, TTL 90 s). Assert `cdkd drift`
-#      reports both, then `cdkd drift --revert` restores 48 h / 120 s, replaces
-#      nothing, and a second drift no longer reports either.
-#   4. Destroy. Assert both resources and the state file are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,10 +22,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 . ../revert-identity.sh
 export AWS_PAGER=""
 export AWS_CLI_AUTO_PROMPT=off
@@ -89,9 +54,6 @@ cleanup() {
     rm -f "${REVERT_DIR}"/revert.*
     rmdir "${REVERT_DIR}" 2>/dev/null
   fi
-  # `state destroy` throws when there is no state, as before any run and after a
-  # PASS, so its failure means something only for a state that exists. Anything
-  # but a clean not-found counts as existing: keeping a record costs nothing.
   STATE_LEFT=0
   if [ -n "${STATE_BUCKET:-}" ]; then
     if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
@@ -104,14 +66,9 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded them leaves resources nothing
-  # here knows, and both names start with the stack. The account is shared and
-  # a peer may be running this fixture, so only this run's own teardown deletes
-  # by name: before the run, a match is reported and stops it.
   LEFT_BY_PREFIX=""
   case "${STACK}" in
     CdkdKinesisVideo?*)
-      # DeleteStream is asynchronous: a DELETING stream is already gone for this sweep.
       STREAM_ROW="$(aws kinesisvideo describe-stream --stream-name "${STREAM_NAME}" --region "${REGION}" \
         --query '[StreamInfo.Status, StreamInfo.StreamARN, StreamInfo.Version]' --output text 2>/dev/null)"
       if [ -n "${STREAM_ROW}" ] && [ "$(printf '%s' "${STREAM_ROW}" | cut -f1)" != "DELETING" ]; then
@@ -137,7 +94,6 @@ cleanup() {
       echo "WARN: teardown sweep refused: STACK='${STACK}' does not match CdkdKinesisVideo?*" >&2
       ;;
   esac
-  # The state is the only record of what a failed `state destroy` left behind.
   if [ "${STATE_LEFT}" = "1" ]; then
     echo "WARN: state destroy failed: s3://${STATE_BUCKET:-}/${STATE_KEY} is kept, and resources of ${STACK} may remain" >&2
   fi
@@ -162,7 +118,7 @@ echo "==> Installing fixture deps"
 echo "==> Pre-run cleanup"
 PRE_RUN=1
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
+# Create after the pre-run cleanup, which removes it.
 REVERT_DIR="$(mktemp -d)"
 REVERT_PFX="${REVERT_DIR}/revert"
 PRE_RUN=0
@@ -179,7 +135,6 @@ channel_field() { # usage: channel_field <query under ChannelInfo>; strict, no f
   aws kinesisvideo describe-signaling-channel --channel-name "${CHANNEL_NAME}" --region "${REGION}" \
     --query "ChannelInfo.$1" --output text
 }
-# The premise: without it the updates below would pass on a tree without the fix.
 assert_empty_tags_premise() { # $1 = phase label
   local type id model premise
   for pair in "AWS::KinesisVideo::Stream:${STREAM_LOGICAL}" "AWS::KinesisVideo::SignalingChannel:${CHANNEL_LOGICAL}"; do
@@ -195,7 +150,6 @@ assert_empty_tags_premise() { # $1 = phase label
   done
 }
 
-# --- Phase 1: deploy without tags -------------------------------------------
 echo "==> Phase 1: deploy (a stream and a signaling channel without tags)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -218,7 +172,6 @@ CHANNEL_CREATED="$(channel_field CreationTime)"
 echo "    ${STREAM_NAME} (24 h) and ${CHANNEL_NAME} (TTL 60 s) created via cc-api"
 assert_empty_tags_premise "after the create"
 
-# --- Phase 2: in-place UPDATE through Cloud Control -------------------------
 echo "==> Phase 2: update (retention 48 h, TTL 120 s)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -247,7 +200,6 @@ fi
 [ "$(channel_field SingleMasterConfiguration.MessageTtlSeconds)" = "120" ] ||
   { echo "FAIL: channel TTL changed after refusal" >&2; exit 1; }
 
-# --- Phase 3: out-of-band change, drift, revert -----------------------------
 echo "==> Phase 3: change both out of band (retention 36 h, TTL 90 s), then drift --revert"
 aws kinesisvideo update-data-retention --region "${REGION}" --stream-name "${STREAM_NAME}" \
   --current-version "$(stream_field Version)" --operation DECREASE_DATA_RETENTION \
@@ -295,17 +247,13 @@ if grep -qE "~ (${STREAM_LOGICAL} \(AWS::KinesisVideo::Stream\)|${CHANNEL_LOGICA
   echo "FAIL: a resource still reports drift after drift --revert" >&2
   exit 1
 fi
-# Sentinel: the report must have run and named the stack, or the absence above
-# proves nothing.
 grep -qF "${STACK}" "${DRIFT_OUT}" ||
   { cat "${DRIFT_OUT}"; echo "FAIL: the drift after the revert printed no report for ${STACK}" >&2; exit 1; }
 echo "    drift --revert restored 48 h / TTL 120 s; drift no longer reports either"
 
-# --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# Both deletes are asynchronous: wait out DELETING (bounded) before the strict probe.
 status_or_gone() { # usage: status_or_gone <query> aws ...; prints the status, GONE on not-found, FAILs otherwise
   local q="$1" out
   shift

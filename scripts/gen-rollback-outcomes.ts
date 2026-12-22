@@ -1,42 +1,3 @@
-/**
- * Codegen + CI critic: the table of every rollback replay outcome
- * (go-to-k/cdkd#7313).
- *
- * THE CLASS THIS GUARDS
- * ---------------------
- * After an automatic rollback or `cdkd rollback`, the stack's record (or its
- * journal) did not describe what AWS holds, so the next command acted on a
- * wrong premise: #6375, #7071, #7233, #7310, each fixed alone. The rows of
- * `scripts/rollback-outcomes.ts` say, per outcome, what the replay leaves in
- * the record and what both callers do with the journal;
- * `tests/unit/deployment/rollback-outcome-invariant.test.ts` runs every row
- * against a fake AWS and fails when the replay disagrees with its row, or
- * leaves a record that does not match AWS with no journal behind it.
- *
- * WHAT THIS SCRIPT CHECKS (offline, TypeScript AST)
- * -------------------------------------------------
- *   - gap          — a member of `RollbackActionKind` / `FailedOpActionKind`
- *                    (`src/deployment/rollback-executor/types.ts`) with no row;
- *   - stale        — a row that names no member and no cross outcome;
- *   - undispatched — a member with no `case '<kind>':` in its replay's
- *                    dispatch (`replay-single.ts` / `replay-failed.ts`),
- *                    so the row describes an arm that is not there;
- *   - result field — a field of `RollbackReplayResult` / `FailedOpReplayResult` /
- *                    `PerformRollbackResult` (the automatic rollback's)
- *                    with no `RESULT_FIELDS` line, or a line naming no field:
- *                    a new counter is how a new outcome reaches the journal;
- *   - stale file   — `docs/_generated/rollback-outcomes.{json,md}` is not what
- *                    this script writes.
- *
- * BOUNDS
- * ------
- * A new branch INSIDE an existing arm (a new way `revert` can end) adds no
- * member, no case and no result field, so this script cannot see it; the
- * invariant test sees it only when the arm's scenario reaches it. The
- * callers' journal rules are modelled in the invariant test, which fences
- * them against the callers' source.
- */
-
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,19 +22,16 @@ export const OUT_MD = resolve(repoRoot, 'docs/_generated/rollback-outcomes.md');
 
 const EXECUTOR = 'src/deployment/rollback-executor';
 export const TYPES_FILE = `${EXECUTOR}/types.ts`;
-/** Where each union's members are dispatched. */
 export const DISPATCH: Record<'completed' | 'failed', { union: string; file: string }> = {
   completed: { union: 'RollbackActionKind', file: `${EXECUTOR}/replay-single.ts` },
   failed: { union: 'FailedOpActionKind', file: `${EXECUTOR}/replay-failed.ts` },
 };
-/** The result types the callers read their journal decision from. */
 export const RESULT_INTERFACES: ReadonlyArray<{ file: string; name: string }> = [
   { file: TYPES_FILE, name: 'RollbackReplayResult' },
   { file: TYPES_FILE, name: 'FailedOpReplayResult' },
   { file: 'src/deployment/deploy-engine/rollback/perform.ts', name: 'PerformRollbackResult' },
 ];
 
-/** Reads a repo file; injectable so the unit test runs on fixtures. */
 export type SourceHost = (repoPath: string) => string;
 const diskHost: SourceHost = (p) => readFileSync(resolve(repoRoot, p), 'utf8');
 
@@ -81,7 +39,6 @@ function parse(host: SourceHost, path: string): ts.SourceFile {
   return ts.createSourceFile(path, host(path), ts.ScriptTarget.Latest, true);
 }
 
-/** The string-literal members of `export type <name> = 'a' | 'b' ...`. */
 export function unionMembers(sf: ts.SourceFile, name: string): string[] | undefined {
   for (const st of sf.statements) {
     if (!ts.isTypeAliasDeclaration(st) || st.name.text !== name) continue;
@@ -97,7 +54,6 @@ export function unionMembers(sf: ts.SourceFile, name: string): string[] | undefi
   return undefined;
 }
 
-/** The property names of `export interface <name>` (inherited ones excluded). */
 export function interfaceFields(sf: ts.SourceFile, name: string): string[] | undefined {
   for (const st of sf.statements) {
     if (!ts.isInterfaceDeclaration(st) || st.name.text !== name) continue;
@@ -108,11 +64,6 @@ export function interfaceFields(sf: ts.SourceFile, name: string): string[] | und
   return undefined;
 }
 
-/**
- * Every `case '<literal>':` label of a `switch (action)` in a file: the
- * replay's dispatch, so a same-spelled label in another switch does not hide
- * a member the dispatch lost.
- */
 export function caseLabels(sf: ts.SourceFile): Set<string> {
   const out = new Set<string>();
   const visit = (n: ts.Node): void => {
@@ -155,8 +106,6 @@ export function analyze(
   }
   for (const [pipeline, { union, file }] of Object.entries(DISPATCH)) {
     const members = unionMembers(types, union);
-    // A renamed or moved union reads as zero members, which would pass every
-    // row as stale only after the gaps vanished; refuse it outright.
     if (members === undefined || members.length === 0) throw new Error(`${TYPES_FILE} declares no ${union}`);
     const cases = caseLabels(parse(host, file));
     for (const m of members) {
@@ -186,8 +135,7 @@ export function buildReport(
   resultFields: Record<string, string> = RESULT_FIELDS
 ): OutcomeReport {
   const order = { completed: 0, failed: 1, any: 2 } as const;
-  // Code-unit order, not `localeCompare`: the output must not move with the
-  // host's ICU data or locale.
+  // Code-unit order, not `localeCompare`: output must not vary with the host's ICU data or locale.
   const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   return {
     rows: Object.entries(outcomes)
@@ -215,7 +163,7 @@ function callerCell(row: OutcomeRow, caller: (typeof CALLERS)[number]): string {
 
 export function renderMarkdown(report: OutcomeReport): string {
   const lines = [
-    // Unlisted: a published page must be in the sidebar or say so (#2467).
+    // A published page must be in the sidebar or be marked unlisted.
     '---',
     'title: "Rollback replay outcomes"',
     'unlisted: true',

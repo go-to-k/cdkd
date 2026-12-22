@@ -1,51 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- a security group rule's Description edit is applied in place
-# (issue #6514).
-#
-# A description-only change used to revoke the rule and authorize it again: the
-# rule was briefly absent, came back with a new sgr- id, and the standalone
-# AWS::EC2::SecurityGroupIngress was reported `replaced`. CloudFormation keeps
-# the rule and changes only its description.
-# Phases:
-#   1. deploy v1: a group with an inline ingress (443) and inline egress (443)
-#      rule, and a standalone ingress (8443); record the three sgr- ids;
-#   2. deploy v2 (every description changes): the SAME three ids carry the new
-#      descriptions, and the standalone rule is not reported replaced
-#      (pre-fix: three new ids, `Standalone ... replaced`);
-#   3. deploy v3 (the standalone rule's description is dropped): its id is kept
-#      and the description is gone;
-#   4. go-to-k/cdkd#6641: the standalone rule's port is moved 8443 -> 8444 out
-#      of band (`modify-security-group-rules` keeps its sgr- id). `cdkd drift`
-#      reports it on the Standalone record, not as an extra rule of the group;
-#      `cdkd drift --revert` refuses to replace the rule (exit 2) and the
-#      group's revert does not revoke it: the same sgr- id is still live on
-#      8444 and the group, the inline rules and the record keep their ids
-#      (pre-fix: the group's revert revoked the rule). Moved back, drift is
-#      clean;
-#   4b. the standalone rule is widened to 22 from 192.0.2.0/24 (TEST-NET-1:
-#      nothing is opened to the internet) and a stranger rule is authorized at
-#      its old identity (8443): drift reports the widening on Standalone and the
-#      stranger on the group; the revert revokes the stranger, refuses
-#      Standalone (exit 2) and never reports the widening reverted; moved back,
-#      drift is clean;
-#   5. destroy: no group, VPC or state file of this fixture left.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   -- defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -66,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdSgRuleDescriptionUpdateExample"
@@ -76,7 +31,6 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 unset CDKD_TEST_UPDATE
 
-# This fixture's VPCs, by tag (one normally; a crashed earlier run may leave more).
 fixture_vpcs() { # usage: fixture_vpcs -- ids, one per line, or a hard failure
   aws ec2 describe-vpcs --region "${REGION}" \
     --filters "Name=tag:cdkd-integ,Values=${FIXTURE_TAG}" \
@@ -128,8 +82,6 @@ echo "==> Pre-run cleanup"; cleanup
 state_field() { # usage: state_field <jq path>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r "$1"
 }
-# The one rule of <group> in <direction> on <port>: its sgr- id. Exactly one,
-# or a failure: a revoke + authorize that left the old rule would show two.
 rule_id() { # usage: rule_id <group id> <true|false: is egress> <port>
   local ids
   ids="$(aws ec2 describe-security-group-rules --region "${REGION}" \
@@ -143,13 +95,11 @@ rule_id() { # usage: rule_id <group id> <true|false: is egress> <port>
   }
   printf '%s' "${ids}"
 }
-# <rule id>'s description, '' when it has none. Fails when the id is gone.
 rule_description() { # usage: rule_description <rule id>
   aws ec2 describe-security-group-rules --region "${REGION}" --security-group-rule-ids "$1" \
     --query "SecurityGroupRules[0].Description || ''" --output text
 }
-# Poll until <rule id> carries <want> (a description write is eventually
-# consistent on the read side); a rule id that is gone fails at once.
+# Polls because a description write is eventually consistent on the read side.
 expect_description() { # usage: expect_description <phase> <group id> <rule id> <want>
   local got=""
   for _ in 1 2 3 4 5 6; do
@@ -170,10 +120,8 @@ deploy() { # usage: deploy <phase> <log file>
   }
 }
 DEPLOY_LOG="$(mktemp)"
-# The Standalone row of the deploy's progress output must say `updated` (an
-# in-place update). Its row is found by the logical id AND the resource type,
-# so a reworded verb fails loudly as "no row" instead of passing as "not
-# replaced"; `replaced` is the pre-fix revoke + authorize.
+# Match the row by logical id and type, so a reworded verb fails as "no row" instead of passing as
+# "not replaced".
 expect_standalone_updated() { # usage: expect_standalone_updated <phase> <log file>
   local rows
   rows="$(sed 's/\x1b\[[0-9;]*m//g' "$2" | grep -E 'Standalone \(AWS::EC2::SecurityGroupIngress\)' || true)"
@@ -189,7 +137,6 @@ expect_standalone_updated() { # usage: expect_standalone_updated <phase> <log fi
 
 echo "==> Phase 1: deploy v1"
 deploy "phase 1" "${DEPLOY_LOG}"
-# The L2 group's logical id carries CDK's hash, so it is found by type.
 GROUP_LID="$(state_field '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::SecurityGroup") | .key] | if length == 1 then .[0] else "" end')"
 [ -n "${GROUP_LID}" ] || { echo "FAIL: phase 1 premise: state does not hold exactly one AWS::EC2::SecurityGroup" >&2; exit 1; }
 for lid in "${GROUP_LID}" Standalone; do
@@ -273,14 +220,12 @@ REVERT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCK
 REVERT_RC=$?
 set -e
 printf '%s\n' "${REVERT_OUT}" | sed 's/^/    | /'
-# THE ARM: the same rule id is still live on 8444, so nothing revoked it.
 [ "$(rule_id "${SG}" false 8444)" = "${ST_ID}" ] || {
   echo "FAIL: phase 4: ${ST_ID} is no longer the rule on 8444 after drift --revert (go-to-k/cdkd#6641: the group's revert revoked the sibling's rule)" >&2; exit 1; }
 [ "${REVERT_RC}" = "2" ] || { echo "FAIL: phase 4: cdkd drift --revert exited ${REVERT_RC}, expected 2 (the Standalone revert refused)" >&2; exit 1; }
 REFUSAL="$(sed 's/\x1b\[[0-9;]*m//g' <<<"${REVERT_OUT}" | grep -F "Standalone (AWS::EC2::SecurityGroupIngress): could not revert" || true)"
 grep -q 'a drift revert never replaces a resource' <<<"${REFUSAL}" || {
   echo "FAIL: phase 4: no 'could not revert ... never replaces' line for Standalone: '${REFUSAL}'" >&2; exit 1; }
-# Nothing replaced: the group, its inline rules and the record keep their ids.
 aws ec2 describe-security-groups --group-ids "${SG}" --region "${REGION}" --query 'SecurityGroups[0].GroupId' --output text | grep -qx "${SG}" || {
   echo "FAIL: phase 4: group ${SG} is gone after drift --revert" >&2; exit 1; }
 [ "$(state_field ".resources[\"${GROUP_LID}\"].physicalId // \"\"")" = "${SG}" ] || { echo "FAIL: phase 4: ${GROUP_LID} no longer records ${SG}" >&2; exit 1; }
@@ -290,7 +235,6 @@ aws ec2 describe-security-groups --group-ids "${SG}" --region "${REGION}" --quer
   echo "FAIL: phase 4: Standalone no longer records ${ST_ID} as its Id" >&2; exit 1; }
 [ "$(state_field '.resources.Standalone.physicalId // ""')" = "${ST_PHYS}" ] || {
   echo "FAIL: phase 4: Standalone's physical id changed" >&2; exit 1; }
-# Moved back to the record, the stack is drift-clean again.
 move_standalone 8443
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >/dev/null 2>&1
@@ -300,9 +244,6 @@ set -e
 echo "    OK: drift reported the moved rule on Standalone, the revert refused and revoked nothing, ids kept"
 
 echo "==> Phase 4b: a sibling widened to 22 plus a stranger at its old identity (go-to-k/cdkd#6641)"
-# Ownership is by sgr- id on both sides: the widened rule is Standalone's (its
-# drift, its refused revert), the stranger at Standalone's recorded identity is
-# the group's (its drift, revoked by its revert).
 rule_count() { # usage: rule_count <port> -- how many ingress rules of the group sit on it
   aws ec2 describe-security-group-rules --region "${REGION}" --filters "Name=group-id,Values=${SG}" \
     --query "length(SecurityGroupRules[?IsEgress==\`false\` && FromPort==\`$1\`])" --output text
@@ -330,7 +271,6 @@ REVERT_RC=$?
 set -e
 printf '%s\n' "${REVERT_OUT}" | sed 's/^/    | /'
 PLAIN_REVERT="$(sed 's/\x1b\[[0-9;]*m//g' <<<"${REVERT_OUT}")"
-# THE ARM: the stranger is revoked, the widened rule is never reported reverted.
 [ "$(rule_count 8443)" = "0" ] || { echo "FAIL: phase 4b: the stranger on 8443 survived the group's revert" >&2; exit 1; }
 if grep -F "Standalone (AWS::EC2::SecurityGroupIngress)" <<<"${PLAIN_REVERT}" | grep -q ': reverted'; then
   echo "FAIL: phase 4b: the widened rule (22) was reported reverted" >&2; exit 1
@@ -343,7 +283,6 @@ grep -F "Standalone (AWS::EC2::SecurityGroupIngress): could not revert" <<<"${PL
 [ "$(rule_id "${SG}" true 443)" = "${OUT_ID}" ] || { echo "FAIL: phase 4b: the inline egress rule is no longer ${OUT_ID}" >&2; exit 1; }
 [ "$(state_field ".resources[\"${GROUP_LID}\"].physicalId // \"\"")" = "${SG}" ] || { echo "FAIL: phase 4b: ${GROUP_LID} no longer records ${SG}" >&2; exit 1; }
 [ "$(state_field '.resources.Standalone.attributes.Id // ""')" = "${ST_ID}" ] || { echo "FAIL: phase 4b: Standalone no longer records ${ST_ID}" >&2; exit 1; }
-# Narrowed back by hand, the stack is drift-clean.
 move_standalone 8443
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >/dev/null 2>&1

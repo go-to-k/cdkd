@@ -349,8 +349,7 @@
           "literal"
         ],
         "cc-failed-update-revert": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types-7": [
           "l1",
@@ -607,12 +606,10 @@
           "literal"
         ],
         "cc-api-fallback": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "cc-api-fallback-transitions": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types-8": [
           "l1"
@@ -624,8 +621,7 @@
           "l1"
         ],
         "export": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "export-common-shapes": [
           "l2",
@@ -730,8 +726,7 @@
           "literal"
         ],
         "export": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "export-common-shapes": [
           "l2",
@@ -796,8 +791,7 @@
           "literal"
         ],
         "drift-sdk-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "export": [
           "l2"
@@ -870,8 +864,7 @@
           "l1"
         ],
         "export": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "export-common-shapes": [
           "l2",
@@ -966,8 +959,7 @@
       ],
       "signals": {
         "appsync": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "cc-patch-read-back-paths": [
           "l1",
@@ -1024,8 +1016,7 @@
           "l1"
         ],
         "export": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "getatt-appsync-s3express-s3tables": [
           "l1",
@@ -1130,8 +1121,7 @@
           "literal"
         ],
         "drift-revert-vpc": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "getatt-asg-arn-rule-name": [
           "l2",
@@ -1141,8 +1131,7 @@
           "l2"
         ],
         "remove-protection": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "remove-protection-compensation": [
           "l1",
@@ -1453,8 +1442,7 @@
         ],
         "s3-cloudfront": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "sdk-unmodelled-nested-route": [
           "l1",
@@ -1474,8 +1462,7 @@
           "literal"
         ],
         "s3-cloudfront": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -1488,16 +1475,14 @@
       ],
       "signals": {
         "cloudtrail-trail": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "getatt-cloudtrail-appsync": [
           "l2",
           "literal"
         ],
         "infra-security": [
-          "l2",
-          "literal"
+          "l2"
         ]
       }
     },
@@ -1531,15 +1516,13 @@
           "l2"
         ],
         "composite-stack": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "deep-getatt-chains": [
           "l1"
         ],
         "drift-cc-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -1565,8 +1548,7 @@
           "l2"
         ],
         "throttle-wide-dag": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -1578,12 +1560,10 @@
       ],
       "signals": {
         "cloudwatch-anomaly-detector": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "held-key-rename": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -1600,20 +1580,16 @@
       "signals": {
         "ci-cd": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "codebuild-drift-readback": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "codebuild-project": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "codebuild-webhook": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "force-delete-options": [
           "l2",
@@ -1707,8 +1683,7 @@
         ],
         "cognito": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "cognito-custom-attribute-add": [
           "l2"
@@ -1752,8 +1727,7 @@
           "l1"
         ],
         "remove-protection": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "serverless-api": [
           "l2"
@@ -1807,15 +1781,13 @@
           "l1"
         ],
         "docdb-global-cluster": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "docdb-neptune": [
           "l1"
         ],
         "docdb-restore": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "getatt-rds-docdb-attributes": [
           "l1",
@@ -1899,7 +1871,6 @@
       "resourceType": "AWS::DynamoDB::GlobalTable",
       "integs": [
         "cc-mrsc-global-table-destroy",
-        "cc-protection-flip",
         "cc-update-read-back-defaults",
         "dynamodb-globaltable",
         "dynamodb-globaltable-implied-stream",
@@ -1918,9 +1889,6 @@
       "signals": {
         "cc-mrsc-global-table-destroy": [
           "l1",
-          "literal"
-        ],
-        "cc-protection-flip": [
           "literal"
         ],
         "cc-update-read-back-defaults": [
@@ -1955,21 +1923,18 @@
           "l1"
         ],
         "globaltable-keyschema-replace": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "globaltable-stream-view-type": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "globaltable-template-baseline-drift": [
           "l1",
           "literal"
         ],
         "lambda": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "rollback-replay-effective-props": [
           "l1"
@@ -2044,8 +2009,7 @@
           "literal"
         ],
         "composite-stack": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "data-pipeline": [
           "l2"
@@ -2065,12 +2029,10 @@
           "l1"
         ],
         "dynamodb-globaltable": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "dynamodb-gsi-update": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "dynamodb-ondemand": [
           "l1",
@@ -2112,8 +2074,7 @@
           "l2"
         ],
         "import-attribute-readback": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "import-heal-prefix-record": [
           "l1"
@@ -2152,8 +2113,7 @@
           "l2"
         ],
         "remove-protection": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "rename-refactor": [
           "l2",
@@ -2264,8 +2224,7 @@
           "l1"
         ],
         "ec2-instance": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "ec2-instance-fanout": [
           "l1"
@@ -2288,8 +2247,7 @@
           "l1"
         ],
         "remove-protection": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "remove-protection-compensation": [
           "l1",
@@ -3667,8 +3625,7 @@
           "l2"
         ],
         "export": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "fsx-lustre": [
           "l2"
@@ -4678,8 +4635,7 @@
         ],
         "sg-circular-dependency": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "sg-ingress-secret-source": [
           "l1",
@@ -4711,8 +4667,7 @@
           "l1"
         ],
         "update-replace": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "verified-access-endpoint-policy": [
           "l1",
@@ -5434,8 +5389,7 @@
           "l1"
         ],
         "held-key-rename": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -6318,8 +6272,7 @@
           "l2"
         ],
         "efs-standalone": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "eks-service-omissions": [
           "literal"
@@ -6570,8 +6523,7 @@
         ],
         "sg-circular-dependency": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "sg-ingress-secret-source": [
           "l2",
@@ -6955,8 +6907,7 @@
           "l2"
         ],
         "export": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "fsx-lustre": [
           "l2"
@@ -7210,8 +7161,7 @@
           "l2"
         ],
         "ecr": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "ecr-replication-destroy": [
           "l1",
@@ -7231,15 +7181,13 @@
           "l2"
         ],
         "local-run-task-from-state": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "local-start-service": [
           "l2"
         ],
         "migrate-from-cfn": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "replace-squatter-refusal": [
           "l1",
@@ -7304,8 +7252,7 @@
           "l2"
         ],
         "drift-sdk-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "ecs-bluegreen": [
           "l2"
@@ -7407,8 +7354,7 @@
           "l2"
         ],
         "ecs-fargate": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "ecs-service-circuit-breaker-rollback": [
           "l2"
@@ -7421,8 +7367,7 @@
           "literal"
         ],
         "ecs-service-update-props": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "ecs-taskdef-tags-launch-type": [
           "l1",
@@ -7546,16 +7491,14 @@
           "l2"
         ],
         "local-run-task-awsvpc": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "local-run-task-cdkd-assets": [
           "l2"
         ],
         "local-run-task-from-state": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "local-run-task-multi-container": [
           "l2"
@@ -7613,8 +7556,7 @@
           "l1"
         ],
         "sdk-to-cc-autoroute": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -7638,8 +7580,7 @@
           "l1"
         ],
         "drift-revert-vpc": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "ecs-fargate": [
           "l2"
@@ -7649,8 +7590,7 @@
           "literal"
         ],
         "efs-lambda": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "efs-replication": [
           "literal"
@@ -7689,19 +7629,16 @@
           "literal"
         ],
         "drift-revert-vpc": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "ecs-fargate": [
           "l2"
         ],
         "efs-lambda": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "efs-standalone": [
-          "l2",
-          "literal"
+          "l2"
         ]
       }
     },
@@ -7943,8 +7880,7 @@
           "literal"
         ],
         "drift-revert-vpc": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "ecs-bluegreen": [
           "l2"
@@ -7995,8 +7931,7 @@
           "literal"
         ],
         "remove-protection": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "remove-protection-journaled-orphan": [
           "l1",
@@ -8210,12 +8145,10 @@
           "l1"
         ],
         "ecs-schedule-targets": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "eventbridge": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "eventbridge-api-destination": [
           "l2"
@@ -8265,8 +8198,7 @@
           "l2"
         ],
         "schema-scalar-coerce": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "ssm-secure-dynamic-ref": [
           "l1"
@@ -8358,8 +8290,7 @@
           "l1"
         ],
         "data-analytics": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "drift-revert": [
           "l1"
@@ -8372,8 +8303,7 @@
           "l1"
         ],
         "import-auto-mode": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -8409,8 +8339,7 @@
       ],
       "signals": {
         "glue-securityconfig-replace": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -8424,8 +8353,7 @@
       ],
       "signals": {
         "data-analytics": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "firehose-iceberg-destination": [
           "l1",
@@ -8435,8 +8363,7 @@
           "l1"
         ],
         "import-auto-mode": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -8604,8 +8531,7 @@
           "literal"
         ],
         "iam-managed-policy": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "iam-profile-policy-fix-forward-orphan": [
           "l1"
@@ -8706,8 +8632,7 @@
           "literal"
         ],
         "iam-secret-derived-principals": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "iam-sibling-managed-policy-drift": [
           "literal"
@@ -8801,8 +8726,7 @@
           "literal"
         ],
         "export": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "export-imported-bucket-notification": [
           "literal"
@@ -8814,8 +8738,7 @@
           "literal"
         ],
         "getstackoutput-crossregion": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "iam-policy-foreign-holder": [
           "l2"
@@ -8828,15 +8751,13 @@
           "literal"
         ],
         "iam-role-policies-drift-clean": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "iam-role-prefixed-name-update": [
           "literal"
         ],
         "iam-secret-derived-principals": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "import-migrate-pending-change": [
           "literal"
@@ -9156,8 +9077,7 @@
           "l2"
         ],
         "composite-stack": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "create-only-resolved-move": [
           "l2"
@@ -9272,8 +9192,7 @@
           "l2"
         ],
         "export": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "export-imported-bucket-notification": [
           "literal"
@@ -9345,8 +9264,7 @@
           "l1"
         ],
         "iam-role-policies-drift-clean": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "iam-role-prefixed-name-update": [
           "l1",
@@ -9364,8 +9282,7 @@
           "l2"
         ],
         "import-attribute-readback": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "import-attribute-readback-final": [
           "l2"
@@ -9568,8 +9485,7 @@
           "l2"
         ],
         "retain-orphan-redeploy": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "rollback-deferred-old-gone": [
           "l2",
@@ -9657,12 +9573,10 @@
           "literal"
         ],
         "throttle-wide-dag": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "update-replace": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "vpc-lambda-cr-race": [
           "l2"
@@ -9716,8 +9630,7 @@
           "literal"
         ],
         "drift-sdk-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -9740,8 +9653,7 @@
           "l1"
         ],
         "iam-secret-derived-principals": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "iam-sibling-managed-policy-drift": [
           "l1",
@@ -9783,20 +9695,17 @@
           "literal"
         ],
         "held-key-rename": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "iam-managed-policy": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "iam-recreate-reattach": [
           "l1",
           "literal"
         ],
         "iam-secret-derived-principals": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "iam-sibling-managed-policy-drift": [
           "l1",
@@ -9920,8 +9829,7 @@
           "l2"
         ],
         "drift-sdk-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -9955,8 +9863,7 @@
         ],
         "kms-encryption": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "kms-pending-deletion": [
           "l2"
@@ -10030,7 +9937,6 @@
         "log-pipeline",
         "replacement-immutable-name",
         "rollback-command",
-        "sdk-ccapi-crossref",
         "secret-derived-immutable-names",
         "secrets-dynamic-ref",
         "stream-delete-redeploy",
@@ -10088,9 +9994,6 @@
         ],
         "rollback-command": [
           "l1"
-        ],
-        "sdk-ccapi-crossref": [
-          "literal"
         ],
         "secret-derived-immutable-names": [
           "l1",
@@ -10158,8 +10061,7 @@
           "literal"
         ],
         "log-pipeline": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "stream-delete-redeploy": [
           "l1",
@@ -10180,8 +10082,7 @@
           "l1"
         ],
         "held-key-rename": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "lambda-destinations": [
           "literal"
@@ -10227,8 +10128,7 @@
           "literal"
         ],
         "import-attribute-readback": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "lambda-esm-documentdb": [
           "l1",
@@ -10488,8 +10388,7 @@
           "l2"
         ],
         "composite-stack": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "connect-instance": [
           "l2"
@@ -10554,8 +10453,7 @@
           "l2"
         ],
         "docker-image-asset": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "drift-revert": [
           "l2"
@@ -10567,8 +10465,7 @@
           "l2"
         ],
         "drift-sdk-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "dynamodb-stream-filter": [
           "l2"
@@ -10607,8 +10504,7 @@
           "l2"
         ],
         "export": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "export-imported-bucket-notification": [
           "l2",
@@ -10696,8 +10592,7 @@
           "literal"
         ],
         "lambda-durable-replacement": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "lambda-env-removal": [
           "l2",
@@ -10741,8 +10636,7 @@
           "l2"
         ],
         "lambda-versioning": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "lambda-vpc-pending-consumers": [
           "l2"
@@ -10868,8 +10762,7 @@
           "literal"
         ],
         "orphan-resource": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "pipes-input-template-removal": [
           "l2"
@@ -10881,8 +10774,7 @@
           "l1"
         ],
         "recreate-nested-logical-id-collision": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "recreate-parent-child-permission": [
           "l1",
@@ -10938,8 +10830,7 @@
           "l2"
         ],
         "sdk-ccapi-crossref": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "secrets-dynamic-ref": [
           "l2"
@@ -10987,8 +10878,7 @@
           "l2"
         ],
         "update-replace": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "vpc-lambda": [
           "l2"
@@ -11084,8 +10974,7 @@
           "l1"
         ],
         "cloudfront-function-url": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "cognito-lambda-triggers": [
           "literal"
@@ -11107,8 +10996,7 @@
           "literal"
         ],
         "propagation-races-2": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "recreate-parent-child-permission": [
           "l1",
@@ -11161,8 +11049,7 @@
           "literal"
         ],
         "lambda-url-authtype-replay": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -11266,8 +11153,7 @@
           "l1"
         ],
         "drift-sdk-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "logs-delivery": [
           "l1",
@@ -11412,8 +11298,7 @@
           "l2"
         ],
         "composite-stack": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "cross-backend-same-stack": [
           "l2",
@@ -11508,8 +11393,7 @@
           "l2"
         ],
         "loggroup-kms-associate": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "loggroup-never-expire-guard": [
           "l1",
@@ -11549,8 +11433,7 @@
           "literal"
         ],
         "remove-protection": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "rollback-replacement-retain": [
           "l1",
@@ -11570,8 +11453,7 @@
           "l2"
         ],
         "sdk-to-cc-autoroute": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "secret-derived-immutable-names": [
           "l1",
@@ -11749,8 +11631,7 @@
           "literal"
         ],
         "rds-dbcluster-pitr-restore": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "rds-dbinstance-snapshot-restore": [
           "l1"
@@ -11853,8 +11734,7 @@
           "literal"
         ],
         "rds-dbinstance-snapshot-restore": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "rds-fix-forward-orphan": [
           "l1"
@@ -12067,8 +11947,7 @@
         ],
         "route53": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "route53-drift-import": [
           "l2"
@@ -12083,8 +11962,7 @@
       ],
       "signals": {
         "route53": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "route53-drift-import": [
           "l1"
@@ -12168,7 +12046,6 @@
         "recreate-via-cc-api",
         "redshift-cluster-getatt",
         "removal-delete-failure-kept",
-        "retain-orphan-redeploy",
         "rollback-command",
         "rollback-observed-baseline-refresh",
         "rollback-replay-effective-props",
@@ -12235,8 +12112,7 @@
           "l1"
         ],
         "ci-cd": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "cloudtrail-trail": [
           "l2"
@@ -12248,8 +12124,7 @@
           "l2"
         ],
         "composite-stack": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "conditions": [
           "l1",
@@ -12274,8 +12149,7 @@
           "l2"
         ],
         "data-analytics": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "datasync-location-role": [
           "l2"
@@ -12291,8 +12165,7 @@
           "l2"
         ],
         "drift-cc-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "drift-revert": [
           "l2"
@@ -12317,8 +12190,7 @@
           "literal"
         ],
         "drift-sdk-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "drift-sibling-query-logging-archive-rule": [
           "literal"
@@ -12330,8 +12202,7 @@
           "l2"
         ],
         "export": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "firehose-iceberg-destination": [
           "l1"
@@ -12365,8 +12236,7 @@
           "l2"
         ],
         "kms-encryption": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "lakeformation-role-switch": [
           "l2"
@@ -12416,8 +12286,7 @@
           "l2"
         ],
         "orphan-resource": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "outputs-only-export": [
           "l2"
@@ -12426,8 +12295,7 @@
           "l2"
         ],
         "recreate-nested-logical-id-collision": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "recreate-via-cc-api": [
           "l1"
@@ -12438,9 +12306,6 @@
         "removal-delete-failure-kept": [
           "l2"
         ],
-        "retain-orphan-redeploy": [
-          "literal"
-        ],
         "rollback-command": [
           "l2"
         ],
@@ -12448,8 +12313,7 @@
           "l2"
         ],
         "rollback-replay-effective-props": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "s3-analytics-inventory": [
           "l1"
@@ -12520,8 +12384,7 @@
           "literal"
         ],
         "update-replace": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "vpc-lambda-cr-race": [
           "l2"
@@ -12623,8 +12486,7 @@
           "literal"
         ],
         "s3-tables": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -12655,8 +12517,7 @@
           "literal"
         ],
         "s3-tables": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -12714,15 +12575,13 @@
       ],
       "signals": {
         "cc-failed-update-revert": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "composite-stack": [
           "literal"
         ],
         "drift-sdk-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "drift-sns-sibling-subscription": [
           "l1",
@@ -12900,8 +12759,7 @@
           "l1"
         ],
         "cc-to-sdk-reroute": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "cc-update-read-back-defaults": [
           "l1",
@@ -12917,8 +12775,7 @@
           "l2"
         ],
         "composite-stack": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "conditions-and-if": [
           "l1"
@@ -12938,8 +12795,7 @@
           "l2"
         ],
         "drift-cc-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "drift-revert": [
           "l2"
@@ -12964,8 +12820,7 @@
           "l2"
         ],
         "export": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "export-common-shapes": [
           "l2",
@@ -12985,8 +12840,7 @@
           "l2"
         ],
         "import-attribute-readback": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "import-migrate-removed-resource": [
           "l2",
@@ -13061,8 +12915,7 @@
           "literal"
         ],
         "replacement-fanout": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "replacement-rename-onto-holder": [
           "l1",
@@ -13073,8 +12926,7 @@
           "literal"
         ],
         "retain-orphan-redeploy": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "role-arn-default-region": [
           "l2"
@@ -13111,8 +12963,7 @@
           "l2"
         ],
         "sns-inline-subscription": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "sns-pending-subscription": [
           "l2"
@@ -13137,8 +12988,7 @@
           "literal"
         ],
         "sns-topic-attr-removal": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "sqs-fifo-unnamed": [
           "l1",
@@ -13159,8 +13009,7 @@
           "l2"
         ],
         "throttle-wide-dag": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "type-change-replacement": [
           "literal"
@@ -13223,8 +13072,7 @@
           "literal"
         ],
         "replacement-fanout": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "s3-lifecycle": [
           "l2"
@@ -13472,8 +13320,7 @@
           "l1"
         ],
         "composite-stack": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "conditions-update-2": [
           "l1"
@@ -13546,8 +13393,7 @@
           "literal"
         ],
         "drift-sdk-unset-keys": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "drift-sns-sibling-subscription": [
           "l1"
@@ -13708,8 +13554,7 @@
           "l2"
         ],
         "nested-required-preflight": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "nested-stack-rollback": [
           "l1"
@@ -13802,8 +13647,7 @@
           "l1"
         ],
         "rollback-deletion-policy-snapshot": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "rollback-explicit-name-rewrite": [
           "l1",
@@ -13814,8 +13658,7 @@
         ],
         "rollback-inplace-revert-order": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "rollback-invalid-refusal": [
           "l1",
@@ -13829,8 +13672,7 @@
           "l1"
         ],
         "rollback-observed-baseline-refresh": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "rollback-orphan-reader-keep": [
           "l1",
@@ -13884,8 +13726,7 @@
           "l2"
         ],
         "schema-scalar-coerce": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "schema-v11-to-v12-migration": [
           "l1"
@@ -14117,7 +13958,6 @@
         "import-attribute-readback-final",
         "import-attribute-readback-misc",
         "import-attribute-readback-network",
-        "import-attributes",
         "import-deployed-parameter-secret",
         "import-heal-prefix-record",
         "import-lambda-url-attributes",
@@ -14209,7 +14049,6 @@
         "shared-stackname-multi-region",
         "sns-subscription-update",
         "ssm-generated-name-grant",
-        "ssm-typed-parameter-not-found",
         "stack-id-uuid",
         "stale-attribute-heal",
         "state-bucket-kms",
@@ -14252,8 +14091,7 @@
           "l2"
         ],
         "composite-stack": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "conditions-and-if": [
           "l1"
@@ -14331,8 +14169,7 @@
           "literal"
         ],
         "destroy-interrupt": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "destroy-manifest-deps": [
           "l2",
@@ -14407,9 +14244,6 @@
         "import-attribute-readback-network": [
           "l2"
         ],
-        "import-attributes": [
-          "literal"
-        ],
         "import-deployed-parameter-secret": [
           "l1"
         ],
@@ -14421,8 +14255,7 @@
         ],
         "import-nested-stack": [
           "l1",
-          "l2",
-          "literal"
+          "l2"
         ],
         "import-noecho-parameter": [
           "l1",
@@ -14454,12 +14287,10 @@
           "literal"
         ],
         "intrinsics-torture": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "intrinsics-torture-2": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "lambda-web-function-revision-replace": [
           "l1",
@@ -14483,8 +14314,7 @@
           "l2"
         ],
         "local-invoke-from-state": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "local-start-microvm-from-state": [
           "l2",
@@ -14607,8 +14437,7 @@
           "literal"
         ],
         "replacement-fanout": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "replacement-immutable-name": [
           "l2",
@@ -14618,8 +14447,7 @@
           "l2"
         ],
         "retain-orphan-secret": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "rollback-attribute-only-revert": [
           "l2",
@@ -14734,15 +14562,11 @@
           "l2",
           "literal"
         ],
-        "ssm-typed-parameter-not-found": [
-          "literal"
-        ],
         "stack-id-uuid": [
           "l2"
         ],
         "stale-attribute-heal": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "state-bucket-kms": [
           "l2",
@@ -14752,8 +14576,7 @@
           "l2"
         ],
         "tags-propagation": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "template-rules": [
           "l2",
@@ -14764,8 +14587,7 @@
           "literal"
         ],
         "throttle-wide-dag": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "type-change-replacement": [
           "literal"
@@ -14901,8 +14723,7 @@
           "l2"
         ],
         "composite-stack": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "cross-stack-secret-import": [
           "l2"
@@ -14965,8 +14786,7 @@
           "l2"
         ],
         "local-run-task-from-state": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "nested-stack-transform": [
           "l2"
@@ -15058,8 +14878,7 @@
           "literal"
         ],
         "servicediscovery-namespaces": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -15083,8 +14902,7 @@
           "l1"
         ],
         "drift-revert-vpc": [
-          "l2",
-          "literal"
+          "l2"
         ],
         "drift-unapplied-update": [
           "l1"
@@ -15111,8 +14929,7 @@
           "l1"
         ],
         "servicediscovery-namespaces": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     },
@@ -15141,8 +14958,7 @@
           "literal"
         ],
         "servicediscovery": [
-          "l1",
-          "literal"
+          "l1"
         ],
         "servicediscovery-http-namespace-update": [
           "l1",
@@ -15222,8 +15038,7 @@
           "literal"
         ],
         "wafv2": [
-          "l1",
-          "literal"
+          "l1"
         ]
       }
     }
@@ -15241,12 +15056,10 @@
     "AWS::AccessAnalyzer::Analyzer",
     "AWS::AccessAnalyzer::ArchiveRule",
     "AWS::Amplify::App",
-    "AWS::ApiGateway::ApiKey",
     "AWS::ApiGateway::ClientCertificate",
     "AWS::ApiGateway::GatewayResponse",
     "AWS::ApiGateway::Model",
     "AWS::ApiGateway::RequestValidator",
-    "AWS::ApiGateway::UsagePlanKey",
     "AWS::ApiGatewayV2::VpcLink",
     "AWS::AppConfig::Application",
     "AWS::AppConfig::ConfigurationProfile",
@@ -15256,11 +15069,9 @@
     "AWS::AppSync::FunctionConfiguration",
     "AWS::ApplicationAutoScaling::ScalableTarget",
     "AWS::ApplicationAutoScaling::ScalingPolicy",
-    "AWS::Athena::NamedQuery",
     "AWS::Athena::WorkGroup",
     "AWS::AutoScaling::LifecycleHook",
     "AWS::AutoScaling::ScalingPolicy",
-    "AWS::AutoScaling::ScheduledAction",
     "AWS::Backup::BackupPlan",
     "AWS::Backup::BackupSelection",
     "AWS::Backup::BackupVault",
@@ -15279,7 +15090,6 @@
     "AWS::Cassandra::Table",
     "AWS::CloudFormation::CustomResource",
     "AWS::CloudFormation::HookTypeConfig",
-    "AWS::CloudFormation::Init",
     "AWS::CloudFormation::StackSet",
     "AWS::CloudFront::Function",
     "AWS::CloudFront::KeyValueStore",
@@ -15289,7 +15099,6 @@
     "AWS::CodeBuild::ReportGroup",
     "AWS::CodeDeploy::Application",
     "AWS::CodeDeploy::DeploymentGroup",
-    "AWS::CodePipeline::CustomActionType",
     "AWS::CodePipeline::Pipeline",
     "AWS::CodeStarConnections::Connection",
     "AWS::CodeStarNotifications::NotificationRule",
@@ -15355,7 +15164,6 @@
     "AWS::EKS::Addon",
     "AWS::EKS::Cluster",
     "AWS::EKS::Nodegroup",
-    "AWS::ELBv2::LoadBalancer",
     "AWS::ElastiCache::ParameterGroup",
     "AWS::ElastiCache::ReplicationGroup",
     "AWS::ElastiCache::ServerlessCache",
@@ -15366,7 +15174,6 @@
     "AWS::ElasticLoadBalancing::LoadBalancer",
     "AWS::ElasticLoadBalancingV2::ListenerRule",
     "AWS::ElasticLoadBalancingV2::TrustStore",
-    "AWS::EventSchemas::Discoverer",
     "AWS::Events::ApiDestination",
     "AWS::Events::Connection",
     "AWS::Events::EventBusPolicy",
@@ -15388,7 +15195,6 @@
     "AWS::ImageBuilder::InfrastructureConfiguration",
     "AWS::IoT::ThingType",
     "AWS::IoT::TopicRule",
-    "AWS::KMS::Grant",
     "AWS::KMS::ReplicaKey",
     "AWS::KinesisVideo::SignalingChannel",
     "AWS::KinesisVideo::Stream",
@@ -15396,7 +15202,6 @@
     "AWS::Lambda::Alias",
     "AWS::Lambda::CapacityProvider",
     "AWS::Lambda::CodeSigningConfig",
-    "AWS::Lambda::LayerVersionPermission",
     "AWS::Lambda::Version",
     "AWS::Lambda::WebFunction",
     "AWS::Lightsail::Disk",
@@ -15412,7 +15217,6 @@
     "AWS::MSK::ServerlessCluster",
     "AWS::MediaLive::CloudWatchAlarmTemplate",
     "AWS::MediaLive::CloudWatchAlarmTemplateGroup",
-    "AWS::MediaPackage::PackagingConfiguration",
     "AWS::MediaTailor::PlaybackConfiguration",
     "AWS::MemoryDB::Cluster",
     "AWS::MemoryDB::SubnetGroup",
@@ -15431,17 +15235,13 @@
     "AWS::OpenSearchServerless::Collection",
     "AWS::OpenSearchServerless::Index",
     "AWS::OpenSearchServerless::SecurityPolicy",
-    "AWS::OpenSearchService::Application",
-    "AWS::OpenSearchService::Domain",
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",
     "AWS::RDS::GlobalCluster",
-    "AWS::Redshift::Cluster",
     "AWS::RedshiftServerless::Namespace",
     "AWS::RedshiftServerless::Workgroup",
     "AWS::ResilienceHub::App",
     "AWS::ResilienceHub::ResiliencyPolicy",
-    "AWS::ResourceGroups::Group",
     "AWS::Route53::CidrCollection",
     "AWS::Route53::HealthCheck",
     "AWS::Route53::QueryLoggingConfig",
@@ -15464,7 +15264,6 @@
     "AWS::SSM::ParameterStrategy",
     "AWS::SSM::PatchBaseline",
     "AWS::SageMaker::Domain",
-    "AWS::SageMaker::Image",
     "AWS::SageMaker::ModelPackage",
     "AWS::SageMaker::ModelPackageGroup",
     "AWS::Scheduler::ScheduleGroup",
@@ -15478,7 +15277,6 @@
     "AWS::ServiceCatalog::PortfolioPrincipalAssociation",
     "AWS::ServiceCatalog::PortfolioProductAssociation",
     "AWS::ServiceCatalog::ResourceUpdateConstraint",
-    "AWS::Signer::SigningProfile",
     "AWS::StepFunctions::Activity",
     "AWS::StepFunctions::StateMachineVersion",
     "AWS::StorageGateway::NFSFileShare",
@@ -15487,7 +15285,6 @@
     "AWS::VpcLattice::Listener",
     "AWS::VpcLattice::Rule",
     "AWS::VpcLattice::Service",
-    "AWS::VpcLattice::ServiceNetworkVpcAssociation",
     "AWS::VpcLattice::TargetGroup",
     "AWS::WAFv2::IPSet",
     "AWS::WAFv2::RegexPatternSet",

@@ -1,24 +1,3 @@
-/**
- * scripts/compat-corpus-fixtures.ts
- *
- * Optional corpus generator for `scripts/compat-corpus.ts`. Synthesizes a
- * diverse set of typical CDK stacks (env-agnostic, so pseudo-params /
- * `Fn::GetAZs` / `Fn::Select` appear realistically) into a temp dir, then
- * point `compat-corpus` at it for ad-hoc compatibility measurement:
- *
- *   node scripts/compat-corpus-fixtures.ts            # synth to default out dir
- *   node scripts/compat-corpus-fixtures.ts <out-dir>  # synth to a chosen dir
- *   vp run compat-corpus <out-dir>                    # then measure
- *
- * Each stack synths in its OWN `App` so one construct failure (e.g. a CDK
- * version that renamed a construct) does not abort the rest. Uses the
- * repo's own `aws-cdk-lib` via a `createRequire` rooted at the repo's
- * `package.json` — no hardcoded user paths.
- *
- * This is a dev convenience only. It is NOT a CI gate and writes nothing
- * into the repo tree (output defaults to the OS temp dir).
- */
-
 import { createRequire } from 'node:module';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -28,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = resolve(dirname(__filename), '..');
 
-// Resolve aws-cdk-lib from the repo's own node_modules.
 const require = createRequire(join(REPO_ROOT, 'package.json'));
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const cdk: any = require('aws-cdk-lib');
@@ -272,7 +250,6 @@ function main(): void {
   const argDir = process.argv[2];
   const out = argDir ? resolve(argDir) : mkdtempSync(join(tmpdir(), 'cdkd-compat-corpus-'));
   if (argDir) {
-    // Caller-chosen dir: start clean so stale templates don't pollute.
     rmSync(out, { recursive: true, force: true });
   }
 
@@ -292,8 +269,7 @@ function main(): void {
     }
   }
   process.stderr.write(`\nsynthed ok=${ok} fail=${fail} into ${out}\n`);
-  // Print the dir to stdout so it can be captured:
-  //   DIR=$(node scripts/compat-corpus-fixtures.ts); vp run compat-corpus "$DIR"
+  // Only the out dir goes to stdout, so callers can capture it.
   process.stdout.write(`${out}\n`);
 }
 

@@ -1,19 +1,6 @@
 #!/usr/bin/env bash
-# Remove a DataSync object storage location's write-only Subdirectory through
-# Cloud Control: the deploy completes, the patch omits the key, and AWS keeps
-# the subdirectory, as CloudFormation does (#8040 batch 11).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -34,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -92,7 +78,6 @@ deploy() {
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
 
-# The location's identifiers from state, with its route.
 inspect() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
     jq -ce '.resources.Loc | {arn:.physicalId,route:.provisionedBy} |
@@ -131,8 +116,7 @@ if CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true deploy >"${WORK}/rollback.log" 2>&
   exit 1
 fi
 RB_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${WORK}/rollback.log")"
-# Sentinel: the location's update must have run and been reverted, or the
-# negative grep below proves nothing.
+# Proves the rollback ran on Loc; without it the negative grep below proves nothing.
 if ! grep -qE 'Rollback: .*Loc' <<<"${RB_PLAIN}"; then
   printf '%s\n' "${RB_PLAIN}" >&2
   echo "FAIL: phase 1b: no rollback line naming Loc; the arm did not run (or the wording drifted)" >&2

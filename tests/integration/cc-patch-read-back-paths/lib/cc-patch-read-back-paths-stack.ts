@@ -10,34 +10,8 @@ import * as lightsail from 'aws-cdk-lib/aws-lightsail';
 import * as s3assets from 'aws-cdk-lib/aws-s3-assets';
 
 /**
- * Integ probe for Cloud Control update patches that must not reach a path AWS
- * refuses to see touched (go-to-k/cdkd#8046, go-to-k/cdkd#8048). All three
- * types have no SDK provider, so every update goes through Cloud Control.
- *
- * - `ApcPolicy` (#8046): an `AWS::Events::EventBusPolicy` in the
- *   Action / Principal / Condition form. Cloud Control's read model spells it
- *   as `Statement`, so every update of this form failed with "A Statement
- *   parameter can't be combined with Action, Principal, and Condition
- *   parameters". Phase 2 changes the condition's value. The principal is `*`
- *   (AWS requires it beside a condition), scoped by a placeholder org id
- *   (well-formed, so not provably unused). The bus has no rules, so an event
- *   put on it during the run reaches nothing, and destroy removes the grant.
- * - `Fn` (#8046): an `AWS::AppSync::FunctionConfiguration` whose code is an
- *   S3 asset (`CodeS3Location`, CDK's `Code.fromAsset` shape). The read model
- *   holds the inline `Code`, so every update failed with "Cannot set both the
- *   Code and the CodeS3Location.". Phase 2 changes the code.
- * - `CfFn` (#8048): an `AWS::CloudFront::Function` declaring the read-only
- *   `FunctionMetadata.FunctionARN`. Phase 2 removes it, which Cloud Control
- *   refused ("readOnlyProperties [/properties/FunctionMetadata/FunctionARN]
- *   cannot be updated") where CloudFormation ignores it.
- * - `LsInstance` (#8073): an `AWS::Lightsail::Instance` with an attached
- *   `LsDisk` declared under `Hardware.Disks`. `Hardware` also holds the
- *   read-only `CpuCount` / `RamSizeInGb`, which the template never declares;
- *   Phase 2 adds the disk's `SizeInGb`, so the `Hardware` op must carry
- *   them from the live model (Cloud Control refuses it without them, and
- *   before the fix a throttled live read sent it without them). CloudFormation
- *   applies the same change in place, the disk unchanged.
- *
+ * The EventBusPolicy principal `*` is required beside a condition; the placeholder org id scopes
+ * it.
  * covers: AWS::Events::EventBus
  * covers: AWS::Events::EventBusPolicy
  * covers: AWS::AppSync::GraphQLApi
@@ -77,9 +51,8 @@ export class CcPatchReadBackPathsStack extends cdk.Stack {
       name: 'ccpatchnone',
       type: 'NONE',
     });
-    // The code file is written at synth time: `*.js` is not committed under
-    // tests/integration. Its content (and so the asset hash) moves with the phase.
-    // It lives in the (gitignored) cloud assembly dir, so no temp dir is left behind.
+    // `*.js` is not committed under tests/integration, so the code is written at synth time into
+    // the gitignored cdk.out.
     const codeDir = join(
       process.env.CDK_OUTDIR ?? fileURLToPath(new URL('../cdk.out', import.meta.url)),
       'ccpatch-code'
@@ -93,7 +66,7 @@ export class CcPatchReadBackPathsStack extends cdk.Stack {
     const fn = new appsync.CfnFunctionConfiguration(this, 'Fn', {
       apiId: api.attrApiId,
       name: 'ccpatchfn',
-      // Declared so drift's baseline holds it (#8659's description revert arm).
+      // Declared so drift's baseline holds it for the description revert.
       description: 'cdkd-ccpatch',
       dataSourceName: dataSource.attrName,
       runtime: { name: 'APPSYNC_JS', runtimeVersion: '1.0.0' },

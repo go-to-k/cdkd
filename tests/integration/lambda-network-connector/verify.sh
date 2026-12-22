@@ -1,34 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda network connector SDK provider integ (go-to-k/cdkd#4928).
-#
-# The previous release (Cloud Control) creates the connector, so its record
-# starts pinned to cc-api. This build's next deploy changes only the tag (a new
-# key, so the old one is untagged): the 'sdk-coverage' sticky exemption moves
-# the record to the SDK provider, which must address the connector Cloud
-# Control created (same ARN, the witness). A later deploy moves the connector
-# to another subnet pair through UpdateNetworkConnector (a new connector
-# version; AWS refuses a change of AssociatedComputeResourceTypes on an
-# existing connector, measured), `cdkd drift` compares it, and destroy deletes
-# it through the SDK provider. Between the update and drift, a deploy sets
-# ElasticIpConfiguration to ServiceManaged and the next one removes it, which
-# must reset it to None (#6567). A last phase creates a fresh connector through
-# the SDK provider and destroys it again.
-#
-# The connector lives in the account's default VPC; its subnets and default
-# security group are looked up here, so the stack creates no VPC resource.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -49,15 +22,13 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdLambdaNetworkConnectorExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ROLE_NAME="cdkd-integ-nc-operator-${REGION}"
-# Per run: a connector that ends FAILED was measured to stay DELETING for over
-# an hour, holding its name, so a fixed name would block the next run.
+# Per-run name: a FAILED connector can stay DELETING for over an hour, holding its name.
 CONNECTOR_NAME="cdkd-integ-nc-$(date +%s)"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 OLD_CDKD_VERSION="${OLD_CDKD_VERSION:-0.299.7}"
@@ -67,7 +38,6 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # Best effort; the delete settles in seconds and nothing below depends on it.
   aws lambda-core delete-network-connector --identifier "${CONNECTOR_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws iam delete-role-policy --role-name "${ROLE_NAME}" --policy-name eni >/dev/null 2>&1
   for p in $(aws iam list-role-policies --role-name "${ROLE_NAME}" --query 'PolicyNames' --output text 2>/dev/null); do
@@ -98,7 +68,6 @@ case "${VPC_ID}" in vpc-*) ;; *) echo "FAIL: no default VPC in ${REGION} (${VPC_
 SUBNET_IDS="$(aws ec2 describe-subnets --filters "Name=vpc-id,Values=${VPC_ID}" --region "${REGION}" \
   --query 'sort_by(Subnets, &SubnetId)[0:2].SubnetId' --output text | tr '\t' ',')"
 case "${SUBNET_IDS}" in subnet-*,subnet-*) ;; *) echo "FAIL: need two subnets in ${VPC_ID} (${SUBNET_IDS})" >&2; exit 1 ;; esac
-# The pair phase 3 moves the connector to: the second and third subnets.
 SUBNET_IDS_ALT="$(aws ec2 describe-subnets --filters "Name=vpc-id,Values=${VPC_ID}" --region "${REGION}" \
   --query 'sort_by(Subnets, &SubnetId)[1:3].SubnetId' --output text | tr '\t' ',')"
 case "${SUBNET_IDS_ALT}" in subnet-*,subnet-*) ;; *) echo "FAIL: need three subnets in ${VPC_ID} (${SUBNET_IDS_ALT})" >&2; exit 1 ;; esac
@@ -114,16 +83,13 @@ deploy() { # usage: deploy <cli.js> [VAR=value ...]
     node "${cli}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1
 }
 
-# A field of the connector's state record.
 record() { # usage: record <jq-expression-over-the-resource-object>
   local json
   json="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || return 1
   printf '%s' "${json}" | jq -r ".resources.Connector | $1"
 }
 
-# A field of the live connector the state record names, read through Cloud
-# Control: the installed AWS CLI's lambda-core model does not return
-# LatestVersionArn (measured), while the Cloud Control read handler does.
+# Read via Cloud Control: the AWS CLI's lambda-core model does not return LatestVersionArn.
 live() { # usage: live <jq-expression-over-the-properties>
   local arn props
   arn="$(record '.physicalId')" || return 1
@@ -132,9 +98,7 @@ live() { # usage: live <jq-expression-over-the-properties>
   printf '%s' "${props}" | jq -r "$1"
 }
 
-# The live connector's ElasticIpConfiguration.Type, or 'absent', read through
-# the SDK this checkout installs: the member is newer than the AWS CLI's
-# lambda-core model, and an omitted member is part of what is asserted.
+# Read through the SDK: ElasticIpConfiguration is newer than the AWS CLI's lambda-core model.
 live_eip_type() {
   local arn
   arn="$(record '.physicalId')" || return 1
@@ -166,12 +130,8 @@ case "${OLD_REPORTED}" in
 esac
 
 echo "==> Phase 1: create the connector with the previous release (Cloud Control)"
-# The previous release predates go-to-k/cdkd#6775: it gives up when the
-# connector create rejects the seconds-old operator role, and its rollback then
-# deletes the role, so a plain re-run races the same propagation. Phase 1 keeps
-# the role (--no-rollback) and, on that rejection only, deploys once more after
-# the role has had time to propagate; the old release fixes forward over its
-# kept journal.
+# The old release gives up if the connector create rejects a seconds-old role, and rollback
+# deletes it: keep it with --no-rollback, redeploy once after a wait.
 phase1_deploy() {
   env CONNECTOR_NAME="${CONNECTOR_NAME}" SUBNET_IDS="${SUBNET_IDS}" SECURITY_GROUP_ID="${SECURITY_GROUP_ID}" \
     node "${OLD_BIN}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback 2>&1
@@ -200,8 +160,6 @@ echo "${OUT}"
 echo "    phase 2 deploy took $(($(date +%s) - T0)) s"
 ROUTE="$(record '.provisionedBy')"
 [ "${ROUTE}" = "sdk" ] || { echo "FAIL: phase 2 recorded provisionedBy=${ROUTE}, expected sdk" >&2; exit 1; }
-# The witness (provisioning-sticky-routing.md): the SDK provider updated the
-# connector Cloud Control created, so the AWS-minted ARN is unchanged.
 ARN2="$(record '.physicalId')"
 [ "${ARN2}" = "${ARN1}" ] || { echo "FAIL: the connector was recreated on the route change (${ARN1} -> ${ARN2})" >&2; exit 1; }
 TAGS="$(aws lambda list-tags --resource "${ARN1}" --region "${REGION}" --output json | jq -c '.Tags | with_entries(select(.key | startswith("aws:") | not))')"
@@ -209,8 +167,8 @@ TAGS="$(aws lambda list-tags --resource "${ARN1}" --region "${REGION}" --output 
 echo "    OK: same ARN, recorded on sdk, old tag key removed and new one set"
 
 echo "==> Phase 3: move the connector to another subnet pair (UpdateNetworkConnector, a new version)"
-# GetNetworkConnector returns the qualified LatestVersionArn but no
-# LatestVersion number (measured), so the version is its `:<n>` suffix.
+# GetNetworkConnector returns no LatestVersion number; the version is the `:<n>` suffix of
+# LatestVersionArn.
 version_of() { printf '%s' "${1##*:}"; }
 V_BEFORE="$(version_of "$(live .LatestVersionArn)")"
 T0="$(date +%s)"
@@ -237,8 +195,6 @@ ARN3B="$(record '.physicalId')"
 EIP="$(live_eip_type)"
 [ "${EIP}" = "ServiceManaged" ] || { echo "FAIL (#6567): live ElasticIpConfiguration.Type is ${EIP}, expected ServiceManaged" >&2; exit 1; }
 [ "$(live .State)" = "ACTIVE" ] || { echo "FAIL (#6567): the connector is not ACTIVE after phase 3b" >&2; exit 1; }
-# The readback now carries the member: a live ServiceManaged against the
-# recorded one must compare clean.
 DRIFT_OUT="$(env CONNECTOR_NAME="${CONNECTOR_NAME}" SUBNET_IDS="${SUBNET_IDS_ALT}" SECURITY_GROUP_ID="${SECURITY_GROUP_ID}" TAG_KEY=cdkd-integ-2 TAG_VALUE=v2 ELASTIC_IP_TYPE=ServiceManaged \
   node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || {
   echo "${DRIFT_OUT}"
@@ -253,8 +209,6 @@ fi
 echo "    OK: same ARN, ElasticIpConfiguration.Type ServiceManaged, no drift"
 
 echo "==> Phase 3c: removing ElasticIpConfiguration from the template resets it to None (#6567)"
-# Measured: an UpdateNetworkConnector that omits the member keeps the live
-# value, so cdkd must send Type None for the removal to take effect.
 OUT="$(deploy "${LOCAL_DIST}" TAG_KEY=cdkd-integ-2 TAG_VALUE=v2 SUBNET_IDS="${SUBNET_IDS_ALT}")" || { echo "${OUT}"; echo "FAIL (#6567): phase 3c deploy" >&2; exit 1; }
 echo "${OUT}"
 EIP="$(live_eip_type)"
@@ -269,8 +223,7 @@ DRIFT_OUT="$(env CONNECTOR_NAME="${CONNECTOR_NAME}" SUBNET_IDS="${SUBNET_IDS_ALT
   exit 1
 }
 echo "${DRIFT_OUT}"
-# Exit 0 also covers a resource drift could not compare, so require both
-# resources of the stack (the role and the connector) to have been compared.
+# Exit 0 also covers a resource drift could not compare, so require both to have been compared.
 if ! sed $'s/\x1b\\[[0-9;]*m//g' <<<"${DRIFT_OUT}" | grep -qF '(2 resources checked, 0 unsupported)'; then
   echo "FAIL: drift did not compare both resources -- expected '(2 resources checked, 0 unsupported)'" >&2
   exit 1
@@ -290,11 +243,8 @@ assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --k
 echo "    OK: connector, role and state gone"
 
 echo "==> Phase 5: a fresh connector created through the SDK provider"
-# The role first, then a wait: a connector created right after its operator
-# role can end FAILED when the role's ENI permissions have not propagated to
-# the provisioning step (measured once; the synchronous check, which the
-# engine retries, had already passed). That race is the role's, not the
-# provider's, and is not what this phase measures.
+# Role first, then wait: a connector created right after its role can end FAILED before the ENI
+# permissions propagate.
 OUT="$(deploy "${LOCAL_DIST}" ROLE_ONLY=1)" || { echo "${OUT}"; echo "FAIL: phase 5 role deploy" >&2; exit 1; }
 sleep 30
 T0="$(date +%s)"

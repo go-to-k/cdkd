@@ -157,7 +157,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       }
     : siblingStripped;
   // `runRevert` must apply this to its desired bag as well.
-  const pairCanonicalized = provider.canonicalizeDriftPair
+  const pairCompleted = provider.canonicalizeDriftPair
     ? await provider.canonicalizeDriftPair(
         resource.resourceType,
         canonicalized.baseline,
@@ -165,6 +165,16 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         resource.properties ?? {}
       )
     : canonicalized;
+  const pairCanonicalized = provider.spellUnsetAsBaseline
+    ? {
+        baseline: pairCompleted.baseline,
+        aws: provider.spellUnsetAsBaseline(
+          resource.resourceType,
+          pairCompleted.baseline,
+          pairCompleted.aws
+        ),
+      }
+    : pairCompleted;
   const pairRewritten = pairRewrittenBaselineKeys(
     canonicalized.baseline,
     pairCanonicalized.baseline,

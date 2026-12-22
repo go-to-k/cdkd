@@ -1,30 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Fn::GetAtt of the RDS DBInstance / DBCluster and DocumentDB
-# DBCluster read-only attributes cdkd used to refuse (issue #6242, tail).
-#
-# Phase 1 deploys an RDS instance, an instance-less Aurora cluster, a
-# DocumentDB serverless v2 cluster with one instance, and an echo custom
-# resource fed the whole `Endpoint` / `CertificateDetails` / `ReadEndpoint`
-# objects, the lists, the boolean, the status and the timestamps; each echoed
-# value must equal the shape CloudFormation serves (measured, us-east-1,
-# 2026-11-14) built from DescribeDBInstances / DescribeDBClusters. Phase 2
-# (CDKD_TEST_UPDATE=true) adds `ServerlessV2PlatformVersion` (from the create's
-# record, or from the re-read a record lacking it triggers), which must equal
-# DescribeDBClusters and end up on the record. Then destroys clean.
-# Runtime: ~25 min (RDS instance, Aurora and DocumentDB creates + deletes).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdGetattRdsDocdbAttributesExample"
@@ -62,12 +38,9 @@ FUNCTION_NAME="${STACK}-echo"
 ROLE_NAME="${STACK}-echo"
 LOG_GROUP="/aws/lambda/${FUNCTION_NAME}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# The VPC carries this Name tag (the stack sets it), so cleanup finds it, and
-# its subnets, with no state of this run: a pre-run cleanup sweeps a VPC an
-# earlier, interrupted run left behind.
+# The stack sets this Name tag on the VPC; cleanup finds an earlier run's leftovers by it.
 VPC_NAME="${STACK}-vpc"
 
-# Poll until a probe reports the resource gone (bounded; cleanup only).
 wait_gone() { # usage: wait_gone <max seconds> aws <service> <read-verb> [args...]
   local deadline=$((SECONDS + $1))
   shift
@@ -77,8 +50,6 @@ wait_gone() { # usage: wait_gone <max seconds> aws <service> <read-verb> [args..
   done
 }
 
-# Run a delete, retrying while AWS answers DependencyViolation (bounded;
-# cleanup only). Any other failure (already gone included) ends the retry.
 retry_dependency() { # usage: retry_dependency <max seconds> aws <service> <verb> [args...]
   local deadline=$((SECONDS + $1)) out
   shift
@@ -90,8 +61,7 @@ retry_dependency() { # usage: retry_dependency <max seconds> aws <service> <verb
   done
 }
 
-# Poll until a command prints 0 (bounded). rc 1 when it never does, or when the
-# command fails, so an unreadable listing never reads as "none".
+# A failing command returns 1, so an unreadable listing never reads as zero.
 wait_zero() { # usage: wait_zero <max seconds> <command printing a count...>
   local deadline=$((SECONDS + $1)) n
   shift
@@ -110,8 +80,7 @@ cleanup() {
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Instances before their clusters (a cluster with a member refuses the
-  # delete), clusters before the subnet groups, those before the subnets.
+  # Delete order: instances, clusters (refused while they have a member), subnet groups, subnets.
   aws rds delete-db-instance --region "${REGION}" --db-instance-identifier "${DB_ID}" \
     --skip-final-snapshot --delete-automated-backups >/dev/null 2>&1 || true
   aws docdb delete-db-instance --region "${REGION}" --db-instance-identifier "${DOC_INSTANCE_ID}" >/dev/null 2>&1 || true
@@ -125,7 +94,6 @@ cleanup() {
   wait_gone 1500 aws docdb describe-db-clusters --region "${REGION}" --db-cluster-identifier "${DOC_ID}"
   aws rds delete-db-subnet-group --region "${REGION}" --db-subnet-group-name "${DB_SUBNETS}" >/dev/null 2>&1 || true
   aws docdb delete-db-subnet-group --region "${REGION}" --db-subnet-group-name "${DOC_SUBNETS}" >/dev/null 2>&1 || true
-  # Automated backups and any snapshot of this run's identifiers.
   local id arn
   for arn in $(aws rds describe-db-instance-automated-backups --region "${REGION}" --db-instance-identifier "${DB_ID}" \
     --query 'DBInstanceAutomatedBackups[].DBInstanceAutomatedBackupsArn' --output text 2>/dev/null); do
@@ -143,9 +111,8 @@ cleanup() {
     --query 'DBClusterSnapshots[].DBClusterSnapshotIdentifier' --output text 2>/dev/null); do
     aws docdb delete-db-cluster-snapshot --region "${REGION}" --db-cluster-snapshot-identifier "${id}" >/dev/null 2>&1 || true
   done
-  # The VPC by its Name tag. RDS releases a deleted instance's network
-  # interfaces some minutes later, and a subnet / VPC delete answers
-  # DependencyViolation until then: retry, bounded.
+  # RDS releases a deleted instance's ENIs minutes later; until then subnet/VPC deletes answer
+  # DependencyViolation.
   local vpc subnet
   for vpc in $(aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:Name,Values=${VPC_NAME}" \
     --query 'Vpcs[].VpcId' --output text 2>/dev/null); do
@@ -194,16 +161,14 @@ expect_json() { # usage: expect_json <label> <actual JSON> <expected JSON>
   echo "    OK: $1 == ${expected}"
 }
 
-# CloudFormation renders a timestamp as Java's Instant.toString(): UTC, `Z`,
-# the fraction only when non-zero (millisecond precision here).
+# CloudFormation renders timestamps as Java Instant.toString(): UTC `Z`, fraction only when
+# non-zero.
 java_instant() { # usage: java_instant <timestamp the CLI printed>
   node -e 'process.stdout.write(JSON.stringify(new Date(process.argv[1]).toISOString().replace(".000Z", "Z")))' "$1"
 }
 
-# Describes through the AWS SDK for JavaScript (cdkd's own client, resolved from
-# the repository's node_modules): an older AWS CLI drops members its model
-# predates (DocumentDB's ServerlessV2PlatformVersion, RDS's
-# StorageEncryptionType), which would read as absent. Dates print as ISO text.
+# Use the JS SDK: an older AWS CLI drops newer members (ServerlessV2PlatformVersion,
+# StorageEncryptionType), which then read as absent.
 sdk_describe() { # usage: sdk_describe rds-instance|rds-cluster|docdb-cluster <identifier>
   node --input-type=module -e '
     const [kind, id, region] = process.argv.slice(1);
@@ -243,13 +208,12 @@ deploy() { # usage: deploy <phase label>
 
 deploy "create"
 
-# The VPC / subnet ids, for the gone-probes.
 VPC_ID="$(output_of VpcId)"
 SUBNET_IDS="$(output_of SubnetIds)"
 case "${VPC_ID}" in vpc-?*) ;; *) echo "FAIL: VpcId output '${VPC_ID}'" >&2; exit 1 ;; esac
 
-# The fix is on the SDK providers' path; a Cloud Control record would pass
-# this fixture without exercising it.
+# Records must be on the SDK provider route; a Cloud Control record would pass without exercising
+# it.
 STATE="$(state_json)"
 for type in AWS::RDS::DBInstance AWS::RDS::DBCluster AWS::DocDB::DBCluster; do
   route="$(jq -r --arg t "${type}" '[.resources[] | select(.resourceType == $t) | .provisionedBy // "<absent>"] | first // "<no record>"' <<<"${STATE}")"
@@ -279,13 +243,12 @@ expect_json "Db ReadReplicaDBClusterIdentifiers" "$(echoed DbReadReplicaDBCluste
 expect_json "Db DBInstanceStatus" "$(echoed DbDBInstanceStatus)" '"available"'
 expect_json "Db InstanceCreateTime" "$(echoed DbInstanceCreateTime)" \
   "$(java_instant "$(jq -r '.InstanceCreateTime' <<<"${DB}")")"
-# cdkd's custom-resource property serializer turns a boolean or a number into
-# a string (go-to-k/cdkd#6309; CloudFormation keeps the GetAtt's type), so the
-# echoed scalar is compared by value; its TYPE is checked on the record below.
+# cdkd's custom-resource serializer stringifies booleans and numbers, so compare by value here;
+# the type is checked on the record.
 expect_json "Db IsStorageConfigUpgradeAvailable" "$(echoed DbIsStorageConfigUpgradeAvailable | jq -c 'tostring')" \
   "$(jq -c '.IsStorageConfigUpgradeAvailable | tostring' <<<"${DB}")"
-# RDS advances LatestRestorableTime every few minutes: the recorded one is the
-# value at the create, so it is a Java-rendered instant no later than now.
+# RDS advances LatestRestorableTime every few minutes, so the recorded value cannot be compared
+# for equality.
 RESTORABLE="$(echoed DbLatestRestorableTime)"
 node -e '
   const v = JSON.parse(process.argv[1]), live = new Date(process.argv[2]);
@@ -299,15 +262,13 @@ expect_json "Cluster ReadEndpoint" "$(echoed ClReadEndpoint)" "$(jq -c '{Address
 expect_json "Cluster StorageEncryptionType" "$(echoed ClStorageEncryptionType)" "$(jq -c '.StorageEncryptionType' <<<"${CL}")"
 expect_json "Cluster StorageEncryptionType value" "$(echoed ClStorageEncryptionType)" '"sse-kms"'
 
-# #6913: the managed master-user secret ARNs, as RDS reports them.
 for pair in "Db:${DB}" "Cl:${CL}"; do
   label="${pair%%:*}"
   live="$(jq -c '.MasterUserSecret.SecretArn' <<<"${pair#*:}")"
   case "${live}" in '"arn:'*':secretsmanager:'*) ;; *) echo "FAIL: ${label} describe reports no MasterUserSecret.SecretArn: ${live}" >&2; exit 1 ;; esac
   expect_json "${label} MasterUserSecret.SecretArn" "$(echoed "${label}MasterUserSecretArn")" "${live}"
 done
-# The cluster's StorageThroughput is recorded as RDS reports it. An Aurora
-# standard-storage cluster may report none, which this run cannot then compare.
+# An Aurora standard-storage cluster may report no StorageThroughput.
 CL_RECORDS="$(state_json | jq -c '[.resources[] | select(.resourceType == "AWS::RDS::DBCluster") | .attributes]')"
 [ "$(jq 'length' <<<"${CL_RECORDS}")" -eq 1 ] || { echo "FAIL: expected one AWS::RDS::DBCluster record: ${CL_RECORDS}" >&2; exit 1; }
 LIVE_THROUGHPUT="$(jq -c '.StorageThroughput' <<<"${CL}")"
@@ -321,13 +282,10 @@ else
   expect_json "Cluster record StorageThroughput" "$(jq -c '.[0].StorageThroughput' <<<"${CL_RECORDS}")" "${LIVE_THROUGHPUT}"
 fi
 
-# A dotted member and the whole object come from one record.
 expect_json "Db Endpoint.Address == Endpoint.Address" "\"$(output_of DbEndpointAddress)\"" "$(jq -c '.DbEndpoint.Address' <<<"${ECHO}")"
 expect_json "Db Endpoint.Port == Endpoint.Port" "\"$(output_of DbEndpointPort)\"" "$(jq -c '.DbEndpoint.Port' <<<"${ECHO}")"
 expect_json "Cluster Endpoint.Address == Endpoint.Address" "\"$(output_of ClEndpointAddress)\"" "$(jq -c '.ClEndpoint.Address' <<<"${ECHO}")"
 
-# The recorded types, as CloudFormation serves them: a boolean, lists, string
-# object members. Run after each deploy (an update replaces the record).
 expect_record_types() { # usage: expect_record_types <phase label>
   local state
   state="$(state_json)"
@@ -355,13 +313,10 @@ DOC_VERSION="$(sdk_describe docdb-cluster "${DOC_ID}" | jq -c '.ServerlessV2Plat
 [ "${DOC_VERSION}" != "null" ] || { echo "FAIL: DocumentDB reports no ServerlessV2PlatformVersion" >&2; exit 1; }
 ECHO="$(output_of Echo)"
 expect_json "DocDB ServerlessV2PlatformVersion" "$(echoed DocServerlessV2PlatformVersion)" "${DOC_VERSION}"
-# The re-read value is persisted on the record.
 expect_json "DocDB record ServerlessV2PlatformVersion" \
   "$(state_json | jq -c '[.resources[] | select(.resourceType == "AWS::DocDB::DBCluster") | .attributes.ServerlessV2PlatformVersion] | first')" \
   "${DOC_VERSION}"
 
-# The AWS-managed master-user secrets (`rds!db-...`, `rds!cluster-...`),
-# read before the destroy so their removal can be proved.
 SECRET_ARNS="$(
   for spec in "rds-instance ${DB_ID}" "rds-cluster ${CL_ID}" "docdb-cluster ${DOC_ID}"; do
     # shellcheck disable=SC2086
@@ -385,14 +340,11 @@ assert_gone "VPC ${VPC_ID} still exists after destroy" aws ec2 describe-vpcs --r
 for subnet in ${SUBNET_IDS}; do
   assert_gone "subnet ${subnet} still exists after destroy" aws ec2 describe-subnets --region "${REGION}" --subnet-ids "${subnet}"
 done
-# A log group still listed under the exact name is a leak; the describe call
-# answers an empty list, not an error, when it is gone.
 if [ "$(aws logs describe-log-groups --region "${REGION}" --log-group-name-prefix "${LOG_GROUP}" \
   --query "length(logGroups[?logGroupName=='${LOG_GROUP}'])" --output text)" != "0" ]; then
   echo "FAIL: log group ${LOG_GROUP} still exists after destroy" >&2
   exit 1
 fi
-# A managed secret is gone, or scheduled for deletion (DeletedDate).
 for arn in ${SECRET_ARNS}; do
   if out="$(aws secretsmanager describe-secret --region "${REGION}" --secret-id "${arn}" 2>&1)"; then
     if [ "$(jq -r '.DeletedDate // empty' <<<"${out}")" = "" ]; then
@@ -406,8 +358,7 @@ for arn in ${SECRET_ARNS}; do
 done
 echo "    OK: managed master-user secrets gone or scheduled for deletion"
 
-# Automated backups and snapshots: the automated ones take a few minutes to
-# vanish after the delete, so poll (bounded).
+# Automated backups take a few minutes to vanish after the delete.
 count_of() { # usage: count_of <jq length path> aws ...
   local path="$1" out
   shift

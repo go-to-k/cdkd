@@ -1,37 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Cloud Control update inside an object holding a nested
-# create-only path (go-to-k/cdkd#6294).
-#
-# AWS::Route53::HealthCheck goes through Cloud Control. Its
-# HealthCheckConfig.MeasureLatency is create-only and undeclared, so AWS
-# defaults it to false. A pre-fix cdkd sent `replace /HealthCheckConfig` with
-# the template's object on any change inside it, dropping MeasureLatency, and
-# Cloud Control refused the whole update as a create-only change.
-#
-# Phases:
-#   1. Deploy Port 8443 / FailureThreshold 5; assert both live, MeasureLatency
-#      false, and the record routed through Cloud Control.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (Port 443 / FailureThreshold 4).
-#      Assert the deploy succeeds IN PLACE (same health check id) and both
-#      values reached AWS (a pre-fix run fails this deploy).
-#   3. Destroy; assert the health check and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -62,7 +31,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 HC_ID=""
 
-# The recorded health check record's field $1 (physicalId / provisionedBy).
 state_field() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).resources.Hc;if(!r||r[process.argv[1]]===undefined)process.exit(1);console.log(r[process.argv[1]])})' "$1"
@@ -110,7 +78,6 @@ echo "==> Pre-run cleanup"
 cleanup
 HC_ID=""
 
-# --- Phase 1: deploy Port 8443 / FailureThreshold 5 -------------------------
 echo "==> Phase 1: deploy Port 8443 / FailureThreshold 5"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -130,7 +97,6 @@ if [ "${P1}" != "8443" ] || [ "${F1}" != "5" ] || [ "${M1}" != "False" ]; then
 fi
 echo "    health check ${HC_ID} live via Cloud Control, MeasureLatency defaulted to false"
 
-# --- Phase 2: change Port / FailureThreshold in place -----------------------
 echo "==> Phase 2: re-deploy Port 443 / FailureThreshold 4 (must update in place)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -150,7 +116,6 @@ if [ "${P2}" != "443" ] || [ "${F2}" != "4" ] || [ "${M2}" != "False" ]; then
 fi
 echo "    updated in place: Port=443 FailureThreshold=4, MeasureLatency kept"
 
-# --- Phase 3: destroy -------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

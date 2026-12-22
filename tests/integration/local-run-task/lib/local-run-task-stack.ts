@@ -3,15 +3,6 @@ import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import { Construct } from 'constructs';
 
-/**
- * Fixture stack for `cdkd local run-task` integ test.
- *
- * Single task definition with one nginx container exposing port 80 → 18080
- * on the host. The verify script curls the host port and asserts a 200.
- *
- * No AWS deploy required — the integ runs against the synthesized cdk.out
- * only.
- */
 export class LocalRunTaskStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -28,10 +19,8 @@ export class LocalRunTaskStack extends cdk.Stack {
       memoryReservationMiB: 64,
     });
 
-    // go-to-k/cdkd#8422 (verify.sh [9/9]): both containers pull from a
-    // same-stack repository, which a run without a state source cannot
-    // address. `--image-override` covers `app` only, so the run must refuse
-    // `sidecar` before the `--assume-task-role` STS call. Never started.
+    // --image-override covers only `app`, so the run must refuse `sidecar` before the
+    // --assume-task-role STS call.
     const repo = new ecr.Repository(this, 'Repo', { removalPolicy: cdk.RemovalPolicy.DESTROY });
     const refuseTask = new ecs.TaskDefinition(this, 'RefuseTask', {
       compatibility: ecs.Compatibility.EC2,

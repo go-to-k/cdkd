@@ -1,31 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Classic ELB HealthCheck removal (go-to-k/cdkd#8079).
-#
-# CloudFormation updates a changed HealthCheck in place, and REPLACES the load
-# balancer when the block is removed (the registry schema leaves it mutable).
-# cdkd plans the same from a measured removal row (`removal-arm.ts`); before
-# it, the removal deploy failed with Cloud Control NotUpdatable.
-#
-# Phases:
-#   1. Deploy with HealthCheck target HTTP:80/.
-#   2. CDKD_TEST_UPDATE=true: target HTTP:80/healthz, applied IN PLACE (same name).
-#   3. CDKD_TEST_REMOVAL=true: the block removed. The deploy exits 0, the load
-#      balancer is REPLACED (new name), the old one is gone, and the new one
-#      carries the default TCP:80 health check.
-#   4. Destroy: no load balancer, no state.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -46,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdElbClassicHealthcheckRemovalExample"
@@ -55,7 +30,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 TAG_VALUE="elb-classic-healthcheck-removal"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Every Classic ELB carrying this fixture's tag (a literal, never empty).
 tagged_lbs() {
   local names
   names="$(aws elb describe-load-balancers --region "${REGION}" \

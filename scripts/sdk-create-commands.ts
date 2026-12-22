@@ -1,31 +1,3 @@
-/**
- * go-to-k/cdkd#8241: the AWS SDK commands each registered SDK provider's `create` can send, read
- * statically, so a held-key verdict (`scripts/held-key-creates.ts`) is pinned to the create it was
- * read against: a create that starts sending another command fails CI until the verdict is re-read.
- *
- * From the provider class's `create` method, the walk follows, transitively:
- *   - `this.<method>` of the class (and of a base class it extends);
- *   - a function, arrow-function constant or class of the same module, or one imported from a
- *     relative module (re-exports and `import * as ns` included); a class reached this way
- *     contributes every member;
- * and records every identifier imported from an `@aws-sdk/*` package whose name ends in
- * `Command` (a `new XCommand(...)`, or the class handed to a helper), except a read or a tagging
- * call ({@link READ_ONLY_COMMAND}).
- *
- * A `switch (<create's type parameter>)` keeps only the clause of the type, and an `if` comparing
- * the parameter with `===` / `!==` to a type literal keeps only the branch the type takes, so a
- * provider registered for several types pins each one's own commands.
- *
- * A field the class constructs (`helper = new C()`, or `this.helper = new C()` in the constructor)
- * is followed through `this.helper.run()`; an aliased or namespace `@aws-sdk/*` import records the
- * command's exported name.
- *
- * BOUND: a value computed at run time (a helper passed in, a command class chosen from a map, a
- * destructured `await import('@aws-sdk/...')`), a
- * field assigned anything but `new C()`, or a module outside `src/` is not followed. The set is
- * what the create can send, not what a given template makes it send.
- */
-
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 
@@ -36,10 +8,6 @@ export const PROVIDER_CLASSES_FILE = 'src/provisioning/provider-classes.ts';
 
 type FnLike = ts.FunctionLikeDeclaration;
 
-/**
- * A command that reads, or only tags: adding or dropping one does not change what the create does
- * to a held key, so it stays out of the pin.
- */
 export const READ_ONLY_COMMAND =
   /^(?:Get|Describe|List|Head|Lookup|Search|Check|Validate|Query|Scan|Tag|Untag)[A-Z]|^(?:Create|Delete)TagsCommand$|^(?:AddTagsTo|RemoveTagsFrom|ChangeTagsFor)[A-Z]|TaggingCommand$/;
 
@@ -47,19 +15,12 @@ interface ModuleIndex {
   readonly file: string;
   readonly functions: Map<string, FnLike>;
   readonly classes: Map<string, ts.ClassDeclaration>;
-  /** object-literal constants: method tables a class installs on its prototype (`ec2/vpc.ts`). */
   readonly objects: Map<string, ts.ObjectLiteralExpression>;
-  /** local name -> { module, imported name } for a relative import. */
   readonly imports: Map<string, { file: string; name: string }>;
-  /** local namespace name -> module, for `import * as ns from './x.js'`. */
   readonly namespaces: Map<string, string>;
-  /** local name -> exported name, for a name imported from an `@aws-sdk/*` package (`as` aliases resolved). */
   readonly sdk: Map<string, string>;
-  /** local names of `import * as sdk from '@aws-sdk/...'`. */
   readonly sdkNamespaces: Set<string>;
-  /** exported name -> { module, name } for `export { a as b } from './x.js'`. */
   readonly reexports: Map<string, { file: string; name: string }>;
-  /** modules of `export * from './x.js'`. */
   readonly starExports: string[];
 }
 
@@ -72,7 +33,6 @@ interface Hit {
 
 export class CreateCommandReader {
   private readonly modules = new Map<string, ModuleIndex>();
-  /** The module each indexed class is declared in: a `this.<method>` resolves there. */
   private readonly classModules = new Map<ts.ClassDeclaration, ModuleIndex>();
   private readonly repoRoot: string;
 
@@ -80,7 +40,6 @@ export class CreateCommandReader {
     this.repoRoot = repoRoot;
   }
 
-  /** Resolves a relative specifier of `fromFile` (repo-relative) to a repo-relative `.ts` path. */
   private resolveSpecifier(fromFile: string, spec: string): string | undefined {
     if (!spec.startsWith('.')) return undefined;
     const abs = resolve(this.repoRoot, dirname(fromFile), spec);
@@ -119,7 +78,6 @@ export class CreateCommandReader {
       } else if (ts.isExportAssignment(st) && !st.isExportEquals) {
         let e = st.expression;
         while (ts.isParenthesizedExpression(e)) e = e.expression;
-        // `export default name;` / `export default () => ...;`
         if (ts.isIdentifier(e)) idx.reexports.set('default', { file, name: e.text });
         else if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) idx.functions.set('default', e);
       }
@@ -150,7 +108,6 @@ export class CreateCommandReader {
           for (const el of b.elements) idx.imports.set(el.name.text, { file: target, name: (el.propertyName ?? el.name).text });
         }
       } else if (ts.isExportDeclaration(st) && st.moduleSpecifier === undefined && st.exportClause !== undefined && ts.isNamedExports(st.exportClause)) {
-        // `export { local as name };`
         for (const el of st.exportClause.elements) {
           if (el.propertyName !== undefined) idx.reexports.set(el.name.text, { file, name: el.propertyName.text });
         }
@@ -167,7 +124,6 @@ export class CreateCommandReader {
     return idx;
   }
 
-  /** The declaration an exported `name` of `file` resolves to, following re-exports. */
   private lookupExport(file: string, name: string, seen = new Set<string>()): Hit | undefined {
     const key = `${file}#${name}`;
     if (seen.has(key)) return undefined;
@@ -199,7 +155,6 @@ export class CreateCommandReader {
     return imp === undefined ? undefined : this.lookupExport(imp.file, imp.name);
   }
 
-  /** The method `name` of `cls` or of the base class it extends. */
   private method(from: ModuleIndex, cls: ts.ClassDeclaration, name: string): { mod: ModuleIndex; cls: ts.ClassDeclaration; fn: FnLike } | undefined {
     const mod = this.classModules.get(cls) ?? from;
     for (const m of cls.members) {
@@ -215,7 +170,6 @@ export class CreateCommandReader {
       const hit = this.lookupLocal(mod, base.text);
       if (hit?.cls !== undefined) return this.method(hit.mod, hit.cls, name);
     }
-    // A method table installed on the prototype (`for (const methods of [vpcMethods, ...])`).
     for (const local of [...mod.objects.keys(), ...mod.imports.keys()]) {
       const hit = this.lookupLocal(mod, local);
       if (hit?.obj === undefined) continue;
@@ -225,7 +179,6 @@ export class CreateCommandReader {
     return undefined;
   }
 
-  /** The class a field of `cls` holds: `helper = new C()`, or `this.helper = new C()` in the constructor. */
   private fieldClass(cls: ts.ClassDeclaration, field: string): Hit | undefined {
     const mod = this.classModules.get(cls);
     if (mod === undefined) return undefined;
@@ -281,13 +234,11 @@ export class CreateCommandReader {
     return undefined;
   }
 
-  /** The class `className` exports through `provider-classes.ts`. */
   providerClass(className: string): { mod: ModuleIndex; cls: ts.ClassDeclaration } | undefined {
     const hit = this.lookupExport(PROVIDER_CLASSES_FILE, className);
     return hit?.cls === undefined ? undefined : { mod: hit.mod, cls: hit.cls };
   }
 
-  /** The `@aws-sdk/*` commands `className`'s `create` can send for `type`, sorted. */
   createCommands(className: string, type: string): string[] {
     const start = this.providerClass(className);
     if (start === undefined) throw new Error(`${className}: not exported by ${PROVIDER_CLASSES_FILE}`);
@@ -314,12 +265,10 @@ export class CreateCommandReader {
           const clauses = n.caseBlock.clauses;
           let i = clauses.findIndex((c) => ts.isCaseClause(c) && literal(c.expression) === type);
           if (i < 0) i = clauses.findIndex((c) => ts.isDefaultClause(c));
-          // No clause takes the type: every clause counts (fail closed).
           if (i < 0) {
             clauses.forEach((c) => c.statements.forEach(visit));
             return;
           }
-          // A clause falls through to the next one until it ends in a break, return, throw or continue.
           for (; i < clauses.length; i++) {
             const statements = clauses[i]!.statements;
             statements.forEach(visit);
@@ -344,9 +293,9 @@ export class CreateCommandReader {
             return;
           }
         }
-        // A type annotation sends nothing.
         if (ts.isTypeNode(n) || ts.isImportDeclaration(n) || ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n)) return;
-        // A function reached from the provider runs with the provider as `this` (`create.call(this, ...)`).
+        // A function reached from the provider runs with the provider as `this`
+        // (`create.call(this, ...)`).
         const follow = (hit: Hit | undefined, member?: string): void => {
           if (hit === undefined) return;
           if (hit.fn !== undefined) queue.push({ mod: hit.mod, cls, node: hit.fn });
@@ -371,7 +320,6 @@ export class CreateCommandReader {
             target.expression.kind === ts.SyntaxKind.ThisKeyword &&
             cls !== undefined
           ) {
-            // `this.helper.run()`: a field the class constructs.
             const field = this.fieldClass(cls, target.name.text);
             if (field !== undefined) follow(field, n.name.text);
           }
@@ -382,7 +330,6 @@ export class CreateCommandReader {
             const hit = this.lookupExport(mod.namespaces.get(target.text)!, n.name.text);
             follow(hit?.cls !== undefined ? { mod: hit.mod, cls: hit.cls } : hit);
           } else if (ts.isIdentifier(target) && !(mod.sdk.has(target.text))) {
-            // `Helper.staticMethod(...)`, `methods.name(...)`.
             const hit = this.lookupLocal(mod, target.text);
             if (hit?.cls !== undefined || hit?.obj !== undefined) follow(hit, n.name.text);
           }
@@ -405,10 +352,6 @@ export class CreateCommandReader {
   }
 }
 
-/**
- * `type -> provider class name` from `register-providers.ts`: `registry.register('T', new C())`
- * and `const x = new C(); registry.register('T', x)`.
- */
 export function registeredClasses(source: string): Map<string, string> {
   const vars = new Map<string, string>();
   for (const m of source.matchAll(/const\s+(\w+)\s*=\s*new\s+(\w+)\(/g)) vars.set(m[1]!, m[2]!);
@@ -421,7 +364,6 @@ export function registeredClasses(source: string): Map<string, string> {
   return out;
 }
 
-/** `type -> commands its create can send`, for every registered SDK type. */
 export function sdkCreateCommands(repoRoot: string): Record<string, string[]> {
   const reader = new CreateCommandReader(repoRoot);
   const out: Record<string, string[]> = {};

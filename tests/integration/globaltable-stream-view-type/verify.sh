@@ -1,48 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — issue #7000: changing a TableV2 (`AWS::DynamoDB::GlobalTable`)
-# stream view type failed every deploy with "Table already has an enabled
-# stream", because the provider sent the new view type to an enabled stream.
-# CloudFormation disables the stream and enables the new one. Phases:
-#   1. deploy NEW_IMAGE with a Lambda consumer -> the mapping reads the stream
-#   2. NEW_AND_OLD_IMAGES                      -> a new stream arn, the
-#      mapping moved onto it (issue #6999), state records it, drift clean
-#   2b. Kinesis precision MILLISECOND -> MICROSECOND under --no-wait
-#      (go-to-k/cdkd#7132) -> the deploy returns with the destination
-#      UPDATING (ACTIVE is accepted and recorded: then 2c cannot reach the
-#      pre-send wait)
-#   2c. back to MILLISECOND at once, default wait -> succeeds (DynamoDB
-#      refuses an update to a destination still UPDATING, so the update waits
-#      for ACTIVE before it sends) and reads ACTIVE MILLISECOND
-#   2d-2f (go-to-k/cdkd#7538, a second PROVISIONED table with a stream,
-#      CloudFormation A/B on the issue):
-#   2d. its WriteProvisionedThroughputSettings removed -> refused before any
-#      call, the write auto-scaling and the stream untouched
-#   2e. its BillingMode and stream removed (asserted ABSENT in the synthesized
-#      template first) -> still PROVISIONED with its capacity and write
-#      auto-scaling, the stream disabled
-#   2f. BillingMode PAY_PER_REQUEST beside a queue SQS refuses -> the rollback
-#      restores PROVISIONED (from the record's observed snapshot), its read
-#      capacity and its write auto-scaling
-#   2g. #8485: SeedTable8485 (write auto-scaling with SeedCapacity; multi-Region
-#      strong consistency, which takes the Cloud Control route), its scaling
-#      target changed out of band, then a replica-tag-only update: the target
-#      must stay.
-#   3. destroy                                 -> tables, mapping, function,
-#      Kinesis stream and state gone; the MRSC seed table and its scaling
-#      targets gone in every region (#8541)
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdGlobalTableStreamViewType"
@@ -75,16 +33,12 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 SEED_TABLE="CdkdGlobalTableSeed8485"
 SEED_REGIONS="us-east-1 us-east-2 us-west-2"
-# The Phase 2g MRSC table's replica set is fixed to these three regions, which
-# must include the stack's own region.
 case " ${SEED_REGIONS} " in
   *" ${REGION} "*) ;;
   *) echo "FAIL: AWS_REGION=${REGION} is outside the MRSC regions (${SEED_REGIONS}) Phase 2g needs" >&2; exit 1 ;;
 esac
 
-# Cleanup's safety net for the MRSC seed table: DynamoDB refuses a lone
-# replica's removal, so every other replica goes in ONE UpdateTable before the
-# out-of-band delete. Phase 3's destroy does this itself (go-to-k/cdkd#8541).
+# DynamoDB refuses removing a lone MRSC replica: remove all other replicas in one UpdateTable.
 seed_unreplicate() { # usage: seed_unreplicate -> 0 once the table has no replica left (or is gone)
   local others updates
   others="$(aws dynamodb describe-table --table-name "${SEED_TABLE}" --region "${REGION}" \
@@ -120,7 +74,6 @@ cleanup() {
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws dynamodb delete-table --table-name "${TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
   aws dynamodb delete-table --table-name "${REMOVAL_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
-  # The MRSC seed table needs its replicas removed before an out-of-band delete.
   seed_unreplicate || echo "WARN: could not remove ${SEED_TABLE}'s replicas; its MRSC table may still bill in ${SEED_REGIONS} — delete it there by hand" >&2
   aws dynamodb delete-table --table-name "${SEED_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
   aws dynamodb wait table-not-exists --table-name "${SEED_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -156,9 +109,7 @@ stream_arn() {
   aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" \
     --query 'Table.LatestStreamArn' --output text
 }
-# The consumer's mappings other than one Lambda is still deleting: a
-# replacement creates the new mapping first and its old one lingers in
-# `Deleting` for a while after the deploy returns.
+# A replaced event source mapping lingers in `Deleting` after the deploy returns, so exclude it.
 esm_arns() {
   aws lambda list-event-source-mappings --function-name "${CONSUMER}" --region "${REGION}" \
     --query "EventSourceMappings[?State!='Deleting'].EventSourceArn" --output json | jq -r '.[]'
@@ -188,7 +139,6 @@ esac
 assert_esm_on "${ARN_1}" "Phase 1" || exit 1
 
 echo "==> Phase 2: change the view type to NEW_AND_OLD_IMAGES"
-# Before #7000 this deploy failed: "Table already has an enabled stream".
 CDKD_TEST_UPDATE=viewtype node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 [ "$(view_type)" = "NEW_AND_OLD_IMAGES" ] || { echo "FAIL: Phase 2: StreamViewType is '$(view_type)', expected NEW_AND_OLD_IMAGES" >&2; exit 1; }
@@ -201,7 +151,6 @@ assert_esm_on "${ARN_2}" "Phase 2" || exit 1
 ESM_UUID="$(aws lambda list-event-source-mappings --function-name "${CONSUMER}" --region "${REGION}" \
   --query "EventSourceMappings[?State!='Deleting'].UUID" --output json | jq -r '.[0] // ""')"
 [ -n "${ESM_UUID}" ] || { echo "FAIL: Phase 2: no live event source mapping UUID" >&2; exit 1; }
-# By physical id: the stack carries a second GlobalTable (RemovalTable7538).
 RECORDED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg t "${TABLE}" '[.resources[] | select(.resourceType == "AWS::DynamoDB::GlobalTable" and .physicalId == $t) | .attributes.StreamArn] | if length == 1 then .[0] else "" end')"
 [ "${RECORDED}" = "${ARN_2}" ] || { echo "FAIL: Phase 2: state records StreamArn '${RECORDED}', expected '${ARN_2}'" >&2; exit 1; }
 echo "    OK: state records the new stream arn"
@@ -211,15 +160,8 @@ CDKD_TEST_UPDATE=viewtype node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "
 [ "${DRIFT_RC}" -eq 0 ] || { cat "${LOG_DIR}/drift.log" >&2; echo "FAIL: Phase 2: drift exited ${DRIFT_RC}, expected 0 (clean)" >&2; exit 1; }
 echo "    OK: drift clean"
 
-# --- Phases 2b-2c: Kinesis precision updates settle (go-to-k/cdkd#7132) -----
-# UpdateKinesisStreamingDestination leaves the destination UPDATING for
-# minutes (CloudFormation's update took ~137 s, measured), and DynamoDB
-# refuses another update until it is ACTIVE. 2b deploys under --no-wait, which
-# skips the post-update wait, so it returns with the destination UPDATING;
-# 2c, sent the moment 2b returns under the default wait, must then wait for
-# ACTIVE BEFORE it sends (waitForKinesisUpdatable runs under --no-wait too),
-# succeed, and read ACTIVE with its precision right after it returns (the
-# post-update wait).
+# 2c must follow 2b at once: --no-wait leaves the destination UPDATING, so 2c must wait for ACTIVE
+# before sending.
 kinesis_destination() { # -> "<status>|<precision>" of the one destination
   local out
   out=$(aws dynamodb describe-kinesis-streaming-destination --table-name "${TABLE}" --region "${REGION}" \
@@ -249,9 +191,7 @@ P2C_AFTER="$(kinesis_destination)" || { echo "FAIL: Phase 2c: describe-kinesis-s
 [ "${P2C_AFTER}" = "ACTIVE|MILLISECOND" ] || { echo "FAIL: Phase 2c: right after the deploy returned the destination reads '${P2C_AFTER}', expected ACTIVE|MILLISECOND" >&2; exit 1; }
 echo "    OK: Phase 2c: the immediate second update succeeded and read ACTIVE|MILLISECOND"
 
-# --- Phases 2d-2f: the #7538 removals on RemovalTable7538 ---------------------
-# "<billing mode> <read> <write>": a PROVISIONED table reports no
-# BillingModeSummary (go-to-k/cdkd#7462), so an absent one reads PROVISIONED.
+# A PROVISIONED table may report no BillingModeSummary, so an absent one reads PROVISIONED.
 removal_billing() {
   local out
   out="$(aws dynamodb describe-table --table-name "${REMOVAL_TABLE}" --region "${REGION}" \
@@ -334,7 +274,6 @@ fi
 assert_removal_provisioned "Phase 2f" || exit 1
 echo "    OK: Phase 2f: the rollback restored PROVISIONED with its capacity and write auto-scaling"
 
-# --- Phase 2g: a tags-only update keeps an out-of-band scaling target (#8485) --
 M2G=viewtype,micro,back,removals
 seed_target() {
   aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
@@ -342,7 +281,6 @@ seed_target() {
     --region "${REGION}" --query 'ScalableTargets[0].[MinCapacity,MaxCapacity]' --output text
 }
 echo "==> Phase 2g: SeedTable8485 (MRSC, on Cloud Control), then a replica-tag-only update (#8485)"
-# MultiRegionConsistency is SDK-unwired: the table is created on Cloud Control.
 CDKD_TEST_UPDATE="${M2G}" CDKD_TEST_SEED_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 [ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.SeedTable8485.provisionedBy')" = "cc-api" ] ||
@@ -366,8 +304,6 @@ fi
 echo "    OK: Phase 2g: tag b landed; the out-of-band scaling target 2/3 kept"
 
 echo "==> Phase 3: destroy"
-# go-to-k/cdkd#8541: the destroy deletes the MRSC SeedTable8485 itself, every
-# replica in one call, and deregisters its scaling targets in every region.
 CDKD_TEST_UPDATE=viewtype,micro,back,removals node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 aws dynamodb wait table-not-exists --table-name "${TABLE}" --region "${REGION}"
 aws dynamodb wait table-not-exists --table-name "${REMOVAL_TABLE}" --region "${REGION}"
@@ -397,8 +333,7 @@ for _ in $(seq 1 24); do
 done
 [ -n "${MAPPING_GONE}" ] || { echo "FAIL: event source mapping ${ESM_UUID} still exists ~2 min after destroy" >&2; exit 1; }
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-# Kinesis deletes asynchronously: DELETING right after the destroy is a delete
-# in progress, anything else a leak.
+# Kinesis deletes asynchronously: DELETING right after destroy is not a leak.
 if ! gone_probe aws kinesis describe-stream-summary --stream-name "${KINESIS_STREAM}" --region "${REGION}"; then
   KINESIS_STATUS="$(aws kinesis describe-stream-summary --stream-name "${KINESIS_STREAM}" --region "${REGION}" \
     --query 'StreamDescriptionSummary.StreamStatus' --output text 2>&1)" || KINESIS_STATUS="<describe failed: ${KINESIS_STATUS}>"

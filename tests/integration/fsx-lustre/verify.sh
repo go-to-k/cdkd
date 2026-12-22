@@ -1,69 +1,8 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd AWS::FSx::FileSystem SDK provider integ (issue #1042).
-#
-# The type is ProvisioningType: NON_PROVISIONABLE, so there is no Cloud
-# Control fallback — this fixture proves the new SDK provider end to end
-# with the smallest legal Lustre config (SCRATCH_2, 1200 GiB).
-#
-# Phases:
-#   1. Deploy the Lustre file system (+ minimal VPC/SG). Assert via
-#      `aws fsx describe-file-systems` that it is AVAILABLE with the
-#      baseline config (SCRATCH_2, 1200 GiB, DataCompressionType NONE,
-#      LogConfiguration WARN_ERROR to the stack's /aws/fsx log group),
-#      that the DNSName / LustreMountName outputs (Fn::GetAtt) match the
-#      AWS-side values, and that state routes it via the SDK provider
-#      (provisionedBy=sdk).
-#   2. Re-deploy with CDKD_TEST_UPDATE=true: DataCompressionType NONE ->
-#      LZ4 (UpdateFileSystem) + tag value change AND tag removal
-#      (TagResource / UntagResource) + LogConfiguration Level WARN_ERROR ->
-#      ERROR_ONLY (UpdateFileSystem, go-to-k/cdkd#5430). Assert the
-#      FileSystemId is UNCHANGED
-#      (in-place update, no replacement).
-#   2b. Re-deploy with CDKD_TEST_REMOVAL=true (issue #1160): DataCompressionType
-#      is DROPPED from the template while WeeklyMaintenanceStartTime is added.
-#      Assert the deploy succeeds, warns naming the removed sub-property and
-#      saying CloudFormation keeps it too, the live compression stays LZ4 (cdkd
-#      sends no reset, as CloudFormation leaves it), and the companion
-#      maintenance window landed. The same deploy drops four persistent-only
-#      sub-properties from PersistentFs (PERSISTENT_2 SSD); assert each value
-#      stays on the same file system and the warning names all four, saying
-#      CloudFormation keeps them too.
-#   2c. Fix-forward of a failed CREATE (issue #4606): a `--no-rollback`
-#      deploy adding OrphanFs (INJECT_FS_ORPHAN=true) runs under a role this
-#      script creates, denied fsx:DescribeFileSystems and fsx:DeleteFileSystem:
-#      CreateFileSystem succeeds, the wait and the cleanup delete are refused,
-#      and the journal holds the file system as a proven orphan. The
-#      FS_FIX_FORWARD=true redeploy (as the caller, another security group so
-#      FSx makes a NEW file system) succeeds, deletes the earlier one, keeps
-#      the new one and exits 0. A plain deploy then removes OrphanFs.
-#   3. Destroy + assert the file system is GONE from AWS (by id AND by the
-#      fixture's constant tag — an FSx file system bills per hour, so a
-#      leftover is never acceptable) and the cdkd state file is removed.
-#
-# NOTE: FSx Lustre creation takes ~5-10 minutes and deletion a few more —
-# expect a total wall clock of 45-60 minutes (Phase 2c creates two more).
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-# The caller also needs iam:CreateRole / PutRolePolicy / DeleteRolePolicy /
-# DeleteRole / ListRoles / ListRoleTags and sts:AssumeRole on the role Phase 2c
-# creates.
 
 set -euo pipefail
-# Phase 2c's switches: set only by its own deploys.
 unset INJECT_FS_ORPHAN FS_FIX_FORWARD
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -84,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -93,23 +31,13 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CLEANUP_TAG_KEY="cdkd-integ"
 CLEANUP_TAG_VALUE="fsx-lustre"
-# go-to-k/cdkd#5430: the Lustre log group the stack declares (and owns).
 LOG_GROUP_NAME="/aws/fsx/${STACK}"
-# Phase 2b (issue #1160): the provider's removal warning. The needle names the
-# removed sub-property; the sentinel is an independent substring of the same
-# line, so a reworded warning fails loudly instead of reading as "not fired".
 REMOVAL_NEEDLE="property LustreConfiguration.DataCompressionType is no longer declared and keeps its current AWS value, as CloudFormation leaves it"
 REMOVAL_SENTINEL="UpdateFileSystem keeps a setting it is not sent"
-# The companion change in Phase 2b. The stack declares MAINT_TARGET, or
-# MAINT_ALT_TARGET under CDKD_TEST_MAINT_ALT=true -- picked when AWS already
-# holds MAINT_TARGET, so the companion assertion can never pass vacuously.
+# verify.sh switches to the alternate window when AWS already holds MAINT_TARGET, so the assertion
+# is never vacuous.
 MAINT_TARGET="7:03:30"
 MAINT_ALT_TARGET="1:04:45"
-# Phase 2b's PersistentFs arm (issue #1160): the warning line's prefix and its
-# CloudFormation claim, the four names it must carry, and the live settings
-# (DailyAutomaticBackupStartTime, AutomaticBackupRetentionDays,
-# PerUnitStorageThroughput, MetadataConfiguration Mode / Iops) as the template
-# declares them before the removal.
 PFS_WARN_PREFIX="PersistentFs (AWS::FSx::FileSystem): properties "
 PFS_CLAIM="are no longer declared and keep their current AWS value, as CloudFormation leaves them"
 PFS_REMOVED_NAMES=(
@@ -119,30 +47,24 @@ PFS_REMOVED_NAMES=(
   LustreConfiguration.MetadataConfiguration
 )
 PFS_EXPECTED_SETTINGS="05:00 3 125 USER_PROVISIONED 3000"
-# Deploy logs, streamed through `tee` and read back for the greps; removed by
-# cleanup on every exit path.
 PHASE2_LOG=""
 PHASE2B_LOG=""
 FF_LOG=""
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
-# Phase 2c's deny role is this run's own, and the sweep finds any run's by the
-# literal prefix.
+# The stale deny-role sweep matches this role's literal prefix.
 DENY_ROLE="cdkd-fsx-orphan-deny-$(date +%s)-$$"
 DENY_POLICY_NAME="cdkd-fsx-orphan-deny"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# List file system ids carrying the fixture's constant tag.
 tagged_fs_ids() {
   aws fsx describe-file-systems --region "${REGION}" \
     --query "FileSystems[?Tags[?Key=='${CLEANUP_TAG_KEY}' && Value=='${CLEANUP_TAG_VALUE}']].FileSystemId" \
     --output text 2>/dev/null | tr '\t' '\n' | sed '/^$/d'
 }
 
-# Delete a file system and wait until it is gone, re-sending the delete until
-# FSx has it DELETING: a file system still CREATING (a Phase 2c OrphanFs, or
-# Phase 1's Fs when a FAIL fires early) can refuse the first delete, and one
-# send would then leave it billing.
+# A CREATING file system can refuse the delete, so re-send until it is DELETING, or it keeps
+# billing.
 delete_fs_until_gone() {
   local fs_id="$1"
   local out lifecycle
@@ -150,8 +72,6 @@ delete_fs_until_gone() {
   while [ ${SECONDS} -lt ${deadline} ]; do
     if ! out="$(aws fsx describe-file-systems --file-system-ids "${fs_id}" \
       --region "${REGION}" --query 'FileSystems[0].Lifecycle' --output text 2>&1)"; then
-      # Strict gone-check (#1097 pattern 2): only a not-found error means the
-      # file system is gone; on any other failure (throttle) keep waiting.
       if grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
         return 0
       fi
@@ -167,26 +87,20 @@ delete_fs_until_gone() {
   return 1
 }
 
-# Delete one Phase 2c deny role by name. Idempotent and soft-failing.
 delete_deny_role() { # usage: delete_deny_role <role-name>
   (
-    # Best-effort, in a subshell: the caller's errexit is untouched.
     set +eu
     aws iam delete-role-policy --role-name "$1" --policy-name "${DENY_POLICY_NAME}" >/dev/null 2>&1
     if aws iam delete-role --role-name "$1" >/dev/null 2>&1; then
       echo "    deleted deny role $1"
     elif aws iam get-role --role-name "$1" >/dev/null 2>&1; then
-      # Still there (throttled, or an IAM error): say so. A role that never
-      # existed -- the pre-run cleanup -- stays silent.
       echo "    WARN: could not delete role $1; delete it by hand" >&2
     fi
   )
 }
 
-# Delete Phase 2c deny roles an earlier run left behind (a SIGKILL skips the
-# trap): only roles with the literal prefix, carrying the fixture's tag, and
-# created more than 2 hours ago -- their trust policy has expired by then
-# (`DateLessThan`), so a concurrent run's live role is never one of them.
+# Only delete roles over 2 hours old: their trust policy has expired, so a concurrent run's live
+# role is safe.
 sweep_stale_deny_roles() {
   (
     set +eu
@@ -195,7 +109,6 @@ sweep_stale_deny_roles() {
       --query "Roles[?starts_with(RoleName, 'cdkd-fsx-orphan-deny-')].[RoleName,CreateDate]" \
       --output text 2>/dev/null | while read -r r created; do
       [ -z "${r}" ] || [ "${r}" = "None" ] && continue
-      # ISO-8601 UTC sorts lexically; compare to the second.
       [[ "${created:0:19}" < "${cutoff}" ]] || continue
       tagged="$(aws iam list-role-tags --role-name "${r}" \
         --query "Tags[?Key=='cdkd-integ' && Value=='fsx-lustre'] | length(@)" --output text 2>/dev/null)"
@@ -217,13 +130,11 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --stack-region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Delete any leftover file system carrying the fixture's constant tag and
-  # wait until it is gone (its ENIs block the VPC teardown below).
+  # File systems must be gone before the VPC teardown: their ENIs block it.
   for fsid in $(tagged_fs_ids); do
     echo "    deleting leftover FSx file system ${fsid}"
     delete_fs_until_gone "${fsid}"
   done
-  # Best-effort teardown of the fixture VPC (found via the CDK Name tag).
   for vpcid in $(aws ec2 describe-vpcs --region "${REGION}" \
     --filters "Name=tag:Name,Values=${STACK}/Vpc" \
     --query 'Vpcs[].VpcId' --output text 2>/dev/null); do
@@ -251,13 +162,11 @@ cleanup() {
     done
     aws ec2 delete-vpc --vpc-id "${vpcid}" --region "${REGION}" >/dev/null 2>&1
   done
-  # The log group outlives the file systems only when a destroy failed; FSx
-  # writes into it, so it goes after they are gone.
+  # Delete after the file systems are gone: FSx writes into this log group.
   aws logs delete-log-group --log-group-name "${LOG_GROUP_NAME}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
-    # Phase 2c's journal: its file system was swept by tag above.
     aws s3 rm "s3://${STATE_BUCKET}/${JOURNAL_KEY}" >/dev/null 2>&1 || true
   fi
   set -eu
@@ -291,8 +200,7 @@ state_json() {
     --stack-region "${REGION}" --json 2>/dev/null
 }
 
-# PersistentFs's settings Phase 2b removes from the template, space-separated in
-# PFS_EXPECTED_SETTINGS's order.
+# Space-separated, in PFS_EXPECTED_SETTINGS order.
 pfs_settings() { # usage: pfs_settings <file-system-id>
   aws fsx describe-file-systems --file-system-ids "$1" --region "${REGION}" \
     --query 'FileSystems[0].LustreConfiguration.[DailyAutomaticBackupStartTime,AutomaticBackupRetentionDays,PerUnitStorageThroughput,MetadataConfiguration.Mode,MetadataConfiguration.Iops]' \
@@ -303,7 +211,6 @@ output_value() {
   state_json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write((j.state.outputs&&j.state.outputs[process.argv[1]])||"")})' "$1"
 }
 
-# --- Phase 1: deploy baseline ------------------------------------------
 echo "==> Phase 1: deploy Lustre SCRATCH_2 + PERSISTENT_2 file systems (this takes ~10-20 min)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_MAINT_ALT node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -337,10 +244,6 @@ if [ "${COMPRESSION_P1}" != "NONE" ]; then
 fi
 echo "    file system is AVAILABLE (SCRATCH_2, 1200 GiB, compression NONE)"
 
-# go-to-k/cdkd#5430: LogConfiguration reached CreateFileSystem. Before the fix
-# cdkd dropped it, so FSx logged nothing (no WARN_ERROR, no Destination). FSx
-# reports Destination as the LOG-STREAM ARN it writes to
-# (`<log-group ARN>:log-stream:datarepo_fs-...`), so compare its log-group part.
 log_group_of() { # usage: log_group_of <destination ARN>
   local arn="${1%%:log-stream:*}"
   printf '%s' "${arn%:\*}"
@@ -361,7 +264,6 @@ if [ "${LOG_LEVEL_P1}" != "WARN_ERROR" ] || [ "$(log_group_of "${LOG_DEST_P1}")"
 fi
 echo "    LogConfiguration reached AWS on create (WARN_ERROR -> ${LOG_DEST_OUT})"
 
-# Fn::GetAtt outputs must match the AWS-side values.
 if [ "${DNS_OUT}" != "${DNS_AWS}" ] || [ -z "${DNS_OUT}" ]; then
   echo "FAIL: DnsName output '${DNS_OUT}' does not match AWS DNSName '${DNS_AWS}'" >&2
   exit 1
@@ -372,7 +274,6 @@ if [ "${MOUNT_OUT}" != "${MOUNT_AWS}" ] || [ -z "${MOUNT_OUT}" ]; then
 fi
 echo "    Fn::GetAtt outputs match AWS (DNSName, LustreMountName)"
 
-# Baseline tags reached AWS.
 ENV_TAG_P1="$(aws fsx describe-file-systems --file-system-ids "${FS_ID_P1}" --region "${REGION}" \
   --query "FileSystems[0].Tags[?Key=='env'].Value | [0]" --output text)"
 DROPME_P1="$(aws fsx describe-file-systems --file-system-ids "${FS_ID_P1}" --region "${REGION}" \
@@ -383,7 +284,6 @@ if [ "${ENV_TAG_P1}" != "test" ] || [ "${DROPME_P1}" != "yes" ]; then
 fi
 echo "    baseline tags reached AWS (env=test, dropme=yes)"
 
-# Issue #1160: PersistentFs carries the persistent-only settings Phase 2b drops.
 PFS_ID_P1="$(output_value PersistentFileSystemId)"
 if [ -z "${PFS_ID_P1}" ]; then
   echo "FAIL: PersistentFileSystemId output missing from cdkd state after Phase 1" >&2
@@ -404,7 +304,6 @@ if [ "${PFS_SETTINGS_P1}" != "${PFS_EXPECTED_SETTINGS}" ]; then
 fi
 echo "    PersistentFs ${PFS_ID_P1} is AVAILABLE (PERSISTENT_2, settings ${PFS_SETTINGS_P1})"
 
-# The file system must route via the SDK provider (catch a routing flip).
 PROVISIONED_BY="$(state_json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const r=j.state.resources;const k=Object.keys(r).find(x=>r[x].resourceType==="AWS::FSx::FileSystem");process.stdout.write((r[k]&&r[k].provisionedBy)||"sdk")})')"
 if [ "${PROVISIONED_BY}" != "sdk" ]; then
   echo "FAIL: expected FSx file system provisionedBy=sdk, got '${PROVISIONED_BY}'" >&2
@@ -412,7 +311,6 @@ if [ "${PROVISIONED_BY}" != "sdk" ]; then
 fi
 echo "    file system routed via SDK provider (provisionedBy=sdk)"
 
-# --- Phase 2: in-place update (compression + tags) ----------------------
 echo "==> Phase 2: re-deploy with CDKD_TEST_UPDATE=true (LZ4 compression, tag change + removal)"
 PHASE2_LOG="$(mktemp)"
 set +e
@@ -425,9 +323,6 @@ if [ "${PHASE2_RC}" -ne 0 ]; then
   exit 1
 fi
 PHASE2_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${PHASE2_LOG}")"
-# Negative control for Phase 2b's needle: this deploy CHANGES
-# DataCompressionType and removes nothing from LustreConfiguration, so the
-# removal warning must not appear here.
 if grep -qF "${REMOVAL_SENTINEL}" <<<"${PHASE2_PLAIN}"; then
   echo "FAIL [phase 2]: the #1160 removal warning fired on a deploy that removed no LustreConfiguration sub-property" >&2
   exit 1
@@ -458,9 +353,6 @@ if [ "${DROPME_P2}" != "None" ] && [ -n "${DROPME_P2}" ]; then
   echo "FAIL: Phase 2 expected tag 'dropme' to be REMOVED (UntagResource), still '${DROPME_P2}'" >&2
   exit 1
 fi
-# go-to-k/cdkd#5430: the Level change is an in-place UpdateFileSystem (CFn
-# "Update requires: No interruption"); the FileSystemId check above holds it
-# to the same file system.
 read -r LOG_LEVEL_P2 LOG_DEST_P2 <<EOF
 $(aws fsx describe-file-systems --file-system-ids "${FS_ID_P2}" --region "${REGION}" \
   --query 'FileSystems[0].[LustreConfiguration.LogConfiguration.Level,LustreConfiguration.LogConfiguration.Destination]' \
@@ -472,14 +364,6 @@ if [ "${LOG_LEVEL_P2}" != "ERROR_ONLY" ] || [ "$(log_group_of "${LOG_DEST_P2}")"
 fi
 echo "    update reached AWS (compression LZ4, env=changed, dropme removed, LogConfiguration ERROR_ONLY)"
 
-# --- Phase 2b: removal of a mutable sub-property (issue #1160) ----------
-# DataCompressionType leaves the template while its live value is LZ4 (AWS's
-# non-default, asserted in Phase 2). UpdateFileSystem keeps a field it is not
-# sent and cdkd sends no reset, as CloudFormation leaves it (CFn A/B on issue
-# #1160), so: the deploy succeeds, the value STAYS LZ4, and the deploy names
-# the removal in a warning that says CloudFormation keeps it too.
-# WeeklyMaintenanceStartTime is ADDED in the same deploy, so UpdateFileSystem
-# demonstrably fires beside the removal.
 echo "==> Phase 2b: re-deploy with CDKD_TEST_REMOVAL=true (DataCompressionType dropped, maintenance window added)"
 MAINT_P2="$(aws fsx describe-file-systems --file-system-ids "${FS_ID_P2}" --region "${REGION}" \
   --query 'FileSystems[0].LustreConfiguration.WeeklyMaintenanceStartTime' --output text)"
@@ -500,12 +384,9 @@ if [ "${PHASE2B_RC}" -ne 0 ]; then
   exit 1
 fi
 PHASE2B_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${PHASE2B_LOG}")"
-# Needle and sentinel are independent substrings of the SAME warning line: the
-# sentinel without the needle means the wording drifted, not that the
-# warning did not fire.
 if ! grep -qF "${REMOVAL_NEEDLE}" <<<"${PHASE2B_PLAIN}"; then
-  # Only Fs's own lines: PersistentFs's warning in this deploy carries the
-  # sentinel too, and its name ends in "Fs".
+  # Only Fs's own lines: PersistentFs's warning carries the sentinel too, and its name ends in
+  # "Fs".
   FS_LINES_P2B="$(grep -E '(^|[^A-Za-z])Fs \(AWS::FSx::FileSystem\)' <<<"${PHASE2B_PLAIN}" || true)"
   if grep -qF "${REMOVAL_SENTINEL}" <<<"${FS_LINES_P2B}"; then
     echo "FAIL [phase 2b]: a removal warning fired but no longer reads '${REMOVAL_NEEDLE}' -- the wording drifted; update this fixture" >&2
@@ -536,11 +417,7 @@ if [ "${MAINT_P2B}" != "${MAINT_TARGET}" ]; then
 fi
 echo "    removal left in place (compression LZ4) beside an applied change (maintenance ${MAINT_P2B})"
 
-# PersistentFs (issue #1160): the four persistent-only removals in the same
-# deploy. CloudFormation keeps each (CFn A/B on issue #1160, 2026-10-25), so
-# the file system and every value must stay, and its ONE warning line must
-# name all four and say CloudFormation keeps them. The names are checked one
-# by one: their order follows the template's key order, not this fixture's.
+# Check names one by one: their order in the warning follows the template's key order.
 PFS_LINE="$(grep -F "${PFS_WARN_PREFIX}" <<<"${PHASE2B_PLAIN}" || true)"
 if [ -z "${PFS_LINE}" ]; then
   if grep -qF "PersistentFs (AWS::FSx::FileSystem): property" <<<"${PHASE2B_PLAIN}"; then
@@ -577,19 +454,9 @@ if [ "${PFS_SETTINGS_P2B}" != "${PFS_EXPECTED_SETTINGS}" ]; then
 fi
 echo "    PersistentFs removals left in place (${PFS_SETTINGS_P2B})"
 
-# --- Phase 2c: the fix-forward of a failed CREATE (go-to-k/cdkd#4606) -------
-# A `--no-rollback` deploy whose CREATE fails after FSx made the file system,
-# and whose cleanup delete fails too, journals it as a proven orphan. The
-# fix-forward redeploy keeps the logical id, so the CREATE succeeds and a
-# record under that id holds a NEW file system.
-# `FSxFileSystemProvider.isSameResource` proves the earlier one is another
-# file system: the deploy deletes it, keeps the new one, exits 0 and drops the
-# journal. Before #4606 it warned, named the earlier one, exited 2 and left it
-# billing. Every deploy here carries Phase 2b's switches, so `Fs` is unchanged.
 P2B_ENV=(CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true "CDKD_TEST_MAINT_ALT=${MAINT_ALT}")
 FF_LOG="$(mktemp)"
 
-# The journal's failed operation for a logical id (compact JSON, empty if none).
 journal_op() { # usage: journal_op <logical-id> <when>
   local body
   if ! body="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)"; then
@@ -616,19 +483,14 @@ if [ -z "${ACCOUNT_ID}" ] || [ -z "${CALLER_USERID}" ]; then
   echo "FAIL: precondition — account '${ACCOUNT_ID}' or caller '${CALLER_USERID}' is empty" >&2
   exit 1
 fi
-# Assumable by THIS caller identity only, not by the whole account, and only
-# for 2 hours: a role a SIGKILL leaves behind (no trap) expires on its own.
+# Assumable only by this caller and only for 2 hours, so a role left by a SIGKILL expires.
 TRUST="$(node -e 'const until=new Date(Date.now()+2*3600e3).toISOString().replace(/\.\d{3}Z$/,"Z");process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Principal:{AWS:`arn:aws:iam::${process.argv[1]}:root`},Action:"sts:AssumeRole",Condition:{StringEquals:{"aws:userid":process.argv[2]},DateLessThan:{"aws:CurrentTime":until}}}]}))' "${ACCOUNT_ID}" "${CALLER_USERID}")"
-# Scoped to what this stack's deploy calls, never `*`: the role is assumable by
-# the caller for minutes, and an inline `Allow *` would hand it more than the
-# caller may have (IAM included). The FSx service-linked role exists since
-# Phase 1; creating it is allowed only for FSx in case FSx asks anyway.
+# Never grant `*`: an inline Allow * would hand the caller more than it may have, IAM included.
 DENY_POLICY="$(node -e 'const [bucket]=process.argv.slice(1);process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:"s3:*",Resource:[`arn:aws:s3:::${bucket}`,`arn:aws:s3:::${bucket}/*`]},{Effect:"Allow",Action:["ec2:*","fsx:*","cloudformation:*","ssm:GetParameter","ssm:GetParameters","kms:Decrypt","kms:GenerateDataKey","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Allow",Action:"iam:CreateServiceLinkedRole",Resource:"*",Condition:{StringLike:{"iam:AWSServiceName":"*fsx.amazonaws.com"}}},{Effect:"Deny",Action:["fsx:DescribeFileSystems","fsx:DeleteFileSystem"],Resource:"*"}]}))' "${STATE_BUCKET}")"
 aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" \
   --tags Key=cdkd-integ,Value=fsx-lustre >/dev/null
 aws iam put-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" \
   --policy-document "${DENY_POLICY}"
-# A new role is assumable only once IAM has propagated it.
 DENY_CREDS=""
 for _ in $(seq 1 24); do
   if DENY_CREDS="$(aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${DENY_ROLE}" \
@@ -643,13 +505,11 @@ if [ -z "${DENY_CREDS}" ]; then
   echo "FAIL: precondition — could not assume ${DENY_ROLE} within 2 minutes" >&2
   exit 1
 fi
-# Process substitution, not a here-string: bash 3.2 backs a here-string with a
-# temp file, and these are live credentials.
+# Not a here-string: bash 3.2 backs it with a temp file, and these are live credentials.
 read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
 unset DENY_CREDS
-# Run a command as the deny role, in a subshell that EXPORTS the keys: on an
-# `env` argv they would be readable in `ps`. A profile in the environment would
-# win over the key variables in the SDK's credential chain, so it is dropped.
+# Export in a subshell (`env` argv shows keys in `ps`); unset the profile, which would win over
+# the key variables.
 as_deny_role() {
   (
     unset AWS_PROFILE AWS_DEFAULT_PROFILE
@@ -657,9 +517,6 @@ as_deny_role() {
     "$@"
   )
 }
-# Credentials from assuming a role created seconds ago can be refused for a
-# while, so poll until STS accepts them; the last refusal is named if it never
-# does.
 DENY_ARN=""
 deny_id_err=""
 for _ in $(seq 1 24); do
@@ -682,11 +539,8 @@ case "${DENY_ARN}" in
     exit 1
     ;;
 esac
-# The deny must be IN FORCE before the deploy, or the wait reads the file
-# system and the arm never journals it. Two EXPLICIT denials in a row, since
-# IAM propagation is eventually consistent: a role whose allow has not
-# propagated yet is denied implicitly, which must not count. The ALLOW must be
-# in force too (the state read is the deploy's first call).
+# Require two EXPLICIT denials in a row: IAM is eventually consistent, and an implicit deny means
+# not yet propagated.
 denied=0
 ready=0
 probe_out=""
@@ -719,8 +573,6 @@ as_deny_role env "${P2B_ENV[@]}" INJECT_FS_ORPHAN=true node "${LOCAL_DIST}" depl
 FS_FAIL_RC=$?
 set -e
 sed 's/^/  /' "${FF_LOG}"
-# The role's job is done: from here every call is the caller's. Only THIS
-# run's role; the prefix sweep is the exit trap's backstop.
 aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" >/dev/null
 aws iam delete-role --role-name "${DENY_ROLE}" >/dev/null
 echo "    deleted deny role ${DENY_ROLE}"
@@ -728,8 +580,7 @@ if [ "${FS_FAIL_RC}" -eq 0 ]; then
   echo "FAIL: the OrphanFs injection deploy unexpectedly SUCCEEDED (the role is denied DescribeFileSystems)" >&2
   exit 1
 fi
-# Assigned first: a failed read inside `[ ... ]` would escape `set -e` and
-# read as a record.
+# Assign first: a failed read inside `[ ... ]` would escape `set -e` and read as a record.
 INJECTED_FS_RECORD="$(state_physical_id OrphanFs)"
 if [ "${INJECTED_FS_RECORD}" != "<absent>" ]; then
   echo "FAIL: state records OrphanFs as '${INJECTED_FS_RECORD}' after a CREATE that threw (expected no record)" >&2
@@ -742,9 +593,6 @@ if [ -z "${ORPHAN_OP}" ] || [ "$(printf '%s' "${ORPHAN_OP}" | jq -r '.physicalId
 fi
 ORPHAN_FS_ID="$(printf '%s' "${ORPHAN_OP}" | jq -r '.physicalId // ""')"
 case "${ORPHAN_FS_ID}" in fs-*) ;; *) echo "FAIL: journaled OrphanFs id is not a file system id: '${ORPHAN_FS_ID}'" >&2; exit 1;; esac
-# The settle's delete needs a file system FSx will delete, and the arm
-# discriminates only while the earlier one is still in AWS: wait for the
-# create the injection started to finish.
 ORPHAN_FS_STATE=""
 for _ in $(seq 1 120); do
   ORPHAN_FS_STATE="$(fs_lifecycle "${ORPHAN_FS_ID}")"
@@ -787,7 +635,6 @@ if [ "${FF_FS_ID}" = "${ORPHAN_FS_ID}" ]; then
   echo "FAIL: state records OrphanFs as the earlier attempt's ${ORPHAN_FS_ID}" >&2
   exit 1
 fi
-# The new file system is the record's: deleting the earlier one must not touch it.
 FF_FS_STATE="$(fs_lifecycle "${FF_FS_ID}")"
 if [ "${FF_FS_STATE}" != "AVAILABLE" ]; then
   echo "FAIL: the fix-forward file system ${FF_FS_ID} is ${FF_FS_STATE} (expected AVAILABLE -- the settle must not delete the record's file system)" >&2
@@ -795,8 +642,6 @@ if [ "${FF_FS_STATE}" != "AVAILABLE" ]; then
 fi
 echo "    OK: the fix-forward deleted ${ORPHAN_FS_ID}, kept ${FF_FS_ID}, exited 0 and dropped the journal"
 
-# The fix-forward file system is a normal state resource: the next plain
-# deploy removes it (and OrphanFsSg) from the template and deletes it.
 echo "==> Phase 2c: plain deploy removing OrphanFs"
 env "${P2B_ENV[@]}" node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -805,7 +650,6 @@ assert_gone "the fix-forward ${FF_FS_ID} still exists after the deploy that remo
 rm -f "${FF_LOG}"
 echo "    OK: Phase 2c passed"
 
-# --- Phase 3: destroy ----------------------------------------------------
 echo "==> Phase 3: destroy (FSx deletion takes a few minutes)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

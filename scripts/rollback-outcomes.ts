@@ -1,25 +1,3 @@
-/**
- * The rollback replay's outcomes, one row each (go-to-k/cdkd#7313).
- *
- * A row is an action the replay can decide for a journaled op
- * (`RollbackActionKind` for a completed op, `FailedOpActionKind` for a failed
- * one, both in `src/deployment/rollback-executor/types.ts`), plus the
- * outcomes any arm can end in ({@link CROSS_OUTCOMES}). Each says, for each of
- * the three replays that meet a journal ({@link Caller}), what it leaves in
- * the stack's record and what it does with the journal. The three select
- * different failed ops: the automatic rollback (`performRollback`) only
- * journaled orphans, never-swapped replacements and delete-first re-creates;
- * a plain `cdkd rollback` the same (`failedOpsToReplay`); `--revert-failed`
- * all of them.
- *
- * `tests/unit/deployment/rollback-outcome-invariant.test.ts` runs every row
- * against a fake AWS and asserts the row: the journal decisions, whether the
- * record matches AWS, and that a record that does not match never loses its
- * journal except for a reason the row declares ({@link OutcomeRow.dropOverMismatch}).
- * `scripts/gen-rollback-outcomes.ts --check` fails CI when an action kind or a
- * result field has no row, a row names nothing, or the rendered table is stale.
- */
-
 import type { PerformRollbackResult } from '../src/deployment/deploy-engine/rollback/perform.ts';
 import type {
   FailedOpActionKind,
@@ -27,11 +5,6 @@ import type {
   RollbackActionKind,
 } from '../src/deployment/rollback-executor/types.ts';
 
-/**
- * Every field of a replay result, and what the callers do with it: a result
- * field is how an outcome reaches the journal decision, so a new one needs a
- * line here (the typecheck and `--check` both fail without one).
- */
 export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRollbackResult, string> = {
   failures: 'a replay call threw: every caller keeps the whole segment',
   warnings: 'a skip or a survivor warning: maps to exit 2; keeps nothing on its own',
@@ -58,23 +31,11 @@ export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRol
 };
 
 
-/**
- * What a caller does with the journal after its replay: `drop` it (pop the
- * segment), `keep` the whole segment, or (the automatic rollback after a
- * clean replay) keep only the failed ops it did not settle, as a failed-only
- * segment for `cdkd rollback --revert-failed`.
- */
 export type JournalDecision = 'drop' | 'keep' | 'keep-failed';
 
-/**
- * The three replays a journal meets: the automatic rollback
- * (`performRollback`), a plain `cdkd rollback`, and `cdkd rollback
- * --revert-failed`. They select different failed ops to replay.
- */
 export type Caller = 'auto' | 'cli' | 'cliRevertFailed';
 export const CALLERS: readonly Caller[] = ['auto', 'cli', 'cliRevertFailed'];
 
-/** The outcomes any arm can end in, beside the classified actions. */
 export const CROSS_OUTCOMES = [
   'thrown',
   'thrown-failed-op',
@@ -86,34 +47,18 @@ export type CrossOutcome = (typeof CROSS_OUTCOMES)[number];
 
 export type OutcomeKey = RollbackActionKind | FailedOpActionKind | CrossOutcome;
 
-/** One caller's result: its journal decision, and whether the record then matches AWS. */
 export interface CallerOutcome {
   decision: JournalDecision;
-  /** Every record names a resource AWS holds with the properties AWS reports, and every resource AWS holds is named. */
   recordMatchesAws: boolean;
 }
 
-/**
- * `warned-gone` -- the automatic rollback read the failed op's resource as gone
- * (deleted outside cdkd, go-to-k/cdkd#6106), warned, and dropped it.
- */
 export type DropReason = 'recorded-skip' | 'left-as-is' | 'warned-gone';
 
 export interface OutcomeRow {
-  /** Which replay meets it. */
   pipeline: 'completed' | 'failed' | 'any';
-  /** What the failed deploy left that leads here. */
   forward: string;
-  /** What the replay sends to AWS and does to the record. */
   replay: string;
   callers: Record<Caller, CallerOutcome>;
-  /**
-   * Why a caller may drop the journal over a record that does not match AWS:
-   * `recorded-skip` -- it recorded a `ROLLBACK_RESOURCE_SKIPPED` event and a
-   * warning (exit 2); `left-as-is` -- plain `cdkd rollback` did not replay the
-   * failed op and its preview named it `(left as-is) ... pass
-   * --revert-failed`. Any other drop over a mismatch fails the invariant.
-   */
   dropOverMismatch?: Partial<Record<Caller, DropReason>>;
 }
 

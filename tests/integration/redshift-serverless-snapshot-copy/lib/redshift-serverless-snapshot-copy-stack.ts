@@ -3,12 +3,6 @@ import * as rss from 'aws-cdk-lib/aws-redshiftserverless';
 import type { Construct } from 'constructs';
 
 /**
- * go-to-k/cdkd#8557: a Redshift Serverless namespace with a snapshot copy
- * configuration. A snapshot verify.sh takes is copied to the destination
- * region, and the namespace's delete (Cloud Control's, as CloudFormation's)
- * leaves that copy there: the destroy must name it with the command that
- * deletes it.
- *
  * covers: AWS::RedshiftServerless::Namespace
  * covers: AWS::RedshiftServerless::Workgroup
  */
@@ -23,7 +17,7 @@ export class RedshiftServerlessSnapshotCopyStack extends cdk.Stack {
       snapshotCopyConfigurations: [{ destinationRegion: destination, snapshotRetentionPeriod: 1 }],
     });
     namespace.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
-    // A snapshot needs a workgroup: an idle one bills nothing.
+    // A snapshot needs a workgroup; an idle one bills nothing.
     const workgroup = new rss.CfnWorkgroup(this, 'Workgroup', {
       workgroupName: name,
       namespaceName: name,

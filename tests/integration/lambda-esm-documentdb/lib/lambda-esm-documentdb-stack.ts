@@ -7,27 +7,9 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
 /**
- * A DocumentDB-sourced Lambda event source mapping, updated in place (issue
- * #1160).
- *
  * covers: AWS::Lambda::EventSourceMapping
  * covers: AWS::DocDB::DBCluster
  * covers: AWS::DocDB::DBInstance
- *
- * `UpdateEventSourceMapping` refuses `DocumentDBEventSourceConfig.DatabaseName`
- * and `.CollectionName`, even unchanged, and CloudFormation sends
- * `{ FullDocument }` alone (A/B on the issue). The phases, chosen by
- * `CDKD_TEST_UPDATE`:
- *
- * - unset (baseline): `db1` / `c1` / `UpdateLookup`, `BatchSize: 10`.
- * - `change`: `BatchSize: 20`, `CollectionName: c2`, `FullDocument: Default`.
- *   The update must succeed, apply `BatchSize` and `FullDocument`, and keep
- *   `c1` with a warning (CloudFormation keeps it too).
- * - `removal`: the block drops `CollectionName` and `FullDocument`. The live
- *   values stay, as CloudFormation keeps them, and cdkd warns.
- *
- * The mapping stays disabled, so nothing polls the cluster. The master
- * password comes from a generated secret, through a dynamic reference.
  */
 export class LambdaEsmDocumentdbStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -74,7 +56,6 @@ export class LambdaEsmDocumentdbStack extends cdk.Stack {
     const instance = new docdb.CfnDBInstance(this, 'Instance', {
       dbInstanceIdentifier: `${prefix}-db`,
       dbClusterIdentifier: cluster.ref,
-      // The smallest DocDB class (see the docdb-fix-forward-orphan fixture).
       dbInstanceClass: 'db.t3.medium',
     });
     instance.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
@@ -85,7 +66,6 @@ export class LambdaEsmDocumentdbStack extends cdk.Stack {
       handler: 'index.handler',
       code: lambda.Code.fromInline('exports.handler=async()=>({});'),
     });
-    // What Lambda checks on a DocumentDB mapping's execution role.
     fn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: [

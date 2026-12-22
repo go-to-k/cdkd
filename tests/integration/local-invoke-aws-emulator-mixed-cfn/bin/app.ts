@@ -6,19 +6,15 @@ import { CrossStackTokenConsumer8409, CrossStackTokenProducer8409 } from '../lib
 
 const app = new cdk.App();
 
-// verify.sh names each run's stack apart (CDKD_TEST_RUN_ID), so a run only
-// ever deletes the stack it created.
+// The stack name is per run, so a run only ever deletes the stack it created.
 const runId = process.env['CDKD_TEST_RUN_ID'];
 new LocalInvokeAwsEmulatorMixedCfnStack(app, runId ? `CdkdLocalEmuMixedCfnFixture-${runId}` : 'CdkdLocalEmuMixedCfnFixture', {
   description: 'Fixture stack for cdkd local mixed mode across cdk and cdkd deploys (go-to-k/cdkd#8374)',
 });
-// Never deployed: `local run-task --profile` in mixed mode (go-to-k/cdkd#8420).
 new LocalRunTaskMixedProfileStack(app, 'CdkdLocalEmuMixedRunTaskFixture');
 
-// go-to-k/cdkd#8409's run-task arm (verify.sh step F), synthesized only when it
-// runs: the other steps `cdk deploy` the stack above alone, and these two must
-// never reach CloudFormation. CDKD_INTEG_8409_SIDE names the copy being
-// deployed, so each side's secret holds its own value.
+// Synthesized only for verify.sh step F: other steps `cdk deploy` the stack above alone, and these
+// two must never reach CloudFormation.
 const side = process.env['CDKD_INTEG_8409_SIDE'];
 if (process.env['CDKD_INTEG_8409'] === '1' && runId) {
   const exportName = `CdkdEmuMixed8409-${runId}-Token`;
@@ -30,7 +26,6 @@ if (process.env['CDKD_INTEG_8409'] === '1' && runId) {
     plainExportName,
     plainValue: `plain-8417-${runId}`,
   });
-  // Deployed per side without the task; `local run-task` (no side) synthesizes it.
   new CrossStackTokenConsumer8409(app, `CdkdEmuMixed8409Consumer-${runId}`, {
     exportName,
     plainExportName,

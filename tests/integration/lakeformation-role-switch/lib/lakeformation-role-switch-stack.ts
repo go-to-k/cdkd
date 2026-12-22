@@ -4,17 +4,7 @@ import * as lakeformation from 'aws-cdk-lib/aws-lakeformation';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#7121. A bucket registered with Lake Formation:
- * - by default with the service-linked role (`UseServiceLinkedRole: true`);
- * - `CDKD_TEST_UPDATE=own` registers it with the stack's own role instead
- *   (`UseServiceLinkedRole: false` + `RoleArn`), which Lake Formation's
- *   UpdateResource refuses and CloudFormation applies in place;
- * - `CDKD_TEST_UPDATE=fresh` adds a second role and registers the location
- *   with it, so the switch runs against a role created in the same deploy.
- *
- * covers: AWS::LakeFormation::Resource
- */
+/** covers: AWS::LakeFormation::Resource */
 export class LakeFormationRoleSwitchStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

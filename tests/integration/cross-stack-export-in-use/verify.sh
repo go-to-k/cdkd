@@ -1,60 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — a producer deploy that CHANGES or REMOVES an export a consumer
-# still imports via Fn::ImportValue is refused before any resource change, as
-# CloudFormation refuses it (go-to-k/cdkd#6088). The same change deployed
-# together with the consumer goes through.
-#
-# Stacks (lib/stacks.ts):
-#   CdkdExportInUseProd        SQS queue; CDK auto-exports its ARN and URL. An
-#                              SSM parameter (v1, phase 2 v2: an in-place
-#                              update) whose GetAtt Value is exported too.
-#   CdkdExportInUseCons        two SSM parameters importing them, one named
-#                              IAM role named after the imported queue name, and
-#                              one SSM parameter named after the imported Value.
-#   CdkdExportInUseEmbraceProd SSM parameter, plus (phase 1) an S3 bucket whose
-#                              name CDK auto-exports.
-#   CdkdExportInUseEmbraceCons SSM parameter importing it (phase 1) or holding
-#                              a literal (phase 2) — the "deadly embrace".
-#   CdkdExportInUseCrProd      a custom resource with a fresh Timestamp on every
-#                              synth, exporting the Value its handler returns
-#                              (CDKD_TEST_CR_VALUE, default v1).
-#   CdkdExportInUseCrCons      SSM parameter importing that value.
-#
-# Steps:
-#   1. deploy --all (phase 1); the consumer parameters hold q1's ARN / URL.
-#   1b. The custom-resource producer ALONE, same value (go-to-k/cdkd#6865):
-#      deploys, as CloudFormation does; the handler ran with the new Timestamp.
-#   1c. The custom-resource producer ALONE, handler returning v2: exit 1 after
-#      the update, rolled back; the handler ran again with the old properties,
-#      and the record, the export and the consumer still hold v1.
-#   2. Phase 2, the producer ALONE: refused, exit 1, naming the consumer and
-#      "change"; q1 still exists and q2 was never created.
-#   3. Phase 2, the embrace producer ALONE: refused, exit 1, naming its
-#      consumer and "remove"; the bucket still exists.
-#   3b. Phase 2 `cdkd diff` of producer + consumer, --fail-on destructive:
-#      exit 1, listing the consumer's queue-named parameter as replaced and its
-#      two parameters as changed (go-to-k/cdkd#6796), and its Value-named
-#      role as replaced though the producer only updates in place
-#      (go-to-k/cdkd#8789); nothing is deployed.
-#   4. Phase 2 deploy --all: succeeds; the consumer parameters hold q2's ARN /
-#      URL, q1 is gone, the embrace consumer holds the literal and the bucket
-#      is gone.
-#   5. destroy --all; every state record and resource is gone.
-#
-# Run via: /run-integ cross-stack-export-in-use
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -75,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -125,7 +71,6 @@ cleanup() {
   for r in "${R_NAMED1}" "${R_NAMED2}" "${R_BYVAL1}" "${R_BYVAL2}"; do
     aws iam delete-role --role-name "${r}" >/dev/null 2>&1
   done
-  # The embrace bucket's name is generated; Step 1 records it.
   case "${BUCKET:-}" in
     cdkdexportinuseembrace?*) aws s3 rb "s3://${BUCKET}" --force --region "${AWS_REGION}" >/dev/null 2>&1 ;;
     "") ;;
@@ -153,9 +98,6 @@ expect_eq() { # usage: expect_eq <what> <actual> <expected>
   fi
 }
 
-# A refused deploy: exit 1 and cdkd's own refusal naming the consumer. The
-# sentinel ("Cannot deploy stack") and the parsed marker are independent, so
-# a reworded message fails loudly instead of reading as "not refused".
 expect_refusal() { # usage: expect_refusal <stack> <consumer> <change|remove>
   local out rc=0
   out=$(CDKD_TEST_UPDATE=true ${CDKD} deploy "$1" --exclusively --region "${AWS_REGION}" \
@@ -180,8 +122,6 @@ aws iam get-role --role-name "${R_BYVAL1}" --query Role.RoleName --output text >
 BUCKET=$(param "${P_EMBRACE}")
 aws s3api head-bucket --bucket "${BUCKET}" --region "${AWS_REGION}"
 
-# go-to-k/cdkd#6865: the custom-resource producer's record (its Timestamp and
-# the Value its handler returned) and published export.
 cr_record() { # prints "<Timestamp> <Value> <exported value>"
   aws s3 cp "s3://${STATE_BUCKET}/cdkd/${CRPROD}/${AWS_REGION}/state.json" - \
     | jq -r '"\(.resources.Cr.properties.Timestamp // "") \(.resources.Cr.attributes.Value // "") \(.outputs.CdkdExportInUseCrValue // "")"'
@@ -202,8 +142,7 @@ expect_eq "custom resource value after step 1b" "${CR_VAL1:-}" "v1"
 expect_eq "custom resource export after step 1b" "${CR_EXP1:-}" "v1"
 
 echo "==> Step 1c: the custom-resource producer alone, value v2, fails after the update and rolls back"
-# Only the handler log lines written from here on count: step 1b's forward
-# update already logged "REQUEST Update <step-1b Timestamp> v1".
+# Count only log lines from here on: step 1b already logged a matching "REQUEST Update".
 CR_LOG_SINCE_MS=$(( $(date +%s) * 1000 ))
 CR_OUT=""
 CR_RC=0
@@ -228,15 +167,13 @@ expect_eq "custom resource Timestamp after the rollback" "${CR_TS2:-}" "${CR_TS1
 expect_eq "custom resource value after the rollback" "${CR_VAL2:-}" "v1"
 expect_eq "custom resource export after the rollback" "${CR_EXP2:-}" "v1"
 expect_eq "consumer's custom resource value after the rollback" "$(param "${P_CR}")" "v1"
-# The handler ran with v2 (the update), then again with the old properties
-# (the rollback), as CloudFormation's rollback re-invokes it.
 saw_request() { # usage: saw_request <filter-pattern>; polls the handler's log (delivery lags)
   local n=0 hits
   while [ "${n}" -lt 12 ]; do
     hits=$(aws logs filter-log-events --log-group-name /aws/lambda/cdkd-integ-eiu-cr-on-event \
       --region "${AWS_REGION}" --start-time "${CR_LOG_SINCE_MS}" --filter-pattern "$1" --query 'events[].eventId' --output text) || return 1
-    # Event ids, not `length(...)`: --query applies per PAGE, and an empty
-    # page prints `None` or nothing.
+    # Query event ids, not `length(...)`: --query applies per page, and an empty page prints
+    # `None` or nothing.
     [ -n "$(tr '\t ' '\n\n' <<<"${hits}" | grep -v -e '^None$' -e '^$' || true)" ] && return 0
     n=$((n + 1))
     sleep 10
@@ -263,7 +200,6 @@ DIFF_OUT=$(CDKD_TEST_UPDATE=true ${CDKD} diff "${PROD}" "${CONS}" --fail-on dest
   --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) || DIFF_RC=$?
 echo "${DIFF_OUT}" | tail -25
 expect_eq "exit code of the destructive diff" "${DIFF_RC}" "1"
-# Sentinel independent of the parsed rows: the --fail-on summary line.
 if ! grep -q "destructive change(s) (--fail-on=destructive)" <<<"${DIFF_OUT}"; then
   echo "FAIL: the --fail-on=destructive summary sentinel is missing" >&2
   exit 1
@@ -308,7 +244,6 @@ done
 assert_gone "role ${R_NAMED2} survived destroy" aws iam get-role --role-name "${R_NAMED2}"
 assert_gone "role ${R_BYVAL2} survived destroy" aws iam get-role --role-name "${R_BYVAL2}"
 
-# The custom-resource Lambdas' log groups outlive the destroy.
 for lg in ${CR_LOG_GROUPS}; do
   out=$(aws logs delete-log-group --log-group-name "${lg}" --region "${AWS_REGION}" 2>&1) \
     || grep -q ResourceNotFoundException <<<"${out}" \

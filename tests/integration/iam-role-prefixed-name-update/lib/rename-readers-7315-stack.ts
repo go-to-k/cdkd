@@ -2,19 +2,11 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
-/** The fixed names Phase 7315 of verify.sh asserts and sweeps. */
 export const RENAME_7315_ROLE_NAME = 'cdkd-integ-7315-role';
 export const RENAME_7315_POLICY_NAME = 'cdkd-integ-7315-mp';
 
 /**
- * go-to-k/cdkd#7315: a named role and a customer managed policy attached to it
- * through its own `Roles`. Deployed first with `--prefix-user-supplied-names`
- * (the role is `<stack>-cdkd-integ-7315-role`), then without it while the
- * role's `Description` changes: the plan is an in-place UPDATE of the role,
- * whose provider renames it (a new physical id), and the managed policy, which
- * the diff calls unchanged, must follow it onto the new name in the same
- * deploy. A separate stack, because the prefix flag applies stack-wide.
- *
+ * A separate stack because --prefix-user-supplied-names applies stack-wide.
  * covers: AWS::IAM::Role, AWS::IAM::ManagedPolicy
  */
 export class RenameReaders7315Stack extends cdk.Stack {

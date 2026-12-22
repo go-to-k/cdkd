@@ -1,42 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd local start-alb --from-state real-AWS integ test
-#
-# Deploys a real VPC + ALB + 2 ECS Fargate services to AWS so cdkd's
-# S3 state file carries resolved Ref / Fn::GetAtt values, then boots
-# the local ALB front-door with `--from-state` and asserts the
-# engine substituted the deployed ALB DNS name into each container's
-# `ALB_DNS_NAME` env var before the container started. This proves
-# the engine's `--from-state` substitution path for ALB-fronted
-# ECS services works end-to-end against real AWS — a gap that the
-# pure-local `local-start-alb` sibling fixture cannot cover.
-#
-# Flow:
-#   1. Pre-flight orphan sweep (Docker + AWS state).
-#   2. Synth + cdkd deploy to us-east-1 (~5 min cold).
-#   3. Read deployed ALB DNS name via aws cli (sanity).
-#   4. Boot `cdkd local start-alb` in background with --from-state +
-#      --lb-port 80=8080.
-#   5. Probe http://127.0.0.1:8080/ — assert body contains
-#      "service=web alb=<deployed-alb-dns>". Substitution proof.
-#   6. Probe http://127.0.0.1:8080/orders/ — assert body contains
-#      "service=orders alb=<deployed-alb-dns>". Proves both the
-#      multi-target boot + the ListenerRule path routing.
-#   6b. Probe http://127.0.0.1:8080/fn/x — a TargetType: lambda target group
-#      whose function's ALB_DNS_NAME must resolve under --from-state too
-#      (go-to-k/cdkd#2602). Before cdk-local 0.151.0 it was dropped, so the
-#      body read "service=fn alb=" with nothing after it.
-#   7. SIGTERM cdkd. Assert clean teardown.
-#   7b. --image-override arms (go-to-k/cdkd#5156): --strict-overrides with
-#      OrdersService uncovered is refused before any replica starts; then
-#      both services are overridden by construct id / ServiceName and must
-#      serve the locally built image's marker file.
-#   8. cdkd destroy. Assert 0 errors, 0 orphans.
-#
-# Run via `/run-integ local-start-alb-from-state` (recommended) or
-# directly:
-#
-#     AWS_REGION=us-east-1 STATE_BUCKET=cdkd-state-<accountId> \
-#       bash tests/integration/local-start-alb-from-state/verify.sh
 
 set -euo pipefail
 
@@ -44,11 +6,7 @@ cd "$(dirname "$0")"
 
 CDKD="node ../../../dist/cli.js"
 STACK_NAME="CdkdLocalStartAlbFromStateFixture"
-# CDK L2 `ApplicationLoadBalancer` synthesizes the logical id with an
-# auto-hash suffix (e.g. `Alb16C2F182`), so the colon form
-# `Stack:Alb` would not match. Use the CDK display-path form
-# (`Stack/Alb`) which the engine's `resolveAlbTarget` translates via
-# the `aws:cdk:path` index — stable across CDK version bumps.
+# Use the display path: the ALB's logical id has a hash suffix, so `Stack:Alb` would not match.
 TARGET="${STACK_NAME}/Alb"
 HOST_PORT=8080
 REGION="${AWS_REGION:-us-east-1}"
@@ -57,11 +15,6 @@ SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-amd64"
 BUSYBOX_IMAGE="public.ecr.aws/docker/library/busybox:1.36"
 LAMBDA_IMAGE="public.ecr.aws/lambda/nodejs:20"
 
-# Track whether AWS resources were created so the trap can attempt a
-# destroy even if a curl assertion failed before the explicit destroy
-# step. We do NOT silently swallow destroy errors — if the destroy in
-# the trap fails, the trap exits non-zero so the orchestrator's
-# follow-up orphan sweep fires.
 DEPLOYED=0
 CDKD_PID=""
 OUT_FILE=""
@@ -86,11 +39,7 @@ cleanup() {
 
   if [[ "${DEPLOYED}" -eq 1 ]]; then
     echo "==> Cleanup: cdkd destroy (best-effort)"
-    # `--region` is required so the trap-path destroy reads the same
-    # region-prefixed state key (`cdkd/<stack>/<region>/state.json`)
-    # as the explicit destroy on the happy path. Without it the trap
-    # could miss state and leave the stack orphan when AWS_REGION env
-    # is unset.
+    # --region is required so this destroy reads the same region-prefixed state key.
     ${CDKD} destroy "${STACK_NAME}" --region "${REGION}" --state-bucket "${STATE_BUCKET}" --force \
       || echo "WARN: destroy in trap failed; the orchestrator's orphan sweep will pick it up"
   fi
@@ -185,7 +134,6 @@ if ! grep -qE "ALB front-door: https?://[^[:space:]]+:${HOST_PORT} " "${OUT_FILE
 fi
 
 probe() {
-  # probe <path> <expected-service-banner>
   local path="$1"
   local expected_svc="$2"
   local url="http://127.0.0.1:${HOST_PORT}${path}"
@@ -253,14 +201,6 @@ if [[ "${LEFTOVER_NETS}" -ne 0 ]]; then
   exit 1
 fi
 
-# --- --image-override arms (go-to-k/cdkd#5156, via cdk-local 0.153.2) -------
-# start-alb keys each service by `Stack:LogicalId`, so before cdk-local 0.153.2
-# a documented short key (`WebService=...`) matched nothing: it was dropped
-# with a warning and the registry image ran. Both services here run a registry
-# image (`fromRegistry`), so both are override targets. The construct-id key
-# `WebService` matches only because that service sets no `serviceName` (a
-# service that sets one is known by it instead); OrdersService sets one, so it
-# is keyed by its ServiceName.
 OVERRIDE_DOCKERFILE="./web-override/Dockerfile"
 
 echo "==> --strict-overrides with one service left uncovered: refused before any replica starts"
@@ -342,7 +282,6 @@ if grep -qF "not in the pinned-target set" "${OUT_FILE}"; then
 fi
 
 probe_marker() {
-  # probe_marker <path>: the file only the locally built image carries
   local url="http://127.0.0.1:${HOST_PORT}$1"
   local body=""
   for _ in $(seq 1 45); do
@@ -362,7 +301,6 @@ probe_marker() {
 }
 probe_marker /override.txt
 probe_marker /orders/override.txt
-# --from-state substitution still reaches the overridden containers.
 probe / web
 probe /orders/ orders
 
@@ -386,16 +324,8 @@ ${CDKD} destroy "${STACK_NAME}" --region "${REGION}" --state-bucket "${STATE_BUC
 DEPLOYED=0
 
 echo "==> Verifying state is empty post-destroy"
-# Match ONLY the `state.json` object, not the whole prefix. Since #820/#885
-# the deployment-events store (`cdkd/<stack>/<region>/deployments/...`)
-# survives `destroy` by design, so a bare prefix listing is never empty
-# after teardown and would false-FAIL here. The destroy contract is that
-# `state.json` is gone; the informational events store is swept separately
-# (see /cleanup step 3.5).
-# `aws s3 ls --recursive` exits 1 BOTH when nothing matches (empty output)
-# and on a real error like a throttle (non-empty error text); only the
-# empty-output case means "no keys" (#1097 pattern 2 -- an API error must
-# not silently pass this leak check).
+# Check only state.json (deployment events survive destroy). `s3 ls` exits 1 on no match (empty
+# output) and on real errors.
 STATE_LISTING="$(aws s3 ls "s3://${STATE_BUCKET}/cdkd/${STACK_NAME}/" --recursive --region "${REGION}" 2>&1)" || {
   if [ -n "${STATE_LISTING}" ]; then
     echo "FAIL: could not list s3://${STATE_BUCKET}/cdkd/${STACK_NAME}/ to verify state deletion: ${STATE_LISTING}"

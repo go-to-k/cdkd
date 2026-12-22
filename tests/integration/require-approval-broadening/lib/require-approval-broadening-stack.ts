@@ -3,31 +3,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
-/**
- * An IAM role and an inline policy whose changes cover what `cdkd diff
- * --fail-on=broadening` and `cdkd deploy --require-approval=broadening` tell
- * apart (issue #4601). `cdk.json` sets `"requireApproval": "broadening"`, so a
- * deploy without the flag reads the level from there. `CDKD_TEST_UPDATE`
- * selects the phase:
- *
- * - unset: the baseline. Creating the role (a trust policy) broadens.
- * - `describe`: the role's `Description` changes and the policy drops its
- *   `s3:ListBucket` statement, which grants nothing. The policy keeps a
- *   statement on the role's own ARN (`Fn::GetAtt`), so this phase also proves
- *   the unchanged statement compares as equal: the recorded ARN against the
- *   diff's resolved one, not against the intrinsic.
- * - `describe,move`: move the read grant to a second policy on the same role.
- * - `broaden`: the same as describe, plus an `s3:PutObject` statement.
- * - `,queue` added: a named queue whose resource policy grants the account
- *   `sqs:SendMessage` on the queue's ARN (`Fn::GetAtt`).
- * - `,queue2` added after it: the queue is renamed (a replacement) and its
- *   policy's action widens to `sqs:*` in the same deploy, so the policy row
- *   is resolved against the queue being replaced (go-to-k/cdkd#7804).
- *
- * The bucket ARNs name no real bucket: the policy is only ever read back.
- *
- * covers: AWS::IAM::Role, AWS::IAM::Policy, AWS::SQS::Queue, AWS::SQS::QueuePolicy
- */
+/** covers: AWS::IAM::Role, AWS::IAM::Policy, AWS::SQS::Queue, AWS::SQS::QueuePolicy */
 export class RequireApprovalBroadeningStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -49,8 +25,8 @@ export class RequireApprovalBroadeningStack extends cdk.Stack {
     const read = new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: [objects] });
     const move = modes.includes('move');
     if (move) {
-      // A CREATE keeps Ref tokens. Use the fixed name so this grant matches
-      // the resolved principal on the existing policy exactly.
+      // A CREATE keeps Ref tokens, so use the fixed role name to match the existing policy's
+      // resolved principal exactly.
       new iam.CfnPolicy(this, 'MovedProbe', {
         policyName: 'moved-read',
         roles: [roleName],

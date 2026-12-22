@@ -6,14 +6,6 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 
 /**
- * Issue #6242, measured against CloudFormation: `trail.trailSnsTopicArn`
- * (`Fn::GetAtt [Trail, SnsTopicArn]`) is the notified topic's ARN, and an
- * AppSync API's `GraphQLEndpointArn` / `RealtimeUrl` are built on its ENDPOINT
- * id (the first label of its GraphQL host), not its api id. Before, the trail
- * attribute fell back to the trail's own ARN and the AppSync two were refused.
- * Under `CDKD_TEST_UPDATE=true` the trail notifies a second topic, so the
- * recorded `SnsTopicArn` must follow the update.
- *
  * covers: AWS::CloudTrail::Trail
  * covers: AWS::AppSync::GraphQLApi
  */

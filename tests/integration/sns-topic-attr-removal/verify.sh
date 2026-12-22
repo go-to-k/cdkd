@@ -1,38 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — SNS topic attribute REMOVAL (issue #6226)
-#
-# Removing `TracingConfig`, `ContentBasedDeduplication` or `ArchivePolicy` from
-# an AWS::SNS::Topic used to fail the deploy with InvalidParameterException:
-# cdkd reset each removed attribute to `''`, which SetTopicAttributes refuses
-# for all three. CloudFormation resets them on the same removal (live A/B,
-# us-east-1): TracingConfig -> PassThrough, ContentBasedDeduplication -> false,
-# ArchivePolicy -> none.
-#
-# Phase 1 templates every removed attribute at its NON-default value, so phase
-# 2 can tell "reset" from "never set". The standard topic's DisplayName is the
-# retained sibling. Phase 3 is the no-op redeploy (phantom-drift guard), plus a
-# `cdkd drift` that must report nothing. Phase 4 turns tracing on out of band on
-# a topic that never declared it (drift baseline `''`): `cdkd drift --revert`
-# must send `PassThrough` (SNS refuses `''`), and the next `cdkd drift` must
-# read `''` and `PassThrough` as the same value.
-#
-# Run via: /run-integ sns-topic-attr-removal
-#         or: bash tests/integration/sns-topic-attr-removal/verify.sh
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,10 +24,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 . ../revert-identity.sh
 REVERT_DIR=""
 
@@ -71,9 +40,7 @@ cleanup() {
   local rc=$?
   echo ""
   echo "==> Cleanup (errors tolerated)"
-  # SNS refuses to delete a topic holding an archive policy ("Cannot delete a
-  # topic with an ArchivePolicy"; CloudFormation's delete fails the same way),
-  # and a run that fails before the removal phase leaves the FIFO topic with one.
+  # SNS refuses to delete a topic with an ArchivePolicy, so clear it first.
   if [[ -n "${FIFO_ARN:-}" ]]; then
     aws sns set-topic-attributes --topic-arn "${FIFO_ARN}" --region "${AWS_REGION}" \
       --attribute-name ArchivePolicy --attribute-value '{}' >/dev/null 2>&1 || true
@@ -86,7 +53,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# Resolve a topic ARN out of cdkd state by its logical id prefix.
 topic_arn_by_logical_id() { # usage: topic_arn_by_logical_id "<state json>" <LogicalIdPrefix>
   echo "$1" | python3 -c '
 import sys, json
@@ -98,7 +64,6 @@ for k, v in s["resources"].items():
 ' "$2"
 }
 
-# One topic attribute; prints `None` when SNS does not report it.
 topic_attr() { # usage: topic_attr <topic arn> <AttributeName>
   aws sns get-topic-attributes --topic-arn "$1" --region "${AWS_REGION}" \
     --query "Attributes.$2" --output text
@@ -175,12 +140,10 @@ echo "==> Phase 3: re-deploy unchanged — must be a clean no-op (phantom-drift 
 PHASE3_LOG="$(mktemp -t sns-topic-attr-removal-phase3.XXXXXX)"
 CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1 \
   | tee "${PHASE3_LOG}"
-# Match only PER-RESOURCE status lines (`<glyph> <id> (AWS::Type) <verb>`), never
-# the run summary, which says "created" / "updated" / "deleted" on a no-op too.
+# Match only per-resource status lines: the run summary says "created"/"updated"/"deleted" even on
+# a no-op.
 PHASE3_CHANGES=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE3_LOG}" \
   | grep -E '\(AWS::[^)]+\)[[:space:]]+(created|updated|replaced|deleted)' || true)
-# Sentinel: the same per-resource pattern MUST match phase 2's two updates, so a
-# reworded status line fails here instead of letting phase 3 pass on no match.
 PHASE2_UPDATES=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE2_LOG}" \
   | grep -cE '\(AWS::SNS::Topic\)[[:space:]]+updated' || true)
 rm -f "${PHASE2_LOG}"
@@ -262,8 +225,6 @@ if [[ "${PHASE5_RC}" -eq 0 ]]; then
   rm -f "${PHASE5_LOG}"
   exit 1
 fi
-# Sentinel: the topic update must have reached AWS before the queue failed, or
-# the rollback below has nothing to revert and the asserts pass vacuously.
 PHASE5_TEXT=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE5_LOG}")
 if ! grep -qE 'Restoring FifoTopic[A-Za-z0-9]* \(AWS::SNS::Topic\)' <<<"${PHASE5_TEXT}"; then
   echo "FAIL: the rollback never restored the FIFO topic (no 'Restoring FifoTopic... (AWS::SNS::Topic)' line)"

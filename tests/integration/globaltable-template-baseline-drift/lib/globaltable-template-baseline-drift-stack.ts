@@ -3,19 +3,9 @@ import { Construct } from 'constructs';
 import * as ddb from 'aws-cdk-lib/aws-dynamodb';
 
 /**
- * Real-AWS fixture for issues #5789 and #5790: `cdkd drift` on an
- * `AWS::DynamoDB::GlobalTable` whose record has no `observedProperties`, so
- * the comparison falls back to the template bag.
- *
+ * The replica declares only its region on purpose: the test needs read-back members the template
+ * never declared.
  * covers: AWS::DynamoDB::GlobalTable
- *
- * One replica (the stack's region) keeps the run short. The replica declares
- * nothing but its region, and the table sits on the AWS managed key — the
- * top-level `SSESpecification` CDK's `TableEncryptionV2.awsManagedKey()`
- * renders (`SSEEnabled: true`, `SSEType: KMS`, no key). The read-back writes
- * the replica's class, deletion protection, contributor insights, point-in-
- * time recovery, tags and key ARN regardless, so every one of them is a
- * member the template bag never declared.
  */
 export class GlobalTableTemplateBaselineDriftStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

@@ -4,20 +4,6 @@ import * as gamelift from 'aws-cdk-lib/aws-gamelift';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
 
-/**
- * A minimal GameLift FleetIQ setup (go-to-k/cdkd#7549): a role GameLift and
- * Auto Scaling assume, a launch template, and a game server group with
- * MinSize 0 (no instance is launched) in two subnets of the default VPC,
- * passed in by verify.sh through CDKD_GSG_SUBNETS.
- *
- * CDKD_TEST_UPDATE=true changes the in-place properties (BalancingStrategy,
- * GameServerProtectionPolicy, a tag) and declares DeleteOption RETAIN, which
- * the destroy must forward: GameLift then keeps the group's Auto Scaling
- * group, which its default SAFE_DELETE removes. CDKD_TEST_REMOVAL=true (on
- * top of the update) drops BalancingStrategy, GameServerProtectionPolicy and
- * Tags from the template: the enums keep their live values and the tag is
- * removed, as CloudFormation does (A/B on go-to-k/cdkd#7549).
- */
 export class GameLiftGameServerGroupStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -55,7 +41,7 @@ export class GameLiftGameServerGroupStack extends cdk.Stack {
         version: launchTemplate.attrLatestVersionNumber,
       },
       instanceDefinitions: [
-        // GameLift takes a weight on every definition or on none.
+        // GameLift takes a weight on every instance definition or on none.
         { instanceType: 'c5.large', weightedCapacity: '1' },
         { instanceType: 'm5.large', weightedCapacity: '2' },
       ],

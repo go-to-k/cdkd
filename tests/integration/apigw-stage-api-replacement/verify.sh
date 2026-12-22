@@ -1,35 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- an API Gateway stage moved to a replaced API is replaced
-# (issue #7072).
-#
-# A stage's physical id is its bare stage name, scoped by an API the id does
-# not carry, so the new stage of a replaced API has the old stage's id. cdkd
-# read that as "the create returned the existing stage" and refused the deploy
-# (measured: `$default` on a replaced HTTP API). CloudFormation replaces the
-# stage (measured: UPDATE_COMPLETE).
-# Phases:
-#   1. deploy v1: an HTTP API with `$default`, a REST API with `prod`;
-#   2. deploy v2 (both APIs replaced under new logical ids): succeeds with no
-#      name-idempotent refusal; each stage's record names the NEW API, the
-#      stage exists there, and the old APIs are gone; drift is clean;
-#   3. destroy: no API or state file of this fixture left.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   -- defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdApigwStageApiReplacementExample"
@@ -59,7 +30,6 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 unset CDKD_TEST_UPDATE
 
-# This fixture's APIs, by their fixed names: `<kind> <id>` per line.
 fixture_apis() {
   aws apigatewayv2 get-apis --region "${REGION}" \
     --query "Items[?starts_with(Name, 'cdkd-7072-http-')].ApiId" --output text | tr '\t' '\n' | awk 'NF{print "http " $0}'
@@ -134,7 +104,6 @@ HTTP2="$(state_field '.resources.HttpApiB.physicalId // ""')"
 REST2="$(state_field '.resources.RestApiB.physicalId // ""')"
 [ -n "${HTTP2}" ] && [ "${HTTP2}" != "${HTTP1}" ] || { echo "FAIL: phase 2: HttpApiB recorded '${HTTP2}'" >&2; exit 1; }
 [ -n "${REST2}" ] && [ "${REST2}" != "${REST1}" ] || { echo "FAIL: phase 2: RestApiB recorded '${REST2}'" >&2; exit 1; }
-# THE ARM: each stage's record names the NEW API, and the stage lives there.
 [ "$(state_field '.resources.HttpStage.properties.ApiId // ""')" = "${HTTP2}" ] || {
   echo "FAIL: phase 2: HttpStage does not record ${HTTP2}" >&2; exit 1; }
 [ "$(state_field '.resources.RestStage.properties.RestApiId // ""')" = "${REST2}" ] || {

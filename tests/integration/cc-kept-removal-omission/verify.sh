@@ -1,27 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd keeps a removed property CloudFormation keeps but Cloud
-# Control cannot remove (go-to-k/cdkd#8169).
-# Deploys an SSM association, then removes its schema-required Name beside a
-# MaxErrors change: the deploy must succeed, SSM must keep the document and
-# apply MaxErrors in place, and the next deploy and diff must be clean.
-# Before the fix Cloud Control rejected `remove /Name` ("required key [Name]
-# not found") and the deploy rolled back.
-# The audit phases also compare blocked and allowed removals, check
-# service-owned endpoints and retained settings, and verify that only the
-# two measured SageMaker removals create new versions (#8040).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -42,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../s3-versions.sh
@@ -67,7 +46,6 @@ cleanup() {
       exit 1
     fi
   fi
-  # Recover an unrecorded association from this run only.
   for id in $(aws ssm list-associations --region "${REGION}" \
     --query "Associations[?AssociationName=='${ASSOC_NAME}'].AssociationId" --output text 2>/dev/null); do
     aws ssm delete-association --region "${REGION}" --association-id "${id}" >/dev/null 2>&1
@@ -132,7 +110,6 @@ set +e
 OUT=$(KRM_PHASE=2 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)
 RC=$?
 set -e
-# rc 0 and the clean row, never the "no drift detected, but NOTHING was compared" variant.
 if [ "${RC}" != "0" ] || ! grep -qF 'no drift detected (1 resource checked' <<<"${OUT}" || grep -qF 'no drift detected, but' <<<"${OUT}"; then
   echo "${OUT}"; echo "FAIL: #8169: cdkd drift is not clean (rc=${RC})" >&2; exit 1
 fi
@@ -296,7 +273,7 @@ assert_packages_gone() {
   shift
   for logical in "$@"; do
     arn=$(jq -er --arg id "${logical}" '.[$id].physicalId' <<<"${state}") || return 1
-    # SageMaker returns ValidationException here. Only "does not exist" proves deletion.
+    # SageMaker returns ValidationException here; only "does not exist" proves deletion.
     assert_gone "${logical} version still exists" aws sagemaker describe-model-package --region "${REGION}" --model-package-name "${arn}"
   done
 }
@@ -347,8 +324,6 @@ assert_blocked() {
     done
   done
 }
-# The alarm reads back a default even when the template supplied none.
-# The room loses both settings together, leaving only tags.
 assert_blocked blocked 'Room (AWS::IVSChat::Room): Name' 'Room (AWS::IVSChat::Room): MaximumMessageLength' \
   'Alarm (AWS::MediaLive::CloudWatchAlarmTemplate): Description' \
   'Library (AWS::Bedrock::DataAutomationLibrary): LibraryDescription' \
@@ -362,8 +337,6 @@ if OUT=$(KRM_PHASE=audit KRM_ROLLBACK_SEGMENT=true node "${LOCAL_DIST}" deploy "
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1); then
   echo "FAIL: invalid dependent queue was accepted" >&2; exit 1
 fi
-# The final state also matches a failed forward update. Prove the dependent
-# failed and the rollback restored Segment, even with colored CLI output.
 PLAIN=$(sed $'s/\033\\[[0-9;]*m//g' <<<"${OUT}")
 grep -qF 'Failed to create SQS queue BadSegmentQueue' <<<"${PLAIN}" &&
   grep -qF 'Rollback: Segment restored successfully' <<<"${PLAIN}" || { echo "${OUT}"; exit 1; }
@@ -504,7 +477,6 @@ fi
 echo "    OK: association and state gone"
 trap - EXIT INT TERM
 cleanup
-# AFTER cleanup: its `aws s3 rm` of each key writes a delete marker.
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-kept-removal-omission state teardown"
 echo ""

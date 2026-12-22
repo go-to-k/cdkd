@@ -6,31 +6,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#7372: four SDK-routed types whose create lands on a key another
- * record of the stack holds, renamed (a construct moved gets a new logical
- * id, created before the old one is deleted):
- *
- *   - AWS::Lambda::EventInvokeConfig     PutFunctionEventInvokeConfig upserts
- *                                        the function's $LATEST configuration
- *   - AWS::CloudWatch::AnomalyDetector   PutAnomalyDetector upserts the model
- *                                        of a metric descriptor
- *   - AWS::IAM::UserToGroupAddition      AddUserToGroup succeeds for a member
- *   - AWS::EC2::SubnetNetworkAclAssociation  the replace moves the subnet
- *                                        whatever association it is on
- *
- * The A and B records declare DIFFERENT settings (retries, time zone, ACL),
- * so a rollback that deletes the A creates must put the B settings back.
- *
- * CDKD_TEST_UPDATE (comma-separated modes):
- *   (unset)     ids EicA / DetA / AddA / AssocA
- *   rename      ids EicB / DetB / AddB / AssocB
- *   rename,move keep the B ids and switch AssocB back to ACL X
- *   rename,fail switch AssocB to ACL Y before a dependent queue fails
- *   back,fail   ids A again, plus a queue whose create always fails
- *               (out-of-range MessageRetentionPeriod), created after the
- *               four, so the deploy rolls the A creates back.
- */
+/** The A and B settings must differ, so the check can tell a rollback restored B's. */
 export class HeldKeyRenameStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -41,7 +17,6 @@ export class HeldKeyRenameStack extends cdk.Stack {
         ? { retries: 1, timeZone: 'UTC', acl: 'AclX' }
         : { retries: 2, timeZone: 'Asia/Tokyo', acl: 'AclY' };
 
-    // Lambda function + its $LATEST EventInvokeConfig.
     const role = new iam.Role(this, 'FnRole', {
       roleName: `${id}-fn-role`,
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
@@ -60,7 +35,6 @@ export class HeldKeyRenameStack extends cdk.Stack {
       maximumRetryAttempts: settings.retries,
     });
 
-    // An anomaly detector on a metric of the stack's own namespace.
     const det = new cloudwatch.CfnAnomalyDetector(this, `Det${g}`, {
       namespace: id,
       metricName: 'Probe',
@@ -68,7 +42,6 @@ export class HeldKeyRenameStack extends cdk.Stack {
       configuration: { metricTimeZone: settings.timeZone },
     });
 
-    // A user in a group.
     const user = new iam.CfnUser(this, 'User', { userName: `${id}-user` });
     const group = new iam.CfnGroup(this, 'Group', { groupName: `${id}-group` });
     const add = new iam.CfnUserToGroupAddition(this, `Add${g}`, {
@@ -76,7 +49,6 @@ export class HeldKeyRenameStack extends cdk.Stack {
       users: [user.ref],
     });
 
-    // A subnet associated with one of two custom network ACLs (no NAT, no IGW).
     const vpc = new ec2.CfnVPC(this, 'Vpc', {
       cidrBlock: '10.77.0.0/16',
       tags: [{ key: 'Name', value: `${id}-vpc` }],

@@ -1,11 +1,3 @@
-/**
- * The pure functions behind a Stage's errors: the error a Stage whose own
- * manifest cannot be read raises (issue go-to-k/cdkd#3507), and the re-raise
- * that names the Stage a refusal came from (issue go-to-k/cdkd#3482).
- *
- * `AssemblyReader`'s own behaviour is driven through the real reader in
- * `assembly-stage-refusal.test.ts`.
- */
 import { describe, it, expect } from 'vite-plus/test';
 
 import { stageLoadError, stageScopedError } from '../../../src/synthesis/failed-stages.js';
@@ -25,10 +17,6 @@ describe('stageLoadError (go-to-k/cdkd#3507)', () => {
   });
 
   it('renders a deep hierarchical path in FULL, past displayIdent default cap', () => {
-    // Stages nest, so a legitimate path is longer than the 255-code-point
-    // default. A cut would print `[cut: N more characters withheld]` in place
-    // of the name the user has to act on -- the class
-    // `STACK_REF_MAX_CODE_POINTS` exists for.
     const deep = Array.from({ length: 6 }, (_, i) => `Stage${i}${'x'.repeat(50)}`).join('/');
     expect(deep.length).toBeGreaterThan(255);
 
@@ -63,25 +51,17 @@ describe('stageScopedError', () => {
     expect((scoped as Error).message).toBe(
       "Stage MyStage: Stack 'MyStage-Api' has no templateFile property"
     );
-    // The message already embeds the original in full, and `formatError`
-    // renders a cause as a `Caused by:` line — which would print the same
-    // sentence twice.
     expect((scoped as SynthesisError).cause).toBeUndefined();
   });
 
   it("carries the ORIGIN's frames, so --verbose points at the refusal not the re-raise", () => {
-    // `handleError` logs `error.stack` at debug. Building a fresh error would
-    // point that trace at this module instead of at the throw that fired,
-    // which is the one thing the trace is for.
     const origin = new SynthesisError('boom');
     const originFrame = (origin.stack ?? '').split('\n')[1];
     expect(originFrame).toBeDefined();
 
     const scoped = stageScopedError('MyStage', origin) as Error;
 
-    // Header line is this error's own, so it matches the message shown...
     expect((scoped.stack ?? '').split('\n')[0]).toBe('SynthesisError: Stage MyStage: boom');
-    // ...and the frames below it are the origin's.
     expect(scoped.stack).toContain(originFrame!);
   });
 

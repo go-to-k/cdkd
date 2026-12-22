@@ -4,23 +4,6 @@ import * as kms from 'aws-cdk-lib/aws-kms';
 import type { Construct } from 'constructs';
 
 /**
- * A Verified Access CIDR endpoint encrypted with a customer managed key and
- * carrying a policy (go-to-k/cdkd#8729). `CDKD_TEST_STEP`:
- *
- * - unset: `SseSpecification`, `PolicyDocument` and `PolicyEnabled` declared;
- * - `sse-dropped`: `SseSpecification` removed (AWS keeps the key, as under
- *   CloudFormation);
- * - `policy-dropped`: `PolicyDocument` and `PolicyEnabled` removed too.
- *   Cloud Control's request carried the read model's undeclared
- *   `SseSpecification`, and EC2 failed the update with "An internal error has
- *   occurred" (HTTP 500); CloudFormation completes it, the policy ending
- *   disabled and empty, the key kept.
- *
- * A TCP CIDR endpoint needs a user trust provider with native application
- * OIDC options attached to the instance. The OIDC endpoints are dummies:
- * nothing connects through the endpoint. The endpoint takes about 20 minutes
- * to create and to delete.
- *
  * covers: AWS::EC2::VerifiedAccessEndpoint, AWS::EC2::VerifiedAccessGroup,
  * AWS::EC2::VerifiedAccessInstance, AWS::EC2::VerifiedAccessTrustProvider,
  * AWS::KMS::Key, AWS::EC2::VPC, AWS::EC2::Subnet, AWS::EC2::SecurityGroup
