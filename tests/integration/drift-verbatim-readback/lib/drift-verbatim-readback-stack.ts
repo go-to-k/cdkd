@@ -6,6 +6,12 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as ecr from 'aws-cdk-lib/aws-ecr';
+import * as efs from 'aws-cdk-lib/aws-efs';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as logs from 'aws-cdk-lib/aws-logs';
 
 /**
  * covers: AWS::S3::BucketPolicy
@@ -14,6 +20,13 @@ import * as iam from 'aws-cdk-lib/aws-iam';
  * covers: AWS::KMS::Key
  * covers: AWS::KMS::Alias
  * covers: AWS::SecretsManager::ResourcePolicy
+ * covers: AWS::ECR::Repository
+ * covers: AWS::EFS::FileSystem
+ * covers: AWS::Events::EventBus
+ * covers: AWS::EC2::VPCEndpoint
+ * covers: AWS::Logs::LogGroup
+ * covers: AWS::Logs::DeliveryDestination
+ * covers: AWS::DynamoDB::Table
  * covers: AWS::IAM::RolePolicy
  * covers: AWS::IAM::UserPolicy
  * covers: AWS::IAM::GroupPolicy
@@ -29,6 +42,8 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
     super(scope, id, props);
 
     const root = { AWS: `arn:${cdk.Aws.PARTITION}:iam::${cdk.Aws.ACCOUNT_ID}:root` };
+    // CloudWatch Logs refuses an ARN as a policy principal.
+    const account = { AWS: cdk.Aws.ACCOUNT_ID };
     // Omit `Version` on purpose: if the service fills one in on its own, it shows here as phantom
     // drift.
     const doc = (statement: Record<string, unknown>) => ({ Statement: statement });
@@ -107,6 +122,108 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
       Principal: { Service: 'lambda.amazonaws.com' },
       Action: 'sts:AssumeRole',
     });
+    const repo = new ecr.CfnRepository(this, 'ProbeRepo', {
+      repositoryName: 'cdkd-dvr-repo',
+      repositoryPolicyText: doc({ Effect: 'Deny', Principal: root, Action: 'ecr:BatchDeleteImage' }),
+    });
+    repo.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    const fileSystem = new efs.CfnFileSystem(this, 'ProbeFileSystem', {
+      fileSystemTags: [{ key: 'Name', value: 'cdkd-dvr-fs' }],
+      fileSystemPolicy: doc({
+        Effect: 'Deny',
+        Principal: root,
+        // No Resource: EFS adds the file system's own ARN.
+        Action: 'elasticfilesystem:ClientRootAccess',
+      }),
+    });
+    fileSystem.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    // EventBridge refuses a policy without `Version` or `Sid`.
+    new events.CfnEventBus(this, 'ProbeBus', {
+      name: 'cdkd-dvr-bus',
+      policy: {
+        Version: '2012-10-17',
+        Statement: {
+          Sid: 'probe',
+          Effect: 'Deny',
+          Principal: root,
+          Action: 'events:PutEvents',
+          Resource: `arn:${cdk.Aws.PARTITION}:events:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:event-bus/cdkd-dvr-bus`,
+        },
+      },
+    });
+
+    const vpc = new ec2.CfnVPC(this, 'ProbeVpc', {
+      cidrBlock: '10.91.0.0/24',
+      tags: [{ key: 'Name', value: 'cdkd-dvr-vpc' }],
+    });
+    new ec2.CfnVPCEndpoint(this, 'ProbeEndpoint', {
+      vpcId: vpc.ref,
+      serviceName: `com.amazonaws.${cdk.Aws.REGION}.s3`,
+      policyDocument: doc({
+        Effect: 'Allow',
+        Principal: root,
+        Action: 's3:GetObject',
+        Resource: 'arn:aws:s3:::cdkd-dvr-none/*',
+      }),
+    });
+
+    const logGroupName = 'cdkd-dvr-logs';
+    const logGroup = new logs.CfnLogGroup(this, 'ProbeLogGroup', {
+      logGroupName,
+      resourcePolicyDocument: doc({
+        Effect: 'Deny',
+        Principal: account,
+        Action: 'logs:PutLogEvents',
+        Resource: `arn:${cdk.Aws.PARTITION}:logs:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:log-group:${logGroupName}:*`,
+      }),
+    });
+    logGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    const destinationName = 'cdkd-dvr-dest';
+    new logs.CfnDeliveryDestination(this, 'ProbeDestination', {
+      name: destinationName,
+      destinationResourceArn: `arn:${cdk.Aws.PARTITION}:logs:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:log-group:${logGroup.ref}`,
+      deliveryDestinationPolicy: {
+        deliveryDestinationName: destinationName,
+        deliveryDestinationPolicy: doc({
+          Effect: 'Deny',
+          Principal: account,
+          Action: 'logs:CreateDelivery',
+          Resource: `arn:${cdk.Aws.PARTITION}:logs:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:delivery-destination:${destinationName}`,
+        }),
+      },
+    });
+
+    const tableName = 'cdkd-dvr-table';
+    const table = new dynamodb.CfnTable(this, 'ProbeTable', {
+      tableName,
+      billingMode: 'PAY_PER_REQUEST',
+      attributeDefinitions: [{ attributeName: 'k', attributeType: 'S' }],
+      keySchema: [{ attributeName: 'k', keyType: 'HASH' }],
+      resourcePolicy: {
+        policyDocument: doc({
+          Effect: 'Deny',
+          Principal: root,
+          Action: 'dynamodb:DeleteItem',
+          Resource: `arn:${cdk.Aws.PARTITION}:dynamodb:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:table/${tableName}`,
+        }),
+      },
+      streamSpecification: {
+        streamViewType: 'KEYS_ONLY',
+        resourcePolicy: {
+          policyDocument: doc({
+            Effect: 'Deny',
+            Principal: root,
+            Action: 'dynamodb:GetRecords',
+            Resource: '*',
+          }),
+        },
+      },
+    });
+    table.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
     const siblingRole = new iam.CfnRole(this, 'SiblingRole', {
       roleName: 'cdkd-dvr-sibling-role',
       assumeRolePolicyDocument: trust,
