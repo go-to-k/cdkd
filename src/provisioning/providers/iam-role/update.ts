@@ -1,3 +1,8 @@
+import {
+  prepareRespell,
+  putRespelledInlinePolicy,
+  type PreparedRespell,
+} from '../iam-policy/respell.js';
 import { RecordedIdentityError, RecordedIdentityMismatchError } from '../../recorded-identity.js';
 import { verifyOwnIdentityBeforeUpdate } from '../iam-policy/principal-identity.js';
 import type { IAMRoleProvider } from '../iam-role-provider.js';
@@ -7,13 +12,13 @@ import {
   GetRoleCommand,
   PutRolePolicyCommand,
   DeleteRolePolicyCommand,
+  GetRolePolicyCommand,
   AttachRolePolicyCommand,
   DetachRolePolicyCommand,
   TagRoleCommand,
   UntagRoleCommand,
   PutRolePermissionsBoundaryCommand,
   DeleteRolePermissionsBoundaryCommand,
-  NoSuchEntityException,
 } from '@aws-sdk/client-iam';
 import { safeStringify } from '../../../utils/aws-failure-text.js';
 import {
@@ -40,10 +45,9 @@ import type {
   InlinePolicyClaimed,
   ResourceUpdateResult,
 } from '../../../types/resource.js';
-import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
 import { REVERT_RECREATE_REMEDY } from '../../revert-no-replace.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /** Note each removal only after its call succeeds; the post-write capture waits for it. */
 const ROLE_TYPE = 'AWS::IAM::Role';
@@ -214,7 +218,9 @@ export async function update(
         maskSecrets: log.mask,
         maskStackSecretNames: context?.maskStackSecretNames,
         stackHoldersStillAttached: true,
-        ...(context?.recordedAttributes && { recordedAttributes: context.recordedAttributes }),
+        ...(context?.recordedAttributes && {
+          recordedAttributes: context.recordedAttributes,
+        }),
       });
       if (deleteResult?.outcome === 'skipped') {
         orphanReason = log.mask(
@@ -261,6 +267,21 @@ export async function update(
       read: () => this.iamClient.send(new GetRoleCommand({ RoleName: physicalId })),
       idOf: (response) => response.Role?.RoleId,
     });
+
+    // go-to-k/cdkd#8837: a refused read of a document to put back stops the
+    // update before the first write to this role.
+    const newInline = properties['Policies'] as
+      | Array<{ PolicyName: string; PolicyDocument: unknown }>
+      | undefined;
+    const oldInline = previousProperties['Policies'] as
+      | Array<{ PolicyName: string; PolicyDocument: unknown }>
+      | undefined;
+    const preparedRespells = await prepareInlineRespells(
+      newInline,
+      oldInline,
+      readRolePolicy.call(this, physicalId),
+      v
+    );
 
     const updateParams: {
       RoleName: string;
@@ -345,12 +366,11 @@ export async function update(
 
     await this.updateInlinePolicies(
       physicalId,
-      properties['Policies'] as Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
-      previousProperties['Policies'] as
-        | Array<{ PolicyName: string; PolicyDocument: unknown }>
-        | undefined,
+      newInline,
+      oldInline,
       log,
-      context?.inlinePolicyClaimed
+      context?.inlinePolicyClaimed,
+      preparedRespells
     );
 
     await this.updateTags(
@@ -409,6 +429,7 @@ export async function updateManagedPolicies(
 
   for (const policyArn of newSet) {
     if (!oldSet.has(policyArn)) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new AttachRolePolicyCommand({
           RoleName: roleName,
@@ -421,6 +442,7 @@ export async function updateManagedPolicies(
 
   for (const policyArn of oldSet) {
     if (!newSet.has(policyArn)) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new DetachRolePolicyCommand({
           RoleName: roleName,
@@ -467,73 +489,53 @@ export async function updateInlinePolicies(
   newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   log: MaskedLogSinks,
-  claimed?: InlinePolicyClaimed
+  claimed?: InlinePolicyClaimed,
+  preparedRespells?: Map<string, PreparedRespell>
 ): Promise<void> {
   const { value: v } = log;
   const newMap = new Map((newPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const oldMap = new Map((oldPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const plan = planInlinePolicyNames(newMap.keys(), oldMap.keys());
 
-  // Delete the old spelling right before the put so the new one is listed; restore it if the put
-  // fails.
+  // listed (`putRespelledInlinePolicy`).
+  // go-to-k/cdkd#8837: `update()` prepares them before its first write.
+  const prepared =
+    preparedRespells ??
+    (await prepareInlineRespells(newPolicies, oldPolicies, readRolePolicy.call(this, roleName), v));
   for (const [policyName, policyDoc] of newMap) {
+    throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
-    const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
-    for (const old of respelled) {
-      try {
-        await this.iamClient.send(
-          new DeleteRolePolicyCommand({ RoleName: roleName, PolicyName: old })
-        );
-      } catch (error) {
-        if (!(error instanceof NoSuchEntityException)) throw error;
-      }
-      log.debug(`Deleted inline policy ${v(old)} before putting it as ${v(policyName)}`);
-    }
-    try {
-      await this.iamClient.send(
-        new PutRolePolicyCommand({
-          RoleName: roleName,
-          PolicyName: policyName,
-          PolicyDocument: policyDocument,
-        })
-      );
-    } catch (error) {
-      const restoreName = respelled[0];
-      if (restoreName !== undefined) {
-        const oldDoc = oldMap.get(restoreName);
-        let restored = false;
-        if (oldDoc !== undefined && oldDoc !== null && !holdsSecretDerivedEntry(oldDoc)) {
-          try {
-            await this.iamClient.send(
-              new PutRolePolicyCommand({
-                RoleName: roleName,
-                PolicyName: restoreName,
-                PolicyDocument: typeof oldDoc === 'string' ? oldDoc : JSON.stringify(oldDoc),
-              })
-            );
-            restored = true;
-          } catch {
-            // warned below
-          }
-        }
-        if (!restored) {
-          log.warn(
-            `Could not put inline policy ${v(restoreName)} back after its re-put as ${v(policyName)} failed; it is absent until the next deploy or ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}`
-          );
-        }
-      }
-      throw error;
-    }
+    await putRespelledInlinePolicy({
+      what: `IAM role ${roleName} inline policy ${policyName} respell`,
+      newName: policyName,
+      newDocument: policyDocument,
+      prepared: prepared.get(policyName)!,
+      remove: (name) =>
+        this.iamClient.send(new DeleteRolePolicyCommand({ RoleName: roleName, PolicyName: name })),
+      put: (name, document) =>
+        this.iamClient.send(
+          new PutRolePolicyCommand({
+            RoleName: roleName,
+            PolicyName: name,
+            PolicyDocument: document,
+          })
+        ),
+      debug: (message) => log.debug(message),
+      warn: (message) => log.warn(message),
+      v,
+    });
     log.debug(`Updated inline policy ${v(policyName)}`);
   }
 
   for (const policyName of plan.removed) {
+    throwIfDeadlineExpired();
     if (claimed?.('role', roleName, policyName) === true) {
       log.debug(
         `Kept inline policy ${v(policyName)} on role ${v(roleName)}: another resource of this deploy or rollback wrote it`
       );
       continue;
     }
+    throwIfDeadlineExpired();
     await this.iamClient.send(
       new DeleteRolePolicyCommand({
         RoleName: roleName,
@@ -543,6 +545,41 @@ export async function updateInlinePolicies(
     recordOwnWriteRemoval(ROLE_TYPE, roleName, 'Policies', policyName);
     log.debug(`Deleted inline policy ${v(policyName)}`);
   }
+}
+
+/**
+ * go-to-k/cdkd#8837: every respelling's document to put back, found by the
+ * principal's `update()` before its first write (`prepareRespell`), so a
+ * refused read changes nothing on the role, user or group.
+ */
+export async function prepareInlineRespells(
+  newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
+  oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
+  read: (policyName: string) => Promise<string | undefined>,
+  v: (value: string) => string
+): Promise<Map<string, PreparedRespell>> {
+  const newMap = new Map((newPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
+  const oldMap = new Map((oldPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
+  const plan = planInlinePolicyNames(newMap.keys(), oldMap.keys());
+  const prepared = new Map<string, PreparedRespell>();
+  for (const newName of newMap.keys()) {
+    const oldNames = plan.respelled.filter((old) => sameInlinePolicyName(old, newName));
+    const oldDocument = oldNames[0] === undefined ? undefined : oldMap.get(oldNames[0]);
+    prepared.set(newName, await prepareRespell({ oldNames, newName, oldDocument, read, v }));
+  }
+  // A read can end past the deadline: the principal's writes follow.
+  throwIfDeadlineExpired();
+  return prepared;
+}
+
+/** The live inline policy document of a role (`prepareInlineRespells`). */
+export function readRolePolicy(
+  this: IAMRoleProvider,
+  roleName: string
+): (policyName: string) => Promise<string | undefined> {
+  return async (name) =>
+    (await this.iamClient.send(new GetRolePolicyCommand({ RoleName: roleName, PolicyName: name })))
+      .PolicyDocument;
 }
 
 export async function updateTags(
@@ -564,6 +601,7 @@ export async function updateTags(
   const tagsToAdd = [...plan.set].map(([Key, Value]) => ({ Key, Value }));
 
   if (tagsToRemove.length > 0) {
+    throwIfDeadlineExpired();
     await this.iamClient.send(
       new UntagRoleCommand({
         RoleName: roleName,
@@ -574,6 +612,7 @@ export async function updateTags(
   }
 
   if (tagsToAdd.length > 0) {
+    throwIfDeadlineExpired();
     await this.iamClient.send(
       new TagRoleCommand({
         RoleName: roleName,

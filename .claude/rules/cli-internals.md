@@ -88,7 +88,11 @@ reaches stdout, so the payload is the LAST stdout line. Contract in
   fires; a retry loop the deadline times starts no new attempt after it
   (`withRetry`'s `stopAtResourceDeadline`, engine call sites only;
   `sleepWithinDeadline`); the timeout error and a provider loop's stopped
-  refusal carry `markNotGone`, and a rollback runs outside it (#8836). Helper `src/deployment/resource-deadline.ts`.
+  refusal carry `markNotGone`, and a rollback runs outside it (#8836). A provider
+  loop stops itself; its cleanups run under `continueAfterDeadline`, a two-half
+  change through `runSwap` (deadline-free only once AWS accepted its first
+  write): helpers in `src/deployment/resource-deadline.ts`, the population in
+  `deadline-loop-population.test.ts` (#8837).
 
 ## Confirmation prompts
 

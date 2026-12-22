@@ -7,6 +7,7 @@ import type { APIGatewayClient } from '@aws-sdk/client-api-gateway';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { isPlainObjectBlock } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#7538: a stage keeps a client certificate or canary its
@@ -149,6 +150,7 @@ export async function detachStackStages(
     }
   }
   for (const stage of stages) {
+    throwIfDeadlineExpired();
     try {
       await client.send(
         new UpdateStageCommand({

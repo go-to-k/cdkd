@@ -38,6 +38,10 @@ import {
   revertedRecordMode,
 } from './shared.js';
 import { isRecordValuesMismatchRefusal } from './record-set-group-shape.js';
+import {
+  isResourceDeadlineStop,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
@@ -427,7 +431,14 @@ export async function deleteRecordSet(
         this.logger.info(
           `Hosted zone ${hostedZoneId} is mid AcceleratedRecovery transition (marked disabled for mutation); waiting for it to settle before retrying delete of record set ${logicalId}`
         );
-        await this.waitForAcceleratedRecoveryMutable(hostedZoneId, logicalId, resourceType);
+        try {
+          await this.waitForAcceleratedRecoveryMutable(hostedZoneId, logicalId, resourceType);
+        } catch (waitError) {
+          if (isResourceDeadlineStop(waitError)) throwIfDeadlineExpired(error);
+          throw waitError;
+        }
+        // go-to-k/cdkd#8837: no resend past --resource-timeout; the refusal waited out is reported.
+        throwIfDeadlineExpired(error);
         changeId = changeIdOf(await sendDelete(recordSet));
       }
     };
@@ -440,6 +451,8 @@ export async function deleteRecordSet(
       if (!isRecordValuesMismatchRefusal(error)) throw error;
       const live = await this.findLiveRecordSet(hostedZoneId, properties);
       if (!live) throw error;
+      // go-to-k/cdkd#8837: the read may have crossed --resource-timeout.
+      throwIfDeadlineExpired(error);
       this.logger.debug(
         safeMsg`Record set ${logicalId}: the recorded values differ from the live record; deleting the live record`
       );

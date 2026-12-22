@@ -10,7 +10,6 @@ import {
 import { getLogger } from '../../utils/logger.js';
 import { describeAwsFailure, safeStringify } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
@@ -45,6 +44,7 @@ import type {
   ReadCurrentStateContext,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { sendAttributePlan } from './sns-subscription/filter-policy-swap.js';
 
 /**
  * Fixed wording, no interpolation: retry classifiers match substrings, and AWS error text can
@@ -256,8 +256,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       return this.replace(logicalId, physicalId, resourceType, properties, context);
     }
     const mask = maskerOrIdentity(context?.maskSecrets);
-    let policyCleared = false;
-    for (const [index, [name, value]] of plan.entries()) {
+    const sendOne = async ([name, value]: (typeof plan)[number]): Promise<void> => {
       try {
         await this.snsClient.send(
           new SetSubscriptionAttributesCommand({
@@ -266,17 +265,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
             AttributeValue: wireAttributeValue(name, value),
           })
         );
-        if (name === 'FilterPolicy') {
-          policyCleared =
-            value === '' &&
-            plan.slice(index + 1).some(([later, v]) => later === 'FilterPolicy' && v !== '');
-        }
       } catch (error) {
-        if (policyCleared) {
-          this.logger.warn(
-            safeMsg`SNS subscription ${logicalId}: its FilterPolicy was cleared before this call failed; if the update does not complete, it filters nothing until the subscription is updated again (${proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')} restores the previous policy, a re-run sets the new one)`
-          );
-        }
         throw this.wrapMaskedAwsCallError(
           mask,
           error,
@@ -286,7 +275,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
           physicalId
         );
       }
-    }
+    };
+    await sendAttributePlan(plan, sendOne, logicalId, (message) => this.logger.warn(message));
     const changed = plan.map(([name]) => name).join(', ') || 'no attribute differed';
     this.logger.debug(safeMsg`Updated SNS subscription ${logicalId} in place: ${changed}`);
     return {

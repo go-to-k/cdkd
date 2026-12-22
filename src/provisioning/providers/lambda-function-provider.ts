@@ -67,6 +67,7 @@ import {
   unsettledInTransition,
   readCurrentState,
 } from './lambda-function/read-state.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 export { inlineCodeFileNameForRuntime } from './lambda-function/shared.js';
 
 // Omits RecursiveLoop / RuntimeManagementConfig: their reads can drop the key on not-found, then
@@ -422,7 +423,7 @@ export class LambdaFunctionProvider implements ResourceProvider {
   }
 
   sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return deadlineSleep(ms);
   }
 
   buildCode(code: Record<string, unknown>, runtime: string | undefined): FunctionCode {

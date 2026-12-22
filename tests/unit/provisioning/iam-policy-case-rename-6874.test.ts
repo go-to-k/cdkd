@@ -47,7 +47,7 @@ let calls: Array<{ op: string; input: Record<string, unknown> }>;
 
 const ops = (): string[] =>
   calls
-    .filter((c) => /^(Put|Delete)(Role|Group|User)Policy$/.test(c.op))
+    .filter((c) => /^(Put|Delete|Get)(Role|Group|User)Policy$/.test(c.op))
     .map(
       (c) =>
         `${c.op} ${String(c.input['RoleName'] ?? c.input['GroupName'] ?? c.input['UserName'])} ${String(c.input['PolicyName'])}`
@@ -157,9 +157,16 @@ describe('AWS::IAM::Policy case-only PolicyName rename (go-to-k/cdkd#6874)', () 
   it.each([
     ['a {{resolve:}} reference', '{{resolve:secretsmanager:vpce:SecretString:id}}'],
     ['the mask', '***'],
-  ])('a recorded document holding %s is not put back after a failed put (warned instead)', async (_what, secret) => {
+  ])('a recorded document holding %s puts the live document back after a failed put (#8837)', async (_what, secret) => {
+    const live = JSON.stringify({
+      Version: '2012-10-17',
+      Statement: [{ Effect: 'Deny', Action: 's3:DeleteObject', Resource: '*' }],
+    });
     mockSend.mockImplementation(async (command: Cmd) => {
       calls.push({ op: command.constructor.name.replace(/Command$/, ''), input: command.input });
+      if (command.constructor.name === 'GetRolePolicyCommand') {
+        return { PolicyDocument: encodeURIComponent(live) };
+      }
       if (command.constructor.name === 'PutRolePolicyCommand' && command.input['PolicyName'] === 'casepol') {
         throw new Error('Throttling');
       }
@@ -185,7 +192,72 @@ describe('AWS::IAM::Policy case-only PolicyName rename (go-to-k/cdkd#6874)', () 
         { PolicyName: 'CasePol', PolicyDocument: recorded, Roles: ['r'] }
       )
     ).rejects.toThrow(/Throttling/);
-    expect(ops()).toEqual(['DeleteRolePolicy r CasePol', 'PutRolePolicy r casepol']);
+    expect(ops()).toEqual([
+      'GetRolePolicy r CasePol',
+      'DeleteRolePolicy r CasePol',
+      'PutRolePolicy r casepol',
+      'PutRolePolicy r CasePol',
+    ]);
+    expect(calls.at(-1)!.input['PolicyDocument']).toBe(live);
+  });
+
+  it.each([
+    ['Users', 'User'],
+    ['Groups', 'Group'],
+  ])('reads the live document of a %s principal through its own Get call (T9-1)', async (key, kind) => {
+    const live = JSON.stringify({
+      Version: '2012-10-17',
+      Statement: [{ Effect: 'Deny', Action: 's3:DeleteObject', Resource: '*' }],
+    });
+    mockSend.mockImplementation(async (command: Cmd) => {
+      calls.push({ op: command.constructor.name.replace(/Command$/, ''), input: command.input });
+      if (command.constructor.name === `Get${kind}PolicyCommand`) {
+        return { PolicyDocument: encodeURIComponent(live) };
+      }
+      if (command.constructor.name === `Put${kind}PolicyCommand` && command.input['PolicyName'] === 'casepol') {
+        throw new Error('Throttling');
+      }
+      return {};
+    });
+    await expect(
+      new IAMPolicyProvider().update(
+        'P',
+        'CasePol',
+        TYPE,
+        { PolicyName: 'casepol', PolicyDocument: DOC_B, [key]: ['p1'] },
+        { PolicyName: 'CasePol', PolicyDocument: '***', [key]: ['p1'] }
+      )
+    ).rejects.toThrow(/Throttling/);
+    expect(ops()).toEqual([
+      `Get${kind}Policy p1 CasePol`,
+      `Delete${kind}Policy p1 CasePol`,
+      `Put${kind}Policy p1 casepol`,
+      `Put${kind}Policy p1 CasePol`,
+    ]);
+    expect(calls.at(-1)!.input['PolicyDocument']).toBe(live);
+  });
+
+  it("reads every principal's live document before any delete (X9-3)", async () => {
+    mockSend.mockImplementation(async (command: Cmd) => {
+      calls.push({ op: command.constructor.name.replace(/Command$/, ''), input: command.input });
+      if (command.constructor.name === 'GetRolePolicyCommand') {
+        if (command.input['RoleName'] === 'r2') {
+          throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+        }
+        return { PolicyDocument: encodeURIComponent(JSON.stringify(DOC_A)) };
+      }
+      return {};
+    });
+    await expect(
+      new IAMPolicyProvider().update(
+        'P',
+        'CasePol',
+        TYPE,
+        { PolicyName: 'casepol', PolicyDocument: DOC_B, Roles: ['r1', 'r2'] },
+        { PolicyName: 'CasePol', PolicyDocument: '***', Roles: ['r1', 'r2'] }
+      )
+    ).rejects.toThrow(/Could not read inline policy/);
+    expect(ops()).toEqual(['GetRolePolicy r1 CasePol', 'GetRolePolicy r2 CasePol']);
   });
 
   it('an old spelling already gone (NoSuchEntity) still gets the new one put', async () => {

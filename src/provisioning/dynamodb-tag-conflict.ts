@@ -1,5 +1,9 @@
 import { markNonRetryable } from '../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../deployment/resource-deadline.js';
+import {
+  deadlineRetrySleep,
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../deployment/resource-deadline.js';
 import { startInterruptWatch } from './interrupt-watch.js';
 
 // #8354: ACTIVE covers neither the last tag write nor its propagation. AWS
@@ -25,13 +29,17 @@ export async function sendAfterTableTags(
 ): Promise<void> {
   // Keep the ordinary path free of timers, watches and extra AWS calls.
   let watch: ReturnType<typeof startInterruptWatch> | undefined;
+  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it waited out.
+  let lastRefusal: unknown;
   try {
     for (let retry = 0; ; retry++) {
+      throwIfDeadlineExpired(lastRefusal);
       try {
         await send();
         return;
       } catch (error) {
         if (!tableTagsBusy(error)) throw error;
+        lastRefusal = error;
         onConflict?.(error);
         // Stop the outer deploy/rollback retry from replaying accepted writes.
         if (retry >= 32) throw markNonRetryable(error);
@@ -49,7 +57,7 @@ export async function sendAfterTableTags(
         for (let slept = 0; slept < delay; slept += 1000) {
           if (watch.isInterrupted()) throw watch.onInterrupted();
           if (available() <= 0) throw markNonRetryable(error);
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+          await deadlineRetrySleep(1000, error);
         }
         if (watch.isInterrupted()) throw watch.onInterrupted();
         if (available() <= 0) throw markNonRetryable(error);

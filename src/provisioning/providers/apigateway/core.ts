@@ -49,6 +49,7 @@ import { createDeploymentPreflight, createResourcePreflight } from './resource-d
 import { createStagePreflight } from './stage.js';
 import { createMethodPreflight } from './method.js';
 import { createRestApiPreflight } from './rest-api.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * The client `CreateAuthorizer` and `CreateDeployment` go through: SDK
@@ -491,5 +492,5 @@ export async function applyTagDiff(
  * Sleep for specified milliseconds
  */
 export function sleep(this: ApiGatewayProvider, ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }

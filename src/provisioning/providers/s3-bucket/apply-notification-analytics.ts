@@ -29,6 +29,7 @@ import {
   requireConfigArray,
   requireConfigObject,
 } from '../../config-shape.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export async function applyNotificationConfiguration(
   this: S3BucketProvider,
@@ -158,12 +159,14 @@ export async function putMetricsConfigurations(
   const skipped: number[] = [];
   let index = -1;
   for (const config of configs) {
+    throwIfDeadlineExpired();
     index += 1;
     const input = parsedAt(config, index);
     if (input === undefined) {
       skipped.push(index);
       continue;
     }
+    throwIfDeadlineExpired();
     await provider.s3Client.send(
       new PutBucketMetricsConfigurationCommand({
         Bucket: bucketName,
@@ -281,6 +284,7 @@ export async function putAnalyticsConfigurations(
   const substituted = new Map<number, Record<string, unknown>>();
   let index = -1;
   for (const config of configs) {
+    throwIfDeadlineExpired();
     index += 1;
     const input = parsedAt(config, index) as
       | Omit<PutBucketAnalyticsConfigurationCommandInput, 'Bucket'>
@@ -289,6 +293,7 @@ export async function putAnalyticsConfigurations(
       skipped.push(index);
       continue;
     }
+    throwIfDeadlineExpired();
     await provider.s3Client.send(
       new PutBucketAnalyticsConfigurationCommand({ Bucket: bucketName, ...input })
     );

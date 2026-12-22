@@ -36,6 +36,7 @@ import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../t
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
+  deadlineWaiterConfig,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
 } from '../../../deployment/resource-deadline.js';
@@ -584,7 +585,7 @@ export async function waitForFunctionUpdated(
 ): Promise<void> {
   try {
     await waitUntilFunctionUpdatedV2(
-      {
+      deadlineWaiterConfig({
         client: this.lambdaClient,
         maxWaitTime: sdkWaiterSeconds(
           'AWS::Lambda::Function',
@@ -593,7 +594,7 @@ export async function waitForFunctionUpdated(
         ),
         minDelay: 1,
         maxDelay: 5,
-      },
+      }),
       { FunctionName: functionName }
     );
   } catch (error) {
@@ -629,12 +630,12 @@ export async function waitForFunctionActive(
 ): Promise<void> {
   try {
     await waitUntilFunctionActiveV2(
-      {
+      deadlineWaiterConfig({
         client: this.lambdaClient,
         maxWaitTime: maxWaitSeconds,
         minDelay: 1,
         maxDelay: 5,
-      },
+      }),
       { FunctionName: functionName }
     );
   } catch (error) {

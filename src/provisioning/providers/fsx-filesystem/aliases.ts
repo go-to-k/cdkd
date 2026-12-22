@@ -19,6 +19,7 @@ import {
   isTransientFsxError,
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { deadlineRetrySleep, deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /** Disassociate and wait before associating (50-alias limit); never run the two concurrently. */
 export async function applyAliasDelta(
@@ -118,7 +119,7 @@ export async function waitForNoAdministrativeAction(
         safeMsg`FSx FileSystem ${physicalId}: waiting for ${running.join(', ')} to finish before changing DNS aliases...`
       );
     }
-    await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+    await deadlineSleep(this.pollIntervalMs);
   }
   throw new ProvisioningError(
     safeMsg`Timed out waiting for FSx FileSystem ${physicalId} administrative actions (${running.join(', ') || 'unknown'}) to finish before changing its DNS aliases (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min). Re-deploy once they complete.`,
@@ -166,7 +167,7 @@ export async function sendAliasCall(
       this.logger.debug(
         safeMsg`FSx FileSystem ${physicalId}: DNS alias call refused while an administrative action is in progress, re-sending...`
       );
-      await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+      await deadlineRetrySleep(this.pollIntervalMs, error);
     }
   }
 }
@@ -197,7 +198,7 @@ export async function waitForAliases(
     } catch (error) {
       if (!isTransientFsxError(error) || transient >= 5) throw error;
       transient += 1;
-      await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+      await deadlineRetrySleep(this.pollIntervalMs, error);
       continue;
     }
     const byName = new Map(aliases.map((a) => [a.Name?.toLowerCase(), a.Lifecycle]));
@@ -226,7 +227,7 @@ export async function waitForAliases(
     this.logger.debug(
       safeMsg`FSx FileSystem ${physicalId}: waiting for DNS aliases ${names.join(', ')} to be ${target}...`
     );
-    await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+    await deadlineSleep(this.pollIntervalMs);
   }
   throw new ProvisioningError(
     safeMsg`Timed out waiting for FSx FileSystem ${physicalId} DNS aliases ${names.join(', ')} to be ${target} (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)`,

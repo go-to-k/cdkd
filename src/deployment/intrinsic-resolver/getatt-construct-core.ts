@@ -41,6 +41,7 @@ import {
 } from './getatt-refusals.js';
 import { healBeforeConstructing } from './getatt-heal.js';
 import { noteAttributeSecrecy } from './getatt.js';
+import { deadlineSleep, rethrowIfDeadlineStopped } from '../resource-deadline.js';
 
 /**
  * What a `constructAttribute` helper returns when none of its types matched,
@@ -339,13 +340,15 @@ export async function constructAttributeForCoreTypes(
             resolver.logger.debug(
               `VPC ${loggedId} IPv6 CIDR still associating (attempt ${attempt}/${maxAttempts}), waiting...`
             );
-            await new Promise((resolve) => setTimeout(resolve, 2000));
+            await deadlineSleep(2000);
           }
           resolver.logger.warn(
             `VPC ${loggedId} IPv6 CIDR did not reach 'associated' state after ${maxAttempts} attempts`
           );
           return [];
         } catch (error) {
+          // go-to-k/cdkd#8837: a wait the deadline stopped is not "no blocks".
+          rethrowIfDeadlineStopped(error);
           // The SDK message through the builder too: EC2's
           // `InvalidVpcID.NotFound` ECHOES the requested id, so sanitizing
           // only the id above would leave its copy in the message raw.
@@ -816,5 +819,5 @@ export async function constructAttributeForCoreTypes(
 export const vpcEndpointAttributeWait = {
   polls: 200,
   delayMs: 3_000,
-  sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number): Promise<void> => deadlineSleep(ms),
 };

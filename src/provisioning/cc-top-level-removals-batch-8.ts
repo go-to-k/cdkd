@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_14, RESET_14, refused14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_11, RESET_11, refused11, refusedViaCc11 } from './cc-top-level-removals-batch-11.js';
@@ -55,6 +56,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::ApiGateway::RestApi',
     {
+      EndpointAccessMode: refusedViaCc14(
+        'an enhanced security policy needs an endpoint access mode',
+        'keep EndpointAccessMode, or remove SecurityPolicy with it',
+        { onlyWhileDeclared: ['SecurityPolicy'], onlyWhileSetUnchanged: 'SecurityPolicy' }
+      ),
       ApiKeySourceType: KEPT,
       BinaryMediaTypes: RESET,
       Description: KEPT,
@@ -121,6 +127,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::ApplicationSignals::ServiceLevelObjective',
     {
+      ExclusionWindows: RESET_14,
       BurnRateConfigurations: RESET,
       Description: RESET,
       Goal: RESET,
@@ -132,7 +139,18 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   ['AWS::Backup::BackupPlan', { BackupPlanTags: RESET }],
   ['AWS::Cassandra::Keyspace', { Tags: RESET }],
   ['AWS::Chime::AppInstance', { Metadata: RESET, Tags: RESET }],
-  ['AWS::Chime::AppInstanceUser', { ExpirationSettings: RESET, Metadata: RESET, Tags: RESET }],
+  [
+    'AWS::Chime::AppInstanceUser',
+    {
+      Name: refused14(
+        'Chime requires Name on every app instance user update',
+        'keep Name in the template'
+      ),
+      ExpirationSettings: RESET,
+      Metadata: RESET,
+      Tags: RESET,
+    },
+  ],
   ['AWS::Chime::Channel', { ExpirationSettings: RESET, Metadata: RESET, Mode: KEPT, Tags: RESET }],
   [
     'AWS::CleanRooms::ConfiguredTable',
@@ -182,10 +200,23 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       VpcConfig: KEPT_10,
     },
   ],
-  ['AWS::CodeCommit::Repository', { RepositoryDescription: RESET, Tags: RESET, Triggers: RESET }],
+  [
+    'AWS::CodeCommit::Repository',
+    {
+      KmsKeyId: RESET_14,
+      RepositoryName: refusedViaCc14(
+        'CloudFormation requires RepositoryName on update',
+        'keep RepositoryName in the template'
+      ),
+      RepositoryDescription: RESET,
+      Tags: RESET,
+      Triggers: RESET,
+    },
+  ],
   [
     'AWS::Cognito::UserPool',
     {
+      UserPoolTier: KEPT_14,
       UserPoolName: KEPT,
       AccountRecoverySetting: KEPT_9,
       AdminCreateUserConfig: RESET_9,
@@ -359,8 +390,18 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
     },
   ],
   ['AWS::ElastiCache::UserGroup', { Tags: RESET }],
-  ['AWS::EventSchemas::Discoverer', { Description: KEPT, Tags: RESET }],
-  ['AWS::EventSchemas::Schema', { Tags: RESET }],
+  ['AWS::EventSchemas::Discoverer', { CrossAccount: KEPT_14, Description: KEPT, Tags: RESET }],
+  [
+    'AWS::EventSchemas::Schema',
+    {
+      Description: refused14(
+        'EventBridge Schemas rejects an update with no change to the schema',
+        'keep Description, or declare its new text beside a Content change (removing it beside one deploys, but AWS keeps the old text)',
+        { onlyWhileSetUnchanged: 'Content' }
+      ),
+      Tags: RESET,
+    },
+  ],
   [
     'AWS::Events::Archive',
     {
@@ -408,6 +449,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::ImageBuilder::InfrastructureConfiguration',
     {
+      InstanceProfileName: refused14(
+        'CloudFormation requires InstanceProfileName on update',
+        'keep InstanceProfileName in the template'
+      ),
+      KeyPair: RESET_14,
+      ParentInstance: RESET_14,
       InstanceMetadataOptions: RESET_12,
       Logging: RESET_12,
       Placement: RESET_12,
@@ -463,10 +510,37 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       RuntimeConfig: KEPT_11,
     },
   ],
-  ['AWS::Lex::Bot', { BotTags: RESET, Description: RESET }],
+  [
+    'AWS::Lex::Bot',
+    {
+      DataPrivacy: refused14(
+        'CloudFormation requires DataPrivacy on update',
+        'keep DataPrivacy in the template'
+      ),
+      ErrorLogSettings: RESET_14,
+      IdleSessionTTLInSeconds: refused14(
+        'CloudFormation requires IdleSessionTTLInSeconds on update',
+        'keep IdleSessionTTLInSeconds in the template'
+      ),
+      Name: refused14('CloudFormation requires Name on update', 'keep Name in the template'),
+      RoleArn: refused14(
+        'CloudFormation requires RoleArn on update',
+        'keep RoleArn in the template'
+      ),
+      BotTags: RESET,
+      Description: RESET,
+    },
+  ],
   [
     'AWS::Lex::BotAlias',
-    { BotAliasLocaleSettings: RESET, BotAliasTags: RESET, Description: RESET },
+    {
+      BotVersion: RESET_14,
+      ConversationLogSettings: RESET_14,
+      SentimentAnalysisSettings: RESET_14,
+      BotAliasLocaleSettings: RESET,
+      BotAliasTags: RESET,
+      Description: RESET,
+    },
   ],
   [
     'AWS::Logs::LogGroup',
@@ -493,7 +567,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       ),
     },
   ],
-  ['AWS::NetworkMonitor::Monitor', { Tags: RESET }],
+  [
+    'AWS::NetworkMonitor::Monitor',
+    {
+      AggregationPeriod: refused14(
+        'Network Monitor rejects an update that sends no aggregation period',
+        'keep AggregationPeriod in the template'
+      ),
+      Tags: RESET,
+    },
+  ],
   [
     'AWS::Omics::RunCache',
     { CacheBehavior: KEPT_13, Tags: RESET_13, Description: KEPT, Name: KEPT },
@@ -523,10 +606,29 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   ['AWS::Redshift::SnapshotSchedule', { Tags: RESET }],
   ['AWS::Rekognition::Collection', { Tags: RESET }],
   ['AWS::Rekognition::Project', { Tags: RESET }],
-  ['AWS::ResilienceHub::App', { Description: KEPT, ResiliencyPolicyArn: KEPT, Tags: RESET }],
+  [
+    'AWS::ResilienceHub::App',
+    {
+      AppAssessmentSchedule: KEPT_14,
+      EventSubscriptions: KEPT_14,
+      PermissionModel: KEPT_14,
+      Description: KEPT,
+      ResiliencyPolicyArn: KEPT,
+      Tags: RESET,
+    },
+  ],
   ['AWS::Route53::CidrCollection', { Locations: RESET }],
   ['AWS::Route53::TrafficPolicy', { Comment: RESET }],
-  ['AWS::Route53Resolver::ResolverRule', { TargetIps: KEPT_13, Name: KEPT, Tags: RESET }],
+  [
+    'AWS::Route53Resolver::ResolverRule',
+    {
+      DelegationRecord: KEPT_14,
+      ResolverEndpointId: KEPT_14,
+      TargetIps: KEPT_13,
+      Name: KEPT,
+      Tags: RESET,
+    },
+  ],
   ['AWS::S3::StorageLensGroup', { Tags: RESET }],
   ['AWS::S3Vectors::Index', { Tags: RESET }],
   [
@@ -581,6 +683,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::StepFunctions::StateMachine',
     {
+      DefinitionString: KEPT_14,
       Tags: RESET,
       TracingConfiguration: KEPT,
       EncryptionConfiguration: KEPT_10,
@@ -601,6 +704,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   ],
   ['AWS::Transcribe::VocabularyFilter', { Tags: RESET }],
   ['AWS::Transfer::Profile', { Tags: RESET, CertificateIds: KEPT_11 }],
-  ['AWS::VerifiedPermissions::PolicyStore', { Description: RESET, Schema: KEPT, Tags: RESET }],
-  ['AWS::VerifiedPermissions::PolicyTemplate', { Description: RESET }],
+  [
+    'AWS::VerifiedPermissions::PolicyStore',
+    { DeletionProtection: RESET_14, Description: RESET, Schema: KEPT, Tags: RESET },
+  ],
+  ['AWS::VerifiedPermissions::PolicyTemplate', { Name: KEPT_14, Description: RESET }],
 ];

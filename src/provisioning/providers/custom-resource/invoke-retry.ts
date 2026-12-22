@@ -40,6 +40,11 @@ import {
   customResourceRetryDelays,
 } from './retry-policy.js';
 import { hasHandlerLogOutput } from './response-body.js';
+import {
+  ResourceDeadlineStoppedError,
+  isResourceDeadlineStop,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Invoke a custom resource, retrying on a *transient IAM-authorization*
@@ -151,6 +156,9 @@ export async function invokeCustomResourceWithRetry(
     let failedResponseRetries = 0;
 
     for (let attempt = 0; ; attempt++) {
+      // go-to-k/cdkd#8837: no invoke of the handler (nor publish) once the
+      // --resource-timeout has fired: a retry re-runs the user's handler.
+      throwIfDeadlineExpired();
       // Flipped by `sendRequest` the instant `Invoke` / `Publish` returns. Read
       // ONLY by the catch below, and re-declared per attempt so a previous
       // attempt can never vouch for this one.
@@ -159,12 +167,13 @@ export async function invokeCustomResourceWithRetry(
       let logResult: string | undefined;
       // Hoisted out of the `try` so the catch can sweep the placeholder object
       // this attempt minted. Without it every replayed attempt leaves an empty
-      // object behind in the state bucket, and nothing else collects them —
-      // `cdkd gc` scans the ASSET bucket, not this prefix.
+      // object behind in the state bucket until `cdkd gc`'s placeholder sweep.
       let invocation: { requestId: string; responseKey: string; responseURL: string } | undefined;
 
       try {
         invocation = await this.prepareInvocation(logicalId, watch, mask);
+        // ...nor once the response object's preparation crossed it.
+        throwIfDeadlineExpired();
         const request = buildRequest({ ...invocation, stackId });
 
         this.logger.debug(
@@ -185,6 +194,11 @@ export async function invokeCustomResourceWithRetry(
         cfnResponse = sent.response;
         logResult = sent.logResult;
       } catch (error) {
+        // go-to-k/cdkd#8837: stopped before the send, the placeholder this
+        // attempt minted is swept (cleanup runs on past the deadline).
+        if (!delivered && invocation !== undefined && isResourceDeadlineStop(error)) {
+          await this.cleanupResponseObject(invocation.responseKey);
+        }
         if (
           delivered ||
           preDeliveryRetries >= this.preDeliveryAuthzMaxRetries ||
@@ -227,7 +241,13 @@ export async function invokeCustomResourceWithRetry(
           await this.cleanupResponseObject(invocation.responseKey);
         }
         preDeliveryRetries += 1;
-        await this.sleepInterruptibly(delayMs, watch);
+        try {
+          await this.sleepInterruptibly(delayMs, watch);
+        } catch (stop) {
+          // go-to-k/cdkd#8837: past the deadline, the refusal is the outcome.
+          if (stop instanceof ResourceDeadlineStoppedError) throwIfDeadlineExpired(error);
+          throw stop;
+        }
         continue;
       }
 
@@ -597,6 +617,7 @@ export async function generateResponseURL(
         ),
       `${logicalId} (custom-resource response placeholder)`,
       {
+        stopAtResourceDeadline: true,
         logger: this.logger,
         isInterrupted: watch.isInterrupted,
         onInterrupted: watch.onInterrupted,

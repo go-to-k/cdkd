@@ -7,7 +7,10 @@ import {
   RemoveFromGlobalClusterCommand,
 } from '@aws-sdk/client-rds';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -491,6 +494,7 @@ export async function detachFromGlobalCluster(
   }
 
   for (;;) {
+    throwIfDeadlineExpired();
     try {
       await this.getClient().send(
         new RemoveFromGlobalClusterCommand({

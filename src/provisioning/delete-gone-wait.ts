@@ -4,6 +4,7 @@ import { startInterruptWatch } from './interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from './resource-timeout-registry.js';
 import { isWaitAbandonedError, markWaitAbandoned } from './wait-abandoned.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { deadlineSleep } from '../deployment/resource-deadline.js';
 
 /** Minimal logger surface used here (avoids coupling to the full Logger type). */
 type WaitLogger = { debug(message: string): void; warn(message: string): void };
@@ -77,7 +78,7 @@ export async function waitForGoneAfterDelete(opts: {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }): Promise<void> {
-  const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const sleep = opts.sleep ?? ((ms: number) => deadlineSleep(ms));
   const now = opts.now ?? Date.now;
   const userTimeoutMs = resolvedResourceTimeoutMs(opts.resourceType);
   const maxWaitMs =

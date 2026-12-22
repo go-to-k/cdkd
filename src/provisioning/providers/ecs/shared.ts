@@ -3,6 +3,7 @@ import { markNotGone } from '../../not-gone.js';
 import type { CfnTagEntry } from '../../tag-list.js';
 import { readConfigString } from '../../config-shape.js';
 import { AmbiguousCreateLatch, RecentIdSet } from '../ambiguous-create.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * RegisterTaskDefinition has no idempotency token: a replay after an ambiguous failure leaves an
@@ -152,11 +153,11 @@ export function isEcsErrorNamed(error: unknown, names: readonly string[]): boole
 }
 
 export const settleRolloutDelays = {
-  sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number) => deadlineSleep(ms),
 };
 
 export const serviceInactiveWait = {
-  sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number) => deadlineSleep(ms),
   now: () => Date.now(),
 };
 

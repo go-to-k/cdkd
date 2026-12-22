@@ -40,6 +40,7 @@ import {
 } from './scheduler-schedule/update.js';
 import { deleteByRecordedIdentity, deleteImpl } from './scheduler-schedule/delete.js';
 import { getAttribute, readCurrentState, importImpl } from './scheduler-schedule/read-state.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 export {
   RECORDED_CREATION_DATE_KEY,
@@ -134,7 +135,7 @@ export class SchedulerScheduleProvider implements ResourceProvider {
   }
 
   sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return deadlineSleep(ms);
   }
 
   readBackDelaysMs: readonly number[] = [500, 1_000];

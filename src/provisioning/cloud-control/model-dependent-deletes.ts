@@ -6,6 +6,7 @@ import {
   type DirectDelete,
 } from './write-only-delete-parameters.js';
 import { isNamed } from './write-only-delete-parameters/direct-delete-wait.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#8172: a registry type whose DELETE handler reads members of the
@@ -202,6 +203,7 @@ export const virtualMfaDeviceDeactivateThenDelete: DirectDelete = {
         } while (marker !== undefined && users.length === 0);
       }
       for (const user of users) {
+        throwIfDeadlineExpired();
         try {
           await client.send(
             new DeactivateMFADeviceCommand({ UserName: user, SerialNumber: physicalId })

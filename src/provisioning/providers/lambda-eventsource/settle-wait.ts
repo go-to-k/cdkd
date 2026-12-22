@@ -10,7 +10,10 @@ import {
   isTransientServerError,
   markNonRetryable,
 } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
+} from '../../../deployment/resource-deadline.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 const SETTLING_STATES: ReadonlySet<string> = new Set([
@@ -123,9 +126,7 @@ export async function waitForMappingSettled(
         );
       }
       if (poll === maxPolls) break;
-      await new Promise((resolve) =>
-        setTimeout(resolve, Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())))
-      );
+      await sleepWithinDeadline(Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())));
     }
   } finally {
     watch.dispose();

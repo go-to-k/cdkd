@@ -30,6 +30,7 @@ import type {
 } from '../../../types/resource.js';
 import { definedAttributes } from '../../attribute-map.js';
 import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * The failure wrap the create / update / delete catches and the update's
@@ -402,6 +403,7 @@ export async function update(
     // never resends a stale value) a bounded number of times; the success path
     // makes no extra call.
     for (let attempt = 1; ; attempt++) {
+      throwIfDeadlineExpired();
       // Get current config and ETag
       const getConfigResponse = await this.cloudFrontClient.send(
         new GetDistributionConfigCommand({ Id: physicalId })
@@ -421,6 +423,7 @@ export async function update(
       );
 
       try {
+        throwIfDeadlineExpired();
         await this.cloudFrontClient.send(
           new UpdateDistributionCommand({
             Id: physicalId,

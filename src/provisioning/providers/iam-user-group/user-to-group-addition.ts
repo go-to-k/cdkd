@@ -43,6 +43,7 @@ import {
   type MembershipPrincipals,
   type PolicyOwner,
 } from '../iam-policy/principal-identity.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 const MEMBERSHIP_OWNER: PolicyOwner = {
   label: 'IAM UserToGroupAddition',
@@ -98,6 +99,7 @@ export async function createUserToGroupAddition(
   try {
     await compareAdditionCreate.call(this, logicalId, groupName, users, log);
     for (const userName of users) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new AddUserToGroupCommand({
           GroupName: groupName,
@@ -220,6 +222,7 @@ export async function updateUserToGroupAddition(
     });
     if (groupMoved) {
       for (const userName of oldUsers) {
+        throwIfDeadlineExpired();
         if (skipRemoval(membership(oldGroupName, userName))) continue;
         try {
           await this.iamClient.send(
@@ -235,6 +238,7 @@ export async function updateUserToGroupAddition(
         }
       }
       for (const userName of newUsers) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new AddUserToGroupCommand({
             GroupName: groupName,
@@ -244,6 +248,7 @@ export async function updateUserToGroupAddition(
       }
     } else {
       for (const userName of added) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new AddUserToGroupCommand({
             GroupName: groupName,
@@ -253,6 +258,7 @@ export async function updateUserToGroupAddition(
         log.debug(`Added user ${v(userName)} to group ${v(groupName)}`);
       }
       for (const userName of removed) {
+        throwIfDeadlineExpired();
         if (!skipRemoval(membership(groupName, userName))) {
           try {
             await this.iamClient.send(
@@ -443,6 +449,7 @@ export async function deleteUserToGroupAddition(
       warn: (message) => this.logger.warn(mask(message)),
     });
     for (const userName of users ?? []) {
+      throwIfDeadlineExpired();
       if (
         resolvedNames.has(userName) &&
         memo?.detached.has(injectiveKey('Users', userName)) !== true
@@ -461,6 +468,7 @@ export async function deleteUserToGroupAddition(
         }
       }
       try {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new RemoveUserFromGroupCommand({
             GroupName: groupName,

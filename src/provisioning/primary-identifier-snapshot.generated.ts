@@ -2044,6 +2044,7 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
   ['AWS::ResilienceHub::App', ['/properties/AppArn']],
   ['AWS::ResilienceHub::ResiliencyPolicy', ['/properties/PolicyArn']],
   ['AWS::ResilienceHubV2::Policy', ['/properties/PolicyArn']],
+  ['AWS::ResilienceHubV2::ScoringConfiguration', ['/properties/AccountId']],
   ['AWS::ResilienceHubV2::Service', ['/properties/ServiceArn']],
   [
     'AWS::ResilienceHubV2::ServiceFunction',

@@ -21,6 +21,7 @@ import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-lo
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export async function updateMountTarget(
   this: EFSProvider,
@@ -242,7 +243,7 @@ export async function waitForMountTargetAvailable(
       `MountTarget ${mountTargetId} state: ${mountTarget?.LifeCycleState ?? 'unknown'}, waiting...`
     );
 
-    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    await deadlineSleep(pollIntervalMs);
   }
 
   throw new ProvisioningError(
@@ -328,7 +329,7 @@ export async function waitForMountTargetDeleted(
       throw error;
     }
 
-    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    await deadlineSleep(pollIntervalMs);
   }
 
   this.logger.warn(

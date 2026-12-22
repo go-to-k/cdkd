@@ -331,6 +331,7 @@ export async function createOrAdoptAccessPoint(
             this.getClient().send(new DescribeAccessPointsCommand({ AccessPointId: existingId })),
           logicalId,
           {
+            stopAtResourceDeadline: true,
             maxRetries: 3,
             isRetryable: (_text, err) => isThrottlingError(err) || isTransientServerError(err),
             logger: log,

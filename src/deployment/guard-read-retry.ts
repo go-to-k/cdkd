@@ -110,6 +110,7 @@ export async function withGuardReadRetry<T>(
   };
   try {
     return await withRetry(attempt, label, {
+      stopAtResourceDeadline: true,
       maxRetries: GUARD_READ_MAX_THROTTLE_RETRIES,
       // `(classificationText, error)` — the ERROR is the second argument.
       isRetryable: (_message, error) => signal?.aborted !== true && isThrottlingError(error),

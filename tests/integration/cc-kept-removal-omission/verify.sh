@@ -119,7 +119,7 @@ echo "==> Conditional removals (#8040): create with the properties set"
 KRM_PHASE=audit node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 audit_state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ec '
-    .resources | {Assoc, Room, TagsOnly, Group, Alarm, Playback, Domain, Segment, Library, Project, IpSet, Rules,
+    .resources | {Assoc, Room, ChatLogging, ChatLogs, TagsOnly, Group, Alarm, Playback, Domain, Segment, Library, Project, IpSet, Rules,
       ResApp, ResPolicy, MoveApp, MovePolicy, PendingApp, PendingPolicy, Network, Site, Device, Detector, AuditLogGroup,
       SourceGroup, CardGroup, StatusGroup, SourcePackage, CardPackage, StatusPackage}
     | select(all(.[]; (.physicalId | type == "string" and length > 0) and (.properties | type == "object")))
@@ -162,6 +162,8 @@ assert_waf() {
 }
 assert_waf before
 ROOM=$(jq -er '.Room.physicalId' <<<"${BEFORE}")
+CHAT_LOGGING=$(jq -er '.ChatLogging.physicalId' <<<"${BEFORE}")
+CHAT_LOGS=$(jq -er '.ChatLogs.physicalId' <<<"${BEFORE}")
 TAG_ROOM=$(jq -er '.TagsOnly.physicalId' <<<"${BEFORE}")
 GROUP=$(jq -er '.Group.physicalId' <<<"${BEFORE}")
 ALARM=$(jq -er '.Alarm.physicalId' <<<"${BEFORE}")
@@ -292,6 +294,8 @@ assert_live() {
   jq -e --arg name "room-${KRM_SUFFIX}" --argjson length "$1" \
     '.name == $name and .maximumMessageLength == $length' <<<"${room}" >/dev/null ||
     { echo "FAIL: unexpected room name or message length" >&2; exit 1; }
+  jq -e --arg logging "${CHAT_LOGGING}" '.loggingConfigurationIdentifiers == [$logging]' <<<"${room}" >/dev/null ||
+    { echo "FAIL: the room lost its logging configuration (#8040)" >&2; exit 1; }
   jq -e --argjson points "$2" '.Description == "audit-six" and .DatapointsToAlarm == $points' <<<"${alarm}" >/dev/null ||
     { echo "FAIL: unexpected alarm description or datapoints" >&2; exit 1; }
   assert_playback "$4" "$5"
@@ -383,6 +387,11 @@ jq -e --argjson before "${BEFORE}" '
   (.AuditLogGroup.attributes.Arn | endswith(":log-group:" + $before.AuditLogGroup.physicalId + ":*")) and
   ((.Detector.dependencies // []) | index("AuditLogGroup") == null) and
   (.AuditLogGroup.dependencies | index("Assoc") != null) and
+  ($before.Room.properties.LoggingConfigurationIdentifiers == [.ChatLogging.physicalId]) and
+  (.Room.properties | has("LoggingConfigurationIdentifiers") | not) and
+  (.Room.observedProperties.LoggingConfigurationIdentifiers == [.ChatLogging.physicalId]) and
+  all(.[]; (.dependencies // []) | index("ChatLogging") == null) and
+  (.Network.dependencies | index("Room") != null) and
   (.IpSet.properties | has("IPAddressVersion") | not) and (.Rules.properties | has("Capacity") | not) and
   ([$before.SourcePackage, $before.CardPackage, .SourcePackage, .CardPackage, .StatusPackage]
     | map(.physicalId) | unique | length == 5) and
@@ -443,10 +452,22 @@ awk '/Detector.*AWS::Logs::LogAnomalyDetector.*deleted/ { detector = NR }
      /AuditLogGroup.*AWS::Logs::LogGroup.*deleted/ { group = NR }
      END { exit !(detector && detector < group) }' <<<"${OUT}" ||
   { echo "FAIL: detector must go before the retained log group"; exit 1; }
+# Only the edge recovered from AWS's readback makes ChatLogging wait for the room.
+DESTROY_RUN=$(node "${LOCAL_DIST}" events "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --format json |
+  jq -er '[.runs[] | select(.command == "destroy")][0].runId')
+node "${LOCAL_DIST}" events "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --run "${DESTROY_RUN}" --format json |
+  jq -e '
+    def at($type; $id): [to_entries[] | select(.value.eventType == $type and .value.logicalId == $id) | .key][0];
+    at("RESOURCE_SUCCEEDED"; "Room") as $done | at("RESOURCE_STARTED"; "ChatLogging") as $start |
+    $done != null and $start != null and $done < $start
+  ' >/dev/null || { echo "FAIL: the logging configuration started deleting before the room that keeps it was gone (#8040)" >&2; exit 1; }
 assert_gone "Detector still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::Logs::LogAnomalyDetector --identifier "${DETECTOR}"
 aws logs describe-log-groups --region "${REGION}" --log-group-name-prefix "${LOG_GROUP}" |
   jq -e --arg group "${LOG_GROUP}" 'all(.logGroups[]; .logGroupName != $group)' >/dev/null
 assert_gone "Room still exists" aws ivschat get-room --region "${REGION}" --identifier "${ROOM}"
+assert_gone "Logging configuration still exists" aws ivschat get-logging-configuration --region "${REGION}" --identifier "${CHAT_LOGGING}"
+aws logs describe-log-groups --region "${REGION}" --log-group-name-prefix "${CHAT_LOGS}" |
+  jq -e --arg group "${CHAT_LOGS}" 'all(.logGroups[]; .logGroupName != $group)' >/dev/null
 assert_gone "App still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::App --identifier "${RES_APP}"
 assert_gone "Replacement app still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::App --identifier "${NEW_APP}"
 assert_gone "Policy still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::ResiliencyPolicy --identifier "${RES_POLICY}"

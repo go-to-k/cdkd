@@ -22,6 +22,7 @@ import {
 } from '../create-ownership.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 export function createPreflight(
   this: EventBridgeRuleProvider,
@@ -143,29 +144,32 @@ export async function create(
         );
       } else {
         try {
-          // AWS rejects DeleteRule while targets exist, and PutTargets may have partly succeeded.
-          const targetsResponse = await this.eventBridgeClient.send(
-            new ListTargetsByRuleCommand({ Rule: ruleName, EventBusName: eventBusName })
-          );
-          const targetIds = (targetsResponse.Targets || [])
-            .map((t) => t.Id)
-            .filter((id): id is string => id !== undefined);
-          if (targetIds.length > 0) {
-            await this.eventBridgeClient.send(
-              new RemoveTargetsCommand({
-                Rule: ruleName,
-                EventBusName: eventBusName,
-                Ids: targetIds,
-              })
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            // AWS rejects DeleteRule while targets exist, and PutTargets may have partly succeeded.
+            const targetsResponse = await this.eventBridgeClient.send(
+              new ListTargetsByRuleCommand({ Rule: ruleName, EventBusName: eventBusName })
             );
-          }
-          await this.eventBridgeClient.send(
-            new DeleteRuleCommand({ Name: ruleName, EventBusName: eventBusName })
-          );
-          retractCreatedResource(logicalId, resourceType, ruleArn);
-          this.logger.debug(
-            `Cleaned up partially-created EventBridge rule ${logicalId} (${ruleName}) after wiring failure`
-          );
+            const targetIds = (targetsResponse.Targets || [])
+              .map((t) => t.Id)
+              .filter((id): id is string => id !== undefined);
+            if (targetIds.length > 0) {
+              await this.eventBridgeClient.send(
+                new RemoveTargetsCommand({
+                  Rule: ruleName,
+                  EventBusName: eventBusName,
+                  Ids: targetIds,
+                })
+              );
+            }
+            await this.eventBridgeClient.send(
+              new DeleteRuleCommand({ Name: ruleName, EventBusName: eventBusName })
+            );
+            retractCreatedResource(logicalId, resourceType, ruleArn);
+            this.logger.debug(
+              `Cleaned up partially-created EventBridge rule ${logicalId} (${ruleName}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           leftLiveArn = ruleArn;
           const cleanupFailure = describeAwsFailure(cleanupError);

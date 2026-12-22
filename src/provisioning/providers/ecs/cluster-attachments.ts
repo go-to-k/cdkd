@@ -6,7 +6,13 @@ import {
   isTransientServerError,
   markNonRetryable,
 } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+  isResourceDeadlineStop,
+  sleepWithinDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { logicalIdShown } from '../../composite-id.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
@@ -20,7 +26,7 @@ import type { MaskedLogSinks } from '../../masked-retry-logger.js';
  */
 
 export const clusterAttachmentsWait = {
-  sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number) => deadlineSleep(ms),
   now: () => Date.now(),
 };
 
@@ -115,18 +121,28 @@ export async function sendWhenAttachmentsSettle<T>(
   log: MaskedLogSinks,
   write: () => Promise<T>
 ): Promise<T> {
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
+    // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it waited out.
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await write();
     } catch (error) {
       const name = error instanceof Error ? error.name : undefined;
       if (attempt >= 3 || name === undefined || !BUSY_ERROR_NAMES.has(name)) throw error;
+      lastRefusal = error;
       const status = await attachmentsStatus(client, cluster).catch(() => undefined);
       if (status !== IN_PROGRESS) throw error;
       log.debug(
         `ECS cluster ${log.value(cluster)} refused a write with ${name} while its attachments update; waiting`
       );
-      await waitForClusterAttachments(client, logicalId, cluster, log);
+      try {
+        await waitForClusterAttachments(client, logicalId, cluster, log);
+      } catch (waitError) {
+        // A stop in the wait reports the refusal it waited out (go-to-k/cdkd#8837).
+        if (isResourceDeadlineStop(waitError)) throwIfDeadlineExpired(error);
+        throw waitError;
+      }
     }
   }
 }
@@ -340,8 +356,9 @@ export async function waitForClusterSettled(
         }
       }
       if (poll === maxPolls) break;
-      await clusterAttachmentsWait.sleep(
-        Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs()))
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())),
+        (ms) => clusterAttachmentsWait.sleep(ms)
       );
     }
   } finally {

@@ -20,7 +20,13 @@ import {
   relayedNameCollision,
   wrapMaskedAwsError,
 } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  isResourceDeadlineStop,
+  runSwap,
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../../deployment/resource-deadline.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -262,13 +268,24 @@ export async function sendHttpEndpointChange(
   enable: boolean
 ): Promise<void> {
   let delay = 5_000;
+  // go-to-k/cdkd#8837: the busy refusal being retried, which a stop at the
+  // deadline reports (in the wait or right before the resend).
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt += 1) {
-    await this.waitForClusterState(
-      logicalId,
-      physicalId,
-      (cluster) => cluster.Status === 'available',
-      'pending changes to settle before the Data API call'
-    );
+    try {
+      await this.waitForClusterState(
+        logicalId,
+        physicalId,
+        (cluster) => cluster.Status === 'available',
+        'pending changes to settle before the Data API call'
+      );
+    } catch (error) {
+      if (lastRefusal !== undefined && isResourceDeadlineStop(error)) {
+        throwIfDeadlineExpired(lastRefusal);
+      }
+      throw error;
+    }
+    throwIfDeadlineExpired(lastRefusal);
     try {
       await this.getClient().send(
         enable
@@ -284,7 +301,8 @@ export async function sendHttpEndpointChange(
       this.logger.debug(
         safeMsg`DBCluster ${logicalId}: the Data API call was refused as busy (${name}); retrying`
       );
-      await this.sleep(delay);
+      lastRefusal = error;
+      await deadlineRetrySleep(delay, error, (ms) => this.sleep(ms));
       delay = Math.min(delay * 2, 10_000);
     }
   }
@@ -348,7 +366,11 @@ async function sendReplicationCall<T>(
   region: string,
   call: (client: RDSClient) => Promise<T>
 ): Promise<T> {
+  // go-to-k/cdkd#8837: an `available` read past the deadline sends nothing
+  // more; the busy refusal being waited out is what the stop reports.
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await sendInRegion(region, call);
     } catch (error) {
@@ -361,15 +383,21 @@ async function sendReplicationCall<T>(
       this.logger.debug(
         safeMsg`${logicalId}: automated backup replication call refused as busy (${awsErrorName(error)}); waiting to resend`
       );
-      await this.sleep(15_000);
+      lastRefusal = error;
+      await deadlineRetrySleep(15_000, error, (ms) => this.sleep(ms));
       const budgetMs = Math.min(1_800_000, enclosingDeadlineRemainingMs() - 30_000);
       if (budgetMs <= 0) throw error;
-      await this.waitForInstanceAvailable(
-        logicalId,
-        physicalId,
-        budgetMs,
-        'changing its automated backup replication'
-      );
+      try {
+        await this.waitForInstanceAvailable(
+          logicalId,
+          physicalId,
+          budgetMs,
+          'changing its automated backup replication'
+        );
+      } catch (waitError) {
+        if (isResourceDeadlineStop(waitError)) throwIfDeadlineExpired(error);
+        throw waitError;
+      }
     }
   }
 }
@@ -422,55 +450,88 @@ export async function applyBackupReplication(
   }
   const wait = process.env['CDKD_NO_WAIT'] !== 'true';
   const live = liveBackupReplicationRegions(instance);
-  for (const region of live) {
-    this.logger.debug(safeMsg`Stopping automated backup replication of ${logicalId} to ${region}`);
-    await sendReplicationCall.call(this, logicalId, physicalId, region, (client) =>
-      client.send(
-        new StopDBInstanceAutomatedBackupsReplicationCommand({ SourceDBInstanceArn: arn })
-      )
-    );
-  }
-  if (live.length > 0 && (wait || plan.start !== undefined)) {
-    await this.waitForInstanceState(
-      logicalId,
-      physicalId,
-      (current) =>
-        current.DBInstanceStatus === 'available' &&
-        liveBackupReplicationRegions(current).length === 0,
-      'automated backup replication stop'
-    );
-  }
-  const start = plan.start;
-  if (start === undefined) return;
-  this.logger.debug(
-    safeMsg`Starting automated backup replication of ${logicalId} to ${start.region}`
-  );
-  try {
-    await sendReplicationCall.call(this, logicalId, physicalId, start.region, (client) =>
-      client.send(
-        new StartDBInstanceAutomatedBackupsReplicationCommand({
-          SourceDBInstanceArn: arn,
-          ...(start.retention !== undefined && { BackupRetentionPeriod: start.retention }),
-          ...(start.kmsKeyId !== undefined && { KmsKeyId: start.kmsKeyId }),
-        })
-      )
-    );
-  } catch (error) {
-    if (error instanceof Error && error.message.includes(REPLICATION_KMS_KEY_ERROR)) {
-      error.message = `${error.message} Provide a valid value for the AutomaticBackupReplicationKmsKeyId property.`;
+  const stopAll = async (accepted?: () => void): Promise<void> => {
+    for (const region of live) {
+      this.logger.debug(
+        safeMsg`Stopping automated backup replication of ${logicalId} to ${region}`
+      );
+      throwIfDeadlineExpired();
+      await sendReplicationCall.call(this, logicalId, physicalId, region, (client) =>
+        client.send(
+          new StopDBInstanceAutomatedBackupsReplicationCommand({ SourceDBInstanceArn: arn })
+        )
+      );
+      accepted?.();
     }
-    throw error;
+  };
+  const settleStops = async (): Promise<void> => {
+    if (live.length > 0 && (wait || plan.start !== undefined)) {
+      await this.waitForInstanceState(
+        logicalId,
+        physicalId,
+        (current) =>
+          current.DBInstanceStatus === 'available' &&
+          liveBackupReplicationRegions(current).length === 0,
+        'automated backup replication stop'
+      );
+    }
+  };
+  const start = plan.start;
+  if (start === undefined) {
+    await stopAll();
+    return settleStops();
   }
-  if (wait) {
-    await this.waitForInstanceState(
-      logicalId,
-      physicalId,
-      (current) =>
-        current.DBInstanceStatus === 'available' &&
-        liveBackupReplicationRegions(current).includes(start.region),
-      'automated backup replication start'
+  const startReplication = async (): Promise<void> => {
+    this.logger.debug(
+      safeMsg`Starting automated backup replication of ${logicalId} to ${start.region}`
     );
+    try {
+      await sendReplicationCall.call(this, logicalId, physicalId, start.region, (client) =>
+        client.send(
+          new StartDBInstanceAutomatedBackupsReplicationCommand({
+            SourceDBInstanceArn: arn,
+            ...(start.retention !== undefined && { BackupRetentionPeriod: start.retention }),
+            ...(start.kmsKeyId !== undefined && { KmsKeyId: start.kmsKeyId }),
+          })
+        )
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message.includes(REPLICATION_KMS_KEY_ERROR)) {
+        error.message = `${error.message} Provide a valid value for the AutomaticBackupReplicationKmsKeyId property.`;
+      }
+      throw error;
+    }
+  };
+  const started = async (): Promise<void> => {
+    if (wait) {
+      await this.waitForInstanceState(
+        logicalId,
+        physicalId,
+        (current) =>
+          current.DBInstanceStatus === 'available' &&
+          liveBackupReplicationRegions(current).includes(start.region),
+        'automated backup replication start'
+      );
+    }
+  };
+  if (live.length === 0) {
+    throwIfDeadlineExpired();
+    await startReplication();
+    return started();
   }
+  // go-to-k/cdkd#8837: the instance replicates nowhere between the stop and
+  // the start (a region move or a same-region retention or key change), so
+  // once a stop went out, its settle wait and the start run to their end;
+  // the wait confirming the start is the swap's caller's.
+  await runSwap({
+    what: `automated backup replication change of ${logicalId}`,
+    first: stopAll,
+    second: async () => {
+      await settleStops();
+      await startReplication();
+    },
+  });
+  await started();
 }
 
 const RETENTION_READ_SOFT_FAULTS: ReadonlySet<string> = new Set([

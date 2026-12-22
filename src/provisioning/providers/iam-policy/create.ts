@@ -40,6 +40,10 @@ import {
   isHolderReadFailure,
   type InlinePolicyPrincipal,
 } from './existing-holder.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 export function createPreflight(
   this: IAMPolicyProvider,
@@ -115,6 +119,7 @@ export async function create(
 
     if (roles) {
       for (const roleName of roles) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new PutRolePolicyCommand({
             RoleName: roleName,
@@ -129,6 +134,7 @@ export async function create(
 
     if (groups) {
       for (const groupName of groups) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new PutGroupPolicyCommand({
             GroupName: groupName,
@@ -143,6 +149,7 @@ export async function create(
 
     if (users) {
       for (const userName of users) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new PutUserPolicyCommand({
             UserName: userName,
@@ -175,7 +182,10 @@ export async function create(
     }
     // Not marked for --revert-failed: delete() walks every recorded principal, including ones
     // holding a same-named foreign policy.
-    await this.detachPartialPolicy(logicalId, policyName, attached, log, context?.maskSecrets);
+    // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+    await continueAfterDeadline(() =>
+      this.detachPartialPolicy(logicalId, policyName, attached, log, context?.maskSecrets)
+    );
     throw wrapPolicyCreateError(this, logicalId, resourceType, policyName, principals, log, error);
   }
 }

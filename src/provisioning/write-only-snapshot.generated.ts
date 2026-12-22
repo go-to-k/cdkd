@@ -2977,6 +2977,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::ResilienceHub::App', []],
   ['AWS::ResilienceHub::ResiliencyPolicy', []],
   ['AWS::ResilienceHubV2::Policy', [['KmsKeyId']]],
+  ['AWS::ResilienceHubV2::ScoringConfiguration', []],
   ['AWS::ResilienceHubV2::Service', [['KmsKeyId']]],
   ['AWS::ResilienceHubV2::ServiceFunction', []],
   ['AWS::ResilienceHubV2::System', [['KmsKeyId']]],

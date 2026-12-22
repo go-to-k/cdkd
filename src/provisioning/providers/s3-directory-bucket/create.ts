@@ -28,6 +28,7 @@ import {
   configurationRefuser,
 } from './configurations.js';
 import type { Refuse, DesiredConfigurations } from './configurations.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export function createPreflight(
   this: S3DirectoryBucketProvider,
@@ -196,10 +197,12 @@ export async function applyConfigurations(
     ? new Map<string, unknown>()
     : recordedItems(previousRaw['MetricsConfigurations']);
   for (const [id, config] of desired.metrics) {
+    throwIfDeadlineExpired();
     if (previousMetrics.has(id) && sameJson(previousMetrics.get(id), desiredMetrics.get(id))) {
       continue;
     }
     markUnsettled('MetricsConfigurations');
+    throwIfDeadlineExpired();
     await this.s3Client.send(
       new PutBucketMetricsConfigurationCommand({
         Bucket: bucketName,
@@ -211,6 +214,7 @@ export async function applyConfigurations(
   for (const id of previousMetrics.keys()) {
     if (desired.metrics.has(id)) continue;
     markUnsettled('MetricsConfigurations');
+    throwIfDeadlineExpired();
     await this.deleteItemIdempotently(
       new DeleteBucketMetricsConfigurationCommand({ Bucket: bucketName, Id: id })
     );
@@ -221,6 +225,7 @@ export async function applyConfigurations(
     ? new Map<string, unknown>()
     : recordedItems(previousRaw['InventoryConfigurations']);
   for (const [id, config] of desired.inventory) {
+    throwIfDeadlineExpired();
     if (
       previousInventory.has(id) &&
       sameJson(previousInventory.get(id), desiredInventory.get(id))
@@ -228,6 +233,7 @@ export async function applyConfigurations(
       continue;
     }
     markUnsettled('InventoryConfigurations');
+    throwIfDeadlineExpired();
     await this.s3Client.send(
       new PutBucketInventoryConfigurationCommand({
         Bucket: bucketName,
@@ -239,6 +245,7 @@ export async function applyConfigurations(
   for (const id of previousInventory.keys()) {
     if (desired.inventory.has(id)) continue;
     markUnsettled('InventoryConfigurations');
+    throwIfDeadlineExpired();
     await this.deleteItemIdempotently(
       new DeleteBucketInventoryConfigurationCommand({ Bucket: bucketName, Id: id })
     );

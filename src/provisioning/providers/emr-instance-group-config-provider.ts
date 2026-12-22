@@ -67,6 +67,7 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
 import { sdkWaitCapMs } from '../resource-timeout-registry.js';
+import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const DEFAULT_MAX_WAIT_MS = 60 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 15_000;
@@ -352,17 +353,21 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
       if (leftBehindGroupId && properties['InstanceRole'] === 'TASK') {
         const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
         try {
-          await this.getClient().send(
-            new ModifyInstanceGroupsCommand({
-              ClusterId: jobFlowId,
-              InstanceGroups: [{ InstanceGroupId: leftBehindGroupId, InstanceCount: 0 }],
-            })
-          );
-          log.warn(
-            safeMsg`Scaled partially-created EMR TASK instance group ${logicalId} (${leftBehindGroupId}) to 0; EMR has no delete API, so the empty group stays on cluster ${log.value(jobFlowId)} until it terminates`
-          );
-          retractCreatedResource(logicalId, resourceType, leftBehindGroupId);
-          leftBehindGroupId = undefined;
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          const leftBehindGroupIdNow = leftBehindGroupId;
+          await continueAfterDeadline(async () => {
+            await this.getClient().send(
+              new ModifyInstanceGroupsCommand({
+                ClusterId: jobFlowId,
+                InstanceGroups: [{ InstanceGroupId: leftBehindGroupIdNow, InstanceCount: 0 }],
+              })
+            );
+            log.warn(
+              safeMsg`Scaled partially-created EMR TASK instance group ${logicalId} (${leftBehindGroupIdNow}) to 0; EMR has no delete API, so the empty group stays on cluster ${log.value(jobFlowId)} until it terminates`
+            );
+            retractCreatedResource(logicalId, resourceType, leftBehindGroupIdNow);
+            leftBehindGroupId = undefined;
+          });
         } catch (cleanupError) {
           const cleanupHead = safeMsg`Failed to scale partially-created EMR TASK instance group ${logicalId} (${leftBehindGroupId}) to 0: `;
           log.warn(
@@ -697,9 +702,8 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
           group?.RunningInstanceCount ?? '?'
         }/${expectedCount}, waiting...`
       );
-      await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+      await deadlineSleep(this.pollIntervalMs);
     }
-
     throw new ProvisioningError(
       `Timed out waiting for EMR instance group ${groupId} to reach RUNNING with ${expectedCount} instance(s) (${Math.round(capMs / 60000)} min)`,
       resourceType,

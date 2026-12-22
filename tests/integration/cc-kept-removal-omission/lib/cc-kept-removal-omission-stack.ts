@@ -14,6 +14,7 @@ import * as medialive from 'aws-cdk-lib/aws-medialive';
  *
  * covers: AWS::SSM::Association
  * covers: AWS::IVSChat::Room
+ * covers: AWS::IVSChat::LoggingConfiguration
  * covers: AWS::MediaLive::CloudWatchAlarmTemplateGroup
  * covers: AWS::MediaLive::CloudWatchAlarmTemplate
  * covers: AWS::MediaTailor::PlaybackConfiguration
@@ -60,7 +61,17 @@ export class CcKeptRemovalOmissionStack extends cdk.Stack {
 
     // Both handlers keep the removed property when the update has the
     // required companion field. Tags alone cannot supply a room setting.
-    new ivschat.CfnRoom(this, 'Room', {
+    // AWS keeps the removed logging list too, and it refuses to delete the
+    // logging configuration while the room exists.
+    const chatLogs = new cdk.CfnResource(this, 'ChatLogs', {
+      type: 'AWS::Logs::LogGroup',
+      properties: { LogGroupName: `cdkd-krm-chat-${suffix}` },
+    });
+    const chatLogging = new ivschat.CfnLoggingConfiguration(this, 'ChatLogging', {
+      destinationConfiguration: { cloudWatchLogs: { logGroupName: chatLogs.ref } },
+    });
+    const room = new ivschat.CfnRoom(this, 'Room', {
+      loggingConfigurationIdentifiers: phase === 'audit' ? [chatLogging.attrArn] : undefined,
       name: phase === 'audit' ? `room-${suffix}` : undefined,
       maximumMessageLength: phase === 'blocked' ? undefined : phase === 'audit' ? 320 : 321,
       tags: [{ key: 'audit', value: suffix }],
@@ -144,6 +155,9 @@ export class CcKeptRemovalOmissionStack extends cdk.Stack {
     const network = new cdk.CfnResource(this, 'Network', {
       type: 'AWS::NetworkManager::GlobalNetwork', properties: { Description: suffix },
     });
+    // The room's delete waits for the device, the site and the network. Without
+    // the recovered edge the logging configuration would go at once, before the room.
+    network.addDependency(room);
     const networkId = network.getAtt('Id');
     const site = new cdk.CfnResource(this, 'Site', {
       type: 'AWS::NetworkManager::Site', properties: { GlobalNetworkId: networkId },

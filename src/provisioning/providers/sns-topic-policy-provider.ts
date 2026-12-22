@@ -62,6 +62,7 @@ import {
   policyDocumentMatchesDeclared,
   reReadUntilSettled,
 } from '../settle-after-own-write.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 export const TOPIC_POLICY_UNREADABLE_SKIP_REASON =
   'the policy of a topic it wrote could not be read, so whether that topic still carries it is unknown';
@@ -134,6 +135,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     const applied: string[] = [];
     try {
       for (const topicArn of topics) {
+        throwIfDeadlineExpired();
         await this.setTopicPolicy(
           topicArn,
           policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
@@ -209,6 +211,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
 
     try {
       for (const topicArn of topics) {
+        throwIfDeadlineExpired();
         await this.setTopicPolicy(
           topicArn,
           policyDoc ?? defaultTopicPolicyOrThrow(topicArn, resourceType, logicalId)
@@ -217,6 +220,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
 
       // Reset dropped topics only after the new set holds the policy.
       for (const topicArn of removed) {
+        throwIfDeadlineExpired();
         await this.resetTopicPolicy(
           topicArn,
           resourceType,
@@ -299,6 +303,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     let clearedAny = false;
     for (const topicArn of topicArns) {
       try {
+        throwIfDeadlineExpired();
         const shared = await this.settleSharedTopic(
           topicArn,
           logicalId,
@@ -312,6 +317,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
         }
         if (shared === 'restored') clearedAny = true;
         if (shared !== 'clear') continue;
+        throwIfDeadlineExpired();
         await this.resetTopicPolicy(topicArn, resourceType, logicalId, context?.expectedRegion);
         clearedAny = true;
       } catch (error) {
@@ -400,6 +406,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     for (const topicArn of named) {
       let shared: SharedPolicySettlement;
       try {
+        throwIfDeadlineExpired();
         shared = await this.settleSharedTopic(
           topicArn,
           logicalId,
@@ -460,6 +467,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       // Reset when nothing is read back too: a stale read right after create can show no policy.
       if (live === undefined || live === reference) {
         try {
+          throwIfDeadlineExpired();
           await this.resetTopicPolicy(topicArn, resourceType, logicalId, context.expectedRegion);
         } catch (error) {
           if (error instanceof ProvisioningError) throw error;

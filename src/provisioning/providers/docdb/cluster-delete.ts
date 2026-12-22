@@ -10,7 +10,10 @@ import {
   type DBCluster,
   type GlobalClusterMember,
 } from '@aws-sdk/client-docdb';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import {
   isModifyNotAvailableRefusal,
   modifyDbInstanceWhenAvailable,
@@ -469,6 +472,7 @@ export async function detachFromGlobalCluster(
 
   let globalBusySince: number | undefined;
   for (;;) {
+    throwIfDeadlineExpired();
     try {
       await this.getClient().send(
         new RemoveFromGlobalClusterCommand({
