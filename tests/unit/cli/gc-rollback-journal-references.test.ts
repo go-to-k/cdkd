@@ -252,6 +252,38 @@ describe('gc reads a pending rollback journal for asset references', () => {
     expect(referencing).toEqual([]);
   });
 
+  it('bootstrap --destroy names a held lock and its remedy before scanning', async () => {
+    const store = backend({ [STATE]: stateNaming(OLD), [LOCK]: '{}' });
+    const error = await scanStateReferences(store, MARKER).catch((e: Error & { code?: string }) => e);
+    expect((error as { code?: string }).code).toBe('ASSET_STORAGE_LOCKED');
+    expect((error as Error).message).toContain(LOCK);
+    expect((error as Error).message).toContain('cdkd force-unlock');
+    expect(store.getRawObject).not.toHaveBeenCalled();
+  });
+
+  it('bootstrap --destroy counts a journal it cannot parse as a reference', async () => {
+    const referencing = await scanStateReferences(
+      backend({ [STATE]: JSON.stringify({ resources: {} }), [JOURNAL]: '{not json' }),
+      MARKER
+    );
+    expect(referencing).toEqual(['App (us-east-1) (pending rollback)']);
+  });
+
+  it('lists the changed sources before the locks, and says how many it left out', async () => {
+    const objects: Record<string, string> = { [STATE]: stateNaming(OLD) };
+    const events = [
+      () => {
+        for (let i = 0; i < 12; i++) objects[`cdkd/S${i}/us-east-1/lock.json`] = '{}';
+        objects[STATE] = stateNaming(NEW);
+      },
+    ];
+    const error = await scanReferencedAssets(racingStore(objects, events), MARKER, logger, account).catch(
+      (e: Error) => e
+    );
+    expect((error as Error).message).toContain(`  - ${STATE}`);
+    expect((error as Error).message).toContain('(and 3 more)');
+  });
+
   it('bootstrap --destroy refuses when a deploy or rollback ran during its scan', async () => {
     const objects: Record<string, string> = { [STATE]: stateNaming(OLD) };
     await expect(

@@ -38,6 +38,8 @@ import {
   listAllStateKeys,
   assetSourceSuffixOf,
   unsettledDuringScan,
+  listKeysForRefusal,
+  LOCK_FILE_SUFFIX,
   describeStateKey,
   STATE_KEY_MAX_CODE_POINTS,
   STATE_FILE_SUFFIX,
@@ -100,6 +102,17 @@ export async function scanStateReferences(
 ): Promise<string[]> {
   const byStack = new Map<string, { label: string; state: boolean; other: boolean }>();
   const before = await stateBackend.listRawObjects('');
+  const heldLocks = before.map((o) => o.key).filter((k) => k.endsWith(LOCK_FILE_SUFFIX));
+  if (heldLocks.length > 0) {
+    throw new CdkdError(
+      `Refusing to destroy the asset storage while ${heldLocks.length} stack(s) hold a lock ` +
+        `(a deploy or rollback in flight can reference it before its state says so):\n` +
+        `${listKeysForRefusal(heldLocks)}\n` +
+        `Wait for the operation(s) to finish, or clear a stale lock with ` +
+        `${pasteableCommand('cdkd force-unlock', [{ hole: 'stack' }]).command}; --force skips this check.`,
+      'ASSET_STORAGE_LOCKED'
+    );
+  }
   for (const { key } of before) {
     const suffix = assetSourceSuffixOf(key);
     if (suffix === undefined) continue;
@@ -122,7 +135,7 @@ export async function scanStateReferences(
       `A deploy or rollback ran while the state bucket was scanned for references to the asset ` +
         `storage (${locked.length} lock(s), ${changed.length} state file(s) or rollback ` +
         `journal(s) changed) — refusing to destroy it: the scan may have missed a reference. ` +
-        `Re-run once it finished.`,
+        `Re-run once it finished.\n${listKeysForRefusal([...changed, ...locked])}`,
       'ASSET_STORAGE_IN_USE'
     );
   }

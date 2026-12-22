@@ -11,6 +11,7 @@ import {
   DEFAULT_STATE_PREFIX,
   assetSourceSuffixOf,
   unsettledDuringScan,
+  listKeysForRefusal,
 } from '../state-file-keys.js';
 import { displayIdent, displaySafe, safeMsg, UNRENDERABLE } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
@@ -61,17 +62,12 @@ async function collectOtherSourceReferences(
 }
 
 function sourcesUnsettledRefusal(changed: string[], locked: string[]): CdkdError {
-  const keys = [...locked, ...changed];
-  const listing = keys
-    .slice(0, 10)
-    .map((k) => `  - ${displayIdent(k, { maxCodePoints: STATE_KEY_MAX_CODE_POINTS })}`)
-    .join('\n');
   return new CdkdError(
     `A deploy or rollback ran while gc scanned the state bucket (${locked.length} lock(s), ` +
       `${changed.length} state file(s) or rollback journal(s) changed) — aborting before ` +
       `deleting anything: it can move an asset between a stack's state.json and its rollback ` +
       `journal, and a scan that read them at different times can miss it. Re-run gc once it ` +
-      `finished.\n${listing}`,
+      `finished.\n${listKeysForRefusal([...changed, ...locked])}`,
     changed.length === 0 ? 'GC_LOCKED' : 'GC_STATE_CHANGED'
   );
 }

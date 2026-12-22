@@ -149,7 +149,8 @@ export function mentionsAssetStorage(body: string, marker: BootstrapMarker): boo
   try {
     parsed = JSON.parse(body);
   } catch {
-    return false;
+    // Its references cannot be read, so it counts as one.
+    return true;
   }
   const refs: AssetReferences = {
     s3Keys: new Set(),

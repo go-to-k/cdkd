@@ -87,6 +87,15 @@ export function unsettledDuringScan(
   return { changed: [...changed], locked: [...locked] };
 }
 
+/** Up to `max` keys, one per line, then how many were left out. */
+export function listKeysForRefusal(keys: string[], max = 10): string {
+  const shown = keys
+    .slice(0, max)
+    .map((k) => `  - ${displayIdent(k, { maxCodePoints: STATE_KEY_MAX_CODE_POINTS })}`);
+  if (keys.length > max) shown.push(`  (and ${keys.length - max} more)`);
+  return shown.join('\n');
+}
+
 export async function listAllLockKeys(
   stateBackend: Pick<S3StateBackend, 'listRawKeys'>
 ): Promise<string[]> {
