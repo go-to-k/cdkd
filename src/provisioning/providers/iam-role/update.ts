@@ -699,6 +699,8 @@ export async function prepareInlineRespells(
     const oldDocument = oldNames[0] === undefined ? undefined : oldMap.get(oldNames[0]);
     prepared.set(newName, await prepareRespell({ oldNames, newName, oldDocument, read, v }));
   }
+  // A read can end past the deadline: the principal's writes follow.
+  throwIfDeadlineExpired();
   return prepared;
 }
 

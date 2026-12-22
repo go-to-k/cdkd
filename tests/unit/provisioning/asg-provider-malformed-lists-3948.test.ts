@@ -500,6 +500,30 @@ describe('ASGProvider update — malformed lists are refused before any call (#3
     expect(pollReadsBeforeUpdate()).toBe(1);
   });
 
+  it('a target group both lists add is required before the poll converges (P5b)', async () => {
+    // Not listed on the first read, listed on the second.
+    let reads = 0;
+    mockSend.mockImplementation((command: unknown) => {
+      if (command instanceof DescribeAutoScalingGroupsCommand) {
+        reads += 1;
+        return Promise.resolve({ AutoScalingGroups: [{ TargetGroupARNs: reads === 1 ? [] : [TG_A] }] });
+      }
+      return Promise.resolve({});
+    });
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      {
+        AutoScalingGroupName: 'my-asg',
+        TargetGroupARNs: [TG_A],
+        TrafficSources: [{ Identifier: TG_A, Type: 'elbv2' }],
+      },
+      { AutoScalingGroupName: 'my-asg' }
+    );
+    expect(pollReadsBeforeUpdate()).toBe(2);
+  });
+
   // An entry without `Type` whose identifier is a target group ARN is an
   // ELBv2 traffic source (`elbv2TrafficSourceIds`).
   it('an untyped target group traffic source is expected while kept, either way while leaving', async () => {

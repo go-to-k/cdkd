@@ -39,6 +39,11 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { IAMRoleProvider } from '../../../src/provisioning/providers/iam-role-provider.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
+import { IAMPolicyProvider } from '../../../src/provisioning/providers/iam-policy-provider.js';
+import {
+  isResourceDeadlineStop,
+  withResourceDeadline,
+} from '../../../src/deployment/resource-deadline.js';
 
 const DOC_A = {
   Version: '2012-10-17',
@@ -100,19 +105,21 @@ const KINDS = [
         'Group',
         'g',
         'AWS::IAM::Group',
-        { Policies: NEXT_POLICIES },
-        { ManagedPolicyArns: [MANAGED], Policies: PREV_POLICIES }
+        // A moved Path: `UpdateGroup` is the group's first write.
+        { Path: '/moved/', Policies: NEXT_POLICIES },
+        { Path: '/', ManagedPolicyArns: [MANAGED], Policies: PREV_POLICIES }
       ),
   },
 ] as const;
 
 const sent = () => mockSend.mock.calls.map((c) => (c[0] as object).constructor.name);
 
-function respond(denyPolicyRead: boolean) {
+function respond(denyPolicyRead: boolean, policyReadMs = 0) {
   mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
     const name = command.constructor.name;
     if (/^Get(Role|User|Group)PolicyCommand$/.test(name)) {
       if (denyPolicyRead) throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+      if (policyReadMs > 0) await new Promise((resolve) => setTimeout(resolve, policyReadMs));
       return { PolicyDocument: encodeURIComponent(JSON.stringify(DOC_A)) };
     }
     if (name === 'GetRoleCommand') {
@@ -146,5 +153,64 @@ describe.each(KINDS)('$kind update: respelling preflight (X10-1)', ({ getPolicy,
     const names = sent();
     expect(names).toContain(firstWrite);
     expect(names.indexOf(getPolicy)).toBeLessThan(names.indexOf(firstWrite));
+    // Read once, by update() (P1b): the put step reuses that document.
+    expect(names.filter((name) => name === getPolicy)).toHaveLength(1);
+  });
+});
+
+/**
+ * X11-1: the restore document's read can end past `--resource-timeout`; the
+ * principal's writes after it must not go out. Fake time: a 25 ms deadline,
+ * a 55 ms read.
+ */
+async function pastDeadline(work: () => Promise<unknown>): Promise<unknown> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  try {
+    respond(false, 55);
+    let inner!: Promise<unknown>;
+    const outer = withResourceDeadline(
+      () => {
+        inner = work();
+        return inner;
+      },
+      { warnAfterMs: 1, timeoutMs: 25, onTimeout: () => new Error('deadline fired') }
+    );
+    const outerSettled = outer.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    await outerSettled;
+    return await inner.then(
+      () => 'resolved',
+      (error: unknown) => error
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+const writes = () => sent().filter((name) => !/^(Get|List)/.test(name));
+
+describe.each(KINDS)('$kind update: a respelling read ending past the deadline (X11-1)', ({ getPolicy, run }) => {
+  it('sends no write after it', async () => {
+    const reason = await pastDeadline(run);
+    expect(isResourceDeadlineStop(reason)).toBe(true);
+    expect(sent()).toContain(getPolicy);
+    expect(writes()).toEqual([]);
+  });
+});
+
+describe('AWS::IAM::Policy update: a respelling read ending past the deadline (X11-1)', () => {
+  it('sends no write after it', async () => {
+    const reason = await pastDeadline(() =>
+      new IAMPolicyProvider().update(
+        'P',
+        'CasePol',
+        'AWS::IAM::Policy',
+        { PolicyName: 'casepol', PolicyDocument: DOC_B, Roles: ['r1'] },
+        { PolicyName: 'CasePol', PolicyDocument: '***', Roles: ['r1'] }
+      )
+    );
+    expect(isResourceDeadlineStop(reason)).toBe(true);
+    expect(sent()).toContain('GetRolePolicyCommand');
+    expect(writes()).toEqual([]);
   });
 });
