@@ -135,7 +135,7 @@ consumes cdkd's output too, from `node_modules` (#5871). An integ-FAIL
 issue's premise starts at its fixture's ledger rows (`git log -p --
 docs/_generated/integ-last-run.tsv`): a `flow`, bucket or `note` unlike every
 PASS's, or a last PASS older than an intended `src/**` change to what it
-asserts, puts the fix in the FIXTURE (#7208). Grep the
+asserts, puts the fix in the FIXTURE (#7307). Grep the
 asserted SYMBOL, not the body's paths or line numbers; a `src/local/` hit
 headed `Shim:` puts the fix in go-to-k/cdk-local, which the claim names, and a
 cdkd bump PR closes the issue (#6717); a body PROPOSING a mechanism has no symbol, so resolve its EFFECT — what on
