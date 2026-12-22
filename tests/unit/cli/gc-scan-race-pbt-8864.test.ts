@@ -32,7 +32,11 @@ const STATE = 'cdkd/App/us-east-1/state.json';
 const JOURNAL = 'cdkd/App/us-east-1/rollback-journal.json';
 const LOCK = 'cdkd/App/us-east-1/lock.json';
 
-const code = (key: string) => ({ Code: { S3Bucket: BUCKET, S3Key: key } });
+// The new code lives in other storage, so only the old asset's records name the cdkd bucket.
+const OTHER_BUCKET = 'cdk-hnb659fds-assets-123456789012-us-east-1';
+const code = (key: string) => ({
+  Code: { S3Bucket: key === OLD ? BUCKET : OTHER_BUCKET, S3Key: key },
+});
 // Every save stamps `lastModified`, so a rewrite never reproduces an earlier body (or ETag).
 const stateNaming = (key: string, lastModified: number) =>
   JSON.stringify({
