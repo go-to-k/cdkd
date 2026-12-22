@@ -83,7 +83,7 @@ import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './elb-classic-policy-detach.js';
 import { serviceStepOf } from './service-steps.js';
 import { explainRefusedUpdate } from './service-tag-types.js';
-import { serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
+import { applyOmicsWorkflowUpdate, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { confirmNatClear } from './nat-clear.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';

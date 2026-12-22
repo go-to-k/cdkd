@@ -135,7 +135,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
   ],
 ]);
 
-interface TypeTagsInput {
+export interface TypeTagsInput {
   readonly logicalId: string;
   readonly physicalId: string;
   readonly previous: Model;
