@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts) */
+import { RESET_8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13, kept8797, refused13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
@@ -426,6 +427,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
     'AWS::SageMaker::ModelPackage',
     {
       AdditionalInferenceSpecifications: KEPT_13,
+      ApprovalDescription: RESET_8874,
       ModelApprovalStatus: KEPT_12,
       SkipModelValidation: KEPT_12,
       CustomerMetadataProperties: RESET,

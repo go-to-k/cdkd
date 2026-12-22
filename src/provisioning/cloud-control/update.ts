@@ -82,11 +82,12 @@ import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './update-steps.js';
 import { serviceStepOf } from './service-steps.js';
-import { explainRefusedUpdate } from './service-tag-types.js';
+import { applyRefusedUpdate, explainRefusedUpdate } from './service-tag-types.js';
 import { applyOmicsWorkflowUpdate, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { moveReceiptRuleToHead, removesReceiptRuleAfter } from './ses-receipt-rule-position.js';
 import { confirmNatClear } from './nat-clear.js';
-import { confirmedUpdate } from './late-apply-settle.js';
+import { classicElbPoliciesHeld, confirmedUpdate } from './late-apply-settle.js';
+import { CLASSIC_ELB_RESOURCE_TYPE } from './elb-classic-policy-detach.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
@@ -597,6 +598,8 @@ export async function applyUpdateInIdLogScope(
         previousProperties: cleanPreviousProperties,
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
         previousPoliciesReadBack: classicElbRecordedPolicySides(context),
+        classicElbAttachedPorts: context?.classicElbAttachedPorts,
+        replaying: context?.replayingState === true,
         log: idLog,
         patch,
         live,
@@ -605,14 +608,15 @@ export async function applyUpdateInIdLogScope(
       async () => {
         if (reimported && patch.length === 0) return undefined;
         const step = serviceStepOf(resourceType);
+        // prettier-ignore
+        const stepInput = {
+          logicalId, physicalId, live, context, patch, unapplied: stepUnapplied,
+          previous: cleanPreviousProperties, desired: cleanProperties,
+          region: () => this.cloudControlClient.config.region(),
+          warn: (message: string) => idLog.warn(message),
+        };
         if (step) {
-          // prettier-ignore
-          segment = await step({
-            logicalId, physicalId, live, context, patch, unapplied: stepUnapplied,
-            previous: cleanPreviousProperties, desired: cleanProperties,
-            region: () => this.cloudControlClient.config.region(),
-            warn: (message) => idLog.warn(message),
-          });
+          segment = await step(stepInput);
           if (segment) {
             if (segment.sent)
               sent.push(...(segment.written ?? patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')))); // prettier-ignore
@@ -655,8 +659,12 @@ export async function applyUpdateInIdLogScope(
             },
           }),
           ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog)),
-        }).catch((error: unknown) => {
-          throw explainRefusedUpdate(resourceType, error);
+        }).catch(async (error: unknown) => {
+          segment = await applyRefusedUpdate(resourceType, error, stepInput);
+          if (!segment) throw explainRefusedUpdate(resourceType, error);
+          if (segment.sent) idLog.debug(`${logicalId}: Cloud Control refused its own read model; updated through the service's API`); // prettier-ignore
+          sent.splice(0, sent.length, ...(segment.sent ? patchWrittenTopLevelKeys(patch) : []));
+          return undefined;
         });
       }
     );
@@ -670,7 +678,7 @@ export async function applyUpdateInIdLogScope(
       if (!segment.model) return { ...result, sentNothing: true };
       result.attributes = segment.model;
       if (!segment.sent) result.sentNothing = true;
-      if (segment.unsettled) result.leftUnsettled = ['Tags'];
+      if (segment.unsettled) result.leftUnsettled = [...segment.unsettled];
     } else if (progressEvent?.ResourceModel) {
       result.attributes = this.parseResourceModel(progressEvent.ResourceModel, idLog);
     }
@@ -713,6 +721,15 @@ export async function applyUpdateInIdLogScope(
         live: withoutMaskedPlaceholders(resourceType, result.attributes),
         writeOnly: writeOnlyProperties,
       });
+      // The read model spells Classic ELB policies apart from the template; the settle confirms their ports with ELB.
+      if (
+        resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
+        context?.unsettledProperties?.has('Policies') === true &&
+        unapplied.some((path) => path[0] === 'Policies') &&
+        classicElbPoliciesHeld(cleanProperties, result.attributes, cleanPreviousProperties, context)
+      ) {
+        unapplied = unapplied.filter((path) => path[0] !== 'Policies');
+      }
       // Also compare when undetected: a half-failed run or an out-of-band address leaves live
       // differing from previous.
       if (

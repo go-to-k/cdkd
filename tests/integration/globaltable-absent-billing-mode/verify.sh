@@ -120,14 +120,17 @@ target_of() { # usage: target_of <table>[/index/<index>] [region] [Write|Read] -
   printf '%s' "${out}" | tr -s '[:space:]' ' '
 }
 # Auto Scaling raises the live write capacity to a new minimum shortly after the call returns.
-assert_capacity() { # usage: assert_capacity <phase> <table> "<mode> <read> <write>"
+assert_capacity() { # usage: assert_capacity <phase> <table> "<mode> <read> <write>" ["<other accepted reading>"]
   local got=""
   for _ in $(seq 1 12); do
     got="$(capacity_of "$2")" || { echo "FAIL: $1: describe-table $2 failed" >&2; exit 1; }
-    [ "${got}" = "$3" ] && { echo "    OK: $1: $2 reads '${got}'"; return 0; }
+    if [ "${got}" = "$3" ] || { [ -n "${4:-}" ] && [ "${got}" = "$4" ]; }; then
+      echo "    OK: $1: $2 reads '${got}'"
+      return 0
+    fi
     sleep 10
   done
-  echo "FAIL: $1: $2 reads '${got}', expected '$3' (mode, read, write)" >&2
+  echo "FAIL: $1: $2 reads '${got}', expected '$3'${4:+ or '$4'} (mode, read, write)" >&2
   exit 1
 }
 # The listing lags a register or deregister by several seconds.
@@ -155,9 +158,11 @@ assert_log() { # usage: assert_log <phase> <log> <needle>
   grep -qF -- "$3" "$2" || { tail -40 "$2" >&2; echo "FAIL: $1: the output does not say '$3'" >&2; exit 1; }
 }
 
-assert_switched() { # usage: assert_switched <phase> [replica index read]
+assert_switched() { # usage: assert_switched <phase> [replica index read, for a phase long after the switch]
   local r resource index_capacity replica_read want
-  assert_capacity "$1" "${REPLICATED}" "PROVISIONED 7 4"
+  # Auto Scaling takes an idle table from its seed (4) to its minimum (3) about 15 minutes after
+  # the switch, so the phases long after it accept both.
+  assert_capacity "$1" "${REPLICATED}" "PROVISIONED 7 4" "${2:+PROVISIONED 7 3}"
   # DynamoDB registers targets up to 40000 of its own when it switches a replicated table.
   for r in "${REGION}" "${REPLICA_REGION}"; do
     for resource in "${REPLICATED}" "${REPLICATED}/index/gsi"; do
@@ -288,9 +293,8 @@ echo "==> Phase 7d: one deploy switches the table and adds its first other regio
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_switched "Phase 7d"
 
-BASE_MODES=min5,tag,declare,remove-mode,replicated,switch
-deploy_modes() { # usage: deploy_modes <modes>
-  CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+deploy_modes() { # CDKD_TEST_UPDATE comes from the call, spelled out so the mode lint can read it
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 }
 echo "==> Phase 7e: a scaling target AWS refuses to remove is removed by the next deploy"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -334,35 +338,35 @@ for _ in $(seq 1 24); do
   sleep 5
 done
 [ -n "${DENY_READY}" ] || { echo "FAIL: Phase 7e premise: the policy of ${DENY_ROLE} never bound (last answer: ${DENY_PROBE})" >&2; exit 1; }
-as_deny_role deploy_modes "${BASE_MODES},no-index" >"${LOG_DIR}/phase7e.log" 2>&1 ||
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,no-index as_deny_role deploy_modes >"${LOG_DIR}/phase7e.log" 2>&1 ||
   { tail -40 "${LOG_DIR}/phase7e.log" >&2; echo "FAIL: Phase 7e: the deploy failed" >&2; exit 1; }
 for r in "${REGION}" "${REPLICA_REGION}"; do
   assert_target "Phase 7e: the refused deploy" "${REPLICATED}/index/gsi" "3 6" "${r}"
 done
-deploy_modes "${BASE_MODES},no-index"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,no-index deploy_modes
 for r in "${REGION}" "${REPLICA_REGION}"; do
   assert_target "Phase 7e: the next deploy" "${REPLICATED}/index/gsi" "None" "${r}"
   assert_target "Phase 7e: the next deploy" "${REPLICATED}" "3 6" "${r}"
 done
 echo "==> Phase 7f: an index is added to a replicated table, with its own read in the other region"
-deploy_modes "${BASE_MODES},index-read6"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,index-read6 deploy_modes
 assert_switched "Phase 7f" 6
 echo "==> Phase 7g: a replica deleted by hand is taken out of the template"
 aws dynamodb update-table --table-name "${REPLICATED}" --region "${REGION}" \
   --replica-updates "Delete={RegionName=${REPLICA_REGION}}" >/dev/null
 aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
-deploy_modes "${BASE_MODES},no-index,one-region" >"${LOG_DIR}/phase7g.log" 2>&1 ||
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,no-index,one-region deploy_modes >"${LOG_DIR}/phase7g.log" 2>&1 ||
   { tail -40 "${LOG_DIR}/phase7g.log" >&2; echo "FAIL: Phase 7g: the deploy failed" >&2; exit 1; }
 assert_log "Phase 7g" "${LOG_DIR}/phase7g.log" "has no replica to delete"
 # Like CloudFormation, cdkd leaves the targets of a replica somebody else deleted.
 drop_targets "${REPLICATED}" "${REPLICA_REGION}"
 assert_no_targets "Phase 7g" "${REPLICATED}" "${REPLICA_REGION}"
 echo "==> Phase 7h: one deploy adds the region and an index with its own read there"
-deploy_modes "${BASE_MODES},index-read6"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,index-read6 deploy_modes
 assert_switched "Phase 7h" 6
 echo "==> Phase 7i: AWS refuses to remove the targets of an index, and the next command is the destroy"
 assume_deny_role "Phase 7i"
-as_deny_role deploy_modes "${BASE_MODES},no-index" >"${LOG_DIR}/phase7i.log" 2>&1 ||
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,no-index as_deny_role deploy_modes >"${LOG_DIR}/phase7i.log" 2>&1 ||
   { tail -40 "${LOG_DIR}/phase7i.log" >&2; echo "FAIL: Phase 7i: the deploy failed" >&2; exit 1; }
 delete_deny_role
 for _ in $(seq 1 12); do
@@ -380,7 +384,7 @@ INDEXES="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${
 [ "${INDEXES}" = "0" ] || { echo "FAIL: Phase 7i premise: ${REPLICATED} still has ${INDEXES} index(es)" >&2; exit 1; }
 
 echo "==> Phase 8: destroy"
-CDKD_TEST_UPDATE="${BASE_MODES},no-index" node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,no-index node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 assert_gone "replica of ${REPLICATED} remains" aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 for t in "${SCALED}" "${ONDEMAND}" "${REPLICATED}"; do

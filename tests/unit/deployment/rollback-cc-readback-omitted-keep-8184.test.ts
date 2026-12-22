@@ -26,7 +26,10 @@ import {
   keepRecordedCcRemovals,
   withCarriedReadbackProof,
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
-import { decideCcReadbackOmittedRemoval } from '../../../src/provisioning/cc-readback-omitted-removals.js';
+import {
+  CC_READBACK_OMITTED_REMOVALS,
+  decideCcReadbackOmittedRemoval,
+} from '../../../src/provisioning/cc-readback-omitted-removals.js';
 import { findCcWriteOnlyRemovalRefusals } from '../../../src/provisioning/cc-write-only-removals.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
@@ -40,6 +43,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 const MFA = 'AWS::IAM::VirtualMFADevice';
+/** No measured outcome, so only the record's own proof refuses (a measured failure needs none, #8874). */
+const UNMEASURED = 'AWS::Unmeasured::Type';
 const BASE = { Users: ['u'] };
 const TAGS = [{ Key: 'k1', Value: 'v1' }];
 /** The forward record's proof: cdkd sent Tags, the read right after lacked it. */
@@ -167,6 +172,7 @@ describe('completed op revert through Cloud Control (#8184)', () => {
 
   it('the carried proof makes the next deploy without the key REFUSE, not warn', async () => {
     const run = await runArm('revert', {
+      type: UNMEASURED,
       restored: { ...BASE },
       current: { ...BASE, Tags: TAGS },
       currentExtra: PROVEN,
@@ -182,6 +188,7 @@ describe('completed op revert through Cloud Control (#8184)', () => {
 
   it('an unproven omission is not kept: reverted as recorded, warned', async () => {
     const run = await runArm('revert', {
+      type: UNMEASURED,
       restored: { ...BASE },
       current: { ...BASE, Tags: TAGS },
       currentExtra: UNPROVEN,
@@ -375,6 +382,24 @@ const measured = population.filter(({ type, property }) =>
 const VALUE = 'cdkd-8184-not-a-default';
 const OBSERVED = { SomethingElse: 1 };
 
+describe('a removal CloudFormation completes unread (#8874)', () => {
+  it('says in the rollback what is unknown and which AWS read to check', () => {
+    const type = 'AWS::Cognito::UserPool';
+    const warned: string[] = [];
+    keepRecordedCcRemovals({
+      logicalId: 'R',
+      resourceType: type,
+      restored: res(type, {}),
+      current: res(type, { EmailAuthenticationMessage: 'm {####}' }, { observedProperties: OBSERVED }),
+      warn: (m) => warned.push(m),
+      viaCloudControl: true,
+    });
+    expect(warned.join()).toContain('the revert removes EmailAuthenticationMessage.');
+    expect(warned.join()).toContain('To check, look for it in `aws cognito-idp get-user-pool-mfa-config`');
+    expect(warned.join()).not.toContain('m {####}');
+  });
+});
+
 describe("the rollback keep covers #8171's whole population (#8184)", () => {
   it('reads a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
     expect(population.length).toBeGreaterThanOrEqual(6500);
@@ -384,6 +409,15 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
     const wrong: string[] = [];
     let proven = 0;
     let unprovenCount = 0;
+    // #8874: CloudFormation completes these, so a proven omission warns too.
+    let completes = 0;
+    const inPopulation = new Set(population.map(({ type, property }) => `${type} ${property}`));
+    const measuredRows = (cfn: string): number =>
+      [...CC_READBACK_OMITTED_REMOVALS].flatMap(([type, rows]) =>
+      Object.entries(rows).filter(
+        ([property, row]) => row.cfn === cfn && inPopulation.has(`${type} ${property}`)
+      )
+    ).length;
     for (const { type, property } of population) {
       for (const proof of [[property], undefined]) {
         const extra = { observedProperties: OBSERVED, ...(proof && { ccReadModelOmittedKeys: proof }) };
@@ -405,7 +439,7 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
         const unprovenWarned = warned.some((m) => m.includes('the revert removes'));
         if (decision.refused) {
           proven++;
-          if (!kept || !carried || unprovenWarned) wrong.push(`${type}.${property} proven`);
+          if (!kept || carried !== (proof !== undefined) || unprovenWarned) wrong.push(`${type}.${property} proven`);
           // The round trip: the next deploy without the key refuses it.
           const next = nextDeploy(out, property);
           if (next.refused.join() !== property || next.warned.length > 0) {
@@ -430,6 +464,7 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
         } else {
           if (kept || carried) wrong.push(`${type}.${property} kept unrefused`);
           if (decision.warned) unprovenCount++;
+          if (decision.warned && proof !== undefined) completes++;
           if (unprovenWarned !== decision.warned) wrong.push(`${type}.${property} warn mismatch`);
         }
         // Through an SDK provider nothing of this arm happens.
@@ -445,7 +480,9 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
       }
     }
     expect(proven + measured).toBeGreaterThanOrEqual(4900);
-    expect(unprovenCount).toBe(proven);
+    expect(completes).toBe(measuredRows('completes'));
+    // A measured failure is refused under both proofs, a measured completion warned under both.
+    expect(unprovenCount).toBe(proven - 2 * measuredRows('fails') + 2 * completes);
     expect(wrong).toEqual([]);
   });
 

@@ -118,6 +118,9 @@ BUG_CONFIGS="$BUG_CONFIGS managed-stack-settle/M-prefix:NoFailedStackRecorded"
 # failed-create-recovery/CdkdFailedCreateRecovery.tla (#8179).
 CI_CONFIGS="$CI_CONFIGS failed-create-recovery/F"
 BUG_CONFIGS="$BUG_CONFIGS failed-create-recovery/F-prefix:NeverUntracked failed-create-recovery/F-older-prefix:NeverUntracked"
+# sg-default-egress/CdkdSgDefaultEgress.tla (#8915, #8916).
+CI_CONFIGS="$CI_CONFIGS sg-default-egress/E"
+BUG_CONFIGS="$BUG_CONFIGS sg-default-egress/E-prefix:OnlyDeclaredEgress sg-default-egress/E-race-prefix:OnlyDeclaredEgress sg-default-egress/E-move-prefix:OnlyDeclaredEgress"
 # secret-attachment/CdkdSecretAttachment.tla (#8349).
 CI_CONFIGS="$CI_CONFIGS secret-attachment/A"
 BUG_CONFIGS="$BUG_CONFIGS secret-attachment/A-prefix:SecretMatchesSurvivor secret-attachment/A-unread-prefix:SecretMatchesSurvivor"
@@ -199,6 +202,7 @@ module_for() {
     gc-scan) echo CdkdGcScan.tla ;;
     failed-update-revert) echo CdkdFailedUpdateRevert.tla ;;
     secret-attachment) echo CdkdSecretAttachment.tla ;;
+    sg-default-egress) echo CdkdSgDefaultEgress.tla ;;
     secret-slot) echo CdkdSecretSlot.tla ;;
     rule-revert) echo CdkdRuleRevert.tla ;;
     orphan-reader) echo CdkdOrphanReader.tla ;;

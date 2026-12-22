@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-9 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14 } from './cc-top-level-removals-batch-14.js';
 import { refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
@@ -426,5 +427,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       Tags: RESET_9,
     },
   ],
-  ['AWS::XRay::SamplingRule', { RuleName: KEPT_14, Tags: RESET_9 }],
+  [
+    'AWS::XRay::SamplingRule',
+    {
+      RuleName: KEPT_14,
+      SamplingRuleRecord: KEPT_8874,
+      SamplingRuleUpdate: KEPT_8874,
+      Tags: RESET_9,
+    },
+  ],
 ];

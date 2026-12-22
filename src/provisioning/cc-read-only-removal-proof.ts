@@ -107,12 +107,19 @@ export function readOnlyRemovalRefusalOn(
   };
 }
 
+/** What AWS shows for a removed property that has a default its schema does not name. */
+const REMOVED_VALUES: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map([
+  ['AWS::Assurance::Environment', { EnvironmentScope: 'SINGLE_ACCOUNT' }],
+]);
+
 /** A read may omit an empty member, so empty members count as absent on both sides. */
 export function showsMeasuredRemovedShape(
   resourceType: string,
   name: string,
   live: unknown
 ): boolean {
+  const values = REMOVED_VALUES.get(resourceType);
+  if (values !== undefined && Object.hasOwn(values, name)) return live === values[name];
   const entries = removedObjectEntries(resourceType);
   if (!Object.hasOwn(entries, name) || !isPlainObject(live)) return false;
   return isDeepStrictEqual(

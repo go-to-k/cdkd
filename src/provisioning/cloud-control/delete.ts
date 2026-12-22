@@ -30,6 +30,7 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
+import { SG_EGRESS_TYPE } from '../sg-egress-holders.js';
 import { readParentSlot } from './parent-slot.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
@@ -176,6 +177,26 @@ export async function deleteInIdLogScope(
       safeMsg`  ${logicalId}: ${holder[0]} of this stack names the same resource, so it was left in place`
     );
     return;
+  }
+  if (resourceType === SG_EGRESS_TYPE) {
+    const {
+      UNKNOWN_EGRESS_HOLDER_SKIP_REASON,
+      survivingEgressRuleHolder,
+      unknownEgressHolderWarning,
+    } = await import('./sg-default-egress.js');
+    const survivor = await survivingEgressRuleHolder(this, logicalId, physicalId, properties);
+    if (survivor?.verdict === 'unknown') {
+      this.logger.warn(
+        unknownEgressHolderWarning(logicalId, physicalId, survivor.holder, properties, context)
+      );
+      return { outcome: 'skipped', reason: UNKNOWN_EGRESS_HOLDER_SKIP_REASON };
+    }
+    if (survivor !== undefined) {
+      this.logger.info(
+        safeMsg`  ${logicalId}: ${survivor.holder} of this stack declares the same egress rule, so it was left in place`
+      );
+      return;
+    }
   }
   const slot = await readParentSlot(
     resourceType,

@@ -7,20 +7,12 @@ AWS::AmplifyGen3::Environment.WafLogConfigs *.CloudWatchLogsConfig.LogGroupArn
 AWS::AmplifyGen3::Environment.Web AccessLogConfig.CloudWatchLogsConfig.LogGroupArn
 AWS::Assurance::Environment.IdentityStore ApplicationArn Region
 AWS::Batch::ComputeEnvironment.EksConfiguration AccessEntry.Status
-AWS::BedrockAgentCore::Harness.Memory ManagedMemoryConfiguration.Arn
 AWS::Config::ConfigRule.Compliance Type
-AWS::DLM::LifecyclePolicy.PolicyDetails CrossRegionCopyConfiguration CrossRegionCopyConfiguration.CopyInterval CrossRegionCopyConfiguration.CopyInterval.Interval CrossRegionCopyConfiguration.CopyInterval.IntervalUnit CrossRegionCopyConfiguration.Destinations CrossRegionCopyConfiguration.Destinations.*.TargetRegion
-AWS::DataSync::LocationAzureBlob.CmkSecretConfig SecretArn
-AWS::DataSync::LocationFSxWindows.CmkSecretConfig SecretArn
-AWS::DataSync::LocationHDFS.CmkSecretConfig SecretArn
-AWS::DataSync::LocationObjectStorage.CmkSecretConfig SecretArn
-AWS::DataSync::LocationSMB.CmkSecretConfig SecretArn
 AWS::EC2::VPCEndpointService.PrivateDnsNameConfiguration Name State Type Value
 AWS::EKS::Cluster.CertificateAuthority Active.ActivatedBy Active.Id Data
 AWS::ElastiCache::ServerlessCache.Endpoint Address Port
 AWS::ElastiCache::ServerlessCache.ReaderEndpoint Address Port
 AWS::ElasticLoadBalancingV2::TargetGroup.QuicCidEncryption SecretArn SecretStatus
-AWS::Events::Connection.InvocationConnectivityParameters ResourceParameters.ResourceAssociationArn
 AWS::EventsV2::EventSource.Details WebhookDetails.SecretArn WebhookDetails.WebhookUrl
 AWS::FSx::FileCache.LustreConfiguration LogConfiguration MountName
 AWS::FraudDetector::Detector.AssociatedModels *.Arn
@@ -31,7 +23,6 @@ AWS::Lightsail::Disk.Location AvailabilityZone RegionName
 AWS::Lightsail::Instance.Location AvailabilityZone RegionName
 AWS::Lightsail::Instance.State Code Name
 AWS::MSK::Configuration.LatestRevision CreationTime Description Revision
-AWS::MWAA::Environment.LoggingConfiguration DagProcessingLogs.CloudWatchLogGroupArn SchedulerLogs.CloudWatchLogGroupArn TaskLogs.CloudWatchLogGroupArn WebserverLogs.CloudWatchLogGroupArn WorkerLogs.CloudWatchLogGroupArn
 AWS::MediaPackage::Asset.EgressEndpoints *.PackagingConfigurationId *.Url
 AWS::MediaPackage::Channel.HlsIngest ingestEndpoints.*.Id ingestEndpoints.*.Password ingestEndpoints.*.Url ingestEndpoints.*.Username
 AWS::MemoryDB::Cluster.ClusterEndpoint Address Port
@@ -46,7 +37,6 @@ AWS::RDS::DBInstance.AdditionalStorageVolumes *.StorageOperationPercentProgress 
 AWS::Redshift::Cluster.Endpoint Address Port
 AWS::RedshiftServerless::Workgroup.Workgroup BaseCapacity ConfigParameters CreationDate Endpoint.Address Endpoint.Port Endpoint.VpcEndpoints.*.NetworkInterfaces.*.AvailabilityZone Endpoint.VpcEndpoints.*.NetworkInterfaces.*.NetworkInterfaceId Endpoint.VpcEndpoints.*.NetworkInterfaces.*.PrivateIpAddress Endpoint.VpcEndpoints.*.NetworkInterfaces.*.SubnetId Endpoint.VpcEndpoints.*.VpcEndpointId Endpoint.VpcEndpoints.*.VpcId EnhancedVpcRouting MaxCapacity NamespaceName PubliclyAccessible SecurityGroupIds Status SubnetIds TrackName WorkgroupArn WorkgroupId WorkgroupName
 AWS::S3::Bucket.MetadataTableConfiguration S3TablesDestination.TableArn S3TablesDestination.TableNamespace
-AWS::S3Files::FileSystem.SynchronizationConfiguration LatestVersionNumber
 AWS::SageMaker::Cluster.RestrictedInstanceGroups *.CurrentCount
 AWS::SageMaker::ModelCard.CreatedBy DomainId UserProfileArn UserProfileName
 AWS::SageMaker::ModelCard.LastModifiedBy DomainId UserProfileArn UserProfileName

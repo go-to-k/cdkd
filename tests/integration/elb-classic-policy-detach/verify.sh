@@ -205,6 +205,26 @@ rm -f "${BAD_LOG}"
 expect_attachments "pp|st|pp|st=60" "Phase 1b (after the automatic rollback)"
 expect_settled Lb "Phase 1b"
 
+echo "==> Phase 1c: a failing update that adds a stickiness policy, reverted by the automatic rollback (go-to-k/cdkd#8906)"
+BAD_LOG="$(mktemp)"
+if CDKD_TEST_PHASE=badadd node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes >"${BAD_LOG}" 2>&1; then
+  sed 's/^/    | /' "${BAD_LOG}"
+  echo "FAIL: Phase 1c: deploy of CDKD_TEST_PHASE=badadd succeeded; it must fail attaching nopolicy" >&2
+  exit 1
+fi
+sed 's/^/    | /' "${BAD_LOG}"
+for needle in "reverting what the failed UPDATE of Lb"; do
+  if ! grep -qF "${needle}" "${BAD_LOG}"; then
+    echo "FAIL: Phase 1c: the failed deploy's output lacks '${needle}'" >&2
+    exit 1
+  fi
+done
+no_revert_failure "${BAD_LOG}" "Phase 1c"
+rm -f "${BAD_LOG}"
+expect_attachments "pp|st|pp|st=60" "Phase 1c (after the automatic rollback; st9 must be gone)"
+expect_settled Lb "Phase 1c"
+
 echo "==> Phase 2: an unattached policy added"
 deploy_phase add
 expect_attachments "pp|st|extra,pp|st=60" "Phase 2"

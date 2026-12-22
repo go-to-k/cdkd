@@ -30,7 +30,12 @@ import {
   replaceResourceIdsFor,
 } from '../../replace-resource-targets.js';
 import { markNonRetryable } from '../../retryable-errors.js';
-import { legacyIpv6EgressGroups, legacyIpv6EgressWarning } from '../../sg-ipv6-egress-advisory.js';
+import {
+  legacyIpv6EgressGroups,
+  legacyIpv6EgressWarning,
+  legacySeparateEgressGroups,
+  legacySeparateEgressWarning,
+} from '../../sg-ipv6-egress-advisory.js';
 import {
   CC_TOP_LEVEL_REMOVAL_REFUSED,
   findCcTopLevelRemovalRefusals,
@@ -106,6 +111,9 @@ export async function refuseUnsafePlan(
 ): Promise<{ deferredExports: AffectedExport[] }> {
   for (const id of legacyIpv6EgressGroups(currentState)) {
     engine.logger.warn(legacyIpv6EgressWarning(id, stackName, currentState.resources[id]));
+  }
+  for (const id of legacySeparateEgressGroups(currentState)) {
+    engine.logger.warn(legacySeparateEgressWarning(id, stackName, currentState.resources[id]));
   }
   // Must run first: later checks, the summary and `--require-approval` must see replace targets as
   // replacements.

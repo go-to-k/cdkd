@@ -84,6 +84,12 @@ export const REMOVED_OBJECT_CARRY: Readonly<
   'AWS::Lightsail::Instance': { Hardware: { Disks: [] } },
   'AWS::MediaTailor::PlaybackConfiguration': { DashConfiguration: {}, HlsConfiguration: {} },
   'AWS::Route53::HostedZone': { HostedZoneFeatures: {} },
+  'AWS::S3Files::FileSystem': {
+    SynchronizationConfiguration: {
+      ExpirationDataRules: [{ DaysAfterLastAccess: 30 }],
+      ImportDataRules: [{ Prefix: '', SizeLessThan: 131072, Trigger: 'ON_DIRECTORY_FIRST_ACCESS' }],
+    },
+  },
 };
 
 export function removedObjectEntries(
