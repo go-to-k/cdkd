@@ -160,7 +160,7 @@ These six flags are explained on this page.
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--resource-warn-after <duration>` | `5m` | Warn about one slow resource operation. See [Per-resource timeout](cli-deploy-tuning.md#per-resource-timeout). |
-| `--resource-timeout <duration>` | `30m` | Abort one slow resource operation. See [Per-resource timeout](cli-deploy-tuning.md#per-resource-timeout). |
+| `--resource-timeout <duration>` | `30m`, longer through Cloud Control | Abort one slow resource operation. See [Per-resource timeout](cli-deploy-tuning.md#per-resource-timeout). |
 | `--prefix-user-supplied-names` | `false` | Prefix declared physical names with the stack name. See [`--prefix-user-supplied-names`](cli-deploy-tuning.md#prefix-user-supplied-names). |
 | `--no-capture-observed-state` | capture on | Skip recording the drift baseline. See [`--no-capture-observed-state`](cli-deploy-tuning.md#no-capture-observed-state). |
 | `--update-policy`, `--no-update-policy` | skipped | Honor, or skip, the `UpdatePolicy` attributes cdkd supports. See [`--update-policy`](cli-deploy-tuning.md#update-policy). |

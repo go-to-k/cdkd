@@ -17,6 +17,7 @@ import {
 } from './masking.js';
 import { AttributeHealer } from './attribute-healer.js';
 import { DeferredReadinessRun } from '../deferred-readiness-run.js';
+import { DEFAULT_RESOURCE_TIMEOUT_MS } from './options.js';
 import { resourceDeadlineBudget } from './resource-budget.js';
 import type { DeleteDeps } from './delete.js';
 import { guardedReplacementCreate } from './create.js';
@@ -63,7 +64,10 @@ export function rebaseline(
   this.deferredReadiness = new DeferredReadinessRun({
     logger: this.logger,
     region: this.stackRegion,
-    budget: (resourceType, operation) => resourceDeadlineBudget(this, resourceType, operation),
+    budget: (resourceType, operation) => {
+      const budget = resourceDeadlineBudget(this, resourceType, operation);
+      return { ...budget, timeoutMs: budget.timeoutMs ?? DEFAULT_RESOURCE_TIMEOUT_MS };
+    },
     interrupted: () => this.interrupted,
     interruptCause: () => this.interruptCause,
     // Read lazily: secretsRun is replaced per deploy.

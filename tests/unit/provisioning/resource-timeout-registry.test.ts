@@ -120,7 +120,9 @@ describe('resource-timeout registry seeding (source-level pin)', () => {
         .filter((line) => !line.trimStart().startsWith('//'))
         .join('\n');
       const validateIdx = liveLines.indexOf('validateResourceTimeouts(options)');
-      const seedIdx = liveLines.indexOf('setResolvedResourceTimeouts(options.resourceTimeout)');
+      const seedIdx = liveLines.indexOf(
+        'setResolvedResourceTimeouts(options.resourceTimeout, options.resourceWarnAfter)'
+      );
       expect(validateIdx, `${file}: validateResourceTimeouts call not found`).toBeGreaterThan(-1);
       expect(
         seedIdx,

@@ -226,6 +226,10 @@ jobs:
       # registry schema leaves mutable is sent as a failing in-place update.
       - run: vp run audit:spec-replacement-properties:check
 
+      # go-to-k/cdkd#8869 — how long a Cloud Control operation may run comes
+      # from the registry schema; a stale snapshot is a stale limit.
+      - run: vp run gen:handler-timeouts:check
+
       # go-to-k/cdkd#6676 — a Cloud Control type measured as refusing a read-model
       # value needs a registered per-type fix or a recorded exemption.
       - run: vp run gen:cc-update-measurements:check
