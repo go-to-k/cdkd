@@ -3,6 +3,8 @@ import {
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import type { UpdateContext } from '../../types/resource.js';
+import { InterruptedWaitError } from '../interrupt-watch.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 
@@ -12,6 +14,15 @@ const MEASURED_LOCATIONS: ReadonlySet<string> = new Set([
   'AWS::DataSync::LocationObjectStorage',
 ]);
 
+type Bag = Readonly<Record<string, unknown>>;
+
+function kmsKeyOf(bag: Bag | undefined): string | undefined {
+  const block = bag?.['CmkSecretConfig'];
+  if (typeof block !== 'object' || block === null) return undefined;
+  const key = (block as Bag)['KmsKeyArn'];
+  return typeof key === 'string' && key.startsWith('arn:') ? key : undefined;
+}
+
 /**
  * DataSync refuses CustomSecretConfig while the read model still carries CmkSecretConfig, and
  * Cloud Control refuses to remove the block, whose SecretArn is read-only. Removing its one
@@ -20,67 +31,83 @@ const MEASURED_LOCATIONS: ReadonlySet<string> = new Set([
 export async function withDataSyncSecretMove(
   resourceType: string,
   patch: JsonPatchOp[],
-  desired: Readonly<Record<string, unknown>>,
-  readLive: (purpose: string) => Promise<Record<string, unknown> | undefined>
+  desired: Bag,
+  readLive: (purpose: string) => Promise<Record<string, unknown> | undefined>,
+  context?: Pick<UpdateContext, 'replayingState' | 'restoredObservedProperties'>
 ): Promise<JsonPatchOp[]> {
   if (!MEASURED_LOCATIONS.has(resourceType)) return patch;
   if (desired['CmkSecretConfig'] !== undefined) return patch;
-  if (desired['CustomSecretConfig'] === undefined) return patch;
+  if (desired['CustomSecretConfig'] === undefined) {
+    // An earlier deploy may have dropped the block from the template while AWS kept its key. The
+    // failed move took that key off, so its revert puts it back.
+    const held =
+      context?.replayingState === true && leavesCustomSecret(patch)
+        ? kmsKeyOf(context.restoredObservedProperties)
+        : undefined;
+    if (held === undefined) return patch;
+    return [...patch, { op: 'add', path: '/CmkSecretConfig', value: { KmsKeyArn: held } }];
+  }
   const rest = patch.filter((op) => op.path !== '/CmkSecretConfig');
   if (rest.length === patch.length && !rest.some((op) => op.path === '/CustomSecretConfig')) {
     return patch;
   }
-  const held = (await readLive('drop the secret DataSync manages'))?.['CmkSecretConfig'];
-  if (typeof held !== 'object' || held === null || !Object.hasOwn(held, 'KmsKeyArn')) return rest;
+  const live = await readLive('drop the secret DataSync manages');
+  if (kmsKeyOf(live) === undefined) return rest;
   return [{ op: 'remove', path: '/CmkSecretConfig/KmsKeyArn' }, ...rest];
+}
+
+function leavesCustomSecret(patch: readonly JsonPatchOp[]): boolean {
+  return patch.some((op) => op.op === 'remove' && op.path === '/CustomSecretConfig');
 }
 
 const SECRET_NAME_HELD = /Unable to write secret in Secrets Manager/i;
 
 /** Measured: the write is refused for 12 to 31 seconds after the previous secret went away. */
-export const SECRET_RESEND_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
+const SECRET_RESEND_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
+
+const resendsUsed = new WeakMap<object, number>();
 
 /**
  * Leaving a customer-managed secret stores a new one under the name of the secret DataSync deleted
  * when it moved there, which a rollback reaches before that deletion settled. The refusal changes
- * nothing, so the same patch goes out again.
+ * nothing, so the same patch goes out again. `owner` is one update() call: every re-send around
+ * this one shares its budget.
  */
 export async function resendWhileSecretNameHeld<T>(
   resourceType: string,
   patch: readonly JsonPatchOp[],
   send: () => Promise<T>,
   options: {
+    readonly owner: object;
     readonly logicalId: string;
     readonly sleep: (ms: number) => Promise<void>;
     readonly info: (message: string) => void;
   }
 ): Promise<T> {
-  const leaves =
-    MEASURED_LOCATIONS.has(resourceType) &&
-    patch.some((op) => op.op === 'remove' && op.path === '/CustomSecretConfig');
-  for (let resend = 0; ; resend++) {
+  if (!MEASURED_LOCATIONS.has(resourceType) || !leavesCustomSecret(patch)) return send();
+  for (;;) {
     try {
       return await send();
     } catch (error) {
-      const delay = SECRET_RESEND_DELAYS_MS[resend];
+      const used = resendsUsed.get(options.owner) ?? 0;
+      const delay = SECRET_RESEND_DELAYS_MS[used];
       if (
-        !leaves ||
         delay === undefined ||
         !(error instanceof Error && SECRET_NAME_HELD.test(error.message)) ||
         enclosingDeadlineRemainingMs() <= delay
       ) {
         throw error;
       }
+      resendsUsed.set(options.owner, used + 1);
       options.info(
-        safeMsg`  ${options.logicalId}: Secrets Manager still holds the previous DataSync secret; ` +
-          `re-sending the update after a wait`
+        safeMsg`  ${options.logicalId}: DataSync cannot write its secret yet, as Secrets Manager may still ` +
+          `hold the previous one; re-sending the update after a wait`
       );
-      const waited = await waitUnlessInterrupted(
-        options.sleep,
-        delay,
-        `waiting to re-send the update of ${options.logicalId}`
-      );
-      if (!waited) throw error;
+      const what = `waiting to re-send the update of ${options.logicalId}`;
+      if (!(await waitUnlessInterrupted(options.sleep, delay, what))) {
+        // The refusal itself would make the re-sends around this one send again.
+        throw Object.assign(new InterruptedWaitError(what), { cause: error });
+      }
       throwIfDeadlineExpired(error);
     }
   }

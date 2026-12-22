@@ -471,6 +471,16 @@ function nothingRecorded(value: unknown): boolean {
   return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
 }
 
+function isObjectLiteral(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length > 0 &&
+    !isIntrinsicShaped(value)
+  );
+}
+
 type SiblingKind = 'swap' | 'source' | 'present';
 
 function siblingDeclared(
@@ -482,6 +492,8 @@ function siblingDeclared(
   const desired = change.desiredProperties;
   const top = sibling.split('.')[0]!;
   const pc = change.propertyChanges?.find((row) => row.path === top);
+  // The template spells the object out, so only its members wait for the producer.
+  if (kind === 'swap' && sibling === top && isObjectLiteral(pc?.newValueTemplate)) return true;
   // A changing producer may still expose its old value, which proves neither presence nor absence.
   if (
     pc?.newValueKnownAfterDeploy ||
@@ -729,7 +741,11 @@ export function ccWriteOnlyRemovalText(
           : ''),
     nextStep:
       measured?.nextStep.replace('<LogicalId>', () => displayIdent(logicalId)) ??
-      `keep ${name} declared with the value AWS should hold, or replace the resource ` +
+      `keep ${name} declared with the value AWS should hold` +
+        (row?.verdict === 'no-op-cfn-parity' && row.onlyWhileDeclared !== undefined
+          ? `, declare ${row.onlyWhileDeclared.map((key) => displayIdent(key)).join(' or ')} in its place`
+          : '') +
+        `, or replace the resource ` +
         `(--replace-resource ${displayIdent(logicalId)}, with --force-stateful-recreation ` +
         `where cdkd refuses that as stateful) to create it without ${name}`,
   };

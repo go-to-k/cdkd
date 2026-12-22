@@ -479,8 +479,12 @@ export async function applyUpdateInIdLogScope(
     // Write removal defaults before the gap check: a nested removal needs them even with no
     // read-only gap.
     patch = withMeasuredRemovedObjects(patch, cleanPreviousProperties, resourceType);
-    patch = await withDataSyncSecretMove(resourceType, patch, cleanProperties, (purpose) =>
-      live.readRequired(purpose)
+    patch = await withDataSyncSecretMove(
+      resourceType,
+      patch,
+      cleanProperties,
+      (purpose) => live.readRequired(purpose),
+      context
     );
     if (writesTopLevelObject(patch)) {
       const [createOnlyPaths, readOnlyPaths] = await Promise.all([
@@ -636,6 +640,7 @@ export async function applyUpdateInIdLogScope(
               live.invalidate();
               sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
               return resendWhileSecretNameHeld(resourceType, ops, () => submit(ops), {
+                owner: idLog,
                 logicalId,
                 sleep: (ms) => this.sleep(ms),
                 info: (message) => idLog.info(message),

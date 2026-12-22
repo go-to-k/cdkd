@@ -3,7 +3,7 @@
  * customer-managed one, as CloudFormation lets it. DataSync refuses both kinds together, and Cloud
  * Control refuses to remove the CmkSecretConfig block, so the patch removes its writable member.
  */
-import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
 const send = vi.fn();
 const logged = vi.fn();
@@ -39,9 +39,15 @@ import {
 } from '../../../src/provisioning/cc-write-only-removals.js';
 import { findCcTopLevelRemovalRefusals } from '../../../src/provisioning/cc-top-level-removals.js';
 import { classifyCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
+import {
+  beginCommandInterruptScope,
+  endCommandInterruptScope,
+  isInterruptedWaitError,
+  resetInterruptWatchLatch,
+} from '../../../src/provisioning/interrupt-watch.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
-import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const SECRET = 'cdkd-test-placeholder';
 const ID = 'arn:aws:datasync:us-east-1:123456789012:location/loc-0123456789abcdef0';
@@ -102,7 +108,12 @@ function patchSent(): PatchOp[] {
 const at = (patch: PatchOp[], key: string): PatchOp[] =>
   patch.filter((op) => op.path === `/${key}` || op.path.startsWith(`/${key}/`));
 
-function planRefusals(type: string, recorded: Bag, desired: Bag): string[] {
+function planRefusals(
+  type: string,
+  recorded: Bag,
+  desired: Bag,
+  edit: (pc: PropertyChange) => PropertyChange = (pc) => pc
+): string[] {
   const keys = new Set([...Object.keys(recorded), ...Object.keys(desired)]);
   const change = {
     logicalId: 'R',
@@ -116,7 +127,8 @@ function planRefusals(type: string, recorded: Bag, desired: Bag): string[] {
         oldValue: recorded[path],
         newValue: desired[path],
         requiresReplacement: false,
-      })),
+      }))
+      .map(edit),
   } as ResourceChange;
   const record = {
     physicalId: ID,
@@ -164,6 +176,35 @@ describe.each(LOCATIONS)('%s', (type, secretKey, secret, base) => {
     expect([...sorted.keep, ...sorted.secret]).toEqual([]);
   });
 
+  it('plans the move beside a secret this deploy replaces, but not one it cannot see declared', () => {
+    const pending = (template: unknown) => (pc: PropertyChange) =>
+      pc.path === 'CustomSecretConfig'
+        ? { ...pc, newValueKnownAfterDeploy: true, newValueTemplate: template }
+        : pc;
+    expect(
+      planRefusals(type, cmk, custom, pending({ ...CUSTOM, SecretArn: { Ref: 'Secret' } }))
+    ).toEqual([]);
+    expect(planRefusals(type, cmk, custom, pending({ 'Fn::GetAtt': ['Maker', 'Config'] }))).toEqual(
+      [secretKey]
+    );
+  });
+
+  it('a revert puts back the KMS key AWS still held for a template that had dropped it', async () => {
+    wire({ ...base, CustomSecretConfig: CUSTOM });
+    const observed = { ...managed, CmkSecretConfig: LIVE_CMK };
+    await update(managed, custom, { replayingState: true, restoredObservedProperties: observed });
+    expect(at(patchSent(), 'CmkSecretConfig')).toEqual([
+      { op: 'add', path: '/CmkSecretConfig', value: KEY },
+    ]);
+  });
+
+  it('a deploy to a secret without a KMS key adds none', async () => {
+    wire({ ...base, CustomSecretConfig: CUSTOM });
+    const observed = { ...managed, CmkSecretConfig: LIVE_CMK };
+    await update(managed, custom, { restoredObservedProperties: observed });
+    expect(at(patchSent(), 'CmkSecretConfig')).toEqual([]);
+  });
+
   it('removes only the writable member when it moves to a customer-managed secret', async () => {
     wire({ ...base, CmkSecretConfig: LIVE_CMK });
     await update(custom, cmk);
@@ -198,6 +239,109 @@ describe.each(LOCATIONS)('%s', (type, secretKey, secret, base) => {
     expect(at(patch, secretKey)).toEqual([{ op: 'add', path: `/${secretKey}`, value: secret }]);
     expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET);
   });
+});
+
+describe('the name of the secret DataSync just deleted', () => {
+  const [type, secretKey, secret, base] = LOCATIONS[0];
+  const custom: Bag = { ...base, CustomSecretConfig: CUSTOM };
+  const managed: Bag = { ...base, [secretKey]: secret };
+  const HELD =
+    'Invalid request provided: Unable to write secret in Secrets Manager. Reason: DataSync is unable to write secret in secrets manager.';
+
+  /** Answers the first updates with these status messages, then with success. */
+  function wireRefusals(messages: string[], live: Bag): void {
+    wire(live);
+    const answer = send.getMockImplementation()!;
+    const left = [...messages];
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'GetResourceRequestStatusCommand' && left.length > 0
+        ? {
+            ProgressEvent: {
+              OperationStatus: 'FAILED',
+              ErrorCode: 'InvalidRequest',
+              StatusMessage: left.shift(),
+            },
+          }
+        : answer(cmd)
+    );
+  }
+  function run(desired: Bag, previous: Bag, onSleep: () => void = () => undefined) {
+    const provider = new CloudControlProvider();
+    const sleep = vi
+      .spyOn(provider as unknown as { sleep: (ms: number) => Promise<void> }, 'sleep')
+      .mockImplementation(async () => onSleep());
+    const outcome = provider
+      .update('R', ID, type, desired, previous)
+      .then(() => undefined)
+      .catch((error: unknown) => error);
+    return outcome.then((error) => ({
+      error,
+      waited: sleep.mock.calls.reduce((sum, [ms]) => sum + ms, 0),
+      patches: send.mock.calls
+        .map((c) => c[0] as { constructor: { name: string }; input: Record<string, string> })
+        .filter((cmd) => cmd.constructor.name === 'UpdateResourceCommand')
+        .map((cmd) => cmd.input['PatchDocument']!),
+    }));
+  }
+
+  it('re-sends the same patch until the name is free', async () => {
+    wireRefusals([HELD, HELD, HELD], custom);
+    const { error, waited, patches } = await run(managed, custom);
+    expect(error).toBeUndefined();
+    expect(patches).toHaveLength(4);
+    expect(new Set(patches).size).toBe(1);
+    expect(waited).toBeGreaterThanOrEqual(30_000);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(SECRET);
+  });
+
+  it('gives up after one minute in all, however often the fallbacks re-send', async () => {
+    // Members the template leaves out, which the fallbacks drop one send at a time.
+    wireRefusals(Array<string>(40).fill(HELD), { ...custom, ServerPort: 443, ServerProtocol: 'HTTPS' });
+    const { error, waited, patches } = await run(managed, custom);
+    expect(String(error)).toContain('Unable to write secret in Secrets Manager');
+    expect(patches.length).toBeGreaterThan(5);
+    expect(waited).toBeGreaterThanOrEqual(60_000);
+    expect(waited).toBeLessThan(65_000);
+  });
+
+  it('waits only for this refusal, and only when it leaves a customer-managed secret', async () => {
+    wireRefusals(Array<string>(40).fill(HELD), base);
+    const kept = await run({ ...managed, AccessKey: 'other' }, managed);
+    expect(String(kept.error)).toContain('Unable to write secret');
+    expect(kept.waited).toBeLessThan(5_000);
+    wireRefusals(Array<string>(40).fill('Invalid request provided: no.'), custom);
+    const other = await run(managed, custom);
+    expect(String(other.error)).toContain('Invalid request provided: no.');
+    expect(other.waited).toBeLessThan(5_000);
+  });
+
+  it('sends nothing more after Ctrl-C', async () => {
+    beginCommandInterruptScope();
+    // The command's own handler: the watch force-quits when it is the only listener.
+    const command = (): void => undefined;
+    process.on('SIGINT', command);
+    onTestFinished(() => {
+      process.off('SIGINT', command);
+      endCommandInterruptScope();
+      resetInterruptWatchLatch();
+    });
+    wireRefusals(Array<string>(40).fill(HELD), { ...custom, ServerPort: 443 });
+    let pressed = false;
+    const { error, patches } = await run(managed, custom, () => {
+      if (pressed || logged.mock.calls.every(([line]) => !String(line).includes('re-sending'))) return;
+      pressed = true;
+      process.emit('SIGINT');
+    });
+    expect(pressed).toBe(true);
+    expect(isInterruptedWaitError(error)).toBe(true);
+    expect(patches).toHaveLength(1);
+  });
+});
+
+it('names CustomSecretConfig as a way out when only the secret is dropped', () => {
+  expect(
+    ccWriteOnlyRemovalText('R', 'AWS::DataSync::LocationObjectStorage', 'SecretKey').nextStep
+  ).toContain('declare CustomSecretConfig in its place');
 });
 
 describe('the locations that need a DataSync agent to measure', () => {
