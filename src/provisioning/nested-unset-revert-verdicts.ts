@@ -75,7 +75,7 @@ export function nestedUnsetVerdictsFor(
  * provider cannot see the template, so a declared member must stay in that bag.
  */
 export const PROVIDER_CLEARED_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
-  'AWS::ApiGateway::Stage': ['AccessLogSetting', 'Variables'],
+  'AWS::ApiGateway::Stage': ['AccessLogSetting', 'CanarySetting', 'Variables'],
   'AWS::ApiGatewayV2::Integration': ['RequestParameters', 'RequestTemplates', 'ResponseParameters'],
   'AWS::ApiGatewayV2::Route': ['RequestModels', 'RequestParameters'],
   'AWS::ApiGatewayV2::Stage': ['RouteSettings', 'StageVariables'],

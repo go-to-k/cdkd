@@ -94,8 +94,8 @@ function keepDeclared(desired: unknown, live: unknown, declared: unknown): unkno
   if (Array.isArray(desired)) {
     if (!Array.isArray(live) || !Array.isArray(declared)) return desired;
     const names = declared.map((item) => memberOf(item, 'Destination'));
-    // An unresolved name can be any live one.
-    const unresolved = names.some((n) => typeof n !== 'string' || n.includes('{{resolve:'));
+    // An unresolved or masked name can be any live one.
+    const unresolved = names.some((n) => typeof n !== 'string' || /\{\{resolve:|\*\*\*/.test(n));
     const missing = live.filter((item) => {
       const name = memberOf(item, 'Destination');
       return (

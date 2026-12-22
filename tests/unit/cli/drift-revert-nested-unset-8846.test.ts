@@ -493,7 +493,7 @@ describe('every reset-by-value row round-trips', () => {
 
     // Written out: a case taken from the table would leave with its row.
     const cleared = {
-      'AWS::ApiGateway::Stage': ['AccessLogSetting', 'Variables'],
+      'AWS::ApiGateway::Stage': ['AccessLogSetting', 'CanarySetting', 'Variables'],
       'AWS::ApiGatewayV2::Integration': [
         'RequestParameters',
         'RequestTemplates',
@@ -514,16 +514,31 @@ describe('every reset-by-value row round-trips', () => {
       }
     }
 
-    // A declared name still behind a dynamic reference can be any live one.
-    const byReference = pairs('a', '{{resolve:secretsmanager:s:SecretString:h}}');
-    const unresolved = clear(
-      'AWS::ApiGatewayV2::Integration',
-      pairs('a'),
-      pairs('a', 'b'),
-      { ResponseParameters: byReference['ResponseParameters'] },
-      ['ResponseParameters.200.ResponseParameters']
+    // A declared name still behind a dynamic reference, or masked, can be any live one.
+    for (const name of ['append:header.{{resolve:secretsmanager:s:SecretString:h}}', '***']) {
+      const unresolved = clear(
+        'AWS::ApiGatewayV2::Integration',
+        pairs('a'),
+        pairs('a', 'b'),
+        { ResponseParameters: pairs('a', name)['ResponseParameters'] },
+        ['ResponseParameters.200.ResponseParameters']
+      );
+      expect(unresolved.desired['ResponseParameters'], name).toEqual(
+        pairs('a', 'b')['ResponseParameters']
+      );
+    }
+
+    const canary = (overrides: Bag): Bag => ({
+      CanarySetting: { PercentTraffic: 5, StageVariableOverrides: overrides },
+    });
+    const kept = clear(
+      'AWS::ApiGateway::Stage',
+      canary({ a: 'a' }),
+      canary({ a: 'a', b: 'b', oob: 'c' }),
+      canary({ a: 'a', b: 'b' }),
+      ['CanarySetting.StageVariableOverrides.b']
     );
-    expect(unresolved.desired['ResponseParameters']).toEqual(pairs('a', 'b')['ResponseParameters']);
+    expect(kept.desired).toEqual(canary({ a: 'a', b: 'b' }));
 
     const route = (settings: Bag): Bag => ({ RouteSettings: { 'GET /a': settings } });
     const stage = clear(
