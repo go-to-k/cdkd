@@ -142,6 +142,8 @@ removal AWS::KafkaConnect::Connector WorkerConfiguration
 removal AWS::KinesisAnalytics::ApplicationOutput Output
 removal AWS::KinesisAnalyticsV2::ApplicationOutput Output
 removal AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource ReferenceDataSource
+removal AWS::Lambda::EventSourceMapping AmazonManagedKafkaEventSourceConfig
+removal AWS::Lambda::EventSourceMapping SelfManagedKafkaEventSourceConfig
 removal AWS::Lambda::Function AcceleratorConfig
 removal AWS::Lightsail::Instance Location
 removal AWS::Lightsail::Instance State

@@ -19,8 +19,6 @@ export interface RemovalReplacement {
    * non-empty list.
    */
   readonly onlyWhenSet?: true | string;
-  /** Replace only if the removed block declared this member, whatever its value. */
-  readonly onlyWhenMemberDeclared?: string;
   /** Replace only while the desired template leaves this sibling unset. */
   readonly onlyWhileUndeclared?: string;
 }
@@ -110,8 +108,9 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation failed on creating a new domain ("VpcId is required ... for Domain creation"); Cloud Control refused the in-place removal',
     },
   ],
-  // The endpoint identifier is required, so CloudFormation always refuses this replacement
-  // unless the identifier changes too. RDS accepts one member list replacing the other in place.
+  // CloudFormation fails the removal while the required endpoint identifier stays the same.
+  // cfn-verdict: rds-cluster-endpoint-member-removal (dated in scripts/cfn-verdicts.ts, #8006)
+  // One member list replacing the other stays in place: RDS asks only for either list.
   ...(
     [
       ['StaticMembers', 'ExcludedMembers'],
@@ -127,17 +126,6 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation planned a replacement and refused it ("a custom-named resource requires replacing"); Cloud Control refused the in-place removal',
     },
   ]),
-  ...(['AmazonManagedKafkaEventSourceConfig', 'SelfManagedKafkaEventSourceConfig'] as const).map(
-    (prop): [string, RemovalReplacement] => [
-      ['AWS::Lambda::EventSourceMapping', prop].join('#'),
-      {
-        refs: [8875],
-        onlyWhenMemberDeclared: 'ConsumerGroupId',
-        measured:
-          'CloudFormation failed on creating a second mapping ("already exists"); Cloud Control refused the in-place removal of ConsumerGroupId',
-      },
-    ]
-  ),
   [
     'AWS::Wisdom::KnowledgeBase#VectorIngestionConfiguration',
     {
@@ -294,10 +282,6 @@ export function removalMeasuredToReplace(
     isDeclaredList(desiredProperties?.[row.onlyWhileUndeclared])
   ) {
     return false;
-  }
-  if (row.onlyWhenMemberDeclared !== undefined) {
-    const member = memberOf(oldValue, row.onlyWhenMemberDeclared);
-    return member !== undefined && member !== null;
   }
   if (row.onlyWhenSet === undefined) return true;
   if (row.onlyWhenSet === true) return isSet(oldValue);

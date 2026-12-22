@@ -2,6 +2,7 @@ import {
   alternateNamePropertiesFor,
   explicitNamePropertyFor,
 } from '../../../provisioning/resource-name.js';
+import { findTopLevelRequiredViolation } from '../../../provisioning/top-level-required.js';
 import { reverseReplacementNameKeyKind } from '../../replacement-name-holder/holder-probe.js';
 import { CASE_INSENSITIVE_NAME_TYPES } from '../../replacement-name-holder/name-keys.js';
 import type { PropertyChange } from '../../../types/state.js';
@@ -131,6 +132,16 @@ export function keptDeclaredName(
       !(n.scope ?? []).some((s) => moved([s]))
   );
   return kept?.name.join('.');
+}
+
+/** `change X or remove it`, without the removal where the schema requires the name. */
+export function nameChangeAdvice(
+  resourceType: string,
+  name: string
+): 'change' | 'change or remove' {
+  const top = name.split('.')[0]!;
+  const required = findTopLevelRequiredViolation(resourceType, {}, undefined)?.missing ?? [];
+  return required.includes(top) ? 'change' : 'change or remove';
 }
 
 export function replaceFreesKeptName(resourceType: string): boolean {

@@ -228,9 +228,7 @@ describe('removal arm of the replacement decision (go-to-k/cdkd#8079)', () => {
       else {
         const set = evidence.onlyWhenSet;
         // A set value is a true flag or a non-empty list; either shape may replace.
-        const member = evidence.onlyWhenMemberDeclared;
         const leaves =
-          member !== undefined ? [{ [member]: 'a' }] :
           set === true ? [true, ['a']] : set !== undefined ? [{ [set]: true }, { [set]: ['a'] }] : [evidence.onlyWhenEnabled ? true : 'a'];
         const verdicts = await Promise.all(leaves.map((leaf) => verdict(type, key, { [key]: nest(path.slice(1), leaf) }, {})));
         expect(verdicts.includes(true), row).toBe(true);

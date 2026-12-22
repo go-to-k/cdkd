@@ -29,6 +29,7 @@ LOGICAL_ID="Domain"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+DEPLOY_STARTED=""
 DEPLOY_LOG="$(mktemp -t esrr-deploy.XXXXXX)"
 DOMAINS_SEEN=""
 
@@ -39,7 +40,7 @@ cleanup() {
   local rc=$?
   echo "==> Cleanup (errors tolerated)"
   set +e
-  if [ -x "${LOCAL_DIST}" ]; then
+  if [ -n "${DEPLOY_STARTED}" ] && [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
   fi
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
@@ -80,6 +81,7 @@ run_deploy() { # usage: run_deploy <CDKD_TEST_UPDATE value> [extra flags...]; se
   set -e
 }
 
+DEPLOY_STARTED=1
 echo "==> Step 1: deploy the domain with node-to-node encryption on (SLOW, ~15-20 min)"
 run_deploy ""
 if [ "${RC}" -ne 0 ]; then

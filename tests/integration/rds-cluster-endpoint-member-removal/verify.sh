@@ -30,6 +30,7 @@ FIXTURE_TAG="rds-cluster-endpoint-member-removal"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+DEPLOY_STARTED=""
 DEPLOY_LOG="$(mktemp -t rdsep-deploy.XXXXXX)"
 CLUSTER=""
 
@@ -40,7 +41,7 @@ cleanup() {
   local rc=$?
   echo "==> Cleanup (errors tolerated)"
   set +e
-  if [ -x "${LOCAL_DIST}" ]; then
+  if [ -n "${DEPLOY_STARTED}" ] && [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
   fi
   rm -f "${DEPLOY_LOG}" 2>/dev/null || true
@@ -107,6 +108,22 @@ must_deploy() { # usage: must_deploy <what> <CDKD_TEST_UPDATE value> [extra flag
   fi
 }
 
+must_refuse_removal() { # usage: must_refuse_removal <the list the endpoint holds now>
+  run_deploy none
+  if [ "${RC}" -eq 0 ]; then
+    echo "FAIL: the $1 removal deployed under the same identifier" >&2
+    exit 1
+  fi
+  if ! grep -qF "the template declares DBClusterEndpointIdentifier" "${DEPLOY_LOG}"; then
+    echo "FAIL: the refusal does not name DBClusterEndpointIdentifier (pre-fix: NotUpdatable in place)" >&2
+    tail -30 "${DEPLOY_LOG}" >&2
+    exit 1
+  fi
+  [ "$(members cdkd-integ-8875-a "$1")" = "1" ] || { echo "FAIL: the refused deploy changed the endpoint" >&2; exit 1; }
+  echo "    OK: refused at the plan, endpoint untouched"
+}
+
+DEPLOY_STARTED=1
 echo "==> Step 1: deploy the endpoint with StaticMembers (~10 min)"
 must_deploy "step 1 deploy" ""
 OLD_ARN="$(record_field '.physicalId')"
@@ -116,6 +133,9 @@ CLUSTER="$(LOGICAL_ID=Cluster; record_field '.physicalId')"
 [ "$(members cdkd-integ-8875-a StaticMembers)" = "1" ] || { echo "FAIL: the endpoint lacks its static member" >&2; exit 1; }
 echo "    OK: endpoint created with one static member"
 
+echo "==> Step 1b (#8875): removing StaticMembers is a replacement the kept identifier blocks"
+must_refuse_removal StaticMembers
+
 echo "==> Step 2 (#8875): ExcludedMembers in place of StaticMembers updates the endpoint in place"
 must_deploy "the member list swap" swap
 [ "$(record_field '.physicalId')" = "${OLD_ARN}" ] || { echo "FAIL: the swap replaced the endpoint" >&2; exit 1; }
@@ -123,19 +143,8 @@ must_deploy "the member list swap" swap
 [ "$(members cdkd-integ-8875-a StaticMembers)" = "0" ] || { echo "FAIL: the endpoint kept its static member" >&2; exit 1; }
 echo "    OK: swapped in place"
 
-echo "==> Step 3 (#8875): removing the list is a replacement the kept identifier blocks"
-run_deploy none
-if [ "${RC}" -eq 0 ]; then
-  echo "FAIL: the removal deployed under the same identifier" >&2
-  exit 1
-fi
-if ! grep -qF "the template declares DBClusterEndpointIdentifier" "${DEPLOY_LOG}"; then
-  echo "FAIL: the refusal does not name DBClusterEndpointIdentifier (pre-fix: NotUpdatable in place)" >&2
-  tail -30 "${DEPLOY_LOG}" >&2
-  exit 1
-fi
-[ "$(members cdkd-integ-8875-a ExcludedMembers)" = "1" ] || { echo "FAIL: the refused deploy changed the endpoint" >&2; exit 1; }
-echo "    OK: refused at the plan, endpoint untouched"
+echo "==> Step 3 (#8875): removing ExcludedMembers is refused as well"
+must_refuse_removal ExcludedMembers
 
 echo "==> Step 4 (#8875): a new identifier lets the replacement through"
 must_deploy "the renamed replacement" none-renamed --force-stateful-recreation

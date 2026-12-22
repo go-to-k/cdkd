@@ -63,7 +63,6 @@ const replaces = async (
 
 const ES = 'AWS::Elasticsearch::Domain';
 const ENDPOINT = 'AWS::RDS::DBClusterEndpoint';
-const ESM = 'AWS::Lambda::EventSourceMapping';
 const KB = 'AWS::Wisdom::KnowledgeBase';
 const RULE = 'AWS::Route53Resolver::ResolverRule';
 const SM = 'AWS::SageMaker::Domain';
@@ -83,8 +82,6 @@ const REPLACED: ReadonlyArray<readonly [string, string, unknown, Bag]> = [
   [SM, 'VpcId', 'vpc-1', { DomainName: 'd' }],
   [ENDPOINT, 'StaticMembers', ['i-1'], named],
   [ENDPOINT, 'ExcludedMembers', ['i-1'], named],
-  [ESM, 'SelfManagedKafkaEventSourceConfig', { ConsumerGroupId: 'g' }, { FunctionName: 'f' }],
-  [ESM, 'AmazonManagedKafkaEventSourceConfig', { ConsumerGroupId: 'g' }, { FunctionName: 'f' }],
   [KB, 'VectorIngestionConfiguration', { ChunkingConfiguration: {} }, { Name: 'kb' }],
 ];
 
@@ -98,7 +95,6 @@ describe('removals CloudFormation answers with a replacement (go-to-k/cdkd#8875)
     [ES, 'EncryptionAtRestOptions', {}],
     [ES, 'VPCOptions', { SubnetIds: [] }],
     [ENDPOINT, 'StaticMembers', []],
-    [ESM, 'SelfManagedKafkaEventSourceConfig', { SchemaRegistryConfig: { EventRecordFormat: 'JSON' } }],
   ])('%s: removing %s %j, which left the setting unset, stays in place', async (type, key, value) => {
     expect(await replaces(type, key, { [key]: value }, {})).toBe(false);
   });
@@ -170,8 +166,8 @@ async function refusal(
 }
 
 describe('the stateful guard on each new rule', () => {
-  // A resolver rule and an event source mapping hold no data of their own.
-  const STATELESS = new Set([RULE, ESM]);
+  // A resolver rule holds no data of its own.
+  const STATELESS = new Set([RULE]);
 
   it.each(REPLACED)('%s: removing %s %j', async (type, key, value, rest) => {
     const before = { ...rest, [key]: value };
@@ -189,10 +185,19 @@ describe('the stateful guard on each new rule', () => {
   it('a named endpoint is told to change its identifier, as CloudFormation asks', async () => {
     const message = await refusal(ENDPOINT, { ...named, StaticMembers: ['i-1'] }, named);
     expect(message).toContain('the template declares DBClusterEndpointIdentifier');
+    expect(message).toContain('To replace it, change DBClusterEndpointIdentifier as well');
     expect(message).toContain('--force-stateful-recreation alone cannot replace it');
     const renamed = { ...named, DBClusterEndpointIdentifier: 'ep2' };
     const other = await refusal(ENDPOINT, { ...named, StaticMembers: ['i-1'] }, renamed);
     expect(other).not.toContain('alone cannot replace it');
+  });
+
+  it('a kept knowledge base name is named in the refusal', async () => {
+    const KB = 'AWS::Wisdom::KnowledgeBase';
+    const kept = { Name: 'kb', KnowledgeBaseType: 'MANAGED' };
+    const message = await refusal(KB, { ...kept, VectorIngestionConfiguration: { ChunkingConfiguration: {} } }, kept);
+    expect(message).toContain('the template declares Name');
+    expect(message).toContain('To replace it, change Name as well');
   });
 
   it('an endpoint has no generated name: its identifier is required', () => {

@@ -29,6 +29,7 @@ import type {
   StackState,
 } from '../../../src/types/state.js';
 import { refuseStatefulReplaceResourceTargets } from '../../../src/deployment/replace-resource-targets.js';
+import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const fixture = (name: string): Record<string, unknown> =>
@@ -187,7 +188,11 @@ describe('every stateful type x {named, unnamed, renamed}', () => {
     if (message!.includes('it replaces only when the name changes too')) return;
     expect(message).toContain(NAMED_ARM);
     expect(message).toContain(`declares ${property}`);
-    expect(message).toContain(`Change or remove ${property} as well`);
+    // A name the schema requires cannot be removed.
+    const required = findTopLevelRequiredViolation(resourceType, {}, undefined)?.missing ?? [];
+    expect(message).toContain(
+      `To replace it, ${required.includes(property) ? 'change' : 'change or remove'} ${property} as well`
+    );
     expect(message).not.toContain(BARE_FLAG);
   });
 

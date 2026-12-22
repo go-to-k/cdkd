@@ -1,7 +1,7 @@
 /**
  * go-to-k/cdkd#8875 (recurrence of #8709): cdkd sent an in-place update for a removal
  * CloudFormation answers with a replacement. Every property the generated sources say may replace
- * has a measured verdict, or a line in the unmeasured baseline. A baseline line is never a
+ * has a recorded verdict, or a line in the unmeasured baseline. A baseline line is never a
  * replacement rule: a wrong replacement destroys data.
  */
 import { describe, it, expect } from 'vite-plus/test';
@@ -27,15 +27,30 @@ import {
 
 const registry = new ReplacementRulesRegistry();
 
+/**
+ * Members judged together with a parent that is not always replaced. Pinned one by one, so a new
+ * member the schema adds is open until someone judges it.
+ */
+const JUDGED_WITH_PARENT = new Set(
+  Object.entries({
+    'AWS::AppSync::GraphQLApi#LambdaAuthorizerConfig':
+      'AuthorizerResultTtlInSeconds AuthorizerUri IdentityValidationExpression',
+    'AWS::AppSync::GraphQLApi#OpenIDConnectConfig': 'AuthTTL ClientId IatTTL Issuer',
+    'AWS::AppSync::GraphQLApi#UserPoolConfig': 'AppIdClientRegex AwsRegion DefaultAction UserPoolId',
+    'AWS::Batch::ComputeEnvironment#ComputeResources':
+      'AllocationStrategy BidPercentage Ec2Configuration Ec2KeyPair ImageId InstanceRole InstanceTypes LaunchTemplate PlacementGroup SecurityGroupIds Subnets Tags Type',
+  }).flatMap(([parent, members]) => members.split(' ').map((m) => `${parent}.${m}`))
+);
+
 function changeDecided({ type, path }: ReplacementGapRow): boolean {
-  const top = path.split('.')[0]!;
-  if (registry.isClassified(type, top)) return true;
-  if (PROVIDER_REPLACEMENT_PLANNERS.get(type)?.properties.includes(top)) return true;
   const key = `${type}#${path}`;
-  // A parent's verdict judged the member too; a member's verdict does not judge its parent.
-  const chain = path.split('.').map((_, i, all) => `${type}#${all.slice(0, i + 1).join('.')}`);
+  const top = path.split('.')[0]!;
   return (
-    chain.some((k) => REPLACEMENT_EVIDENCE.has(k)) ||
+    JUDGED_WITH_PARENT.has(key) ||
+    registry.isClassified(type, path) ||
+    registry.requiresReplacement(type, top, undefined, undefined) ||
+    PROVIDER_REPLACEMENT_PLANNERS.get(type)?.properties.includes(path) === true ||
+    REPLACEMENT_EVIDENCE.has(key) ||
     UNMEASURED_SPEC_REPLACEMENT_CANDIDATES.has(key) ||
     UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES.has(key)
   );
@@ -67,7 +82,7 @@ describe('replacement candidates with no verdict (go-to-k/cdkd#8875)', () => {
     expect(keys.has('removal AWS::CloudFront::KeyValueStore ImportSource')).toBe(true);
   });
 
-  it('every candidate is measured or named in the baseline, and the baseline names nothing else', () => {
+  it('every candidate has a verdict or is named in the baseline, and the baseline names nothing else', () => {
     const open = new Set(rows.filter((row) => !decided(row)).map(renderGapRow));
     const listed = new Set(baseline);
     expect(
@@ -79,6 +94,14 @@ describe('replacement candidates with no verdict (go-to-k/cdkd#8875)', () => {
       `measured, or no longer a candidate: drop the line from ${REPLACEMENT_GAP_BASELINE}`
     ).toEqual([]);
     expect(baseline).toEqual([...open].sort());
+  });
+
+  it('a new member under a parent judged in place or conditionally is open', () => {
+    const change = (type: string, path: string) => changeDecided({ arm: 'change', type, path });
+    expect(change('AWS::Batch::ComputeEnvironment', 'ComputeResources.Type')).toBe(true);
+    expect(change('AWS::Batch::ComputeEnvironment', 'ComputeResources.MaxvCpus')).toBe(false);
+    const candidates = new Set(rows.map((r) => `${r.type}#${r.path}`));
+    expect([...JUDGED_WITH_PARENT].filter((key) => !candidates.has(key))).toEqual([]);
   });
 
   it('derives both arms, and neither for a path the schema already makes create-only', () => {
