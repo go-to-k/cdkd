@@ -1,6 +1,9 @@
-import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
+import {
+  CREATE_ONLY_CREDENTIAL_ATTRIBUTES,
+  createOnlyCredentialAttributesOf,
+} from '../../provisioning/create-only-credential-attributes.js';
 import type { ResourceState, StackState } from '../../types/state.js';
-import { carriesSecretMask } from './mask-only.js';
+import { holdsMaskLeaf } from './recorded-secrecy.js';
 import { SECRET_MASK } from './pairs.js';
 import { MIN_NEEDLE_LENGTH } from './rules.js';
 
@@ -32,6 +35,67 @@ export function resetCreateOnlyCredentialNeedles(): void {
   spellingsCache = undefined;
 }
 
+/**
+ * A whole-state walk masks every leaf CONTAINING a needle (`resourceType`,
+ * `stackName` included), so a needle must be long enough never to occur by
+ * chance: a real `SecretAccessKey` is 40 characters; a short value (an
+ * emulator's, a hand edit) is not treated as one.
+ */
+const CREDENTIAL_NEEDLE_FLOOR = Math.max(MIN_NEEDLE_LENGTH, 16);
+
+const CREDENTIAL_TYPES: readonly string[] = Object.keys(CREATE_ONLY_CREDENTIAL_ATTRIBUTES);
+
+/**
+ * The cheap gate every entry point takes first, so a process that never met a
+ * create-only credential pays no walk on an ordinary deploy (performance: a
+ * journal or state write must not grow a deep walk per write). Text: a needle
+ * is known, or the body names a credential type. A state: a needle is known,
+ * or a record of a container (`resources`, `orphans`, `supersededResources`)
+ * or `node` itself is of a credential type; any other shape is walked.
+ */
+export function mayCarryCreateOnlyCredentialText(text: string): boolean {
+  return needles.size > 0 || CREDENTIAL_TYPES.some((type) => text.includes(type));
+}
+
+function isCredentialTyped(record: unknown): boolean {
+  if (record === null || typeof record !== 'object') return false;
+  const type = (record as { resourceType?: unknown }).resourceType;
+  return typeof type === 'string' && createOnlyCredentialAttributesOf(type).length > 0;
+}
+
+/** The record containers of a state body: a map of records, then lists of `{ state }` entries. */
+const RECORD_MAP_KEY = 'resources';
+const RECORD_LIST_KEYS = ['orphans', 'supersededResources'] as const;
+
+function mayHoldCreateOnlyCredential(node: unknown): boolean {
+  if (needles.size > 0) return true;
+  if (node === null || typeof node !== 'object') return false;
+  if (isCredentialTyped(node)) return true;
+  const containers = node as Record<string, unknown>;
+  const map = containers[RECORD_MAP_KEY];
+  const lists = RECORD_LIST_KEYS.map((key) => containers[key]);
+  // Not a state body (a journal, a record list): walk it.
+  if (map === undefined && lists.every((list) => list === undefined)) return true;
+  // Fail closed: a container of a shape this gate cannot read is walked.
+  if (map !== undefined && (map === null || typeof map !== 'object' || Array.isArray(map))) {
+    return true;
+  }
+  if (lists.some((list) => list !== undefined && !Array.isArray(list))) return true;
+  if (map !== undefined && Object.values(map as Record<string, unknown>).some(isCredentialTyped)) {
+    return true;
+  }
+  return lists.some(
+    (list) =>
+      Array.isArray(list) &&
+      list.some(
+        (entry) =>
+          entry === null ||
+          typeof entry !== 'object' ||
+          isCredentialTyped((entry as { state?: unknown }).state)
+      )
+  );
+}
+
 /** The plaintext create-only credentials held in records under `node`. */
 function plaintextCredentialsIn(node: unknown): Set<string> {
   const found = new Set<string>();
@@ -53,8 +117,8 @@ function plaintextCredentialsIn(node: unknown): Set<string> {
         const attr = Object.hasOwn(record.attributes, name) ? record.attributes[name] : undefined;
         if (
           typeof attr === 'string' &&
-          attr.length >= MIN_NEEDLE_LENGTH &&
-          !carriesSecretMask(attr)
+          attr.length >= CREDENTIAL_NEEDLE_FLOOR &&
+          !holdsMaskLeaf(attr)
         ) {
           found.add(attr);
         }
@@ -73,6 +137,7 @@ function plaintextCredentialsIn(node: unknown): Set<string> {
  * segment's `previousState` and a bare record all feed it alike.
  */
 export function noteCreateOnlyCredentials(node: unknown): void {
+  if (!mayHoldCreateOnlyCredential(node)) return;
   for (const value of plaintextCredentialsIn(node)) {
     if (!needles.has(value)) {
       needles.add(value);
@@ -87,6 +152,7 @@ export function noteCreateOnlyCredentials(node: unknown): void {
  * nothing else to write (the migration). Notes what it finds.
  */
 export function holdsPlaintextCreateOnlyCredential(node: unknown): boolean {
+  if (!mayHoldCreateOnlyCredential(node)) return false;
   const found = plaintextCredentialsIn(node);
   noteCreateOnlyCredentials(node);
   return found.size > 0;
@@ -114,7 +180,7 @@ function base64Cores(value: string): string[] {
       Math.ceil((8 * pad) / 6),
       Math.floor((8 * (pad + bytes.length)) / 6)
     );
-    if (core.length >= MIN_NEEDLE_LENGTH) out.push(core);
+    if (core.length >= CREDENTIAL_NEEDLE_FLOOR) out.push(core);
   }
   return out;
 }
@@ -173,6 +239,7 @@ export function maskCreateOnlyCredentialValues<T>(node: T): T {
  * `saveState`, and any writer holding an object rather than text.
  */
 export function noteAndMaskCreateOnlyCredentials<T>(node: T): T {
+  if (!mayHoldCreateOnlyCredential(node)) return node;
   noteCreateOnlyCredentials(node);
   return maskCreateOnlyCredentialValues(node);
 }
@@ -184,6 +251,7 @@ export function noteAndMaskCreateOnlyCredentials<T>(node: T): T {
  * `body` itself when nothing matched.
  */
 export function maskCreateOnlyCredentialText(body: string): string {
+  if (!mayCarryCreateOnlyCredentialText(body)) return body;
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -207,6 +275,7 @@ export function maskCreateOnlyCredentialCopies<S extends Partial<StackState>>(
   sources: Readonly<Record<string, ResourceState>>,
   state: S
 ): S {
-  noteCreateOnlyCredentials(sources);
+  if (Object.values(sources).some(isCredentialTyped))
+    noteCreateOnlyCredentials({ resources: sources });
   return noteAndMaskCreateOnlyCredentials(state);
 }

@@ -461,14 +461,15 @@ export async function saveState(
   const { minReaderVersion: _minReaderVersion, ...stateFields } = state;
   // go-to-k/cdkd#8832: every state write masks the create-only credentials
   // this process has seen (noted from this body too: a legacy record).
-  const body: StackState = noteAndMaskCreateOnlyCredentials({
+  const unmasked: StackState = {
     ...stateFields,
     ...stackInstanceIdCarriedFrom(state),
     // go-to-k/cdkd#6146 / #6824: 17 only for NoEcho value MACs, 18 only for a version attestation.
     version: stateSchemaVersionFor(state),
     stackName,
     region,
-  });
+  };
+  const body = noteAndMaskCreateOnlyCredentials(unmasked);
   const ownWriteSlot = ownStateWriteSlot(this.config.bucket, newKey);
   let bodySent: string | undefined;
 

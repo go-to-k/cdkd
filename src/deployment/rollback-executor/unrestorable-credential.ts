@@ -2,8 +2,8 @@
  * go-to-k/cdkd#8832: a revert that cannot give a reader back a credential
  * the rollback is about to discard.
  *
- * A record holds a `NoEcho` attribute (an `AWS::IAM::AccessKey`'s
- * `SecretAccessKey`, a custom resource's `NoEcho` response) only as `***`, in
+ * A record holds a create-only credential (an `AWS::IAM::AccessKey`'s
+ * `SecretAccessKey`) only as `***`, in
  * its own `attributes` and at every reader's `noEchoLeaves` coordinate. A
  * reader revert fills such a leaf from an AWS readback
  * (`substituteMarkedNoEchoLeaves`), and AWS holds what the failed deploy
@@ -33,13 +33,15 @@ import type { CompletedOperation, RollbackExecutorContext } from './types.js';
 
 export const ROLLBACK_CREDENTIAL_UNRESTORABLE = 'ROLLBACK_CREDENTIAL_UNRESTORABLE';
 
+/**
+ * A create-only credential producer only (by type: in process the forward's
+ * record carries `noEchoAttributeNames` only once a save positioned it). A
+ * custom resource's `NoEcho` response is NOT counted: its copy being
+ * discarded does not void a value a reader holds, and counting it refused
+ * unrelated readers whose masked leaf came from a `NoEcho` parameter.
+ */
 function declaresNoEchoAttribute(record: ResourceState | undefined): boolean {
-  if (record === undefined) return false;
-  // By type too: in process the forward's record carries the field only once
-  // a save positioned it.
-  if (createOnlyCredentialAttributesOf(record.resourceType).length > 0) return true;
-  const field = (record as { noEchoAttributeNames?: unknown }).noEchoAttributeNames;
-  return Array.isArray(field) && field.some((name) => typeof name === 'string');
+  return record !== undefined && createOnlyCredentialAttributesOf(record.resourceType).length > 0;
 }
 
 /**

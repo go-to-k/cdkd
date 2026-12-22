@@ -167,6 +167,32 @@ describe('cdkd scrub masks every legacy copy of a create-only credential (go-to-
     expect(saved.orphans?.[0]?.state.physicalId).toBe('arn:fake:g');
   });
 
+  it('hands the exports-index repair the outputs as the save writes them, so the entry converges onto the mask', async () => {
+    // An output fed by another record's legacy copy: its template value reads
+    // no secret, so only the backend's needle set masks it.
+    const state = legacyState();
+    (state.resources['Inst'] as ResourceState).attributes = { Tag: `x=${OLD}` };
+    state.outputs = { Tag: `x=${OLD}` };
+    s3.objects.set(backend.getStateKey(STACK, REGION), {
+      body: JSON.stringify(state, null, 2),
+      etag: 901,
+      lastModified: 1,
+    });
+    const tagged = {
+      ...template,
+      Outputs: { Tag: { Value: { 'Fn::GetAtt': ['Inst', 'Tag'] } } },
+    };
+    const result = await scrubStack(
+      { stackName: STACK, template: tagged } as never,
+      REGION,
+      backend,
+      lock as never,
+      { dryRun: false, logger: logger as never }
+    );
+    const outputs = (result as unknown as { outputs?: Record<string, unknown> }).outputs ?? {};
+    expect(outputs['Tag']).toBe('***');
+  });
+
   it('later scrubs converge: the next positions the masked leaves, then the record is clean', async () => {
     // The first scrub masks each copy WHOLE; the next one, seeing the key
     // masked, records the positional form (`noEchoLeaves`) as it does for any

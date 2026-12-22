@@ -11,7 +11,7 @@ import {
   maskedPropertyFingerprintsOf,
   maskedPropertyInputFingerprintsOf,
 } from './masked-property-fingerprints.js';
-import { carriesSecretMask } from './secret-redaction/mask-only.js';
+import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import type { RedactedAttributeRead } from './intrinsic-resolver/context/refusals.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 
@@ -234,7 +234,7 @@ function producerHoldsOnlyMask(
   if (input.recreateTargets?.has(site.producer) === true) return false;
   if (updateReplacesForCertain(producerChange, record.resourceType)) return false;
   const recorded = record.attributes?.[site.attribute];
-  return recorded === undefined || carriesSecretMask(recorded);
+  return recorded === undefined || holdsMaskLeaf(recorded);
 }
 
 /**
@@ -275,7 +275,7 @@ function readerUpdateLeavesUnsent(args: {
   }
   if (rows.some((pc) => topLevelKeyOf(pc.path) === unsentKey)) return false;
   const recorded = record.properties?.[unsentKey];
-  if (recorded === undefined || !carriesSecretMask(recorded)) return false;
+  if (recorded === undefined || !holdsMaskLeaf(recorded)) return false;
   return (
     maskedPropertyFingerprintsOf(record).has(unsentKey) &&
     maskedPropertyInputFingerprintsOf(record).has(unsentKey)
@@ -426,7 +426,8 @@ function credentialReadSites(
           (s) =>
             s.producer === producer &&
             s.attribute === name &&
-            s.path.join('\u0000') === path.join('\u0000')
+            s.path.length === path.length &&
+            s.path.every((segment, i) => segment === path[i])
         )
       ) {
         continue;

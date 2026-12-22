@@ -863,11 +863,11 @@ secret_current_version() {
 # The checks after a deploy that must leave the secret's value alone.
 assert_secret_unchanged() { # usage: assert_secret_unchanged <label> <version id before>
   local now value
-  now=$(secret_current_version)
+  now=$(secret_current_version) || return 1
   [ -n "${now}" ] && [ "${now}" = "$2" ] ||
     { echo "FAIL: $1: the secret's AWSCURRENT version moved (${2} -> ${now:-none}), so SecretString was sent" >&2; exit 1; }
   value=$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" \
-    --region "${REGION}" --query 'SecretString' --output text)
+    --region "${REGION}" --query 'SecretString' --output text) || return 1
   [ "${value}" = "${SECRET_VALUE_ROT}" ] ||
     { echo "FAIL: $1: the secret's value changed (values withheld)" >&2; exit 1; }
 }

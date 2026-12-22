@@ -263,6 +263,114 @@ describe('DeployEngine - a reader UPDATE of a masked access key secret (#8832)',
     expect(JSON.stringify(lastSave())).not.toContain(SECRET);
   });
 
+  it('rolls an allowed Description-only UPDATE back without SecretString when a later resource fails', async () => {
+    const saved = await createDeploy(secretProps(getAtt));
+    stateBackend['getState']!.mockResolvedValue({ state: saved, etag: 'etag-1' });
+    stateBackend['saveState']!.mockClear();
+    smSend.mockClear();
+    const late = {
+      create: vi.fn().mockRejectedValue(new Error('Late create rejected')),
+      update: vi.fn(),
+      delete: vi.fn().mockResolvedValue(undefined),
+      getAttribute: vi.fn(),
+      readCurrentState: vi.fn().mockResolvedValue(undefined),
+    };
+    const props = secretProps(getAtt, { Description: 'd2' });
+    const keyRecord = saved.resources['Key'] as ResourceState;
+    const secretRecord = saved.resources['Secret'] as ResourceState;
+    diffCalculator['calculateDiff']!.mockResolvedValue(
+      new Map<string, ResourceChange>([
+        [
+          'Key',
+          {
+            logicalId: 'Key',
+            changeType: 'NO_CHANGE',
+            resourceType: 'AWS::IAM::AccessKey',
+            desiredProperties: KEY_PROPS,
+            currentProperties: keyRecord.properties,
+          },
+        ],
+        [
+          'Secret',
+          {
+            logicalId: 'Secret',
+            changeType: 'UPDATE',
+            resourceType: 'AWS::SecretsManager::Secret',
+            desiredProperties: props,
+            currentProperties: secretRecord.properties,
+            propertyChanges: [descriptionRow],
+          },
+        ],
+        [
+          'Late',
+          {
+            logicalId: 'Late',
+            changeType: 'CREATE',
+            resourceType: 'AWS::SNS::Topic',
+            desiredProperties: {},
+          },
+        ],
+      ])
+    );
+    const registry = {
+      getProvider: vi
+        .fn()
+        .mockImplementation((type: string) =>
+          type === 'AWS::SecretsManager::Secret'
+            ? secretProvider
+            : type === 'AWS::SNS::Topic'
+              ? late
+              : keyProvider
+        ),
+      getProviderFor: vi.fn().mockImplementation((input: { resourceType: string }) => ({
+        provider:
+          input.resourceType === 'AWS::SecretsManager::Secret'
+            ? secretProvider
+            : input.resourceType === 'AWS::SNS::Topic'
+              ? late
+              : keyProvider,
+        provisionedBy: 'sdk',
+      })),
+      getRegisteredTypes: vi.fn().mockReturnValue([]),
+      validateResourceTypes: vi.fn(),
+      validateResourceProperties: vi.fn(),
+    };
+    const engine = new DeployEngine(
+      stateBackend as never,
+      {
+        acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        releaseLock: vi.fn().mockResolvedValue(undefined),
+      } as never,
+      {
+        buildGraph: vi.fn().mockReturnValue({}),
+        getExecutionLevels: vi.fn().mockReturnValue([['Key'], ['Secret'], ['Late']]),
+        getDirectDependencies: vi
+          .fn()
+          .mockImplementation((_dag: unknown, id: string) =>
+            id === 'Secret' ? ['Key'] : id === 'Late' ? ['Secret'] : []
+          ),
+      } as never,
+      diffCalculator as never,
+      registry as never,
+      { dryRun: false },
+      'us-east-1'
+    );
+    const t = template(props);
+    t.Resources['Late'] = { Type: 'AWS::SNS::Topic', Properties: {} };
+    const failure = await engine.deploy(STACK, t).then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    expect(failure).toBeDefined();
+    const updates = commandsSent().filter((c) => c.name === 'UpdateSecretCommand');
+    // The forward update (d2) and its rollback (d1), neither sending SecretString.
+    expect(updates.map((u) => u.input['Description'])).toEqual(['d2', 'd1']);
+    for (const u of updates) expect(u.input).not.toHaveProperty('SecretString');
+    for (const call of smSend.mock.calls) expect(JSON.stringify(call[0])).not.toContain('***');
+    expect(lastSave().resources['Secret']!.properties['Description']).toBe('d1');
+    expect(JSON.stringify(lastSave())).not.toContain(SECRET);
+  });
+
   it('allows a Tags-only UPDATE: the tags go out, no SecretString', async () => {
     const saved = await createDeploy(secretProps(getAtt));
     liveTags = [{ Key: 'team', Value: 'a' }];

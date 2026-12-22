@@ -60,6 +60,8 @@ import { withGuardReadRetry } from '../guard-read-retry.js';
  */
 
 /** How long one readback may take before the op refuses as `read-failed`. */
+
+const SECRETS_MANAGER_SECRET_TYPE = 'AWS::SecretsManager::Secret';
 export const NOECHO_REPLAY_READBACK_TIMEOUT_MS = 30_000;
 
 /** What {@link substituteMarkedNoEchoLeaves} returns. */
@@ -362,6 +364,27 @@ export async function substituteMarkedNoEchoLeaves(input: {
     baseline.resourceType === NESTED_STACK_TYPE &&
     live.provisionedBy !== 'cc-api' &&
     !routedVia.includes('cc-api')
+  ) {
+    return { ...identity, inert: pending };
+  }
+  // go-to-k/cdkd#8832: a Secrets Manager secret whose whole `SecretString`
+  // was masked before AND after the forward update (an allowed Description /
+  // Tags change of a create-only credential's reader) never changed it, and
+  // its SDK provider sends no `SecretString` equal to the previous one. AWS
+  // cannot read it back (`DescribeSecret` omits it), so the mask is inert
+  // here, as the forward's unsent leaf was. Never on a Cloud Control route,
+  // which would send it.
+  if (
+    live.resourceType === SECRETS_MANAGER_SECRET_TYPE &&
+    baseline.resourceType === SECRETS_MANAGER_SECRET_TYPE &&
+    live.provisionedBy !== 'cc-api' &&
+    !routedVia.includes('cc-api') &&
+    pending.length === 1 &&
+    pending[0]!.length === 1 &&
+    pending[0]![0] === 'SecretString' &&
+    holdsMaskLeaf(valueAtCoordinate(live.properties, ['SecretString'])) &&
+    valueAtCoordinate(live.properties, ['SecretString']) ===
+      valueAtCoordinate(desired, ['SecretString'])
   ) {
     return { ...identity, inert: pending };
   }

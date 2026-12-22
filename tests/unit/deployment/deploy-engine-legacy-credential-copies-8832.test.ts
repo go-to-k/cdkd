@@ -13,6 +13,7 @@ import { PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { EXPORT_INDEX_VERSION, ExportIndexStore } from '../../../src/state/export-index-store.js';
 import { resetCreateOnlyCredentialNeedles } from '../../../src/deployment/secret-redaction/create-only-credential-copies.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
@@ -170,7 +171,7 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
     };
   });
 
-  function engine(opts: Record<string, unknown> = {}): DeployEngine {
+  function engine(opts: Record<string, unknown> = {}, index?: ExportIndexStore): DeployEngine {
     return new DeployEngine(
       backend,
       {
@@ -193,7 +194,8 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
         validateResourceProperties: vi.fn(),
       } as never,
       { dryRun: false, ...opts },
-      REGION
+      REGION,
+      index
     );
   }
 
@@ -231,6 +233,66 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
     expect(saved.resources['Secret']!.properties['Name']).toBe('k');
     expect(JSON.stringify(result)).not.toContain(OLD);
     for (const s of spellings(OLD)) expect(JSON.stringify(result.outputs ?? {})).not.toContain(s);
+  });
+
+  it('an unchanged template also masks the exports index entry an older cdkd published in the clear', async () => {
+    // An output another record's legacy copy feeds resolves to the value the
+    // record already holds, so the outputs bag is unchanged and only the
+    // plaintext-credential check makes the no-change path republish the index.
+    const exported = {
+      ...template(),
+      Outputs: { Tag: { Value: { 'Fn::GetAtt': ['Inst', 'Tag'] }, Export: { Name: 'inst-tag' } } },
+    } as unknown as CloudFormationTemplate;
+    s3.objects.set(backend.getStateKey(STACK, REGION), {
+      body: JSON.stringify(
+        {
+          ...legacyState(),
+          resources: {
+            ...legacyState().resources,
+            Inst: { ...legacyInstance(), attributes: { Tag: `x=${OLD}` } },
+          },
+          outputs: { Tag: `x=${OLD}`, 'inst-tag': `x=${OLD}` },
+          exportNames: ['inst-tag'],
+        },
+        null,
+        2
+      ),
+      etag: 902,
+      lastModified: 1,
+    });
+    const indexKey = `cdkd/_index/${REGION}/exports.json`;
+    s3.objects.set(indexKey, {
+      body: JSON.stringify({
+        indexVersion: EXPORT_INDEX_VERSION,
+        region: REGION,
+        exports: {
+          'inst-tag': { value: `x=${OLD}`, producerStack: STACK, producerRegion: REGION },
+        },
+        lastModified: 1,
+      }),
+      etag: 903,
+      lastModified: 1,
+    });
+    const client = (backend as unknown as { s3Client: S3Client }).s3Client;
+    const index = new ExportIndexStore(
+      client,
+      (backend as unknown as { config: { bucket: string } }).config.bucket,
+      'cdkd',
+      REGION,
+      backend
+    );
+    diff['hasChanges']!.mockReturnValue(false);
+    diff['calculateDiff']!.mockResolvedValue(
+      new Map<string, ResourceChange>([
+        noChange('Key', 'AWS::IAM::AccessKey', KEY_PROPS),
+        noChange('Secret', 'AWS::SecretsManager::Secret', SECRET_PROPS),
+        noChange('Inst', 'AWS::EC2::Instance', INST_PROPS),
+      ])
+    );
+    await engine({}, index).deploy(STACK, exported);
+    const indexBody = s3.objects.get(indexKey)!.body;
+    for (const s of spellings(OLD)) expect(indexBody).not.toContain(s);
+    expect(leaks(OLD)).toEqual([]);
   });
 
   it('a state whose ONLY change is the plaintext key attribute is still saved once', async () => {

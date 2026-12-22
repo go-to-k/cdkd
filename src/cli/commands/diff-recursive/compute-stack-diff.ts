@@ -363,7 +363,8 @@ export async function computeStackDiff(
       bag: RecordedSecretValues,
       printingSecrets?: RecordedSecretValues,
       crossStackReads?: Map<string, CrossStackRead>,
-      redactedAttributeReads?: RedactedAttributeRead[]
+      redactedAttributeReads?: RedactedAttributeRead[],
+      backend: S3StateBackend = stateBackend
     ) =>
     (value: unknown): Promise<unknown> =>
       intrinsicResolver.resolve(value, {
@@ -383,7 +384,7 @@ export async function computeStackDiff(
         ...(secretStandInTokens && { secretStandInTokens }),
         template: effectiveTemplate,
         resources: currentState.resources,
-        stateBackend,
+        stateBackend: backend,
         stackName,
         ...(crossStackPreview && { crossStackPreview }),
         // go-to-k/cdkd#6170: the tail the deploy resolves `AWS::StackId` with.
@@ -682,8 +683,16 @@ export async function computeStackDiff(
     knownConditions,
     parameters: mergedParameters,
     // A bag of its own: nothing this preview resolves is printed or persisted.
+    // Its producer reads are served from the ones this diff already made
+    // (`crossStackReads`), so the preview adds no S3 read for them.
     resolveForRedactedReads: (node, reads) =>
-      resolveRecordingInto(new Map(), undefined, undefined, reads)(node),
+      resolveRecordingInto(
+        new Map(),
+        undefined,
+        undefined,
+        reads,
+        producerStatesFrom(crossStackReads, stateBackend)
+      )(node),
   })) {
     logger.warn(printing.mask(reason));
   }
@@ -988,4 +997,28 @@ export async function computeStackDiff(
       ),
     },
   };
+}
+
+/**
+ * `backend` with its `getState` answered first from the producer states this
+ * diff's own resolution already read (go-to-k/cdkd#8832's preview re-resolves
+ * the same `Fn::ImportValue` nodes and must not read them again).
+ */
+function producerStatesFrom(
+  reads: ReadonlyMap<string, CrossStackRead>,
+  backend: S3StateBackend
+): S3StateBackend {
+  const getState: S3StateBackend['getState'] = (stackName, region, ...rest) => {
+    for (const read of reads.values()) {
+      if (read.state !== undefined && read.stackName === stackName && read.region === region) {
+        // Read-only: the preview never writes, so no etag is needed.
+        return Promise.resolve({ state: read.state, etag: '' });
+      }
+    }
+    return backend.getState(stackName, region, ...rest);
+  };
+  return new Proxy(backend, {
+    get: (target, key, receiver) =>
+      key === 'getState' ? getState : Reflect.get(target, key, receiver),
+  });
 }

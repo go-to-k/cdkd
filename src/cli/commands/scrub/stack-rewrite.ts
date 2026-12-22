@@ -1,6 +1,9 @@
 import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
-import { maskCreateOnlyCredentialCopiesCounted } from '../../../deployment/secret-redaction/create-only-credential-copies.js';
+import {
+  maskCreateOnlyCredentialCopiesCounted,
+  maskCreateOnlyCredentialValues,
+} from '../../../deployment/secret-redaction/create-only-credential-copies.js';
 import { withoutLapsedStaleShapeStamp } from '../../../deployment/intrinsic-resolver/getatt-stale-shape.js';
 import { isSupersededResourceRecord } from '../../../deployment/superseded-resources.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -371,10 +374,8 @@ export async function scrubStackRewritePass({
       );
     });
 
-  // go-to-k/cdkd#8832: copies of a create-only credential (an access key's
-  // secret) an older cdkd stored: embedded, base64, in orphans or superseded
-  // copies. The load noted every plaintext one as a needle (`getState`), and
-  // the save masks each copy, so they only need counting here.
+  // go-to-k/cdkd#8832: an access key secret's copies an older cdkd stored,
+  // noted at the load (`getState`) and masked by the save: counted here.
   const credentialCopies = maskCreateOnlyCredentialCopiesCounted(state).masked;
   const totalSecrets =
     credentialCopies +
@@ -941,27 +942,16 @@ export async function scrubStackRewritePass({
       ...(state.orphans !== undefined && { orphans: newOrphans }),
       // go-to-k/cdkd#5111: written back, as `orphans` is.
       ...(newSuperseded !== undefined && { supersededResources: newSuperseded }),
-      // WRITTEN BACK, not carried — the same shape as `orphans` above and for
-      // the same reason (go-to-k/cdkd#3337). Both lists rode `...carriedState`
-      // untouched, which was correct while nothing scrubbed them and is a
-      // silent drop of this pass's work now. Spread CONDITIONALLY so a state
-      // file that records no cross-stack reads does not GAIN an empty key by
-      // being scrubbed: `imports` / `outputReads` are optional in the schema,
-      // and materialising `[]` here is a write this command never intended.
-      // The guard tests the NEW binding, not `state.imports`: under
-      // `exactOptionalPropertyTypes` TypeScript cannot carry a narrowing from
-      // one binding to another, so guarding on the source leaves the spread
-      // typed `StateImportEntry[] | undefined` against an optional property.
-      // `newImports` is undefined exactly when `state.imports` is, so the two
-      // spellings are the same condition.
+      // WRITTEN BACK, not carried, as `orphans` above (go-to-k/cdkd#3337), and
+      // spread CONDITIONALLY so a record with no cross-stack reads gains no
+      // empty key. The guard tests the NEW binding (`exactOptionalPropertyTypes`
+      // cannot carry a narrowing across bindings); it is undefined exactly when
+      // `state.imports` is.
       ...(newImports !== undefined && { imports: newImports }),
       ...(newOutputReads !== undefined && { outputReads: newOutputReads }),
-      // The cast restates what `StackState` already gets wrong rather than
-      // introducing a lie: `outputs` is TYPED as required while every
-      // consumer treats it as optional, and a state file that simply has no
-      // outputs must round-trip WITHOUT gaining an empty bag — materializing
-      // `{}` here would be a write this command never intended to make.
-      // `newOutputs` IS `state.outputs`, unchanged, in exactly that case.
+      // The cast: `outputs` is TYPED required while consumers treat it as
+      // optional; a record with no outputs must round-trip WITHOUT gaining `{}`
+      // (`newOutputs` IS `state.outputs`, unchanged, in exactly that case).
       outputs: newOutputs as StackState['outputs'],
       // A dropped export alias leaves the export set with it
       // (go-to-k/cdkd#4120); a record that never had the field gains none.
@@ -994,7 +984,8 @@ export async function scrubStackRewritePass({
     ...(malformedOrphans ? { malformedOrphans } : {}),
     ...(malformedOrphanRows ? { malformedOrphanRows } : {}),
     ...(malformedResourceRows ? { malformedResourceRows } : {}),
-    outputs: newOutputs,
+    // As the save writes them (go-to-k/cdkd#8832): the index converges onto `***`.
+    outputs: maskCreateOnlyCredentialValues(newOutputs),
     holdsCredential: credentialValueJudgeOf(state),
     exportNameDisplay: exportNameDisplayOver(
       outputSecrets,

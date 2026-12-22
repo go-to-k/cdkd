@@ -1,5 +1,6 @@
 import { retryCarriedSupersededResources } from '../superseded-retry.js';
 import {
+  containsCreateOnlyCredential,
   holdsPlaintextCreateOnlyCredential,
   maskCreateOnlyCredentialCopies,
 } from '../../secret-redaction/create-only-credential-copies.js';
@@ -540,7 +541,13 @@ export async function deployWithoutChanges(
           engine.withParentInfo(refreshedState),
           saveOptions
         );
-        if (outputsChanged || exportSetChanged) {
+        // go-to-k/cdkd#8832: a legacy record whose outputs still spell a
+        // create-only credential republishes them, so the index entry holding
+        // the old plaintext is masked too (the index write masks its body).
+        const outputsHoldCredential = containsCreateOnlyCredential(
+          JSON.stringify(persistedOutputs ?? {})
+        );
+        if (outputsChanged || exportSetChanged || outputsHoldCredential) {
           persistedOutputs = refreshedState.outputs;
           if (outputsChanged) {
             engine.logger.info('Persisted Outputs-only change (no resource diff).');

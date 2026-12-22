@@ -1,4 +1,4 @@
-import { beforeEach, describe, it, expect } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vite-plus/test';
 import {
   containsCreateOnlyCredential,
   holdsPlaintextCreateOnlyCredential,
@@ -140,8 +140,8 @@ describe('maskCreateOnlyCredentialCopies (go-to-k/cdkd#8832)', () => {
     expect(maskCreateOnlyCredentialCopies({}, clean)).toBe(clean);
   });
 
-  it('ignores a value shorter than MIN_NEEDLE_LENGTH', () => {
-    const short = 'abcdefgh'.slice(0, MIN_NEEDLE_LENGTH - 1);
+  it('ignores a value shorter than the 16-character floor, which a whole-state walk would match by chance', () => {
+    const short = 'abcdefghijklmnop'.slice(0, Math.max(MIN_NEEDLE_LENGTH, 16) - 1);
     expect(holdsPlaintextCreateOnlyCredential({ Key: keyRecord(short) })).toBe(false);
     expect(containsCreateOnlyCredential(`x${short}x`)).toBe(false);
     const node = { Value: `x${short}x` };
@@ -245,5 +245,59 @@ describe('maskCreateOnlyCredentialText (go-to-k/cdkd#8832)', () => {
     noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
     const body = JSON.stringify({ physicalId: EMBED });
     expect(maskCreateOnlyCredentialText(body)).toBe(body);
+  });
+});
+
+describe('the no-credential fast path (go-to-k/cdkd#8832 performance)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('parses no journal or sidecar body that names no credential type while no needle is known', () => {
+    const parse = vi.spyOn(JSON, 'parse');
+    const body = JSON.stringify({ resourceType: 'AWS::SQS::Queue', properties: { Q: 'v' } });
+    expect(maskCreateOnlyCredentialText(body)).toBe(body);
+    expect(parse).not.toHaveBeenCalled();
+  });
+
+  it('does not walk a state body with no credential-typed record', () => {
+    // A record whose leaves count each read: the gate reads only `resourceType`.
+    let leafReads = 0;
+    const counted = (): ResourceState => {
+      const record = reader();
+      return new Proxy(record, {
+        get: (target, key, receiver) => {
+          if (key === 'properties' || key === 'attributes' || key === 'observedProperties') {
+            leafReads++;
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    };
+    const clean = {
+      version: 18,
+      stackName: 's',
+      resources: { Reader: counted() },
+      outputs: {},
+      orphans: [{ logicalId: 'Old', state: counted() }],
+      lastModified: 0,
+    } as unknown as StackState;
+    expect(holdsPlaintextCreateOnlyCredential(clean)).toBe(false);
+    expect(maskCreateOnlyCredentialCopies({}, clean)).toBe(clean);
+    expect(leafReads).toBe(0);
+  });
+
+  it.each([
+    ['resources', (key: ResourceState) => ({ resources: { Key: key } })],
+    ['orphans', (key: ResourceState) => ({ resources: {}, orphans: [{ logicalId: 'K', state: key }] })],
+    [
+      'supersededResources',
+      (key: ResourceState) => ({ resources: {}, supersededResources: [{ logicalId: 'K', state: key }] }),
+    ],
+    // Fail closed: a container this gate cannot read is walked.
+    ['a malformed orphans container', (key: ResourceState) => ({ resources: {}, orphans: { K: key } })],
+    ['a malformed resources container', (key: ResourceState) => ({ resources: [key] })],
+  ])('still finds a plaintext key record in %s', (_label, shape) => {
+    expect(holdsPlaintextCreateOnlyCredential(shape(keyRecord(SECRET)))).toBe(true);
   });
 });

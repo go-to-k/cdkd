@@ -1,9 +1,7 @@
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
-import { peekRoutingForLabel, recreateDirectionFor } from '../routing.js';
-import { unsentCredentialKeysOf } from '../../create-only-credential-reads.js';
-import { carriesSecretMask as mentionsMaskLeaf } from '../../secret-redaction/mask-only.js';
-import { refuseRedactedAttributeReads } from '../masking.js';
+import { recreateDirectionFor } from '../routing.js';
+import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
 import {
   findActionableSdkUnwired,
   findHandledUnwrittenCreateOnly,
@@ -217,52 +215,8 @@ export async function provisionUpdate(
     return;
   }
 
-  // Issue #2274: the UPDATE twin of the CREATE arm's refusal — same
-  // reason, and needed on BOTH because an existing dependent whose OTHER
-  // properties changed is the commonest way to reach a redacted read.
-  //
-  // AFTER the no-change skip, not before it (go-to-k/cdkd#3662). The
-  // refusal exists so the literal `***` is never SENT; a skip sends
-  // nothing and leaves the record as it was. Refusing first failed a
-  // deploy over a dependent the diff promoted only speculatively (a
-  // reader of a nested stack's `Outputs.<Key>`, issue #3631) whose
-  // resolved bag, masked read included, equals its record. A redacted
-  // read resolves to the literal mask, so it passes the skip only where
-  // the record holds the mask at that same position and nothing else
-  // moved, which is exactly the case with nothing to send.
-  // go-to-k/cdkd#8832: a reader UPDATE the plan allowed to leave a create-only
-  // credential unread passes only while each such property stays out of the
-  // provider's call: unchanged as written and by fingerprint, settled, fed no
-  // fresh value, no replacement, on the SDK provider (which skips it).
-  const unsentCredentialKeys = unsentCredentialKeysOf(engine, stackName, logicalId);
-  refuseRedactedAttributeReads(
-    logicalId,
-    resourceType,
-    context,
-    unsentCredentialKeys && {
-      keys: unsentCredentialKeys,
-      leavesUnsent: (key) =>
-        !typeChanged &&
-        lostChild === undefined &&
-        recreateDirectionFor(engine.options, stackName, logicalId) === undefined &&
-        currentResource.provisionedBy !== 'cc-api' &&
-        peekRoutingForLabel(
-          engine.providerRegistry,
-          engine.options,
-          change,
-          currentResource,
-          stackName,
-          logicalId
-        ) === 'sdk' &&
-        !(change.propertyChanges ?? []).some((pc) => pc.requiresReplacement) &&
-        !movedAsWritten(key) &&
-        !unsettledNames.has(key) &&
-        !pendingParameterLeaves.has(key) &&
-        otherFreshAt(key).length === 0 &&
-        currentProps[key] !== undefined &&
-        mentionsMaskLeaf(currentProps[key]),
-    }
-  );
+  // Issue #2274: never send the mask; AFTER the no-change skip (go-to-k/cdkd#3662).
+  refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
 
   // go-to-k/cdkd#3211: a record with no usable physical id cannot be
   // ADDRESSED, and every arm below hands it to a provider (the in-place
