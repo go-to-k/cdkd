@@ -220,7 +220,14 @@ export function stripSiblingOwnedParentMembers(
   let out = stripSiblingOwnedSgRules(
     resourceType,
     physicalId,
-    withoutReplacedDefaultEgress(resourceType, physicalId, members.baseline, properties, context),
+    withoutReplacedDefaultEgress(
+      resourceType,
+      physicalId,
+      members.baseline,
+      properties,
+      context,
+      aws
+    ),
     members.aws,
     properties,
     context
@@ -309,7 +316,7 @@ export function siblingOwnedRevertDesired(
     properties,
     context
   ).baseline;
-  out = withoutReplacedDefaultEgress(resourceType, physicalId, out, properties, context);
+  out = withoutReplacedDefaultEgress(resourceType, physicalId, out, properties, context, aws);
   out = stripSiblingOwnedSgRules(resourceType, physicalId, out, aws, properties, context).baseline;
   out = withLiveHelperOwnedMembers(resourceType, physicalId, out, aws, properties, context);
   out = withAwsAddedIpv6Egress(

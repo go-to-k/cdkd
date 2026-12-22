@@ -348,7 +348,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       stateResource.physicalId,
       stateResource.observedProperties ?? {},
       stateResource.properties,
-      siblingContext
+      siblingContext,
+      outcome.awsProperties
     );
     if (healed !== (stateResource.observedProperties ?? healed)) {
       replacedDefaultEgress = { SecurityGroupEgress: healed['SecurityGroupEgress'] };

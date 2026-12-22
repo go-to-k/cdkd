@@ -235,7 +235,10 @@ const egressRulesOn = (
       );
 
 const limitsIpv6Egress = (rule: unknown): boolean =>
-  isPlainRecord(rule) && (rule['CidrIpv6'] != null || rule['DestinationPrefixListId'] != null);
+  !isPlainRecord(rule) ||
+  rule['CidrIpv6'] != null ||
+  rule['DestinationPrefixListId'] != null ||
+  sgProtocolKey(rule['IpProtocol']) === sgProtocolKey('icmpv6');
 
 /**
  * When a VPC gains an IPv6 block, AWS adds `::/0` to its groups that allow all IPv4 egress. A
@@ -249,10 +252,15 @@ export function leavesIpv6EgressToAws(
   const inline = properties?.['SecurityGroupEgress'] ?? [];
   if (!Array.isArray(inline)) return false;
   const separate = egressRulesOn(groupId, records);
-  const rules: unknown[] = [...(inline as unknown[]), ...separate.map(([, r]) => r.properties)];
-  if (rules.some(limitsIpv6Egress)) return false;
-  const keepsDefault = inline.length === 0 && !separate.some(([key]) => isOwnStackKey(key));
-  return keepsDefault || rules.some((rule) => defaultEgressFamilyOf(rule) === 'ipv4');
+  if (inline.some(limitsIpv6Egress) || separate.some(([, r]) => limitsIpv6Egress(r.properties))) {
+    return false;
+  }
+  // Another stack's allow-all rule does not lift the limit this template sets.
+  const own: unknown[] =
+    inline.length > 0
+      ? inline
+      : separate.filter(([key]) => isOwnStackKey(key)).map(([, record]) => record.properties);
+  return own.length === 0 || own.some((rule) => defaultEgressFamilyOf(rule) === 'ipv4');
 }
 
 /** Added to the baseline, not dropped from the live side, so that a revert keeps the rule. */
@@ -283,21 +291,25 @@ export function withAwsAddedIpv6Egress(
   return { ...baseline, SecurityGroupEgress: [...(list as unknown[]), added] };
 }
 
-/** The defaults a group's separate egress rules replace and no known record declares. */
+/**
+ * The defaults a group's declared egress replaces and no known record declares. `liveHoldsIpv6`
+ * false: a recorded `::/0` already gone from AWS is replaced too, or a revert would add it back.
+ */
 export function defaultEgressReplacedBySeparateRules(
   groupId: string | undefined,
   properties: Record<string, unknown> | undefined,
-  records: Iterable<readonly [string, EgressRecord]>
+  records: Iterable<readonly [string, EgressRecord]>,
+  liveHoldsIpv6 = true
 ): DefaultEgressFamily[] {
   const all = [...records];
   const unheld = (rules: Array<readonly [string, EgressRecord]>): DefaultEgressFamily[] =>
     DEFAULT_EGRESS_FAMILIES.filter(
       (family) => stackEgressRuleHolder(rules, '', groupId, defaultEgressRule(family)) === undefined
     );
-  const ipv6IsAws = leavesIpv6EgressToAws(groupId, properties, all);
+  const ipv6IsAws = liveHoldsIpv6 && leavesIpv6EgressToAws(groupId, properties, all);
   const rules = separateEgressRules(groupId, properties, all);
   if (rules.length > 0) return unheld(rules).filter((f) => f === 'ipv4' || !ipv6IsAws);
-  // Inline rules that leave IPv6 to AWS, beside a separate rule that limits it.
+  // Inline rules that leave IPv6 to AWS, which does not hold the rule or a separate rule limits.
   if (
     !ipv6IsAws &&
     declaresEgressRules(properties?.['SecurityGroupEgress']) &&
@@ -332,14 +344,17 @@ export function withoutReplacedDefaultEgress(
   physicalId: string | undefined,
   baseline: Record<string, unknown>,
   properties: Record<string, unknown> | undefined,
-  context: ReadCurrentStateContext | undefined
+  context: ReadCurrentStateContext | undefined,
+  aws?: Record<string, unknown>
 ): Record<string, unknown> {
   const recorded = baseline['SecurityGroupEgress'];
   if (resourceType !== SG_TYPE || !Array.isArray(recorded)) return baseline;
+  const live = aws?.['SecurityGroupEgress'];
   const replaced = defaultEgressReplacedBySeparateRules(
     physicalId,
     properties,
-    Object.entries(context?.siblings ?? {})
+    Object.entries(context?.siblings ?? {}),
+    !Array.isArray(live) || live.some((rule) => defaultEgressFamilyOf(rule) === 'ipv6')
   );
   const kept = recorded.filter(
     (rule) => !replaced.some((family) => isAwsDefaultEgress(rule, family))
