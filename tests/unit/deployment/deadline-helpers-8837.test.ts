@@ -1,12 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// go-to-k/cdkd#8837 round 1: what the shared deadline helpers do at and after
-// the per-resource deadline (`--resource-timeout`): `deadlineSleep` sleeps its
-// whole `ms` while the deadline is paused and never spins at its last
-// millisecond; a settled deadline no longer bounds a late continuation; a loop
-// stopped while retrying an AWS refusal reports THAT refusal; a waiter's next
-// poll is never sent once the deadline fired.
-
 import {
   continueAfterDeadline,
   deadlineRetrySleep,
@@ -30,7 +23,6 @@ const opts = (timeoutMs: number) => ({
 
 const timerSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** Run `work` under a deadline and advance fake time by `advanceMs`. */
 async function run<T>(
   timeoutMs: number,
   advanceMs: number,
@@ -67,7 +59,6 @@ describe('deadline helpers at the deadline (#8837 round 1)', () => {
     let returnedAt = -1;
     const start = Date.now();
     const { outer } = await run(4_000, 60_000, async () => {
-      // An operator prompt pauses the deadline at 1 s for 20 s.
       const prompt = (async () => {
         await timerSleep(1_000);
         await whileEnclosingDeadlinesPaused(() => timerSleep(20_000));
@@ -77,8 +68,6 @@ describe('deadline helpers at the deadline (#8837 round 1)', () => {
       await prompt;
       return 'done';
     });
-    // The first slice ends at the deadline's 4 s, which the pause postponed:
-    // it slices on to the full 10 s instead of returning early.
     expect(returnedAt).toBe(10_000);
     expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([4_000, 3_000, 3_000]);
     expect(outer).toBe('done');
@@ -86,11 +75,10 @@ describe('deadline helpers at the deadline (#8837 round 1)', () => {
 
   it('deadlineSleep never sleeps 0 ms at the deadline\u2019s last millisecond (the 1 ms floor)', async () => {
     const steps: number[] = [];
-    // A sleep that advances only the clock, never the timers: the deadline
-    // timer cannot run, so the loop sees 0 ms left without the deadline expired.
+    // The sleep advances only the clock, not timers, so the loop sees 0 ms left before the
+    // deadline timer has run.
     const sleep = vi.fn(async (ms: number) => {
       steps.push(ms);
-      // A 0 ms step never shortens what is left: a busy loop.
       if (steps.length > 50) throw new Error('busy loop at the deadline');
     });
     const start = Date.now();
@@ -213,8 +201,8 @@ describe('deadline helpers at the deadline (#8837 round 1)', () => {
   });
 
   it('deadlineWaiterConfig wraps a client whose send is a read-only own property', async () => {
-    // `observingLambdaClient` defines `send` this way; a Proxy over it throws
-    // on every read of `send`, failing the waiter before its first poll.
+    // Mimics `observingLambdaClient`: `send` is a read-only own property, so a Proxy that returns
+    // a different `send` throws on every read of it.
     const base = { send: vi.fn(async () => 'base'), region: 'us-east-1' };
     const observed = Object.create(base) as typeof base;
     Object.defineProperty(observed, 'send', { value: async () => 'observed' });

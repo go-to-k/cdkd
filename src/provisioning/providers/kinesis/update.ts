@@ -73,8 +73,8 @@ export async function update(
   const markUnsettled = (key: string): void => context?.markUnsettled?.(key);
   const previousRetention = readRetentionHours(previousProperties['RetentionPeriodHours'], mask);
 
-  // CloudFormation refuses dropping ShardCount while PROVISIONED or switching from ON_DEMAND
-  // without it; `?? 1` would reshard to one. State replays are exempt.
+  // CloudFormation refuses dropping a recorded ShardCount while PROVISIONED, or leaving ON_DEMAND
+  // without one; `?? 1` would reshard to one. State replays are exempt.
   const desiredProvisioned = declaredStreamMode(properties['StreamModeDetails']) === 'PROVISIONED';
   const switchesFromOnDemand =
     declaredStreamMode(previousProperties['StreamModeDetails']) === 'ON_DEMAND';
@@ -113,8 +113,8 @@ export async function update(
       'PROVISIONED',
       'AWS::Kinesis::Stream StreamModeDetails'
     );
-    // Don't use readConfigString on the previous side: a malformed state value would make the
-    // stack permanently undeployable.
+    // No readConfigString on the previous side: a malformed state value would make the stack
+    // permanently undeployable.
     const oldStreamMode =
       ((previousProperties['StreamModeDetails'] as Record<string, unknown> | undefined)?.[
         'StreamMode'
@@ -141,8 +141,8 @@ export async function update(
 
     if (streamMode === 'PROVISIONED') {
       const newShardCount = Number(properties['ShardCount'] ?? 1);
-      // After a mode switch, or an unsettled one, the record can't be trusted for the shard count:
-      // read the live one.
+      // After a mode switch, or an unsettled one, the recorded shard count can't be trusted: read
+      // the live one.
       const oldShardCount =
         modeChanged || context?.unsettledProperties?.has('StreamModeDetails') === true
           ? await this.getOpenShardCount(physicalId)
@@ -174,8 +174,8 @@ export async function update(
         : desiredRetention.kind === 'absent'
           ? absentRetentionTarget(context, previousRetention.kind === 'usable', warn, physicalId)
           : undefined;
-    // With no recorded retention, compare to the live value, never a guessed 24. A rollback over a
-    // removal sends nothing: lowering it could delete records.
+    // With no recorded retention compare to live, never a guessed 24. A rollback over a removal
+    // sends nothing: lowering it could delete records.
     const recordedRetention =
       previousRetention.kind === 'usable' ? previousRetention.hours : undefined;
     const revertOverRemoval =
@@ -255,11 +255,8 @@ export async function update(
           })
         );
       if (oldIsKms && newIsKms) {
-        // go-to-k/cdkd#8837: a key change stops the old key's encryption and
-        // starts the new one's; the stream is unencrypted in between, so the
-        // start always follows a stop that went out, and a new key Kinesis
-        // refuses gives the stream its old key back. The wait confirming the
-        // start is the swap's caller's.
+        // A key change stops then starts encryption: the start must follow a sent stop, and a
+        // refused new key restores the old one.
         await runSwap({
           what: `Kinesis stream ${physicalId} encryption key change`,
           first: async (accepted) => {
@@ -336,8 +333,8 @@ export async function update(
       markUnsettled
     );
 
-    // A removed list sends nothing (CFn keeps metrics). Diff a declared list against the recorded
-    // one; read live metrics only if the record has none or unusable.
+    // A removed list sends nothing (CFn keeps metrics). Diff against the recorded list; read live
+    // metrics only if that is missing or unusable.
     const desiredRead = readShardLevelMetrics(properties['DesiredShardLevelMetrics'], mask);
     if (desiredRead.kind === 'unusable') {
       warn(

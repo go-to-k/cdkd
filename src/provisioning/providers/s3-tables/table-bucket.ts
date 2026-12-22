@@ -496,8 +496,8 @@ interface TableBucketContents {
 }
 
 /**
- * DeleteTable/DeleteNamespace return before listings update, so refuse only once the listing stays
- * unchanged for the stable window or the poll cap is reached.
+ * DeleteTable/DeleteNamespace return before listings update: refuse only once the listing stays
+ * unchanged for the window or polls run out.
  */
 const HELD_POLL_MS = 2000;
 const HELD_STABLE_POLLS = 5;

@@ -39,19 +39,6 @@ import {
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
-/**
- * Delete an Auto Scaling group.
- *
- * The compensation boundary (issue #2204): a `--remove-protection` flip of
- * `DeletionProtection` to `none` whose delete then fails terminally is undone
- * here — back to the value the pre-flip readback saw — so a destroy that did
- * not happen does not leave a live group with its guard stripped.
- *
- * The same holds for each launched instance's `DisableApiTermination`, which
- * the flag also turns off (issue #796): each instance this run turned off is
- * turned back on against the same group delete failure, from its own record
- * (`settleInstanceFlips`).
- */
 export async function deleteImpl(
   this: ASGProvider,
   logicalId: string,
@@ -60,8 +47,6 @@ export async function deleteImpl(
   _properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void> {
-  // The record `run` was handed, so the re-enable and the site's commands
-  // can read the value this record's flip removed.
   let current: ProtectionFlipRecord | undefined;
   const removedValue = (): string | undefined =>
     current ? this.removedProtection.get(current) : undefined;
@@ -91,24 +76,6 @@ export async function deleteImpl(
   if (current) this.releaseInstanceFlips(current, context?.expectedRegion);
 }
 
-/**
- * Compensate every instance flip `groupFlip`'s attempts recorded, against
- * the group delete's `error` (issue #2204). Each instance is settled on its
- * own record: restored, released, or kept, by the same rules as the group's.
- *
- * Once AWS accepted `DeleteAutoScalingGroup(ForceDelete)` the instances are
- * being terminated with the group, so nothing is put back: the instance
- * record inherits the group's `deleteAccepted` latch.
- *
- * ONE residual, named because it is not reached here (the same shape as the
- * one `ProtectionCompensationOutcome` states): an instance DETACHED from the
- * group out of band between attempts. If the group is then gone, the delete
- * ends on the not-found path, where {@link releaseInstanceFlips} drops every
- * instance record WITHOUT restoring, so that live, detached instance keeps
- * its guard stripped. Restoring on that path would need a readback of each
- * instance (gone with the group, or detached and live?) on what is
- * otherwise a successful delete.
- */
 export async function settleInstanceFlips(
   this: ASGProvider,
   logicalId: string,
@@ -135,20 +102,12 @@ export async function settleInstanceFlips(
         reEnable: () => this.reEnableLaunchedInstance(instanceId),
       },
     });
-    // A released record is settled for good: forget it here too, or a later
-    // delete reusing the group record (kept when the GROUP's re-enable
-    // failed) would settle it again and re-write a guard already restored.
+    // Forget released records, or a later delete reusing the group record re-writes an already
+    // restored guard.
     if (released) instances.delete(instanceId);
   }
 }
 
-/**
- * Turn a group-launched instance's `DisableApiTermination` back on. When the
- * write fails, read the instance's state: one `shutting-down` or `terminated`
- * raises {@link LaunchedInstanceGoneError} (the compensation's "gone" arm);
- * anything else, the readback failing included, re-throws the write's own
- * error, keeping the loud "LIVE with its deletion protection still off" line.
- */
 export async function reEnableLaunchedInstance(
   this: ASGProvider,
   instanceId: string
@@ -172,11 +131,6 @@ export async function reEnableLaunchedInstance(
   }
 }
 
-/**
- * The group is gone (deleted, or already absent): drop its instances'
- * records, restoring nothing. See {@link settleInstanceFlips} for the one
- * residual this leaves: an instance detached out of band between attempts.
- */
 export function releaseInstanceFlips(
   this: ASGProvider,
   groupFlip: ProtectionFlipRecord,
@@ -212,15 +166,9 @@ export async function deleteGroupUnderCompensation(
       site: autoScalingGroupProtectionSite(physicalId, context?.expectedRegion, removedValue),
       reEnable: async () => {
         const value = removedValue();
-        // Unreachable while the record is only ever set together with the
-        // value (`deleteOnce`); throwing keeps the LOUD "could NOT
-        // re-enable" line rather than guessing a level the user never had.
         if (value === undefined) {
           throw new Error('the DeletionProtection value removed by this run was not recorded');
         }
-        // Never write a guard onto a group of the same name that is not the
-        // stack's (replaced out of band between attempts, issue #6468): a
-        // mismatch throws, and the compensation reports the guard unrestored.
         if (recordedGroupArn(context) !== undefined) {
           const live = await this.describeGroup(physicalId);
           if (live) assertRecordedGroup(live, context, logicalId, resourceType, physicalId);
@@ -246,31 +194,14 @@ export async function deleteOnce(
 ): Promise<void> {
   this.logger.debug(`Deleting AutoScalingGroup ${logicalId}: ${physicalId}`);
 
-  // `--remove-protection`: clear DeletionProtection in-place before the
-  // actual delete, then set ForceDelete=true so AWS terminates running
-  // instances as part of the delete (matches the "I know what I'm doing"
-  // intent of the flag). Without `removeProtection`, ForceDelete stays
-  // false and AWS rejects the delete on a group with running instances
-  // or DeletionProtection set, surfacing as ProvisioningError. The
-  // flip-off is idempotent — AWS accepts UpdateAutoScalingGroup
-  // (DeletionProtection: 'none') even when protection is already
-  // disabled, so we always issue it under the flag. The pre-flip readback is
-  // what lets a terminal failure restore ONLY a guard this run turned off,
-  // and to the level it had: `prevent-force-deletion` and
-  // `prevent-all-deletion` are both "on", and putting back the wrong one
-  // would be a configuration change of cdkd's own.
   if (context?.removeProtection === true) {
-    // Issue #6468: with a recorded ARN, the group is read and checked BEFORE
-    // anything is lowered, outside the non-fatal flip below: a failed read
-    // propagates (the attempt is retried), never falling back to by-name
-    // writes. The same read serves the pre-flip readback, so it costs no call.
+    // With a recorded ARN, check the group before lowering anything; a failed read must propagate,
+    // never fall back to by-name writes.
     let preRead: Awaited<ReturnType<ASGProvider['describeGroup']>> | 'unread' = 'unread';
     if (recordedGroupArn(context) !== undefined) {
       try {
         preRead = await this.describeGroup(physicalId);
       } catch (readError) {
-        // Wrapped like the delete's own failures: AWS's text may quote the
-        // group name, which can be a resolved secret.
         const cause = readError instanceof Error ? readError : undefined;
         throw this.wrapCaughtError(
           maskerOrIdentity(context.maskSecrets),
@@ -310,17 +241,13 @@ export async function deleteOnce(
           );
         },
       });
-      // Recorded only once AWS accepted the flip (a rejected one threw out of
-      // `observeThenDisableProtection` above), and never CLEARED here: a
-      // re-entered attempt observes `none` because the previous one turned it
-      // off, so overwriting would lose the level the latch still owes.
+      // Record only an accepted flip and never clear it: a re-entered attempt observes "none" and
+      // would lose the original level.
       if (observed !== undefined) this.removedProtection.set(flip, observed);
       this.logger.debug(
         `Disabled DeletionProtection on AutoScalingGroup ${logicalId} before delete`
       );
     } catch (flipError) {
-      // Non-fatal: log and proceed. The actual delete below surfaces
-      // any real error.
       this.logger.debug(
         maskerOrIdentity(context?.maskSecrets)(
           `Could not disable DeletionProtection on ${physicalId}: ${describeAwsFailure(flipError).detail}`
@@ -328,14 +255,8 @@ export async function deleteOnce(
       );
     }
 
-    // ASG-level DeletionProtection + ForceDelete only governs the GROUP and
-    // its scale-in protection. If the group's launch template sets
-    // EC2-level termination protection (DisableApiTermination), the
-    // ForceDelete below still cannot terminate those instances and they
-    // ORPHAN after the group is gone (issue #796). Enumerate the group's
-    // current instances and flip each one's DisableApiTermination off first,
-    // mirroring the EC2Provider `--remove-protection` path. Each flip is
-    // recorded for the compensation in `delete()` (issue #2204).
+    // ForceDelete cannot terminate instances with EC2 DisableApiTermination; they orphan unless it
+    // is turned off first.
     await this.removeInstanceTerminationProtectionForDelete(
       physicalId,
       logicalId,
@@ -345,9 +266,6 @@ export async function deleteOnce(
   }
 
   try {
-    // Issue #6468: a plain delete with a recorded ARN reads the group first
-    // (one DescribeAutoScalingGroups); a record without one deletes by name,
-    // as before. A group already gone falls through to the not-found path.
     if (context?.removeProtection !== true && recordedGroupArn(context) !== undefined) {
       const live = await this.describeGroup(physicalId);
       if (live) assertRecordedGroup(live, context, logicalId, resourceType, physicalId);
@@ -360,25 +278,15 @@ export async function deleteOnce(
         })
       );
     } catch (refusal) {
-      // Issue #6466: a plain delete of a group that still has instances is
-      // refused by AWS. Like CloudFormation, scale it to 0, wait for the
-      // instances to terminate, then delete it. The empty-group delete above
-      // stays a single call: this runs only on AWS's refusal.
       if (context?.removeProtection === true || !isGroupNotEmptyRefusal(refusal)) throw refusal;
       await scaleInThenDelete(this, logicalId, physicalId, resourceType, context, refusal);
     }
-    // AWS took the delete, so a throw from the wait below is a WAIT failing,
-    // not the delete: the group is going and its guard must not be put back.
     flip.deleteAccepted = true;
 
     this.logger.debug(`Successfully initiated deletion of AutoScalingGroup ${logicalId}`);
 
-    // Wait for the group to be fully gone. ASG delete is asynchronous —
-    // returning immediately would leave dependent EC2 / IAM / SG
-    // resources blocked on the lingering group.
     await this.waitForGroupDeleted(physicalId);
   } catch (error) {
-    // The scale-in and identity refusals are already worded and terminal.
     if (error instanceof ScaleInRefusal) throw error;
     if (this.isNotFoundError(error)) {
       const clientRegion = await this.getClient().config.region();
@@ -399,36 +307,15 @@ export async function deleteOnce(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // not-found check above means this group is gone (go-to-k/cdkd#2319).
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
 
-/**
- * Flip EC2-level termination protection (`DisableApiTermination`) off on
- * every instance currently launched by the group, so the subsequent
- * `DeleteAutoScalingGroup(ForceDelete: true)` can actually terminate them
- * instead of orphaning the protected instances (issue #796). Best-effort:
- * a Describe failure or a per-instance flip failure is logged at debug and
- * does not block the delete (the modify WRITE lags the terminate READ, so
- * the shared helper swallows propagation errors the same way the EC2 path
- * does — the orphan, if any, surfaces as a leftover instance the caller
- * can clean up rather than a hard delete failure).
- *
- * This is the create path's retire of a group cdkd itself just created, so
- * nothing is recorded for compensation; the `--remove-protection` delete
- * uses {@link removeInstanceTerminationProtectionForDelete}.
- */
 export async function removeInstanceTerminationProtection(
   this: ASGProvider,
   groupName: string,
   logicalId: string,
-  // AWS's describe error can echo the group name, which may be a resolved
-  // secret on the create path.
   maskSecrets: SecretMasker,
-  // Instances already flipped by an earlier pass of the same retire.
   alreadyFlipped: Set<string>
 ): Promise<void> {
   const instanceIds = (await this.listGroupInstanceIds(groupName, logicalId, maskSecrets))?.filter(
@@ -440,25 +327,12 @@ export async function removeInstanceTerminationProtection(
     `Disabling EC2 termination protection on ${instanceIds.length} instance(s) of AutoScalingGroup ${logicalId} before force delete`
   );
   for (const instanceId of instanceIds) {
-    // Only an ACCEPTED flip is recorded, so a later pass retries a failed one.
     if (await disableInstanceApiTermination(this.getEc2Client(), instanceId, this.logger)) {
       alreadyFlipped.add(instanceId);
     }
   }
 }
 
-/**
- * The `--remove-protection` delete's instance flip (issue #796), recorded
- * for compensation (issue #2204): each instance's `DisableApiTermination` is
- * read first and turned off, and its own flip record latches only when the
- * read saw it ON and EC2 accepted the flip. The record is acquired from the
- * per-instance registry, so a re-entered attempt that reads the guard OFF
- * (because the earlier attempt turned it off) keeps what that attempt
- * recorded, and is remembered on `groupFlip` for `delete()` to settle.
- *
- * Best-effort exactly like the unrecorded path: a describe failure or a
- * refused flip is logged at debug and the delete proceeds.
- */
 export async function removeInstanceTerminationProtectionForDelete(
   this: ASGProvider,
   groupName: string,
@@ -492,10 +366,6 @@ export async function removeInstanceTerminationProtectionForDelete(
   }
 }
 
-/**
- * The ids of the instances the group currently holds, or `undefined` when
- * the describe failed (logged at debug: the caller proceeds without them).
- */
 export async function listGroupInstanceIds(
   this: ASGProvider,
   groupName: string,
@@ -520,7 +390,6 @@ export async function listGroupInstanceIds(
 export async function waitForGroupDeleted(
   this: ASGProvider,
   groupName: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::AutoScaling::AutoScalingGroup', 900_000)
 ): Promise<void> {
   const startTime = Date.now();
@@ -544,12 +413,6 @@ export async function waitForGroupDeleted(
   );
 }
 
-/**
- * The names AWS gives a plain (non-force) `DeleteAutoScalingGroup` refused
- * because the group is not empty: `ResourceInUse` ("instances or pending Spot
- * instance request(s) still in the group") and `ScalingActivityInProgress`.
- * The SDK class names carry a `Fault` suffix; both spellings are matched.
- */
 const GROUP_NOT_EMPTY_ERROR_NAMES = new Set([
   'ResourceInUse',
   'ResourceInUseFault',
@@ -561,13 +424,7 @@ export function isGroupNotEmptyRefusal(error: unknown): boolean {
   return error instanceof Error && GROUP_NOT_EMPTY_ERROR_NAMES.has(error.name);
 }
 
-/**
- * A worded, terminal refusal of an Auto Scaling group delete: the scale-in
- * path's refusals and timeouts (issue #6466), and the recorded-ARN identity
- * check on every delete path (issue #6468). Terminal, since a retry would only
- * wait again on the same cause. Its text interpolates the template logical
- * id, instance ids and capacities only.
- */
+/** Terminal. The message may carry only the logical id, instance ids and capacities (no secrets). */
 export class ScaleInRefusal extends ProvisioningError {
   constructor(
     message: string,
@@ -583,7 +440,6 @@ export class ScaleInRefusal extends ProvisioningError {
   }
 }
 
-/** Budget for the instances to terminate after the scale to 0. */
 export const SCALE_IN_WAIT_MS = 900_000;
 
 type GroupInstance = {
@@ -592,13 +448,6 @@ type GroupInstance = {
   ProtectedFromScaleIn?: boolean | undefined;
 };
 
-/**
- * The instances a scale to 0 will never terminate: one protected from scale
- * in, one in `Standby` (not counted in the desired capacity), and one
- * `Terminating:Retained` (held by the group's instance lifecycle policy until
- * someone terminates it). An instance already terminating or leaving the group
- * (`Detaching`) is not one, whatever its protection.
- */
 export function instancesScaleInCannotTerminate(
   instances: readonly GroupInstance[]
 ): GroupInstance[] {
@@ -612,14 +461,9 @@ export function instancesScaleInCannotTerminate(
   });
 }
 
-/** What the stuck-instances refusals tell the user to do. */
 const STUCK_REMEDY =
   'Turn their scale-in protection off (SetInstanceProtection), take them out of Standby, or terminate a retained one (TerminateInstanceInAutoScalingGroup), then re-run.';
 
-/**
- * The group's ARN cdkd recorded at create (`Arn`, and `AutoScalingGroupARN`
- * from an import), or `undefined` for a record without one.
- */
 function recordedGroupArn(context: DeleteContext | undefined): string | undefined {
   const recorded = context?.recordedAttributes;
   const value = recorded?.['Arn'] ?? recorded?.['AutoScalingGroupARN'];
@@ -627,13 +471,8 @@ function recordedGroupArn(context: DeleteContext | undefined): string | undefine
 }
 
 /**
- * Refuse a live group of the record's name that is not the one the record
- * created (issue #6468, `.claude/rules/provider-delete-path.md`): deleted and
- * re-created out of band, or found by a client in another region. The ARN
- * carries the group's UUID and region. A record without an ARN, or a group
- * read without one, keeps the by-name delete. Neither ARN is printed (it
- * embeds the group name, which may be a resolved secret), and no
- * `--remove-protection` remedy is offered: ForceDelete would delete it too.
+ * Never print either ARN (embeds a possibly secret name) or suggest --remove-protection:
+ * ForceDelete would delete this group too.
  */
 export function assertRecordedGroup(
   group: { AutoScalingGroupARN?: string | undefined },
@@ -674,10 +513,7 @@ function describeInstances(instances: readonly GroupInstance[]): string {
     .join(', ');
 }
 
-/**
- * The remedy every scale-in refusal ends with. `--remove-protection` exists on
- * `cdkd destroy` / `cdkd state destroy` only, so it is offered only there.
- */
+/** --remove-protection exists only on `cdkd destroy` / `cdkd state destroy`. */
 function forceDeleteRemedy(context: DeleteContext | undefined): string {
   return context?.stackDestroy === true
     ? ' Or re-run the destroy with --remove-protection, which deletes the group with ForceDelete and terminates its instances.'
@@ -685,27 +521,8 @@ function forceDeleteRemedy(context: DeleteContext | undefined): string {
 }
 
 /**
- * Empty a group AWS refused to delete because it still has instances, then
- * delete it (issue #6466). CloudFormation's delete of the same group scales it
- * to 0 and waits for the instances to terminate, so termination lifecycle
- * hooks run; ForceDelete would skip them, and stays behind
- * `--remove-protection`.
- *
- * Nothing is scaled when the scale-in could not finish:
- * - the live group's ARN differs from the recorded one: another group of the
- *   same name (or region), never this record's (issue #4157's rule);
- * - the group's `DeletionProtection` is `prevent-force-deletion` or
- *   `prevent-all-deletion`: AWS's own refusal is re-thrown, as before;
- *   emptying the group would get round a guard whose point is to stop mass
- *   termination;
- * - an instance is protected from scale in, in `Standby` or retained: refused, naming
- *   the instances (CloudFormation waits on such a group until its stack
- *   operation times out);
- * - the group has a warm pool not being deleted: refused (a plain delete
- *   cannot remove it).
- *
- * Returns once AWS accepted the delete (or the group is already gone); the
- * caller then waits for the group to be gone.
+ * Scale in, not ForceDelete, so lifecycle hooks run; never empty a group whose DeletionProtection
+ * forbids it.
  */
 export async function scaleInThenDelete(
   provider: ASGProvider,
@@ -716,14 +533,9 @@ export async function scaleInThenDelete(
   refusal: unknown
 ): Promise<void> {
   const mask = maskerOrIdentity(context?.maskSecrets);
-  // Every refusal here answers AWS's not-empty refusal of the plain delete
-  // (or a later AWS error), which it carries as its cause.
   const refusalCause = refusal instanceof Error ? refusal : undefined;
-  // Message builders only: each site constructs its own ScaleInRefusal, so
-  // the secret-mask critic sees every error construction.
-  // The capacity this run scaled the group down from, once it has: a refusal
-  // after that leaves the group at 0 (cdkd does not restore it), so it says
-  // what to put back. A deploy's state still records the old capacity.
+  // Construct each ScaleInRefusal at its own site so the secret-mask critic sees every error
+  // construction.
   let scaledFrom: string | undefined;
   const refusalText = (text: string): string =>
     mask(
@@ -741,10 +553,7 @@ export async function scaleInThenDelete(
     );
 
   const group = await provider.describeGroup(physicalId);
-  // AWS refused the delete because the group held instances, so it exists in
-  // this region: an empty describe now means it went in the meantime.
   if (!group) return;
-  // Re-checked here: time has passed since the delete was refused.
   assertRecordedGroup(group, context, logicalId, resourceType, physicalId, refusalCause);
   const protection = group.DeletionProtection;
   if (typeof protection === 'string' && protection !== 'none') throw refusal;
@@ -773,8 +582,8 @@ export async function scaleInThenDelete(
     );
   }
 
-  // The per-resource deadline does not cancel this call, so the wait never
-  // outlives it, and no irreversible step starts once it has expired.
+  // The resource deadline does not cancel this call: never outlive it or start an irreversible
+  // step after it expires.
   const budgetMs = Math.min(SCALE_IN_WAIT_MS, enclosingDeadlineRemainingMs());
   const startTime = Date.now();
   const withinBudget = (): boolean =>
@@ -794,10 +603,8 @@ export async function scaleInThenDelete(
         `Scaling AutoScalingGroup ${logicalId} to 0 and waiting for its ${draining} instance(s) to terminate before deleting it`
       )
     );
-    // MaxSize too, so a scaling policy or scheduled action cannot launch
-    // again while the instances drain (the console's delete does the same).
-    // AWS refuses the update with ScalingActivityInProgress while a launch is
-    // still running: retried within the budget.
+    // Zero MaxSize too, so no policy or scheduled action relaunches; AWS refuses with
+    // ScalingActivityInProgress during a launch.
     for (;;) {
       throwIfDeadlineExpired();
       if (enclosingDeadlineExpired()) {
@@ -840,12 +647,8 @@ export async function scaleInThenDelete(
     await pause();
     const current = await provider.describeGroup(physicalId);
     if (!current) return;
-    // The delete below goes by name: the group read now must still be the
-    // stack's (it may have been replaced while it drained, issue #6468).
     assertRecordedGroup(current, context, logicalId, resourceType, physicalId, refusalCause);
-    // Raised out of band (a scheduled action, another tool): waiting would
-    // only watch it launch again.
-    // Seen on two polls in a row: one read can still lag the update.
+    // Require two polls in a row: one read can lag the update.
     const raised = current.MinSize !== 0 || current.MaxSize !== 0 || current.DesiredCapacity !== 0;
     raisedPolls = raised ? raisedPolls + 1 : 0;
     if (raisedPolls >= 2) {
@@ -861,7 +664,6 @@ export async function scaleInThenDelete(
     }
     remaining = current.Instances ?? [];
     if (remaining.length > 0) {
-      // Protection turned on while the group drains would hold it forever.
       const nowStuck = instancesScaleInCannotTerminate(remaining);
       if (nowStuck.length === remaining.length) {
         throw new ScaleInRefusal(
@@ -887,8 +689,8 @@ export async function scaleInThenDelete(
       );
       return;
     } catch (error) {
-      // Pending Spot requests and the scaling activity itself still refuse
-      // the delete for a moment after the last instance leaves.
+      // AWS can still refuse the delete briefly after the last instance leaves (pending Spot
+      // requests, scaling activity).
       if (!isGroupNotEmptyRefusal(error)) throw error;
     }
   }

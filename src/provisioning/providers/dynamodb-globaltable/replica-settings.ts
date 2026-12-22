@@ -44,8 +44,8 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
 import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
- * DynamoDB changes a replicated table's CMK only via ReplicaUpdates naming EVERY region's key, the
- * local one included, in one call.
+ * DynamoDB changes a replicated table's CMK only via ReplicaUpdates naming every region's key,
+ * local included, in one call.
  */
 export async function applyReplicaKeys(
   this: DynamoDBGlobalTableProvider,
@@ -274,8 +274,6 @@ export async function applyReplicaSettings(
     if (ops.length === 0 && unchanged.size === 0) continue;
 
     const client = region === currentRegion ? this.dynamoDBClient : this.getRegionalClient(region);
-    // A just-changed key, class or protection leaves the table UPDATING, and these calls are
-    // refused meanwhile.
     await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, {
       ...(region !== currentRegion && { region }),
     });
@@ -294,7 +292,7 @@ export async function applyReplicaSettings(
     };
 
     for (const [index, op] of ops.entries()) {
-      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+      throwIfDeadlineExpired();
       const send = (
         one: ReplicaSettingOp,
         onSent?: () => void,
@@ -311,12 +309,8 @@ export async function applyReplicaSettings(
           onSent,
           stage
         );
-      // go-to-k/cdkd#8837: a destination change disables the old stream,
-      // then enables the new one; the replica streams nowhere in between, so
-      // once the disable went out, its settle wait and the enable run as one
-      // swap (the plan puts the enable right after it). The disable's settle
-      // wait runs in the second half, where Ctrl-C is deferred; the wait
-      // confirming the enable runs after the swap.
+      // Disable then enable runs as one swap: the replica streams nowhere in between. The plan
+      // puts the enable right after the disable.
       const enable = ops[index + 1];
       if (op.kind === 'kinesisDisable' && enable?.kind === 'kinesisEnable') {
         await runSwap({
@@ -365,7 +359,7 @@ export async function applyReplicaSettings(
       streamPolicyChanged &&
       (await describe()).streamArn !== previousLocalStreamArn
     ) {
-      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+      throwIfDeadlineExpired();
       await this.deleteOldStreamPolicy(
         client,
         previousLocalStreamArn,
@@ -390,7 +384,7 @@ export async function applyReplicaSettings(
       this.logger.debug(
         maskSecrets(`Bringing the ${region} replica of ${tableName} to its declared ${member}`)
       );
-      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+      throwIfDeadlineExpired();
       try {
         await this.sendReplicaSettingOp(
           client,
@@ -445,7 +439,7 @@ export async function sendReplicationMode(
   );
 }
 
-/** Must run AFTER the GSI diff, so indexes created by this update exist. */
+/** Must run after the GSI diff, so indexes created by this update exist. */
 export async function applyReplicaIndexInsights(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
@@ -509,7 +503,7 @@ export async function applyReplicaIndexInsights(
     });
     const describe = (): Promise<{ tableArn?: string; streamArn?: string }> => Promise.resolve({});
     for (const op of ops) {
-      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+      throwIfDeadlineExpired();
       await this.sendReplicaSettingOp(
         client,
         tableName,
@@ -537,7 +531,7 @@ export async function applyReplicaIndexInsights(
       onlyUnchanged
     );
     for (const op of planReplicaSettingCorrections(onlyUnchanged, live, only)) {
-      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+      throwIfDeadlineExpired();
       try {
         await this.sendReplicaSettingOp(
           client,

@@ -41,8 +41,6 @@ import {
 } from './shared.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 
-// ─── DBCluster ────────────────────────────────────────────────────
-/** What `clusterCreatePreflight` read off the bag, for `createDBCluster()` to use. */
 export interface DocDBClusterCreatePreflight {
   tags: ReturnType<typeof refuseMalformedDesiredTags>;
   logTypes: string[] | undefined;
@@ -54,14 +52,7 @@ export interface DocDBClusterCreatePreflight {
   dbClusterIdentifier: string;
 }
 
-/**
- * `createDBCluster()`'s pre-flight: every check it makes on the bag before
- * any AWS call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old cluster
- * (`refuseCreate`, go-to-k/cdkd#7627). A state replay
- * (`context.replayingState`) leaves an unusable value out with a warning
- * instead, exactly as the create does.
- */
+/** Must make no AWS call: a replacement runs this before deleting the old cluster. */
 export function clusterCreatePreflight(
   this: DocDBProvider,
   logicalId: string,
@@ -69,7 +60,6 @@ export function clusterCreatePreflight(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): DocDBClusterCreatePreflight {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
   const replayingState = context?.replayingState === true;
   const origin = { stateBorne: replayingState };
@@ -95,9 +85,6 @@ export function clusterCreatePreflight(
     logicalId,
     origin
   );
-  // go-to-k/cdkd#5628: the global cluster this one joins (a primary when the
-  // global cluster has no member yet). Refused before any call when it is
-  // not a string; a state replay leaves it out instead.
   if (!readableGlobalClusterId(properties['GlobalClusterIdentifier'])) {
     if (!replayingState) {
       this.refuseBlock(
@@ -112,15 +99,12 @@ export function clusterCreatePreflight(
     );
   }
   const globalClusterId = docdbGlobalClusterId(properties['GlobalClusterIdentifier']);
-  // go-to-k/cdkd#5628: a restore, refused before any call where CloudFormation
-  // refuses its keys.
   const restore = readDocDBClusterRestore(properties, resourceType, logicalId);
   const dbClusterIdentifier =
     (properties['DBClusterIdentifier'] as string | undefined) ||
     generatedNameFor('AWS::DocDB::DBCluster', logicalId);
-  // go-to-k/cdkd#5628: a replacement's generated name may be the source's.
-  // Names only: no account is known here, and an ARN naming this very cluster
-  // deletes nothing at create, AWS answers it with AlreadyExists.
+  // ARNs are skipped: no account is known here, and AWS answers a self-restore by ARN with
+  // AlreadyExists.
   if (!String(properties['SourceDBClusterIdentifier']).startsWith('arn:')) {
     refuseRestoreFromItself(resourceType, properties, dbClusterIdentifier, logicalId, {
       region: this.providerRegion,
@@ -172,7 +156,6 @@ export async function createDBCluster(
 
   const port = properties['Port'] != null ? Number(properties['Port']) : undefined;
   const kmsKeyId = properties['KmsKeyId'] as string | undefined;
-  // What a create and both restores take alike.
   const sharedInput = {
     DBClusterIdentifier: dbClusterIdentifier,
     VpcSecurityGroupIds: properties['VpcSecurityGroupIds'] as string[] | undefined,
@@ -186,24 +169,19 @@ export async function createDBCluster(
     ...(scaling != null && { ServerlessV2ScalingConfiguration: scaling }),
     ...(tags.length > 0 && { Tags: tags }),
   };
-  // Measured (#5628): a restore takes the type's port, not the source's,
-  // which is what AWS defaults a restore to.
+  // A restore takes the type's default port, not the source's, which AWS would default to.
   const restorePort = port ?? DOCDB_DEFAULT_PORT;
   if (restore !== undefined) {
     await this.refuseUnencryptedRestoreSource(properties, restore, resourceType, logicalId, mask);
   }
 
-  // go-to-k/cdkd#4583: set once CreateDBCluster returned (no self-cleanup).
   let clusterCreated = false;
-  // go-to-k/cdkd#4606: the `DbClusterResourceId` CreateDBCluster returned,
-  // carried on the failure's mark as the orphan's identity.
   let createdResourceId: string | undefined;
   try {
     const response = await (restore === undefined
       ? this.getCreateClient().send(
           new CreateDBClusterCommand({
             ...sharedInput,
-            // DocDB engine value is fixed: only `docdb` is accepted.
             Engine: 'docdb',
             EngineVersion: properties['EngineVersion'] as string | undefined,
             MasterUsername: properties['MasterUsername'] as string | undefined,
@@ -248,7 +226,7 @@ export async function createDBCluster(
           ));
     clusterCreated = true;
     createdResourceId = response.DBCluster?.DbClusterResourceId;
-    // go-to-k/cdkd#5511: report before the availability wait.
+    // Report before the availability wait.
     reportCreatedResource(logicalId, resourceType, dbClusterIdentifier, createdResourceId);
 
     const cluster = response.DBCluster;
@@ -264,8 +242,6 @@ export async function createDBCluster(
         : docdbRestoreFollowUp(properties, restore, password, managedPassword);
     const followingUp =
       followUp !== undefined && (followUp.parity !== undefined || followUp.declared.length > 0);
-    // A restore copies the source's data, so its wait follows the resource
-    // timeout. Skipped with --no-wait, unless a follow-up needs `available`.
     if (followingUp || process.env['CDKD_NO_WAIT'] !== 'true') {
       await this.waitForClusterAvailable(
         logicalId,
@@ -273,7 +249,6 @@ export async function createDBCluster(
         restore === undefined ? undefined : restoreWaitMs()
       );
     } else {
-      // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
       deferReadiness(logicalId, resourceType, dbClusterIdentifier, (signal) =>
         this.waitForClusterAvailable(
           logicalId,
@@ -290,7 +265,6 @@ export async function createDBCluster(
       this.warnRestoredDifferences(logicalId, resourceType, properties, restore, cluster);
     }
 
-    // Describe to get final attributes
     const described = await this.describeDBCluster(dbClusterIdentifier);
 
     return {
@@ -313,8 +287,7 @@ export async function createDBCluster(
                 error instanceof Error ? error : undefined
               )
           );
-    // go-to-k/cdkd#4583: the cluster exists and no state record will hold
-    // it; never before CreateDBCluster returned (another owner's name).
+    // Only after CreateDBCluster returned: before that the name may belong to another owner.
     if (clusterCreated) {
       markCreatedBeforeFailure(
         thrown,
@@ -330,15 +303,8 @@ export async function createDBCluster(
 
 // cfn-verdict: docdb-restore-encryption-no-key (dated in scripts/cfn-verdicts.ts, #8006)
 /**
- * go-to-k/cdkd#5628: CloudFormation refuses `StorageEncrypted: true` with no
- * `KmsKeyId` when the snapshot or source cluster is not encrypted (measured
- * on both restores: "You can't create an encrypted DB cluster from an
- * unencrypted source DB cluster or DB cluster snapshot without an AWS KMS
- * key"), where AWS would restore it unencrypted: neither restore call has a
- * `StorageEncrypted` member. The source is read only for that combination,
- * so no other create pays the call. A source AWS does not find is left to the
- * restore's own not-found; one it finds is restored only when it reads
- * encrypted. `IncludePublic`: a public snapshot is never encrypted.
+ * CloudFormation refuses `StorageEncrypted: true` with no `KmsKeyId` on an unencrypted source; AWS
+ * would restore it unencrypted.
  */
 export async function refuseUnencryptedRestoreSource(
   this: DocDBProvider,
@@ -396,11 +362,8 @@ export async function refuseUnencryptedRestoreSource(
 }
 
 /**
- * The `ModifyDBCluster` calls after a restore ({@link docdbRestoreFollowUp}),
- * sent once the cluster is `available`, then waited out. A refusal as not
- * available is waited out and resent (#5194's rule). A refused `declared`
- * group names its keys only, its masked reason behind debug: AWS's text can
- * echo a value, and one group may hold the master password.
+ * AWS error text can echo a value, even the master password: name keys only and keep the masked
+ * reason at debug.
  */
 export async function sendRestoreFollowUp(
   this: DocDBProvider,
@@ -429,7 +392,6 @@ export async function sendRestoreFollowUp(
       remainingMs: enclosingDeadlineRemainingMs(),
     });
   if (followUp.parity !== undefined) await send(followUp.parity);
-  // Whether AWS refused the value: anything else still fails the create.
   const refused = async (members: ClusterModifyMembers): Promise<boolean> => {
     try {
       await send(members);
@@ -446,7 +408,7 @@ export async function sendRestoreFollowUp(
   };
   const { declared } = followUp;
   if (declared.length > 0 && (await refused(Object.assign({}, ...declared) as object))) {
-    // AWS refuses a call whole: one group at a time finds what it refused.
+    // AWS refuses a call whole: send one group at a time to find what it refused.
     const keys: string[] = [];
     for (const group of declared) {
       throwIfDeadlineExpired();
@@ -467,22 +429,12 @@ export async function sendRestoreFollowUp(
   if (process.env['CDKD_NO_WAIT'] !== 'true') {
     await this.waitForClusterAvailable(logicalId, physicalId, restoreWaitMs());
   } else {
-    // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
     deferReadiness(logicalId, resourceType, physicalId, (signal) =>
       this.waitForClusterAvailable(logicalId, physicalId, restoreWaitMs(), signal)
     );
   }
 }
 
-/**
- * What a restore keeps from its source although the template declares
- * otherwise, as CloudFormation's restore does (measured, go-to-k/cdkd#5628):
- * the master user name, and on a point-in-time restore the engine version,
- * which neither call can set. Drift does not show it, its baseline being the
- * deploy-time readback of the live value, so this warning is the one place it
- * is named. Read off the restore call's own
- * answer, so it costs no call. Names keys only.
- */
 export function warnRestoredDifferences(
   this: DocDBProvider,
   logicalId: string,

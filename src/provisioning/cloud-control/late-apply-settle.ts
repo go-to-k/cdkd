@@ -1,6 +1,6 @@
 /**
- * Cloud Control writes can become visible after SUCCESS; a revert sent meanwhile is a no-op, so
- * poll until values stay stable, re-sending.
+ * Writes can become visible after SUCCESS, making a revert sent meanwhile a no-op; poll until
+ * stable, re-sending.
  */
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -121,7 +121,7 @@ function showsSent(
   live: Record<string, unknown>,
   context: UpdateContext | undefined
 ): boolean {
-  // Removed-shape check precedes the snapshot branch, else a snapshot at that shape confirms a
+  // Check the removed shape before the snapshot branch, else a snapshot of that shape confirms a
   // re-add of another shape.
   if (showsMeasuredRemovedShape(resourceType, name, live[name])) {
     return showsMeasuredRemovedShape(resourceType, name, sent);
@@ -179,8 +179,8 @@ export async function confirmLateApplyRevert(
   let heldSince: number | undefined;
   let resends = 0;
   let unmade = 0;
-  // Re-send only a stable window after the last send: a send in flight would restart the service's
-  // write.
+  // Re-send only after a stable window since the last send: an in-flight send would restart the
+  // service's write.
   let lastSend = start;
   let off: string[] = names;
   for (;;) {
@@ -191,7 +191,6 @@ export async function confirmLateApplyRevert(
         : live && omics
           ? omicsTagBaseline(input.previous ?? {}, live, desired, context)
           : undefined;
-    // A failed read is never evidence that AWS holds the value.
     off =
       live === undefined
         ? names
@@ -222,7 +221,6 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
-        // go-to-k/cdkd#8837: the read may have crossed --resource-timeout.
         throwIfDeadlineExpired();
         try {
           result = await input.resend(

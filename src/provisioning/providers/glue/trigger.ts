@@ -224,7 +224,6 @@ export async function triggerUpdate(
       const cur = await this.getClient().send(new GetTriggerCommand({ Name: physicalId }));
       active = cur.Trigger?.State === 'ACTIVATED';
     } catch (err) {
-      // Nothing stopped yet: a deadline stop ends the update here.
       rethrowIfDeadlineStopped(err);
       if (!(err instanceof EntityNotFoundException)) {
         log.debug(
@@ -270,16 +269,11 @@ export async function triggerUpdate(
       throwIfDeadlineExpired();
       await sendUpdate();
     } else {
-      // Glue requires the trigger be DEACTIVATED before UpdateTrigger, and a
-      // stopped trigger is started again whatever the update did
-      // (go-to-k/cdkd#8837: past the deadline too). StopTrigger is async:
-      // UpdateTrigger fails until it leaves ACTIVATED, and so does the
-      // StartTrigger restoring it, so both wait for that first. The update's
-      // own error wins over a failed re-activation, which is warned; a
-      // re-activation failing after a successful update surfaces (the trigger
-      // really is stuck deactivated then).
+      // StopTrigger is async and Update/StartTrigger fail until it settles. Restart even past the
+      // deadline; the update's own error wins.
       let restartSent = false;
-      // Seen DEACTIVATED: a failed UpdateTrigger leaves it so, with no re-read.
+      // Set once the trigger is seen DEACTIVATED: a failed UpdateTrigger leaves it so, and no
+      // re-read is needed.
       let settled = false;
       await runSwap({
         what: `Glue Trigger ${physicalId} update`,
@@ -388,13 +382,8 @@ export const TRIGGER_READBACK_PLACEHOLDERS: Readonly<Record<string, unknown>> = 
 };
 
 /**
- * Poll GetTrigger until the trigger has settled out of the ACTIVATED state
- * (StopTrigger is async): DEACTIVATED or CREATED (`true`). A trigger still
- * ACTIVATING, DEACTIVATING or UPDATING keeps it polling, since both
- * UpdateTrigger and StartTrigger fail on one (go-to-k/cdkd#8837). `false` once
- * the attempt budget is exhausted: the delete then proceeds anyway, the update
- * refuses. A trigger gone throws AWS's `EntityNotFoundException`, so a caller
- * reports it as not found.
+ * Polls until DEACTIVATED/CREATED; `false` when attempts run out. A missing trigger throws
+ * EntityNotFoundException.
  */
 export async function waitForTriggerDeactivated(
   this: GlueTriggerProvider,

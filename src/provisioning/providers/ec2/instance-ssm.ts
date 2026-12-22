@@ -30,7 +30,7 @@ import {
 } from './instance-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
-// Parameters are sensitive: never log a parameter value, and mask every AWS error text.
+// Parameters are sensitive: never log a value, and mask every AWS error text.
 
 const IAM_ROLE_NOT_YET_SEEN = 'must associate an IAM role';
 
@@ -125,8 +125,8 @@ export async function listInstanceSsmAssociations(
       out.push(...byName);
       continue;
     }
-    // Name only instance and association ids: the document name may be secret-derived and there is
-    // no masker here.
+    // The document name may be secret-derived and there is no masker here: name only instance and
+    // association ids.
     const ids = byName.map((a) => a.AssociationId).join(', ');
     const why =
       owner === 'exists'
@@ -202,8 +202,7 @@ export async function applyInstanceSsmAssociationChange(
     if (deleted.length === 0 && !plan.recordUnreadable) throw error;
     const cause = error instanceof Error ? error : undefined;
     const failure = describeAwsFailure(error);
-    // Stamp as wrapCaughtError does when text is withheld or masked, so retry classifiers read the
-    // original on the cause chain.
+    // Stamp withheld or masked text so retry classifiers read the original on the cause chain.
     const stamp = failure.redacted || mask(failure.detail) !== failure.detail;
     const head =
       deleted.length > 0
@@ -228,8 +227,6 @@ export async function deleteInstanceSsmAssociationsBestEffort(
   mask: MaskerFn
 ): Promise<void> {
   try {
-    // go-to-k/cdkd#8837: the instance's terminate was accepted; its
-    // associations' cleanup runs on past the deadline.
     await continueAfterDeadline(async () => {
       for (const a of await this.listInstanceSsmAssociations(instanceId, documentNames, {
         forDelete: true,
@@ -245,10 +242,7 @@ export async function deleteInstanceSsmAssociationsBestEffort(
   }
 }
 
-/**
- * Keep the declared parameter order so the comparison and secret masking line up with the
- * template.
- */
+/** Keep declared parameter order so comparison and secret masking line up with the template. */
 export async function readInstanceSsmAssociations(
   this: EC2Provider,
   instanceId: string,

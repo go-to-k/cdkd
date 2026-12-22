@@ -1,7 +1,7 @@
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
- * update() is replayed by retries, so refusal to remove an already-absent group member counts as
+ * Retries replay update(), so AWS refusing to remove an already-absent group member counts as
  * success.
  */
 const ABSENT_MEMBER_PATTERNS: readonly RegExp[] = [
@@ -29,7 +29,6 @@ export async function removeMembers<T>(
     if (members.length === 1) return;
   }
   for (const member of members) {
-    // go-to-k/cdkd#8837: no removal past --resource-timeout.
     throwIfDeadlineExpired();
     try {
       await remove([member]);

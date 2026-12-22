@@ -176,7 +176,7 @@ export async function deleteImpl(
     return { outcome: 'skipped', reason: POLICY_MALFORMED_TARGET_SKIP_REASON };
   }
 
-  // No principals means zero AWS calls: skip, never report DELETED. An empty list is fine; test
+  // No principals means zero AWS calls: never report DELETED. Empty lists are fine; test
   // truthiness so null counts as absent.
   if (!roles && !groups && !users && !legacyRoleFromPhysicalId) {
     this.logger.warn(
@@ -193,8 +193,8 @@ export async function deleteImpl(
     return { outcome: 'skipped', reason: POLICY_NO_TARGET_SKIP_REASON };
   }
 
-  // A principal from a secret's current value lacking the policy may mean rotation: keep the
-  // record unless this delete detached it.
+  // A secret's current principal lacking the policy may mean rotation: keep the record unless this
+  // delete detached it.
   let secretPrincipalLacksGrant = false;
   const detached = context?.resolveSecretDerivedPrincipals?.retryMemo?.detached;
   let removedAny = false;

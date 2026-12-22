@@ -16,10 +16,6 @@ import {
 import { isEcsErrorNamed, recordedServiceNames } from './shared.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
-/**
- * ELB deletes a target group still in use; Cloud Map refuses one with instances. Detach first,
- * only this stack's services holding it as a kept removal.
- */
 export async function detachStackServices(
   referent: ServiceReferent,
   region: string | undefined,
@@ -46,8 +42,8 @@ export async function detachStackServices(
 const detaching = new Map<string, Promise<unknown>>();
 
 /**
- * DescribeServices may still show the old list right after UpdateService; filtering it would send
- * a detached entry back.
+ * DescribeServices may show the old list right after UpdateService; using it would send a detached
+ * entry back.
  */
 type SentLists = Map<
   string,

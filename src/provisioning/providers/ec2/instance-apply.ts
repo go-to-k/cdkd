@@ -124,8 +124,7 @@ export function planPrivateDnsNameOptions(
       request[member] = want[member];
     }
   }
-  // A `drift --revert` previous side is the readback, which reports every member, so an omitted
-  // member there is no removal.
+  // A `drift --revert` previous side is the readback, so an omitted member there is no removal.
   const removedMembers =
     context?.desiredFromAwsReadback === true
       ? []
@@ -174,8 +173,8 @@ export async function prepareInstanceMemberUpdates(
     new DescribeInstancesCommand({ InstanceIds: [physicalId] })
   );
   const instance = resp.Reservations?.[0]?.Instances?.[0];
-  // EC2 takes a `HostnameType` only on a stopped instance, even an unchanged one, so never send
-  // the current value.
+  // EC2 takes HostnameType only on a stopped instance, even unchanged, so never send the current
+  // value.
   const dns = plan.privateDnsNameOptions;
   if (
     dns?.PrivateDnsHostnameType !== undefined &&
@@ -187,7 +186,7 @@ export async function prepareInstanceMemberUpdates(
   }
   const placement = plan.placement;
   if (placement !== undefined) {
-    // An instance off a Dedicated Host may report no `Affinity`; EC2's default is `default`.
+    // An instance off a Dedicated Host may report no Affinity; EC2's default is `default`.
     const liveAffinity = instance?.Placement?.Affinity ?? 'default';
     if (placement.Affinity !== undefined && liveAffinity === placement.Affinity) {
       delete placement.Affinity;
@@ -331,15 +330,15 @@ export async function applyInstanceMemberUpdates(
     applied.push('the new PrivateDnsNameOptions');
   }
 
-  // Detach first, so a `Device` change can re-attach the same volume.
+  // Detach first, so a Device change can re-attach the same volume.
   if (plan.volumes !== undefined) {
     for (const volume of plan.volumes.detach) {
-      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+      throwIfDeadlineExpired();
       await this.detachInstanceVolume(logicalId, physicalId, resourceType, volume);
       applied.push(`volume ${volume.VolumeId} detached from ${volume.Device}`);
     }
     for (const volume of plan.volumes.attach) {
-      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+      throwIfDeadlineExpired();
       await this.attachInstanceVolume(logicalId, physicalId, resourceType, volume);
       applied.push(`volume ${volume.VolumeId} attached at ${volume.Device}`);
     }
@@ -379,22 +378,16 @@ export async function applyInstanceMemberUpdates(
   }
   const startAfter = state === 'running' || instancesLeftStoppedByCdkd.has(physicalId);
 
-  // Moved by the swap's halves, so not narrowed here.
   let phase = 'stop' as 'stop' | 'modify' | 'start' | 'wait';
   let stopIssued = false;
-  // Set once the swap's recovery ran: the catch below has nothing to add.
   let restartHandled = false;
   const startCommand = `aws ec2 start-instances --instance-ids ${physicalId}`;
   const carriesNow = (): string =>
     applied.length === 0 ? 'its previous settings' : `${applied.join(' and ')} already applied`;
-  // go-to-k/cdkd#8837: a stopped instance is down until the start; once the
-  // stop went out, the stopped wait, the modifies and the start run as one
-  // swap, and a failure (or Ctrl-C) before the start waits the stop out
-  // (bounded) and starts the instance again instead.
   const changeWhileStopped = async (): Promise<void> => {
     if (stopIssued) await this.waitForInstanceState(logicalId, physicalId, resourceType, 'stopped');
     phase = 'modify';
-    // Turn EBS optimization off before a type change and on after it, so no type meets a value it
+    // EBS optimization goes off before a type change and on after it, so no type meets a value it
     // cannot hold.
     if (plan.ebsOptimized === false) {
       await this.ec2Client.send(
@@ -486,7 +479,6 @@ export async function applyInstanceMemberUpdates(
         restartHandled = true;
         const carries = carriesNow();
         try {
-          // Past the stop wait (`modify`), it is stopped: no second wait.
           if (phase === 'stop' && stopIssued) {
             await this.waitForInstanceState(logicalId, physicalId, resourceType, 'stopped');
           }
@@ -503,7 +495,6 @@ export async function applyInstanceMemberUpdates(
         }
       },
     });
-    // The swap is whole; the wait below confirms its start.
     if (phase === 'start') phase = 'wait';
     finishSwap(`EC2 Instance ${logicalId} ${stopWhat} change`);
     if (!startAfter) return;
@@ -537,9 +528,6 @@ export async function applyInstanceMemberUpdates(
       throw error;
     }
     if (!stopIssued && !startAfter) throw error;
-    // An instance cdkd left stopped earlier, whose change failed before any
-    // stop of this call: start it again (go-to-k/cdkd#8837: past the deadline
-    // too); after Ctrl-C the warning below says how.
     const retryStart = phase !== 'start' && !isInterruptedWaitError(error);
     if (retryStart) {
       let startFailure: unknown;
@@ -643,7 +631,6 @@ export async function waitForInstanceState(
         );
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      // The poll below ends at the deadline itself (go-to-k/cdkd#8837).
       await abortableSleep(
         async (ms) => {
           await sleepWithinDeadline(ms, (t) => this.sleep(t));

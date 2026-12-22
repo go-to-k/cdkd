@@ -111,8 +111,6 @@ export async function canonicalizeDriftPair(
   properties?: Record<string, unknown>
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
   if (resourceType === 'AWS::EC2::Instance') {
-    // Strip undeclared baseline devices only if the readback was narrowed; one matching no
-    // declared device is the whole live list.
     const declared = declaredBlockDeviceNames(properties);
     const recorded = baseline['BlockDeviceMappings'];
     const live = aws['BlockDeviceMappings'];
@@ -125,8 +123,8 @@ export async function canonicalizeDriftPair(
       return declared !== undefined && typeof name === 'string' && declared.has(name);
     };
     if (!Array.isArray(recorded) || !Array.isArray(live)) return { baseline, aws };
-    // DescribeInstances never reports a `NoDevice` / `VirtualName` mapping, so its absence from
-    // the read is no removal.
+    // DescribeInstances never reports NoDevice / VirtualName mappings, so their absence is no
+    // removal.
     const unreported = declaredUnreportedDeviceNames(properties) ?? new Set<string>();
     const liveNames = new Set(live.map(nameOf));
     const narrowed = live.some(isDeclared) || declaresOnlyUnreportedDevices(properties);
@@ -136,7 +134,7 @@ export async function canonicalizeDriftPair(
       if (unreported.has(name) && !liveNames.has(name) && !hasEbs(m)) return false;
       return !narrowed || isDeclared(m);
     });
-    // Inferred volume values leave the read side only; they must not reach the baseline `drift
+    // Inferred volume values stay on the read side; they must not reach the baseline `drift
     // --revert` sends.
     const template = templateOf(properties, baseline);
     const projected = await projectInstanceEbsRead(
@@ -153,8 +151,6 @@ export async function canonicalizeDriftPair(
       : { baseline: { ...baseline, BlockDeviceMappings: kept }, aws: nextAws };
   }
   if (resourceType === 'AWS::EC2::SecurityGroupIngress') {
-    // The readback omits an undeclared peer owner and update() never sends it, so such a baseline
-    // owner is no drift.
     const owner = 'SourceSecurityGroupOwnerId';
     const alignedRule = alignCidrSpellings(resourceType, baseline, aws);
     if (properties?.[owner] == null && Object.hasOwn(baseline, owner)) {
@@ -205,7 +201,7 @@ export async function readCurrentState(
   context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const attempts = context?.afterOwnWrite === true ? OWN_WRITE_READ_ATTEMPTS : 1;
-  // Take the removal notes before the first await and hold them across the re-reads.
+  // Take the removal notes before the first await and hold them across re-reads.
   const tagNote = ownWriteTagNote.call(this, resourceType, physicalId, context);
   const sgNotes =
     context?.afterOwnWrite === true && resourceType === 'AWS::EC2::SecurityGroup'
@@ -226,10 +222,6 @@ export async function readCurrentState(
   }
 }
 
-/**
- * `applyTagDiff` notes removed keys under the id it tagged: an EIP's allocation id, else the
- * physical id.
- */
 function ownWriteTagNote(
   this: EC2Provider,
   resourceType: string,
@@ -299,11 +291,9 @@ export async function readCurrentStateOnce(
         return undefined;
     }
   } catch (err) {
-    // Must precede the not-found tests, which are about the resource itself, not a per-property
-    // sub-read.
+    // Must precede the not-found tests, which are about the resource itself, not a sub-read.
     if (isInstanceSubReadFailure(err)) throw err;
-    // Only EC2's `*.NotFound` code proves the resource gone; looser message matches and
-    // `InvalidParameterValue` mean "cannot tell".
+    // Only EC2's *.NotFound code proves the resource gone.
     if (isEc2NotFoundCode(err)) return RESOURCE_NOT_FOUND;
     if (this.isNotFoundError(err)) return undefined;
     if (err instanceof Error && err.message.toLowerCase().includes('invalidparametervalue')) {
@@ -320,8 +310,6 @@ export function getDriftUnknownPaths(
   provenance?: RecordedProvenanceFields
 ): string[] {
   switch (resourceType) {
-    // DescribeInstances reports no `Licenses` even on licensed instances, and a `LaunchTemplate`
-    // only as id plus resolved version.
     case 'AWS::EC2::Instance':
       return [
         ...(networkInterfacesUnpairable(properties)
@@ -333,7 +321,6 @@ export function getDriftUnknownPaths(
         'LicenseSpecifications',
         'BlockDeviceMappings.*.NoDevice',
         'BlockDeviceMappings.*.VirtualName',
-        // An absent bag must still compare: the unsettled re-check passes none.
         ...(properties !== undefined && userDataUnreadable(properties, provenance)
           ? ['UserData']
           : []),
@@ -366,10 +353,7 @@ export function getDriftUnknownPaths(
   }
 }
 
-/**
- * The diff must narrow like the provider does: these properties are create-only, so a mismatch
- * becomes a replacement.
- */
+/** Must narrow like the provider does: these are create-only, so a mismatch becomes a replacement. */
 export function canonicalizeDesiredProperties(
   this: EC2Provider,
   resourceType: string,
@@ -404,8 +388,8 @@ export function canonicalizeDesiredProperties(
     return foldNetmaskSpellings(properties, ['Ipv4NetmaskLength']);
   }
   if (resourceType === 'AWS::EC2::SecurityGroupIngress') {
-    // No-op `onUnusable`: a diff must not throw or warn. The name fold stays here, as the narrow
-    // helper also feeds the wire value.
+    // A diff must not throw or warn. The name fold stays here: the narrow helper also feeds the
+    // wire value.
     const { narrowed } = narrowIngressIpProtocol(properties, () => {});
     return canonicalizeSgRuleProtocol(narrowed);
   }

@@ -29,8 +29,8 @@ const TRANSITIONAL_STATES: ReadonlySet<string> = new Set([
 export const IN_USE_SETTLE_BUDGET_MS = 5 * 60_000;
 export const IN_USE_POLL_INTERVAL_MS = 3_000;
 
-/** DELETE_GONE_MAX_WAIT_MS must stay under the default 30-minute resource deadline. */
 export const DELETE_GONE_POLL_INTERVAL_MS = 3_000;
+// Must stay under the default 30-minute resource deadline.
 export const DELETE_GONE_MAX_WAIT_MS = 15 * 60_000;
 
 function goneWaitBudgetMs(resourceType: string, spentMs: number): number {

@@ -1,19 +1,3 @@
-/**
- * go-to-k/cdkd#8837: a failed Cloud Control CREATE's remnant delete runs on
- * past the per-resource deadline (`--resource-timeout`), under
- * `continueAfterDeadline`: it is a cleanup that must finish, or the remnant
- * stays in AWS out of state. Scaffolding from the #8063 suite.
- *
- * go-to-k/cdkd#8063: a failed Cloud Control CREATE's remnant can still be in
- * its own create when the FAILED event arrives (`AWS::VpcLattice::TargetGroup`
- * read `CREATE_IN_PROGRESS`, measured), and the service refuses its delete
- * until it leaves that state. The remnant delete is re-sent while the handler
- * refuses it, on a bounded schedule, so the remnant does not stay in AWS out
- * of state (where it blocked the rollback's VPC delete).
- *
- * Driven through `create()` with a mocked Cloud Control client and a stubbed
- * `sleep`, so the REAL schedule runs.
- */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors/marks.js';
@@ -62,7 +46,7 @@ import {
 
 const TYPE = 'AWS::VpcLattice::TargetGroup';
 const REMNANT = 'arn:aws:vpc-lattice:ap-northeast-1:123456789012:targetgroup/tg-0a3eac54f25124307';
-// Copied from the live repro (ap-northeast-1, 2026-12-11).
+// Copied from a live AWS failure.
 const CREATE_FAILURE =
   'The request uses the same client token as a previous, but non-identical request. Do not reuse a ' +
   'client token with different requests, unless the requests are identical. (Service: VpcLattice, ' +
@@ -74,10 +58,6 @@ const STILL_CREATING =
 
 type Verdict = { status: 'SUCCESS' } | { status: 'FAILED'; code: string; message: string };
 
-/**
- * Cloud Control answering one failed CREATE, then each DeleteResource with the
- * next of `deletes` (the last one repeats).
- */
 function scriptCloudControl(deletes: Verdict[]): { deleteCalls: () => number } {
   let deleteCount = 0;
   mockCloudControlSend.mockImplementation((command: { constructor: { name: string }; input: Record<string, unknown> }) => {

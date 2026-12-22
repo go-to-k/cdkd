@@ -98,7 +98,7 @@ export class S3VectorsProvider implements ResourceProvider {
 
   /**
    * AWS error text is persisted and can name role ARNs: keep it out of messages. `build` runs
-   * twice (no side effects) and must pass `error` as cause.
+   * twice: no side effects, `error` as cause.
    */
   private wrapCaughtError(
     mask: MaskerFn,
@@ -136,8 +136,8 @@ export class S3VectorsProvider implements ResourceProvider {
   }
 
   /**
-   * CreateVectorBucket has no idempotency token: SDK 5xx replay would hit "already exists", so it
-   * uses a client without server-error retries.
+   * CreateVectorBucket has no idempotency token: an SDK 5xx replay would hit "already exists", so
+   * no server-error retries.
    */
   private getCreateClient(): S3VectorsClient {
     this.getClient();
@@ -221,7 +221,7 @@ export class S3VectorsProvider implements ResourceProvider {
       "leaving the bucket's logging as AWS holds it"
     );
 
-    // After a secret rotation the physical id is the old value the masker never resolved, so mask
+    // After a secret rotation the physical id is an old value the masker never resolved, so mask
     // it paired with the recorded name.
     const { mask } = withDerivedNameMasks(
       this.logger,

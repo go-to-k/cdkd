@@ -103,7 +103,6 @@ export async function ensureAcceleratedRecoveryDisabledForDelete(
 
   const deadline = Date.now() + timeoutMs;
 
-  // *_HOSTED_ZONE_LOCKED states are deliberately not terminal: they settle on their own.
   const TERMINAL_FAILED = new Set<string>(['ENABLE_FAILED', 'DISABLE_FAILED']);
 
   const waitFor = async (
@@ -235,8 +234,8 @@ export async function waitForAcceleratedRecoveryMutable(
     Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 600000
   );
   const deadline = Date.now() + timeoutMs;
-  // Fail only on the settle's own direction's *_FAILED, after a transition was read: the first
-  // reads can show a stale pre-call failure.
+  // Fail only on this direction's *_FAILED, after a transition was read: the first reads can show
+  // a stale pre-call failure.
   const TERMINAL_FAILED = new Set<string>(
     purpose.settledAt === 'ENABLED'
       ? ['ENABLE_FAILED']

@@ -81,7 +81,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
   private logger = getLogger().child('SQSQueuePolicyProvider');
   protected ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
 
-  // Writes queues in order, so a replay converges and writes the same first queue first.
+  // Queues are written in order, so a replay converges and writes the same first queue first.
   readonly idempotentCreateTypes: ReadonlySet<string> = new Set(['AWS::SQS::QueuePolicy']);
 
   handledProperties = new Map<string, ReadonlySet<string>>([
@@ -274,8 +274,8 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
       );
     }
 
-    // Queues not proven written are cleared only while they carry the bag's document. They go
-    // first, so a retry after a partial run still finds them by content.
+    // Unproven queues are cleared only while they carry the bag's document, and first, so a retry
+    // still finds them by content.
     const named = physicalId.includes(',')
       ? splitQueueUrls(physicalId)
       : recordedQueues(physicalId, context?.recordedAttributes);
@@ -492,8 +492,8 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
   }
 
   /**
-   * AWS error text names account and role and is persisted: log it at debug only; keep the cause
-   * for retry classifiers.
+   * AWS error text names account and role and is persisted: log at debug only; keep the cause for
+   * retry classifiers.
    */
   private wrapOperationError(
     operation: 'create' | 'update' | 'delete',

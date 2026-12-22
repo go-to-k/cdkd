@@ -147,8 +147,8 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
   }
 
   /**
-   * Malformed optional blocks throw on the template path, but only warn for state-borne bags,
-   * which a template edit cannot fix.
+   * Malformed optional blocks throw on the template path but only warn for state-borne bags, which
+   * a template edit cannot fix.
    */
   private read(
     logicalId: string,
@@ -245,7 +245,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
       const wrapped = this.wrapCallError('create', context, error, logicalId, created ?? req.name);
       if (created !== undefined) {
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup finishes past the deadline.
           await continueAfterDeadline(() =>
             this.client().send(
               new DeleteAliasCommand({ FunctionName: req.functionName, Name: req.name })

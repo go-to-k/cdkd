@@ -208,7 +208,7 @@ function readSubnets(value: unknown): string[] | string {
 }
 
 /**
- * An SDK provider because Cloud Control's create handler fails without ever calling
+ * SDK provider because Cloud Control's create handler fails without ever calling
  * CreateGameServerGroup.
  */
 export class GameLiftGameServerGroupProvider implements ResourceProvider {

@@ -6,8 +6,8 @@ import { AmbiguousCreateLatch, RecentIdSet } from '../ambiguous-create.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
- * RegisterTaskDefinition has no idempotency token: a replay after an ambiguous failure leaves an
- * extra ACTIVE revision that no state records.
+ * RegisterTaskDefinition has no idempotency token: a replay can leave an extra ACTIVE revision no
+ * state records.
  */
 export const registerTaskDefinitionLatch = new AmbiguousCreateLatch('ecs:RegisterTaskDefinition');
 
@@ -27,7 +27,7 @@ export function convertTags(tags: CfnTagEntry[]): Tag[] | undefined {
   return tags.map((t) => ({ key: t.Key, value: t.Value }));
 }
 
-/** HookDetails is a free-form document: its inner keys are user data and must not be case-flipped. */
+/** HookDetails inner keys are user data and must not be case-flipped. */
 export const DEPLOYMENT_CONFIG_PRESERVE_KEYS: ReadonlySet<string> = new Set(['HookDetails']);
 
 export const DEPLOYMENT_CONFIG_PRESERVE_KEYS_CAMEL: ReadonlySet<string> = new Set(['hookDetails']);
@@ -36,8 +36,8 @@ export const DEPLOYMENT_CONFIG_PRESERVE_KEYS_CAMEL: ReadonlySet<string> = new Se
 export const SERVICE_CONNECT_PRESERVE_KEYS: ReadonlySet<string> = new Set(['Options']);
 
 /**
- * Send these AWS defaults only when a declared member is removed, never for a never-declared one:
- * CloudFormation keeps its out-of-band value.
+ * Send these defaults only when a declared member is removed: CloudFormation keeps out-of-band
+ * values otherwise.
  */
 
 export const CIRCUIT_BREAKER_RESET_ON_HEALTHY_TASK_DEFAULT = true;
@@ -73,7 +73,7 @@ export function isPlainCfnObject(value: unknown): value is Record<string, unknow
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** An empty failure list is no answer, hence the length check (`[].every` is true). */
+/** Length check needed: `[].every` is true, and an empty failure list is no answer. */
 export function describeListedNothingGone(
   failures: Array<{ reason?: string }> | undefined
 ): boolean {
@@ -81,8 +81,8 @@ export function describeListedNothingGone(
 }
 
 /**
- * ECS reports a missing revision as a ClientException with this fixed message; other
- * ClientExceptions (access, validation) must not read as deleted.
+ * ECS reports a missing revision as a ClientException with this message; other ClientExceptions
+ * are not "deleted".
  */
 export function isTaskDefinitionMissingError(err: unknown): boolean {
   return (
@@ -93,7 +93,7 @@ export function isTaskDefinitionMissingError(err: unknown): boolean {
 }
 
 /**
- * Deregistering leaves a task definition describable as INACTIVE indefinitely, so that counts as
+ * A deregistered task definition stays describable as INACTIVE indefinitely, so that counts as
  * gone.
  */
 export function isDeregisteredTaskDefinitionStatus(status: string | undefined): boolean {
@@ -126,7 +126,6 @@ export function clusterNameOfRef(value: unknown): string | undefined {
   return at >= 0 ? value.slice(at + marker.length) || undefined : value;
 }
 
-/** The physical id is a service ARN, `<clusterArn>|<serviceName>`, or a bare service name. */
 export function recordedServiceNames(physicalId: string): {
   service: string | undefined;
   cluster: string | undefined;
@@ -190,8 +189,8 @@ export function failedRequestedDeployment(
 }
 
 /**
- * Never put the task definition family in a message: it can be secret-derived and too short for
- * the masker.
+ * Never put the task definition family in a message: it can be secret-derived and too short to
+ * mask.
  */
 export function taskDefinitionRevision(arn: string | undefined): string | undefined {
   const match = typeof arn === 'string' ? /:task-definition\/[^:]+:(\d+)$/.exec(arn) : null;
@@ -225,8 +224,8 @@ export function wrapBreakerFailedError(failed: Deployment): EcsCircuitBreakerVer
 }
 
 /**
- * CODE_DEPLOY / EXTERNAL never settle: waiting times out and the create arm deletes a healthy
- * service. Unreadable values must skip the wait too.
+ * CODE_DEPLOY / EXTERNAL never settle, and a wait timeout on create deletes a healthy service;
+ * unreadable values must skip the wait too.
  */
 export function controllerSkipsWait(properties: Record<string, unknown>): string | undefined {
   let type: string;
@@ -249,7 +248,7 @@ export function controllerSkipsWait(properties: Record<string, unknown>): string
 
 /**
  * A circuit-breaker rollback ends COMPLETED on another deployment, which ServicesStable accepts,
- * so compare identity. Unreadable means no verdict.
+ * so compare identity.
  */
 export function rolloutSupersededBy(
   requested: RequestedRollout | undefined,
@@ -272,17 +271,14 @@ export function rolloutSupersededBy(
 }
 
 /**
- * Delete classifiers read `NotFound` in a message as already deleted; a NotFound class reaching
- * here is another object's, so mark it not gone.
+ * Delete classifiers read NotFound as already deleted; here it is another object's, so mark it not
+ * gone.
  */
 export function markNotGoneOnNotFoundClass<E extends Error>(error: unknown, wrapped: E): E {
   return error instanceof Error && error.name.includes('NotFound') ? markNotGone(wrapped) : wrapped;
 }
 
-/**
- * Filters.AccessTypes is unordered (`insertionOrder: false`), so sort it for the change gate only,
- * never in the value sent.
- */
+/** Filters.AccessTypes is unordered: sort for the change gate only, never in the value sent. */
 export function gatewayConnectorsGateKey(value: unknown): string {
   if (!Array.isArray(value)) return JSON.stringify(value ?? null);
   return JSON.stringify(
@@ -308,8 +304,8 @@ export function gatewayConnectorsGateKey(value: unknown): string {
 }
 
 /**
- * ECS treats an omitted strategy Weight / Base as 0 and ignores item order. An absent desired
- * strategy is a removal that sends nothing.
+ * ECS treats an omitted Weight / Base as 0 and ignores order; an absent desired strategy sends
+ * nothing.
  */
 export function capacityProviderStrategyChanged(desired: unknown, live: unknown): boolean {
   if (desired == null) return false;

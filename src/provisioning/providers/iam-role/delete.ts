@@ -112,7 +112,7 @@ export async function deleteImpl(
       throw refusal;
     };
 
-    // Refuse foreign profile holders BEFORE changing anything, so a refused delete-first leaves
+    // Refuse foreign profile holders before changing anything, so a refused delete-first leaves
     // the role intact.
     let ownProfiles: string[] = [];
     if (context?.stackHoldersStillAttached === true) {
@@ -138,7 +138,7 @@ export async function deleteImpl(
       ownProfiles = listed.entries.filter(isOwn).map((entry) => entry.name);
     }
 
-    // Wait for mapping ENIs BEFORE stripping: Lambda removes them only while the role and its
+    // Wait for mapping ENIs before stripping: Lambda removes them only while the role and its
     // ec2:DeleteNetworkInterface exist.
     if (stepZeroRoleId !== undefined && hasPendingMappings()) {
       await waitForRoleMappingEnis({
@@ -153,8 +153,8 @@ export async function deleteImpl(
 
     await this.deleteAllInlinePolicies(physicalId, log, progress);
 
-    // Only a same-name re-create's delete-first removes the role from the stack's own profiles;
-    // any other delete leaves them, and DeleteRole fails while one holds it.
+    // Only a delete-first re-create removes the role from the stack's own profiles; otherwise
+    // DeleteRole fails while one holds it.
     if (ownProfiles.length > 0) {
       await this.removeFromStackOwnInstanceProfiles(physicalId, log, progress, ownProfiles);
     }

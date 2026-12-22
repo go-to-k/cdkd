@@ -4,36 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, relative, sep } from 'node:path';
 import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 
-/**
- * go-to-k/cdkd#8837: once the per-resource deadline (`--resource-timeout`)
- * fires, the provisioning code it wraps keeps running, so every loop that
- * re-sends an AWS call or polls after a wait must stop there. The stops are
- * shared: `deadlineSleep` (`src/deployment/resource-deadline.ts`) for a sleep,
- * `deadlineWaiterConfig(...)` for an SDK waiter (its guarded `send` and the
- * deadline's abort signal), `stopAtResourceDeadline: true` for a `withRetry`,
- * and `throwIfDeadlineExpired()` in a retry loop that re-sends a write (a read
- * or wait since its sleep may have crossed the deadline). A cleanup that must
- * finish runs under `continueAfterDeadline`; every failed create's cleanup
- * (a file calling `retractCreatedResource`) is one.
- *
- * This fences the POPULATION over `src/provisioning/**`, `src/deployment/**`
- * and `src/utils/**`: a raw `setTimeout` / `setInterval`, an SDK waiter
- * without the config, a `withRetry` without the literal opt-in, a retry loop
- * re-sending a write without the check, or a failed-create cleanup file with
- * no keep-going wrap reds this test with the file named, unless the file is
- * listed below with a count and a reason. A write is a command, a writer the
- * file defines, a write-named async callback a type declares (`opts.send()`)
- * or a `this:` method from another file; a restore of a change the operation
- * made (a compensation, an inverse command, a `reattach` / `restore...` call)
- * must run under `continueAfterDeadline`, checked once before the change.
- * Behaviour is fenced by `deadline-sleep-8837.test.ts` and
- * `tests/unit/provisioning/deadline-loops-8837.test.ts`.
- *
- * Call-shaped needles with a comment-line exclusion (a line whose first
- * non-blank characters are `*`, `/*` or `//`), as in
- * `tests/unit/cli/readline-prompt-population.test.ts`.
- */
-
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..', '..', '..');
 const roots = ['src/provisioning', 'src/deployment', 'src/utils'];
@@ -59,7 +29,6 @@ function isCommentLine(text: string, index: number): boolean {
   return lead.startsWith('*') || lead.startsWith('//') || lead.startsWith('/*');
 }
 
-/** The balanced `(...)` argument list starting at `open` (the index of `(`). */
 function argumentText(text: string, open: number): string {
   let depth = 0;
   for (let i = open; i < text.length; i++) {
@@ -86,7 +55,6 @@ function count(re: RegExp, pick?: (args: string) => boolean): Map<string, number
   return found;
 }
 
-/** Raw timers that are not a wait before the next AWS call, by file. */
 const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
   'src/deployment/resource-deadline.ts': {
     count: 5,
@@ -227,23 +195,14 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
   },
 };
 
-/**
- * Waiters joining a caller's own signal as `deadlineWaiterConfig`'s second
- * argument, by file: the three deferred-readiness waits (the deferred run's own
- * deadline) and two Ctrl-C / circuit-breaker aborts.
- */
 const WAITER_CALLER_SIGNAL: Record<string, number> = {
-  // Deferred readiness.
   'src/provisioning/providers/elbv2/load-balancer.ts': 1,
   'src/provisioning/providers/ec2/nat-gateway.ts': 1,
   'src/provisioning/providers/ec2/instance-create.ts': 1,
-  // The custom resource's referenced-function wait (Ctrl-C).
   'src/provisioning/providers/custom-resource/lambda-waiter.ts': 1,
-  // The ECS deployment circuit breaker's verdict.
   'src/provisioning/providers/ecs/service-create.ts': 1,
 };
 
-/** Writes after an await with no deadline check between, by file (keep-going work outside a `continueAfterDeadline` the scan sees). */
 const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
   'src/deployment/retry.ts': {
     count: 1,
@@ -255,10 +214,6 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
   },
 };
 
-/**
- * Restore-half candidates ({@link restoreHalves}) that are not a restore of
- * this operation's own change, by file.
- */
 const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> = {
   'src/deployment/deploy-engine/signal-receiver.ts': { count: 3, reason: "engine-level, not under a per-resource deadline" },
   'src/provisioning/cloud-control/delete.ts': { count: 2, reason: "the compensation's reEnable callbacks, which deleteWithProtectionCompensation runs keep-going" },
@@ -299,31 +254,23 @@ const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> 
 
 const LOOP_HEAD = /^[ \t]*(for\s*\(|while\s*\(|do\s*\{)/gm;
 
-/** An awaited sleep or backoff. */
 const CATCH_SLEEP = /await\s+(?:[\w$]+(?:\(\))?\.)*(\w*[sS]leep\w*|\w*[dD]elay|\w*[bB]ackoff\w*|wait)\(/g;
 
-/**
- * Sleeps in a loop's catch that are neither `deadlineRetrySleep(ms, error)`
- * nor `sleepWithinDeadline` (whose caller reports its own refusal), by file.
- */
 const CATCH_SLEEP_EXCEPTIONS: Record<string, { count: number; reason: string }> = {
   'src/deployment/retry.ts': { count: 1, reason: "the engine's own retry (stops through its #8836 deadline check)" },
   'src/provisioning/cloud-control/create.ts': { count: 1, reason: "a failed create's remnant delete, which runs on past the deadline" },
   'src/provisioning/providers/custom-resource/create-update.ts': { count: 1, reason: 'an interruptible sleep whose own catch rethrows the refusal at the deadline' },
   'src/provisioning/providers/custom-resource/invoke-retry.ts': { count: 1, reason: 'an interruptible sleep whose own catch rethrows the refusal at the deadline' },
-  // A read poll's transient failure is no refusal: the deadline sleep's own stop is the verdict.
   'src/provisioning/providers/agentcore-runtime/wait.ts': { count: 1, reason: 'a status poll backing off a transient read failure (deadlineSleep)' },
   'src/provisioning/providers/elbv2/load-balancer.ts': { count: 1, reason: 'a status poll backing off a transient read failure (deadlineSleep)' },
 };
 
-/** Files calling `retractCreatedResource` with no keep-going wrap of their own. */
 const RETRACT_WITHOUT_KEEP_GOING: Record<string, string> = {
   'src/provisioning/created-resource-sink.ts': 'defines it',
   'src/provisioning/providers/rds-dbproxy-targetgroup-provider.ts':
     'retireRegistrationAfterFailedCreate, whose every caller (rds-dbproxy-targetgroup/create.ts) wraps it',
 };
 
-/** `withRetry` calls that do not stop at the deadline, by file. */
 const UNSTOPPED_WITH_RETRY: Record<string, { count: number; reason: string }> = {
   'src/deployment/deploy-engine.ts': {
     count: 1,
@@ -387,17 +334,7 @@ const UNSTOPPED_WITH_RETRY: Record<string, { count: number; reason: string }> = 
   },
 };
 
-/**
- * Cleanups that run on past the deadline (`continueAfterDeadline`), by file. The
- * write check skips everything such a wrap covers, so a count change needs a
- * review of what the new wrap holds: a forward write inside it goes unchecked.
- */
-/**
- * `runSwap` calls by file: a two-half change whose midpoint is worse than
- * either end. Its halves run on past the deadline once the first is
- * accepted, so the write check skips them: a count change needs a review of
- * what the new swap holds.
- */
+/** The write check skips runSwap halves, so on a count change, review what the new swap holds. */
 const SWAPS: Record<string, { count: number; reason: string }> = {
   'src/provisioning/cloud-control/lakeformation-role-switch.ts': { count: 1, reason: 'deregisters, then registers the location off the service-linked role' },
   'src/provisioning/cloud-control/update-steps.ts': { count: 1, reason: 'detaches the Classic ELB policies, then sends the update' },
@@ -417,19 +354,14 @@ const SWAPS: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/sns-subscription/filter-policy-swap.ts': { count: 1, reason: 'clears the FilterPolicy, then sets the new one with its scope' },
 };
 
-/**
- * Each `callerFinishes: true` swap, by file, and where its caller finishes it
- * (go-to-k/cdkd#8837): the file calling `finishSwap` / `finishCallerSwap`, or
- * `null` with the reason none is due. A missing finish leaves Ctrl-C and the
- * deadline unchecked before the caller's next step.
- */
 const CALLER_FINISHES: Record<string, { count: number; finisher: string | null; reason: string }> = {
   'src/provisioning/providers/ec2/gateway-attachment.ts': { count: 1, finisher: null, reason: 'reports the whole change done: only its result records the new gateway' },
   'src/provisioning/providers/ec2/instance-apply.ts': { count: 1, finisher: 'src/provisioning/providers/ec2/instance-apply.ts', reason: 'checks after the start, before the next step' },
   'src/provisioning/providers/ec2/subnet-attributes.ts': { count: 1, finisher: 'src/provisioning/providers/ec2/subnet.ts', reason: 'the subnet update turns the cleared attributes back on, then checks' },
 };
 
-/** `finishSwap` / `finishCallerSwap` calls by file: each finishes a CALLER_FINISHES swap. */
+// `continueAfterDeadline` wraps by file. The write check skips what they cover, so on a count
+// change, review the new wrap for forward writes.
 const FINISHES: Record<string, number> = {
   'src/provisioning/providers/ec2/instance-apply.ts': 1,
   'src/provisioning/providers/ec2/subnet.ts': 2,
@@ -497,13 +429,10 @@ const KEEP_GOING: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/ssm-document-provider.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
 };
 
-/** `.send(new XCommand(` — the command's verb. */
-/** `new <X>Command(`: the command's verb. A command is sent where it is built or forwarded. */
 const COMMAND = /\bnew (\w+)Command\(/g;
 const READ_VERB =
   /^(Describe|Get|List|Head|Search|Query|Scan|BatchGet|Lookup|Select|Check|Validate|Test|Detect|Estimate|Preview|Simulate|Verify|Filter|Read|Retrieve|Export|Generate\w*Url|Discover)/;
 
-/** The balanced `{...}` block starting at `open`. */
 function blockText(text: string, open: number): string {
   let depth = 0;
   for (let i = open; i < text.length; i++) {
@@ -517,17 +446,14 @@ function blockText(text: string, open: number): string {
   return text.slice(open);
 }
 
-/** Comments blanked to spaces (offsets kept), so their words read as nothing. */
 function stripComments(text: string): string {
   return text
     .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
     .replace(/(^|[^:'"`\\])\/\/[^\n]*/g, (c, lead: string) => lead + ' '.repeat(c.length - lead.length));
 }
 
-/** An await that itself throws once the deadline fired. */
 const STOPPING_AWAIT = /^await\s+(?:deadlineSleep|deadlineRetrySleep)\(/;
 
-/** The statement or `{...}` block starting at `at` (up to its `;` at depth 0). */
 function statementAt(text: string, at: number): string {
   const lead = text.slice(at).search(/\S/);
   if (lead < 0) return '';
@@ -544,7 +470,6 @@ function statementAt(text: string, at: number): string {
   return text.slice(at);
 }
 
-/** The text of the arrow body or `{...}` block starting at `at`. */
 function bodyAt(text: string, at: number): string {
   const rest = text.slice(at);
   const lead = rest.length - rest.trimStart().length;
@@ -561,7 +486,6 @@ function bodyAt(text: string, at: number): string {
   return rest;
 }
 
-/** A loop's body (braced, or one unbraced statement) and where it starts. */
 function loopBody(text: string, m: RegExpMatchArray & { index: number }): { open: number; body: string } | undefined {
   if (m[1].startsWith('do')) {
     const open = m.index + m[0].length - 1;
@@ -570,12 +494,11 @@ function loopBody(text: string, m: RegExpMatchArray & { index: number }): { open
   const paren = m.index + m[0].length - 1;
   const after = paren + argumentText(text, paren).length;
   const lead = text.slice(after).search(/\S/);
-  if (lead < 0 || text[after + lead] === ';') return undefined; // a do-while's tail
+  if (lead < 0 || text[after + lead] === ';') return undefined;
   const open = after + lead;
   return { open, body: statementAt(text, open) };
 }
 
-/** `[start, end)` of every `<name>(...)` argument list in `body`. */
 function argumentRanges(body: string, name: RegExp): Array<[number, number]> {
   return [...body.matchAll(name)].map((m) => {
     const open = m.index + m[0].length - 1;
@@ -583,10 +506,8 @@ function argumentRanges(body: string, name: RegExp): Array<[number, number]> {
   });
 }
 
-/** Every `runSwap(...)` argument list: a two-half change run whole. */
 const swapRanges = (body: string): Array<[number, number]> => argumentRanges(body, /\brunSwap\(/g);
 
-/** `[start, end)` of every keep-going argument list: `continueAfterDeadline(...)` and `runSwap(...)`. */
 function keepGoingRanges(body: string): Array<[number, number]> {
   return [...argumentRanges(body, /\bcontinueAfterDeadline\(/g), ...swapRanges(body)];
 }
@@ -596,20 +517,13 @@ const inRanges = (at: number, ranges: Array<[number, number]>): boolean =>
 
 interface Def {
   name: string;
-  /** Offset of the name (a call there is the definition). */
   nameAt: number;
   start: number;
   body: string;
-  /** A method or property arrow, reached as `<receiver>.<name>(`; a function or const as `<name>(`. */
   member: boolean;
-  /** A function's `this:` parameter type: a provider method split into its own file. */
   thisType?: string;
 }
 
-/**
- * Every function a file defines with a name: `const` / `let` closures, object
- * property arrows (`name: () => ...`), functions and (object or class) methods.
- */
 function definitions(text: string): Def[] {
   const defs: Def[] = [];
   const arrow = /(?:\b(?:const|let)\s+(\w+)\s*=|(?<=[{,\s])(\w+)\s*:)\s*(?:async\s*)?(?:\([^()]*\)|\w+)\s*(?::[^=;,{}()]+)?=>/g;
@@ -640,7 +554,6 @@ function definitions(text: string): Def[] {
       nameAt: m.index + m[0].lastIndexOf(m[1]),
       start,
       body: blockText(text, start),
-      // A `this:` function is a method of its type, reached as `this.<name>(`.
       member: !/\bfunction\b/.test(m[0]) || thisType !== undefined,
       ...(thisType !== undefined ? { thisType } : {}),
     });
@@ -648,7 +561,6 @@ function definitions(text: string): Def[] {
   return defs;
 }
 
-/** Identifiers a file assigns a write command to (`const cmd = new PutXCommand(`). */
 function writeIdents(text: string, sdkCommands: Set<string>): Set<string> {
   return new Set(
     [...text.matchAll(/\b(\w+)\s*=\s*new (\w+)Command\(/g)]
@@ -659,7 +571,6 @@ function writeIdents(text: string, sdkCommands: Set<string>): Set<string> {
 
 const COLLECTION_METHOD = /^(delete|set|get|add|clear|has|push|pop|shift|unshift|splice)$/;
 
-/** Whether `at` sits directly in a call's argument list (not an array or object literal). */
 function insideCallArgs(body: string, at: number): boolean {
   let depth = 0;
   for (let k = at - 1; k >= 0; k--) {
@@ -678,7 +589,6 @@ function insideCallArgs(body: string, at: number): boolean {
   return false;
 }
 
-/** The `<X>` of every `<X>Command` the file imports from the AWS SDK. */
 function sdkCommandNames(text: string): Set<string> {
   const out = new Set<string>();
   for (const m of text.matchAll(
@@ -695,21 +605,13 @@ interface FileScan {
   writers: Set<string>;
   memberWriters: Set<string>;
   idents: Set<string>;
-  /** Async callbacks the file's types declare (`send: () => Promise<...>`), called as writes. */
   callbacks: Set<string>;
-  /** Writers of this file's `this` types defined in other files, reached as `this.<name>(`. */
   external: Set<string>;
 }
 
-/** A callback name that reads as an AWS call sending a change. */
 const WRITE_CALLBACK =
   /^(send|resend|call|op|operation|attempt|write|put|remove|delete|create|update|modify|apply|attach|detach|redetach|enable|disable|restore|tag|untag|putBack|re(?:[Aa]ttach|[Aa]ssociate|[Ee]nable|[Rr]egister|[Ss]tart))(?![a-z])/;
 
-/**
- * Every async callback a file's types or parameters declare
- * (`send: () => Promise<unknown>`, `call: (client: C) => Promise<T>`) whose
- * name reads as a change ({@link WRITE_CALLBACK}): the loop calling it sends a write.
- */
 function callbackNames(text: string): Set<string> {
   const out = new Set<string>();
   for (const m of text.matchAll(/(?<![\w$.])(\w+)\??\s*:\s*(?:<[^<>]*>\s*)?\((?:[^()]|\([^()]*\))*\)\s*=>\s*Promise</g))
@@ -717,23 +619,15 @@ function callbackNames(text: string): Set<string> {
   return out;
 }
 
-/** The `this` types a file's code runs as: its classes and its `this:` parameters. */
 function thisTypes(text: string): Set<string> {
   return new Set([...text.matchAll(/\bclass\s+(\w+)|\(\s*this\s*:\s*(\w+)/g)].map((m) => m[1] ?? m[2]));
 }
 
-/** A writer whose body checks the deadline before its first await. */
 function selfChecking(body: string): boolean {
   const first = body.search(/\bawait\b/);
   return (first < 0 ? body : body.slice(0, first)).includes('throwIfDeadlineExpired(');
 }
 
-/**
- * Offsets in `body` (at `base` in the file) of each write: a write command
- * built or forwarded (`new PutXCommand(`, not when assigned to a name), a
- * command variable passed on (`.send(cmd)`, `f(cmd)`), and a call of a
- * file-local writer, qualified or not. A keep-going scope's are left out.
- */
 function writeOffsets(
   body: string,
   base: number,
@@ -742,8 +636,6 @@ function writeOffsets(
   const out: number[] = [];
   for (const w of body.matchAll(COMMAND)) {
     if (READ_VERB.test(w[1]) || !scan.sdkCommands.has(w[1])) continue;
-    // Sent or forwarded only as a call's argument (`.send(new X`, `f(a, new
-    // X`): built into a variable or a data structure, it is sent where used.
     if (!/[(,?:]\s*$/.test(body.slice(Math.max(0, w.index - 80), w.index))) continue;
     if (!insideCallArgs(body, w.index)) continue;
     out.push(w.index);
@@ -753,22 +645,16 @@ function writeOffsets(
   for (const w of body.matchAll(/(?<![\w$.])((?:[\w$]+\.)*)(\w+)(?:\.call)?\(/g)) {
     const at = w.index + w[1].length;
     if (scan.defNames.has(base + at)) continue;
-    // A declared async callback (`opts.send()`), unless handed a command (a
-    // client's own `send(new XCommand(...))`, which the command rule reads).
     const args = body.slice(w.index + w[0].length);
     if (scan.callbacks.has(w[2]) && !/^\s*(?:new\s|[a-z]\w*Command\b)/.test(args)) {
       out.push(w.index);
       continue;
     }
-    // Another file's method of this file's `this` type.
     if (w[1] === 'this.' && scan.external.has(w[2])) {
       out.push(w.index);
       continue;
     }
     if (!scan.writers.has(w[2])) continue;
-    // `<receiver>.<name>(` reaches a method or property writer only, never a
-    // module function (`new Other().update(` is not this file's `update`), and
-    // a collection's own method (`cache.delete(`) is no writer at all.
     if (w[1] !== '' && !scan.memberWriters.has(w[2])) continue;
     if (w[1] !== '' && w[1] !== 'this.' && COLLECTION_METHOD.test(w[2])) continue;
     out.push(w.index);
@@ -804,12 +690,6 @@ function scanFile(text: string, external?: Map<string, Set<string>>): FileScan {
   return { sdkCommands, defs, defNames, writers, memberWriters, idents, callbacks, external: ext };
 }
 
-/**
- * The writers each `this` type has across files (`function x(this: T)` in a
- * provider's split-out module, reached from another as `this.x(`), to a
- * fixpoint: a file is re-scanned only when a type it runs as gained a writer
- * it calls.
- */
 function externalWriters(texts: string[]): Map<string, Set<string>> {
   const external = new Map<string, Set<string>>();
   const files = texts
@@ -840,13 +720,6 @@ function externalWriters(texts: string[]): Map<string, Set<string>> {
   return external;
 }
 
-/**
- * Whether a function `file` defines is called from another file: a `this:`
- * function as `this.<name>(` from a file running as the same type, an
- * exported one as `<name>(` from a file importing it (a class method of the
- * same name forwarding to it is no caller). Such a call runs outside this
- * file's keep-going scopes.
- */
 type CallIndex = { thisCalls: Map<string, string[]>; importCalls: Map<string, string[]>; types: Map<string, Set<string>> };
 
 function callIndex(texts: Map<string, string>): CallIndex {
@@ -859,7 +732,6 @@ function callIndex(texts: Map<string, string>): CallIndex {
   for (const [file, text] of texts) {
     index.types.set(file, thisTypes(text));
     for (const m of text.matchAll(/\bthis\.(\w+)\(/g)) add(index.thisCalls, m[1]!, file);
-    // Local name -> the exported name it imports (`put as aliased`).
     const imported = new Map<string, string>();
     for (const m of text.matchAll(/\bimport\s*(?:type\s*)?\{([^}]*)\}/g))
       for (const n of m[1]!.split(',')) {
@@ -872,7 +744,6 @@ function callIndex(texts: Map<string, string>): CallIndex {
         for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1))
           if (!/[\w$.]/.test(text[at - 1] ?? '')) calls.push(at);
       for (const at of calls) {
-        // `name(args) {` / `name(args): T {` at a line start is a method definition.
         const lineStart = text.lastIndexOf('\n', at) + 1;
         const lineEnd = text.indexOf('\n', at);
         if (
@@ -895,7 +766,6 @@ function calledElsewhereOf(file: string, index: CallIndex): (d: Def) => boolean 
       : (index.importCalls.get(d.name) ?? []).some((f) => f !== file);
 }
 
-/** Exported functions with no `this:` that write, by name, across `texts`. */
 function exportedFreeWriters(texts: string[]): Set<string> {
   const out = new Set<string>();
   for (const text of texts) {
@@ -909,7 +779,6 @@ function exportedFreeWriters(texts: string[]): Set<string> {
   return out;
 }
 
-/** `body` with the bodies of the functions defined inside it blanked. */
 function ownCode(body: string, base: number, defs: Def[]): string {
   const cuts = defs
     .map((d) => [d.start - base, d.start - base + d.body.length] as const)
@@ -927,10 +796,6 @@ function ownCode(body: string, base: number, defs: Def[]): string {
   return out + body.slice(at);
 }
 
-/**
- * Where the statement holding offset `at` begins: back over balanced
- * brackets to a `;`, an unmatched `{`, or a block's closing `}`.
- */
 function statementStart(body: string, at: number): number {
   let depth = 0;
   for (let k = at - 1; k >= 0; k--) {
@@ -948,19 +813,9 @@ function statementStart(body: string, at: number): number {
   return 0;
 }
 
-/**
- * Whether the write at `at` has a deadline check after the last await before
- * its statement: `throwIfDeadlineExpired(`, or that await being a stopping
- * sleep. With no await before it, a function's write is checked (its caller's
- * call is), a loop's needs the check anywhere before it in the body (the
- * previous round's awaits come first).
- */
 function writeIsChecked(body: string, at: number, inLoop: boolean): boolean {
   let start = statementStart(body, at);
-  // An `else` arm belongs to its `if`: the check before the `if` covers it.
   while (start > 0 && /^\s*else\b/.test(body.slice(start))) start = statementStart(body, start - 1);
-  // A closed `catch` runs only on its failure, never on the path reaching the
-  // write: its awaits and checks are blanked before either is read.
   const prior = withoutClosedCatches(body.slice(0, start));
   const awaits = [...prior.matchAll(/\bawait\b/g)];
   const prev = awaits.length > 0 ? awaits[awaits.length - 1].index : -1;
@@ -969,10 +824,6 @@ function writeIsChecked(body: string, at: number, inLoop: boolean): boolean {
   return (prev < 0 ? prior : prior.slice(prev)).includes('throwIfDeadlineExpired(');
 }
 
-/**
- * `text` with every `catch` block that closes inside it blanked: a check
- * there runs only on that failure, never on the path that reaches the write.
- */
 function withoutClosedCatches(text: string): string {
   let out = text;
   for (const c of text.matchAll(/\bcatch\s*(?:\([^)]*\))?\s*\{/g)) {
@@ -984,11 +835,6 @@ function withoutClosedCatches(text: string): string {
   return out;
 }
 
-/**
- * The file's keep-going ranges: each `continueAfterDeadline(...)` argument,
- * plus each function every call of which such a range holds (transitively:
- * called only from such a function), which runs on past the deadline whole.
- */
 function keepGoingScopes(
   text: string,
   scan: FileScan,
@@ -1005,7 +851,6 @@ function keepGoingScopes(
     grew = false;
     for (const d of scan.defs) {
       if (inRanges(d.start, keepGoing)) continue;
-      // A function another file calls runs from there too, outside this file's scopes.
       const exported = /\bexport\s+(?:default\s+)?(?:async\s+)?function\s*\*?\s*$/.test(
         text.slice(Math.max(0, d.nameAt - 40), d.nameAt)
       );
@@ -1020,7 +865,6 @@ function keepGoingScopes(
   return keepGoing;
 }
 
-/** The inverse of each verb that takes something off for an operation. */
 const UNDO_VERBS: Array<[string, string]> = [
   ['Detach', 'Attach'],
   ['Disassociate', 'Associate'],
@@ -1032,16 +876,6 @@ const UNDO_VERBS: Array<[string, string]> = [
   ['Deactivate', 'Activate'],
 ];
 
-/**
- * The restore halves a file holds: writes that put back what the same
- * operation took off, which must finish once started (go-to-k/cdkd#8837,
- * R3-1/R3-2/R4-1) and so run keep-going. Three shapes: a write in a `catch`
- * or `finally` whose `try` wrote (a compensation); a command whose
- * {@link UNDO_VERBS} inverse the same function sent before it (`Attach...`
- * after `Detach...`); a call of a writer named as a restore (`reattach`,
- * `restore...`, `putBack...`). Returns each one, and whether a keep-going
- * scope holds it.
- */
 function restoreHalves(
   text: string,
   external?: Map<string, Set<string>>,
@@ -1049,7 +883,6 @@ function restoreHalves(
   freeWriters?: Set<string>
 ): Array<{ at: number; shape: string; line: string; kept: boolean }> {
   const scan = scanFile(text, external);
-  // An exported writer another file defines, called here by its imported name.
   const imported = (name: string): boolean =>
     freeWriters?.has(name) === true && new RegExp(`\\bimport\\s*\\{[^}]*\\b${name}\\b`).test(text);
   const keepGoing = keepGoingScopes(text, scan, calledElsewhere);
@@ -1057,12 +890,9 @@ function restoreHalves(
   const out = new Map<number, { at: number; shape: string; line: string; kept: boolean }>();
   const note = (at: number, shape: string): void => {
     if (out.has(at)) return;
-    // A recognised pair (its take-off sent before it) goes through runSwap.
     const kept = inRanges(at, shape === 'inverse' ? swaps : keepGoing);
     out.set(at, { at, shape, line: text.slice(at, at + 70).split('\n')[0]!.trim(), kept });
   };
-  // Where a command at `at` runs: its own offset, or, inside a closure `d`
-  // defines, each call of that closure.
   const sitesOf = (d: Def, at: number): number[] => {
     const inner = scan.defs.filter((c) => c !== d && c.start > d.start && at >= c.start && at < c.start + c.body.length);
     if (inner.length === 0) return [at];
@@ -1075,8 +905,6 @@ function restoreHalves(
     ];
   };
   for (const d of scan.defs) {
-    // The pair's halves may sit in closures the function defines (runSwap's
-    // `first` and `second`): read its whole body.
     const sent = [...d.body.matchAll(COMMAND)].filter((c) => scan.sdkCommands.has(c[1]) && !READ_VERB.test(c[1]));
     for (const c of sent) {
       const undo = UNDO_VERBS.find(([off]) => c[1].startsWith(off));
@@ -1085,9 +913,6 @@ function restoreHalves(
       for (const r of sent) {
         if (r.index <= c.index || r[1] !== restore) continue;
         note(d.start + r.index, 'inverse');
-        // Both halves belong to the swap: a take-off run outside it with its
-        // restore after it in the same function (a conditional take-off's
-        // restore may sit outside its `if`) is the pair unprotected.
         const restores = sitesOf(d, d.start + r.index);
         for (const t of sitesOf(d, d.start + c.index)) {
           if (inRanges(t, swaps)) continue;
@@ -1119,7 +944,6 @@ function restoreHalves(
     for (const w of body.matchAll(RESTORE_NAME)) {
       const at = d.start + w.index;
       if (scan.defNames.has(at + w[0].length - w[1].length - 1)) continue;
-      // A restore whose own body is one keep-going scope keeps going from any caller.
       const own = scan.defs.filter((c) => c.name === w[1]);
       const wholeKeepGoing = own.length > 0 && own.every((c) => /^\s*(?:\{\s*(?:return|await)\s+)?continueAfterDeadline\(/.test(c.body));
       if (scan.writers.has(w[1]) || scan.external.has(w[1]) || scan.callbacks.has(w[1]) || imported(w[1]) || wholeKeepGoing) {
@@ -1131,10 +955,6 @@ function restoreHalves(
   return [...out.values()].sort((a, b) => a.at - b.at);
 }
 
-/**
- * The end of the innermost function body around `at`: an arrow's `=> {`
- * block, or a function the file defines, else the file's end.
- */
 function enclosingFunctionEnd(text: string, scan: FileScan, at: number): number {
   const around = scan.defs.filter((d) => at >= d.start && at < d.start + d.body.length);
   const def = around.length > 0 ? around.reduce((a, b) => (b.start > a.start ? b : a)) : undefined;
@@ -1148,10 +968,6 @@ function enclosingFunctionEnd(text: string, scan: FileScan, at: number): number 
   return def !== undefined ? def.start + def.body.length : text.length;
 }
 
-/**
- * The `else` branches of each block enclosing `at` up to `end`: code there
- * never runs after `at` on the same path.
- */
 function elseBranchesAfter(text: string, at: number, end: number): Array<[number, number]> {
   const out: Array<[number, number]> = [];
   for (let inner = at; ; ) {
@@ -1171,7 +987,6 @@ function elseBranchesAfter(text: string, at: number, end: number): Array<[number
   return out;
 }
 
-/** The offset of the innermost `{` enclosing `at`. */
 function enclosingBlock(text: string, at: number): number {
   let depth = 0;
   for (let k = at - 1; k >= 0; k--) {
@@ -1184,15 +999,9 @@ function enclosingBlock(text: string, at: number): number {
   return 0;
 }
 
-/** A call of a function named as a restore (`reattach`, `reEnable...`, `restore...`, `putBack...`), any case. */
 const RESTORE_NAME =
   /(?<![\w$])(?:[\w$]+\??\.)*((?:re(?:[Aa]ttach|[Aa]ssociate|[Ee]nable|[Rr]egister|[Dd]etach|[Ss]tart)|[Rr]estore|[Pp]utBack)\w*)\(/g;
 
-/**
- * Each `runSwap(...)` argument list, plus each function the file defines that
- * such a list names (calls, or passes as `first: stopAll`), to a fixpoint:
- * where a pair's halves run as one swap.
- */
 function swapScopes(text: string, scan: FileScan): Array<[number, number]> {
   const ranges = swapRanges(text);
   if (ranges.length === 0) return ranges;
@@ -1212,7 +1021,6 @@ function swapScopes(text: string, scan: FileScan): Array<[number, number]> {
   return ranges;
 }
 
-/** Unchecked write offsets of a file (absolute), and what the scan saw. */
 function uncheckedWrites(
   text: string,
   seen?: { loops: Record<string, number>; shapes: Record<string, number> },
@@ -1257,8 +1065,6 @@ function uncheckedWrites(
     check(loop.open, loop.body, true);
     loopBodies.push(ownCode(loop.body, loop.open, scan.defs));
   }
-  // A writer a loop calls runs once per round: its own writes after an await
-  // in it need the check too (the round's first await may be the slow one).
   const called = new Set<string>();
   const writerDefs = scan.defs.filter((d) => scan.writers.has(d.name));
   const own = new Map(scan.defs.map((d) => [d, ownCode(d.body, d.start, scan.defs)]));
@@ -1295,10 +1101,8 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
   it('every SDK waiter goes through deadlineWaiterConfig', () => {
     const all = count(/\bwaitUntil\w+\(/g);
     const unstopped = count(/\bwaitUntil\w+\(/g, (args) => !/^\(\s*deadlineWaiterConfig\(/.test(args.replace(/\/\/[^\n]*/g, '')));
-    // The scan sees waiters at all (a floor), and none lacks the config.
     expect([...all.values()].reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(15);
     expect(Object.fromEntries(unstopped)).toEqual({});
-    // A second argument (a caller's own signal) only where listed.
     const callerSignal = count(/\bdeadlineWaiterConfig\(/g, (args) =>
       /\}\s*,\s*[\w.?]+\s*\)$/.test(args)
     );
@@ -1321,9 +1125,8 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
           console.error('UNCHECKED', rel(file), text.slice(0, at).split('\n').length, text.slice(at, at + 60).split('\n')[0]);
       if (bad.length > 0) found.set(rel(file), bad.length);
     }
-    // The scan sees each loop kind and each write shape (floors).
     if (process.env['FENCE_DEBUG']) console.error('SEEN', JSON.stringify(seen));
-    // About 10% under the counts measured when each floor was set.
+    // Floors sit about 10% under the measured counts.
     expect(seen.loops['f'] ?? 0).toBeGreaterThanOrEqual(2500);
     expect(seen.loops['f-unbraced'] ?? 0).toBeGreaterThanOrEqual(360);
     expect(seen.loops['w'] ?? 0).toBeGreaterThanOrEqual(98);
@@ -1355,7 +1158,6 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
       if (open.length > 0) found.set(rel(file), open.length);
     }
     if (process.env['FENCE_DEBUG']) console.error('RESTORE-SHAPES', JSON.stringify(shapes));
-    // The scan sees each shape, kept-going ones included (floors).
     expect(shapes['compensation'] ?? 0).toBeGreaterThanOrEqual(28);
     expect(shapes['inverse'] ?? 0).toBeGreaterThanOrEqual(21);
     expect(shapes['named'] ?? 0).toBeGreaterThanOrEqual(13);
@@ -1391,7 +1193,6 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
       }
     }
     expect(seen).toBeGreaterThanOrEqual(35);
-    // Sleeps on another object (`provider.sleep(`, `this.wait.sleep(`) are read.
     expect(qualified).toBeGreaterThanOrEqual(1);
     expect(Object.fromEntries([...found].sort())).toEqual(
       Object.fromEntries(Object.entries(asCounts(CATCH_SLEEP_EXCEPTIONS)).sort())
@@ -1402,46 +1203,34 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
     const imports = "import { GetXCommand, PutXCommand } from '@aws-sdk/client-x';\n";
     const one = (code: string): number => uncheckedWrites(imports + code).length;
     const loop = (head: string, body: string): string => `async function f() {\n  ${head}\n  for (const x of xs) ${body}\n}`;
-    // A command built outside the loop (hoisted), sent inside it.
     expect(one(loop('const c = new PutXCommand({});', '{ await x.send(c); }'))).toBe(1);
-    // An unbraced loop.
     expect(one(loop('', 'await c.send(new PutXCommand(x));'))).toBe(1);
-    // An object-property writer, called qualified.
     expect(one(`const ops = { put: (x) => c.send(new PutXCommand(x)) };\n${loop('', '{ await ops.put(x); }')}`)).toBe(1);
-    // A command forwarded to another function.
     expect(one(loop('', '{ await retry(new PutXCommand(x)); }'))).toBe(1);
-    // A command imported by a dynamic import.
     expect(
       uncheckedWrites("const { PutXCommand } = await import('@aws-sdk/client-x');\n" + loop('', '{ await c.send(new PutXCommand(x)); }'))
     ).toHaveLength(1);
-    // Checked, and a collection method or a non-SDK `...Command` is no write.
     expect(one(loop('', '{ throwIfDeadlineExpired(); await c.send(new PutXCommand(x)); }'))).toBe(0);
     expect(one(`const put = () => c.send(new PutXCommand({}));\n${loop('', '{ cache.delete(x); new PasteableAwsCommand(x); }')}`)).toBe(0);
-    // A write-named callback a type declares, called qualified; a read-named one is no write.
     const cb = (name: string): string =>
       `async function f(opts: { ${name}: () => Promise<void> }) {\n  for (;;) { await opts.${name}(); }\n}`;
     expect(one(cb('send'))).toBe(1);
     expect(one(cb('readStatus'))).toBe(0);
-    // A `this:` function called as `this.<name>(`, in its file and from another.
     const method = 'async function put(this: P) {\n  await c.send(new PutXCommand({}));\n}\n';
     const caller = 'async function f(this: P) {\n  for (const x of xs) { await this.put(x); }\n}\n';
     expect(one(method + caller)).toBe(1);
     const external = externalWriters([imports + method, caller]);
     expect(uncheckedWrites(caller, undefined, external)).toHaveLength(1);
     expect(uncheckedWrites(caller.replace(/\bP\b/g, 'Q'), undefined, external)).toHaveLength(0);
-    // A check only in a catch the write's path skipped does not count.
     expect(
       one(loop('', '{ try { await w(); } catch (e) { throwIfDeadlineExpired(e); throw e; } await c.send(new PutXCommand(x)); }'))
     ).toBe(1);
-    // A function every in-file call of which keeps going, but another file calls, is checked.
     const kept = 'async function put(this: P) {\n  for (const x of xs) { await c.send(new PutXCommand(x)); }\n}\nasync function g(this: P) {\n  await continueAfterDeadline(() => this.put());\n}\n';
     expect(one(kept)).toBe(0);
     expect(uncheckedWrites(imports + kept, undefined, undefined, () => true)).toHaveLength(1);
-    // The last await on the write's path is the try's, not one in a closed catch.
     for (const handler of ['await x(); throwIfDeadlineExpired(e);', 'await deadlineRetrySleep(100, e);']) {
       expect(one(loop('', `{ try { await w(); } catch (e) { ${handler} } await c.send(new PutXCommand(x)); }`))).toBe(1);
     }
-    // Another file's call, under an alias or through `.call(`, runs outside this file's scopes.
     const exported =
       imports + 'export async function put() {\n  for (const x of xs) { await c.send(new PutXCommand(x)); }\n}\nasync function g() {\n  await continueAfterDeadline(() => put());\n}\n';
     for (const use of [
@@ -1463,14 +1252,11 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
     expect(open(compensation.replace('%', 'await continueAfterDeadline(() => c.send(new PutXCommand({})))'))).toBe(0);
     const inverse = 'async function f() {\n  await c.send(new DetachXCommand({}));\n  await update();\n  %;\n}';
     expect(open(inverse.replace('%', 'await c.send(new AttachXCommand({}))'))).toBe(1);
-    // A recognised pair goes through runSwap; keep-going alone is not enough.
     expect(open(inverse.replace('%', 'await continueAfterDeadline(() => c.send(new AttachXCommand({})))'))).toBe(1);
     const swap =
       'async function f() {\n  const detach = () => c.send(new DetachXCommand({}));\n  const attach = async () => { await c.send(new AttachXCommand({})); };\n  await %;\n}';
     expect(open(swap.replace('%', 'runSwap({ what: "x", first: detach, second: attach })'))).toBe(0);
     expect(open(swap.replace('%', 'detach(); await attach()'))).toBe(1);
-    // Both halves belong to the swap: a take-off outside it, inline or through
-    // a closure the swap also runs, with its restore after it, is open.
     expect(
       open(
         'async function f() {\n await c.send(new DetachXCommand({}));\n await runSwap({ what: "x", first: async () => {}, second: async () => { await c.send(new AttachXCommand({})); } });\n}'
@@ -1481,8 +1267,6 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
         swap.replace('%', 'other;\n  if (other) { await detach(); await attach(); return; }\n  await runSwap({ what: "x", first: detach, second: attach })')
       )
     ).toBe(1);
-    // A conditional take-off whose restore sits after its `if` (X7-7) is
-    // open; one in a branch exclusive with the restore is not.
     expect(
       open(
         'async function f() {\n  if (old) { await c.send(new DetachXCommand({})); }\n  await update();\n  await c.send(new AttachXCommand({}));\n}'
@@ -1496,21 +1280,16 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
     expect(
       open(swap.replace('%', 'other;\n  if (other) { await detach(); }\n  await runSwap({ what: "x", first: detach, second: attach })'))
     ).toBe(1);
-    // A restore half alone outside the swap (an add with nothing taken off) is no pair.
     expect(
       open(swap.replace('%', 'other;\n  if (other) { await attach(); return; }\n  await runSwap({ what: "x", first: detach, second: attach })'))
     ).toBe(0);
     const named = 'const reattach = () => c.send(new PutXCommand({}));\nasync function f() {\n  await update();\n  %;\n}';
     expect(open(named.replace('%', 'await reattach()'))).toBe(1);
-    // Any case of the restore verb (`reEnable...`).
     expect(open(named.replace(/reattach/g, 'reEnableProtection').replace('%', 'await reEnableProtection()'))).toBe(1);
     expect(open(named.replace('%', 'await continueAfterDeadline(() => reattach())'))).toBe(0);
   });
 
   it('only runSwap defers Ctrl-C (go-to-k/cdkd#8837)', () => {
-    // `deferInterrupts` keeps a wait from seeing Ctrl-C: only the second half
-    // and recovery of an accepted swap may run under it. Any mention counts
-    // (an alias, a namespace member, a generic call or a reference).
     const callers = sourceFiles()
       .filter((file) => /\bdeferInterrupts\b/.test(stripComments(readFileSync(file, 'utf8'))))
       .map(rel)
@@ -1522,9 +1301,6 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
   });
 
   it('every caller-finished swap is finished, and only such a swap is (go-to-k/cdkd#8837)', () => {
-    // `finishCallerSwap` runs its step with Ctrl-C deferred and the deadline
-    // hidden: only the last step of a `callerFinishes` swap may.
-    // Counted per file: a second such swap in an owner file needs its finish too.
     const owners = Object.fromEntries(
       sourceFiles()
         .map((file) => [rel(file), [...stripComments(readFileSync(file, 'utf8')).matchAll(/\bcallerFinishes:\s*true\b/g)].length] as const)
@@ -1557,9 +1333,6 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
   });
 
   it('every SDK command is imported in a shape the scans read', () => {
-    // A namespace import (`sdk.PutXCommand`), a whole-module dynamic import or
-    // a command re-exported through a local module would leave the write scan
-    // blind to that file's commands.
     const refused: string[] = [];
     let named = 0;
     for (const file of sourceFiles()) {
@@ -1575,7 +1348,6 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
         /(?:import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*|\{([^}]*)\}\s*=\s*await\s+import\(\s*)['"]([^'"]+)['"]/g
       )) {
         if (m[3]!.startsWith('@aws-sdk/')) {
-          // An alias the scans read only when it keeps the suffix (`as DropRoleCommand`).
           for (const n of (m[1] ?? m[2])!.matchAll(/(?<!\btype\s+)\b(\w+Command)\s*(?:\bas\s+|:\s*)(\w+)\b/g))
             if (!n[2]!.endsWith('Command')) refused.push(`${rel(file)}: ${n[1]} as ${n[2]}`);
           continue;

@@ -39,15 +39,7 @@ import { VECTOR_INDEX_SETTLE_ATTEMPTS, deleteTableRetryDelays } from './capacity
 import type { ThroughputDiagnostic } from './throughput.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
-/**
- * `create()`'s rollback `DeleteTable` waits out tag conflicts and, on a table
- * declaring vector indexes, index contention (#2762). See also the
- * `AWS::DynamoDB::Table` provider's `rollBackCreatedTable` (go-to-k/cdkd#5574).
- * Bounded by what the enclosing per-resource deadline has left; with no room
- * left the first refusal is terminal, since that deadline does not cancel.
- * Throws what the last `DeleteTable` threw; the caller reports the table left
- * behind.
- */
+/** The per-resource deadline does not cancel, so retries are bounded by what it has left. */
 export async function rollBackCreatedTable(
   this: DynamoDBGlobalTableProvider,
   logicalId: string,
@@ -102,33 +94,16 @@ export async function rollBackCreatedTable(
   });
 }
 
-/**
- * Log a batch of {@link ThroughputDiagnostic}s at WARN, de-duplicated.
- *
- * The translators run over every index on both the create and the update
- * path, so the same malformed block can be reported more than once in one
- * call; a repeated warning reads as repeated damage and is worse than
- * useless. Kept as ONE formatter so the five translation call sites cannot
- * word the same defect differently.
- */
 export function reportThroughputDiagnostics(
   this: DynamoDBGlobalTableProvider,
   diagnostics: readonly ThroughputDiagnostic[],
   logicalId: string,
   physicalId: string,
-  // The caller's secret masker (issue #1997). Each diagnostic names an index
-  // NAME read out of the resolved `GlobalSecondaryIndexes` bag, and its
-  // message can quote a declared capacity value. Defaults to IDENTITY.
   maskSecrets: SecretMasker = (text) => text
 ): void {
-  // ONE masked sink (issue #1997): this formatter is the single site the five
-  // translation call sites share, so masking here covers every one of them.
   const warn = (message: string): void => this.logger.warn(maskSecrets(message));
   const seen = new Set<string>();
   for (const diagnostic of diagnostics) {
-    // The index NAME is a resolved property value, so it is masked raw —
-    // reaching `maskSecretsInText`'s WHOLE-VALUE arm at any length — as well
-    // as through the sink above.
     const scope = diagnostic.indexName
       ? `GSI '${maskSecrets(diagnostic.indexName)}' on ${physicalId}`
       : physicalId;
@@ -139,28 +114,7 @@ export function reportThroughputDiagnostics(
   }
 }
 
-/**
- * The `WarmThroughput` block to put on ONE `GlobalSecondaryIndexUpdate`, or
- * `undefined` when it must not be sent (issue #1857).
- *
- * ONE helper for all three `UpdateTable` send sites — the billing-flip
- * ride-along, the `added` loop's `Create`, and the `modified` loop's
- * `Update` — because three copies of a decrease guard is three chances to
- * word one differently, and the whole point of {@link isWarmThroughputDecrease}
- * is that the answer does not depend on which site asked.
- *
- * The `desired` argument is already COERCED (`toSdkGlobalSecondaryIndexes`
- * did it), so an unusable block never reaches here at all: it was refused
- * and reported during translation, and arrives as `undefined`. What is left
- * for this helper is the one question translation cannot answer, because it
- * needs live AWS state: would this call LOWER what AWS reports?
- *
- * The refusal is a WARN and a dropped member, not a throw. A decrease is a
- * template that has fallen behind a value AWS grew on its own; failing the
- * deploy over it would block every unrelated change to the same table, and
- * there is no template edit that "fixes" it other than raising a number the
- * user never chose.
- */
+/** A decrease is dropped with a warning, not thrown: AWS can grow the value on its own. */
 export function warmThroughputForSend(
   this: DynamoDBGlobalTableProvider,
   indexName: string,
@@ -168,31 +122,17 @@ export function warmThroughputForSend(
   liveWarmByIndexName: ReadonlyMap<string, WarmThroughputSpec>,
   logicalId: string,
   physicalId: string,
-  // The caller's secret masker (issue #1997). The warning below names the
-  // DECLARED per-index `WarmThroughput` and the index NAME, both of which come
-  // out of the RESOLVED `properties` bag. Defaults to IDENTITY.
   maskSecrets: SecretMasker = (text) => text
 ): WarmThroughputSpec | undefined {
-  // ONE masked sink (issue #1997) — see `update()` for why both layers.
   const warn = (message: string): void => this.logger.warn(maskSecrets(message));
   if (!desired) return undefined;
   const live = liveWarmByIndexName.get(indexName);
   if (!isWarmThroughputDecrease(desired, live)) return desired;
-  // Both sides are guaranteed to have at least one numeric member here:
-  // `isWarmThroughputDecrease` returns TRUE only when some DECLARED member of
-  // `desired` is strictly below a finite counterpart in `live`. An earlier
-  // cut appended `|| '(none)'` for an empty render; that arm was
-  // unreachable — the guard above answers `false` for every input that could
-  // produce it — so it is left off rather than kept as an untestable branch.
   const format = (spec: WarmThroughputSpec | undefined): string =>
     WARM_THROUGHPUT_MEMBERS.filter((m) => spec?.[m] !== undefined)
       .map((m) => `${m}=${spec?.[m]}`)
       .join(', ');
   warn(
-    // The index NAME is a resolved property value: masked RAW so it reaches
-    // `maskSecretsInText`'s WHOLE-VALUE arm at any length, as well as through
-    // the sink above (issue #1997). `format` renders numeric members only, so
-    // it carries no plaintext of its own.
     `DynamoDB GlobalTable ${logicalId}: GSI '${maskSecrets(indexName)}' on ${physicalId}: ` +
       `WarmThroughput was NOT sent — the template asks for ${format(desired)} while AWS ` +
       `reports ${format(live)}, and DynamoDB rejects a decrease ` +
@@ -204,15 +144,6 @@ export function warmThroughputForSend(
   return undefined;
 }
 
-/**
- * The table-level `WarmThroughput` to send, or `undefined` when none must go
- * out (go-to-k/cdkd#2762): the {@link warmThroughputForSend} rule one level
- * up. A block AWS already reports needs no call; one below it is reported and
- * not sent, because warm throughput only rises with a table's traffic. This
- * differs from CloudFormation, which fails the update ("decreasing
- * WarmThroughput is not supported", measured 2026-11-01), and matches
- * `AWS::DynamoDB::Table`. The `desired` argument is already coerced.
- */
 export function tableWarmThroughputForSend(
   this: DynamoDBGlobalTableProvider,
   desired: WarmThroughputSpec | undefined,
@@ -227,8 +158,6 @@ export function tableWarmThroughputForSend(
   if (!isWarmThroughputDecrease(desired, live)) return desired;
   const format = (spec: WarmThroughputSpec | undefined): string =>
     declared.map((m) => `${m}=${spec?.[m]}`).join(', ');
-  // `format` renders numeric members only. The name is masked on its own too,
-  // for one below the masker's substring floor.
   this.logger.warn(
     maskSecrets(
       `DynamoDB GlobalTable ${logicalId}: table ${maskSecrets(physicalId)}: WarmThroughput was NOT sent — ` +
@@ -241,12 +170,8 @@ export function tableWarmThroughputForSend(
 }
 
 /**
- * Apply a {@link planVectorIndexUpdates} plan (go-to-k/cdkd#2762): each op in
- * its own `UpdateTable` (AWS takes one vector index add or remove per call),
- * with the table and every index settled before and after. A Create carries
- * the desired `AttributeDefinitions`, as a GSI Create does. A replica follows
- * the deploy region's table (measured, us-east-1 + us-east-2, 2026-11-01), so
- * no region is addressed separately.
+ * AWS takes one vector index add or remove per UpdateTable; replicas follow the deploy region's
+ * table.
  */
 export async function applyVectorIndexUpdates(
   this: DynamoDBGlobalTableProvider,
@@ -295,10 +220,6 @@ export async function applyVectorIndexUpdates(
   }
 }
 
-/**
- * Wait until the table and every vector index are settled. An index building
- * or being removed refuses the next index op and a replica add, as a GSI does.
- */
 export async function waitForVectorIndexesSettled(
   this: DynamoDBGlobalTableProvider,
   tableName: string,

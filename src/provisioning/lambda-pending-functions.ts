@@ -9,41 +9,13 @@ import {
 import { markNonRetryable } from '../deployment/retryable-errors/marks.js';
 
 /**
- * go-to-k/cdkd#7376: the Lambda functions this process created and left
- * `Pending`, and the wait a create / update naming one owes before its call.
- *
- * `LambdaFunctionProvider.create` returns while the function is `Pending`
- * (minutes for a VPC-attached one, its hyperplane ENIs being created): waiting
- * on every function would double a benchmark deploy (PR #121). CloudFormation
- * does wait, so a consumer AWS refuses while the function is `Pending` works
- * there and failed here, one consumer at a time: an ELBv2 Lambda target
- * (#5002), a custom resource handing the ARN to AWS (#5261), and
- * `AWS::Lambda::Version` / `AWS::Logs::SubscriptionFilter` (#7376). The class
- * is closed by inverting the default: a create / update whose RESOLVED
- * properties name such a function waits for `Active`, unless its type is in
- * {@link PENDING_TOLERANT_TYPES}, measured to accept a `Pending` function. An
- * unmeasured consumer waits, as CloudFormation's does.
- *
- * Costs nothing without a match: no API call, and the registry holds only
- * functions this process saw `Pending`, each dropped once it is seen `Active`.
- * A LEAF apart from the logger and the interrupt watch; the waiter (and with
- * it `@aws-sdk/client-lambda`) is loaded only when a wait runs.
+ * CloudFormation waits for Active, so any type not measured as tolerant waits. Load the Lambda
+ * client only when a wait runs.
  */
 
 /**
- * Measured to accept a `Pending` function (us-east-1, 2026-11-30, a VPC
- * function held `Pending` for 3m41s; each call answered while `Pending`):
- * AddPermission, CreateFunctionUrlConfig,
- * PutFunctionEventInvokeConfig, PutTargets, SNS Subscribe, API Gateway
- * PutIntegration (REST and HTTP), CreateUserPool with a trigger. A type that
- * accepts a function that does NOT exist accepts a `Pending` one too:
- * CreateStateMachine, PutMetricAlarm and IAM policy documents (same day).
- * `EventSourceMapping`: `lambda-function/create.ts`'s note at its create
- * return. Measured to REFUSE (not listed): PublishVersion, PutSubscriptionFilter
- * (each succeeded once the function was `Active`), ELBv2 RegisterTargets
- * (#5002), S3 PutBucketNotification (#5261). `AWS::Lambda::Alias` is not
- * listed: CreateAlias accepted, but the type runs through Cloud Control's
- * handler, which was not measured (an alias of a version waits on the version).
+ * List only types measured to accept a Pending function; Alias is unlisted because its Cloud
+ * Control handler is unmeasured.
  */
 export const PENDING_TOLERANT_TYPES: ReadonlySet<string> = new Set([
   'AWS::Lambda::Permission',
@@ -64,24 +36,18 @@ export const PENDING_TOLERANT_TYPES: ReadonlySet<string> = new Set([
 
 interface PendingFunction {
   readonly client: LambdaClient;
-  /** The function's logical id: what log lines name (its name may be secret-derived). */
+  /** Log this, not the function name, which may be secret-derived. */
   readonly logicalId: string;
   readonly functionName: string;
   readonly functionArn: string;
-  /** One wait per function, shared by every consumer reaching it. */
   wait?: Promise<void> | undefined;
 }
 
 /** Keyed by the unqualified function ARN. */
 const pending = new Map<string, PendingFunction>();
 
-/** Bounds on the property walk: a property bag is user data, not a trusted shape. */
 const MAX_DEPTH = 16;
 
-/**
- * Record a function `CreateFunction` returned `Pending`, with the client that
- * created it (its region and credentials: a stack's `--assume-role` scope).
- */
 export function notePendingLambdaFunction(
   client: LambdaClient,
   logicalId: string,
@@ -92,25 +58,17 @@ export function notePendingLambdaFunction(
   pending.set(functionArn, { client, logicalId, functionName, functionArn });
 }
 
-/** Whether `text` names the ARN as a whole function ARN, qualified or not. */
 function namesArn(text: string, arn: string): boolean {
   let from = 0;
   for (;;) {
     const at = text.indexOf(arn, from);
     if (at < 0) return false;
-    // `...:function:fn` inside `...:function:fn2` is another function.
     const next = text.charAt(at + arn.length);
     if (next === '' || !/[\w-]/.test(next)) return true;
     from = at + 1;
   }
 }
 
-/**
- * The `Pending` functions this process created that `properties` names: a
- * string leaf equal to the function's name, or holding its ARN (bare,
- * qualified, or embedded as in an API Gateway integration URI). None for a
- * type in {@link PENDING_TOLERANT_TYPES}.
- */
 export function pendingLambdaFunctionsReferencedBy(
   resourceType: string,
   properties: unknown
@@ -133,14 +91,6 @@ export function pendingLambdaFunctionsReferencedBy(
   return [...found];
 }
 
-/**
- * Before a create / update of `logicalId`, wait for every `Pending` function
- * its resolved properties name to turn `Active`. Best effort: a wait that
- * fails (an unreadable or `Failed` function, a spent budget) is warned about
- * and the call goes ahead, so AWS decides. Ctrl-C throws, and so does a
- * resource deadline that expired during the wait: the row has already failed,
- * and the call must not go out after it (`enclosingDeadlineExpired`).
- */
 export async function awaitPendingLambdaFunctionsReferencedBy(
   logicalId: string,
   resourceType: string,
@@ -156,9 +106,8 @@ export async function awaitPendingLambdaFunctionsReferencedBy(
         const fn = pending.get(arn);
         if (fn === undefined) return;
         log.debug(`${logicalId} (${resourceType}) waits for ${fn.logicalId} to leave Pending`);
-        // Shared by every resource waiting for this function, so no one
-        // resource's deadline may end it (go-to-k/cdkd#8837): it runs outside
-        // the starter's, and each waiter stops at its own instead.
+        // Shared by every waiter, so it runs outside the starter's deadline; each waiter stops at
+        // its own.
         fn.wait ??= outsideEnclosingDeadlines(() => waitForActive(fn));
         await untilOwnDeadline(fn.wait);
       })
@@ -176,7 +125,6 @@ export async function awaitPendingLambdaFunctionsReferencedBy(
   }
 }
 
-/** `wait`, or until the caller's own deadline fires, whichever is first. */
 async function untilOwnDeadline(wait: Promise<void>): Promise<void> {
   const signal = enclosingDeadlineSignal();
   if (signal === undefined) return wait;
@@ -196,9 +144,8 @@ async function untilOwnDeadline(wait: Promise<void>): Promise<void> {
 }
 
 async function waitForActive(fn: PendingFunction): Promise<void> {
-  // Its own watch, alive for the shared wait's whole lifetime: a waiter that
-  // stops at its own deadline disposes of ITS watch, and a Ctrl-C must still
-  // end this wait (go-to-k/cdkd#8837).
+  // Own watch: a waiter that times out disposes of its watch, and Ctrl-C must still end this
+  // shared wait.
   const watch = startInterruptWatch(`Lambda function ${fn.logicalId} waiting to leave Pending`);
   const isInterrupted = watch.isInterrupted;
   const abort = new AbortController();
@@ -212,14 +159,12 @@ async function waitForActive(fn: PendingFunction): Promise<void> {
     pending.delete(fn.functionArn);
   } catch (error) {
     if (isInterrupted()) {
-      // Not dropped: the next consumer waits again.
       fn.wait = undefined;
       return;
     }
-    // A function that will not turn Active is not waited for again.
     pending.delete(fn.functionArn);
-    // The waiter's message names the ARN, which may spell a secret-derived
-    // name: the line names the logical id and the error class only.
+    // The waiter's message names the ARN, which may spell a secret: log only the logical id and
+    // error class.
     getLogger()
       .child('LambdaPendingWait')
       .warn(

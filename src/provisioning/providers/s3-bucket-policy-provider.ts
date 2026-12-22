@@ -743,7 +743,7 @@ export class S3BucketPolicyProvider implements ResourceProvider {
       return { physicalId: bucket, attributes: {} };
     }
 
-    // Logical id and values are shown only when plain: the line carries a pasteable command (shell
+    // Show logical id and values only when plain: the line carries a pasteable command (shell
     // injection).
     const knownNote = input.knownPhysicalId
       ? ` Got knownPhysicalId=${isPlainImportValue(input.knownPhysicalId) ? `'${input.knownPhysicalId}'` : VALUE_NOT_SHOWN} (not a valid S3 bucket name; CloudFormation returns the policy resource NAME for AWS::S3::BucketPolicy, which is not the operational identifier).`
