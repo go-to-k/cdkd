@@ -13,11 +13,6 @@ import { refuseRedactedAttributeReads } from '../../../src/deployment/deploy-eng
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
-// go-to-k/cdkd#8832: a parent resource created to read a nested stack's output
-// the row holds only as `***` (the child's access key secret) is refused at
-// plan, before anything is created, and told to rotate the key in the child.
-// Resolved through the REAL resolver, as the deploy's plan check does.
-
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
     debug: vi.fn(),

@@ -20,35 +20,35 @@ import type { DeleteContext } from '../../provisioning/region-check.js';
 export interface ResourceProvider {
   /**
    * Unlisted properties route create/update to Cloud Control if it supports the type; no entry
-   * means all handled. Delete always uses the SDK provider.
+   * means all handled. Delete always uses SDK.
    */
   handledProperties?: ReadonlyMap<string, ReadonlySet<string>>;
 
   unhandledByDesign?: ReadonlyMap<string, ReadonlyMap<string, string>>;
 
   /**
-   * Only constants that update() forwards verbatim belong here; injected into the update() bag
-   * only, never into state.
+   * Only constants that update() forwards verbatim; injected into the update() bag only, never
+   * into state.
    */
   removalDefaults?: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
 
   /**
-   * A type with an entry must list every removal update() handles; other removed properties (not
-   * in removalDefaults) are warned as left unchanged.
+   * An entry must list every removal update() handles; other removed properties not in
+   * removalDefaults are warned as left unchanged.
    */
   removalHandledInUpdate?: ReadonlyMap<string, ReadonlySet<string>>;
 
   disableCcApiFallback?: boolean;
 
   /**
-   * Set when an outer retry would invalidate per-call state (Custom Resource: a new response URL
-   * and RequestId strand the first response).
+   * Set when an outer retry would invalidate per-call state (Custom Resource: a new URL and
+   * RequestId strand the first response).
    */
   disableOuterRetry?: boolean;
 
   /**
    * List only types whose create() is safe to replay after an ambiguous socket error; when in
-   * doubt, leave the type out.
+   * doubt, leave it out.
    */
   idempotentCreateTypes?: ReadonlySet<string>;
 
@@ -102,8 +102,8 @@ export interface ResourceProvider {
   ): Promise<ResourceUpdateResult>;
 
   /**
-   * A warn-and-continue arm that does not address the resource must return { outcome: 'skipped',
-   * reason }, not void, or destroy counts it as deleted.
+   * A warn-and-continue arm that skips the resource must return { outcome: 'skipped', reason },
+   * not void, or destroy counts it deleted.
    */
   delete(
     logicalId: string,
@@ -121,8 +121,8 @@ export interface ResourceProvider {
   ): Promise<unknown>;
 
   /**
-   * Return RESOURCE_NOT_FOUND, never undefined, when AWS says the resource is gone; undefined
-   * means not implemented.
+   * Return RESOURCE_NOT_FOUND, never undefined, when AWS says it is gone; undefined means not
+   * implemented.
    */
   readCurrentState?(
     physicalId: string,
@@ -145,7 +145,7 @@ export interface ResourceProvider {
 
   /**
    * Keep separate from canonicalizeDriftProperties, which may strip members and so prove a value
-   * settled unread; runs on a single-key bag.
+   * settled unread; gets a single-key bag.
    */
   canonicalizeUnsettledProperties?(
     resourceType: string,
@@ -181,8 +181,8 @@ export interface ResourceProvider {
   ): Promise<ReadonlySet<string>>;
 
   /**
-   * Answer 'different' only on AWS evidence (differing id strings are not enough), since it
-   * deletes the journaled resource; any doubt is 'unknown'.
+   * 'different' deletes the journaled resource: answer it only on AWS evidence (not differing id
+   * strings); any doubt is 'unknown'.
    */
   isSameResource?(
     journaledPhysicalId: string,
@@ -240,7 +240,7 @@ export interface ResourceProvider {
   ): Record<string, unknown>;
 
   /**
-   * A path also covers its subtree, through array elements; append [] for leaf-only so nested
+   * A path covers its subtree, through array elements; append [] for leaf-only so nested
    * order-significant arrays are not sorted.
    */
   getDriftUnorderedPaths?(resourceType: string): string[];
@@ -255,8 +255,8 @@ export interface ResourceProvider {
   ): Record<string, unknown>;
 
   /**
-   * drift --revert sends the returned baseline: complete it from the readback, since a member
-   * missing there is a removal to update().
+   * drift --revert sends the returned baseline: complete it from the readback, as a member missing
+   * there is a removal to update().
    */
   canonicalizeDriftPair?(
     resourceType: string,
@@ -266,8 +266,8 @@ export interface ResourceProvider {
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }>;
 
   /**
-   * `aws` with each member unset on both sides spelled as `baseline` spells it. A member the
-   * baseline sets must stay compared. Pure, non-mutating, by identity when nothing applies.
+   * Respell in `aws` only members unset on both sides; one the baseline sets must stay compared.
+   * Pure; same object if nothing applies.
    */
   spellUnsetAsBaseline?(
     resourceType: string,
@@ -305,8 +305,8 @@ export interface ResourceProvider {
   ): string | undefined;
 
   /**
-   * Must be an exact read by name, never an eventually consistent listing; a resource being
-   * deleted reads as absent; throw when unsure.
+   * Must be an exact read by name, never an eventually consistent list; a resource being deleted
+   * reads as absent; throw when unsure.
    */
   lookupNames?(
     resourceType: string,

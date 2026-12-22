@@ -1,57 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#7019.
-#
-# `cdkd drift --revert` on an S3-destination Firehose delivery stream failed
-# whatever drifted:
-#   InvalidArgumentException: Bucket ARN is required for S3 destination
-# The read-back emits `{}` for every ExtendedS3 block AWS reports none of
-# (S3BackupConfiguration, ProcessingConfiguration, DataFormatConversion-,
-# DynamicPartitioningConfiguration), and the revert sent them back as written.
-#
-# Phases:
-#   1. Deploy. Premise: both streams are SDK provisioned and the L2 stream's
-#      baseline holds the `S3BackupConfiguration: {}` placeholder.
-#   2. `cdkd drift` exits 0.
-#   3. Out of band: BufferingHints 60 s / 1 MiB on both streams.
-#   4. `cdkd drift` exits 1 and names both streams.
-#   5. `cdkd drift --revert -y` exits 0 and keeps both streams (identity);
-#      the live BufferingHints are 300 s / 5 MiB again.
-#   6. `cdkd drift` exits 0.
-#   7. Out of band: a Lambda processor on the L2 stream.
-#   8. `cdkd drift` exits 1; `cdkd drift --revert -y` exits 0; the live
-#      processing is disabled.
-#   9. `cdkd drift` exits 0: AWS now reports the disabled block with explicit
-#      members, which mean the same as the never-set block.
-#  9b. Switch `Legacy` from S3DestinationConfiguration to
-#      ExtendedS3DestinationConfiguration (prefix `switched/`), then back
-#      (prefix `back/`), go-to-k/cdkd#7538: each deploy exits 0, updates the
-#      SAME stream (ARN and CreateTimestamp unchanged; CloudFormation updates
-#      both switches in place) to the new prefix, and `cdkd drift` exits 0.
-#  9c. `Legacy` declares no destination: the deploy is refused.
-#  9d. go-to-k/cdkd#7734: add a Splunk and an HttpEndpoint stream
-#      (CDKD_TEST_SPLUNK=1) with --no-capture-observed-state; `cdkd drift`
-#      against their template properties exits 0 and does not name
-#      S3Configuration.
-#  9e. For each of the two: out of band, its S3 backup prefix moves;
-#      `cdkd drift` exits 1 naming <Destination>.S3Configuration.Prefix,
-#      `--revert -y` restores the declared prefix, and `cdkd drift` exits 0.
-#  9f. go-to-k/cdkd#8458: out of band, `Legacy` is deleted and re-created
-#      under its name with a Snowflake destination (placeholder account);
-#      `cdkd drift` exits 1 naming SnowflakeDestinationConfiguration and
-#      prints no key; `--revert -y` exits 2 and writes nothing. go-to-k/cdkd#8448:
-#      the capture also lists the six other write-only blocks the read reports
-#      (Elasticsearch / Amazonopensearchservice / AmazonOpenSearchServerless /
-#      Iceberg destinations, Kinesis / MSK sources) and never
-#      S3DestinationConfiguration, which AWS describes as ExtendedS3 too.
-#  9g. go-to-k/cdkd#8448: out of band, `Legacy` is re-created again under its
-#      name as a Kinesis-source stream reading `Source`; `cdkd drift` exits 1
-#      naming KinesisStreamSourceConfiguration; `--revert -y` exits 2 and
-#      writes nothing (no Firehose call changes a stream's source).
-#  10. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
@@ -90,7 +37,6 @@ REVERT_DIR=""
 SF_DIR=""
 KS_DIR=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -138,7 +84,7 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
+# Must be created after the pre-run cleanup, which removes it.
 REVERT_DIR="$(mktemp -d)"
 
 run_drift() { # usage: run_drift [extra drift flags...] -> sets DRIFT_RC; output in DRIFT_LOG
@@ -157,7 +103,6 @@ expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
     exit 1
   fi
 }
-# The logical id of the record whose constructPath is <path>.
 logical_id_at() { # usage: logical_id_at <constructPath>
   jq -r --arg p "$1" '[.resources | to_entries[] | select(.value.constructPath == $p) | .key] | if length == 1 then .[0] else empty end' \
     <<<"${STATE_JSON}"
@@ -209,7 +154,6 @@ for id in "${L2_ID}" "${LEGACY_ID}"; do
     exit 1
   fi
 done
-# Premise: the baseline holds the empty backup placeholder the revert sent back.
 if [ "$(jq -c --arg id "${L2_ID}" '.resources[$id].observedProperties.ExtendedS3DestinationConfiguration.S3BackupConfiguration' <<<"${STATE_JSON}")" != "{}" ]; then
   echo "FAIL: premise: the L2 baseline holds no S3BackupConfiguration placeholder" >&2
   exit 1
@@ -274,9 +218,8 @@ echo "==> Phase 9: cdkd drift reads the disabled block as the never-set one"
 run_drift
 expect_drift_rc 0 "Phase 9"
 
-# --- Phase 9a: members the deploy never set (go-to-k/cdkd#8845) --------------
-# UpdateDestination keeps a member the request omits, so the revert has to send
-# the value that clears it. The names point at no log group: nothing is written.
+# UpdateDestination keeps omitted members, so revert must send clearing values. The log names used
+# here point at no log group.
 echo "==> Phase 9a: set members the template never declared, out of band"
 update_dest "${L2_STREAM}" '{"ErrorOutputPrefix":"oob-err/","FileExtension":".oob","CustomTimeZone":"Asia/Tokyo","CloudWatchLoggingOptions":{"Enabled":true,"LogGroupName":"/cdkd/oob","LogStreamName":"oob"}}'
 run_drift
@@ -299,7 +242,6 @@ run_drift
 expect_drift_rc 0 "Phase 9a (after the revert)"
 echo "    ok: Phase 9a: members set out of band are cleared, and read as unset"
 
-# --- Phase 9b: S3 <-> ExtendedS3 destination switch (go-to-k/cdkd#7538) -------
 legacy_identity() { # -> "<ARN> <CreateTimestamp>"
   aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
     --query 'DeliveryStreamDescription.[DeliveryStreamARN,CreateTimestamp]' --output text
@@ -340,10 +282,6 @@ for step in extended:ExtendedS3DestinationConfiguration:S3DestinationConfigurati
   echo "    ok: Phase 9b (${mode}): same stream, prefix ${prefix}, drift clean"
 done
 
-# --- Phase 9c: removing the only destination is refused (go-to-k/cdkd#7538) ---
-# CloudFormation fails this template with the stream unchanged. cdkd used to
-# send an empty UpdateDestination, a Firehose no-op, exit 0 and record a stream
-# with no destination: a pre-fix build fails the exit check and the record check.
 echo "==> Phase 9c: Legacy declares no destination block (expect a refusal)"
 CDKD_TEST_DEST_SWITCH=none node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
 DEST_KEYS="$(jq -r '.Resources.Legacy.Properties // {} | [keys[] | select(endswith("DestinationConfiguration"))] | join(",")' \
@@ -375,11 +313,6 @@ if [ "${RECORDED_DEST}" != "back/" ]; then
 fi
 echo "    ok: Phase 9c: removal refused, destination back/ live and recorded"
 
-# --- Phase 9d: a Splunk stream compared against its template (go-to-k/cdkd#7734) ---
-# Deployed with --no-capture-observed-state, so drift compares the record's
-# template properties. The readback used to leave the S3 backup as
-# `S3DestinationDescription`, and drift reported `S3Configuration` removed: a
-# pre-fix build fails the first drift's exit check.
 echo "==> Phase 9d: add a Splunk stream without an observed baseline"
 CDKD_TEST_DEST_SWITCH=back CDKD_TEST_SPLUNK=1 node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
 SPLUNK_S3_PREFIX="$(jq -r '.Resources.Splunk.Properties.SplunkDestinationConfiguration.S3Configuration.Prefix // "NONE"' \
@@ -468,9 +401,6 @@ run_drift
 expect_drift_rc 0 "Phase 9d2 (after its revert)"
 echo "    ok: Phase 9d2: the legacy S3 stream's changes are reported, reverted and accepted under its own key"
 
-# Each destination's update mapper sends `S3Configuration` as `S3Update`:
-# Splunk through mapSplunkConfigToUpdate, HttpEndpoint through
-# mapHttpEndpointConfigToUpdate.
 for row in "${SPLUNK_STREAM}:SplunkDestinationDescription:splunk-destination-update:SplunkDestinationConfiguration:splunk/" \
   "${HTTP_STREAM}:HttpEndpointDestinationDescription:http-endpoint-destination-update:HttpEndpointDestinationConfiguration:http/"; do
   IFS=: read -r stream desc_key update_flag cfn_key prefix <<<"${row}"
@@ -478,10 +408,8 @@ for row in "${SPLUNK_STREAM}:SplunkDestinationDescription:splunk-destination-upd
   read -r version dest_id <<<"$(aws firehose describe-delivery-stream --region "${REGION}" \
     --delivery-stream-name "${stream}" \
     --query 'DeliveryStreamDescription.[VersionId,Destinations[0].DestinationId]' --output text)"
-  # An HttpEndpoint UpdateDestination without EndpointConfiguration is refused
-  # ("Invalid Url. Supported Url format is https://<domain> ...", measured
-  # 2026-12-05 for a Url with and without a path), so the out-of-band change
-  # echoes it as cdkd's own update does.
+  # HttpEndpoint UpdateDestination is refused without EndpointConfiguration, so the out-of-band
+  # change echoes it.
   oob_update='{"S3Update":{"Prefix":"moved/"}}'
   if [ "${update_flag}" = "http-endpoint-destination-update" ]; then
     oob_update='{"EndpointConfiguration":{"Url":"https://endpoint.example.com/ingest","Name":"probe"},"S3Update":{"Prefix":"moved/"}}'
@@ -508,9 +436,7 @@ for row in "${SPLUNK_STREAM}:SplunkDestinationDescription:splunk-destination-upd
   echo "    ok: Phase 9e (${cfn_key}): prefix drift reported under S3Configuration and reverted"
 done
 
-# go-to-k/cdkd#8845: the same clears inside a nested S3Configuration and on a
-# destination other than S3. These streams have no observed baseline yet, and a
-# revert against a template keeps what it does not declare, so record one first.
+# A revert against a template keeps undeclared members, so record an observed baseline first.
 echo "==> Phase 9e2: members set out of band on the Splunk stream are cleared"
 node "${LOCAL_DIST}" state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 read -r version dest_id <<<"$(aws firehose describe-delivery-stream --region "${REGION}" \
@@ -543,13 +469,8 @@ run_drift
 expect_drift_rc 0 "Phase 9e2 (after the revert)"
 echo "    ok: Phase 9e2: the Splunk stream's members are cleared, and read as unset"
 
-# --- Phase 9f: a Snowflake destination appears (go-to-k/cdkd#8458) -----------
-# Firehose refuses a destination-type change to or from Snowflake, so the
-# block appears only on a same-named stream re-created out of band. A
-# placeholder Snowflake account is enough for CreateDeliveryStream to take the
-# stream and go ACTIVE (measured 2026-12-17); nothing is delivered. Pre-fix the
-# read has no Snowflake branch and the key is not declared read back, so the
-# capture never lists it and drift names only the lost destination.
+# Firehose refuses a destination switch to or from Snowflake, so re-create the stream; a
+# placeholder account reaches ACTIVE.
 echo "==> Phase 9f: Legacy re-created out of band with a Snowflake destination"
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 if ! jq -e --arg id "${LEGACY_ID}" \
@@ -558,11 +479,8 @@ if ! jq -e --arg id "${LEGACY_ID}" \
   echo "FAIL: Phase 9f: Legacy's capture does not list SnowflakeDestinationConfiguration as unset (go-to-k/cdkd#8458)" >&2
   exit 1
 fi
-# go-to-k/cdkd#8448: no out-of-band change can make these appear on this
-# stream (Firehose refuses the destination-type switch, measured, and no call
-# changes a source), and a re-create needs an OpenSearch domain, a Glue Iceberg
-# table, a Kinesis stream or an MSK cluster; Phase 9f's Snowflake re-create
-# proves the appearance path they share. The deploy's capture must list them.
+# These blocks can't be made to appear cheaply out of band, so only the deploy's capture is
+# checked.
 for KEY in ElasticsearchDestinationConfiguration AmazonopensearchserviceDestinationConfiguration \
   AmazonOpenSearchServerlessDestinationConfiguration IcebergDestinationConfiguration \
   KinesisStreamSourceConfiguration MSKSourceConfiguration; do
@@ -572,8 +490,7 @@ for KEY in ElasticsearchDestinationConfiguration AmazonopensearchserviceDestinat
     exit 1
   fi
 done
-# Legacy declares S3DestinationConfiguration itself, so the never-listed check
-# reads L2 (ExtendedS3-declared), whose list must exist for it to mean anything.
+# Check L2, not Legacy, which declares S3DestinationConfiguration itself.
 L2_UNSET="$(jq -c --arg id "${L2_ID}" '.resources[$id].ccUnsetKeysAtCapture // []' <<<"${STATE_JSON}")"
 if ! jq -e 'index("IcebergDestinationConfiguration")' <<<"${L2_UNSET}" >/dev/null; then
   echo "FAIL: Phase 9f: L2's capture does not list IcebergDestinationConfiguration as unset (go-to-k/cdkd#8448)" >&2
@@ -645,11 +562,7 @@ if [ "$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-st
 fi
 echo "    ok: Phase 9f: the Snowflake destination is drift, printed without its key, and its revert writes nothing"
 
-# --- Phase 9g: a Kinesis source appears (go-to-k/cdkd#8448) -----------------
-# No call changes a stream's source, so the block appears only on a same-named
-# stream re-created out of band. A Kinesis-source stream reading a one-shard
-# stream goes ACTIVE (measured 2026-12-17). Pre-fix the key is not declared read
-# back, so the capture never lists it and drift does not name it.
+# No call changes a stream's source, so the stream must be re-created.
 echo "==> Phase 9g: Legacy re-created out of band as a Kinesis-source stream"
 SOURCE_ARN="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${SOURCE_STREAM}" \
   --query 'StreamDescriptionSummary.StreamARN' --output text)"
