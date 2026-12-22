@@ -5,9 +5,8 @@ import * as msk from 'aws-cdk-lib/aws-msk';
 import type { Construct } from 'constructs';
 
 /**
- * One resource whose Cloud Control create takes over 30 minutes: past both the
- * 15-minute poll cap and the 30-minute deadline every ordinary type used to
- * have (go-to-k/cdkd#8869).
+ * One resource whose Cloud Control create took 26.8 minutes when measured,
+ * past the 15-minute poll cap every ordinary type used to have (go-to-k/cdkd#8869).
  *
  * covers: AWS::MSK::Cluster, AWS::MSK::Configuration
  */

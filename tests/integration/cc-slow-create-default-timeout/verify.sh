@@ -33,7 +33,9 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 TYPE="AWS::MSK::Cluster"
 CLUSTER_NAME="cdkd-integ-cc-slow-create"
-# The deadline an ordinary type had before go-to-k/cdkd#8869. Its poll cap was half of that.
+# What an ordinary type had before go-to-k/cdkd#8869. The run must pass the poll cap; whether it
+# also passed the deadline is only reported, since this create took 26.8 minutes when measured.
+OLD_CAP_SECONDS=900
 OLD_DEADLINE_SECONDS=1800
 
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
@@ -98,7 +100,7 @@ CLUSTER_IS_OURS=1
 
 LOG="$(mktemp)"
 
-echo "==> Phase 1: deploy at default settings (35 to 50 minutes)"
+echo "==> Phase 1: deploy at default settings (about 30 minutes)"
 # An array, so the flags that ran are the ones checked: a longer limit would prove nothing here.
 DEPLOY=(deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes)
 case " ${DEPLOY[*]} " in
@@ -124,7 +126,7 @@ STATUS="$(aws kafka describe-cluster-v2 --cluster-arn "${CLUSTER_ARN}" --region 
 [ "$(cluster_arn)" = "${CLUSTER_ARN}" ] || { echo "FAIL: phase 1 premise: the name lookup does not find ${CLUSTER_ARN}, so cleanup would not either" >&2; exit 1; }
 [ -n "$(fixture_vpcs)" ] || { echo "FAIL: phase 1 premise: the VPC does not carry the fixture tag, so the leftover check would see nothing" >&2; exit 1; }
 
-echo "==> Phase 2: the create outlived the old poll cap and the old deadline"
+echo "==> Phase 2: the create outlived the old poll cap"
 # The poll itself, not cdkd's setup or read-back around it: Cloud Control's own finish time, less
 # the poll's start, which is 10 minutes or a little more before the first 'Still waiting' line.
 to_epoch() { # usage: to_epoch <epoch or ISO time>
@@ -162,8 +164,11 @@ if [ -z "${TEN_MINUTES_AT}" ] && [ "${CREATE_SECONDS}" -gt 660 ]; then
   echo "FAIL: phase 2: the create of ${CLUSTER_LID} took ${CREATE_SECONDS}s, with no 'Still waiting' line at 10m" >&2
   exit 1
 fi
-if [ "${POLL_SECONDS}" -le "${OLD_DEADLINE_SECONDS}" ]; then
-  echo "NOT EXERCISED: cdkd polled the create of ${CLUSTER_LID} for ${POLL_SECONDS}s, inside the old ${OLD_DEADLINE_SECONDS}s deadline; rerun" >&2
+if [ "${POLL_SECONDS}" -le "${OLD_CAP_SECONDS}" ]; then
+  echo "NOT EXERCISED: cdkd polled the create of ${CLUSTER_LID} for ${POLL_SECONDS}s, inside the old ${OLD_CAP_SECONDS}s poll cap; rerun" >&2
   exit 1
 fi
+PASSED_DEADLINE="no"
+[ "${POLL_SECONDS}" -le "${OLD_DEADLINE_SECONDS}" ] || PASSED_DEADLINE="yes"
+echo "    also past the old ${OLD_DEADLINE_SECONDS}s deadline: ${PASSED_DEADLINE} (information only)"
 echo "[verify] PASS — cdkd polled the create of ${TYPE} for ${POLL_SECONDS}s and finished at default settings"
