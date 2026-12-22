@@ -434,6 +434,111 @@ describe('ASGProvider update — malformed lists are refused before any call (#3
     ]);
   });
 
+  // X10-2: a traffic source the TrafficSources step detaches after the poll
+  // may already be gone (a retry after a partial update): either converges.
+  const eitherSets = (): string[][] => {
+    const poll = vi.mocked(provider.waitForTargetGroupArnsConvergence);
+    return poll.mock.calls.map(([, , , either]) => [...(either ?? [])].sort());
+  };
+
+  /** The convergence poll's reads: every Describe before UpdateAutoScalingGroup. */
+  const pollReadsBeforeUpdate = (): number => {
+    const names = mockSend.mock.calls.map(([c]) => (c as object).constructor.name);
+    return names
+      .slice(0, names.indexOf('UpdateAutoScalingGroupCommand'))
+      .filter((n) => n === 'DescribeAutoScalingGroupsCommand').length;
+  };
+
+  it('a departing traffic source target group may be listed or not (X10-2)', async () => {
+    vi.spyOn(provider, 'waitForTargetGroupArnsConvergence').mockResolvedValue(undefined);
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_B] },
+      { AutoScalingGroupName: 'my-asg', TrafficSources: [{ Identifier: TG_A, Type: 'elbv2' }] }
+    );
+    expect(expectedSets()).toEqual([[TG_B]]);
+    expect(eitherSets()).toEqual([[TG_A]]);
+  });
+
+  it('a retry whose traffic source was already detached converges on the first read (X10-2)', async () => {
+    // The earlier attempt detached TG_A and attached TG_B before it stopped.
+    const live = new Set([TG_B]);
+    mockSend.mockImplementation((command: unknown) => {
+      if (command instanceof DescribeAutoScalingGroupsCommand) {
+        return Promise.resolve({ AutoScalingGroups: [{ TargetGroupARNs: [...live] }] });
+      }
+      return Promise.resolve({});
+    });
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_B] },
+      { AutoScalingGroupName: 'my-asg', TrafficSources: [{ Identifier: TG_A, Type: 'elbv2' }] }
+    );
+    expect(pollReadsBeforeUpdate()).toBe(1);
+    expect(warned.filter((w) => w.includes('did not converge'))).toEqual([]);
+  });
+
+  it('the same departure still listed converges on the first read too (X10-2)', async () => {
+    const live = new Set([TG_A, TG_B]);
+    mockSend.mockImplementation((command: unknown) => {
+      if (command instanceof DescribeAutoScalingGroupsCommand) {
+        return Promise.resolve({ AutoScalingGroups: [{ TargetGroupARNs: [...live] }] });
+      }
+      return Promise.resolve({});
+    });
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_B] },
+      { AutoScalingGroupName: 'my-asg', TrafficSources: [{ Identifier: TG_A, Type: 'elbv2' }] }
+    );
+    expect(pollReadsBeforeUpdate()).toBe(1);
+  });
+
+  // An entry without `Type` whose identifier is a target group ARN is an
+  // ELBv2 traffic source (`elbv2TrafficSourceIds`).
+  it('an untyped target group traffic source is expected while kept, either way while leaving', async () => {
+    vi.spyOn(provider, 'waitForTargetGroupArnsConvergence').mockResolvedValue(undefined);
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_B], TrafficSources: [{ Identifier: TG_A }] },
+      { AutoScalingGroupName: 'my-asg', TrafficSources: [{ Identifier: TG_A }] }
+    );
+    expect(expectedSets()).toEqual([[TG_A, TG_B].sort()]);
+    expect(eitherSets()).toEqual([[]]);
+    vi.mocked(provider.waitForTargetGroupArnsConvergence).mockClear();
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_B] },
+      { AutoScalingGroupName: 'my-asg', TrafficSources: [{ Identifier: TG_A }] }
+    );
+    expect(expectedSets()).toEqual([[TG_B]]);
+    expect(eitherSets()).toEqual([[TG_A]]);
+  });
+
+  it('never detaches an untyped target group traffic source moved to TargetGroupARNs (X9-5)', async () => {
+    vi.spyOn(provider, 'waitForTargetGroupArnsConvergence').mockResolvedValue(undefined);
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_A] },
+      { AutoScalingGroupName: 'my-asg', TrafficSources: [{ Identifier: TG_A }, { Identifier: TG_B }] }
+    );
+    expect(sent(DetachTrafficSourcesCommand).map((c) => c.input['TrafficSources'])).toEqual([
+      [{ Identifier: TG_B }],
+    ]);
+  });
+
   it("passes the update's masker to the load balancer and traffic source swaps (X8-4)", async () => {
     const lb = vi.spyOn(provider, 'applyLoadBalancerNamesDiff').mockResolvedValue(undefined);
     const ts = vi.spyOn(provider, 'applyTrafficSourcesDiff').mockResolvedValue(undefined);

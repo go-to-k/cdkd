@@ -1,8 +1,4 @@
-import {
-  prepareRespell,
-  putRespelledInlinePolicy,
-  type PreparedRespell,
-} from '../iam-policy/respell.js';
+import { putRespelledInlinePolicy, type PreparedRespell } from '../iam-policy/respell.js';
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
 import {
   CreateGroupCommand,
@@ -53,7 +49,7 @@ import { stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
 import { heldText, isStackOwnHolder, stackOwnHolders } from '../../stack-own-holders.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { verifyOwnIdentityBeforeUpdate } from '../iam-policy/principal-identity.js';
-import { planInlinePolicyNames, sameInlinePolicyName } from '../iam-role/update.js';
+import { planInlinePolicyNames, prepareInlineRespells } from '../iam-role/update.js';
 import {
   continueAfterDeadline,
   deadlineSleep,
@@ -280,6 +276,13 @@ export async function updateGroup(
       read: () => this.iamClient.send(new GetGroupCommand({ GroupName: physicalId, MaxItems: 1 })),
       idOf: (response) => response.Group?.GroupId,
     });
+    // go-to-k/cdkd#8837: a refused read of a document to put back stops the
+    // update before the first write to this group.
+    type Inline = Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined;
+    const newInline = properties['Policies'] as Inline;
+    const oldInline = previousProperties['Policies'] as Inline;
+    const read = readGroupPolicy.call(this, physicalId);
+    const preparedRespells = await prepareInlineRespells(newInline, oldInline, read, v);
     // `Path` in place, as for a user (#3723); a removed one sends nothing
     // (#7538, `path-restore.ts`).
     const newPath = pathToSend(
@@ -308,12 +311,11 @@ export async function updateGroup(
     // Update inline policies
     await this.updateGroupInlinePolicies(
       physicalId,
-      properties['Policies'] as Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
-      previousProperties['Policies'] as
-        | Array<{ PolicyName: string; PolicyDocument: unknown }>
-        | undefined,
+      newInline,
+      oldInline,
       log,
-      claimed
+      claimed,
+      preparedRespells
     );
 
     // Get updated group info: a moved Path changes the Arn, so it is read again.
@@ -639,7 +641,10 @@ async function settledMembers(
   /** Told each later read's members, unnarrowed. */
   onRead?: (page: { users: User[]; truncated: boolean }) => void
 ): Promise<{ names: string[]; truncated: boolean } | 'empty'> {
-  let held = { names: memberNames(firstRead.filter(counts)), truncated: firstTruncated };
+  let held = {
+    names: memberNames(firstRead.filter(counts)),
+    truncated: firstTruncated,
+  };
   if (held.names.length === 0) return 'empty';
   const key = (h: { names: string[]; truncated: boolean }) =>
     JSON.stringify([h.names, h.truncated]);
@@ -668,7 +673,10 @@ async function currentMembers(
 ): Promise<{ names: string[]; truncated: boolean } | 'empty'> {
   const read = await this.iamClient.send(new GetGroupCommand({ GroupName: groupName }));
   sameGroup(read);
-  const held = { names: memberNames(read.Users), truncated: read.IsTruncated === true };
+  const held = {
+    names: memberNames(read.Users),
+    truncated: read.IsTruncated === true,
+  };
   if (held.names.length === 0) return 'empty';
   return confirmedMembers.call(this, groupName, held);
 }
@@ -877,7 +885,8 @@ export async function updateGroupInlinePolicies(
   newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   log: MaskedLogSinks,
-  claimed: InlinePolicyClaimed | undefined
+  claimed: InlinePolicyClaimed | undefined,
+  preparedRespells?: Map<string, PreparedRespell>
 ): Promise<void> {
   const { value: v } = log;
   const newMap = new Map((newPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
@@ -888,27 +897,15 @@ export async function updateGroupInlinePolicies(
   // case is the same policy, so its old spelling is deleted right before the
   // put of the new one, as CloudFormation does, and the new spelling is
   // listed (`putRespelledInlinePolicy`).
-  // go-to-k/cdkd#8837: every respelling's document to put back is found
-  // before any policy of this group changes (`prepareRespell`).
-  const prepared = new Map<string, PreparedRespell>();
-  for (const policyName of newMap.keys()) {
-    const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
-    prepared.set(
-      policyName,
-      await prepareRespell({
-        oldNames: respelled,
-        newName: policyName,
-        oldDocument: respelled[0] === undefined ? undefined : oldMap.get(respelled[0]),
-        read: async (name) =>
-          (
-            await this.iamClient.send(
-              new GetGroupPolicyCommand({ GroupName: groupName, PolicyName: name })
-            )
-          ).PolicyDocument,
-        v,
-      })
-    );
-  }
+  // go-to-k/cdkd#8837: `updateGroup()` prepares them before its first write.
+  const prepared =
+    preparedRespells ??
+    (await prepareInlineRespells(
+      newPolicies,
+      oldPolicies,
+      readGroupPolicy.call(this, groupName),
+      v
+    ));
   for (const [policyName, policyDoc] of newMap) {
     throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
@@ -919,7 +916,10 @@ export async function updateGroupInlinePolicies(
       prepared: prepared.get(policyName)!,
       remove: (name) =>
         this.iamClient.send(
-          new DeleteGroupPolicyCommand({ GroupName: groupName, PolicyName: name })
+          new DeleteGroupPolicyCommand({
+            GroupName: groupName,
+            PolicyName: name,
+          })
         ),
       put: (name, document) =>
         this.iamClient.send(
@@ -965,4 +965,17 @@ export async function updateGroupInlinePolicies(
     }
     recordOwnWriteRemoval(GROUP_TYPE, groupName, 'Policies', policyName);
   }
+}
+
+/** The live inline policy document of a group (`prepareInlineRespells`). */
+function readGroupPolicy(
+  this: IAMUserGroupProvider,
+  groupName: string
+): (policyName: string) => Promise<string | undefined> {
+  return async (name) =>
+    (
+      await this.iamClient.send(
+        new GetGroupPolicyCommand({ GroupName: groupName, PolicyName: name })
+      )
+    ).PolicyDocument;
 }

@@ -120,7 +120,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['recordedListRepair', 'update-lists', 'recordedListRepair', 2],
   ['applyTagsDiff', 'update-lists', 'applyTagsDiff', 3],
   ['applyLoadBalancerNamesDiff', 'update-lists', 'applyLoadBalancerNamesDiff', 5],
-  ['applyTargetGroupArnsDiff', 'update-lists', 'applyTargetGroupArnsDiff', 6],
+  ['applyTargetGroupArnsDiff', 'update-lists', 'applyTargetGroupArnsDiff', 7],
   ['applyMetricsCollectionDiff', 'update-lists', 'applyMetricsCollectionDiff', 3],
   ['applyLifecycleHooksDiff', 'update-lists', 'applyLifecycleHooksDiff', 3],
   ['applyTrafficSourcesDiff', 'update-lists', 'applyTrafficSourcesDiff', 4],

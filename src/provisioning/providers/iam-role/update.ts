@@ -283,7 +283,9 @@ export async function update(
         // go-to-k/cdkd#6770: the stack's profile still holds the old role
         // here; its own update points it at the new one afterwards.
         stackHoldersStillAttached: true,
-        ...(context?.recordedAttributes && { recordedAttributes: context.recordedAttributes }),
+        ...(context?.recordedAttributes && {
+          recordedAttributes: context.recordedAttributes,
+        }),
       });
       // Issue #1778: a SKIP is a non-throwing "I did not address this
       // resource", so it sails straight past the catch below — the one path
@@ -347,6 +349,21 @@ export async function update(
       read: () => this.iamClient.send(new GetRoleCommand({ RoleName: physicalId })),
       idOf: (response) => response.Role?.RoleId,
     });
+
+    // go-to-k/cdkd#8837: a refused read of a document to put back stops the
+    // update before the first write to this role.
+    const newInline = properties['Policies'] as
+      | Array<{ PolicyName: string; PolicyDocument: unknown }>
+      | undefined;
+    const oldInline = previousProperties['Policies'] as
+      | Array<{ PolicyName: string; PolicyDocument: unknown }>
+      | undefined;
+    const preparedRespells = await prepareInlineRespells(
+      newInline,
+      oldInline,
+      readRolePolicy.call(this, physicalId),
+      v
+    );
 
     // Update role properties (Description, MaxSessionDuration, MaxSigninSessionDuration)
     const updateParams: {
@@ -448,12 +465,11 @@ export async function update(
     // Update inline policies
     await this.updateInlinePolicies(
       physicalId,
-      properties['Policies'] as Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
-      previousProperties['Policies'] as
-        | Array<{ PolicyName: string; PolicyDocument: unknown }>
-        | undefined,
+      newInline,
+      oldInline,
       log,
-      context?.inlinePolicyClaimed
+      context?.inlinePolicyClaimed,
+      preparedRespells
     );
 
     // Update tags
@@ -597,7 +613,8 @@ export async function updateInlinePolicies(
   newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   log: MaskedLogSinks,
-  claimed?: InlinePolicyClaimed
+  claimed?: InlinePolicyClaimed,
+  preparedRespells?: Map<string, PreparedRespell>
 ): Promise<void> {
   const { value: v } = log;
   const newMap = new Map((newPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
@@ -608,27 +625,10 @@ export async function updateInlinePolicies(
   // case is the same policy, so its old spelling is deleted right before the
   // put of the new one, as CloudFormation does, and the new spelling is
   // listed (`putRespelledInlinePolicy`).
-  // go-to-k/cdkd#8837: every respelling's document to put back is found
-  // before any policy of this role changes (`prepareRespell`).
-  const prepared = new Map<string, PreparedRespell>();
-  for (const policyName of newMap.keys()) {
-    const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
-    prepared.set(
-      policyName,
-      await prepareRespell({
-        oldNames: respelled,
-        newName: policyName,
-        oldDocument: respelled[0] === undefined ? undefined : oldMap.get(respelled[0]),
-        read: async (name) =>
-          (
-            await this.iamClient.send(
-              new GetRolePolicyCommand({ RoleName: roleName, PolicyName: name })
-            )
-          ).PolicyDocument,
-        v,
-      })
-    );
-  }
+  // go-to-k/cdkd#8837: `update()` prepares them before its first write.
+  const prepared =
+    preparedRespells ??
+    (await prepareInlineRespells(newPolicies, oldPolicies, readRolePolicy.call(this, roleName), v));
   for (const [policyName, policyDoc] of newMap) {
     throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
@@ -677,6 +677,39 @@ export async function updateInlinePolicies(
     recordOwnWriteRemoval(ROLE_TYPE, roleName, 'Policies', policyName);
     log.debug(`Deleted inline policy ${v(policyName)}`);
   }
+}
+
+/**
+ * go-to-k/cdkd#8837: every respelling's document to put back, found by the
+ * principal's `update()` before its first write (`prepareRespell`), so a
+ * refused read changes nothing on the role, user or group.
+ */
+export async function prepareInlineRespells(
+  newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
+  oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
+  read: (policyName: string) => Promise<string | undefined>,
+  v: (value: string) => string
+): Promise<Map<string, PreparedRespell>> {
+  const newMap = new Map((newPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
+  const oldMap = new Map((oldPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
+  const plan = planInlinePolicyNames(newMap.keys(), oldMap.keys());
+  const prepared = new Map<string, PreparedRespell>();
+  for (const newName of newMap.keys()) {
+    const oldNames = plan.respelled.filter((old) => sameInlinePolicyName(old, newName));
+    const oldDocument = oldNames[0] === undefined ? undefined : oldMap.get(oldNames[0]);
+    prepared.set(newName, await prepareRespell({ oldNames, newName, oldDocument, read, v }));
+  }
+  return prepared;
+}
+
+/** The live inline policy document of a role (`prepareInlineRespells`). */
+export function readRolePolicy(
+  this: IAMRoleProvider,
+  roleName: string
+): (policyName: string) => Promise<string | undefined> {
+  return async (name) =>
+    (await this.iamClient.send(new GetRolePolicyCommand({ RoleName: roleName, PolicyName: name })))
+      .PolicyDocument;
 }
 
 /**

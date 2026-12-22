@@ -7,6 +7,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { type DeleteContext } from '../region-check.js';
 import { type MaskedLogSinks, type MaskerFn } from '../masked-retry-logger.js';
 import { type DeleteProgress } from '../delete-started.js';
+import { type PreparedRespell } from './iam-policy/respell.js';
 import type {
   CreateContext,
   UpdateContext,
@@ -235,9 +236,18 @@ export class IAMRoleProvider implements ResourceProvider {
     newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
     oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
     log: MaskedLogSinks,
-    claimed?: InlinePolicyClaimed
+    claimed?: InlinePolicyClaimed,
+    preparedRespells?: Map<string, PreparedRespell>
   ): Promise<void> {
-    return updateInlinePolicies.call(this, roleName, newPolicies, oldPolicies, log, claimed);
+    return updateInlinePolicies.call(
+      this,
+      roleName,
+      newPolicies,
+      oldPolicies,
+      log,
+      claimed,
+      preparedRespells
+    );
   }
 
   updateTags(

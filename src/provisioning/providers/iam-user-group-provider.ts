@@ -7,6 +7,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
 import type { MaskedLogSinks, MaskerFn } from '../masked-retry-logger.js';
 import type { DeleteProgress } from '../delete-started.js';
+import type { PreparedRespell } from './iam-policy/respell.js';
 import type {
   CreateContext,
   RefuseCreateAfterReadsContext,
@@ -329,9 +330,18 @@ export class IAMUserGroupProvider implements ResourceProvider {
     newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
     oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
     log: MaskedLogSinks,
-    claimed: InlinePolicyClaimed | undefined
+    claimed: InlinePolicyClaimed | undefined,
+    preparedRespells?: Map<string, PreparedRespell>
   ): Promise<void> {
-    return updateUserInlinePolicies.call(this, userName, newPolicies, oldPolicies, log, claimed);
+    return updateUserInlinePolicies.call(
+      this,
+      userName,
+      newPolicies,
+      oldPolicies,
+      log,
+      claimed,
+      preparedRespells
+    );
   }
 
   // ─── AWS::IAM::Group ─────────────────────────────────────────────
@@ -418,9 +428,18 @@ export class IAMUserGroupProvider implements ResourceProvider {
     newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
     oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
     log: MaskedLogSinks,
-    claimed: InlinePolicyClaimed | undefined
+    claimed: InlinePolicyClaimed | undefined,
+    preparedRespells?: Map<string, PreparedRespell>
   ): Promise<void> {
-    return updateGroupInlinePolicies.call(this, groupName, newPolicies, oldPolicies, log, claimed);
+    return updateGroupInlinePolicies.call(
+      this,
+      groupName,
+      newPolicies,
+      oldPolicies,
+      log,
+      claimed,
+      preparedRespells
+    );
   }
 
   // ─── AWS::IAM::UserToGroupAddition ────────────────────────────────

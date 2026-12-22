@@ -272,15 +272,21 @@ export async function update(
       lbsMovedIn,
       mask
     );
-    // Target groups attached as traffic sources stay listed under
-    // TargetGroupARNs until the TrafficSources step: the poll expects them.
+    // AWS lists a target group attached as a traffic source under
+    // TargetGroupARNs too. One the template keeps there stays listed, so the
+    // poll expects it; one the TrafficSources step attaches or detaches after
+    // the poll may already be either way (a retry after a partial update).
+    const prevTsTgs = elbv2TrafficSourceIds(prev.TrafficSources);
+    const nextTsTgs = elbv2TrafficSourceIds(next.TrafficSources);
+    const keptTsTgs = prevTsTgs.filter((a) => nextTsTgs.includes(a));
     await this.applyTargetGroupArnsDiff(
       physicalId,
       nextTgs,
       prev.TargetGroupARNs as string[],
       mask,
-      [...retained.TargetGroupARNs, ...elbv2TrafficSourceIds(prev.TrafficSources)],
-      tgsMovedIn
+      [...retained.TargetGroupARNs, ...keptTsTgs],
+      tgsMovedIn,
+      [...prevTsTgs, ...nextTsTgs].filter((a) => !keptTsTgs.includes(a))
     );
     await this.applyMetricsCollectionDiff(
       physicalId,

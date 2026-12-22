@@ -556,7 +556,9 @@ export class ASGProvider implements ResourceProvider {
     // Live target groups a secret-derived record hid, which this update leaves
     // attached: the convergence poll must expect them too (go-to-k/cdkd#3948).
     retainedArns: string[] = [],
-    movedIn: TrafficSourceEntry[] = []
+    movedIn: TrafficSourceEntry[] = [],
+    // Target groups the TrafficSources step owns, either side of the poll.
+    eitherArns: string[] = []
   ): Promise<void> {
     return applyTargetGroupArnsDiff.call(
       this,
@@ -565,7 +567,8 @@ export class ASGProvider implements ResourceProvider {
       prevArns,
       maskSecrets,
       retainedArns,
-      movedIn
+      movedIn,
+      eitherArns
     );
   }
 
@@ -583,7 +586,10 @@ export class ASGProvider implements ResourceProvider {
   async waitForTargetGroupArnsConvergence(
     physicalId: string,
     expected: Set<string>,
-    maskSecrets: SecretMasker = (text) => text
+    maskSecrets: SecretMasker = (text) => text,
+    // Listed or not, both converge (go-to-k/cdkd#8837): target groups the
+    // later TrafficSources step attaches or detaches.
+    either: ReadonlySet<string> = new Set()
   ): Promise<void> {
     // ONE masked sink per level for every line in this method (issue #1997),
     // rather than a `maskSecrets(...)` at each call: a line added later is
@@ -617,7 +623,11 @@ export class ASGProvider implements ResourceProvider {
         continue;
       }
       lastObserved = new Set(resp.AutoScalingGroups?.[0]?.TargetGroupARNs ?? []);
-      if (lastObserved.size === expected.size && [...expected].every((a) => lastObserved.has(a))) {
+      const seen = lastObserved;
+      if (
+        [...expected].every((a) => seen.has(a)) &&
+        [...seen].every((a) => expected.has(a) || either.has(a))
+      ) {
         return;
       }
       await deadlineSleep(ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS);

@@ -1,8 +1,4 @@
-import {
-  prepareRespell,
-  putRespelledInlinePolicy,
-  type PreparedRespell,
-} from '../iam-policy/respell.js';
+import { putRespelledInlinePolicy, type PreparedRespell } from '../iam-policy/respell.js';
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
 import {
   GetUserCommand,
@@ -43,7 +39,7 @@ import {
   compareMembershipWrites,
   verifyOwnIdentityBeforeUpdate,
 } from '../iam-policy/principal-identity.js';
-import { planInlinePolicyNames, sameInlinePolicyName } from '../iam-role/update.js';
+import { planInlinePolicyNames, prepareInlineRespells } from '../iam-role/update.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
@@ -129,6 +125,20 @@ export async function updateUser(
       read: () => this.iamClient.send(new GetUserCommand({ UserName: physicalId })),
       idOf: (response) => response.User?.UserId,
     });
+    // go-to-k/cdkd#8837: a refused read of a document to put back stops the
+    // update before the first write to this user.
+    const newInline = properties['Policies'] as
+      | Array<{ PolicyName: string; PolicyDocument: unknown }>
+      | undefined;
+    const oldInline = previousProperties['Policies'] as
+      | Array<{ PolicyName: string; PolicyDocument: unknown }>
+      | undefined;
+    const preparedRespells = await prepareInlineRespells(
+      newInline,
+      oldInline,
+      readUserPolicy.call(this, physicalId),
+      v
+    );
     // go-to-k/cdkd#6722: each in-stack group the user joins or leaves is
     // compared before any write. A group it leaves held by another id is
     // warned about and sent no removal; one it joins refuses the update.
@@ -244,7 +254,9 @@ export async function updateUser(
         new UpdateLoginProfileCommand({
           UserName: physicalId,
           ...(passwordChanged && { Password: newLoginProfile.Password }),
-          ...(resetFlag.value !== undefined && { PasswordResetRequired: resetFlag.value }),
+          ...(resetFlag.value !== undefined && {
+            PasswordResetRequired: resetFlag.value,
+          }),
           ...duration.members,
         })
       );
@@ -288,12 +300,11 @@ export async function updateUser(
     // Update inline policies
     await this.updateUserInlinePolicies(
       physicalId,
-      properties['Policies'] as Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
-      previousProperties['Policies'] as
-        | Array<{ PolicyName: string; PolicyDocument: unknown }>
-        | undefined,
+      newInline,
+      oldInline,
       log,
-      claimed
+      claimed,
+      preparedRespells
     );
 
     // Get updated user info: a moved Path changes the Arn, so it is read again.
@@ -308,7 +319,9 @@ export async function updateUser(
       // acquires (a recorded one is kept by the engine).
       attributes: {
         Arn: getUserResponse.User?.Arn,
-        ...definedAttributes({ UserId: userOrGroupIdentityToken(getUserResponse.User?.UserId) }),
+        ...definedAttributes({
+          UserId: userOrGroupIdentityToken(getUserResponse.User?.UserId),
+        }),
       },
     };
   } catch (error) {
@@ -463,7 +476,8 @@ export async function updateUserInlinePolicies(
   newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   log: MaskedLogSinks,
-  claimed: InlinePolicyClaimed | undefined
+  claimed: InlinePolicyClaimed | undefined,
+  preparedRespells?: Map<string, PreparedRespell>
 ): Promise<void> {
   const { value: v } = log;
   const newMap = new Map((newPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
@@ -474,27 +488,10 @@ export async function updateUserInlinePolicies(
   // case is the same policy, so its old spelling is deleted right before the
   // put of the new one, as CloudFormation does, and the new spelling is
   // listed (`putRespelledInlinePolicy`).
-  // go-to-k/cdkd#8837: every respelling's document to put back is found
-  // before any policy of this user changes (`prepareRespell`).
-  const prepared = new Map<string, PreparedRespell>();
-  for (const policyName of newMap.keys()) {
-    const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
-    prepared.set(
-      policyName,
-      await prepareRespell({
-        oldNames: respelled,
-        newName: policyName,
-        oldDocument: respelled[0] === undefined ? undefined : oldMap.get(respelled[0]),
-        read: async (name) =>
-          (
-            await this.iamClient.send(
-              new GetUserPolicyCommand({ UserName: userName, PolicyName: name })
-            )
-          ).PolicyDocument,
-        v,
-      })
-    );
-  }
+  // go-to-k/cdkd#8837: `update()` prepares them before its first write.
+  const prepared =
+    preparedRespells ??
+    (await prepareInlineRespells(newPolicies, oldPolicies, readUserPolicy.call(this, userName), v));
   for (const [policyName, policyDoc] of newMap) {
     throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
@@ -616,4 +613,14 @@ function refuseLoginProfileWithoutPassword(
       physicalId
     )
   );
+}
+
+/** The live inline policy document of a user (`prepareInlineRespells`). */
+export function readUserPolicy(
+  this: IAMUserGroupProvider,
+  userName: string
+): (policyName: string) => Promise<string | undefined> {
+  return async (name) =>
+    (await this.iamClient.send(new GetUserPolicyCommand({ UserName: userName, PolicyName: name })))
+      .PolicyDocument;
 }

@@ -512,7 +512,10 @@ export async function applyTargetGroupArnsDiff(
   // attached: the convergence poll must expect them too (go-to-k/cdkd#3948).
   retainedArns: string[] = [],
   // `TrafficSources` entries moving in from this list (trafficSourcesMovedIn).
-  movedIn: TrafficSourceEntry[] = []
+  movedIn: TrafficSourceEntry[] = [],
+  // Target groups the TrafficSources step attaches or detaches after this
+  // poll: listed or not, both converge (a retry after a partial update).
+  eitherArns: string[] = []
 ): Promise<void> {
   const swap = targetGroupArnsSwap.call(this, physicalId, nextArns, prevArns);
   await runListSwap(
@@ -539,7 +542,8 @@ export async function applyTargetGroupArnsDiff(
     await this.waitForTargetGroupArnsConvergence(
       physicalId,
       new Set([...nextArns, ...retainedArns, ...movedTargetGroups]),
-      maskSecrets
+      maskSecrets,
+      new Set(eitherArns)
     );
   }
 }
