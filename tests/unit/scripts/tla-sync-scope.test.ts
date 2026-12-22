@@ -110,6 +110,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'secret-attachment/CdkdSecretAttachment.tla',
       'secret-slot/CdkdSecretSlot.tla',
       'segments/CdkdSegments.tla',
+      'sg-default-egress/CdkdSgDefaultEgress.tla',
       'sibling-recapture/CdkdSiblingRecapture.tla',
       'superseded-entries/CdkdSupersededEntries.tla',
       'table-tags/CdkdTableTags.tla',
