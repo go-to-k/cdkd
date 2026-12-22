@@ -70,7 +70,7 @@ import {
   withUnsettledItems,
   withUnsettledProperties,
 } from '../../state/unsettled-properties.js';
-import { namesToConfirm, unmovedInReplay } from '../confirmed-lists.js';
+import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
@@ -634,7 +634,6 @@ export async function replayFailedOperationsUnbound(
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
                   ...converge,
-                  ...unmovedInReplay(converge.unsettledProperties, attemptedProps, desiredProps),
                   unsettledRecordedValues: recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined), // prettier-ignore
                   ...(fromRecord && { unsettledForwardValues: op.attemptedProperties }),
                   typedPayloadLeaves: prev.typedPayloadLeaves,

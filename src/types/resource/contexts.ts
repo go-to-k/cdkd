@@ -92,9 +92,6 @@ export interface UpdateContext extends SecretMaskingContext {
 
   unsettledProperties?: ReadonlySet<string> | undefined;
 
-  /** Unsettled only through an earlier failed update: the template still asks for the recorded value. */
-  unmovedUnsettledProperties?: ReadonlySet<string> | undefined;
-
   unsettledRecordedValues?: Readonly<Record<string, unknown>> | undefined;
 
   /** Only compare with this; never send, log or record it (it may hold secret plaintext). */

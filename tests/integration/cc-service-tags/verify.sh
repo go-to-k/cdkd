@@ -173,8 +173,7 @@ assert_key() { # the API key the provider must hold; none is a real one, but no 
   local arn held
   arn="$(model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -er '.ProviderConfiguration.ApiKeyConfiguration.ApiKeySecretOutput.ApiKeySecretArn')" ||
     fail "the provider names no secret"
-  held="$(aws secretsmanager get-secret-value --secret-id "${arn}" --region "${REGION}" --query SecretString --output text)" ||
-    fail "cannot read the key the provider holds"
+  held="$(aws secretsmanager get-secret-value --secret-id "${arn}" --region "${REGION}" --query SecretString --output text)" || return 1
   case "${held}" in
     "$1" | *"\"$1\""*) ;;
     *) fail "the provider does not hold the key of the phase: $2" ;;

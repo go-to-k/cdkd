@@ -336,7 +336,6 @@ describe('what reaches the service', () => {
       const context = {
         unsettledProperties: marks,
         changedProperties: marks,
-        unmovedUnsettledProperties: marks,
       };
       expect(await run(type, { ...marked, context })).toBeUndefined();
       expect(calls).toEqual([]);

@@ -363,7 +363,6 @@ describe('the secret of a credential provider (#8934)', () => {
     delete previous['ProviderConfigurationInput'];
     const result = await update(bag('n', key('one'), tag('3')), previous, {
       unsettledProperties: marks,
-      unmovedUnsettledProperties: new Set(['ProviderConfigurationInput']),
       changedProperties: marks,
     });
     expect(heldKey).toEqual(wireKey('one'));
