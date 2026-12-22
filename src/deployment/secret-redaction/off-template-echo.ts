@@ -352,6 +352,27 @@ export interface OffTemplateEchoInput {
   readonly unsent?: boolean;
 }
 
+/** Whether an identity key names every list item on the way. */
+function isKeyed(live: unknown, source: unknown, coordinate: NoEchoCoordinate): boolean {
+  return coordinate.every((segment, i) => {
+    if (typeof segment !== 'number') return true;
+    const list = valueAtCoordinate(source, coordinate.slice(0, i));
+    const at = readbackPathOf(live, source, coordinate.slice(0, i), () => false);
+    const held = at && valueAtCoordinate(live, at);
+    return Array.isArray(list) && Array.isArray(held) && identityKeyFor(held, list) !== undefined;
+  });
+}
+
+/** How many items of the list `coordinate` enters last declare its member. */
+function declaredCount(properties: unknown, coordinate: NoEchoCoordinate): number {
+  const listed = coordinate.findLastIndex((segment) => typeof segment === 'number');
+  const list = valueAtCoordinate(properties, coordinate.slice(0, listed));
+  const member = coordinate.slice(listed + 1);
+  return Array.isArray(list)
+    ? list.filter((item) => valueAtCoordinate(item, member) !== undefined).length
+    : 0;
+}
+
 /** Whether AWS may still hold a value other than the declared one, as no write sent that. */
 function mayBeUnsent(
   { prior = [], unsent }: Pick<OffTemplateEchoInput, 'prior' | 'unsent'>,
@@ -464,7 +485,9 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
         // The template no longer orders it, so the earlier one locates what AWS still holds.
         const held = readbackPathOf(readback, priorProperties, coordinate, isSecretReference);
         const guesses = input.unsent ? unidentified(priorProperties, coordinate) : [];
-        const hits = offTemplateOnly(held ? [held] : guesses);
+        // A deploy sent the list, so a place known by position only holds what it sent.
+        const isSure = input.unsent || isKeyed(readback, priorProperties, coordinate);
+        const hits = offTemplateOnly(held && isSure ? [held] : guesses);
         removedHits.push(...hits);
         if (held === undefined || hits.length === 0) continue;
         const leaf = valueAtCoordinate(readback, held);
@@ -473,9 +496,11 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       }
       const at = readbackPathOf(readback, properties, removal.removed, isSecretReference);
       if (at === undefined) {
-        const places = offTemplateOnly(unidentified(properties, removal.removed)).filter(
+        const present = unidentified(properties, removal.removed).filter(
           (place) => valueAtCoordinate(readback, place) !== undefined
         );
+        const isHeldBesides = present.length > declaredCount(properties, removal.removed);
+        const places = input.unsent || isHeldBesides ? offTemplateOnly(present) : [];
         if (places.length > 0) removedHits.push(...places);
         else unread.push(removal.removed);
         continue;

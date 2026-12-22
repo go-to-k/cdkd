@@ -763,6 +763,20 @@ describe('a kept secret in a list AWS returns in another order', () => {
       { L: [{ K: 'z', C: 'C/' }, { K: 'y', C: 'D/' }] },
       [],
     ],
+    [
+      'a respelled literal in the place of a secret',
+      { L: [{ V: REFERENCE, P: 1 }] },
+      { L: [{ V: 'lit', P: 1 }] },
+      { L: [{ V: 'LIT', P: 1 }] },
+      [],
+    ],
+    [
+      'a respelled member beside a removed one',
+      { L: [{ V: REFERENCE, W: 'w' }, { V: 'pub1' }] },
+      { L: [{ W: 'w' }, { V: 'pub1' }] },
+      { L: [{ W: 'w' }, { V: 'PUB1' }] },
+      [],
+    ],
     ['a kept position declared again', {}, { D: 'plain' }, { D: 'PLAIN' }, [['D']]],
   ])('a deploy leaves readable: %s', (_n, before, next, read, positions) => {
     const extra = positions.length > 0 ? { observedMaskedLeaves: positions } : {};

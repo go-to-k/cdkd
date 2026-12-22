@@ -308,12 +308,15 @@ function holdsOneValue(live: unknown): boolean {
   return members.length === 1 && holdsOneValue(members[0]);
 }
 
+/** The `Arn` attribute of a log group ends in a wildcard. */
+const LOG_GROUP_ARN = /^arn:[^:*]+:logs:[^:*]+:\d+:log-group:[^:*]+:\*$/;
+
 /** A wildcard the intrinsic does not spell is a widened grant, not its value. */
 function widens(live: unknown, expected: unknown): boolean {
   if (typeof live === 'object' && live !== null) {
     return Object.values(live).some((member) => widens(member, expected));
   }
-  if (typeof live !== 'string' || !live.includes('*')) return false;
+  if (typeof live !== 'string' || !live.includes('*') || LOG_GROUP_ARN.test(live)) return false;
   return !JSON.stringify(expected).includes(live === '*' ? '"*"' : '*');
 }
 
@@ -354,8 +357,10 @@ function filledFromRead(expected: unknown, live: unknown, within?: PolicyPath): 
   if (live === undefined) return UNPAIRED;
   if (expected === live) return live;
   if (isIntrinsic(expected)) return standsForOne(live, policy, expected) ? live : UNPAIRED;
-  const isDocumentHolder =
-    policy === undefined && typeof expected !== 'string' && holdsPolicyDocument(expected);
+  // The policy folds know the members of a document, not a whole one.
+  const isDocumentHolder = policy
+    ? isPlainRecord(expected) && policy.keys.includes(policy.path)
+    : typeof expected !== 'string' && holdsPolicyDocument(expected);
   if (!holdsIntrinsic(expected) && !isDocumentHolder) {
     const fits =
       policy === undefined
