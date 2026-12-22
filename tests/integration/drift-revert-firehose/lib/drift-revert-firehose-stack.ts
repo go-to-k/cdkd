@@ -76,6 +76,12 @@ export class DriftRevertFirehoseStack extends cdk.Stack {
       });
       splunk.node.addDependency(legacyRole);
 
+      const bare = new firehose.CfnDeliveryStream(this, 'LegacyBare', {
+        deliveryStreamType: 'DirectPut',
+        s3DestinationConfiguration: { ...legacyDest, prefix: 'bare/' },
+      });
+      bare.node.addDependency(legacyRole);
+
       const http = new firehose.CfnDeliveryStream(this, 'HttpEndpoint', {
         deliveryStreamType: 'DirectPut',
         httpEndpointDestinationConfiguration: {

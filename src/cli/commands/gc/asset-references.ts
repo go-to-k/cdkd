@@ -78,7 +78,10 @@ function tryDecodeBase64Text(value: string): string | null {
   }
 }
 
-function buildReferenceExtractors(marker: BootstrapMarker): {
+function buildReferenceExtractors(
+  marker: BootstrapMarker,
+  options: { contentHashes: boolean } = { contentHashes: true }
+): {
   extractFromString: (value: string, refs: AssetReferences) => void;
 } {
   const bucketExact = escapeRegExp(marker.assetBucket);
@@ -119,6 +122,7 @@ function buildReferenceExtractors(marker: BootstrapMarker): {
       if (match[1]) refs.imageTags.add(match[1]);
       if (match[2]) refs.imageDigests.add(match[2].toLowerCase());
     }
+    if (!options.contentHashes) return;
     for (const match of value.matchAll(CONTENT_HASH_KEY_RE)) {
       refs.s3Keys.add(match[0]);
     }
@@ -133,6 +137,40 @@ function buildReferenceExtractors(marker: BootstrapMarker): {
       }
     },
   };
+}
+
+/**
+ * Whether a state-bucket object names the asset storage: either name verbatim, or a URL or image
+ * URI gc's matchers read, in a base64 string too. Content-hash keys alone name no storage.
+ */
+export function mentionsAssetStorage(body: string, marker: BootstrapMarker): boolean {
+  if (body.includes(marker.assetBucket) || body.includes(marker.containerRepo)) return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    // Its references cannot be read, so it counts as one.
+    return true;
+  }
+  const refs: AssetReferences = {
+    s3Keys: new Set(),
+    imageTags: new Set(),
+    imageDigests: new Set(),
+  };
+  const { extractFromString } = buildReferenceExtractors(marker, { contentHashes: false });
+  const walk = (value: unknown): void => {
+    if (typeof value === 'string') {
+      extractFromString(value, refs);
+      const decoded = tryDecodeBase64Text(value);
+      if (decoded?.includes(marker.assetBucket) || decoded?.includes(marker.containerRepo)) {
+        refs.s3Keys.add(marker.assetBucket);
+      }
+    } else if (value !== null && typeof value === 'object') {
+      Object.values(value as Record<string, unknown>).forEach(walk);
+    }
+  };
+  walk(parsed);
+  return refs.s3Keys.size + refs.imageTags.size + refs.imageDigests.size > 0;
 }
 
 /** Walk the whole state document: over-collecting only keeps more. */

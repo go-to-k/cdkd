@@ -315,6 +315,32 @@ if [ "${RESP_MARKER}" != "cdkd-gc-custom-asset-names-marker-v1" ]; then
 fi
 echo "    OK: Lambda invoke returned the asset marker (uploaded ZIP is the running code)"
 
+echo "==> Phase 2b: failed --no-rollback update leaves the v1 code asset named only by the rollback journal"
+if CDKD_TEST_UPDATE=journal node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --no-rollback --yes; then
+  echo "FAIL: the journal-mode deploy succeeded; its FailingRole must fail after the code update" >&2
+  exit 1
+fi
+JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
+JOURNAL=$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - || true)
+STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+V2_CODE_KEY=$(echo "${STATE}" | jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::Lambda::Function") | .value.properties.Code.S3Key')
+if [ -z "${V2_CODE_KEY}" ] || [ "${V2_CODE_KEY}" = "null" ] || [ "${V2_CODE_KEY}" = "${CODE_KEY}" ]; then
+  echo "FAIL: state Code.S3Key after the failed update is '${V2_CODE_KEY}', expected the v2 asset (not '${CODE_KEY}')" >&2
+  exit 1
+fi
+if grep -qF "${CODE_KEY}" <<<"${STATE}"; then
+  echo "FAIL: state still names the v1 asset ${CODE_KEY}; the arm needs it named only by the journal" >&2
+  exit 1
+fi
+if ! grep -qF "${CODE_KEY}" <<<"${JOURNAL}"; then
+  echo "FAIL: the rollback journal at ${JOURNAL_KEY} does not name the v1 asset ${CODE_KEY}" >&2
+  exit 1
+fi
+echo "    OK: state names the v2 asset ${V2_CODE_KEY}; only the rollback journal names the v1 asset ${CODE_KEY}"
+
 echo "==> Phase 3: seed unreferenced object + cdkd gc"
 printf 'seeded unreferenced garbage for the cdkd gc integ\n' |
   aws s3 cp - "s3://${ASSET_BUCKET}/${GARBAGE_KEY}"
@@ -430,6 +456,31 @@ for key in "${S3_BUCKETCASE_DELETED_KEYS[@]}"; do
 done
 echo "    OK: gc deleted the unreferenced object + image + both bucket-case controls, and KEPT both widened-form images and all six really-referenced objects"
 
+if ! aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${V2_CODE_KEY}" >/dev/null 2>&1; then
+  echo "FAIL: gc deleted the v2 asset s3://${ASSET_BUCKET}/${V2_CODE_KEY} that state references" >&2
+  exit 1
+fi
+
+echo "==> Phase 3c: cdkd rollback restores the v1 code from the asset gc kept"
+node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+assert_gone "rollback journal ${JOURNAL_KEY} still exists after a clean rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+aws lambda invoke \
+  --function-name "${FN_NAME}" --region "${REGION}" \
+  --cli-binary-format raw-in-base64-out \
+  --payload '{}' \
+  "${OUT_FILE}" >/dev/null
+RESP_MARKER=$(jq -r '.marker // empty' "${OUT_FILE}")
+if [ "${RESP_MARKER}" != "cdkd-gc-custom-asset-names-marker-v1" ]; then
+  echo "FAIL: after rollback the Lambda returns marker '${RESP_MARKER}', expected the v1 marker. Raw response:" >&2
+  cat "${OUT_FILE}" >&2
+  exit 1
+fi
+echo "    OK: rollback restored the v1 code from s3://${ASSET_BUCKET}/${CODE_KEY}"
+
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -443,6 +494,11 @@ if ! aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}" >/dev/
   exit 1
 fi
 echo "    OK: stack + state gone; content-addressed asset object persists (by design)"
+LEFT_ROLES=$(aws iam list-roles --query "Roles[?contains(RoleName, '${STACK}')].RoleName" --output text)
+if [ -n "${LEFT_ROLES}" ] && [ "${LEFT_ROLES}" != "None" ]; then
+  echo "FAIL: a role of the stack (the failed FailingRole create or the function's role) survived destroy: ${LEFT_ROLES}" >&2
+  exit 1
+fi
 
 echo "==> Phase 4b: cdkd bootstrap --destroy (names read from the marker, no --force)"
 if ! MARKER_ROWS_BEFORE="$(s3_count_key_versions "${STATE_BUCKET}" "${MARKER_KEY}" all)"; then

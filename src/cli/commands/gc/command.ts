@@ -4,7 +4,7 @@ import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { CdkdError } from '../../../utils/error-handler.js';
-import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { setAwsClients, AwsClients } from '../../../utils/aws-clients.js';
 import { applyRoleArnIfSet } from '../../../utils/role-arn.js';
 import {
@@ -29,6 +29,7 @@ import {
   LOCK_FILE_SUFFIX,
   DEFAULT_STATE_PREFIX,
   CUSTOM_RESOURCE_RESPONSE_PREFIX,
+  forceUnlockHint,
 } from '../state-file-keys.js';
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
@@ -380,7 +381,7 @@ async function refuseWhileLocked(stateBackend: S3StateBackend): Promise<void> {
       `(a deploy in flight may have published assets whose state write has not ` +
       `landed yet):\n${listing}\n` +
       `Wait for the operation(s) to finish — or clear a stale lock with ` +
-      `${pasteableCommand('cdkd force-unlock', [{ hole: 'stack' }]).command} — then re-run ${proseQuoted(cdkdRemedy('cdkd gc'))}.`,
+      `${forceUnlockHint(lockKeys)} — then re-run ${proseQuoted(cdkdRemedy('cdkd gc'))}.`,
     'GC_LOCKED'
   );
 }

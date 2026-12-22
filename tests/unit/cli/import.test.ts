@@ -2775,7 +2775,15 @@ describe('cdkd import', () => {
                 state: {
                   version: 13,
                   stackName: 'P~Child',
-                  resources: { Held: heldCopy },
+                  resources: {
+                    Held: heldCopy,
+                    Bucket: {
+                      physicalId: 'b',
+                      resourceType: 'AWS::S3::Bucket',
+                      properties: { Dropped: '{{resolve:secretsmanager:db:SecretString:password}}' },
+                      attributes: {},
+                    },
+                  },
                   outputs: {},
                   stackInstanceId: OTHER_ID,
                   retiredNameGenerations,
@@ -2796,7 +2804,11 @@ describe('cdkd import', () => {
           expect.anything()
         );
         expect(saved('P~Child')?.stackInstanceId).toBe(OTHER_ID);
-        expect(saved('P~Child')).toMatchObject({ retiredNameGenerations, supersededResources });
+        expect(saved('P~Child')).toMatchObject({
+          retiredNameGenerations,
+          supersededResources,
+          resources: { Bucket: { observedMaskedLeaves: [['Dropped']] } },
+        });
 
         const childRecord = (extra: Record<string, unknown>) => ({
           state: { version: 12, stackName: 'P~Child', resources: {}, outputs: {}, lastModified: 0, ...extra },

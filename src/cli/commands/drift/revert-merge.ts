@@ -266,7 +266,14 @@ export function collectUnresolvedIntrinsicObjectPaths(
   bag: Record<string, unknown>,
   topLevelKeys: ReadonlySet<string>
 ): string[] {
-  const found: string[] = [];
+  return [...collectUnresolvedIntrinsicObjects(bag, topLevelKeys).keys()].sort();
+}
+
+export function collectUnresolvedIntrinsicObjects(
+  bag: Record<string, unknown>,
+  topLevelKeys: ReadonlySet<string>
+): Map<string, unknown> {
+  const found = new Map<string, unknown>();
   const visit = (value: unknown, path: string): void => {
     if (Array.isArray(value)) {
       value.forEach((item, i) => visit(item, `${path}[${i}]`));
@@ -278,7 +285,7 @@ export function collectUnresolvedIntrinsicObjectPaths(
       const keys = Object.keys(record);
       const key = keys[0];
       if (keys.length === 1 && key !== undefined && (key === 'Ref' || key.startsWith('Fn::'))) {
-        found.push(path);
+        found.set(path, value);
         return;
       }
       for (const [k, v] of Object.entries(record)) {
@@ -289,5 +296,5 @@ export function collectUnresolvedIntrinsicObjectPaths(
   for (const key of topLevelKeys) {
     if (Object.hasOwn(bag, key)) visit(bag[key], key);
   }
-  return found.sort();
+  return found;
 }

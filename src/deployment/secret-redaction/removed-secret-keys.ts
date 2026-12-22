@@ -5,6 +5,7 @@ import type { NoEchoCoordinate } from './noecho-leaves.js';
 export interface PriorSecretRecord {
   readonly properties?: unknown;
   readonly noEchoLeaves?: unknown;
+  readonly observedProperties?: unknown;
   readonly observedMaskedLeaves?: unknown;
 }
 
@@ -13,18 +14,32 @@ export interface RemovedSecretKey {
   readonly rest: NoEchoCoordinate;
 }
 
+/** A member both hold differs, so by position alone they may be two items. */
+function conflicts(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.some((item, i) => conflicts(item, b[i]));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    return Object.keys(a).some((key) => Object.hasOwn(b, key) && conflicts(a[key], b[key]));
+  }
+  return a !== b;
+}
+
 export function removedKeyOf(
   coordinate: NoEchoCoordinate,
   prior: unknown,
-  next: unknown
-): RemovedSecretKey | undefined {
+  next: unknown,
+  /** AWS may hold the item the template replaced, so a position alone does not name it. */
+  unsent = false
+): RemovedSecretKey | 'dropped-item' | undefined {
   const out: (string | number)[] = [];
   let before = prior;
   let after = next;
   for (let i = 0; i < coordinate.length; i++) {
     const segment = coordinate[i]!;
     if (typeof segment === 'number') {
-      if (!Array.isArray(before) || !Array.isArray(after)) return undefined;
+      if (!Array.isArray(before)) return undefined;
+      if (!Array.isArray(after)) return isPlainObject(after) ? 'dropped-item' : undefined;
       const key = identityKeyFor(after, before);
       const element: unknown = before[segment];
       let index: number;
@@ -33,9 +48,12 @@ export function removedKeyOf(
           ? after.findIndex((item) => isPlainObject(item) && item[key] === element[key])
           : -1;
       } else {
-        index = after.length === before.length ? segment : -1;
+        index =
+          after.length === before.length && !(unsent && conflicts(element, after[segment]))
+            ? segment
+            : -1;
       }
-      if (index < 0) return undefined;
+      if (index < 0) return 'dropped-item';
       out.push(index);
       before = element;
       after = after[index];

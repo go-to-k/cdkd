@@ -1,3 +1,4 @@
+import { renameSnapshotKeysOnLoad } from '../../provisioning/readback-key-aliases.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import {
@@ -234,5 +235,6 @@ export function parseStateBody(
     );
   }
 
+  renameSnapshotKeysOnLoad(parsed);
   return parsed;
 }

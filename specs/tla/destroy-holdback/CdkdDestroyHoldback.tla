@@ -26,10 +26,10 @@
                    retryNeedsDependencies (delete-resource.ts#deleteStackResource).
      outcome       what the provider answers, fixed per resource: deleted;
                    failed; a skip whose retry needs the dependencies (the
-                   custom-resource handler arms, delete.ts#deleteImpl, and
+                   custom-resource handler arms, custom-resource/delete.ts#deleteImpl, and
                    its two NoEcho-mask arms on a stack destroy; a
-                   nested stack row whose child kept one, nested-stack/
-                   delete.ts#deleteImpl); a skip that blocks nothing (an
+                   nested stack row whose child kept one,
+                   nested-stack/delete.ts#deleteImpl); a skip that blocks nothing (an
                    unaddressable record, a backing Lambda already gone).
                    A replaced old copy (supersededResources) is outside the
                    walk: it has no record to keep and holds nothing.
