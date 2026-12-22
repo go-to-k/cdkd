@@ -13,6 +13,7 @@ import { waitUnlessInterrupted } from './handler-settle.js';
 import { isRefusedBeforeSend } from './update-live-read.js';
 import { sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
+import { SERVICE_TAG_TYPES } from './service-tag-types.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
@@ -158,8 +159,9 @@ export async function confirmLateApplyRevert(
 ): Promise<ResourceUpdateResult> {
   const { desired, context } = input;
   const omics = OMICS_WORKFLOW_FIELDS.has(input.resourceType);
-  const segmentTags = (name: string) =>
-    name === 'Tags' && (input.resourceType === SEGMENT_TYPE || omics);
+  const serviceTagged =
+    input.resourceType === SEGMENT_TYPE || SERVICE_TAG_TYPES.has(input.resourceType);
+  const segmentTags = (name: string) => name === 'Tags' && (serviceTagged || omics);
   const removals = new Set(
     confirmableRemovals(input.resourceType, desired, context?.unsettledProperties)
   );
@@ -185,7 +187,7 @@ export async function confirmLateApplyRevert(
   for (;;) {
     const live = await input.read();
     const previous =
-      live && input.resourceType === SEGMENT_TYPE
+      live && serviceTagged
         ? segmentTagBaseline(input.previous ?? {}, live, context)
         : live && omics
           ? omicsTagBaseline(input.previous ?? {}, live, desired, context)
