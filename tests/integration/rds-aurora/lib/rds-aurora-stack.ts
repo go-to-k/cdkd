@@ -232,9 +232,10 @@ export class RdsAuroraStack extends cdk.Stack {
       // BacktrackWindow and LocalWriteForwarding are aurora-mysql only, so not declared in the
       // Engine-swap phase. Disabling proves Modify ran.
       clusterScalabilityType: 'standard',
+      // ModifyDBCluster has no AvailabilityZones member, so dropping it in phase 2 must leave the
+      // cluster in place.
       engineMode: 'provisioned',
-      // Declared in every phase: a drop replaces the cluster (rds-cluster-az-removal covers that).
-      availabilityZones: vpc.availabilityZones,
+      ...(isUpdate ? {} : { availabilityZones: vpc.availabilityZones }),
       ...(isUpdate
         ? {}
         : {
