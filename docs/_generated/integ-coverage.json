@@ -13428,6 +13428,7 @@
         "import-migrate-removed-resource",
         "import-pending-change",
         "import-retain-destroy",
+        "import-value-strong-ref",
         "inline-parent-move",
         "intrinsics-torture",
         "iot-topic-rule-role",
@@ -13774,6 +13775,9 @@
           "literal"
         ],
         "import-retain-destroy": [
+          "l1"
+        ],
+        "import-value-strong-ref": [
           "l1"
         ],
         "inline-parent-move": [

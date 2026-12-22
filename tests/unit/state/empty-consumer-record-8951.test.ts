@@ -1,0 +1,186 @@
+import { describe, it, expect, vi } from 'vite-plus/test';
+import { scanActiveConsumers } from '../../../src/state/active-import-consumers.js';
+import { findDownstreamConsumers } from '../../../src/cli/commands/recreate-downstream-consumers.js';
+import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
+import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+
+const REGION = 'us-east-1';
+const QUEUE: ResourceState = {
+  physicalId: 'https://sqs.us-east-1.amazonaws.com/123456789012/q',
+  resourceType: 'AWS::SQS::Queue',
+  properties: {},
+  attributes: {},
+  dependencies: [],
+};
+
+/** What a first deploy leaves after its automatic rollback. */
+function emptyRecord(extra: Partial<StackState> = {}): StackState {
+  return {
+    version: 16,
+    region: REGION,
+    stackName: 'Consumer',
+    resources: {},
+    outputs: {},
+    exportNames: [],
+    stackInstanceId: 'id',
+    stackIdFromInstance: true,
+    retiredNameGenerations: { R: 0 },
+    imports: [{ exportName: 'Exp', sourceStack: 'Producer', sourceRegion: REGION }],
+    outputReads: [{ outputName: 'Out', sourceStack: 'Producer', sourceRegion: REGION }],
+    lastModified: 1,
+    ...extra,
+  };
+}
+
+function segment(extra: Partial<RollbackJournalSegment> = {}): RollbackJournalSegment {
+  return {
+    timestamp: 1,
+    reason: 'auto-rollback-clean',
+    initialDeploy: true,
+    operations: [],
+    ...extra,
+  };
+}
+
+const refusedCreate: FailedOperation = {
+  logicalId: 'F',
+  changeType: 'CREATE',
+  resourceType: 'AWS::SQS::Queue',
+};
+
+interface World {
+  states?: Array<StackState | null>;
+  segments?: RollbackJournalSegment[] | Error;
+  locked?: boolean | Error;
+}
+
+function backendOf({ states = [emptyRecord()], segments, locked = false }: World) {
+  const queue = [...states];
+  return {
+    prefix: 'cdkd',
+    listStacks: vi.fn(async () => [
+      { stackName: 'Producer', region: REGION },
+      { stackName: 'Consumer', region: REGION },
+    ]),
+    getState: vi.fn(async () => {
+      const state = queue.length > 1 ? queue.shift()! : queue[0]!;
+      return state === null ? null : { state, etag: 'e' };
+    }),
+    lockUnderPrefix: vi.fn(async () => {
+      if (locked instanceof Error) throw locked;
+      return locked;
+    }),
+    loadRollbackJournal: vi.fn(async () => {
+      if (segments instanceof Error) throw segments;
+      return segments === undefined
+        ? null
+        : { journalVersion: 1, stackName: 'Consumer', region: REGION, segments };
+    }),
+  };
+}
+
+/** Both readers of a consumer's cross-stack reads, so one cannot answer differently. */
+async function blocks(world: World): Promise<boolean> {
+  const importing = await scanActiveConsumers('Producer', REGION, {
+    stateBackend: backendOf(world) as unknown as S3StateBackend,
+    baseRegion: REGION,
+  });
+  const downstream = await findDownstreamConsumers({
+    producerStack: 'Producer',
+    producerRegion: REGION,
+    stateBackend: backendOf(world) as unknown as S3StateBackend,
+    baseRegion: REGION,
+  });
+  expect(downstream.length > 0).toBe(importing.length > 0);
+  return importing.length > 0;
+}
+
+describe('a consumer whose first deploy was rolled back imports nothing (#8951)', () => {
+  it.each<[string, World]>([
+    ['no journal is left', {}],
+    ['the journal keeps only a create AWS refused', {
+      segments: [segment({ failedOperations: [refusedCreate] })],
+    }],
+    ['the first deploy failed and was rolled back twice', {
+      segments: [
+        segment({ failedOperations: [refusedCreate] }),
+        segment({ timestamp: 2, failedOperations: [refusedCreate] }),
+      ],
+    }],
+    ['the consumer is destroyed during the scan', { states: [emptyRecord(), null] }],
+    ['the record is older than exportNames', { states: [emptyRecord({ exportNames: undefined })] }],
+  ])('does not block when %s', async (_name, world) => {
+    expect(await blocks(world)).toBe(false);
+  });
+});
+
+describe('a consumer that may hold something keeps blocking (#8951)', () => {
+  const orphan = { logicalId: 'R', orphanedAt: 1, state: QUEUE };
+  const superseded = { logicalId: 'R', supersededAt: 1, state: QUEUE };
+  const move = { from: 'R', toStack: 'S', toRegion: REGION, to: 'R', startedAt: 1 };
+  it.each<[string, Partial<StackState>]>([
+    ['a resource', { resources: { R: QUEUE } }],
+    ['a retained orphan', { orphans: [orphan] }],
+    ['a superseded resource', { supersededResources: [superseded] }],
+    ['a move in flight', { pendingMovesOut: [move] }],
+    ['an output of a resource-free stack', { outputs: { O: 'v' } }],
+    ['an output that did not resolve', { skippedOutputs: { O: 'd' } }],
+    ['a damaged resources map', { resources: [] as unknown as StackState['resources'] }],
+    ['no resources map', { resources: undefined as unknown as StackState['resources'] }],
+  ])('its record has %s', async (_name, extra) => {
+    expect(await blocks({ states: [emptyRecord(extra)] })).toBe(true);
+  });
+
+  it.each<[string, RollbackJournalSegment[] | Error]>([
+    ['an operation to revert', [
+      segment({ operations: [{ logicalId: 'R', changeType: 'CREATE', resourceType: 'AWS::SQS::Queue', physicalId: 'q' }] }),
+    ]],
+    ['a failed create that left a resource', [
+      segment({ failedOperations: [{ ...refusedCreate, physicalId: 'q' }] }),
+    ]],
+    ['a Cloud Control request still pending', [
+      segment({
+        failedOperations: [
+          { ...refusedCreate, pendingCloudControlRequest: { requestToken: 't' } as never },
+        ],
+      }),
+    ]],
+    ['a rollback that did not finish', [segment({ reason: 'auto-rollback-started' })]],
+    ['an interrupted deploy', [segment({ reason: 'interrupted', failedOperations: [refusedCreate] })]],
+    ['a failed create kept by --no-rollback', [
+      segment({ reason: 'no-rollback-failure', failedOperations: [refusedCreate] }),
+    ]],
+    ['a parent that may still revert it', [segment({ reason: 'nested-pending-parent' })]],
+    ['one unsettled segment under a settled one', [
+      segment({ reason: 'interrupted' }),
+      segment({ timestamp: 2 }),
+    ]],
+    ['a body cdkd cannot read', new Error('damaged journal')],
+  ])('its journal has %s', async (_name, segments) => {
+    expect(await blocks({ segments })).toBe(true);
+  });
+
+  it('is being deployed', async () => {
+    expect(await blocks({ locked: true })).toBe(true);
+    expect(await blocks({ locked: new Error('AccessDenied') })).toBe(true);
+  });
+
+  it('finished a deploy between the two reads', async () => {
+    expect(await blocks({ states: [emptyRecord(), emptyRecord({ resources: { R: QUEUE } })] })).toBe(
+      true
+    );
+  });
+});
+
+it('reads no lock and no journal for a consumer that holds a resource', async () => {
+  const backend = backendOf({ states: [emptyRecord({ resources: { R: QUEUE } })] });
+  await scanActiveConsumers('Producer', REGION, {
+    stateBackend: backend as unknown as S3StateBackend,
+    baseRegion: REGION,
+  });
+  expect(backend.lockUnderPrefix).not.toHaveBeenCalled();
+  expect(backend.loadRollbackJournal).not.toHaveBeenCalled();
+  expect(backend.getState).toHaveBeenCalledTimes(1);
+});

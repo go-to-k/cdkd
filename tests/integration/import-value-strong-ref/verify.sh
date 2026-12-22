@@ -31,9 +31,12 @@ ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 PRODUCER="CdkdImportValueProducer"
 CONSUMER="CdkdImportValueConsumer"
+FAILED_CONSUMER="CdkdImportValueFailedConsumer"
+FAILED_PARAM="/cdkd-integ/import-value-strong-ref/failed-consumer-bucket-arn"
 STATE_KEY_PREFIX="cdkd"
 PRODUCER_STATE_KEY="${STATE_KEY_PREFIX}/${PRODUCER}/${AWS_REGION}/state.json"
 CONSUMER_STATE_KEY="${STATE_KEY_PREFIX}/${CONSUMER}/${AWS_REGION}/state.json"
+FAILED_CONSUMER_STATE_KEY="${STATE_KEY_PREFIX}/${FAILED_CONSUMER}/${AWS_REGION}/state.json"
 INDEX_KEY="${STATE_KEY_PREFIX}/_index/${AWS_REGION}/exports.json"
 
 . ../cr-log-groups.sh
@@ -42,6 +45,7 @@ cleanup() {
   local rc=$?
   echo ""
   echo "==> Cleanup (errors during this block are tolerated)"
+  CDKD_INTEG_FAILED_CONSUMER=1 ${CDKD} destroy ${FAILED_CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   ${CDKD} destroy ${CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   ${CDKD} destroy ${PRODUCER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   sweep_stack_lambda_log_groups "${PRODUCER}" "${AWS_REGION}"
@@ -64,6 +68,10 @@ aws s3 ls "s3://${STATE_BUCKET}/${PRODUCER_STATE_KEY}" >/dev/null 2>&1 && {
 }
 aws s3 ls "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" >/dev/null 2>&1 && {
   echo "FAIL: consumer state already exists — clean up first."
+  exit 1
+}
+aws s3 ls "s3://${STATE_BUCKET}/${FAILED_CONSUMER_STATE_KEY}" >/dev/null 2>&1 && {
+  echo "FAIL: failed-consumer state already exists — clean up first."
   exit 1
 }
 
@@ -295,14 +303,39 @@ echo "    no-change deploy restored state.imports[]: ${HEALED_IMPORTS} entries (
 assert_producer_destroy_refused "after the no-change consumer deploy"
 
 echo ""
-echo "==> Step 4: Clean up — destroy Consumer then Producer"
+echo "==> Step 4: Destroy Consumer, then leave only a consumer whose first deploy rolled back"
 ${CDKD} destroy ${CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
-${CDKD} destroy ${PRODUCER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
+set +e
+FAILED_OUTPUT=$(CDKD_INTEG_FAILED_CONSUMER=1 ${CDKD} deploy ${FAILED_CONSUMER} -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1)
+FAILED_RC=$?
+set -e
+if [[ "${FAILED_RC}" -eq 0 ]]; then
+  echo "FAIL: the failing consumer deployed; SQS was expected to refuse its queue"
+  echo "${FAILED_OUTPUT}"
+  exit 1
+fi
+assert_gone "the rolled-back consumer's parameter still exists" aws ssm get-parameter --name "${FAILED_PARAM}" --region "${AWS_REGION}"
+aws s3 cp "s3://${STATE_BUCKET}/${FAILED_CONSUMER_STATE_KEY}" - | python3 -c '
+import sys, json
+s = json.load(sys.stdin)
+if s.get("resources") != {} or not s.get("imports"):
+    sys.exit("FAIL: premise: expected an empty record that lists its imports, got %d resource(s), %d import(s)"
+             % (len(s.get("resources", {})), len(s.get("imports", []))))
+'
+echo "    the rolled-back consumer left an empty record that lists its import (✓)"
+
+echo ""
+echo "==> Step 4a: The empty consumer does not block the producer's destroy (#8951)"
+${CDKD} destroy ${PRODUCER} -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
+assert_gone "producer state still exists after its destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PRODUCER_STATE_KEY}"
+CDKD_INTEG_FAILED_CONSUMER=1 ${CDKD} destroy ${FAILED_CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
+echo "    producer destroyed beside the empty consumer (✓)"
 
 echo ""
 echo "==> Step 5: Final cleanup verification"
 assert_gone "producer state still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PRODUCER_STATE_KEY}"
 assert_gone "consumer state still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER_STATE_KEY}"
+assert_gone "failed-consumer state still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${FAILED_CONSUMER_STATE_KEY}"
 echo "    all state files removed (✓)"
 
 echo ""

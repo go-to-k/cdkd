@@ -40,7 +40,7 @@ function st(
     version: 8,
     stackName,
     region,
-    resources: {},
+    resources: { Held: { physicalId: 'held', resourceType: 'AWS::SQS::Queue', properties: {} } },
     outputs: {},
     ...(imports ? { imports } : {}),
     ...(outputReads ? { outputReads } : {}),
@@ -499,7 +499,7 @@ describe('findDownstreamConsumers (#650)', () => {
       version: 7,
       stackName: 'LegacyConsumer',
       region: 'us-east-1',
-      resources: {},
+      resources: { Held: { physicalId: 'held', resourceType: 'AWS::SQS::Queue', properties: {} } },
       outputs: {},
       imports: [
         { sourceStack: 'Producer', sourceRegion: 'us-east-1', exportName: 'ArnA' },

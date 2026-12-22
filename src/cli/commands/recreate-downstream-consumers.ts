@@ -3,6 +3,7 @@ import {
   mentionsDynamicReference,
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 
+import { consumerHoldsNothing } from '../../state/empty-consumer-record.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import { getLogger } from '../../utils/logger.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -99,7 +100,13 @@ export async function findDownstreamConsumers(input: {
             }
           }
         }
-        return out.length > 0 ? out : null;
+        if (
+          out.length === 0 ||
+          (await consumerHoldsNothing(input.stateBackend, ref.stackName, region, got.state))
+        ) {
+          return null;
+        }
+        return out;
       } catch (err) {
         logger.debug(
           `findDownstreamConsumers: skip ${ref.stackName} (${region}); ` +
