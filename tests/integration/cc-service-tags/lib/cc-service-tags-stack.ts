@@ -3,7 +3,8 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
 
 /**
- * Cloud Control refuses every update of these types, so their tags change through each service.
+ * Cloud Control refuses every update of the first two types, and of an environment whose generated
+ * domain prefix starts with a digit, so their tags change through each service.
  *
  * covers: AWS::CertificateManager::AcmeEndpoint
  * covers: AWS::CredentialBroker::CredentialProvider
@@ -52,6 +53,7 @@ export class CcServiceTagsStack extends cdk.Stack {
         Tags: tagsOf('Provider'),
       }),
       add('Environment', 'AWS::Assurance::Environment', {
+        // No DomainPrefix: whether Cloud Control takes an update depends on the one AWS generates.
         EnvironmentName: name,
         Description: mixed === 'Environment' ? 'changed' : 'probe',
         Regions: [this.region],

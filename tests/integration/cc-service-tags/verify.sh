@@ -148,6 +148,17 @@ assert_tags() { # expected {key: value} of every resource
     [ "${actual}" = "$(jq -cS . <<<"$1")" ] || fail "${pair%% *}: expected tags $1, got ${actual}"
   done
 }
+assert_mixed() { # logical id: its other property and its tag both changed
+  local read
+  case "$1" in
+    Environment) read="$(model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -c '[.Description, .Tags]')" ;;
+    Endpoint) read="$(model "${ENDPOINT_TYPE}" "${ENDPOINT}" | jq -c '[.Contact, .Tags]')" ;;
+    *) fail "no mixed phase for $1" ;;
+  esac
+  jq -e --arg probe "mixed-$1" '(.[0] == "changed" or .[0] == "NOT_REQUIRED")
+    and any(.[1][]?; .Key == "Probe" and .Value == $probe)' <<<"${read}" >/dev/null ||
+    fail "the mixed update of $1 succeeded but AWS holds ${read}"
+}
 
 provider_updated_at() { model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -er '.UpdatedAt'; }
 
@@ -184,11 +195,18 @@ for id in Endpoint Provider Environment; do
 done
 assert_tags "${AFTER}"
 
-echo "==> Another change beside the tags is refused, and the next tag change still deploys"
+echo "==> Another change beside the tags is refused or applied as a whole, and the next tag change still deploys"
+PREFIX="$(model "${ENVIRONMENT_TYPE}" "${ENVIRONMENT}" | jq -er '.DomainPrefix')"
+echo "Generated DomainPrefix: ${PREFIX} (a refusal is expected when it starts with a digit)"
 for id in Environment Endpoint; do
   if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback 2>&1)"; then
-    fail "Cloud Control now updates ${id}: review its tag step"
+    echo "NOTICE: Cloud Control applied the mixed update of ${id}"
+    assert_mixed "${id}"
+    CDKD_TEST_UPDATE=after deploy
+    assert_tags "${AFTER}"
+    continue
   fi
+  echo "Cloud Control refused the mixed update of ${id}"
   out="$(plain <<<"${out}")"
   grep -qF 'cdkd can change its Tags, in an update that changes nothing else' <<<"${out}" ||
     fail "the refusal does not say what can be changed: ${out}"
@@ -223,4 +241,4 @@ assert_no_state
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-service-tags state teardown"
-echo "[verify] PASS — tag changes, a rollback, refused mixed updates and a tag removal of three types Cloud Control cannot update, and clean destroy"
+echo "[verify] PASS — tag changes, a rollback, mixed updates and a tag removal of three types, and clean destroy"

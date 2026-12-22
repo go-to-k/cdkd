@@ -19,18 +19,20 @@ type Model = Record<string, unknown>;
 interface ServiceTagType {
   readonly noun: string;
   readonly service: string;
-  /** What Cloud Control answers to every update, measured on us-east-1. */
+  /** What Cloud Control answers when it refuses the model it reads back, measured on us-east-1. */
   readonly evidence: string;
   /** The part of that answer that tells it from a refusal of the template's own values. */
   readonly refusal: string;
   /** The refused member is required and never read back, so no update of any resource can pass. */
   readonly neverUpdates?: true;
+  /** How to get a resource Cloud Control can update, and what that loses. */
+  readonly wayOut?: string;
   readonly open: (region: string, arn: string) => Promise<ServiceTagClient>;
 }
 
 /**
- * Types whose read model Cloud Control refuses in every update, with no patch that corrects it. The
- * physical id of each is its ARN.
+ * Types whose read model can fail their own schema, and then no patch corrects it: always with
+ * `neverUpdates`, else depending on the resource's create-only values. Each physical id is an ARN.
  */
 export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
   string,
@@ -41,8 +43,15 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
     {
       noun: 'environment',
       service: 'Assurance',
-      evidence: '`#/DomainPrefix` pattern; the member is create-only',
+      evidence:
+        '`#/DomainPrefix` pattern, for a generated prefix that starts with a digit; the member is create-only',
       refusal: '#/DomainPrefix',
+      // The name is unique, so the replacement cannot be created beside the old one under it.
+      wayOut:
+        'To change another property, replace the environment: declare a DomainPrefix that starts with a ' +
+        'lowercase letter and a new EnvironmentName, and deploy with --force-stateful-recreation. This ' +
+        "deletes the environment. The new one has another ARN and starts without the old one's evidence, " +
+        'assessments, projects, connections and permission sets.',
       open: async (region, resourceArn) => {
         const { AssuranceClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-assurance');
@@ -180,8 +189,8 @@ function changesOnlyTags(input: Omit<TypeTagsInput, 'live'>, neverUpdates: boole
 }
 
 /**
- * Undefined leaves the update to Cloud Control: with another change beside the tags it refuses the
- * whole update, so no tag is changed for an update that fails.
+ * Undefined leaves the update to Cloud Control: with another change beside the tags it applies or
+ * refuses the whole update, so no tag is changed for an update that fails.
  */
 export async function applyTypeTags(
   resourceType: string,
@@ -226,7 +235,7 @@ export function isReadModelRefusal(resourceType: string, error: unknown): error 
   );
 }
 
-/** Say what can be done about a resource whose every Cloud Control update is refused. */
+/** Say what can be done about a resource whose read model Cloud Control refuses. */
 export function explainRefusedUpdate(resourceType: string, error: unknown): unknown {
   if (!isReadModelRefusal(resourceType, error)) return error;
   const type = SERVICE_TAG_TYPES.get(resourceType);
@@ -236,7 +245,7 @@ export function explainRefusedUpdate(resourceType: string, error: unknown): unkn
   const remedy =
     type === undefined
       ? 'To change its tags, remove the app from the template and deploy, then add it back with the new tags and deploy again.'
-      : `cdkd can change its Tags, in an update that changes nothing else on this ${type.noun}. To change another property, replace the resource.`;
+      : `cdkd can change its Tags, in an update that changes nothing else on this ${type.noun}. ${type.wayOut ?? 'To change another property, replace the resource.'}`;
   try {
     error.message += lead + remedy;
   } catch {
