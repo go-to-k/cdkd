@@ -40,9 +40,9 @@ describe('default-encryption write sites (go-to-k/cdkd#8828)', () => {
     expect(writers.filter((p) => p !== HELPER && !p.startsWith(PROVIDERS))).toEqual([]);
   });
 
-  it.each(ROUTED_CALLERS)('%s writes through applyBucketDefaultEncryption', (path) => {
+  it.each(ROUTED_CALLERS)('%s writes through the helper', (path) => {
     const file = files.find((f) => f.path === path);
     expect(file, `${path} is missing`).toBeDefined();
-    expect(file!.text).toMatch(/\bapplyBucketDefaultEncryption\(/);
+    expect(file!.text).toMatch(/\bapply(?:BucketDefault|KeyedBucket)Encryption\(/);
   });
 });

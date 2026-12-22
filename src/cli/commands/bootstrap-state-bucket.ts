@@ -17,12 +17,9 @@ import {
 import { CUSTOM_RESOURCE_RESPONSE_PREFIX } from '../../state/state-prefix.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import {
-  applyBucketDefaultEncryption,
+  applyKeyedBucketEncryption,
   describeKmsDefault,
-  readBucketKmsDefaultEncryption,
-  type KmsDefaultEncryption,
 } from '../../utils/bucket-default-encryption.js';
-import { CdkdError } from '../../utils/error-handler.js';
 
 export interface StateBucketSetupArgs {
   s3: S3Client;
@@ -65,35 +62,14 @@ export async function applyStateBucketEncryption(
 ): Promise<void> {
   const { s3, bucketName, accountId, report, created, kmsKeyArn } = args;
   getLogger().debug('Setting bucket encryption...');
-  let kms: KmsDefaultEncryption | undefined;
-  if (kmsKeyArn !== undefined) {
-    kms = { algorithm: 'aws:kms', keyId: kmsKeyArn };
-    // Read even a just-created bucket: in us-east-1 CreateBucket returns 200 for one a concurrent
-    // run already set up.
-    const current = await readBucketKmsDefaultEncryption(s3, bucketName, accountId);
-    if (current.kind === 'unread') {
-      throw new CdkdError(
-        safeMsg`Could not read the default encryption of ${bucketName} (${current.reason}), ` +
-          'so --state-kms-key-id was not applied: without it cdkd cannot tell whether the bucket ' +
-          'uses DSSE-KMS, which the key change must keep. Grant s3:GetEncryptionConfiguration ' +
-          'on the bucket and re-run.',
-        'STATE_BUCKET_ENCRYPTION_UNREAD'
-      );
-    }
-    if (current.kind === 'kms' && current.kms.algorithm === 'aws:kms:dsse') {
-      kms = { algorithm: 'aws:kms:dsse', keyId: kmsKeyArn };
-    } else if (current.kind === 'kms' && current.kms.bucketKeyEnabled === false) {
-      // A Bucket Key changes the KMS encryption context to the bucket ARN; key policies on object
-      // ARNs need it off.
-      kms = { ...kms, bucketKeyEnabled: false };
-    }
-  }
-  const outcome = await applyBucketDefaultEncryption({
+  const outcome = await applyKeyedBucketEncryption({
     s3,
     bucket: bucketName,
     expectedBucketOwner: accountId,
     created,
-    ...(kms !== undefined && { kms }),
+    ...(kmsKeyArn !== undefined && { kmsKeyArn }),
+    flag: '--state-kms-key-id',
+    unreadCode: 'STATE_BUCKET_ENCRYPTION_UNREAD',
   });
   switch (outcome.kind) {
     case 'kms-applied':
