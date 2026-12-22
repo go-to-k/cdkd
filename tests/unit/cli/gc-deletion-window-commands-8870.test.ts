@@ -129,7 +129,12 @@ vi.mock('../../../src/utils/error-handler.js', async (importOriginal) => {
 });
 
 import { gcCommand } from '../../../src/cli/commands/gc/command.js';
-import { stillCandidates } from '../../../src/cli/commands/gc/candidates.js';
+import {
+  listEcrCandidates,
+  listS3Candidates,
+  stillCandidates,
+} from '../../../src/cli/commands/gc/candidates.js';
+import { CdkdError } from '../../../src/utils/error-handler.js';
 import { GC_LEASE_MARGIN_MS } from '../../../src/cli/commands/gc/deletion-window.js';
 import { bootstrapDestroyCommand } from '../../../src/cli/commands/bootstrap-destroy.js';
 
@@ -231,6 +236,31 @@ describe('cdkd gc re-lists its candidates under the running marker (go-to-k/cdkd
     expect(h.calls.filter((c) => c === 'ecr:DescribeImagesCommand')).toHaveLength(2);
     expect(h.calls).not.toContain('ecr:BatchDeleteImageCommand');
     expect(h.calls.at(-1)).toBe('marker:done:"running"');
+  });
+
+  it('a lease refusal after a list page stops the listing as itself, not as an AWS failure', async () => {
+    const pages = vi.fn(async () => ({
+      Contents: [{ Key: 'a', Size: 1, LastModified: new Date(0) }],
+      IsTruncated: true,
+      NextContinuationToken: 't',
+      nextToken: 't',
+      imageDetails: [],
+    }));
+    const refusal = new CdkdError('stopped', 'GC_CONCURRENT_RUN');
+    const stop = () => {
+      throw refusal;
+    };
+    const refs = { s3Keys: new Set<string>(), imageTags: new Set<string>(), imageDigests: new Set<string>() };
+    const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
+    await expect(
+      listS3Candidates({ send: pages } as never, 'b', '123456789012', refs, Date.now(), log, stop)
+    ).rejects.toBe(refusal);
+    expect(pages).toHaveBeenCalledTimes(1);
+    pages.mockClear();
+    await expect(listEcrCandidates({ send: pages } as never, 'r', refs, Date.now(), log, stop)).rejects.toBe(
+      refusal
+    );
+    expect(pages).toHaveBeenCalledTimes(1);
   });
 
   it('never adds a candidate the confirmed plan lacked', () => {
