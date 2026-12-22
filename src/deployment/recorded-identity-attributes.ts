@@ -11,6 +11,7 @@ export const SURVIVOR_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
   'AWS::IAM::Role': 'RoleId',
   'AWS::IAM::ManagedPolicy': 'PolicyId',
   'AWS::DynamoDB::Table': 'TableId',
+  'AWS::DynamoDB::GlobalTable': 'TableId',
   'AWS::RDS::DBInstance': 'DbiResourceId',
   'AWS::RDS::DBCluster': 'DBClusterResourceId',
   'AWS::IAM::User': 'UserId',

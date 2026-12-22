@@ -4,6 +4,7 @@ import { confirmTableForRetry } from '../../dynamodb-retry-identity.js';
 import {
   DeleteTableCommand,
   DescribeTableCommand,
+  type DescribeTableCommandOutput,
   UpdateTableCommand,
   ResourceNotFoundException,
 } from '@aws-sdk/client-dynamodb';
@@ -45,6 +46,7 @@ import {
 } from './capacity.js';
 import { protectedDeleteMessage } from './protection-preflight.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { readRecordedTable } from '../dynamodb-recorded-table.js';
 import { replicaTeardownPlan } from './delete-replicas.js';
 import { declaredIndexTargets, owedAtDelete } from './scaling-leftovers.js';
 import { joinedItems } from '../../../state/unsettled-properties.js';
@@ -134,14 +136,60 @@ export async function deleteGlobalTableResource(
     deleteBudgetReuseWindowMs('AWS::DynamoDB::GlobalTable')
   );
 
+  // Protection is turned back on by name, and the table under it is not proven ours.
+  const keepProtectionOff = (): void => {
+    if (!flip.flippedOffByThisRun || flip.deleteAccepted) return;
+    flip.flippedOffByThisRun = false;
+    this.logger.warn(
+      safeMsg`DynamoDB GlobalTable ${logicalId}: this delete turned its deletion protection off, ` +
+        `and cdkd did not turn it back on because it cannot confirm the table now under the name ` +
+        `is the one it recorded; check the deletion protection of the one you keep.`
+    );
+  };
+
+  // Before the protection flip, the scaling targets and the replicas: each is reached by name.
+  let identityRead: DescribeTableCommandOutput | undefined;
+  let alreadyGone: ResourceNotFoundException | undefined;
+  try {
+    identityRead = await readRecordedTable(this.dynamoDBClient, {
+      label: 'DynamoDB GlobalTable',
+      logicalId,
+      physicalId,
+      resourceType,
+      context,
+    });
+  } catch (error) {
+    if (error instanceof ResourceNotFoundException) {
+      alreadyGone = error;
+    } else if (error instanceof RecordedIdentityError) {
+      keepProtectionOff();
+      throw error;
+    } else {
+      if (error instanceof ProvisioningError) throw error;
+      const cause = error instanceof Error ? error : undefined;
+      throw this.wrapDeleteError(
+        deleteLog,
+        error,
+        (text) =>
+          new ProvisioningError(
+            `Failed to describe DynamoDB GlobalTable ${logicalId} before delete: ${text}`,
+            resourceType,
+            logicalId,
+            physicalId,
+            cause
+          )
+      );
+    }
+  }
+
   let beforeFlipId: string | undefined;
-  if (context?.removeProtection === true) {
+  if (context?.removeProtection === true && alreadyGone === undefined) {
     try {
       let observedProtectionOn = false;
       try {
-        const before = await this.dynamoDBClient.send(
-          new DescribeTableCommand({ TableName: physicalId })
-        );
+        const before =
+          identityRead ??
+          (await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: physicalId })));
         beforeFlipId = before.Table?.TableId;
         observedProtectionOn = before.Table?.DeletionProtectionEnabled === true;
       } catch (observeError) {
@@ -248,9 +296,11 @@ export async function deleteGlobalTableResource(
     }
   };
   try {
-    const describe = await this.dynamoDBClient.send(
-      new DescribeTableCommand({ TableName: physicalId })
-    );
+    if (alreadyGone) throw alreadyGone;
+    // After a protection flip the first read is stale.
+    const describe =
+      (beforeFlipId === undefined ? identityRead : undefined) ??
+      (await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: physicalId })));
     const replicas = describe.Table?.Replicas ?? [];
     preDeleteTable = describe.Table;
     if (beforeFlipId && preDeleteTable?.TableId !== beforeFlipId) {
@@ -453,6 +503,7 @@ export async function deleteGlobalTableResource(
   }
 
   try {
+    if (alreadyGone) throw alreadyGone;
     if (hasTransitionalTableIndex(preDeleteTable)) {
       deleteLog.debug(`Waiting for indexes on ${physicalId} to settle before DeleteTable`);
       await this.waitForIndexesActive(physicalId, logicalId, {
@@ -574,13 +625,7 @@ export async function deleteGlobalTableResource(
       return;
     }
     if (error instanceof RecordedIdentityError) {
-      // Compensation writes by name and could protect a different holder.
-      if (flip.flippedOffByThisRun) {
-        flip.flippedOffByThisRun = false;
-        this.logger.warn(
-          'Could not confirm the GlobalTable after the tag wait. Check deletion protection on the table you keep.'
-        );
-      }
+      keepProtectionOff();
       throw error;
     }
     // Don't release the delete budget on a throw: a re-entered delete() must keep spending it.

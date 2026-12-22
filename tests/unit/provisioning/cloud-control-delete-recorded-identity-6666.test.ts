@@ -477,6 +477,7 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
     expect([...CC_DELETE_RECORDED_IDENTITY_ATTRIBUTES]).toEqual([
       ['AWS::IAM::Role', 'RoleId'],
       ['AWS::IAM::ManagedPolicy', 'PolicyId'],
+      ['AWS::DynamoDB::GlobalTable', 'TableId'],
       ['AWS::RDS::DBInstance', 'DbiResourceId'],
       ['AWS::RDS::DBCluster', 'DBClusterResourceId'],
     ]);
