@@ -447,7 +447,7 @@ When another stack's state cannot be read, a resource holding a member that
 nothing explains gets no new snapshot (`refresh-observed` keeps the earlier
 one), and the command says so and how to go on. `cdkd deploy` does not read other
 stacks, so the snapshot it takes can still hold such a value of a resource in
-another stack ([#8941](https://github.com/go-to-k/cdkd/issues/8941)); run
+another stack; run
 `cdkd state refresh-observed` after the deploy to remove it. A redacted
 resource in another region (IAM and Route 53 excepted) or another state bucket
 is not recognized.
