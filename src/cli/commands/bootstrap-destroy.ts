@@ -100,7 +100,10 @@ export async function scanStateReferences(
   stateBackend: Pick<S3StateBackend, 'listRawObjects' | 'getRawObject'>,
   marker: BootstrapMarker
 ): Promise<string[]> {
-  const byStack = new Map<string, { label: string; state: boolean; other: boolean }>();
+  const byStack = new Map<
+    string,
+    { label: string; state: boolean; other: boolean; unreadable: string[] }
+  >();
   const before = await stateBackend.listRawObjects('');
   const heldLocks = before.map((o) => o.key).filter((k) => k.endsWith(LOCK_FILE_SUFFIX));
   if (heldLocks.length > 0) {
@@ -118,13 +121,21 @@ export async function scanStateReferences(
     if (suffix === undefined) continue;
     const body = await stateBackend.getRawObject(key);
     if (body === null) continue;
-    if (!mentionsAssetStorage(body, marker)) continue;
+    let unreadable = false;
+    try {
+      JSON.parse(body);
+    } catch {
+      unreadable = true;
+    }
+    if (!unreadable && !mentionsAssetStorage(body, marker)) continue;
     const stackKey = key.slice(0, -suffix.length);
     const entry = byStack.get(stackKey) ?? {
       label: describeStateKey(key, suffix, DEFAULT_STATE_PREFIX),
       state: false,
       other: false,
+      unreadable: [],
     };
+    if (unreadable) entry.unreadable.push(suffix.slice(1));
     if (suffix === STATE_FILE_SUFFIX) entry.state = true;
     else entry.other = true;
     byStack.set(stackKey, entry);
@@ -139,9 +150,16 @@ export async function scanStateReferences(
       'ASSET_STORAGE_IN_USE'
     );
   }
-  return [...byStack.values()].map(({ label, state, other }) =>
-    !other ? label : state ? `${label} (and its pending rollback)` : `${label} (pending rollback)`
-  );
+  return [...byStack.values()].map(({ label, state, other, unreadable }) => {
+    const base = !other
+      ? label
+      : state
+        ? `${label} (and its pending rollback)`
+        : `${label} (pending rollback)`;
+    return unreadable.length === 0
+      ? base
+      : `${base} (${unreadable.join(', ')} is not valid JSON; repair or remove it)`;
+  });
 }
 
 /**

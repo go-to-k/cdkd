@@ -266,7 +266,9 @@ describe('gc reads a pending rollback journal for asset references', () => {
       backend({ [STATE]: JSON.stringify({ resources: {} }), [JOURNAL]: '{not json' }),
       MARKER
     );
-    expect(referencing).toEqual(['App (us-east-1) (pending rollback)']);
+    expect(referencing).toEqual([
+      'App (us-east-1) (pending rollback) (rollback-journal.json is not valid JSON; repair or remove it)',
+    ]);
   });
 
   it('lists the changed sources before the locks, and says how many it left out', async () => {
