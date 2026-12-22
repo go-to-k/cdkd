@@ -66,7 +66,7 @@ function run(
   args: {
     previous?: Bag;
     desired?: Bag;
-    changes?: JsonPatchOp[];
+    patch?: JsonPatchOp[];
     context?: Parameters<typeof applyTypeTags>[1]['context'];
     id?: string;
   } = {}
@@ -77,7 +77,7 @@ function run(
     physicalId: args.id ?? ARN,
     previous: args.previous ?? { Tags: list({ keep: '1', change: 'old', drop: 'x' }) },
     desired: args.desired ?? { Tags: list({ keep: '1', change: 'new', add: 'y' }) },
-    changes: args.changes ?? [TAGS],
+    patch: args.patch ?? [TAGS],
     context: args.context,
     unapplied: [],
     live: { read, readRequired: read, invalidate: () => undefined },
@@ -155,19 +155,19 @@ describe('what reaches the service', () => {
   });
 
   it('leaves an update without a tag change, or with another change, to Cloud Control', async () => {
-    expect(await run(PROVIDER, { changes: [input] })).toBeUndefined();
+    expect(await run(PROVIDER, { patch: [input] })).toBeUndefined();
     expect(await run('AWS::Test::Other')).toBeUndefined();
-    const both = { ...bags({ a: '1' }, { a: '2' }), changes: [TAGS, input] };
+    const both = { ...bags({ a: '1' }, { a: '2' }), patch: [TAGS, input] };
     expect(await run(PROVIDER, both)).toBeUndefined();
     const removed: JsonPatchOp = { op: 'remove', path: '/Description' };
-    expect(await run(PROVIDER, { changes: [TAGS, removed] })).toBeUndefined();
+    expect(await run(PROVIDER, { patch: [TAGS, removed] })).toBeUndefined();
     expect(calls).toEqual([]);
   });
 
   it('changes the tags beside a secret reference it does not send', async () => {
     const reference = '{{resolve:secretsmanager:s}}';
     const context = { maskSecrets: (text: string) => text.replaceAll('hunter22', reference) };
-    const same = { ...bags({ a: reference }, { a: 'hunter22' }), changes: [TAGS, input], context };
+    const same = { ...bags({ a: reference }, { a: 'hunter22' }), patch: [TAGS, input], context };
     expect(await run(PROVIDER, same)).toMatchObject({ sent: true });
     expect(JSON.stringify(calls)).not.toContain('hunter22');
     expect(calls.map((c) => c.command)).toEqual(['TagResourceCommand']);
@@ -175,7 +175,7 @@ describe('what reaches the service', () => {
 
   it('leaves a property an earlier failure left unsettled to Cloud Control', async () => {
     const context = { unsettledProperties: new Set(['ProviderConfigurationInput']) };
-    const same = { ...bags({ a: '1' }, { a: '1' }), changes: [TAGS, input], context };
+    const same = { ...bags({ a: '1' }, { a: '1' }), patch: [TAGS, input], context };
     expect(await run(PROVIDER, same)).toBeUndefined();
     expect(calls).toEqual([]);
   });

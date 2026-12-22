@@ -187,6 +187,15 @@ describe('attribute lists AWS reads back whole (go-to-k/cdkd#8873)', () => {
 });
 
 describe('the types whose tags change through their service (go-to-k/cdkd#8873)', () => {
+  it.each([...SERVICE_TAG_TYPES.keys()])('%s: settles beside a tag of another owner', async (type) => {
+    const context = { unsettledRecordedValues: { Tags: [entry('gone', 'x')] } };
+    const at = (live: unknown[]) =>
+      settles(type, 'Tags', [entry('a', 'b')], live, [entry('gone', 'x')], context);
+    expect(await at([entry('a', 'b'), entry('other', 'o'), SYSTEM])).toBe(true);
+    expect(await at([entry('a', 'old'), entry('other', 'o')])).toBe(false);
+    expect(await at([entry('a', 'b'), entry('gone', 'x')])).toBe(false);
+  });
+
   const identifiers = capture<string[]>('primary-identifiers');
   const readOnly = capture<string[][] | null>('read-only-paths');
 

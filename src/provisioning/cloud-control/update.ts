@@ -587,7 +587,7 @@ export async function applyUpdateInIdLogScope(
         if (step) {
           // prettier-ignore
           segment = await step({
-            logicalId, physicalId, live, context, patch, changes: changesBeforeReplay, unapplied: stepUnapplied,
+            logicalId, physicalId, live, context, patch, unapplied: stepUnapplied,
             previous: cleanPreviousProperties, desired: cleanProperties,
             region: () => this.cloudControlClient.config.region(),
             warn: (message) => idLog.warn(message),

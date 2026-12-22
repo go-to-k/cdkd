@@ -140,8 +140,7 @@ export interface TypeTagsInput {
   readonly physicalId: string;
   readonly previous: Model;
   readonly desired: Model;
-  /** The template's changes, without the write-only values a Cloud Control patch re-sends. */
-  readonly changes: readonly JsonPatchOp[];
+  readonly patch: readonly JsonPatchOp[];
   readonly context: UpdateContext | undefined;
   readonly unapplied: string[][];
   readonly live: UpdateLiveModel;
@@ -150,12 +149,12 @@ export interface TypeTagsInput {
 }
 
 /**
- * A secret reference resolved to its value is no change: sending it only to reach a tag could
+ * The patch re-sends unchanged write-only values too. A secret reference resolved to its value is no change: sending it only to reach a tag could
  * rotate the secret.
  */
 function changesOnlyTags(input: Omit<TypeTagsInput, 'live'>): boolean {
-  const { changes, previous, desired, context } = input;
-  const keys = new Set(changes.map((op) => parsePointer(op.path)?.[0]));
+  const { patch, previous, desired, context } = input;
+  const keys = new Set(patch.map((op) => parsePointer(op.path)?.[0]));
   if (!keys.delete('Tags')) return false;
   return [...keys].every(
     (key) =>
