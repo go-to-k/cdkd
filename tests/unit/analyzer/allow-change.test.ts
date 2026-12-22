@@ -167,6 +167,7 @@ describe('allow-change', () => {
     ).toEqual(attributeChanges);
     for (const flags of [
       { newValueKnownAfterDeploy: true },
+      { provisionalReplacement: true as const },
       { maskedExpressionChanged: true as const },
       { replacementPropagated: true },
     ]) {

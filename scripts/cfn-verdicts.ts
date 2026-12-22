@@ -1253,4 +1253,14 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure:
       'an ON_DEMAND stream; UPDATE removing `StreamModeDetails`; expect UPDATE_FAILED "ShardCount is expected when StreamMode=PROVISIONED"',
   },
+  {
+    id: 'scn-dataset-description-removal',
+    file: 'src/provisioning/cloud-control/service-api-update.ts',
+    subject: '`AWS::SCN::Dataset` removing `Description` (Cloud Control refuses the update, and cdkd sends no other)',
+    kind: 'runtime',
+    measuredOn: '2026-12-22',
+    evidence: '#8934',
+    remeasure:
+      'a dataset without primary keys and with a `Description`; UPDATE removing it; expect UPDATE_FAILED "No update contents specified". Delete the two `aws-supply-chain-*` buckets the instance leaves',
+  },
 ];

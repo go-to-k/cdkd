@@ -1,5 +1,5 @@
 /**
- * Removing a whole schema-mutable property replaces only with a row in
+ * Removing a whole schema-mutable property, or switching its flag off, replaces only with a row in
  * MEASURED_REMOVAL_REPLACEMENTS.
  */
 
@@ -21,6 +21,11 @@ export interface RemovalReplacement {
   readonly onlyWhenSet?: true | string;
   /** Replace only while the desired template leaves this sibling unset. */
   readonly onlyWhileUndeclared?: string;
+  /**
+   * CloudFormation's measured replacement when the block stays and its `onlyWhenSet` member goes
+   * from true to false. Switching the member on is not covered.
+   */
+  readonly switchedOff?: { readonly refs: readonly number[]; readonly measured: string };
 }
 
 export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplacement> = new Map<
@@ -80,6 +85,12 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         refs: type === 'AWS::Elasticsearch::Domain' ? [8875] : [8709],
         onlyWhenSet: member,
         measured: `CloudFormation replaced the domain (new domain with ${result}, old one deleted).`,
+        ...(member === 'Enabled' && {
+          switchedOff: {
+            refs: [8881],
+            measured: `CloudFormation replaced the domain when Enabled went from true to false (two stacks); Cloud Control refused the in-place update as not updatable`,
+          },
+        }),
       },
     ])
   ),
@@ -286,6 +297,24 @@ export function removalMeasuredToReplace(
   if (row.onlyWhenSet === undefined) return true;
   if (row.onlyWhenSet === true) return isSet(oldValue);
   return isSet(memberOf(oldValue, row.onlyWhenSet));
+}
+
+/** The dotted path of the flag this change switches off, if CloudFormation replaces on that. */
+export function switchedOffReplacingMember(
+  resourceType: string,
+  topLevelKey: string,
+  oldValue: unknown,
+  newValue: unknown
+): string | undefined {
+  const row = MEASURED_REMOVAL_REPLACEMENTS.get([resourceType, topLevelKey].join('#'));
+  if (row?.switchedOff === undefined || typeof row.onlyWhenSet !== 'string') return undefined;
+  const member = row.onlyWhenSet;
+  // Both sides must be known: an unresolved intrinsic is judged again once the deploy resolves it,
+  // and a kept block that only drops the member is not measured to replace.
+  return coerceCfnBoolean(memberOf(oldValue, member)) === true &&
+    coerceCfnBoolean(memberOf(newValue, member)) === false
+    ? [topLevelKey, member].join('.')
+    : undefined;
 }
 
 function memberOf(block: unknown, member: string): unknown {
