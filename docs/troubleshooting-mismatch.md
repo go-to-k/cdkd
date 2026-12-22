@@ -148,9 +148,12 @@ no record that it added one, so the tag can be another owner's.
 The key held a tag before that deploy, AWS refused the deploy's tag call, or the
 deploy was force-quit before it saved what it added. A key that holds a secret is
 masked in the record, so cdkd cannot match it either. cdkd cannot tell these
-apart, so it does not remove the tag. If AWS still shows the tag and nothing else needs it,
-remove it yourself. This applies to the types whose tags cdkd changes through
-the service's own API.
+apart, so it does not remove the tag. If AWS still shows the tag and nothing
+else needs it, remove it yourself.
+
+This applies when cdkd changes the tags through the service's own API. When
+Cloud Control applies the rollback, it sets the tags to those of the restored
+record, and a tag of another owner can go without a warning.
 
 ## deleting a Cognito `Policies` sub-key changes nothing on the pool
 

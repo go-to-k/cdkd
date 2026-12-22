@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { deadlineSleep, withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors/marks.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
+import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+} from '../../../src/provisioning/interrupt-watch.js';
 import { retryHandlerToken } from '../../../src/provisioning/cloud-control/handler-token-retry.js';
 import { fakeAttempts } from './fake-attempts.js';
 
@@ -394,6 +399,41 @@ describe('an attachment whose tags Cloud Control cannot change (#8876)', () => {
     expire();
     await expect(retry).rejects.toBe(error);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the handler error when the deadline passes during the wait', async () => {
+    vi.useRealTimers();
+    const error = Object.assign(new Error('Error Code: UnrecognizedClientException'), {
+      ccErrorCode: 'GeneralServiceException',
+    });
+    const send = vi.fn(() => Promise.reject(error));
+    let retry: Promise<unknown> | undefined;
+    const run = withResourceDeadline(
+      () => (retry = retryHandlerToken(TYPE, send, { sleep: deadlineSleep, debug: () => undefined })),
+      { warnAfterMs: 5, timeoutMs: 20, onTimeout: () => new Error('timed out') }
+    );
+    await expect(run).rejects.toThrow('timed out');
+    await expect(retry).rejects.toBe(error);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing again after an interrupt during the wait', async () => {
+    const error = Object.assign(new Error('Error Code: UnrecognizedClientException'), {
+      ccErrorCode: 'GeneralServiceException',
+    });
+    const send = vi.fn(() => Promise.reject(error));
+    const sleep = async (): Promise<void> => void process.emit('SIGINT');
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    try {
+      await expect(
+        retryHandlerToken(TYPE, send, { sleep, debug: () => undefined })
+      ).rejects.toBe(error);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      disarmInterruptWatchForTests();
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+    }
   });
 
   it('marks both unsettled when AWS shows neither yet', async () => {

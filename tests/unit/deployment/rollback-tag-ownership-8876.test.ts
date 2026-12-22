@@ -85,6 +85,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import { unprovenTagsWarning } from '../../../src/provisioning/cloud-control/rollback-tag-ownership.js';
+import { OMICS_WORKFLOW_FIELDS } from '../../../src/provisioning/cloud-control/omics-workflow-update.js';
 import { SERVICE_TAG_TYPES } from '../../../src/provisioning/cloud-control/service-tag-types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -202,7 +203,6 @@ interface Row {
   attempted?: Tags;
   live: Tags;
   late?: true;
-  unreadable?: true;
   after: Tags;
   says: boolean;
 }
@@ -240,9 +240,20 @@ const ROWS: Row[] = [
 
 it('covers every type whose tags a service step changes beside another property', () => {
   const covered = new Set(Object.values(WORLDS).map(({ type }) => type));
-  const missing = [...SERVICE_TAG_TYPES.keys()].filter((type) => !covered.has(type));
-  // It can update nothing but its tags, through the same step.
-  expect(missing).toEqual(['AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation']);
+  const all = [...SERVICE_TAG_TYPES.keys(), ...OMICS_WORKFLOW_FIELDS.keys()];
+  expect(all.filter((type) => !covered.has(type))).toEqual([
+    // It can update nothing but its tags, through the same step.
+    'AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation',
+    // The same code as the workflow.
+    'AWS::Omics::WorkflowVersion',
+  ]);
+});
+
+it('masks a secret inside the key', async () => {
+  const warning = unprovenTagsWarning('R', ['team-hunter22'], undefined, {
+    maskSecrets: (text) => text.replaceAll('hunter22', '***'),
+  });
+  expect(warning).toContain('with the key team-***, but');
 });
 
 describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (label, world) => {
@@ -383,13 +394,6 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
       expect(said[0]).not.toContain('mine');
       expect(calls.filter((call) => call.startsWith('untag'))).toEqual([]);
     }
-  });
-
-  it('masks a secret inside the key', async () => {
-    const warning = unprovenTagsWarning('R', ['team-hunter22'], undefined, {
-      maskSecrets: (text) => text.replaceAll('hunter22', '***'),
-    });
-    expect(warning).toContain('with the key team-***, but');
   });
 
   it.runIf(label.includes('Accelerator'))('names the tag when AWS cannot be read any more', async () => {

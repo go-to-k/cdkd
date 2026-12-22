@@ -39,7 +39,14 @@ export async function retryHandlerToken<T>(
       options.debug(
         `${resourceType}: the update handler refused its own credentials; sending the update again in ${delay / 1000}s (go-to-k/cdkd#8876)`
       );
-      if (!(await waitUnlessInterrupted(options.sleep, delay, 'the update retry'))) throw error;
+      // The provider's sleep throws its own error when the deadline passes; report the handler's.
+      const waited = await waitUnlessInterrupted(options.sleep, delay, 'the update retry').catch(
+        () => false
+      );
+      if (!waited) {
+        throwIfDeadlineExpired(error);
+        throw error;
+      }
     }
   }
 }

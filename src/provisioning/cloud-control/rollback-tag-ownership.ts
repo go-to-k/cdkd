@@ -7,8 +7,8 @@ import { readTagList } from '../tag-list.js';
 type Model = Readonly<Record<string, unknown>>;
 
 /**
- * Which tags `cdkd rollback --revert-failed` may remove, for a type whose tags cdkd changes through
- * the service's own API. The previous side holds what the failed update meant to send, and only the
+ * Which tags `cdkd rollback --revert-failed` may remove when cdkd changes the tags through the
+ * service's own API; an update Cloud Control applies is outside this rule. The previous side holds what the failed update meant to send, and only the
  * record of the tags it added proves ownership: a value AWS shows proves nothing, since another
  * owner can hold the same one. A tag without that proof stays, and the rollback names it.
  */
