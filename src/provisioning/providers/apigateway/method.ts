@@ -49,14 +49,7 @@ import {
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
-// ─── AWS::ApiGateway::Method ──────────────────────────────────────
-
-/**
- * `createMethod()`'s pre-flight: every check it makes on the bag before any
- * AWS call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old method
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: a destroy-then-create replacement runs it BEFORE deleting the old method. */
 export function createMethodPreflight(
   logicalId: string,
   resourceType: string,
@@ -67,8 +60,8 @@ export function createMethodPreflight(
   const restApiId = properties['RestApiId'] as string;
   const resourceId = properties['ResourceId'] as string;
   const httpMethod = properties['HttpMethod'] as string;
-  // The highest-value site of issue #1513: the default is NO AUTHORIZATION,
-  // so a null / mis-nested value used to silently publish a PUBLIC method.
+  // The default is NO AUTHORIZATION: a null or mis-nested value must not silently publish a public
+  // method.
   const authorizationType = requireConfigString(
     properties['AuthorizationType'],
     'NONE',
@@ -83,9 +76,8 @@ export function createMethodPreflight(
     | undefined;
   const requestModels = properties['RequestModels'] as Record<string, string> | undefined;
   const requestValidatorId = properties['RequestValidatorId'] as string | undefined;
-  // Deduplicated: PutMethod stores a repeated scope twice, but the update
-  // path diffs scopes as a SET (see `updateMethod`), which is exact only
-  // while AWS holds no duplicate (go-to-k/cdkd#5408).
+  // Deduplicate: `updateMethod` diffs scopes as a set, which is exact only while AWS holds no
+  // duplicate.
   const declaredScopes = properties['AuthorizationScopes'] as string[] | undefined;
   const authorizationScopes = declaredScopes ? [...new Set(declaredScopes)] : undefined;
 
@@ -97,12 +89,7 @@ export function createMethodPreflight(
     );
   }
 
-  // Refuse a `|` in any segment BEFORE `PutMethod` runs (issue #1672).
-  // `RestApiId` / `ResourceId` are AWS-generated and `HttpMethod` is a verb
-  // from a closed set, so no segment is realistically pipe-capable — this is
-  // uniform defense-in-depth. Computed here so the refusal cannot orphan a
-  // method AWS has already put (this method's own inner failure path already
-  // has to `DeleteMethod` for exactly that reason).
+  // Refuse a `|` in any id segment BEFORE `PutMethod`, so the refusal cannot orphan a method.
   const physicalId = packCompositeId(
     resourceType,
     logicalId,
@@ -111,14 +98,7 @@ export function createMethodPreflight(
       { name: 'resourceId', value: resourceId },
       { name: 'httpMethod', value: httpMethod },
     ],
-    // A reverse-replacement rollback creates from a STATE record, so the
-    // refusal downgrades to a warning — the same `context` this method
-    // already consults for its `AuthorizationType` guard.
     {
-      // Issue #2176: the refusal QUOTES the offending segment value, on the
-      // thrown arm (durable) and the warn arm (terminal) alike, so the masker
-      // goes through unconditionally -- it is absent on the paths that have no
-      // context, where it degrades to identity.
       maskSecrets: log.mask,
       ...(context?.replayingState === true && {
         onRefusal: (message: string) => log.warn(message),
@@ -141,59 +121,6 @@ export function createMethodPreflight(
   };
 }
 
-/**
- * Create an API Gateway Method
- *
- * Creates a method on a resource and optionally sets up the integration
- * (and per-status-code integration responses) plus method responses.
- * PhysicalId format: `{restApiId}|{resourceId}|{httpMethod}`
- *
- * All mutable Method-level fields supported by `PutMethodRequest` are
- * forwarded (`ApiKeyRequired`, `OperationName`, `RequestParameters`,
- * `RequestModels`, `RequestValidatorId`, `AuthorizationScopes`).
- *
- * All mutable Integration-level fields supported by
- * `PutIntegrationRequest` are forwarded (`ConnectionType`,
- * `ConnectionId`, `Credentials`, `RequestParameters`, `RequestTemplates`,
- * `PassthroughBehavior`, `ContentHandling`, `TimeoutInMillis`,
- * `CacheNamespace`, `CacheKeyParameters`, `TlsConfig`,
- * `ResponseTransferMode`). Pre-fix only `Type` / `IntegrationHttpMethod`
- * / `Uri` were forwarded — silently dropping every other field. This
- * surfaced as e.g. `responseTransferMode: 'STREAM'` being lost,
- * producing the AWS rejection
- *   "Invalid ResponseTransferMode. Cannot use ResponseTransferMode
- *    BUFFERED for Lambda functions invoked by InvokeWithResponseStream
- *    for AWS_PROXY integrations."
- * when CDK's `LambdaIntegration({ responseTransferMode: STREAM })` was
- * used together with the streaming `response-streaming-invocations` URI.
- *
- * `MethodResponses` and `IntegrationResponses` are applied as separate
- * per-entry calls (`PutMethodResponseCommand` /
- * `PutIntegrationResponseCommand`). Order matters: every
- * `MethodResponse` is put BEFORE any `IntegrationResponse`, because AWS
- * validates that the matching method response already exists when
- * accepting an integration response (the integration response's
- * `ResponseParameters` / `ResponseTemplates` map onto headers declared
- * by the method response). The inverse order surfaces as
- * `Invalid mapping expression specified: ... [No method response exists
- * for method.]` — the canonical trigger is a CORS preflight OPTIONS
- * method emitted by `RestApi({ defaultCorsPreflightOptions: ... })`.
- *
- * Partial-failure cleanup: if any AWS call AFTER `PutMethodCommand`
- * fails, the method has already been created on AWS but cdkd state
- * does NOT record it (the throw happens before the success return).
- * A subsequent redeploy would then attempt CREATE again and AWS would
- * reject with `Method already exists for this resource`. To prevent
- * this orphan, the post-`PutMethod` block is wrapped in an inner
- * try/catch that issues a best-effort `DeleteMethodCommand` before
- * re-throwing the original error. Cleanup failures are logged at warn
- * (the underlying create failure is what matters; we don't mask it by
- * promoting a cleanup error). The class of bug — partial AWS-side
- * commit on `createMethod` failure — was first seen via the
- * `PutIntegrationResponse`-before-`PutMethodResponse` ordering bug
- * fixed in PR #373; this cleanup makes any future shape of
- * post-`PutMethod` failure self-healing on the next redeploy.
- */
 export async function createMethod(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -218,13 +145,8 @@ export async function createMethod(
     authorizationScopes,
     physicalId,
   } = createMethodPreflight(logicalId, resourceType, properties, log, context);
-  // Issue #2177: the three ids are bag values (resolved `Ref`s and the
-  // verb), each masked RAW before it joins a line, so a secret shorter than
-  // the masker's substring floor is caught too.
   const maskedIds = [restApiId, resourceId, httpMethod].map((id) => log.value(id));
   const methodPath = maskedIds.join('/');
-  // go-to-k/cdkd#4583: set when the wiring cleanup could not delete the
-  // method, which then exists with no state record.
   let methodLeftBehind = false;
 
   try {
@@ -247,10 +169,8 @@ export async function createMethod(
     try {
       await putMethod();
     } catch (putError) {
-      // go-to-k/cdkd#5294: the method may be what an earlier attempt of THIS
-      // resource left behind when its wiring cleanup also failed (below).
-      // Replaced only on the stack's own evidence; anything else keeps
-      // AWS's refusal.
+      // Replace only on this stack's own evidence that an earlier attempt left the method;
+      // otherwise keep AWS's refusal.
       if (
         !isMethodAlreadyExists(putError) ||
         !(await this.priorAttemptLeftMethod(logicalId, physicalId, log))
@@ -265,28 +185,14 @@ export async function createMethod(
           new DeleteMethodCommand({ restApiId, resourceId, httpMethod })
         );
       } catch (deleteError) {
-        // Gone in the meantime: the slot is free, which is what the delete was for.
         if (!(deleteError instanceof NotFoundException)) throw deleteError;
       }
       await putMethod();
     }
-    // go-to-k/cdkd#5511: report before the wiring calls.
+    // Report the created resource before the wiring calls.
     reportCreatedResource(logicalId, resourceType, physicalId);
 
-    // PutMethodCommand has succeeded — AWS has now committed the
-    // Method resource. Every subsequent call wires sub-resources onto
-    // it; if any of them fail, the method exists on AWS but cdkd state
-    // will NOT (the throw aborts before the success-return). The next
-    // redeploy would then re-try CREATE and AWS would reject with
-    // `Method already exists for this resource`. Wrap the rest of the
-    // wiring in an inner try/catch that issues a best-effort
-    // `DeleteMethodCommand` before re-throwing, so the failed attempt
-    // is self-healing on the next redeploy.
     try {
-      // If Integration property exists, set up the integration. All
-      // fields supported by `PutIntegrationRequest` are forwarded — see
-      // the JSDoc on this method for the full list and the
-      // `ResponseTransferMode` regression that motivated the fix.
       const integration = properties['Integration'] as Record<string, unknown> | undefined;
       if (integration) {
         await this.apiGatewayClient.send(
@@ -296,15 +202,8 @@ export async function createMethod(
         );
       }
 
-      // MethodResponses must be created BEFORE IntegrationResponses:
-      // `PutIntegrationResponse` validates that the `MethodResponse` for the
-      // same `statusCode` already exists (because IntegrationResponse's
-      // ResponseParameters / ResponseTemplates map onto headers declared by
-      // the MethodResponse). Inverting the order makes AWS reject with
-      // `Invalid mapping expression specified: ... [No method response
-      // exists for method.]` — the canonical failure mode is a CORS
-      // preflight OPTIONS method emitted by
-      // `RestApi({ defaultCorsPreflightOptions: ... })`.
+      // MethodResponses must be put before IntegrationResponses: AWS rejects an integration
+      // response with no matching method response.
       const methodResponses = properties['MethodResponses'] as
         | Array<Record<string, unknown>>
         | undefined;
@@ -320,12 +219,6 @@ export async function createMethod(
       }
 
       if (integration) {
-        // IntegrationResponses (CFn shape:
-        //   [{StatusCode, SelectionPattern?, ResponseParameters?,
-        //     ResponseTemplates?, ContentHandling?}, ...])
-        // requires per-entry `PutIntegrationResponseCommand` calls after
-        // the integration itself is created AND after the matching
-        // MethodResponses are in place (see comment above).
         const integrationResponses = integration['IntegrationResponses'] as
           | Array<Record<string, unknown>>
           | undefined;
@@ -341,11 +234,7 @@ export async function createMethod(
         }
       }
     } catch (innerError) {
-      // Best-effort cleanup of the AWS-side Method that PutMethodCommand
-      // committed. Failures here are logged at warn but do NOT mask the
-      // original error — the user needs to see what actually broke.
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         await continueAfterDeadline(async () => {
           await this.apiGatewayClient.send(
             new DeleteMethodCommand({ restApiId, resourceId, httpMethod })
@@ -357,15 +246,7 @@ export async function createMethod(
         });
       } catch (cleanupError) {
         methodLeftBehind = true;
-        // The engine's retry of this dispatch meets the method before any
-        // journal names it (go-to-k/cdkd#5294).
         getPriorAttempts(logicalId)?.notePossiblyLanded();
-        // All three ids are TEMPLATE values (resolved `Ref`s and the
-        // method), so the command renders through `pasteableAwsCommand`
-        // (issue #3136): quoted, or withheld when one cannot be printed
-        // exactly.
-        // An AWS-authored failure is named by its class at warn, and AWS's
-        // text goes to `debug` under the same head (go-to-k/cdkd#2319).
         const cleanupFailure = describeAwsFailure(cleanupError);
         const cleanupHead = `Failed to clean up partially-created API Gateway Method ${logicalId} (${methodPath}): `;
         if (cleanupFailure.redacted) log.debug(`${cleanupHead}${cleanupFailure.detail}`);
@@ -373,8 +254,6 @@ export async function createMethod(
           `${cleanupHead}${cleanupFailure.redacted ? `${cleanupFailure.summary} ` : `${cleanupFailure.detail}. `}Manual deletion may be required before the next deploy: ${pasteableAwsCommand(log.mask)`aws apigateway delete-method --rest-api-id ${restApiId} --resource-id ${resourceId} --http-method ${httpMethod}`.render()}`
         );
       }
-      // The method itself was created: an "already exists" from its wiring
-      // (a method or integration response) is not this method's (#3826).
       throw markAuxiliaryFailure(innerError, logicalId);
     }
 
@@ -403,29 +282,7 @@ export async function createMethod(
   }
 }
 
-/**
- * Whether an earlier attempt of `logicalId` left THIS method (`physicalId`,
- * its `restApiId|resourceId|httpMethod`) behind: its wiring failed and so
- * did its cleanup delete (go-to-k/cdkd#5294). Two sources, both the stack's
- * own proof:
- *
- * - an earlier deploy's failed CREATE journaled with that id as one its
- *   provider proved it made (`markCreatedBeforeFailure` below), via
- *   `provenOrphanIds`;
- * - an earlier attempt of THIS dispatch (the engine's retry), noted with
- *   `notePossiblyLanded` where the cleanup failed. Nothing else notes it
- *   for a Method.
- *
- * Never the bare attempted bags: a create AWS refused because another
- * owner's method held the keys, or one whose cleanup succeeded, also leaves
- * one, and replacing on it would delete a method this stack never made. An
- * unreadable journal or a caller that bound none is no evidence.
- *
- * Residual: a cleanup delete that failed ambiguously yet applied, followed
- * by another owner putting a method on the same keys before the re-run.
- * Those keys are this stack's own `RestApiId` / `ResourceId`, so the other
- * owner would be writing into this stack's REST API resource.
- */
+/** Never treat attempted bags alone as evidence: that could delete a method this stack never made. */
 export async function priorAttemptLeftMethod(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -447,33 +304,8 @@ export async function priorAttemptLeftMethod(
 }
 
 /**
- * Update an API Gateway Method via `UpdateMethodCommand` (RFC 6902 JSON
- * Patch operations).
- *
- * Mutable top-level fields:
- *   `/authorizationType`, `/authorizerId`, `/apiKeyRequired`,
- *   `/operationName`, `/requestValidatorId`.
- *
- * Map fields (`RequestParameters`, `RequestModels`) emit per-key
- * `add` / `remove` / `replace` ops with paths like
- *   `/requestParameters/method.request.querystring.foo`
- *   `/requestModels/application~1json` (slashes escaped per RFC 6901).
- *
- * `AuthorizationScopes` is a list, patched per element with `add` /
- * `remove /authorizationScopes` ops (see {@link listPatchOps}; same as
- * Authorizer's `ProviderARNs`).
- *
- * `HttpMethod`, `ResourceId`, `RestApiId` are immutable (replacement
- * layer handles them via DELETE + CREATE).
- *
- * `Integration` and `MethodResponses` are separate API Gateway
- * sub-resources, applied after the patch by {@link methodChildCalls}
- * (go-to-k/cdkd#5140), as CloudFormation updates them in place.
- *
- * The `gate on !== undefined` pattern (NOT truthy) is load-bearing for
- * `cdkd drift --revert`: `ApiKeyRequired: false` and empty-string
- * placeholders must reach AWS as a real `replace` op so a console-
- * side toggle is actually cleared on revert.
+ * Gate on `!== undefined`, not truthiness: `false` and `''` must reach AWS so `drift --revert`
+ * clears them.
  */
 export async function updateMethod(
   this: ApiGatewayProvider,
@@ -486,8 +318,6 @@ export async function updateMethod(
   previousIsLiveReadback = false
 ): Promise<ResourceUpdateResult> {
   const parts = physicalId.split('|');
-  // Issue #2177: the recorded ids came off a resolved bag, each masked RAW,
-  // on the updating line and in the malformed-id refusal alike.
   const maskedId = parts.map((p) => log.value(p)).join('|');
   log.debug(`Updating API Gateway Method ${logicalId}: ${maskedId}`);
 
@@ -527,7 +357,6 @@ export async function updateMethod(
     }
   }
 
-  // Map fields: per-key add / remove / replace.
   appendMapPatchOps(
     patchOperations,
     '/requestParameters',
@@ -541,16 +370,8 @@ export async function updateMethod(
     (previousProperties['RequestModels'] as Record<string, unknown> | undefined) ?? {}
   );
 
-  // AuthorizationScopes is a list API Gateway patches only element by
-  // element: `replace /authorizationScopes` is refused ("Must be one of:
-  // [add, remove]"; go-to-k/cdkd#5408). Diffed as a SET: an `add` of a scope
-  // already present is a no-op on AWS (measured), so an occurrence count
-  // would drift from what AWS holds, and a later remove could then take
-  // out a scope the template still declares. createMethod deduplicates.
-  // A dropped scope is removed once per occurrence AWS holds when the
-  // previous side IS the live readback (`cdkd drift --revert`), since a
-  // method created elsewhere can hold a repeat; a template previous side is
-  // a set on AWS, so one remove each.
+  // AWS only allows add/remove on scopes. Repeat a remove per occurrence only when the previous
+  // side is the live readback.
   const scopeOps = listPatchOps(
     '/authorizationScopes',
     properties['AuthorizationScopes'] as string[] | undefined,
@@ -570,8 +391,8 @@ export async function updateMethod(
     const integrationUnknown = needsRead(integration?.['IntegrationResponses']);
     let comparison = previous;
     if (methodUnknown || integrationUnknown) {
-      // A masked status is not a DELETE target. Read once and use only the
-      // ambiguous lists. Never claim a live response absent from the template.
+      // A masked status is not a DELETE target, and a live response absent from the template must
+      // not be claimed.
       const live = await readCurrentStateMethod.call(this, physicalId);
       if (live === RESOURCE_NOT_FOUND) {
         throw new ProvisioningError(
@@ -583,8 +404,8 @@ export async function updateMethod(
       }
       const desired = withCfnMethodChildShape(properties);
       const verified = (list: unknown, wanted: unknown): unknown => {
-        // A successful GetMethod can omit an empty response map. Require
-        // evidence of the method itself before treating that as add-only.
+        // GetMethod can omit an empty response map: require evidence of the method itself before
+        // treating that as add-only.
         const current = list === undefined && live?.['HttpMethod'] === httpMethod ? [] : list;
         const codes = responsesByStatus(wanted);
         if (
@@ -615,8 +436,6 @@ export async function updateMethod(
           parent?.['IntegrationResponses'],
           integrationBlock(desired['Integration'])?.['IntegrationResponses']
         );
-        // GetMethod distinguishes an absent integration from one with no
-        // responses. Only the former needs PutIntegration before its children.
         if (parent === undefined) delete comparison['Integration'];
         else comparison['Integration'] = { ...integration, IntegrationResponses: responses };
       }
@@ -629,9 +448,7 @@ export async function updateMethod(
 
     writing = true;
     if (patchOperations.length > 0) {
-      // Not idempotent: should the SDK retry a call AWS already applied, a
-      // repeated `remove /authorizationScopes` fails with "doesn't contain
-      // the value".
+      // Not idempotent: a re-applied `remove /authorizationScopes` fails.
       await this.apiGatewayClient.send(
         new UpdateMethodCommand({
           restApiId,
@@ -641,13 +458,10 @@ export async function updateMethod(
         })
       );
     }
-    // go-to-k/cdkd#5140: the integration and the method / integration
-    // responses are sub-resources UpdateMethod does not reach.
     for (const call of childCalls) {
       try {
         await this.apiGatewayClient.send(call.command as never);
       } catch (error) {
-        // A delete of what is already gone has done its job.
         if (!(call.kind === 'delete' && error instanceof NotFoundException)) throw error;
       }
     }
@@ -656,8 +470,8 @@ export async function updateMethod(
     );
     return { physicalId, wasReplaced: false };
   } catch (error) {
-    // Rollback must not treat a rejected plan as evidence we wrote it.
-    // A retry's failed read cannot rule out a previous attempt's writes.
+    // A rejected plan is no evidence of a write, but a failed read on retry cannot rule out an
+    // earlier attempt's writes.
     const attempts = getPriorAttempts(logicalId);
     if (writing) attempts?.notePossiblyLanded();
     const refused = !writing && !attempts?.possiblyLanded();
@@ -679,12 +493,6 @@ export async function updateMethod(
   }
 }
 
-/**
- * Delete an API Gateway Method
- *
- * Parses the composite physicalId (`restApiId|resourceId|httpMethod`) and
- * calls DeleteMethodCommand. Handles NotFoundException gracefully.
- */
 export async function deleteMethod(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -737,16 +545,12 @@ export async function deleteMethod(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, which the delete classifiers
-    // read as "already deleted" on a `NotFound` needle: only the typed
-    // not-found above means this one is gone (go-to-k/cdkd#2319).
+    // Only the typed not-found above means gone: `NotFound` text in a wrapped message reads as
+    // already deleted.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
 
-/**
- * Get API Gateway Method attribute
- */
 export function getMethodAttribute(
   this: ApiGatewayProvider,
   physicalId: string,

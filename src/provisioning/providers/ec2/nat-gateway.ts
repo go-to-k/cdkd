@@ -49,10 +49,7 @@ import {
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
-/**
- * Must make no AWS call: a destroy-then-create replacement runs it before deleting the old
- * gateway.
- */
+/** Must make no AWS call: replacement runs it before deleting the old gateway. */
 export function createNatGatewayPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -99,8 +96,7 @@ export async function createNatGateway(
     properties
   );
 
-  // Release the token only on success: a retry after a failed tag or wait must get the same
-  // gateway, not create a second.
+  // Release the token only on success: a retry must get the same gateway, not create a second.
   const natGatewayToken = acquireIdempotencyToken({
     scope: 'CreateNatGateway',
     logicalId,
@@ -143,7 +139,6 @@ export async function createNatGateway(
     );
     const natGatewayId = response.NatGateway!.NatGatewayId!;
     createdId = natGatewayId;
-    // Report the created id before the tag and wait steps, which can fail.
     reportCreatedResource(logicalId, resourceType, natGatewayId);
 
     if (!tagsApplied)
@@ -239,8 +234,8 @@ export async function updateNatGateway(
       `destroy + redeploy the NatGateway (and the dependent Routes). cdkd cannot change ${property} of an existing NAT gateway`
     );
   };
-  // CREATE-only keys count as changed only when both sides hold a value: a drift --revert bag
-  // carries undeclared readback keys.
+  // Create-only keys count as changed only when both sides have a value: drift --revert bags carry
+  // undeclared readback keys.
   for (const key of [
     'SubnetId',
     'ConnectivityType',
@@ -401,8 +396,8 @@ export async function applyNatGatewayZoneAddresses(
   resourceType: string,
   plan: NatZoneAddressPlan
 ): Promise<void> {
-  // One poll budget shared by all waits of this update, so their sum fits the default 30-minute
-  // --resource-timeout.
+  // One poll budget for all waits of this update, so their sum fits the default 30-minute resource
+  // timeout.
   const budget = {
     polls: sdkWaitPolls(
       'AWS::EC2::NatGateway',
@@ -642,8 +637,8 @@ export async function deleteNatGateway(
     );
   }
 
-  // Wait on delete even with --no-wait: a `deleting` gateway makes Subnet / IGW / VPC deletes fail
-  // with DependencyViolation.
+  // Wait even with --no-wait: a `deleting` gateway makes Subnet / IGW / VPC deletes fail with
+  // DependencyViolation.
   this.logger.debug(`Waiting for NatGateway ${physicalId} to reach deleted state...`);
   try {
     await waitUntilNatGatewayDeleted(
@@ -656,10 +651,8 @@ export async function deleteNatGateway(
       { NatGatewayIds: [physicalId] }
     );
   } catch (error) {
-    // go-to-k/cdkd#8837: stopped at the --resource-timeout, not a timeout of
-    // its own; never swallowed into a delete reported done.
     rethrowIfDeadlineStopped(error);
-    // Warn, never re-throw: re-throwing would block the downstream Subnet / VPC deletes.
+    // Warn, never re-throw: that would block the downstream Subnet / VPC deletes.
     const waitHead = `Wait for NatGateway ${physicalId} deletion did not complete cleanly: `;
     this.logger.warn(
       `${waitHead}${this.warnFailureSentence(waitHead, error, maskerOrIdentity(context?.maskSecrets))} Proceeding with downstream delete steps.`

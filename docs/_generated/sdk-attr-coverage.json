@@ -16,9 +16,9 @@
   ],
   "servedIdentifierAttributes": [],
   "summary": {
-    "classifiedCount": 153,
+    "classifiedCount": 154,
     "covered": 79,
-    "noArnAttr": 74,
+    "noArnAttr": 75,
     "gap": 0,
     "knownGap": 0,
     "refused": 2,
@@ -491,6 +491,12 @@
     },
     {
       "resourceType": "AWS::EC2::SubnetRouteTableAssociation",
+      "bucket": "no-arn-attr",
+      "arnAttributes": [],
+      "gaps": []
+    },
+    {
+      "resourceType": "AWS::EC2::TransitGatewayMeteringPolicy",
       "bucket": "no-arn-attr",
       "arnAttributes": [],
       "gaps": []

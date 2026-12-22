@@ -5,6 +5,19 @@ import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.j
 export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
 > = [
+  [
+    'AWS::EC2::TransitGatewayMeteringPolicy',
+    {
+      MiddleboxAttachmentIds: {
+        ...refused14(
+          "CloudFormation's handler empties the list, then fails the update with a null pointer error",
+          'declare MiddleboxAttachmentIds as an empty list'
+        ),
+        onlyViaCloudControl: true,
+      },
+      Tags: RESET_14,
+    },
+  ],
   ['AWS::IAM::WorkloadIdentityProvider', { Tags: RESET_14 }],
   ['AWS::IAM::WorkloadIdentityTemplate', { AttestationPolicy: RESET_14, Tags: RESET_14 }],
   ['AWS::IVS::IngestConfiguration', { StageArn: KEPT_14, Tags: RESET_14 }],

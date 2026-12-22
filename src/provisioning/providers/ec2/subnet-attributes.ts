@@ -46,8 +46,6 @@ export async function updateSubnetIpv6CidrBlock(
   desired: string | undefined,
   recoverOnFailure = true,
   markUnsettled?: UpdateContext['markUnsettled'],
-  // A recovery's: the associations it may detach (only the one the failed
-  // attempt made); any other is not this run's to remove.
   mayDetach?: (associationId: string) => boolean
 ): Promise<ReadonlySet<SubnetDetachAttribute>> {
   let response = await this.ec2Client.send(new DescribeSubnetsCommand({ SubnetIds: [physicalId] }));
@@ -98,8 +96,6 @@ export async function updateSubnetIpv6CidrBlock(
   }
   // EC2 refuses DisassociateSubnetCidrBlock while any SUBNET_DETACH_BLOCKERS attribute is on.
   const cleared = new Set<SubnetDetachAttribute>();
-  // What this call changed, recorded once AWS accepted each write: only that
-  // is put back on a failure (go-to-k/cdkd#8837).
   let detached = false;
   let attachedId: string | undefined;
   const block = current?.Ipv6CidrBlock;
@@ -112,12 +108,8 @@ export async function updateSubnetIpv6CidrBlock(
       physicalId
     );
   }
-  // go-to-k/cdkd#8837: the subnet holds no IPv6 block, and the blockers are
-  // off, between the detach and the attach; once a write went out, the
-  // attach (or, on a failure, the recovery) runs to its end.
   await runSwap({
     what: `Subnet ${logicalId} IPv6 block change`,
-    // The caller turns the cleared attributes back on, then checks.
     callerFinishes: true,
     first: async (accepted) => {
       if (!current?.AssociationId) return;
@@ -178,11 +170,6 @@ export async function updateSubnetIpv6CidrBlock(
         'associated'
       );
     },
-    // with no IPv6 block. Recover only the live block this call detached
-    // (re-attached only over no association, or the one this call made), and
-    // what it turned off for the detach. On Ctrl-C too: it runs with the
-    // interrupt deferred, so its own swap and waits finish (each under its own
-    // cap); what it could not put back is warned about.
     recover: async () => {
       if (!recoverOnFailure || !(detached || cleared.size > 0)) return;
       const warnRecovery = (): void =>
@@ -306,10 +293,7 @@ export async function applySubnetPrivateDnsOptions(
   }
 }
 
-/**
- * EC2 Describe is eventually consistent: wait for the write to read back, or the observed-state
- * capture records a stale baseline. Best-effort.
- */
+/** EC2 Describe lags writes: wait for readback, or observed-state capture records a stale baseline. */
 export async function waitForSubnetAttribute(
   this: EC2Provider,
   subnetId: string,
@@ -361,8 +345,7 @@ export async function deleteSubnet(
     try {
       await this.ec2Client.send(new DeleteSubnetCommand({ SubnetId: physicalId }));
       this.logger.debug(`Successfully deleted Subnet ${logicalId}`);
-      // A pool allocation outlives DeleteSubnet by about 19 minutes (IPv4) or 25 (IPv6); both
-      // pools share one wait budget.
+      // A pool allocation outlives DeleteSubnet by ~19 min (IPv4) or ~25 (IPv6).
       await this.waitForIpamAllocationRelease(
         [properties?.['Ipv4IpamPoolId'], properties?.['Ipv6IpamPoolId']],
         physicalId,
@@ -373,8 +356,7 @@ export async function deleteSubnet(
       );
       return;
     } catch (error) {
-      // A journaled orphan is gone only on EC2's own not-found code; message substring matching
-      // would clear a live orphan.
+      // A journaled orphan is gone only on EC2's own not-found code.
       if (
         this.isNotFoundError(error) &&
         (context?.failedCreateOrphan !== true || isNamedError(error, SUBNET_NOT_FOUND_NAMES))
@@ -450,7 +432,7 @@ export async function getSubnetAttribute(
   if (attributeName === 'SubnetId') return physicalId;
 
   if (attributeName === 'NetworkAclAssociationId') {
-    // * and ? are wildcards in EC2 filter values, so validate the id first.
+    // `*` and `?` are wildcards in EC2 filter values, so validate the id first.
     if (!/^subnet-[0-9a-f]+$/.test(physicalId)) return undefined;
     const resp = await this.ec2Client.send(
       new DescribeNetworkAclsCommand({

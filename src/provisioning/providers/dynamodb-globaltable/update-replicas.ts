@@ -31,10 +31,6 @@ import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js
 
 export type UpdatePhaseReplicasResult = Awaited<ReturnType<typeof updatePhaseReplicas>>;
 
-/**
- * `updateInScope`, phase 3 of 4 (moved verbatim): replication mode and the
- * `Replicas` diff (adds, removals, per-replica settings).
- */
 export async function updatePhaseReplicas(
   this: DynamoDBGlobalTableProvider,
   scope: Pick<
@@ -95,35 +91,26 @@ export async function updatePhaseReplicas(
       liveIndexNames.has(name) ||
       (recordedIndexes.has(name) &&
         !deepEqual(replicaIndexEntry(replica, name), replicaIndexEntry(recorded, name)));
-  // go-to-k/cdkd#5489: a REMOVED settings replication mode is reset
-  // before the replica diff, while the table still has the one replica a
-  // mode is valid on; a declared one is sent after it (below).
+  // Reset a removed replication mode before the replica diff, while the table still has the one
+  // replica a mode is valid on.
   const modeUpdate = replicationModeUpdate(properties, previousProperties);
   if (modeUpdate === 'DISABLED' && readReplicationMode(properties).kind === 'absent') {
     await this.sendReplicationMode(physicalId, logicalId, modeUpdate, maskSecrets);
   }
-  // 5. Replica diff. AWS limits to ONE ReplicaUpdates entry per call,
-  // so serialize Create / Update / Delete and wait between each.
-  // `currentRegion` is already resolved once at the top of update().
+  // AWS allows one ReplicaUpdates entry per call for these changes: serialize and wait between.
   const replicaDiff = diffReplicas(
     (previousProperties['Replicas'] ?? []) as Array<Record<string, unknown>>,
     (properties['Replicas'] ?? []) as Array<Record<string, unknown>>
   );
-  // Removes first: AWS rejects DeleteTable on a multi-replica table
-  // but tolerates dropping replicas while the rest stay live.
+  // Removes first: AWS rejects DeleteTable on a multi-replica table but tolerates dropping
+  // replicas while the rest stay live.
   for (const replica of replicaDiff.removed) {
     throwIfDeadlineExpired();
     const region = replica['Region'] as string | undefined;
     if (!region || region === currentRegion || unlistedRegions.includes(region)) continue;
 
-    // Per-replica read auto-scaling teardown (Issue #402). When the
-    // removed replica had `ReadCapacityAutoScalingSettings`, the
-    // scalable target + policy in the replica's region must be torn
-    // down BEFORE the ReplicaUpdates Delete: AWS's application-
-    // autoscaling control plane stays around after the table replica
-    // disappears, and a future re-add of the same region would
-    // collide. Best-effort: failures log at WARN and the deploy
-    // continues to drop the replica.
+    // Tear down read auto-scaling before the replica Delete: targets outlive the replica and
+    // collide with a later re-add.
     const removedReadAutoScaling = (
       (replica['ReadProvisionedThroughputSettings'] ?? {}) as Record<string, unknown>
     )['ReadCapacityAutoScalingSettings'] as Record<string, unknown> | undefined;
@@ -159,17 +146,12 @@ export async function updatePhaseReplicas(
         undefined,
         maskSecrets
       );
-      // go-to-k/cdkd#5581: the targets DynamoDB registered for this replica
-      // (its write dimension included) outlive it; drop them once its table
-      // is past the point of return.
       await this.deregisterRemovedReplicaScalableTargets(physicalId, region, { maskSecrets });
     });
   }
   for (const replica of replicaDiff.added) {
     const region = replica['Region'] as string | undefined;
     if (!region || region === currentRegion) continue;
-    // Diagnostics already emitted by the pre-flight scan at the top of
-    // update(); passing the collector again would warn twice.
     await this.addReplica(
       physicalId,
       withIndexesIn(replica, existsFor(replica)),
@@ -180,14 +162,8 @@ export async function updatePhaseReplicas(
       maskSecrets
     );
 
-    // Cross-region Tags propagation for the newly-added replica
-    // (Issue #441 follow-up — mirrors the create-side + modified
-    // paths). `UpdateTable(ReplicaUpdates: [{Create: ...}])` does
-    // not accept a `Tags` field, so any `Replicas[].Tags` declared
-    // in the new replica entry must be applied via a separate
-    // `TagResource` against the replica's region-scoped ARN.
     const newReplicaTags: unknown = replica['Tags'];
-    throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+    throwIfDeadlineExpired();
     await this.applyCrossRegionReplicaTagsDiff(
       tableArn,
       region,
@@ -199,12 +175,6 @@ export async function updatePhaseReplicas(
       maskSecrets
     );
 
-    // Per-replica read auto-scaling (Issue #402): when the new
-    // replica has `ReadCapacityAutoScalingSettings`, register the
-    // scalable target + target-tracking policy in the replica's
-    // region right after the replica becomes ACTIVE. Skipped on
-    // PAY_PER_REQUEST tables (autoscaling is meaningless without
-    // ProvisionedThroughput).
     const newReadAutoScaling = (
       (replica['ReadProvisionedThroughputSettings'] ?? {}) as Record<string, unknown>
     )['ReadCapacityAutoScalingSettings'] as Record<string, unknown> | undefined;
@@ -229,23 +199,12 @@ export async function updatePhaseReplicas(
     const region = replica['Region'] as string | undefined;
     if (!region || region === currentRegion || unlistedRegions.includes(region)) continue;
 
-    // Look up the matching previous replica entry so we can diff
-    // Tags independently of the non-Tags fields (UpdateReplica's
-    // SDK action does not accept Tags — cross-region tag changes
-    // must go through TagResource / UntagResource against the
-    // replica's region-scoped table ARN).
     const oldReplica = (
       (previousProperties['Replicas'] ?? []) as Array<Record<string, unknown>>
     ).find((r) => r['Region'] === region);
     const oldReplicaTags: unknown = oldReplica?.['Tags'];
     const newReplicaTags: unknown = replica['Tags'];
 
-    // Cross-region Tags propagation (Issue #389): delegate to the
-    // shared `applyCrossRegionReplicaTagsDiff` helper (also used by
-    // `create()` per Issue #441) — the helper handles the
-    // diff-equals-no-op short-circuit, the ARN-derivation guard,
-    // and the best-effort WARN-on-failure contract uniformly across
-    // both code paths.
     await this.applyCrossRegionReplicaTagsDiff(
       tableArn,
       region,
@@ -257,11 +216,6 @@ export async function updatePhaseReplicas(
       maskSecrets
     );
 
-    // Per-replica read auto-scaling diff (Issue #402 / closes #395
-    // deferred items). The read dimension's scalable target +
-    // policy live in the REPLICA's region (each replica registers
-    // its own target with `application-autoscaling` in its own
-    // region), so route through a region-scoped autoscaling client.
     const oldReadAutoScaling = (
       (oldReplica?.['ReadProvisionedThroughputSettings'] ?? {}) as Record<string, unknown>
     )['ReadCapacityAutoScalingSettings'] as Record<string, unknown> | undefined;
@@ -289,16 +243,9 @@ export async function updatePhaseReplicas(
       );
     }
 
-    // A replica's KMS key is not sent here: DynamoDB refuses a key
-    // change for one replica alone ("KMSMasterKeyId must be specified
-    // for each replica", measured), so `applyReplicaKeys` sets every
-    // region's key in one call after this loop (go-to-k/cdkd#5355). A
-    // REMOVED key (CDK's `customerManagedKey` -> `awsManagedKey`) needs
-    // nothing here either: the table's `SSESpecification` update moves
-    // every replica to the AWS managed key (measured).
+    // Don't send a KMS key here: DynamoDB refuses a one-replica key change; applyReplicaKeys sets
+    // every region's key in one call.
     const updateAction: UpdateReplicationGroupMemberAction = { RegionName: region };
-    // Same CFn -> SDK per-replica GSI throughput translation as the
-    // create-side `addReplica` (Issue #1387).
     const existing = withIndexesIn(
       replica,
       // Unsettled, the previous side is AWS's, which no longer shows the index.
@@ -313,18 +260,8 @@ export async function updatePhaseReplicas(
     if (replicaIndexes) {
       updateAction.GlobalSecondaryIndexes = replicaIndexes;
     }
-    // The replica's own TABLE-level read ceiling / read capacity, which
-    // uses the same two CFn spellings one level up (issue #1436).
-    //
-    // A DROPPED on-demand ceiling is reset with `MaxReadRequestUnits: -1`,
-    // which is what CloudFormation sends (CloudTrail, us-east-1 + us-west-2,
-    // 2026-12-05, go-to-k/cdkd#7749): the override then reads back ABSENT.
-    // The #1436 probe (2026-08-09) saw `-1` read back literally; the
-    // CloudFormation run measured it cleared once the replica settled. The
-    // empty-block form (`{}`) stays unsent: it wedged a table in UPDATING.
-    // A dropped PROVISIONED read capacity is refused before any call on the
-    // template path (CloudFormation fails it, `update-plan.ts`), so only a replay
-    // or a revert reaches the warning below.
+    // A dropped on-demand ceiling is reset with -1; never send an empty `{}` block, which wedges
+    // the table in UPDATING.
     const replicaOverrides = toSdkReplicaThroughputOverrides(
       replica,
       newBilling,
@@ -338,9 +275,6 @@ export async function updatePhaseReplicas(
     if (replicaOverrides.OnDemandThroughputOverride) {
       updateAction.OnDemandThroughputOverride = replicaOverrides.OnDemandThroughputOverride;
     }
-    // Only when the billing mode held still: a flip re-shapes both sides by
-    // construction, so "the old override is gone" there is the translation,
-    // not a template edit.
     if (oldBilling === newBilling) {
       const oldReplicaOverrides = toSdkReplicaThroughputOverrides(
         oldReplica ?? {},
@@ -377,12 +311,7 @@ export async function updatePhaseReplicas(
     if (replicaTableClassChange !== undefined) {
       updateAction.TableClassOverride = replicaTableClassChange;
     }
-    // AWS rejects an UpdateReplica with no update fields
-    // (ValidationException). When the only change in the modified
-    // replica is `Tags` (now applied above via per-region client),
-    // the updateAction has only `RegionName`. Skip the
-    // UpdateReplica SDK call in that case — the Tags-only diff is
-    // already in flight against the regional client.
+    // AWS rejects an UpdateReplica with no update fields (e.g. a Tags-only change).
     const hasUpdateField =
       updateAction.GlobalSecondaryIndexes !== undefined ||
       updateAction.TableClassOverride !== undefined ||
@@ -404,8 +333,8 @@ export async function updatePhaseReplicas(
         ReplicaUpdates: [{ Update: updateAction }],
       })
     );
-    // The regional table can lag its ACTIVE replica status (#5604)
-    // and fixed reads can lag the regional table status (#8348).
+    // The regional table can lag its ACTIVE replica status, and fixed capacity reads can lag the
+    // regional table status.
     const fixed = fixedReplicaReads(replica, updateAction);
     await this.waitForGlobalTableSettled(
       physicalId,
@@ -418,11 +347,6 @@ export async function updatePhaseReplicas(
   if (modeUpdate !== undefined && readReplicationMode(properties).kind === 'usable') {
     await this.sendReplicationMode(physicalId, logicalId, modeUpdate, maskSecrets);
   } else {
-    // A declared mode the template did not change, which a pre-fix deploy
-    // never sent: compared with the mode update()'s first DescribeTable
-    // reported (no extra read, so a failure of that read fails the update
-    // as before), and the corrective UpdateTable is best-effort — a failed
-    // SEND is reported, not thrown.
     const correction = replicationModeCorrection(
       properties,
       previousProperties,
@@ -464,9 +388,8 @@ export async function updatePhaseReplicas(
     keylessSseFromTemplate,
     maskSecrets
   );
-  // A read-back omits a member whose read failed, and carries a policy
-  // only where one is declared: an absence there is no removal. A rollback replay must not
-  // turn recovery off on a record whose update may never have sent it.
+  // Absence here is no removal: a read-back omits a member whose read failed, and a rollback replay
+  // must not turn recovery off.
   const replicaKeepOnRemoval = new Set<ReplicaSetting>(
     context?.desiredFromAwsReadback === true
       ? [
@@ -475,7 +398,6 @@ export async function updatePhaseReplicas(
           'kinesis',
           'tablePolicy',
           'streamPolicy',
-          // Neither is read back (go-to-k/cdkd#5489).
           'indexContributorInsights',
           'streamTags',
         ]
@@ -483,9 +405,6 @@ export async function updatePhaseReplicas(
         ? ['pitr']
         : []
   );
-  // go-to-k/cdkd#5365: the per-replica settings, the local table's
-  // included, after every replica change above has settled. A
-  // `StreamViewType` change minted a new stream, which holds no policy.
   await this.applyReplicaSettings(
     physicalId,
     logicalId,
@@ -503,9 +422,6 @@ export async function updatePhaseReplicas(
     warn,
     maskSecrets
   );
-  // go-to-k/cdkd#5570: after every replica change above, as a solo write
-  // per replica (the local table and the replicas this update added
-  // included); the GSI, auto-scaling and TTL steps below follow it.
   await this.convergeReplicaDisassociationProtection(
     physicalId,
     logicalId,
@@ -598,14 +514,8 @@ export async function sendNewIndexReads(
   return indexesReady;
 }
 
-/**
- * The value that clears a cross-region replica's on-demand read ceiling
- * (`OnDemandThroughputOverride.MaxReadRequestUnits`), as CloudFormation sends
- * it (go-to-k/cdkd#7749).
- */
 export const REPLICA_ON_DEMAND_OVERRIDE_RESET = -1;
 
-/** Whether the CFn replica entry declares `member` at all (a present value that did not coerce is not a removal). */
 function declaresReplicaMember(replica: unknown, member: string): boolean {
   return (
     replica !== null &&

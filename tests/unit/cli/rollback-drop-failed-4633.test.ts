@@ -21,6 +21,7 @@ import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import { currentLogLineMasker } from '../../../src/utils/log-line-masker.js';
 import { currentNameGeneration } from '../../../src/provisioning/resource-name.js';
+import { isInterruptWatchSigintListener } from '../../../src/provisioning/interrupt-watch.js';
 
 const REGION = 'us-east-1';
 const STACK_SHOWN = 'stack S (us-east-1)';
@@ -453,7 +454,10 @@ describe('dropFailedJournalEntry (go-to-k/cdkd#4633)', () => {
     const { backend, store } = backendOver(journalOf(seg([orphan('Policy')])));
     const confirm = vi.fn(async () => {
       // This run's own SIGINT listener, registered last; never a real signal.
-      const own = process.listeners('SIGINT').at(-1) as (signal: string) => void;
+      const own = process
+        .listeners('SIGINT')
+        .filter((l) => !isInterruptWatchSigintListener(l))
+        .at(-1) as (signal: string) => void;
       own('SIGINT');
       return true;
     });

@@ -569,8 +569,8 @@ export async function deleteRecordSetGroup(
       try {
         changeIds.push(changeIdOf(await send(sets)));
       } catch (error) {
-        // Route 53 refuses all mutations during an AcceleratedRecovery transition; wait, retry
-        // once, and never change the zone setting here.
+        // Route 53 refuses mutations during an AcceleratedRecovery transition; wait, retry once,
+        // and never change the zone setting here.
         if (!isZoneDisabledForMutationError(error)) throw error;
         this.logger.info(
           safeMsg`Hosted zone ${hostedZoneId} is mid AcceleratedRecovery transition (marked disabled for mutation); waiting for it to settle before retrying delete of record set group ${logicalId}`
@@ -578,7 +578,6 @@ export async function deleteRecordSetGroup(
         try {
           await this.waitForAcceleratedRecoveryMutable(hostedZoneId, logicalId, resourceType);
         } catch (waitError) {
-          // go-to-k/cdkd#8837: the refusal waited out is what a stop reports.
           if (isResourceDeadlineStop(waitError)) throwIfDeadlineExpired(error);
           throw waitError;
         }

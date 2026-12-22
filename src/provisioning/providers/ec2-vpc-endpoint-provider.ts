@@ -72,7 +72,6 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
-// PolicyDocument, DnsOptions and ServiceRegion are template-gated, so left out.
 const READBACK_KEYS: readonly string[] = [
   'IpAddressType',
   'PrivateDnsEnabled',
@@ -87,7 +86,6 @@ const READBACK_KEYS: readonly string[] = [
   'VpcId',
 ];
 
-/** The three id lists and the `ModifyVpcEndpoint` members that add and remove each. */
 const ID_LISTS = [
   ['SubnetIds', 'AddSubnetIds', 'RemoveSubnetIds'],
   ['SecurityGroupIds', 'AddSecurityGroupIds', 'RemoveSecurityGroupIds'],
@@ -95,31 +93,8 @@ const ID_LISTS = [
 ] as const;
 
 /**
- * SDK Provider for AWS::EC2::VPCEndpoint (go-to-k/cdkd#6939).
- *
- * `CreateVpcEndpoint` / `ModifyVpcEndpoint` / `CreateTags` / `DeleteTags` /
- * `DeleteVpcEndpoints`. The physical id is the endpoint id (`vpce-...`), the
- * schema's primary identifier and what `Ref` returns, as on Cloud Control.
- *
- * Its own file rather than an `EC2Provider` dispatch arm: it shares none of
- * that provider's per-type helpers, and the dispatch would spread one type
- * over five files.
- *
- * An SDK provider rather than Cloud Control for `--no-wait`: an Interface
- * endpoint stays `pending` for 30-50 s after `CreateVpcEndpoint` returns
- * (measured, us-east-1), and the Cloud Control handler returns only once it
- * is `available`. A create waits for `available` as CloudFormation does,
- * unless `CDKD_NO_WAIT` is set. `DnsEntries` and `NetworkInterfaceIds` are
- * already complete in the create's own answer (measured, private DNS on and
- * off), so a `--no-wait` create records them; an update's `ModifyVpcEndpoint`
- * moves the endpoint back to `pending`, so a `--no-wait` update records them
- * only from an `available` read, and an `Fn::GetAtt` of either otherwise
- * reads the endpoint live, waiting while it is `pending`.
- *
- * A delete waits in every mode until the endpoint is gone: its network
- * interfaces hold its subnets and security groups until then (an Interface
- * endpoint about 2 minutes, measured), so the destroy of the VPC around it
- * would fail with `DependencyViolation`.
+ * A delete waits in every mode, even --no-wait: endpoint interfaces hold subnets and security
+ * groups until gone.
  */
 export class EC2VPCEndpointProvider implements ResourceProvider {
   private readonly ec2Client: EC2Client;
@@ -147,14 +122,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160: the create-only keys (a removal is a replacement), the id
-   * lists (removed ids are removed), `PolicyDocument` (reset to the default
-   * full-access policy), `PrivateDnsEnabled` (the live value kept, as
-   * CloudFormation does, go-to-k/cdkd#7538) and `Tags`. `DnsOptions` and
-   * `IpAddressType` have no documented value to reset to, so a removal of
-   * either leaves the live value, which the update caller warns about.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       VPC_ENDPOINT_TYPE,
@@ -170,7 +137,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     ],
   ]);
 
-  /** How long and how often the waits poll; tests shorten them. */
   endpointWait = {
     pollIntervalMs: 3_000,
     timeoutMs: 900_000,
@@ -183,11 +149,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     this.ec2Client = getAwsClients().ec2;
   }
 
-  /**
-   * Wrap a caught failure into the thrown error, keeping the caller's
-   * identity out of its message (go-to-k/cdkd#2319): an AWS-authored failure
-   * is named by its CLASS, AWS's text goes to debug through the masker.
-   */
   private wrapCaughtError(
     mask: MaskerFn,
     error: unknown,
@@ -200,7 +161,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
 
-  /** A non-retryable refusal of a template value, made before any AWS call. */
   private vpcEndpointRefusal(
     logicalId: string,
     what: string,
@@ -217,7 +177,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     );
   }
 
-  /** The `CreateVpcEndpoint` members the template declares, every value checked. */
   private createInput(
     logicalId: string,
     properties: Record<string, unknown>
@@ -262,9 +221,8 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     if (privateDns.kind === 'usable') {
       input.PrivateDnsEnabled = privateDns.value;
     } else if (input.VpcEndpointType === 'Interface') {
-      // CloudFormation's documented default is `false`, and Cloud Control
-      // creates the endpoint so (measured); EC2's own default for an AWS
-      // service is `true`, so the absence is sent explicitly.
+      // CloudFormation defaults PrivateDnsEnabled to false but EC2 defaults to true for AWS
+      // services, so send it explicitly.
       input.PrivateDnsEnabled = false;
     }
     const dns = readDnsOptions(properties['DnsOptions']);
@@ -274,7 +232,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     return input;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -284,10 +241,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * Every check `create()` makes on the bag before any AWS call, and the
-   * `CreateVpcEndpoint` input it then sends (tags included).
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -310,9 +263,7 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
   ): Promise<ResourceCreateResult> {
     const mask = maskerOrIdentity(context?.maskSecrets);
     const input = this.createPreflight(logicalId, resourceType, properties, context);
-    // The engine's own retry of a create whose answer was lost resends the
-    // SAME token and is handed the same endpoint back. Released only on
-    // success: a failed wait leaves the endpoint, marked for the rollback.
+    // The same token on an engine retry returns the same endpoint; release it only on success.
     const token = acquireIdempotencyToken({ scope: 'CreateVpcEndpoint', logicalId });
     input.ClientToken = token.value;
 
@@ -328,14 +279,12 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
           logicalId
         );
       }
-      reportCreatedResource(logicalId, resourceType, endpointId); // go-to-k/cdkd#5511
+      reportCreatedResource(logicalId, resourceType, endpointId);
       let endpoint = response.VpcEndpoint;
       if (process.env['CDKD_NO_WAIT'] === 'true') {
         this.logger.debug(
           safeMsg`VPC endpoint ${endpointId} created (skipping the available wait per --no-wait)`
         );
-        // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it
-        // (a custom resource calling a service through the endpoint).
         const id = endpointId;
         deferReadiness(logicalId, resourceType, id, (signal) =>
           this.waitForSettled(id, logicalId, mask, signal)
@@ -372,7 +321,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     }
   }
 
-  /** The endpoint `DescribeVpcEndpoints` reports, or `undefined` when EC2 holds no such id. */
   private async describe(endpointId: string): Promise<VpcEndpoint | undefined> {
     try {
       const response = await this.ec2Client.send(
@@ -386,12 +334,8 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
   }
 
   /**
-   * Poll until the endpoint is `available` (or `pendingAcceptance`, which only
-   * the service owner can end). The first read is one interval in: right after
-   * `ModifyVpcEndpoint` an immediate read can still report the `available` the
-   * change is about to leave. An id EC2 does not list yet, a throttle or a 5xx
-   * keeps polling; a `failed` / `rejected` / `expired` / `partial` / deleting
-   * endpoint fails the deploy, as does the deadline.
+   * The first read is one interval in: right after ModifyVpcEndpoint it can still report the old
+   * `available`.
    */
   private async waitForSettled(
     endpointId: string,
@@ -400,7 +344,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     signal?: AbortSignal
   ): Promise<VpcEndpoint> {
     const { pollIntervalMs, timeoutMs } = this.endpointWait;
-    // A deferred wait the deploy aborts (go-to-k/cdkd#6940) stops at its next sleep.
     const sleep = (ms: number): Promise<void> =>
       abortableSleep(this.endpointWait.sleep, ms, signal);
     const deadline = Date.now() + halfTimeoutWaitCapMs(VPC_ENDPOINT_TYPE, timeoutMs);
@@ -423,8 +366,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
         const verdict = endpointWaitVerdict(last);
         if (verdict === 'settled' && last !== undefined) return last;
         if (verdict === 'failed') {
-          // go-to-k/cdkd#7864: AWS's LastError to debug, its code into the
-          // message (#2319).
           const reason = describeAwsStatusReason(
             { code: last?.LastError?.Code, message: last?.LastError?.Message },
             ''
@@ -480,10 +421,8 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     );
     const mask = maskerOrIdentity(context?.maskSecrets);
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-    // A create-only change reaches update() only from `cdkd drift --revert`
-    // (the diff replaces the endpoint otherwise): refused, never a no-op. An
-    // absent VpcEndpointType is CloudFormation's `Gateway`, which the drift
-    // readback spells out.
+    // Create-only changes reach update() only via drift --revert: refuse them. An absent
+    // VpcEndpointType means Gateway.
     const changedCreateOnly = createOnlyChange(properties, previousProperties);
     if (changedCreateOnly !== undefined) {
       throw new ResourceUpdateNotSupportedError(
@@ -492,9 +431,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
         `${changedCreateOnly} cannot change in place; re-deploy with ${deployReplaceCommand()}`
       );
     }
-    // A state-borne desired bag (a rollback replay, a drift revert) cannot be
-    // fixed in the template, so a malformed value there keeps the previous
-    // one and is warned about; from a template it is refused.
     const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
     const kept: string[] = [];
     const unusable = (key: string, what: string): void => {
@@ -514,14 +450,12 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
         (live ??= await this.describe(physicalId));
       for (const [key, addKey, removeKey] of ID_LISTS) {
         const desired = readIdList(properties[key]);
-        // A malformed desired list read as empty would remove every id: it is
-        // refused on every path (go-to-k/cdkd#3948).
+        // A malformed list read as empty would remove every id, so refuse it on every path.
         if (desired.kind === 'malformed') {
           throw this.vpcEndpointRefusal(logicalId, `${key} must be a list of ids`, physicalId);
         }
         let recorded: IdListRead = readIdList(previousProperties[key]);
         if (recorded.kind === 'malformed') {
-          // An unreadable record only misses removals: the live list stands in.
           const endpoint = await liveRead();
           const liveIds =
             key === 'SecurityGroupIds'
@@ -551,7 +485,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
           modifying = true;
         }
       } else if (previousPolicy.kind !== 'absent') {
-        // CloudFormation's removal: back to the full-access default policy.
         modify.ResetPolicy = true;
         modifying = true;
       }
@@ -561,9 +494,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
       if (privateDns.kind === 'malformed') {
         unusable('PrivateDnsEnabled', 'is not a boolean');
       } else if (privateDns.kind === 'usable') {
-        // An undeclared recorded side says nothing about the live flag: a
-        // template removal keeps it (go-to-k/cdkd#7538), so the live endpoint
-        // decides whether the declared value is a change.
         const had =
           previousPrivateDns.kind === 'usable'
             ? previousPrivateDns.value
@@ -573,8 +503,8 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
           modifying = true;
         }
       } else {
-        // go-to-k/cdkd#7538: CloudFormation keeps the live flag on a removal;
-        // only a rollback revert puts back the pre-deploy reading.
+        // CloudFormation keeps the live PrivateDnsEnabled on removal; only a rollback revert
+        // restores the earlier reading.
         const restored = restoredPrivateDns(
           previousProperties,
           context?.replayingState === true
@@ -636,24 +566,18 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
         );
       }
 
-      // `ModifyVpcEndpoint` returns the endpoint to `pending`: an ordinary
-      // deploy waits for `available` again, as CloudFormation does.
       const noWait = process.env['CDKD_NO_WAIT'] === 'true';
       const endpoint =
         modifying && !noWait
           ? await this.waitForSettled(physicalId, logicalId, mask)
           : await this.describe(physicalId);
-      // go-to-k/cdkd#6940: the modify's skipped `available` wait, run later if
-      // the deploy needs it (a Fn::GetAtt of its network attributes, or a
-      // custom resource upstream-linked to it).
       if (modifying && noWait) {
         deferReadiness(logicalId, resourceType, physicalId, (signal) =>
           this.waitForSettled(physicalId, logicalId, mask, signal)
         );
       }
-      // Under --no-wait the one read right after `ModifyVpcEndpoint` can still
-      // report the `available` the change is leaving, with the old interfaces:
-      // never recorded as settled, so a GetAtt reads the endpoint live.
+      // Under --no-wait this read can still show the pre-modify `available` and old interfaces, so
+      // never record it as settled.
       const settled = !(modifying && noWait) && endpointWaitVerdict(endpoint) === 'settled';
 
       let effectiveProperties: Record<string, unknown> | undefined;
@@ -730,8 +654,8 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
         ? markNotGone(thrown)
         : thrown;
     }
-    // A refusal comes back as an `Unsuccessful` item, not an exception. Its
-    // message can name the account, so only its code reaches the error.
+    // Refusals arrive as Unsuccessful items, not exceptions; the message can name the account, so
+    // only the code reaches the error.
     const refused =
       response.Unsuccessful?.find((u) => u.ResourceId === physicalId) ?? response.Unsuccessful?.[0];
     if (refused !== undefined) {
@@ -754,10 +678,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
       throw code?.includes('NotFound') === true ? markNotGone(thrown) : thrown;
     }
 
-    // Waited in every mode, `--no-wait` included: until the endpoint is gone
-    // its network interfaces hold its subnets and security groups, so their
-    // deletes, and the VPC's, fail with DependencyViolation. CloudFormation's
-    // delete handler also waits (it holds ec2:DescribeVpcEndpoints).
     let lastError: VpcEndpoint['LastError'];
     await waitForGoneAfterDelete({
       what: `VPC endpoint ${physicalId}`,
@@ -773,8 +693,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
         'AWS finishes the delete on its side; until it does, its network interfaces keep its subnets and security groups from being deleted.',
       failedStatus: (status) => {
         if (status !== 'failed') return undefined;
-        // go-to-k/cdkd#7864: the pointer below names AWS's LastError, so
-        // debug must carry it.
         const reason = describeAwsStatusReason(
           { code: lastError?.Code, message: lastError?.Message },
           ''
@@ -815,7 +733,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     return vpcEndpointAttributes(endpoint, physicalId, true)[attributeName];
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return READBACK_KEYS;
   }
@@ -834,10 +751,7 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     return readbackVpcEndpoint(endpoint, properties);
   }
 
-  /**
-   * go-to-k/cdkd#7977: whether EC2 holds no endpoint under `physicalId`. `deleted`
-   * is terminal (EC2 lists it a while after the delete); `deleting` still exists.
-   */
+  /** `deleted` is terminal (EC2 lists it for a while); `deleting` still exists. */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -864,11 +778,6 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * Adopt an existing endpoint: override-only, like the other EC2 types. An
-   * endpoint has no name, so only `--resource <logicalId>=<vpce-id>` names one;
-   * the id is verified against `DescribeVpcEndpoints`.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (!input.knownPhysicalId) return null;
     const endpoint = await this.describe(input.knownPhysicalId);

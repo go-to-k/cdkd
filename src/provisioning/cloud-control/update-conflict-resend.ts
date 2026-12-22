@@ -11,7 +11,7 @@ import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 
 /**
- * Re-sending the same patch is safe: applied parts are no-ops. Deploy updates only; the rollback
+ * Re-sending the same patch is safe: applied parts are no-ops. Deploy updates only; rollback
  * revert has its own re-send.
  */
 export const CONFLICT_RESEND_DELAYS_MS: readonly number[] = [30_000, 60_000, 60_000, 60_000];
@@ -40,7 +40,6 @@ export async function resendUpdateOnConflict<T>(
   options: ConflictResendOptions
 ): Promise<T> {
   let since: number | undefined;
-  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the conflict it waited out.
   let lastRefusal: unknown;
   for (let resend = 0; ; resend++) {
     throwIfDeadlineExpired(lastRefusal);

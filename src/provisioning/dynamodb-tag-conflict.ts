@@ -6,10 +6,8 @@ import {
 } from '../deployment/resource-deadline.js';
 import { startInterruptWatch } from './interrupt-watch.js';
 
-// #8354: ACTIVE covers neither the last tag write nor its propagation. AWS
-// rejects another tag change with LimitExceeded and deletion with ResourceInUse.
-// Quotas and unrelated table changes share those names. Retry only the specific
-// refusal, never a request whose outcome is ambiguous.
+// ACTIVE does not cover tag propagation, and quotas share these error names: retry only the
+// specific refusal, never an ambiguous outcome.
 function tableTagsBusy(error: unknown): error is Error {
   return (
     error instanceof Error &&
@@ -18,8 +16,7 @@ function tableTagsBusy(error: unknown): error is Error {
   );
 }
 
-/** A refused request has not landed. Re-send just that request, never a
- * preceding successful tag write or a delete that AWS already accepted. */
+/** Re-send only the refused request, never an earlier successful tag write or an accepted delete. */
 export async function sendAfterTableTags(
   send: () => Promise<unknown>,
   warn: (message: string) => void,
@@ -27,9 +24,7 @@ export async function sendAfterTableTags(
   beforeResend?: () => Promise<void>,
   onConflict?: (error: Error) => void
 ): Promise<void> {
-  // Keep the ordinary path free of timers, watches and extra AWS calls.
   let watch: ReturnType<typeof startInterruptWatch> | undefined;
-  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it waited out.
   let lastRefusal: unknown;
   try {
     for (let retry = 0; ; retry++) {
@@ -43,7 +38,6 @@ export async function sendAfterTableTags(
         onConflict?.(error);
         // Stop the outer deploy/rollback retry from replaying accepted writes.
         if (retry >= 32) throw markNonRetryable(error);
-        // At most 841 seconds of backoff even without a resource deadline.
         const delay = Math.min(2 ** retry, 30) * 1000;
         const available = () =>
           Math.min(remainingMs?.() ?? Infinity, enclosingDeadlineRemainingMs());

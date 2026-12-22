@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "generatedAt": "2026-12-22T11:59:12.550Z",
   "summary": {
-    "tier1Count": 153,
-    "tier2Count": 1716,
+    "tier1Count": 154,
+    "tier2Count": 1715,
     "tier3Count": 324,
     "totalCount": 2193
   },
@@ -65,6 +65,7 @@
     "AWS::EC2::Subnet",
     "AWS::EC2::SubnetNetworkAclAssociation",
     "AWS::EC2::SubnetRouteTableAssociation",
+    "AWS::EC2::TransitGatewayMeteringPolicy",
     "AWS::EC2::VPC",
     "AWS::EC2::VPCEndpoint",
     "AWS::EC2::VPCGatewayAttachment",
@@ -787,7 +788,6 @@
     "AWS::EC2::TransitGatewayAttachmentNatConfiguration",
     "AWS::EC2::TransitGatewayConnect",
     "AWS::EC2::TransitGatewayConnectPeer",
-    "AWS::EC2::TransitGatewayMeteringPolicy",
     "AWS::EC2::TransitGatewayMeteringPolicyEntry",
     "AWS::EC2::TransitGatewayMulticastDomain",
     "AWS::EC2::TransitGatewayMulticastDomainAssociation",

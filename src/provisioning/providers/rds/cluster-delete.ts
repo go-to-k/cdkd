@@ -392,7 +392,7 @@ export function wrapGlobalClusterDetachError(
 }
 
 /**
- * Detach is irreversible, so refuse a protected cluster before it on delete; an update's detach
+ * Detach is irreversible, so on delete refuse a protected cluster first; an update's detach
  * ignores protection.
  */
 export async function detachFromGlobalCluster(

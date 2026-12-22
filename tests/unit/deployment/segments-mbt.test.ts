@@ -24,6 +24,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type fc from 'fast-check';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { isInterruptWatchSigintListener } from '../../../src/provisioning/interrupt-watch.js';
 import { runCommands, runWorld, type Cmd, type Scenario, type Traits, type World } from './_traits-harness.js';
 import { logger } from './_traits-hooks.js';
 import { loadTraces, traceTitle, VOCABULARY, type TlaState, type Trace } from './_mbt.js';
@@ -279,7 +280,9 @@ async function replay(trace: Trace): Promise<World> {
               if (want[next] === what) next++;
               if (next === want.length) {
                 onEffect = undefined;
-                (process.listeners('SIGINT').at(-1) as () => void)();
+                (
+            process.listeners('SIGINT').filter((l) => !isInterruptWatchSigintListener(l)).at(-1) as () => void
+          )();
               }
             }
           : undefined;

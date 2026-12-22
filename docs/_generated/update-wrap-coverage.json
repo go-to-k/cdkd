@@ -1,7 +1,7 @@
 {
   "summary": {
-    "classifiedCount": 111,
-    "wrapped": 103,
+    "classifiedCount": 112,
+    "wrapped": 104,
     "noAws": 8,
     "gap": 0,
     "unguardedWrap": 0,
@@ -228,6 +228,14 @@
     {
       "file": "ec2-provider.ts",
       "className": "EC2Provider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "ec2-transit-gateway-metering-policy-provider.ts",
+      "className": "EC2TransitGatewayMeteringPolicyProvider",
       "bucket": "wrapped",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],

@@ -43,18 +43,11 @@ import { healBeforeConstructing } from './getatt-heal.js';
 import { noteAttributeSecrecy } from './getatt.js';
 import { deadlineSleep, rethrowIfDeadlineStopped } from '../resource-deadline.js';
 
-/**
- * What a `constructAttribute` helper returns when none of its types matched,
- * so the caller tries the next group and finally the physical-id fallback.
- */
 export const NOT_CONSTRUCTED: unique symbol = Symbol('NOT_CONSTRUCTED');
 
 /**
- * `constructAttribute`'s per-type handlers for AWS::DynamoDB::Table through AWS::Kinesis::Stream, moved
- * verbatim and in order (issue #4337). Returns {@link NOT_CONSTRUCTED} when none
- * matched. Keep the `constructAttributeFor*` name and the `getatt-construct-*.ts`
- * file name: `scripts/gen-sdk-attr-coverage.ts` finds the handlers by both and
- * credits an attribute only for an explicit arm (a `case` that answers a value).
+ * Keep the `constructAttributeFor*` and `getatt-construct-*.ts` names: gen-sdk-attr-coverage.ts
+ * finds handlers by them; only explicit arms count.
  */
 export async function constructAttributeForCoreTypes(
   resolver: IntrinsicFunctionResolver,
@@ -68,15 +61,11 @@ export async function constructAttributeForCoreTypes(
   partition: string,
   region: string
 ): Promise<unknown> {
-  // DynamoDB Table / GlobalTable (CDK TableV2 synthesizes as AWS::DynamoDB::GlobalTable; ARN format is identical)
   if (resourceType === 'AWS::DynamoDB::Table' || resourceType === 'AWS::DynamoDB::GlobalTable') {
     switch (attributeName) {
       case 'Arn':
         return `arn:${partition}:dynamodb:${region}:${accountId}:table/${physicalId}`;
       case 'StreamArn':
-        // Not buildable from the table name. Heal first (issue #3627): a
-        // record imported before `import()` read it back lacks it, and
-        // answering here never reached the #1852 re-read.
         healBeforeConstructing(resolver, context);
         refuseUnconstructibleAttribute(resolver, {
           logicalId,
@@ -84,8 +73,6 @@ export async function constructAttributeForCoreTypes(
           resourceType,
           context,
           why: 'cdkd cannot build it from the table name',
-          // The commonest way here is a table with no StreamSpecification:
-          // it has no stream, so no re-read or re-import can produce one.
           remedyWhenHealCompleted:
             'A table with no StreamSpecification has no stream, and CloudFormation cannot ' +
             'return a StreamArn for it either: add a StreamSpecification to the table. If ' +
@@ -104,7 +91,6 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // S3 Bucket
   if (resourceType === 'AWS::S3::Bucket') {
     switch (attributeName) {
       case 'Arn':
@@ -129,17 +115,12 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // IAM Role
   if (resourceType === 'AWS::IAM::Role') {
     switch (attributeName) {
       case 'Arn':
-        // The built ARN drops a non-`/` `Path`, so a record lacking `Arn` (one
-        // imported before `import()` read it back) is re-read first; the
-        // construction stays the answer when there is no heal (issue #3627).
         healBeforeConstructing(resolver, context);
         return `arn:${partition}:iam::${accountId}:role/${physicalId}`;
       case 'RoleId':
-        // Not buildable from the role name: heal first (issue #3627).
         healBeforeConstructing(resolver, context);
         refuseUnconstructibleAttribute(resolver, {
           logicalId,
@@ -160,16 +141,6 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // VPC endpoint (go-to-k/cdkd#6939). The physical id is the endpoint id. A
-  // `--no-wait` update records no `DnsEntries` / `NetworkInterfaceIds` while
-  // `ModifyVpcEndpoint` has the endpoint `pending` (its interfaces are still
-  // moving), so either is read live here and, while the endpoint is
-  // `pending`, WAITED for through the deploy's deferred readiness of the
-  // endpoint (go-to-k/cdkd#6940: one shared wait, bounded, Ctrl-C aware;
-  // the provider's --no-wait create and modify defer it): only a REFERENCED value
-  // pays for the wait. `CreationTimestamp` is read live without one. Nothing
-  // is ever answered with the endpoint id: a read that leaves no value is
-  // refused.
   if (resourceType === 'AWS::EC2::VPCEndpoint') {
     if (attributeName === 'Id') return physicalId;
     if (
@@ -213,8 +184,6 @@ export async function constructAttributeForCoreTypes(
           await ready;
           observed = await read();
         } else {
-          // Not left pending by THIS deploy (an earlier --no-wait deploy's
-          // modify): the bounded live wait, as the NAT / Connect arms do.
           const watch = startInterruptWatch(`VPC endpoint ${logicalId} attribute wait`);
           try {
             for (let poll = 0; poll < vpcEndpointAttributeWait.polls && pending(observed); poll++) {
@@ -266,19 +235,13 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // EC2 VPC - dynamic attributes (IPv6 CIDR requires DescribeVpcs after VPCCidrBlock association)
   if (resourceType === 'AWS::EC2::VPC') {
     switch (attributeName) {
       case 'VpcId':
         return physicalId;
       case 'CidrBlock':
-        // Served out of the PERSISTED record, so it takes the note
-        // (go-to-k/cdkd#2936). The operand that answers here is in practice
-        // `properties`: `resolveGetAtt`'s flat lookup serves a PRESENT
-        // `attributes.CidrBlock` first, with its own note. A whole-leaf
-        // mask-only needle can still put `***` in `properties`, and served
-        // unnoted it reaches the consumer's property with nothing recorded
-        // for `refuseRedactedAttributeReads` to refuse.
+        // noteAttributeSecrecy: `properties` can hold a masked `***` that must be recorded before
+        // it reaches a consumer.
         return noteAttributeSecrecy(
           resolver,
           logicalId,
@@ -287,28 +250,11 @@ export async function constructAttributeForCoreTypes(
           context
         );
       case 'Ipv6CidrBlocks': {
-        // Must fetch dynamically - IPv6 CIDR is added by VPCCidrBlock resource after VPC creation.
-        // After CC API reports VPCCidrBlock CREATE success, the CIDR may still be in
-        // 'associating' state. Retry up to 30s waiting for 'associated'.
+        // The IPv6 CIDR may still be `associating` after VPCCidrBlock CREATE succeeds, so wait for
+        // `associated`.
         try {
-          // Region-sensitive for the same reason as the `DescribeInstances`
-          // / `DescribeLaunchTemplates` siblings below: a VPC id only
-          // resolves in its own region, and a foreign-region client answers
-          // `InvalidVpcID.NotFound`, which lands in the catch below and
-          // degrades to an EMPTY list — a downstream `Fn::Select` on it then
-          // fails, or a list-valued property ships empty. Routed through
-          // `clientsForRegion` (issue #1994) rather than built here: the
-          // per-call construction leaked one client + socket pool per
-          // lookup and read `resolverRegion`, whose `AWS_REGION` /
-          // `us-east-1` substitution is the FAIL-OPEN shape issue #1957
-          // removed from the dynamic-reference lookups.
           const ec2 = resolver.clients.clientsForRegion(resolver.explicitRegion).ec2;
           const maxAttempts = 15;
-          // Through the builder (issue #3479): the id is read off the STATE
-          // RECORD, which is not always AWS-assigned (`cdkd import --resource
-          // <id>=<physicalId>`, a record another binary or a hand edit
-          // wrote), so being an id answers the secret question, not the
-          // control-character one. Bound once for the five renders below.
           const loggedId = logOperand(
             resolver,
             displayPhysicalId(resourceType, physicalId),
@@ -327,16 +273,13 @@ export async function constructAttributeForCoreTypes(
               );
               return blocks;
             }
-            // Check if there are any associating CIDRs — if so, wait and retry
             const associating = associations.filter(
               (a) => a.Ipv6CidrBlockState?.State === 'associating'
             );
             if (associating.length === 0) {
-              // No IPv6 CIDRs at all
               resolver.logger.debug(`No IPv6 CIDR associations found for VPC ${loggedId}`);
               return [];
             }
-            // not-in-class(attempt): this loop's own counter, incremented by the `for` header — no template value can reach it.
             resolver.logger.debug(
               `VPC ${loggedId} IPv6 CIDR still associating (attempt ${attempt}/${maxAttempts}), waiting...`
             );
@@ -347,13 +290,8 @@ export async function constructAttributeForCoreTypes(
           );
           return [];
         } catch (error) {
-          // go-to-k/cdkd#8837: a wait the deadline stopped is not "no blocks".
           rethrowIfDeadlineStopped(error);
-          // The SDK message through the builder too: EC2's
-          // `InvalidVpcID.NotFound` ECHOES the requested id, so sanitizing
-          // only the id above would leave its copy in the message raw.
-          // Rebuilt here rather than reusing `loggedId`, which the `try`
-          // scopes away.
+          // EC2's NotFound message echoes the requested id, so sanitize the error message too.
           resolver.logger.warn(
             `Failed to fetch VPC Ipv6CidrBlocks for ${logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' })}: ${logOperand(resolver, describeAwsFailure(error).detail, context, { render: 'plain' })}`
           );
@@ -361,23 +299,8 @@ export async function constructAttributeForCoreTypes(
         }
       }
       case 'DefaultSecurityGroup': {
-        // Reached only when the record OMITS the key: `resolveGetAtt`'s flat
-        // lookup serves any present value first, `''` included.
-        // `EC2Provider.createVpc` records the group id from a post-create
-        // `DescribeSecurityGroups`, and omits the key when that read failed
-        // (issue #3077), so this arm re-reads the same thing the provider
-        // could not. It used to answer `attributes.DefaultSecurityGroup ||
-        // physicalId` — the VPC id in a security-group position, with no
-        // warning (issue #3096). A `vpc-...` can never satisfy an `sg-...`
-        // slot, so a read that fails or finds nothing REFUSES instead;
-        // unmarked, because the read can succeed on a retry.
-        // The id goes into an EC2 FILTER value, and filters read `*` / `?`
-        // as wildcards: a state record holding `vpc-*` would match every
-        // VPC and serve another VPC's default group (#3096 security round).
-        // Refused BEFORE the cache read AND the describe (the cache is keyed
-        // by this id), and marked: the verdict is read off the persisted
-        // record, which no retry rewrites, and the message interpolates the
-        // logical id (#1838).
+        // `*`/`?` are wildcards in EC2 filters: `vpc-*` would return another VPC's default group,
+        // so check the id shape first.
         if (!/^vpc-[0-9a-f]+$/.test(physicalId)) {
           throw markNonRetryable(
             new IntrinsicResolutionRefusalError(
@@ -429,12 +352,7 @@ export async function constructAttributeForCoreTypes(
         });
       }
       case 'DefaultNetworkAcl': {
-        // go-to-k/cdkd#6232: the `DefaultSecurityGroup` arm's twin. Reached
-        // only when the record omits the key (`EC2Provider.createVpc` records
-        // it from the same filtered read, absent when that read failed, and a
-        // record written before #6232 lacks it). It used to fall back to the
-        // VPC id with a warning. The id goes into an EC2 filter, hence the
-        // same wildcard guard as above.
+        // The id goes into an EC2 filter where `*`/`?` are wildcards, so check its shape first.
         if (!/^vpc-[0-9a-f]+$/.test(physicalId)) {
           throw markNonRetryable(
             new IntrinsicResolutionRefusalError(
@@ -481,12 +399,6 @@ export async function constructAttributeForCoreTypes(
         });
       }
       case 'CidrBlockAssociations': {
-        // go-to-k/cdkd#6232: a LIST of association ids, which a
-        // `VPCCidrBlock` sibling grows after the VPC is created, so it is read
-        // live like `Ipv6CidrBlocks` (`isAlwaysLiveAttribute` skips a recorded
-        // copy). The physical-id fallback handed `Fn::Select` the VPC id as a
-        // string. A disassociated or failed association is left out, as the
-        // `Ipv6CidrBlocks` arm leaves out an unassociated block.
         let associationIds: string[] | undefined;
         let vpcFound = false;
         try {
@@ -548,17 +460,12 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // IAM ManagedPolicy
   if (resourceType === 'AWS::IAM::ManagedPolicy') {
     switch (attributeName) {
       case 'PolicyArn':
         return physicalId;
       case 'PolicyId':
       case 'DefaultVersionId':
-        // go-to-k/cdkd#6232: the provider records both from IAM's response;
-        // a record written before that lacks them, so heal first. Neither
-        // can be built from the ARN, so the physical-id fallback (the ARN,
-        // with a warning) it used to take is refused.
         healBeforeConstructing(resolver, context);
         refuseUnconstructibleAttribute(resolver, {
           logicalId,
@@ -579,15 +486,11 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // IAM Policy
   if (resourceType === 'AWS::IAM::Policy') {
     switch (attributeName) {
       case 'Arn':
         return `arn:${partition}:iam::${accountId}:policy/${physicalId}`;
       case 'PolicyId':
-        // Not an attribute of this type: the CloudFormation schema's only
-        // read-only property is `Id`, so CloudFormation rejects this
-        // Fn::GetAtt at template validation.
         refuseUndefinedAttribute(resolver, {
           logicalId,
           attributeName,
@@ -607,11 +510,9 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // IAM User
   if (resourceType === 'AWS::IAM::User') {
     switch (attributeName) {
       case 'Arn':
-        // Path-less construction; heal first (issue #3627), as for the Role.
         healBeforeConstructing(resolver, context);
         return `arn:${partition}:iam::${accountId}:user/${physicalId}`;
       default:
@@ -626,11 +527,9 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // IAM Group
   if (resourceType === 'AWS::IAM::Group') {
     switch (attributeName) {
       case 'Arn':
-        // Path-less construction; heal first (issue #3627), as for the Role.
         healBeforeConstructing(resolver, context);
         return `arn:${partition}:iam::${accountId}:group/${physicalId}`;
       default:
@@ -645,11 +544,9 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // IAM InstanceProfile
   if (resourceType === 'AWS::IAM::InstanceProfile') {
     switch (attributeName) {
       case 'Arn':
-        // Path-less construction; heal first (issue #3627), as for the Role.
         healBeforeConstructing(resolver, context);
         return `arn:${partition}:iam::${accountId}:instance-profile/${physicalId}`;
       default:
@@ -664,7 +561,6 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // KMS Key
   if (resourceType === 'AWS::KMS::Key') {
     switch (attributeName) {
       case 'Arn':
@@ -683,14 +579,11 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // Cognito UserPool
   if (resourceType === 'AWS::Cognito::UserPool') {
     switch (attributeName) {
       case 'Arn':
         return `arn:${partition}:cognito-idp:${region}:${accountId}:userpool/${physicalId}`;
       case 'UserPoolId':
-        // The physical id IS the user pool id — a known-correct fallback,
-        // so it must not route through the unknown-attribute guard.
         return physicalId;
       default:
         return guardedPhysicalIdFallback(
@@ -704,7 +597,6 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // Kinesis Stream
   if (resourceType === 'AWS::Kinesis::Stream') {
     switch (attributeName) {
       case 'Arn':
@@ -721,11 +613,6 @@ export async function constructAttributeForCoreTypes(
     }
   }
 
-  // Route 53 HostedZone `HostedZoneFeatures.ChangeHistory` (go-to-k/cdkd#7822):
-  // the record holds only `Id` / `NameServers`, and the struct changes after
-  // the create (a tier change), so it is read live on every deploy
-  // (`isAlwaysLiveAttribute`) through the provider's own read. Every other
-  // attribute keeps the existing path below (the physical-id fallback).
   if (
     resourceType === 'AWS::Route53::HostedZone' &&
     attributeName === HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE
@@ -759,11 +646,7 @@ export async function constructAttributeForCoreTypes(
     );
   }
 
-  // ELBv2 TargetGroup `LoadBalancerArns` (go-to-k/cdkd#8021): a Listener /
-  // ListenerRule attaches the load balancer after the group's create, so the
-  // attribute is read live on every resolution (`isAlwaysLiveAttribute`).
-  // A failed or empty-handed read is REFUSED, never answered from a stale
-  // record or as an empty list it did not observe.
+  // Refuse a failed read; never answer a stale record or an empty list that was not observed.
   if (
     resourceType === 'AWS::ElasticLoadBalancingV2::TargetGroup' &&
     attributeName === 'LoadBalancerArns'
@@ -778,8 +661,6 @@ export async function constructAttributeForCoreTypes(
         observed,
         remedy,
       });
-    // The id goes to AWS as a TargetGroupArns member: a record whose physical
-    // id is not a target group ARN names nothing to read.
     if (!/^arn:[a-z-]+:elasticloadbalancing:[^:]+:\d{12}:targetgroup\//.test(physicalId)) {
       return refuse(
         "the state record's physical id is not a target group ARN",
@@ -788,8 +669,6 @@ export async function constructAttributeForCoreTypes(
     }
     let loadBalancerArns: string[] | undefined;
     try {
-      // Region-sensitive: a target group ARN only resolves in its own region,
-      // which `elbv2Client` takes from `clientsForRegion(explicitRegion)`.
       loadBalancerArns = await readTargetGroupLoadBalancerArns(
         await resolver.clients.elbv2Client(),
         physicalId
@@ -809,13 +688,6 @@ export async function constructAttributeForCoreTypes(
   return NOT_CONSTRUCTED;
 }
 
-/**
- * How long `Fn::GetAtt [<EC2::VPCEndpoint>, DnsEntries | NetworkInterfaceIds]`
- * waits for a `pending` endpoint this deploy did not leave pending
- * (go-to-k/cdkd#6939; one this deploy left pending waits through its deferred
- * readiness, go-to-k/cdkd#6940): 10 minutes in 3 s polls, against the 30-60 s
- * an Interface endpoint measured. A mutable seam so tests do not sleep.
- */
 export const vpcEndpointAttributeWait = {
   polls: 200,
   delayMs: 3_000,

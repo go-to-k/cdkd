@@ -90,7 +90,7 @@ function createRetention(
   // Number() accepts.
   const rawRetention = properties['RetentionInDays'];
   let retentionInDays = toCfnInteger(rawRetention);
-  // On a state replay, forward a positive Number() reading: such records were sent that way, and
+  // On a state replay forward a positive Number() reading: such records were sent that way, and
   // skipping it silently drops retention.
   if (!isAbsentRetention(rawRetention, false)) {
     try {
@@ -156,8 +156,8 @@ export async function create(
       createParams.tags = Object.fromEntries(desiredTags.map((t) => [t.Key, t.Value]));
     }
 
-    // Clean up only a group this create made: deleting a pre-existing one destroys its logs.
-    // Refuse a taken name unless it is the licensed holder or this create's own.
+    // Clean up only a group this create made (deleting another destroys its logs). Refuse a taken
+    // name unless licensed holder or own create.
     let createdNewLogGroup = false;
     const carried = createLogGroupLatch.take(logicalId);
     const attemptStartMs = Date.now();
@@ -254,7 +254,6 @@ export async function create(
     } catch (innerError) {
       if (createdNewLogGroup) {
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
             await this.logsClient.send(new DeleteLogGroupCommand({ logGroupName }));
             leftBehind = false;

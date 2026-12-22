@@ -2,7 +2,7 @@ import { pasteableCommand } from './pasteable-command.js';
 import {
   beginCommandInterruptScope,
   endCommandInterruptScope,
-  interruptWatchListenerCount,
+  isInterruptWatchSigintListener,
 } from '../provisioning/interrupt-watch.js';
 
 /** These listeners must never exit, and do not count as a graceful owner. */
@@ -32,7 +32,7 @@ export function forwardSigtermToSigint(): () => void {
 
 function installSigtermForwarder(): () => void {
   const handler = (): void => {
-    if (process.listenerCount('SIGINT') === 0) {
+    if (process.listeners('SIGINT').every((l) => isInterruptWatchSigintListener(l))) {
       // Lock-taking commands must register SIGINT before acquiring the lock, so this exit never
       // strands one.
       process.exit(143);
@@ -70,12 +70,14 @@ export function watchCommandInterrupt(opts: { command: string }): CommandInterru
    * the signal.
    */
   function gracefulOwnerArmed(): boolean {
-    const others = process
+    return process
       .listeners('SIGINT')
-      .filter(
-        (l) => l !== handler && !postCleanupListeners.has(l as (...args: unknown[]) => void)
-      ).length;
-    return others - interruptWatchListenerCount() > 0;
+      .some(
+        (l) =>
+          l !== handler &&
+          !postCleanupListeners.has(l as (...args: unknown[]) => void) &&
+          !isInterruptWatchSigintListener(l)
+      );
   }
 
   const handler = (): void => {

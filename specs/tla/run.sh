@@ -141,6 +141,9 @@ BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-reca
 CI_CONFIGS="$CI_CONFIGS wiring-lifetime/W"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-prefix:MountedImpliesExists wiring-lifetime/W-order-prefix:MountedImpliesExists wiring-lifetime/W-keep-prefix:MountedImpliesExists"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-fwd-prefix:MountedImpliesExists wiring-lifetime/W-notice-prefix:NamedBeforeEnd"
+# interrupt-latch/CdkdInterruptLatch.tla (#8860: the shared SIGINT handler armed at scope entry; L-prefix: armed at the first watch).
+CI_CONFIGS="$CI_CONFIGS interrupt-latch/L"
+BUG_CONFIGS="$BUG_CONFIGS interrupt-latch/L-prefix:LateWatchInterrupted"
 # arming-identity/CdkdArmingIdentity.tla (#8463, #8477 on Cloud Control; A-window: the assumption off).
 CI_CONFIGS="$CI_CONFIGS arming-identity/A arming-identity/A-cc"
 BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-identity/A-reread-prefix:ArmsOnlyDetected arming-identity/A-mappings-prefix:ArmsOnlyDetected arming-identity/A-window:ArmsOnlyDetected arming-identity/A-cc-prefix:ArmsOnlyDetected arming-identity/A-cc-flipped-prefix:ArmsOnlyDetected"
@@ -201,6 +204,7 @@ module_for() {
     orphan-reader) echo CdkdOrphanReader.tla ;;
     run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;
     wiring-lifetime) echo CdkdWiringLifetime.tla ;;
+    interrupt-latch) echo CdkdInterruptLatch.tla ;;
     arming-identity) echo CdkdArmingIdentity.tla ;;
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;

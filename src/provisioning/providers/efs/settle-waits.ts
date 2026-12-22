@@ -16,11 +16,6 @@ import {
 } from '../../../deployment/resource-deadline.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
-/**
- * Failures the wait itself decides (terminal status, poll cap, deadline) are non-retryable: a
- * retry would send the write again.
- */
-
 export interface EfsSettleWaitOptions {
   readonly pollMs?: number;
   readonly maxPolls?: number;
@@ -30,6 +25,8 @@ export const EFS_SETTLE_POLL_MS = 1000;
 export const EFS_SETTLE_POLLS = 300;
 export const EFS_STALE_READ_GRACE_POLLS = 5;
 
+// Failures the wait itself decides (terminal status, poll cap, deadline) are non-retryable: a
+// retry would send the write again.
 async function pollUntilSettled<T>(
   what: string,
   log: MaskedLogSinks,

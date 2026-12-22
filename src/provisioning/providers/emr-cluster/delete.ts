@@ -165,7 +165,7 @@ export async function describeForPoll(
     return response.Cluster;
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
-    // Use `.detail`, not `.summary`: the substring test below matches AWS's own wording.
+    // Use `.detail`, not `.summary`: the substring test matches AWS's own wording.
     const msg = describeAwsFailure(error).detail;
     const transient =
       name === 'ThrottlingException' ||

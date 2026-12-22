@@ -373,6 +373,10 @@ export const MEMBER_RENAMES: Record<string, TypeRenames> = {
       AvailabilityZoneAddresses: ['AssociateNatGatewayAddressCommand'],
     },
   },
+  // go-to-k/cdkd#8878: an update diffs the list into the Add* and Remove* members.
+  'AWS::EC2::TransitGatewayMeteringPolicy': {
+    members: { MiddleboxAttachmentIds: ['AddMiddleboxAttachmentIds'] },
+  },
   // go-to-k/cdkd#6939: an update diffs each id list into ModifyVpcEndpoint's
   // Add* (and Remove*) members.
   'AWS::EC2::VPCEndpoint': {

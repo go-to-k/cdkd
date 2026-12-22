@@ -61,6 +61,7 @@ export const CREATE_SENDS: Readonly<Record<string, readonly string[]>> = {
   'AWS::EC2::SubnetNetworkAclAssociation': ['ReplaceNetworkAclAssociationCommand'],
   'AWS::EC2::SubnetRouteTableAssociation': ['AssociateRouteTableCommand'],
   'AWS::EC2::VPC': ['CreateVpcCommand', 'DeleteVpcCommand', 'ModifyVpcAttributeCommand'],
+  'AWS::EC2::TransitGatewayMeteringPolicy': ['CreateTransitGatewayMeteringPolicyCommand'],
   'AWS::EC2::VPCEndpoint': ['CreateVpcEndpointCommand'],
   'AWS::EC2::VPCGatewayAttachment': ['AttachInternetGatewayCommand', 'AttachVpnGatewayCommand'],
   'AWS::EC2::VPNGatewayRoutePropagation': ['EnableVgwRoutePropagationCommand'],

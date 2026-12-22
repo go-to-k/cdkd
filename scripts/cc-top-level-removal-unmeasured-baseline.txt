@@ -241,7 +241,6 @@ AWS::EC2::Route CarrierGatewayId CoreNetworkArn LocalGatewayId OdbNetworkArn
 AWS::EC2::SpotFleet Tags
 AWS::EC2::SqlHaStandbyDetectedInstance SqlServerCredentials
 AWS::EC2::TrafficMirrorSession OwnerId
-AWS::EC2::TransitGatewayMeteringPolicy MiddleboxAttachmentIds Tags
 AWS::EC2::TransitGatewayNetworkFunctionAttachment AvailabilityZoneIds AvailabilityZones
 AWS::EC2::VPCEndpointService PayerResponsibility PrivateDnsNameConfiguration
 AWS::EC2::VerifiedAccessEndpoint CidrOptions LoadBalancerOptions NetworkInterfaceOptions RdsOptions

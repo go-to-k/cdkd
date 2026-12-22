@@ -47,7 +47,7 @@ export function getCreateClient(this: KinesisStreamProvider): KinesisClient {
   return this.createClient;
 }
 
-/** `build` runs twice, so it must be a side-effect-free constructor call, with `error` as `cause`. */
+/** `build` runs twice: it must be a side-effect-free constructor call, with `error` as `cause`. */
 export function wrapCaughtError(
   this: KinesisStreamProvider,
   mask: MaskerFn,

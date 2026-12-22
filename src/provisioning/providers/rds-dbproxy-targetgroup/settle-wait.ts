@@ -17,8 +17,8 @@ import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 /**
- * UNUSED counts as settled (a resting state). Failures the wait itself decides are non-retryable:
- * a retry would register the targets again.
+ * UNUSED counts as settled. Failures the wait itself decides are non-retryable: a retry would
+ * register the targets again.
  */
 
 export interface ProxyTargetsWaitOptions {
@@ -159,7 +159,6 @@ export async function waitForProxyTargetsAvailable(
   );
 }
 
-/** More pages of DescribeDBProxyTargets than any target group returns. */
 const MAX_TARGET_PAGES = 100;
 
 async function readTargets(
@@ -170,9 +169,6 @@ async function readTargets(
   const out: DBProxyTarget[] = [];
   const seen = new Set<string>();
   let marker: string | undefined;
-  // Bounded on its own (go-to-k/cdkd#8837): a marker repeated, or more pages
-  // than a target group can hold, ends the read as unreadable. A deadline
-  // passed between pages ends it unread (`undefined`): the poll reports it.
   for (let page = 0; page < MAX_TARGET_PAGES; page++) {
     if (page > 0 && enclosingDeadlineRemainingMs() <= 0) return undefined;
     const response = await client.send(

@@ -117,8 +117,8 @@ export async function create(
 ): Promise<ResourceCreateResult> {
   if (this.opMask === undefined) {
     const sinks = createMaskedLogSinks(this.logger, context?.maskSecrets);
-    // Mask the derived name too: it only contains the BucketNamePrefix, so a secret too short for
-    // the masker's substring floor would print.
+    // Mask the derived name too: it only contains BucketNamePrefix, so a secret below the masker's
+    // substring floor would print.
     const prefix = properties['BucketNamePrefix'];
     const derivedName =
       typeof prefix === 'string' && prefix !== '' && bucketNameRefusal(properties) === undefined
@@ -210,8 +210,8 @@ export async function create(
     const createClient = await this.getCreateClient();
     ambiguousWindow = takeCreateBucketWindow(logicalId);
     const ownLeftover = takeOwnLeftoverBucket(logicalId);
-    // Decide before any send: a BucketAlreadyOwnedByYou answer moves the bucket's CreationDate.
-    // Never on replay: that bucket is the forward create's orphan.
+    // Decide before any send: BucketAlreadyOwnedByYou moves the bucket's CreationDate. Never on
+    // replay: that is the forward create's orphan.
     const adoptedOwnLeftover =
       explicitBucketName &&
       ownLeftover !== undefined &&
@@ -352,8 +352,8 @@ export async function create(
         windowSpent = true;
       }
 
-      // BucketAlreadyOwnedByYou is account-global: it also fires for our bucket in another region,
-      // so verify the region before adopting.
+      // BucketAlreadyOwnedByYou is account-global, firing for our bucket in another region too:
+      // verify the region before adopting.
       if (
         createError instanceof Error &&
         (createError.name === 'BucketAlreadyOwnedByYou' ||
@@ -448,7 +448,6 @@ export async function create(
     } catch (innerError) {
       if (createdNewBucket) {
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
             await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
             bucketLeftBehind = false;
