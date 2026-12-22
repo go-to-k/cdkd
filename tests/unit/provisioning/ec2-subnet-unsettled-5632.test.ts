@@ -203,7 +203,7 @@ describe('subnet partial-update recovery (#5632)', () => {
     }
   });
 
-  it('stops after the real resource deadline and issues no late recovery writes', async () => {
+  it('stops after the real resource deadline; the recovery, run on past it, writes nothing while the detach is pending', async () => {
     keepDetachPending();
     const names = new Set<string>();
     let providerOutcome: Promise<unknown> | undefined;
@@ -221,7 +221,9 @@ describe('subnet partial-update recovery (#5632)', () => {
       expect((error as Error).message).toContain('Timed out waiting');
       expect(names).toEqual(new Set(['Ipv6CidrBlock']));
       expectOnlyDetach();
-      expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(2);
+      // Two reads before the deadline, then the recovery's own bounded attempt
+      // (go-to-k/cdkd#8837: it runs on past the deadline): a baseline and 30 reads.
+      expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(33);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
