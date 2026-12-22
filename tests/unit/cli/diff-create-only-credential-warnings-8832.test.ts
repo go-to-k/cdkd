@@ -1,9 +1,3 @@
-/**
- * go-to-k/cdkd#8832: `cdkd diff` warns (exit 0) with the deploy's plan
- * refusals of a create-only credential read: the same-stack read, the
- * create-only-property (identity) read, and the cross-stack read of a value
- * another stack holds only as `***`. The allowed reader UPDATE warns nothing.
- */
 import { describe, it, expect } from 'vite-plus/test';
 import { deployRefusalWarnings } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints.js';

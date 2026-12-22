@@ -1,11 +1,3 @@
-/**
- * go-to-k/cdkd#8832 in `cdkd scrub`: a state an older cdkd wrote with an
- * access key's secret in the clear, copied into a reader (`Fn::Join`), an
- * orphan, a superseded copy and a base64 `UserData`, is reported (not clean)
- * and saved with no copy left. `--dry-run` reports the same and writes
- * nothing. Driven through the REAL `S3StateBackend` over an in-memory S3, so
- * the load notes the needle as it does in a real run.
- */
 import { PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { StackState, ResourceState } from '../../../../src/types/state.js';
@@ -42,7 +34,6 @@ import { scrubStack } from '../../../../src/cli/commands/scrub.js';
 
 const STACK = 'Scrub8832';
 const REGION = 'us-east-1';
-// An obvious fake of an access key secret's length (40).
 const OLD = 'fake/unit-test/secret/value/0123456789AB';
 const GA = { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] };
 const JOIN = { 'Fn::Join': ['', ['{"id":"', { Ref: 'Key' }, '","secret":"', GA, '"}']] };
@@ -168,8 +159,6 @@ describe('cdkd scrub masks every legacy copy of a create-only credential (go-to-
   });
 
   it('hands the exports-index repair the outputs as the save writes them, so the entry converges onto the mask', async () => {
-    // An output fed by another record's legacy copy: its template value reads
-    // no secret, so only the backend's needle set masks it.
     const state = legacyState();
     (state.resources['Inst'] as ResourceState).attributes = { Tag: `x=${OLD}` };
     state.outputs = { Tag: `x=${OLD}` };
@@ -194,9 +183,6 @@ describe('cdkd scrub masks every legacy copy of a create-only credential (go-to-
   });
 
   it('later scrubs converge: the next positions the masked leaves, then the record is clean', async () => {
-    // The first scrub masks each copy WHOLE; the next one, seeing the key
-    // masked, records the positional form (`noEchoLeaves`) as it does for any
-    // leaf an older binary masked by containment (go-to-k/cdkd#7189).
     await run(false);
     resetCreateOnlyCredentialNeedles();
     await run(false);

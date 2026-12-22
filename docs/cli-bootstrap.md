@@ -558,7 +558,8 @@ the CDK CLI's own prerequisite again.
 | `INVALID_ASSET_STORAGE_NAME` | An `--asset-bucket` / `--container-repo` name fails the validation rules. |
 | `INVALID_OPTIONS` | Contradictory flags: `--asset-bucket` / `--container-repo` / `--bootstrap-kms-key-id` with `--destroy` or `--no-assets`, `--state-kms-key-id` with `--destroy`, or `--include-state-bucket` without `--destroy`. A `--state-kms-key-id` / `--bootstrap-kms-key-id` key that is empty, missing, unreadable, in another region, AWS managed (including `AWS_MANAGED_KEY`), disabled or not a symmetric encryption key. `--bootstrap-kms-key-id` when the asset bucket is also the state bucket. |
 | `STATE_BUCKET_ENCRYPTION_UNREAD` / `ASSET_BUCKET_ENCRYPTION_UNREAD` | `--state-kms-key-id` / `--bootstrap-kms-key-id` on a bucket whose current default encryption cannot be read. |
-| `ASSET_STORAGE_IN_USE` | Teardown: a deployed stack's state still references the region's asset storage. `--force` overrides. |
+| `ASSET_STORAGE_LOCKED` | Teardown: a stack in the state bucket holds a lock. Wait for it, clear a stale one with [`cdkd force-unlock`](cli-force-unlock.md), or pass `--force`. |
+| `ASSET_STORAGE_IN_USE` | Teardown: a deployed stack's state, or a pending rollback journal, still references the region's asset storage, or a deploy or rollback ran during the scan. `--force` overrides. |
 | `STATE_BUCKET_MARKER_SCAN_FAILED` | `--destroy --include-state-bucket` could not list the state bucket, so other markers cannot be checked. |
 | `STATE_BUCKET_NOT_EMPTY` | `--include-state-bucket` with stack state still in the bucket. |
 | `STATE_BUCKET_HOLDS_MARKERS` / `STATE_BUCKET_HOLDS_SIBLING_MARKERS` | `--include-state-bucket` while another region, or another spelling of this one, still has a marker. |

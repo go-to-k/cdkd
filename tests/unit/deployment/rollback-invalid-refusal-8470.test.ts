@@ -1,10 +1,3 @@
-/**
- * go-to-k/cdkd#8470: a revert AWS refuses as an invalid request (Amazon
- * Keyspaces' "Drop column is not supported", a Cloud Control `InvalidRequest`)
- * fails the same way on every re-run. The rollback still fails and keeps the
- * journal, but its messages name the ways out (`cdkd deploy`, `--orphan`)
- * instead of only "re-run the rollback".
- */
 import { beforeEach, describe, it, expect, vi } from 'vite-plus/test';
 import {
   replayFailedOperations,
@@ -56,7 +49,6 @@ const keyspacesRefusal = (): Error =>
     'UPDATE'
   );
 
-/** A nested child's revert as `revertNestedChildFromJournal` records it (#8488). */
 function childRevert(child: string, failures: number, ...refusedIds: string[]): void {
   const done = trackNestedRevert(child, 'us-east-1');
   for (const id of refusedIds) noteRevertFailure(child, 'us-east-1', id, true);
@@ -147,7 +139,6 @@ describe('the failed rollback tail (#8470)', () => {
     expect(tail).toMatch(/In nested stack S~Nested, AWS refused the revert of Tbl as an invalid request, which a re-run sends again: fix forward with a deploy of the top-level stack\./);
     expect(tail).not.toMatch(/Other|Else/);
     expect(tail).toMatch(/\nFix forward with: cdkd deploy S\nRe-run with: cdkd rollback S$/);
-    // Consumed with the parent's records; another region's and another stack's stay.
     expect(revertsRefusedAsInvalid('S~Nested', 'us-east-1')).toEqual([]);
     expect(revertsRefusedAsInvalid('S~Nested', 'us-west-2')).toEqual(['Other']);
     expect(revertsRefusedAsInvalid('Sx~Nested', 'us-east-1')).toEqual(['Else']);
@@ -155,7 +146,6 @@ describe('the failed rollback tail (#8470)', () => {
     forgetRevertRefusals('Sx~Nested', 'us-east-1');
   });
 
-  // go-to-k/cdkd#8488: the nested row fails because its child's revert did.
   it("a nested row whose child failed only on refused reverts: no re-run, the top-level deploy named", () => {
     childRevert('S~Nested', 1, 'Tbl');
     const tail = failedRollbackTail('S', 'us-east-1', [], 1);
@@ -172,7 +162,6 @@ describe('the failed rollback tail (#8470)', () => {
   });
 
   it("a grandchild's refusal reaches the top through its row in the child", () => {
-    // The child's revert runs the grandchild's inside it.
     const child = trackNestedRevert('S~N', 'us-east-1');
     childRevert('S~N~G', 1, 'Tbl');
     child(1);
@@ -181,7 +170,6 @@ describe('the failed rollback tail (#8470)', () => {
     expect(failedRollbackTail('S', 'us-east-1', [], 1)).not.toMatch(/re-run the rollback/);
   });
 
-  // #8489 review: a row in two segments is reverted twice in one run.
   it('a nested row reverted twice: only what each revert noted counts, and the verdict accumulates', () => {
     childRevert('S~Nested', 1, 'Tbl');
     childRevert('S~Nested', 0);
@@ -194,8 +182,6 @@ describe('the failed rollback tail (#8470)', () => {
     childRevert('S~Nested', 1, 'Tbl');
     expect(failedRollbackTail('S', 'us-east-1', [], 2)).not.toMatch(/re-run the rollback/);
 
-    // The first refusal does not make a second revert's other failure permanent,
-    // and once one may clear the row stays clearable.
     childRevert('S~Nested', 1, 'Tbl');
     childRevert('S~Nested', 1);
     childRevert('S~Nested', 1, 'Tbl');
@@ -211,7 +197,6 @@ describe('the failed rollback tail (#8470)', () => {
     noteRevertFailure('S', 'us-east-1', 'Tbl', true);
     noteKeptForRefusedReaders('S', 'us-east-1', 'Key');
     expect(revertsRefusedAsInvalid('Other', 'us-east-1')).toEqual([]);
-    // Keyed by stack AND region, as state is.
     expect(revertsRefusedAsInvalid('S', 'us-west-2')).toEqual([]);
     forgetRevertRefusals('S', 'us-east-1');
     expect(revertsRefusedAsInvalid('S', 'us-east-1')).toEqual([]);
@@ -288,7 +273,6 @@ describe('a created resource kept for a reader AWS refused as invalid (#8470)', 
     expect(text).not.toMatch(/reverts that resource first, then deletes it/);
     expect(text).toMatch(/keep it\. AWS refused the revert of Tbl as an invalid request, which a re-run sends again/);
     expect(text).toMatch(/fix forward with `cdkd deploy`.*--orphan on `cdkd rollback`, which keeps this resource for it/);
-    // The CLI tail then names no re-run at all, and consumes this run's records.
     expect(failedRollbackTail('S', 'us-east-1', [], result.failures)).not.toMatch(/re-run the rollback/);
     expect(revertsRefusedAsInvalid('S', 'us-east-1')).toEqual([]);
     expect(keptForRefusedReaders('S', 'us-east-1')).toEqual([]);
@@ -306,7 +290,6 @@ describe('a created resource kept for a reader AWS refused as invalid (#8470)', 
     } as CompletedOperation);
     delete h.state['Tbl'];
     h.state['Nested'] = { physicalId: 'S~Nested', resourceType: 'AWS::CloudFormation::Stack', properties: { Parameters: { KeyId: { Ref: KEY } } }, attributes: {}, dependencies: ['Key'] } as ResourceState;
-    // The nested row's revert fails as the child's refusal makes it (not an AWS refusal).
     h.update.mockImplementation((() => Promise.reject(new Error('Cannot revert nested stack S~Nested (row Nested): 1 of its operation(s) failed to revert'))) as never);
     const result = await replayRollback(h.ops, h.state, 'S', h.ctx, {});
     expect(h.del).not.toHaveBeenCalled();
@@ -385,7 +368,6 @@ describe('a created resource kept for a reader AWS refused as invalid (#8470)', 
     expect(failedRollbackTail('S', 'us-east-1', [], result.failures)).toMatch(/re-run the rollback to retry/);
   });
 
-  // Review round 1 (#8479).
   const throttled = (): Error =>
     new CloudControlOperationFailedError('Rate exceeded', T, 'Tbl2', 'ks|tbl2', 'Throttling', 'UPDATE');
 

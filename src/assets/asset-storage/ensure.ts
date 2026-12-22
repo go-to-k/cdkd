@@ -68,7 +68,6 @@ export function assetKeyOnStateBucketError(bucket: string): CdkdError {
   );
 }
 
-/** The asset bucket a bootstrap uses: the requested name, else the marker's, else the default. */
 export function effectiveAssetBucketName(
   requested: string | undefined,
   marker: Pick<BootstrapMarker, 'assetBucket'> | null,

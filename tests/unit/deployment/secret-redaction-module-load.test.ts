@@ -1,13 +1,6 @@
 /**
- * Every `secret-redaction/*.ts` module loads as the FIRST module of a fresh
- * graph (issue #4415). Two siblings read a `rules.ts` constant at module top
- * level, so a cycle through `rules.ts` makes the result depend on which module
- * an importer reaches first: through the barrel it loads, imported directly it
- * throws `Cannot access ... before initialization`.
- *
- * The load runs under NATIVE Node ESM in a child process, over a transpiled
- * copy: vitest's module runner tolerates such a cycle, so an in-process
- * `import()` stays green with the cycle in place.
+ * Must load under native Node ESM in a child process: vitest's module runner tolerates the import
+ * cycle this catches.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,29 +11,18 @@ import ts from 'typescript-v6';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 
 const DIR = join(import.meta.dirname, '../../../src/deployment/secret-redaction');
-/**
- * Recursive: a module split into a companion directory (`nested-stack.ts` +
- * `nested-stack/`, #5835) imports its parts by relative specifier, so the
- * transpiled copy must hold them too, and each part must load first on its own.
- */
 const MODULES = readdirSync(DIR, { recursive: true, encoding: 'utf8' })
   .filter((f) => f.endsWith('.ts'))
   .map((f) => f.split(sep).join('/'))
   .sort();
 
-/** Vitest cannot interrupt a synchronous spawn, so the spawn carries the case's timeout too. */
+/** Vitest cannot interrupt a synchronous spawn, so the spawn needs the case's timeout too. */
 const LOAD_TIMEOUT_MS = 30_000;
 
-/**
- * The modules outside the directory the split imports at runtime, each an
- * import-free leaf, so copying it beside the split cannot reintroduce a cycle:
- * `display-safe.ts` (go-to-k/cdkd#2676) and the create-only credential table
- * (go-to-k/cdkd#8832). The copy keeps the source
- * layout (`<root>/deployment/secret-redaction`, `<root>/utils`) so the
- * relative specifiers resolve unchanged.
- */
+/** Each must stay import-free, so copying it beside the split cannot hide a cycle. */
 const LEAF_DEPENDENCIES = [
   'utils/display-safe.ts',
+  'provisioning/readback-key-aliases.ts',
   'provisioning/create-only-credential-attributes.ts',
 ];
 
@@ -79,7 +61,6 @@ afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
-/** Load `file` alone in a fresh Node process; returns its export count. */
 function exportCountOf(file: string): number {
   const url = pathToFileURL(join(out, file.replace(/\.ts$/, '.js'))).href;
   const stdout = execFileSync(
@@ -94,7 +75,6 @@ describe('secret-redaction module load order', () => {
   it('finds the split modules (guards against passing by reading nothing)', () => {
     expect(MODULES.length).toBeGreaterThanOrEqual(12);
     expect(MODULES).toContain('rules.ts');
-    // Per-directory floors: the recursion reaches each companion directory.
     expect(MODULES.filter((f) => f.startsWith('nested-stack/')).length).toBeGreaterThanOrEqual(6);
     expect(MODULES.filter((f) => f.startsWith('redact-path/')).length).toBeGreaterThanOrEqual(6);
     expect(MODULES).toContain('redact-path/reference-tokens.ts');
@@ -105,7 +85,6 @@ describe('secret-redaction module load order', () => {
     expect(MODULES).toContain('positions/spans.ts');
   });
 
-  // Each case spawns a Node process, so it declares its own timeout.
   it.each(MODULES)(
     '%s loads as the first module of a fresh graph',
     (file) => {

@@ -110,19 +110,14 @@ export async function readBucketKmsDefaultEncryption(
   return { kind: 'sse-s3' };
 }
 
-/**
- * Apply a bootstrap bucket's default encryption: `kmsKeyArn` (a flag's resolved key) when given,
- * otherwise nothing beyond {@link applyBucketDefaultEncryption}'s rule. An explicit key on a
- * DSSE-KMS bucket keeps DSSE-KMS and a Bucket Key that is off stays off; an unreadable current
- * default is refused rather than risk that downgrade.
- */
+// A key keeps DSSE-KMS and a Bucket Key that is off; an unreadable current default is refused
+// rather than risk that downgrade.
 export async function applyKeyedBucketEncryption(args: {
   s3: Pick<S3Client, 'send'>;
   bucket: string;
   expectedBucketOwner: string;
   created: boolean;
   kmsKeyArn?: string;
-  /** The flag that named the key, for the refusal. */
   flag: '--state-kms-key-id' | '--bootstrap-kms-key-id';
   unreadCode: string;
 }): Promise<BucketEncryptionOutcome> {
@@ -130,8 +125,8 @@ export async function applyKeyedBucketEncryption(args: {
   let kms: KmsDefaultEncryption | undefined;
   if (kmsKeyArn !== undefined) {
     kms = { algorithm: 'aws:kms', keyId: kmsKeyArn };
-    // Read even a bucket this run created: in us-east-1 CreateBucket also
-    // answers 200 for one a concurrent run already set up (with DSSE-KMS, say).
+    // Read even a just-created bucket: in us-east-1 CreateBucket returns 200 for one a concurrent
+    // run already set up.
     const current = await readBucketKmsDefaultEncryption(s3, bucket, expectedBucketOwner);
     if (current.kind === 'unread') {
       throw new CdkdError(
@@ -145,8 +140,8 @@ export async function applyKeyedBucketEncryption(args: {
     if (current.kind === 'kms' && current.kms.algorithm === 'aws:kms:dsse') {
       kms = { algorithm: 'aws:kms:dsse', keyId: kmsKeyArn };
     } else if (current.kind === 'kms' && current.kms.bucketKeyEnabled === false) {
-      // A Bucket Key changes the encryption context from the object ARN to
-      // the bucket ARN; a key policy conditioned on the former must keep it off.
+      // A Bucket Key changes the KMS encryption context to the bucket ARN; key policies on object
+      // ARNs need it off.
       kms = { ...kms, bucketKeyEnabled: false };
     }
   }

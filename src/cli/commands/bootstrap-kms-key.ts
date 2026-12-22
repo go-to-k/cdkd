@@ -3,14 +3,12 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
 /**
- * Resolve a bootstrap bucket's KMS key to its ARN, refusing before any bucket write: S3 accepts
- * any `KMSMasterKeyID` and fails only at the first `PutObject`. An AWS managed key is refused
- * because it grants decryption to every identity that can read the bucket.
+ * S3 accepts any KMS key string and fails only at PutObject; resolve aliases to the key ARN so
+ * re-pointing has no effect. An AWS managed key grants decryption to every reader of the bucket.
  */
 export async function resolveBucketKmsKey(args: {
   kms: Pick<KMSClient, 'send'>;
   key: string;
-  /** The bucket's region (where S3 looks for the key). */
   bucketRegion: string;
   bucketLabel: 'state bucket' | 'asset bucket';
 }): Promise<string> {
@@ -24,8 +22,6 @@ export async function resolveBucketKmsKey(args: {
       'INVALID_OPTIONS'
     );
   }
-  // A key or alias ARN names its region: a wrong one is refused by name here,
-  // where DescribeKey would only answer NotFound.
   if (key.startsWith('arn:')) {
     const named = key.split(':')[3];
     if (named !== undefined && named !== '' && named !== bucketRegion) {
@@ -94,6 +90,5 @@ export async function resolveBucketKmsKey(args: {
       'INVALID_OPTIONS'
     );
   }
-  // The ARN, not the alias: re-pointing the alias later must not move the bucket's key.
   return arn;
 }

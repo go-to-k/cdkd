@@ -152,7 +152,16 @@ let lockKeysAfterScan: string[];
 
 function signalObjects(objects: Array<{ key: string; lastModified: Date; size: number }>): void {
   stateBackendMocks.listRawObjects.mockImplementation(async (prefix: string) =>
-    prefix === `${WAIT_CONDITION_SIGNAL_PREFIX}/` ? objects : []
+    prefix === `${WAIT_CONDITION_SIGNAL_PREFIX}/`
+      ? objects
+      : prefix === ''
+        ? (((await stateBackendMocks.listRawKeys('')) ?? []) as string[]).map((key) => ({
+            key,
+            lastModified: new Date(0),
+            size: 1,
+            etag: '"e"',
+          }))
+        : []
   );
 }
 

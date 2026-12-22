@@ -122,6 +122,91 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     expect(out.baseline['RedrivePolicy']).toBe('plain');
   });
 
+  it.each([
+    ['a member', { P: { Arn: { 'Fn::GetAtt': ['B', 'Arn'] }, N: 1 } }, { P: { Arn: 'arn', N: 2 } }, { P: { Arn: 'arn', N: 1 } }],
+    ['a member the read lacks', { P: { Arn: { Ref: 'B' }, N: 1 } }, { P: { N: 2 } }, { P: { Arn: { Ref: 'B' }, N: 1 } }],
+    ['a name AWS holds under another prefix', { P: { A: { 'Fn::Sub': 'x-${B}' } }, N: 1 }, { P: { A: 'y-b' }, N: 1 }, { P: { A: { 'Fn::Sub': 'x-${B}' } }, N: 1 }],
+    ['a name its reference spells', { P: { A: { 'Fn::Join': ['-', ['x', { Ref: 'B' }, 'z']] } }, N: 1 }, { P: { A: 'x-b-z' }, N: 2 }, { P: { A: 'x-b-z' }, N: 1 }],
+    ['a name AWS holds with another middle', { P: { A: { 'Fn::Sub': '${A}-mid-${B}' } }, N: 1 }, { P: { A: 'a-other-b' }, N: 1 }, { P: { A: { 'Fn::Sub': '${A}-mid-${B}' } }, N: 1 }],
+    ['a Sub variable with another value', { P: { 'Fn::Sub': ['${E}-${B}', { E: 'prod', B: { Ref: 'B' } }] }, N: 1 }, { P: 'dev-b', N: 1 }, { P: { 'Fn::Sub': ['${E}-${B}', { E: 'prod', B: { Ref: 'B' } }] }, N: 1 }],
+    ['a Sub variable with its value', { P: { 'Fn::Sub': ['${E}-${B}', { E: 'prod', B: { Ref: 'B' } }] }, N: 1 }, { P: 'prod-b', N: 1 }, { P: 'prod-b', N: 1 }],
+    ['a tag with another prefix', { Tags: [{ Key: 'a', Value: { 'Fn::Sub': 'prod-${X}' } }] }, { Tags: [{ Key: 'a', Value: 'dev-x' }] },
+      { Tags: [{ Key: 'a', Value: { 'Fn::Sub': 'prod-${X}' } }] }],
+    ['two tags of one reference with two values', { Tags: ['a', 'b'].map((Key) => ({ Key, Value: { Ref: 'X' } })) },
+      { Tags: [{ Key: 'a', Value: 'x' }, { Key: 'b', Value: 'y' }] }, { Tags: ['a', 'b'].map((Key) => ({ Key, Value: { Ref: 'X' } })) }],
+    ['tags in a shape cdkd does not read', { Tags: { 'Fn::If': ['C', [{ key: 'a', value: '1' }], []] }, N: 1 }, { Tags: [{ key: 'a', value: '1' }], N: 2 }, { Tags: [{ key: 'a', value: '1' }], N: 1 }],
+    ['a choice cdkd did not make', { P: { 'Fn::If': ['C', 'a', { Ref: 'AWS::NoValue' }] }, N: 1 }, { P: 'a', N: 2 }, { P: { 'Fn::If': ['C', 'a', { Ref: 'AWS::NoValue' }] }, N: 1 }],
+    ['a text with a choice in it', { P: { 'Fn::Join': ['-', ['prod', { 'Fn::If': ['C', 'a', { Ref: 'AWS::NoValue' }] }]] }, N: 1 }, { P: 'prod', N: 2 }, { P: { 'Fn::Join': ['-', ['prod', { 'Fn::If': ['C', 'a', { Ref: 'AWS::NoValue' }] }]] }, N: 1 }],
+    ['a pick from literals', { P: { 'Fn::Select': [{ Ref: 'I' }, ['a', 'b']] }, N: 1 }, { P: 'c', N: 2 }, { P: { 'Fn::Select': [{ Ref: 'I' }, ['a', 'b']] }, N: 1 }],
+    ['a part of an unknown text', { P: { 'Fn::Select': [5, { 'Fn::Split': [':', { Ref: 'B' }] }] }, N: 1 }, { P: 'x', N: 2 }, { P: 'x', N: 1 }],
+    ['a list where a text is spelled', { P: { 'Fn::Sub': 'x-${B}' }, N: 1 }, { P: ['x-b'], N: 2 }, { P: { 'Fn::Sub': 'x-${B}' }, N: 1 }],
+    ['tags cdkd did not choose', { Tags: { 'Fn::If': ['C', [{ Key: 'a', Value: '1' }], []] } }, { Tags: [{ Key: 'a', Value: '2' }] }, { Tags: { 'Fn::If': ['C', [{ Key: 'a', Value: '1' }], []] } }],
+    ['one source AWS holds in one of two rules', { L: [22, 443].map((Port) => ({ Port, G: { Ref: 'G' } })) },
+      { L: [{ Port: 22, G: 'g' }, { Port: 443, G: 'h' }] }, { L: [22, 443].map((Port) => ({ Port, G: { Ref: 'G' } })) }],
+    ['a tag AWS lacks', { Tags: [{ Key: 'a', Value: { Ref: 'B' } }] }, { Tags: [{ Key: 'b', Value: 'v' }] },
+      { Tags: [{ Key: 'b', Value: 'v' }, { Key: 'a', Value: { Ref: 'B' } }] }],
+    ['names listed in another order', { L: [{ 'Fn::Sub': 'x-${A}' }, { Ref: 'B' }], N: 1 }, { L: ['b', 'x-a'], N: 2 }, { L: ['x-a', 'b'], N: 1 }],
+    ['a block the read lacks', { P: { I: { Arn: { Ref: 'B' } } }, N: 1 }, { N: 2 }, { N: 1 }],
+    ['a block the read holds empty', { P: { D: { Arn: { Ref: 'B' } } }, N: 1 }, { P: { D: {} }, N: 2 }, { P: { D: { Arn: { Ref: 'B' } } }, N: 1 }],
+    ['a nested block the read lacks', { P: { I: { Arn: { Ref: 'B' } }, N: 1 } }, { P: { N: 2 } }, { P: { I: { Arn: { Ref: 'B' } }, N: 1 } }],
+    [
+      'one tag',
+      { Tags: [{ Key: 'a', Value: { Ref: 'B' } }, { Key: 'b', Value: 'want' }] },
+      { Tags: [{ Key: 'a', Value: 'live' }, { Key: 'b', Value: 'moved' }] },
+      { Tags: [{ Key: 'a', Value: 'live' }, { Key: 'b', Value: 'want' }] },
+    ],
+    ['the whole key', { P: { Ref: 'B' }, N: 1 }, { P: 'arn', N: 2 }, { P: 'arn', N: 1 }],
+    ['a list item', { P: { L: ['x', { Ref: 'B' }], N: 1 } }, { P: { L: ['b', 'x'], N: 2 } }, { P: { L: ['x', 'b'], N: 1 } }],
+    [
+      'a list item beside one added outside cdkd',
+      { D: { S: [{ P: { AWS: { 'Fn::GetAtt': ['R', 'Arn'] } }, A: 'x' }] } },
+      { D: { S: [{ P: { AWS: 'arn' }, A: 'x' }, { P: '*', A: 'x' }] } },
+      { D: { S: [{ P: { AWS: 'arn' }, A: 'x' }] } },
+    ],
+    [
+      'a list item two of AWS\'s could be (kept, so drift reports it)',
+      { D: { S: [{ P: { Ref: 'R' }, A: 'x' }] } },
+      { D: { S: [{ P: 'a', A: 'x' }, { P: 'b', A: 'x' }] } },
+      { D: { S: [{ P: { Ref: 'R' }, A: 'x' }] } },
+    ],
+    [
+      'a list item with members AWS filled in',
+      { L: [{ B: '1' }, { A: { Ref: 'R' }, B: '5' }], N: 1 },
+      { L: [{ A: 'a', B: 5, X: 'd' }, { B: 1, X: 'd' }], N: 2 },
+      { L: [{ B: 1, X: 'd' }, { A: 'a', B: 5, X: 'd' }], N: 1 },
+    ],
+    ['a list of references', { L: [{ Ref: 'A' }, { Ref: 'B' }], N: 1 }, { L: ['a', 'b'], N: 2 }, { L: ['a', 'b'], N: 1 }],
+    ['a list of references and one added outside cdkd', { L: [{ Ref: 'A' }] }, { L: ['a', 'b'] }, { L: [{ Ref: 'A' }] }],
+    [
+      'a list item whose literal list differs',
+      { D: { S: [{ P: { Ref: 'R' }, A: ['x', 'y'] }] } },
+      { D: { S: [{ P: 'other', A: ['x'] }] } },
+      { D: { S: [{ P: { Ref: 'R' }, A: ['x', 'y'] }] } },
+    ],
+    [
+      'a whole list item two of AWS\'s could be',
+      { Targets: [{ 'Fn::GetAtt': ['T', 'Def'] }] },
+      { Targets: [{ Id: 'a', Arn: 'x' }, { Id: 'b', Arn: 'y' }] },
+      { Targets: [{ 'Fn::GetAtt': ['T', 'Def'] }] },
+    ],
+    [
+      'list items cdkd cannot tell apart',
+      { L: [{ P: 1, G: { Ref: 'A' } }, { P: 1, G: { Ref: 'B' } }], N: 1 },
+      { L: [{ P: 1, G: 'a' }, { P: 1, G: 'b' }], N: 2 },
+      { L: [{ P: 1, G: 'a' }, { P: 1, G: 'b' }], N: 1 },
+    ],
+    ['a block AWS returns in another shape', { D: { A: { Ref: 'R' } }, N: 1 }, { D: [{ A: 'a' }], N: 1 }, { D: { A: { Ref: 'R' } }, N: 1 }],
+    ['every tag', { Tags: { 'Fn::GetAtt': ['B', 'Tags'] }, N: 1 }, { Tags: [{ Key: 'a', Value: 'v' }], N: 2 }, { Tags: [{ Key: 'a', Value: 'v' }], N: 1 }],
+  ])('an unresolved intrinsic stays as read (go-to-k/cdkd#8854): %s', async (_n, properties, live, want) => {
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record(properties),
+      read: live,
+      provider: provider(() => live),
+    });
+    expect(out.baseline).toEqual(want);
+  });
+
   it('a key the read lacks is seeded only where the route reads it whenever set', async () => {
     const seed = (keys: string[] | undefined) =>
       baselineHoldingExpected({
@@ -225,6 +310,196 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       expect(await driftPaths(seeded, read)).not.toEqual([]);
       expect(await driftPaths(seeded, { ManagedPolicyName: 'p', PolicyDocument: doc })).toEqual([]);
     }
+  });
+
+  it('a statement holding an unresolved reference never absorbs a grant added outside cdkd', async () => {
+    const statement = (aws: unknown, extra: Record<string, unknown> = {}) => ({
+      Effect: 'Allow',
+      Principal: { AWS: aws },
+      Action: ['sqs:SendMessage', 'sqs:GetQueueUrl'],
+      Resource: '*',
+      ...extra,
+    });
+    const literal = { Effect: 'Allow', Principal: { Service: 's' }, Action: 'sqs:SendMessage', Resource: '*' };
+    const ref = { 'Fn::GetAtt': ['Role', 'Arn'] };
+    const policy = (properties: Record<string, unknown>) => ({ PolicyDocument: properties, Queues: ['q'] });
+    const queuePolicy = (extra: Partial<ResourceState> = {}) =>
+      record(policy({ Statement: [statement(ref), literal] }), {
+        resourceType: 'AWS::SQS::QueuePolicy',
+        ...extra,
+      });
+    const clean = [
+      { ...statement('arn'), Action: ['sqs:GetQueueUrl', 'sqs:SendMessage'] },
+      literal,
+    ];
+    const captured = async (live: unknown[]) => {
+      const read = policy({ Statement: live });
+      const out = await baselineHoldingExpected({
+        logicalId: ID,
+        record: queuePolicy(),
+        read,
+        provider: provider(() => read),
+      });
+      return driftPaths(queuePolicy({ observedProperties: out.baseline }), read);
+    };
+    expect(await captured(clean)).toEqual([]);
+    expect(await captured([statement('arn', { Principal: { AWS: 'arn', Service: 'x' } }), literal])).not.toEqual([]);
+    expect(await captured([statement('arn'), { ...literal, Principal: { Service: 's', AWS: '*' } }])).not.toEqual([]);
+    expect(await captured([statement('arn', { Condition: {} }), literal])).not.toEqual([]);
+    expect(await captured([...clean, statement('*')])).not.toEqual([]);
+    expect(await captured([statement(['arn', '*']), literal])).not.toEqual([]);
+    expect(await captured([statement('*'), statement('arn')])).not.toEqual([]);
+  });
+
+  it.each([
+    ['a scalar principal', { Statement: { Effect: 'Allow', Principal: { AWS: { Ref: 'R' } }, Action: 'a', Resource: '*' } },
+      { Statement: { Effect: 'Allow', Principal: { AWS: ['arn', '*'] }, Action: 'a', Resource: '*' } }, false],
+    ['a bare account id', { Statement: [{ Effect: 'Allow', Principal: { AWS: '123456789012' }, Action: 'a', Resource: { Ref: 'R' } }] },
+      { Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::123456789012:root' }, Action: 'a', Resource: 'q' }] }, true],
+    ['an object statement AWS returns as a list',
+      { Statement: { Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*', Condition: { ArnEquals: { 'aws:SourceArn': { Ref: 'T' } } } } },
+      { Version: '2008-10-17', Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*', Condition: { ArnEquals: { 'aws:SourceArn': 'arn' } } }] }, true],
+    ['an object statement whose condition AWS lost',
+      { Statement: { Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*', Condition: { ArnEquals: { 'aws:SourceArn': { Ref: 'T' } } } } },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*' }] }, false],
+    ['a whole principal of one value', { Statement: [{ Effect: 'Allow', Principal: { Ref: 'P' }, Action: 'a', Resource: '*' }] },
+      { Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn' }, Action: 'a', Resource: '*' }] }, true],
+    ['a whole statement', { Statement: [{ 'Fn::If': ['C', { Effect: 'Allow' }, { Ref: 'AWS::NoValue' }] }] },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'sqs:*', Resource: '*' }] }, false],
+    ['a whole principal of two values', { Statement: [{ Effect: 'Allow', Principal: { Ref: 'P' }, Action: 'a', Resource: '*' }] },
+      { Statement: [{ Effect: 'Allow', Principal: { AWS: ['arn', '*'] }, Action: 'a', Resource: '*' }] }, false],
+    ['a principal AWS widened to anyone', { Statement: [{ Effect: 'Allow', Principal: { AWS: { 'Fn::GetAtt': ['R', 'Arn'] } }, Action: 'a', Resource: '*' }] },
+      { Statement: [{ Effect: 'Allow', Principal: { AWS: '*' }, Action: 'a', Resource: '*' }] }, false],
+    ['a resource whose reference spells its wildcard', { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: { 'Fn::Join': ['', [{ Ref: 'B' }, '/*']] } }] },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: 'arn/*' }] }, true],
+    ['a bucket and its objects AWS lists in either order',
+      { Statement: ['s', 'r'].map((Action) => ({ Effect: 'Allow', Principal: '*', Action, Resource: [{ 'Fn::GetAtt': ['B', 'Arn'] }, { 'Fn::Join': ['', [{ Ref: 'B' }, '/*']] }] })) },
+      { Statement: [['s', ['arn', 'arn/*']], ['r', ['arn/*', 'arn']]].map(([Action, Resource]) => ({ Effect: 'Allow', Principal: '*', Action, Resource })) }, true],
+    ['two roles AWS lists in either order',
+      { Statement: ['s', 'r'].map((Action) => ({ Effect: 'Allow', Principal: { AWS: [{ Ref: 'A' }, { Ref: 'B' }] }, Action, Resource: '*' })) },
+      { Statement: [['s', ['a', 'b']], ['r', ['b', 'a']]].map(([Action, AWS]) => ({ Effect: 'Allow', Principal: { AWS }, Action, Resource: '*' })) }, true],
+    ['a log group, whose ARN ends in a wildcard', { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: { 'Fn::GetAtt': ['G', 'Arn'] } }] },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: 'arn:aws:logs:us-east-1:123456789012:log-group:g:*' }] }, true],
+    ['a prefix AWS widened', { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: { 'Fn::Sub': '${B.Arn}/team/*' } }] },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: 'arn/*' }] }, false],
+    ['a name AWS widened by one character', { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: { 'Fn::Join': ['', [{ Ref: 'B' }, '/r.csv']] } }] },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: 'arn/r.cs?' }] }, false],
+    ['one of two roles AWS replaced in one statement',
+      { Statement: ['s', 'r'].map((Action) => ({ Effect: 'Allow', Principal: { AWS: [{ Ref: 'A' }, { Ref: 'B' }] }, Action, Resource: '*' })) },
+      { Statement: [['s', ['a', 'b']], ['r', ['a', 'c']]].map(([Action, AWS]) => ({ Effect: 'Allow', Principal: { AWS }, Action, Resource: '*' })) }, false],
+    ['a principal AWS replaced in one of two alike statements',
+      { Statement: ['Q1', 'Q2'].map((Q) => ({ Effect: 'Allow', Principal: { AWS: { Ref: 'R' } }, Action: 'a', Resource: { Ref: Q } })) },
+      { Statement: [['r', 'q1'], ['other', 'q2']].map(([AWS, Resource]) => ({ Effect: 'Allow', Principal: { AWS }, Action: 'a', Resource })) }, false],
+    ['two alike statements of one principal',
+      { Statement: ['Q1', 'Q2'].map((Q) => ({ Effect: 'Allow', Principal: { AWS: { Ref: 'R' } }, Action: 'a', Resource: { Ref: Q } })) },
+      { Statement: ['q2', 'q1'].map((Resource) => ({ Effect: 'Allow', Principal: { AWS: 'r' }, Action: 'a', Resource })) }, true],
+    ['one role of a pair AWS holds as a third',
+      { Statement: [{ Effect: 'Allow', Principal: { AWS: [{ Ref: 'X' }, { Ref: 'Y' }] }, Action: 'a', Resource: '*' }, { Effect: 'Allow', Principal: { AWS: { Ref: 'X' } }, Action: 'b', Resource: '*' }] },
+      { Statement: [{ Effect: 'Allow', Principal: { AWS: ['ra', 'rb'] }, Action: 'a', Resource: '*' }, { Effect: 'Allow', Principal: { AWS: 'rc' }, Action: 'b', Resource: '*' }] }, false],
+    ['a log group AWS widened by one character',
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*', Condition: { ArnLike: { 'aws:SourceArn': { 'Fn::GetAtt': ['L', 'Arn'] } } } }] },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*', Condition: { ArnLike: { 'aws:SourceArn': 'arn:aws:logs:us-east-1:111111111111:log-group:prod?:*' } } }] }, false],
+    ['a conditional action AWS widened', { Statement: [{ Effect: 'Allow', Principal: '*', Action: { 'Fn::If': ['C', ['s3:GetObject', { Ref: 'X' }], ['s3:ListBucket']] }, Resource: '*' }] }, { Statement: [{ Effect: 'Allow', Principal: '*', Action: ['s3:*', 's3:PutObject'], Resource: '*' }] }, false],
+    ['one role AWS holds in one of two statements',
+      { Statement: ['s', 'r'].map((Action) => ({ Effect: 'Allow', Principal: { AWS: { 'Fn::GetAtt': ['R', 'Arn'] } }, Action, Resource: '*' })) },
+      { Statement: [['s', 'arn'], ['r', '*']].map(([Action, AWS]) => ({ Effect: 'Allow', Principal: { AWS }, Action, Resource: '*' })) }, false],
+    ['two pairs of alike statements',
+      { Statement: ['s', 's', 'r', 'r'].map((Action, i) => ({ Effect: 'Allow', Principal: { AWS: { Ref: `R${i}` } }, Action, Resource: '*' })) },
+      { Statement: ['s', 's', 'r', 'r'].map((Action, i) => ({ Effect: 'Allow', Principal: { AWS: `arn${i}` }, Action, Resource: '*' })) }, true],
+  ])('a policy with an unresolved reference: %s', async (_n, declared, live, isClean) => {
+    const rec = (extra: Partial<ResourceState> = {}) =>
+      record({ PolicyDocument: declared, Queues: ['q'] }, { resourceType: 'AWS::SQS::QueuePolicy', ...extra });
+    const read = { PolicyDocument: live, Queues: ['q'] };
+    const out = await baselineHoldingExpected({ logicalId: ID, record: rec(), read, provider: provider(() => read) });
+    expect((await driftPaths(rec({ observedProperties: out.baseline }), read)).length === 0).toBe(isClean);
+    if (JSON.stringify(declared).includes('Condition')) expect(JSON.stringify(out.baseline)).toContain('aws:SourceArn');
+  });
+
+  const inline = (Resource: unknown, extra = {}) => ({ Effect: 'Allow', Action: 'a', Resource, ...extra });
+  const condition = (arn: unknown) => ({ Condition: { ArnEquals: { 'aws:SourceArn': arn } } });
+  it.each([
+    ['AWS::IAM::Role', 'Policies', [{ PolicyName: 'p', PolicyDocument: { Statement: [inline({ Ref: 'B' })] } }],
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline(['arn', '*'])] } }], false],
+    ['AWS::IAM::Role', 'Policies', [{ PolicyName: 'p', PolicyDocument: { Statement: [inline({ Ref: 'B' })] } }],
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline('arn')] } }], true],
+    ['AWS::IAM::Role', 'Policies',
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline({ Ref: 'B' })] } }, { PolicyName: 'd', PolicyDocument: { Statement: [inline('*')] } }],
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline('arn')] } }, { PolicyName: 'd', PolicyDocument: { Statement: [inline('*', condition('x'))] } }], 'reports'],
+    ['AWS::IAM::Role', 'Policies',
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline({ Ref: 'B' })] } }, { PolicyName: 'd', PolicyDocument: { Statement: [inline('*', { Action: ['a:x'] })] } }],
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline('arn')] } }, { PolicyName: 'd', PolicyDocument: { Statement: [inline('*', { Action: 'a:x' })] } }], true],
+    ['AWS::IAM::Role', 'Policies', [{ 'Fn::If': ['C', { PolicyName: 'p' }, { Ref: 'AWS::NoValue' }] }],
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline('*')] } }], false],
+    ['AWS::ECR::Repository', 'RepositoryPolicyText', { Statement: inline('*', condition({ Ref: 'T' })) },
+      { Statement: inline('*') }, false],
+    ['AWS::WAFv2::WebACL', 'Rules', [{ Name: 'r', Priority: 1, Statement: { IPSetReferenceStatement: { ARN: { Ref: 'S' } } } }],
+      [{ Name: 'r', Priority: 1, Statement: { IPSetReferenceStatement: { ARN: 'arn', Extra: 'default' } } }], true],
+    ['AWS::ECR::Repository', 'RepositoryPolicyText', { Ref: 'P' }, JSON.stringify({ Statement: [inline('*')] }), false],
+  ])('a policy known by its shape: %s %s %j', async (resourceType, key, declared, live, takesAws) => {
+    const read = { [key]: live, N: 1 };
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ [key]: declared, N: 1 }, { resourceType }),
+      read,
+      provider: provider(() => read),
+    });
+    if (takesAws === 'reports') expect(JSON.stringify(out.baseline)).not.toContain('SourceArn');
+    else expect(out.baseline[key]).toEqual(takesAws ? live : declared);
+  });
+
+  it.each([
+    ['AWS lacks', { MODE: 'dev' }, { MODE: 'prod' }],
+    ['AWS holds', { MODE: 'dev', OLD: '***' }, { MODE: 'dev', OLD: '***' }],
+  ])('compares the siblings of a removed secret member %s', async (_n, Variables, want) => {
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record(
+        { Environment: { Variables: { MODE: 'prod' } } },
+        { observedMaskedLeaves: [['Environment', 'Variables', 'OLD']] }
+      ),
+      read: { Environment: { Variables } },
+      provider: provider(() => ({ Environment: { Variables } })),
+    });
+    expect(out.baseline).toEqual({ Environment: { Variables: want } });
+  });
+
+  it('compares nothing beside a removed secret member whose block AWS returned elsewhere', async () => {
+    const read = { Environment: { Mode: 'dev', Other: { OLD: 'value' } } };
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ Environment: { Mode: 'prod' } }, { observedMaskedLeaves: [['Environment', 'Variables', 'OLD']] }),
+      read,
+      provider: provider(() => read),
+    });
+    expect(out.baseline).toEqual(read);
+  });
+
+  it('pairs a long list of bare references', async () => {
+    const read = { L: Array.from({ length: 400 }, (_, i) => `g${i}`) };
+    const started = performance.now();
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ L: read.L.map((_, i) => ({ Ref: `G${i}` })) }),
+      read,
+      provider: provider(() => read),
+    });
+    expect(out.baseline).toEqual(read);
+    expect(performance.now() - started).toBeLessThan(4000);
+  });
+
+  it('pairs a long list of alike items without repeating the work per item', async () => {
+    const rules = (group: (i: number) => unknown) =>
+      Array.from({ length: 400 }, (_, i) => ({ Port: 443, Group: group(i) }));
+    const read = { L: rules((i) => `g${i}`) };
+    const started = performance.now();
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ L: rules((i) => ({ Ref: `G${i}` })) }),
+      read,
+      provider: provider(() => read),
+    });
+    expect(out.baseline).toEqual(read);
+    expect(performance.now() - started).toBeLessThan(4000);
   });
 
   it("a document the template submits without `Version` keeps the service's 2008-10-17", async () => {

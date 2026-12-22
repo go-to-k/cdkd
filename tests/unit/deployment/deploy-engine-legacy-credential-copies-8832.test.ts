@@ -1,14 +1,3 @@
-/**
- * go-to-k/cdkd#8832, end to end: a state an older cdkd wrote with an access
- * key's secret in the clear, deployed through the REAL `DeployEngine` and the
- * REAL `S3StateBackend` (over an in-memory S3), never sends that secret, or a
- * later rotated one, to S3 again: not in a `state.json` save, not in a
- * rollback-journal write, not in any other object. The deploy result's
- * outputs (stdout, `--outputs-file`) hold none either.
- *
- * The intrinsic resolver is real, so a reader's `Fn::Join` / `Fn::Base64`
- * resolves as it does in a deploy.
- */
 import { PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
@@ -52,7 +41,7 @@ vi.mock('p-limit', () => ({
   ),
 }));
 
-// Obvious fakes of an access key secret's length (40).
+// Obvious fakes; keep them 40 characters, the length of an access key secret.
 const OLD = 'fake/unit-test/secret/value/0123456789AB';
 const NEW = 'fake/unit-test/rotated/value/0123456789Z';
 const STACK = 'legacy-copies-stack';
@@ -67,7 +56,6 @@ const SECRET_PROPS = {
 };
 const INST_PROPS = { UserData: { 'Fn::Base64': { 'Fn::Join': ['', ['export K=', GETATT]] } } };
 
-/** The value and its base64 core at each byte alignment. */
 function spellings(value: string): string[] {
   const out = [value];
   for (let pad = 0; pad < 3; pad++) {
@@ -211,7 +199,6 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
     { logicalId: id, changeType: 'NO_CHANGE', resourceType: type, desiredProperties: props, currentProperties: props },
   ];
 
-  /** Every PutObject that carries any spelling of `values`, by key. */
   function leaks(...values: string[]): string[] {
     const forbidden = values.flatMap(spellings);
     return puts.filter((p) => forbidden.some((f) => p.body.includes(f))).map((p) => p.key);
@@ -243,9 +230,6 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
   });
 
   it('an unchanged template also masks the exports index entry an older cdkd published in the clear', async () => {
-    // An output another record's legacy copy feeds resolves to the value the
-    // record already holds, so the outputs bag is unchanged and only the
-    // plaintext-credential check makes the no-change path republish the index.
     const exported = {
       ...template(),
       Outputs: { Tag: { Value: { 'Fn::GetAtt': ['Inst', 'Tag'] }, Export: { Name: 'inst-tag' } } },
@@ -303,8 +287,6 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
   });
 
   it('a state whose ONLY change is the plaintext key attribute is still saved once', async () => {
-    // Nothing else is pending (no reader, no output), so the save comes from
-    // the no-change path's plaintext-credential check alone.
     s3.objects.set(backend.getStateKey(STACK, REGION), {
       body: JSON.stringify(
         { ...legacyState(), resources: { Key: legacyKey() }, outputs: {}, orphans: [] },
@@ -336,9 +318,8 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
     );
     await engine().deploy(STACK, template());
     expect(stateSaves()).toHaveLength(1);
-    // A new process: no needle carried over. The migration masked each copy
-    // WHOLE; with the key now masked, the positional NoEcho arms record their
-    // own form (`noEchoLeaves`) once, then settle.
+    // With the key masked, the positional NoEcho arms record `noEchoLeaves` once and then settle,
+    // so one extra save is allowed.
     resetCreateOnlyCredentialNeedles();
     await engine().deploy(STACK, template());
     expect(stateSaves().length).toBeLessThanOrEqual(2);
@@ -347,13 +328,8 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
     const last = engine();
     await last.deploy(STACK, template());
     expect(stateSaves()).toHaveLength(settled);
-    // Each output read the key held only as `***`: none is a plaintext the
-    // recoverable-output store may serve (`x=Kioq` would be sent as a value).
     expect([...last.outputsRun.maskReadOutputs].sort()).toEqual(['B', 'J', 'K', 'X']);
     expect(leaks(OLD)).toEqual([]);
-    // An output joining or encoding the key persists `***` whole, never
-    // `x=***` or `Kioq` (the mask's base64): a later consumer would send it
-    // to AWS as a value.
     for (const save of stateSaves()) {
       expect((JSON.parse(save.body) as StackState).outputs).toEqual({
         K: '***',
@@ -362,7 +338,6 @@ describe('DeployEngine over a legacy plaintext credential state (go-to-k/cdkd#88
         X: '***',
       });
     }
-    // The masked leaves never reach AWS as a value.
     expect(provider.create).not.toHaveBeenCalled();
     expect(provider.update).not.toHaveBeenCalled();
   });
