@@ -433,6 +433,61 @@ describe('the name of the secret DataSync just deleted', () => {
     expect(settled?.patches).toHaveLength(5);
   });
 
+  it('sends without the KMS key once, however often the fallbacks re-send', async () => {
+    wireRefusals(Array<string>(40).fill(HELD), { ...custom, ServerPort: 443, ServerProtocol: 'HTTPS' });
+    const { error, patches } = await run(managed, custom, undefined, {
+      replayingState: true,
+      restoredObservedProperties: { ...managed, CmkSecretConfig: LIVE_CMK },
+    });
+    expect(String(error)).toContain('Unable to write secret');
+    const keyless = patches.filter(
+      (patch) => at(JSON.parse(patch) as PatchOp[], 'CmkSecretConfig').length === 0
+    );
+    expect(keyless).toHaveLength(1);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('AWS managed key');
+  });
+
+  it('gives up the KMS key again when the send without it was refused for another reason', async () => {
+    wireRefusals([...Array<string>(5).fill(HELD), 'Invalid request provided: no.', HELD], {
+      ...custom,
+      ServerPort: 443,
+      ServerProtocol: 'HTTPS',
+    });
+    const { error, patches } = await run(managed, custom, undefined, {
+      replayingState: true,
+      restoredObservedProperties: { ...managed, CmkSecretConfig: LIVE_CMK },
+    });
+    expect(error).toBeUndefined();
+    const keyed = patches.map((patch) => at(JSON.parse(patch) as PatchOp[], 'CmkSecretConfig').length);
+    expect(keyed).toEqual([1, 1, 1, 1, 1, 0, 1, 0]);
+  });
+
+  it('does not give up the KMS key after Ctrl-C during the last refusal', async () => {
+    beginCommandInterruptScope();
+    const command = (): void => undefined;
+    process.on('SIGINT', command);
+    onTestFinished(() => {
+      process.off('SIGINT', command);
+      endCommandInterruptScope();
+      resetInterruptWatchLatch();
+    });
+    wireRefusals(Array<string>(5).fill(HELD), custom);
+    const answer = send.getMockImplementation()!;
+    let polls = 0;
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'GetResourceRequestStatusCommand' && ++polls === 5) {
+        process.emit('SIGINT');
+      }
+      return answer(cmd);
+    });
+    const { error, patches } = await run(managed, custom, undefined, {
+      replayingState: true,
+      restoredObservedProperties: { ...managed, CmkSecretConfig: LIVE_CMK },
+    });
+    expect(isInterruptedWaitError(error)).toBe(true);
+    expect(patches).toHaveLength(5);
+  });
+
   it('sends nothing more after Ctrl-C', async () => {
     beginCommandInterruptScope();
     // The command's own handler: the watch force-quits when it is the only listener.

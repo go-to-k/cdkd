@@ -62,10 +62,15 @@ function leavesCustomSecret(patch: readonly JsonPatchOp[]): boolean {
 
 const SECRET_NAME_HELD = /Unable to write secret in Secrets Manager/i;
 
+function nameHeld(error: unknown): boolean {
+  return error instanceof Error && SECRET_NAME_HELD.test(error.message);
+}
+
 /** Measured: the write is refused for 12 to 31 seconds after the previous secret went away. */
 const SECRET_RESEND_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
 
 const resendsUsed = new WeakMap<object, number>();
+const sentWithoutKey = new WeakSet<object>();
 
 /**
  * Leaving a customer-managed secret stores a new one under the name of the secret DataSync deleted
@@ -94,12 +99,29 @@ export async function resendWhileSecretNameHeld<T>(
     } catch (error) {
       const used = resendsUsed.get(options.owner) ?? 0;
       const delay = SECRET_RESEND_DELAYS_MS[used];
-      if (!(error instanceof Error && SECRET_NAME_HELD.test(error.message))) throw error;
-      const withoutKey = patch.filter((op) => op.path !== '/CmkSecretConfig');
-      if (delay === undefined && !options.declaresKmsKey && withoutKey.length < patch.length) {
-        // The key may be gone since the template dropped it: the declared secret still goes back.
+      if (!nameHeld(error)) throw error;
+      const what = `waiting to re-send the update of ${options.logicalId}`;
+      const waitOrStop = async (ms: number): Promise<void> => {
+        if (!(await waitUnlessInterrupted(options.sleep, ms, what))) {
+          // The refusal itself would make the re-sends around this one send again.
+          throw Object.assign(new InterruptedWaitError(what), { cause: error });
+        }
         throwIfDeadlineExpired(error);
-        const event = await send(withoutKey);
+      };
+      const withoutKey = patch.filter((op) => op.path !== '/CmkSecretConfig');
+      if (
+        delay === undefined &&
+        !options.declaresKmsKey &&
+        withoutKey.length < patch.length &&
+        !sentWithoutKey.has(options.owner)
+      ) {
+        // The key may be gone since the template dropped it: the declared secret still goes back.
+        await waitOrStop(0);
+        const event = await send(withoutKey).catch((refusal: unknown) => {
+          // The name is held for good; another refusal is for the re-sends around this one.
+          if (nameHeld(refusal)) sentWithoutKey.add(options.owner);
+          throw refusal;
+        });
         options.warn(
           safeMsg`  ${options.logicalId}: DataSync could not store the secret under the KMS key it had before this ` +
             `deploy, which the template does not declare, so it is stored under the ` +
@@ -115,12 +137,7 @@ export async function resendWhileSecretNameHeld<T>(
         safeMsg`  ${options.logicalId}: DataSync cannot write its secret yet, as Secrets Manager may still ` +
           `hold the previous one; re-sending the update after a wait`
       );
-      const what = `waiting to re-send the update of ${options.logicalId}`;
-      if (!(await waitUnlessInterrupted(options.sleep, delay, what))) {
-        // The refusal itself would make the re-sends around this one send again.
-        throw Object.assign(new InterruptedWaitError(what), { cause: error });
-      }
-      throwIfDeadlineExpired(error);
+      await waitOrStop(delay);
     }
   }
 }

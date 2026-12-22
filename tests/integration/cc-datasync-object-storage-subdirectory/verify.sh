@@ -127,7 +127,7 @@ if grep -qF 'Rollback failed for Loc' <<<"${RB_PLAIN}"; then
   echo "FAIL: phase 1b: the rollback of the omitted Subdirectory removal failed" >&2
   exit 1
 fi
-if ! grep -qF 'Rollback: Loc restored successfully' <<<"${RB_PLAIN}"; then
+if ! grep -F 'Rollback: Loc restored successfully' >/dev/null <<<"${RB_PLAIN}"; then
   printf '%s\n' "${RB_PLAIN}" >&2
   echo "FAIL: phase 1b: the rollback did not report Loc restored" >&2
   exit 1
@@ -257,7 +257,7 @@ assert_key "phase 3d"
 
 echo "==> Phase 4: move to the customer-managed secret"
 move_to custom "phase 4"
-if ! grep -F 'patch operations for Loc:' "${WORK}/move-custom.log" | grep -qF '/CmkSecretConfig/KmsKeyArn'; then
+if ! grep -F 'patch operations for Loc:' "${WORK}/move-custom.log" | grep -F '/CmkSecretConfig/KmsKeyArn' >/dev/null; then
   echo "FAIL: phase 4: the patch does not remove the KMS key member; the arm did not run" >&2
   exit 1
 fi
@@ -277,9 +277,10 @@ assert_empty
 assert_gone "location still present" aws datasync describe-location-object-storage --region "${REGION}" --location-arn "${ARN}"
 assert_gone "the role ${ROLE_NAME} still present" aws iam get-role --role-name "${ROLE_NAME}"
 # A secret waiting out its recovery window counts as deleted.
-if ! gone_probe aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}"; then
-  DELETED="$(aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}" --query DeletedDate --output text)"
-  test "${DELETED}" != None || { echo "FAIL: this run's secret is not deleted" >&2; exit 1; }
+DELETED="$(aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}" --query DeletedDate --output text 2>&1 || true)"
+if [[ "${DELETED}" != *"(ResourceNotFoundException)"* && ! "${DELETED}" =~ ^[0-9]{4}-|^[0-9]+\.[0-9]+$ ]]; then
+  echo "FAIL: this run's secret is not deleted: ${DELETED}" >&2
+  exit 1
 fi
 KEY_STATE="$(aws kms describe-key --region "${REGION}" --key-id "${KEY_ID}" --query KeyMetadata.KeyState --output text)"
 test "${KEY_STATE}" = PendingDeletion || { echo "FAIL: the KMS key is ${KEY_STATE}, expected PendingDeletion" >&2; exit 1; }
