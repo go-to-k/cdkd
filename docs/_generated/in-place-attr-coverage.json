@@ -1,15 +1,15 @@
 {
   "specVersion": "0.1.242",
   "summary": {
-    "sdkTypes": 134,
-    "sdkPairs": 398,
-    "sdkMoving": 89,
-    "ccTypes": 1631,
-    "ccPairs": 5875,
+    "sdkTypes": 135,
+    "sdkPairs": 401,
+    "sdkMoving": 90,
+    "ccTypes": 1630,
+    "ccPairs": 5872,
     "ccByRule": {
       "no-in-place-update": 1005,
       "creation-timestamp": 401,
-      "own-identity": 658,
+      "own-identity": 657,
       "primary-identifier": 586,
       "arn-template": 125,
       "update-timestamp": 390,
@@ -18,10 +18,10 @@
       "identifier-arn-member": 91,
       "update-marker": 146,
       "parent-fixed": 2,
-      "operational-status": 678
+      "operational-status": 677
     },
     "ccByHand": 120,
-    "ccBaseline": 1616
+    "ccBaseline": 1615
   },
   "sdk": [
     {
@@ -851,6 +851,27 @@
       "attribute": "Id",
       "verdict": "never",
       "reason": "its subnet and route table are create-only"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayMeteringPolicy",
+      "attribute": "State",
+      "verdict": "never",
+      "reason": "recorded only from an `available` read, as CloudFormation serves it"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayMeteringPolicy",
+      "attribute": "TransitGatewayMeteringPolicyId",
+      "verdict": "never",
+      "reason": "an id AWS mints at create, fixed for the resource life"
+    },
+    {
+      "type": "AWS::EC2::TransitGatewayMeteringPolicy",
+      "attribute": "UpdateEffectiveAt",
+      "verdict": "moved-by",
+      "properties": [
+        "MiddleboxAttachmentIds"
+      ],
+      "reason": "EC2 sets when the latest change takes effect (#8878)"
     },
     {
       "type": "AWS::EC2::VPC",
@@ -4377,9 +4398,6 @@
     "AWS::EC2::TransitGatewayConnectPeer": [
       "State"
     ],
-    "AWS::EC2::TransitGatewayMeteringPolicy": [
-      "State"
-    ],
     "AWS::EC2::TransitGatewayMeteringPolicyEntry": [
       "State"
     ],
@@ -7065,9 +7083,6 @@
     ],
     "AWS::EC2::SqlHaStandbyDetectedInstance": [
       "SqlServerLicenseUsage"
-    ],
-    "AWS::EC2::TransitGatewayMeteringPolicy": [
-      "UpdateEffectiveAt"
     ],
     "AWS::EC2::TransitGatewayMeteringPolicyEntry": [
       "UpdateEffectiveAt"

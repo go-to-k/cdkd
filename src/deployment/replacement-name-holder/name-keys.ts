@@ -266,6 +266,7 @@ export const NOT_NAME_KEYED_TYPES: ReadonlySet<string> = new Set([
   'AWS::Cognito::UserPool',
   'AWS::EC2::Instance',
   'AWS::EC2::SecurityGroupIngress',
+  'AWS::EC2::TransitGatewayMeteringPolicy',
   'AWS::EC2::VPCEndpoint',
   'AWS::EFS::FileSystem',
   'AWS::EMR::Cluster',

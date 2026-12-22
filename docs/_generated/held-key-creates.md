@@ -14,7 +14,7 @@ names the guard that keeps the delete of either record from removing what the ot
 describes. Its last column says what CloudFormation does when the key is held by an
 object OUTSIDE the stack (go-to-k/cdkd#7433); where it refuses, so does cdkd.
 
-153 types: 87 refuses, 23 adopts-same-id, 6 upserts-other-id, 37 unique.
+154 types: 88 refuses, 23 adopts-same-id, 6 upserts-other-id, 37 unique.
 
 The `Sends` column is the SDK commands the create can send (reads and tagging left out),
 read from the provider's source: a create that sends another one fails CI until its verdict
@@ -79,6 +79,7 @@ is re-read (`scripts/held-key-create-sends.ts`, go-to-k/cdkd#8241).
 | `AWS::EC2::Subnet` | refuses | CreateSubnet refuses an overlapping CIDR (InvalidSubnet.Conflict) |  |  | CreateSubnetCommand, DeleteSubnetCommand, ModifySubnetAttributeCommand |
 | `AWS::EC2::SubnetNetworkAclAssociation` | upserts-other-id | ReplaceNetworkAclAssociation moves the subnet whatever association it is on, and mints a new association id | delete asks the surviving records (src/provisioning/providers/ec2/network-acl.ts) | cfn-refuses: a subnet on a non-default network ACL refuses with AlreadyExists (measured, A/B comments on #7433) | ReplaceNetworkAclAssociationCommand |
 | `AWS::EC2::SubnetRouteTableAssociation` | refuses | AssociateRouteTable answers Resource.AlreadyAssociated |  |  | AssociateRouteTableCommand |
+| `AWS::EC2::TransitGatewayMeteringPolicy` | refuses | CreateTransitGatewayMeteringPolicy: a transit gateway that has a policy is refused (MeteringPolicyLimitExceeded, measured) |  |  | CreateTransitGatewayMeteringPolicyCommand |
 | `AWS::EC2::VPC` | unique | an AWS-minted id per create |  |  | CreateVpcCommand, DeleteVpcCommand, ModifyVpcAttributeCommand |
 | `AWS::EC2::VPCEndpoint` | unique | an AWS-minted id per create |  |  | CreateVpcEndpointCommand |
 | `AWS::EC2::VPCGatewayAttachment` | adopts-same-id | AttachVpnGateway succeeds on a gateway attached to the same VPC (measured); AttachInternetGateway answers Resource.AlreadyAssociated (measured) | delete asks the surviving records (src/provisioning/providers/ec2/gateway-attachment.ts) | aws-refuses: AttachInternetGateway refuses a gateway already attached (measured, A/B comments on #7433) | AttachInternetGatewayCommand, AttachVpnGatewayCommand |

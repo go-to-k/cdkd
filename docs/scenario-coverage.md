@@ -321,6 +321,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`ec2-sg-ipv6-default-egress`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ec2-sg-ipv6-default-egress/)
 - [`ec2-sg-source-group-name`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ec2-sg-source-group-name/)
 - [`ec2-subnet-dns64`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ec2-subnet-dns64/)
+- [`ec2-transit-gateway-metering-policy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ec2-transit-gateway-metering-policy/)
 - [`ec2-vpc-endpoint`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ec2-vpc-endpoint/)
 - [`ec2-vpc-ipam`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ec2-vpc-ipam/)
 - [`ecr-replication-destroy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecr-replication-destroy/)

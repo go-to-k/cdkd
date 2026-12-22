@@ -98,6 +98,9 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
   'AWS::EC2::RouteTable.Tags': { kind: 'partial', why: 'CreateTags / DeleteTags diff' },
   'AWS::EC2::NetworkAcl.Tags': { kind: 'partial', why: 'CreateTags / DeleteTags diff' },
   'AWS::EC2::EIP.Tags': { kind: 'partial', why: 'CreateTags / DeleteTags diff' },
+  'AWS::EC2::TransitGatewayMeteringPolicy.MiddleboxAttachmentIds': { kind: 'partial', why: 'ModifyTransitGatewayMeteringPolicy adds and removes only the ids given' },
+  'AWS::EC2::TransitGatewayMeteringPolicy.Tags': { kind: 'partial', why: 'CreateTags / DeleteTags diff' },
+  'AWS::EC2::TransitGatewayMeteringPolicy.TransitGatewayId': { kind: 'partial', why: 'no update writes it' },
   'AWS::ApiGateway::RestApi.Description': { kind: 'partial', why: 'UpdateRestApi patch operations' },
   'AWS::ApiGateway::RestApi.MinimumCompressionSize': {
     kind: 'partial',

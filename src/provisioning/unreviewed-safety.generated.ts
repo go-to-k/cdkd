@@ -457,8 +457,6 @@ export const UNREVIEWED_STATEFUL_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::TransitGatewayAttachmentNatConfiguration',
   'AWS::EC2::TransitGatewayConnect',
   'AWS::EC2::TransitGatewayConnectPeer',
-  'AWS::EC2::TransitGatewayMeteringPolicy',
-  'AWS::EC2::TransitGatewayMeteringPolicyEntry',
   'AWS::EC2::TransitGatewayMulticastDomainAssociation',
   'AWS::EC2::TransitGatewayMulticastGroupMember',
   'AWS::EC2::TransitGatewayMulticastGroupSource',

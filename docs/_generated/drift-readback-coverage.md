@@ -12,9 +12,9 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
-- Handled properties classified: **1633**
-- Named on the readback path: **1530**
+- SDK provider types: **154** (without a readback, reported as `drift unknown`: **1**)
+- Handled properties classified: **1636**
+- Named on the readback path: **1533**
 - Declared unreadable by `getDriftUnknownPaths`: **84**
 - In the committed baseline (does NOT block CI): **19**
 - Classified though the schema capture does not list them: **12**
@@ -110,6 +110,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::EC2::Subnet` | `EC2Provider` | AssignIpv6AddressOnCreation, AvailabilityZone, AvailabilityZoneId, CidrBlock, EnableDns64, Ipv4NetmaskLength, Ipv6CidrBlock, Ipv6Native, Ipv6NetmaskLength, MapPublicIpOnLaunch, PrivateDnsNameOptionsOnLaunch, Tags, VpcId | Ipv4IpamPoolId, Ipv6IpamPoolId |
 | `AWS::EC2::SubnetNetworkAclAssociation` | `EC2Provider` | NetworkAclId, SubnetId |  |
 | `AWS::EC2::SubnetRouteTableAssociation` | `EC2Provider` | RouteTableId, SubnetId |  |
+| `AWS::EC2::TransitGatewayMeteringPolicy` | `EC2TransitGatewayMeteringPolicyProvider` | MiddleboxAttachmentIds, Tags, TransitGatewayId |  |
 | `AWS::EC2::VPC` | `EC2Provider` | CidrBlock, EnableDnsHostnames, EnableDnsSupport, InstanceTenancy, Ipv4NetmaskLength, Tags, VpcEncryptionControl | Ipv4IpamPoolId |
 | `AWS::EC2::VPCEndpoint` | `EC2VPCEndpointProvider` | DnsOptions, IpAddressType, PolicyDocument, PrivateDnsEnabled, ResourceConfigurationArn, RouteTableIds, SecurityGroupIds, ServiceName, ServiceNetworkArn, ServiceRegion, SubnetIds, Tags, VpcEndpointType, VpcId |  |
 | `AWS::EC2::VPCGatewayAttachment` | `EC2Provider` | InternetGatewayId, VpcId, VpnGatewayId |  |
