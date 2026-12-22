@@ -217,13 +217,14 @@ export async function confirmLateApplyRevert(
   let lastLive: Record<string, unknown> | undefined;
   const service = SERVICE_UPDATES.get(input.resourceType);
   // The update can have sent others than the marked ones, and left them unsettled.
-  const serviceNames = [...new Set([...names, ...(input.first.leftUnsettled ?? [])])].filter(
-    (name) => service?.fields.has(name)
-  );
+  const serviceNames = () =>
+    [...new Set([...names, ...(result.leftUnsettled ?? [])])].filter((name) =>
+      service?.fields.has(name)
+    );
   const progressOf = (live: Record<string, unknown> | undefined) =>
     live && service?.progress?.(live);
   const failed = (live: Record<string, unknown> | undefined) =>
-    serviceNames.length > 0 && progressOf(live) === 'failed';
+    serviceNames().length > 0 && progressOf(live) === 'failed';
   // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
   let attachmentsProven = false;
   for (;;) {
@@ -279,6 +280,10 @@ export async function confirmLateApplyRevert(
       }
     }
     const t = now();
+    // Right after the send, a read can still show the failure of an earlier update.
+    if (service && failed(live) && t - lastSend >= LATE_APPLY_STABLE_MS) {
+      throw failedUpdate(service, serviceNames(), input);
+    }
     if (off.length === 0) {
       heldSince ??= t;
       if (t - heldSince >= LATE_APPLY_STABLE_MS) {
@@ -295,10 +300,6 @@ export async function confirmLateApplyRevert(
     } else {
       heldSince = undefined;
       const onlyUnread = unread && off.length === 1;
-      // Right after the send, a read can still show the failure of an earlier update.
-      if (service && failed(live) && t - lastSend >= LATE_APPLY_STABLE_MS) {
-        throw failedUpdate(service, serviceNames, input);
-      }
       const wait = onlyUnread || progressOf(live) === 'running';
       if (live !== undefined && !wait && t - lastSend >= LATE_APPLY_STABLE_MS) {
         resends += 1;
@@ -335,7 +336,7 @@ export async function confirmLateApplyRevert(
     }
   }
   if (service && failed(lastLive)) {
-    throw failedUpdate(service, serviceNames, input);
+    throw failedUpdate(service, serviceNames(), input);
   }
   const unproven =
     input.attachmentsHeld !== undefined && names.includes('Policies') && !attachmentsProven;

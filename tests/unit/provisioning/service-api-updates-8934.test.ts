@@ -468,12 +468,30 @@ describe('the secret of a credential provider (#8934)', () => {
     });
     expect(leftUnsettled).toEqual(['ProviderConfigurationInput', 'Tags']);
     expect(sent().filter(([kind]) => kind === 'UpdateCredentialProvider')).toHaveLength(1);
+  });
 
-    // The key fails after the step stopped waiting for it, while only the tag is being confirmed.
+  it.each([
+    ['the tag never shows', false, false],
+    ['the tag shows', true, false],
+    ['only a second send left the key unsettled', false, true],
+  ])('fails when the key does while only its tag is confirmed: %s', async (_, shown, resent) => {
+    use(PROVIDER, { Name: 'n', Status: resent ? 'READY' : 'UPDATING', Tags: tag('1') });
+    fakeClock();
+    const applied = service.getMockImplementation()!;
+    let sends = 0;
+    service.mockImplementation(async (command) => {
+      if ((command as Command).constructor.name === 'UpdateCredentialProviderCommand' && ++sends === 2) {
+        model['Status'] = 'UPDATING';
+      }
+      const answer = await applied(command);
+      if (!shown) model['Tags'] = tag('1');
+      return answer;
+    });
     const pause = provider.sleep;
-    const start = Date.now();
+    let failsAt = resent ? Infinity : Date.now() + 90_000;
     provider.sleep = (ms) => {
-      if (Date.now() - start > 90_000) model['Status'] = 'FAILED';
+      if (sends === 2 && failsAt === Infinity) failsAt = Date.now() + 70_000;
+      if (Date.now() > failsAt) model['Status'] = 'FAILED';
       return pause(ms);
     };
     await expect(
@@ -481,6 +499,7 @@ describe('the secret of a credential provider (#8934)', () => {
         unsettledProperties: new Set(['Tags']),
       })
     ).rejects.toThrow('reports that the update of the credential provider failed');
+    expect(sends).toBe(resent ? 2 : 1);
   });
 
   it('names the grant types AWS keeps, and only when the update drops them', async () => {
