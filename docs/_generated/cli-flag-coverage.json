@@ -2632,7 +2632,8 @@
       "flag": "--skip-assets",
       "integs": [
         "asset-auto-create",
-        "asset-migration"
+        "asset-migration",
+        "gc-custom-asset-names"
       ]
     },
     {
@@ -4646,6 +4647,7 @@
     "--message-action",
     "--message-body",
     "--message-group-id",
+    "--metadata",
     "--metadata-configuration",
     "--metric-name",
     "--metrics",
