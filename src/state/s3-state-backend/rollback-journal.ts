@@ -4,6 +4,7 @@
  * Moved verbatim out of `src/state/s3-state-backend.ts` (go-to-k/cdkd#5835); the
  * `S3StateBackend` class keeps one `f.call(this, ...)` delegator per moved method.
  */
+import { withSnapshotUnderDeclaredKeys } from '../../provisioning/readback-key-aliases.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import {
@@ -42,7 +43,14 @@ export async function loadRollbackJournal(
     if ((this.journalTouches.get(key) ?? 0) === touches) this.journalsReadAbsent.add(key);
     return null;
   }
-  return parseRollbackJournal(body, stackName);
+  const journal = parseRollbackJournal(body, stackName);
+  // go-to-k/cdkd#8848: a restored record's snapshot, as a loaded record's.
+  for (const segment of journal.segments) {
+    for (const op of [...segment.operations, ...(segment.failedOperations ?? [])]) {
+      if (op.previousState) op.previousState = withSnapshotUnderDeclaredKeys(op.previousState);
+    }
+  }
+  return journal;
 }
 
 /**

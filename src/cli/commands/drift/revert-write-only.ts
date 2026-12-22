@@ -32,6 +32,7 @@ import {
   type ScalarNode,
 } from '../../../analyzer/drift-scalar-text.js';
 import type { ScalarTypeTree } from '../../../provisioning/schema-scalar-coerce.js';
+import { readsThroughAlias } from '../../../provisioning/readback-key-aliases.js';
 import { hasOwnKey, defineOwnKey } from '../../../utils/own-keys.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
 import {
@@ -90,6 +91,11 @@ export function revertWriteOnlyResendNames(
   for (const name of writeOnlyNames) {
     if (!hasOwnKey(properties, name) || unreadableCreateOnly.has(name)) continue;
     if (keptWhenOmitted.has(name)) continue;
+    // go-to-k/cdkd#8848: the read holds it, so the baseline does too, with
+    // what an `--accept` recorded; the template's block would undo that.
+    if (readsThroughAlias(resourceType, name) && hasOwnKey(outcome.awsProperties ?? {}, name)) {
+      continue;
+    }
     const value = properties[name];
     if (value === undefined || value === null) continue;
     if (holdsMaskLeaf(value) || carriesIntrinsicObject(value)) continue;

@@ -293,6 +293,14 @@ export const EXEMPTIONS: readonly Exemption[] = [
       '`--accept` / `--revert` save it through their own masking (`maskMarkedNoEchoBaseline`)',
   },
   {
+    file: 'src/provisioning/readback-key-aliases.ts',
+    fn: 'withSnapshotUnderDeclaredKeys',
+    count: 1,
+    reason:
+      'a state or journal load (go-to-k/cdkd#8848) moves a stored Firehose block to the key its record ' +
+      'declares: every leaf is the stored one, and the declared key is where every later masking looks',
+  },
+  {
     file: 'src/deployment/deploy-engine/observed-capture.ts',
     fn: 'drainObservedCaptures',
     count: 1,
@@ -423,6 +431,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'stored-rewrite',
     reason: 'an API Gateway Method baseline stored in the SDK shape takes CloudFormation\'s names and response lists (#8690)',
+  },
+  {
+    file: 'src/provisioning/readback-key-aliases.ts',
+    fn: 'withSnapshotUnderDeclaredKeys',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a stored Firehose S3 block moves to the key the record declares, values unchanged (#8848)',
   },
   {
     file: 'src/cli/commands/scrub/twin-references.ts',

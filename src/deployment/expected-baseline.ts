@@ -30,7 +30,7 @@
  * only where that bag held the record's value under the same comparison: the
  * comparator reads this key's spelling for this resource.
  *
- * NOT SEEDED: a key holding a secret on either side (a dynamic reference, a
+ * NOT SEEDED: an unresolved intrinsic, whose leaf stays as read; a key holding a secret on either side (a dynamic reference, a
  * mask, a `NoEcho` or derived-secret coordinate), answered by name in
  * `unseeded`; a key the record keeps unsettled (drift compares it against
  * `properties` already, `unsettled-changes.ts`); a key a Cloud Control read
@@ -47,6 +47,7 @@
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
 import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.js';
 import { revertPathSegments } from '../cli/commands/drift/redaction.js';
+import { collectUnresolvedIntrinsicObjectPaths } from '../cli/commands/drift/revert-merge.js';
 import { withoutDriftLookups } from '../provisioning/drift-lookup-scope.js';
 import { readbackKeysOf } from '../provisioning/cc-unset-at-capture.js';
 import {
@@ -172,6 +173,7 @@ async function seedExpected(
       const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
       if (outcome !== 'wrote') continue;
+      if (!keepReadAtIntrinsics(baseline, read, declared, key)) continue;
     }
     seeded.add(key);
   }
@@ -181,6 +183,29 @@ async function seedExpected(
     unseeded,
     compared: true,
   };
+}
+
+/**
+ * Put `read` back wherever `declared[key]` holds an unresolved intrinsic: the
+ * record knows no value there, and a snapshot holding the object would be
+ * reported, and sent by a revert, as if it were one. A list holding one takes
+ * the read's whole. False when `key` then holds nothing but the read.
+ */
+function keepReadAtIntrinsics(
+  baseline: Record<string, unknown>,
+  read: Record<string, unknown>,
+  declared: Record<string, unknown>,
+  key: string
+): boolean {
+  const paths = collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
+  if (paths.length === 0) return true;
+  for (const path of paths) {
+    const segments = objectPathIn(path, declared) ?? [key];
+    const held = valueAt(read, segments);
+    if (held === undefined) deleteLeaf(baseline, segments);
+    else setLeaf(baseline, segments, structuredClone(held));
+  }
+  return !isDeepStrictEqual(baseline[key], read[key]);
 }
 
 /** Whether `record`'s route reads `key` back whenever AWS holds it (go-to-k/cdkd#8234). */

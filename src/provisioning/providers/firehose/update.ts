@@ -20,6 +20,7 @@ import type { ResourceUpdateResult, UpdateContext } from '../../../types/resourc
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { underReportedKeys } from '../../readback-key-aliases.js';
 import { withClearedMembersForRevert } from './revert-clears.js';
 import { withEmptyBlocksAsNone } from './s3-destination.js';
 import { withoutSnowflakeCredentials } from './snowflake.js';
@@ -216,7 +217,7 @@ export async function applyUpdate(
   physicalId: string,
   resourceType: string,
   requested: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
+  previous: Record<string, unknown>,
   context: UpdateContext | undefined
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating Firehose delivery stream ${logicalId}: ${physicalId}`);
@@ -225,14 +226,17 @@ export async function applyUpdate(
   // names the clearing value of each member set outside cdkd. Its previous
   // side is the live read. Never on a deploy or a rollback, which keep a
   // removed member as CloudFormation does (#1160).
-  const properties =
-    context?.desiredFromAwsReadback === true
-      ? withClearedMembersForRevert(
-          requested,
-          previousProperties,
-          context.revertTemplateProperties ?? {}
-        )
-      : requested;
+  // go-to-k/cdkd#8848: a revert's two bags hold the live read, whose members
+  // only the extended S3 shape's update can all send.
+  const reverting = context?.desiredFromAwsReadback === true;
+  const previousProperties = reverting ? underReportedKeys(resourceType, previous) : previous;
+  const properties = reverting
+    ? withClearedMembersForRevert(
+        underReportedKeys(resourceType, requested),
+        previousProperties,
+        context.revertTemplateProperties ?? {}
+      )
+    : requested;
 
   // Like the destination checks below, refused before any mutating call.
   const desiredEncryption = readEncryptionInput(

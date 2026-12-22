@@ -4,6 +4,7 @@
  * Moved verbatim out of `src/state/s3-state-backend.ts` (go-to-k/cdkd#5835); the
  * `S3StateBackend` class keeps one `f.call(this, ...)` delegator per moved method.
  */
+import { renameSnapshotKeysOnLoad } from '../../provisioning/readback-key-aliases.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import {
@@ -490,5 +491,7 @@ export function parseStateBody(
     );
   }
 
+  // go-to-k/cdkd#8848: a snapshot an older cdkd keyed by AWS's name.
+  renameSnapshotKeysOnLoad((parsed as { resources?: unknown }).resources);
   return parsed;
 }

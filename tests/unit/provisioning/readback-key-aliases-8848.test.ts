@@ -1,0 +1,319 @@
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import {
+  DescribeDeliveryStreamCommand,
+  UpdateDestinationCommand,
+} from '@aws-sdk/client-firehose';
+
+/**
+ * go-to-k/cdkd#8848: the entries where a legacy S3 Firehose stream's read and
+ * its recorded snapshot take the declared key, and what each writer of a
+ * snapshot then persists when the block's secret was rotated.
+ */
+const mockSend = vi.hoisted(() => vi.fn());
+vi.mock('@aws-sdk/client-firehose', async () => {
+  const actual = await vi.importActual<typeof import('@aws-sdk/client-firehose')>(
+    '@aws-sdk/client-firehose'
+  );
+  return {
+    ...actual,
+    FirehoseClient: vi.fn(() => ({
+      send: mockSend,
+      config: { region: () => Promise.resolve('us-east-1') },
+    })),
+  };
+});
+
+import {
+  captureObservedForImportedResources,
+  ObservedBaselineRefusals,
+} from '../../../src/cli/commands/import.js';
+import { revertWriteOnlyResendNames } from '../../../src/cli/commands/drift/revert-write-only.js';
+import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
+import { redactForState } from '../../../src/deployment/secret-redaction.js';
+import { updateWithConflictResend } from '../../../src/provisioning/cloud-control/update-conflict-resend.js';
+import { readCurrentState as ccRead } from '../../../src/provisioning/cloud-control/read.js';
+import { FirehoseProvider } from '../../../src/provisioning/providers/firehose-provider.js';
+import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { STATE_SCHEMA_VERSION_CURRENT, type ResourceState } from '../../../src/types/state.js';
+
+type Bag = Record<string, unknown>;
+const TYPE = 'AWS::KinesisFirehose::DeliveryStream';
+const LEGACY = 'S3DestinationConfiguration';
+const EXTENDED = 'ExtendedS3DestinationConfiguration';
+const REFERENCE = '{{resolve:secretsmanager:prefix-secret:SecretString:::}}';
+const OLD_SECRET = 'OLDSECRET-11111111';
+const NEW_SECRET = 'NEWSECRET-22222222';
+
+const block = (prefix: string): Bag => ({
+  BucketARN: 'arn:aws:s3:::b',
+  RoleARN: 'arn:aws:iam::111:role/r',
+  Prefix: prefix,
+});
+const template = (prefix: string, extra: Bag = {}): Bag => ({ [LEGACY]: block(prefix), ...extra });
+const record = (properties: Bag, over: Partial<ResourceState> = {}): ResourceState => ({
+  physicalId: 's',
+  resourceType: TYPE,
+  properties,
+  attributes: {},
+  dependencies: [],
+  ...over,
+});
+let livePrefix: string;
+const provider = (): FirehoseProvider => new FirehoseProvider();
+const read = async (properties: Bag): Promise<Bag> =>
+  (await provider().readCurrentState('s', 'Fh', TYPE, properties)) as Bag;
+/** What the save's position walk leaves of `bag`, with nothing known by value. */
+const persisted = (bag: Bag | undefined, source: Bag): Bag =>
+  redactForState(bag ?? {}, { provenance: 'state-baseline', secrets: new Map(), source });
+const prefixOf = (bag: Bag | undefined): unknown => (bag?.[LEGACY] as Bag | undefined)?.['Prefix'];
+
+beforeEach(() => {
+  livePrefix = OLD_SECRET;
+  mockSend.mockImplementation(async (command: unknown) =>
+    command instanceof DescribeDeliveryStreamCommand
+      ? {
+          DeliveryStreamDescription: {
+            DeliveryStreamName: 's',
+            DeliveryStreamStatus: 'ACTIVE',
+            VersionId: '1',
+            Destinations: [
+              {
+                DestinationId: 'd',
+                S3DestinationDescription: block(livePrefix),
+                ExtendedS3DestinationDescription: { ...block(livePrefix), S3BackupMode: 'Disabled' },
+              },
+            ],
+          },
+        }
+      : { Tags: [] }
+  );
+});
+
+describe('the read (go-to-k/cdkd#8848)', () => {
+  it('names the S3 destination as the record declares it, on both routes', async () => {
+    const model = { [EXTENDED]: block('a/') };
+    const cc = {
+      cloudControlClient: {
+        send: async () => ({ ResourceDescription: { Properties: JSON.stringify(model) } }),
+      },
+    };
+    const readCc = (properties?: Bag) => ccRead.call(cc as never, 's', 'Fh', TYPE, properties);
+    expect(await readCc(template('a/'))).toEqual({ [LEGACY]: block('a/') });
+    expect(await readCc(model)).toEqual(model);
+    expect(await readCc()).toEqual(model);
+
+    const legacy = await read(template('a/'));
+    expect(legacy).not.toHaveProperty(EXTENDED);
+    expect(prefixOf(legacy)).toBe(OLD_SECRET);
+    expect(await read({ [EXTENDED]: block('a/') })).not.toHaveProperty(LEGACY);
+  });
+});
+
+describe('a record an older cdkd wrote', () => {
+  const old = () => record(template('a/'), { observedProperties: { [EXTENDED]: block('a/') } });
+  const backend = (body: unknown) =>
+    new S3StateBackend(
+      {
+        config: { region: async () => 'us-east-1' },
+        send: async () => ({ Body: { transformToString: async () => JSON.stringify(body) } }),
+      } as never,
+      { bucket: 'b', prefix: 'cdkd' }
+    );
+
+  it('is loaded with its snapshot under the declared key', () => {
+    const state = { version: STATE_SCHEMA_VERSION_CURRENT, resources: { Fh: old() } };
+    const loaded = backend(state).parseStateBody(JSON.stringify(state), 'S');
+    expect(loaded.resources['Fh']!.observedProperties).toEqual({ [LEGACY]: block('a/') });
+  });
+
+  it('is restored from a journal with it under the declared key', async () => {
+    const op = { logicalId: 'Fh', changeType: 'UPDATE', resourceType: TYPE, physicalId: 's' };
+    const journal = {
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [
+        {
+          timestamp: 1,
+          reason: 'failure',
+          initialDeploy: false,
+          operations: [{ ...op, previousState: old() }],
+          failedOperations: [{ ...op, error: 'x', previousState: old() }],
+        },
+      ],
+    };
+    const loaded = await backend(journal).loadRollbackJournal('S', 'us-east-1');
+    const [segment] = loaded!.segments;
+    for (const { previousState } of [segment!.operations[0]!, segment!.failedOperations![0]!]) {
+      expect(previousState!.observedProperties).toEqual({ [LEGACY]: block('a/') });
+    }
+  });
+});
+
+describe('every writer of a snapshot, after the secret was rotated', () => {
+  const capture = (): ObservedCapture =>
+    new ObservedCapture({
+      logger: { debug: () => {}, warn: () => {} },
+      options: { captureObservedState: true, dryRun: false },
+      resolver: {} as never,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: provider(), provisionedBy: 'sdk' }),
+      } as never,
+      printingSecretsFor: () => undefined,
+      fingerprintNoEchoValues: () => undefined,
+      provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+    });
+  const snapshot = (prefix: string): Bag => ({ [LEGACY]: block(prefix) });
+
+  /** A deploy that changes only `Tags`, over `prior`. */
+  async function tagsOnlyDeploy(prefix: string, prior: Bag | undefined): Promise<ResourceState> {
+    const tags = { Tags: [{ Key: 'k', Value: 'v' }] };
+    const before = record(template(prefix), prior && { observedProperties: prior });
+    const after = record(template(prefix, tags));
+    const observed = capture();
+    const sent = template(prefix === REFERENCE ? NEW_SECRET : prefix, tags);
+    observed.kickOffObservedCapture(
+      provider(),
+      'Fh',
+      's',
+      TYPE,
+      sent,
+      { afterOwnWrite: true },
+      undefined,
+      undefined,
+      { inPlace: true } as never
+    );
+    await observed.drainObservedCaptures({ Fh: after }, { Fh: before });
+    return after;
+  }
+
+  it.each([undefined, snapshot(REFERENCE)])('a deploy that leaves the block alone', async (prior) => {
+    const after = await tagsOnlyDeploy(REFERENCE, prior);
+    const saved = persisted(after.observedProperties, after.properties!);
+    expect(JSON.stringify(saved)).not.toContain(OLD_SECRET);
+    expect(prefixOf(saved)).toBe(REFERENCE);
+  });
+
+  it('a deploy keeps a change made outside cdkd as drift', async () => {
+    livePrefix = 'oob/';
+    expect(prefixOf((await tagsOnlyDeploy('a/', snapshot('a/'))).observedProperties)).toBe('a/');
+  });
+
+  it('a create whose block embeds a secret too short to find by value', async () => {
+    livePrefix = 'folder/xy/';
+    const embedded = `folder/${REFERENCE}/`;
+    const secrets = new Map([['xy', REFERENCE]]);
+    const rec = record(template(embedded));
+    const observed = capture();
+    const context = { afterOwnWrite: true };
+    observed.kickOffObservedCapture(provider(), 'Fh', 's', TYPE, template(livePrefix), context, secrets);
+    await observed.drainObservedCaptures({ Fh: rec }, {});
+    const saved = redactForState(rec.observedProperties!, {
+      provenance: 'state-baseline',
+      secrets,
+      source: rec.properties!,
+    });
+    expect(prefixOf(saved)).toBe(embedded);
+  });
+
+  it('a deploy-start refresh of a record with none', async () => {
+    const rec = record(template(REFERENCE));
+    const observed = capture();
+    observed.kickOffAutoRefreshObservedProperties({ Fh: rec }, {
+      imports: [],
+      outputReads: [],
+    } as never);
+    await observed.drainObservedCaptures({ Fh: rec }, { Fh: rec });
+    expect(prefixOf(persisted(rec.observedProperties, rec.properties!))).toBe(REFERENCE);
+  });
+
+  it('a rollback', async () => {
+    const restored = record(template(REFERENCE), { observedProperties: snapshot(REFERENCE) });
+    const out = await withRefreshedObservedBaseline(structuredClone(restored), {
+      provider: provider(),
+      op: { logicalId: 'Fh', resourceType: TYPE, properties: template('b/') },
+      desiredProps: template(NEW_SECRET),
+      restored,
+      stateResources: { Fh: record(template('b/')) },
+      secrets: new Map(),
+      noEcho: { substituted: [] },
+      mask: (t: string) => t,
+      logger: { debug: () => {}, warn: () => {} },
+      inScope: (fn: () => unknown) => fn(),
+      capture: true,
+      publicTokens: new Set(),
+    } as never);
+    expect(JSON.stringify(out.observedProperties)).not.toContain(OLD_SECRET);
+    expect(prefixOf(out.observedProperties)).toBe(REFERENCE);
+  });
+});
+
+describe('a revert sends the block as the service updates it', () => {
+  const live = { [LEGACY]: { ...block('x/'), FileExtension: '.oob', S3BackupMode: 'Disabled' } };
+
+  it('on the SDK route, with a member only the extended shape has cleared', async () => {
+    livePrefix = 'x/';
+    await provider().update('Fh', 's', TYPE, template('a/'), live, {
+      desiredFromAwsReadback: true,
+      revertTemplateProperties: template('a/'),
+    } as never);
+    const sent = mockSend.mock.calls
+      .map(([command]) => command as unknown)
+      .filter((c): c is UpdateDestinationCommand => c instanceof UpdateDestinationCommand);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.input.S3DestinationUpdate).toBeUndefined();
+    expect(sent[0]!.input.ExtendedS3DestinationUpdate).toMatchObject({
+      Prefix: 'a/',
+      FileExtension: '',
+    });
+  });
+
+  it('on the Cloud Control route, and a deploy keeps the declared key', async () => {
+    const bags: Bag[][] = [];
+    const self = {
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+      updateOnce: async (_l: string, id: string, _t: string, desired: Bag, previous: Bag) => {
+        bags.push([desired, previous]);
+        return { physicalId: id, wasReplaced: false };
+      },
+    };
+    const send = (context: unknown) =>
+      updateWithConflictResend.call(self as never, 'Fh', 's', TYPE, template('a/'), live, context as never);
+    await send({ desiredFromAwsReadback: true });
+    await send({});
+    expect(bags[0]!.map((bag) => Object.keys(bag))).toEqual([[EXTENDED], [EXTENDED]]);
+    expect(bags[1]!.map((bag) => Object.keys(bag))).toEqual([[LEGACY], [LEGACY]]);
+  });
+
+  it('does not put the template back over a value the snapshot accepted', () => {
+    const names = (awsProperties: Bag) =>
+      revertWriteOnlyResendNames(TYPE, template('a/'), new Set([LEGACY]), {
+        awsProperties,
+        changes: [{ path: 'Tags', stateValue: 1, awsValue: 2 }],
+      } as never);
+    expect(names(live)).toEqual([]);
+    expect(names({})).toEqual([LEGACY]);
+  });
+});
+
+it('an import records no rotated secret', async () => {
+  const resources = { Fh: record(template(REFERENCE)) };
+  await captureObservedForImportedResources(
+    {
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      stackName: 'S',
+      region: 'us-east-1',
+      resources,
+      outputs: {},
+      lastModified: 0,
+    },
+    { getProviderFor: () => ({ provider: provider(), provisionedBy: 'sdk' }) } as never,
+    { debug: () => {}, info: () => {}, warn: () => {} } as never,
+    new ObservedBaselineRefusals(new Set()),
+    new Set(['Fh']),
+    'reconcile-with-aws'
+  );
+  expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+  expect(prefixOf(resources.Fh.observedProperties)).toBe(REFERENCE);
+});
