@@ -263,14 +263,16 @@ describe('a mixed update of an environment, whose generated prefix decides the o
       return Promise.resolve({});
     });
     const untagged = { EnvironmentName: 'n', Description: 'old' };
-    model['Tags'] = [];
+    // Set outside the template: it stays, and does not keep the revert from being confirmed.
+    const foreign = { Key: 'mine', Value: 'x' };
+    model['Tags'] = [foreign];
     const result = await revertUndoneLate(env('old', '1'), untagged, ['Tags'], () => {
-      model['Tags'] = [];
+      model['Tags'] = [foreign];
     });
     expect(result.leftUnsettled).toBeUndefined();
     expect(assurance).toHaveBeenCalledTimes(2);
     expect(updates()).toEqual([]);
-    expect(model).toMatchObject(env('old', '1'));
+    expect(model['Tags']).toEqual([foreign, ...env('old', '1').Tags]);
   });
 
   it('a revert of another property beside the tags is sent through Cloud Control again, never the tag step', async () => {
