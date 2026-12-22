@@ -99,7 +99,7 @@ function droppedMembers(update: ServiceUpdate, names: readonly string[], input: 
   );
 }
 
-/** How long to wait for a service that is still updating. */
+/** How long to wait for a service that is still updating, without the time of the reads. */
 const POLL_MS = 5_000;
 const MAX_POLLS = 12;
 

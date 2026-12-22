@@ -216,7 +216,10 @@ export async function confirmLateApplyRevert(
   let off: string[] = names;
   let lastLive: Record<string, unknown> | undefined;
   const service = SERVICE_UPDATES.get(input.resourceType);
-  const serviceNames = names.filter((name) => service?.fields.has(name));
+  // The update can have sent others than the marked ones, and left them unsettled.
+  const serviceNames = [...new Set([...names, ...(input.first.leftUnsettled ?? [])])].filter(
+    (name) => service?.fields.has(name)
+  );
   const progressOf = (live: Record<string, unknown> | undefined) =>
     live && service?.progress?.(live);
   const failed = (live: Record<string, unknown> | undefined) =>

@@ -112,7 +112,7 @@ function holdsOnlyKnownMembers(value: unknown, name: string, parent?: string): b
     return ![value].flat().some((item) => typeof item === 'object');
   }
   if (!isObject(value)) return false;
-  const known = members.split(' ');
+  const known = members === '' ? [] : members.split(' ');
   return Object.entries(value).every(
     ([member, below]) => known.includes(member) && holdsOnlyKnownMembers(below, member, name)
   );

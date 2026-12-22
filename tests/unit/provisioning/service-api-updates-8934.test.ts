@@ -468,6 +468,19 @@ describe('the secret of a credential provider (#8934)', () => {
     });
     expect(leftUnsettled).toEqual(['ProviderConfigurationInput', 'Tags']);
     expect(sent().filter(([kind]) => kind === 'UpdateCredentialProvider')).toHaveLength(1);
+
+    // The key fails after the step stopped waiting for it, while only the tag is being confirmed.
+    const pause = provider.sleep;
+    const start = Date.now();
+    provider.sleep = (ms) => {
+      if (Date.now() - start > 90_000) model['Status'] = 'FAILED';
+      return pause(ms);
+    };
+    await expect(
+      update(bag('n', key('two'), tag('2')), bag('n', key('one'), tag('1')), {
+        unsettledProperties: new Set(['Tags']),
+      })
+    ).rejects.toThrow('reports that the update of the credential provider failed');
   });
 
   it('names the grant types AWS keeps, and only when the update drops them', async () => {
@@ -590,7 +603,7 @@ describe('the secret of a credential provider (#8934)', () => {
       OauthConfiguration: { ProviderEncryptionConfiguration: { InheritFromPool } },
     });
     expect(shape!(inherit({}))).toBeDefined();
-    for (const other of ['bad', ['bad'], { Bad: 1 }]) expect(shape!(inherit(other))).toBeUndefined();
+    for (const other of ['bad', ['bad'], { Bad: 1 }, { '': 1 }]) expect(shape!(inherit(other))).toBeUndefined();
     expect(shape!(key({} as string))).toBeUndefined();
     expect(shape!({ OauthConfiguration: { AllowedGrantTypes: 'x' } })).toBeUndefined();
   });
