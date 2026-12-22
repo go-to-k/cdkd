@@ -12,6 +12,7 @@ function isUpdated(): boolean {
     .includes('updated');
 }
 
+// covers: AWS::CloudFormation::Stack
 class CollisionChildStack extends cdk.NestedStack {
   constructor(scope: Construct, id: string, props?: cdk.NestedStackProps) {
     super(scope, id, props);

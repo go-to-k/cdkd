@@ -5,8 +5,6 @@ set -euo pipefail
 export AWS_PAGER=""
 export AWS_CLI_AUTO_PROMPT=off
 
-# Keep the aws-first guard: without it a missing description execs `lambda ...`, and "command not
-# found" reads as gone (silent pass).
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

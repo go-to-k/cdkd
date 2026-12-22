@@ -8,8 +8,6 @@ CDKD="node ../../../dist/cli.js"
 LAMBDA_IMAGE="public.ecr.aws/lambda/dotnet:8"
 SDK_IMAGE="mcr.microsoft.com/dotnet/sdk:8.0"
 
-# Keep byte-identical to CANONICAL_CAPTURE_BLOCK (scripts/check-integ-capture-shape.ts); a bare
-# $(... | tail -1) loses errors.
 capture() {
   local out err rc=0
   err="$(mktemp)"

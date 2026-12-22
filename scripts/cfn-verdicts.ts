@@ -1,7 +1,7 @@
 /**
  * Only for failures kept because CloudFormation fails too, not ones that hold regardless (API
  * limits, data loss, ownership, template semantics).
- * Each row's `id` appears as `cfn-verdict: <id>` in a comment of `file` (under
+ * Each row's `id` appears as `cfn-verdict: <id>` in a comment of `file`.
  */
 
 export interface CfnVerdict {

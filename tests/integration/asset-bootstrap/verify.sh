@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Creates AND deletes the region's default-named asset storage: never run concurrently with
-# anything that may create it in that region.
+# SAFETY NOTE: creates AND deletes the region's default-named asset storage; never run
+# concurrently with anything that may create it in that region.
 
 set -euo pipefail
 

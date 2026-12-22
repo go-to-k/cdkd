@@ -3,6 +3,7 @@ import { Construct } from 'constructs';
 import * as cloudformation from 'aws-cdk-lib/aws-cloudformation';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
+// covers: AWS::CloudFormation::WaitConditionHandle
 export class WaitConditionHandleStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

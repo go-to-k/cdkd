@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
+# SAFETY NOTE: needs a region with no cdkd bootstrap marker; creates and deletes that region's marker.
 
 set -euo pipefail
 
-# Only a not-found error means gone; the `aws` prefix guard stops a shell "command not found" from
-# matching and passing silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

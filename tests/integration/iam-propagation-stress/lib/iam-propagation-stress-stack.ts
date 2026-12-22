@@ -12,6 +12,9 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// covers: AWS::IAM::Policy
+// covers: AWS::SNS::TopicPolicy
+// covers: AWS::SQS::QueuePolicy
 export class IamPropagationStressStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

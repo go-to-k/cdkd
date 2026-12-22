@@ -2,8 +2,6 @@
 # Keep BSD/macOS-portable: no grep -P, no date -d.
 set -euo pipefail
 
-# The aws-first guard stops a forgotten description reading "command not found" as "gone" and
-# passing.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

@@ -10,6 +10,7 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 // The app runs as ESM, so `__dirname` is undefined.
 const thisDir = path.dirname(fileURLToPath(import.meta.url));
 
+// covers: AWS::CodeCommit::Repository
 export class CodeCommitStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

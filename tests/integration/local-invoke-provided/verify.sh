@@ -8,8 +8,6 @@ CDKD="node ../../../dist/cli.js"
 LAMBDA_IMAGE="public.ecr.aws/lambda/provided:al2023"
 GO_IMAGE="golang:1.21-alpine"
 
-# `capture` keeps stderr and lets the assertion run on failure; this block must match
-# CANONICAL_CAPTURE_BLOCK in scripts/check-integ-capture-shape.ts.
 capture() {
   local out err rc=0
   err="$(mktemp)"

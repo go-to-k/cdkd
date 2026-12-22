@@ -9,6 +9,8 @@ import type { Construct } from 'constructs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// covers: AWS::IAM::Policy
+// covers: AWS::S3::BucketPolicy
 export class AssetMigrationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

@@ -6,8 +6,6 @@ set -euo pipefail
 mask() { sed -E 's/:[0-9]{12}:/:<ACCOUNT_ID>:/g'; }
 exec 2> >(mask >&2)
 
-# Only a not-found error means gone; the `aws`-first guard stops a shell "command not found"
-# matching.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

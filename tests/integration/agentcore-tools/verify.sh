@@ -2,8 +2,6 @@
 
 set -euo pipefail
 
-# The `aws` guard matters: without a description, the shell's "command not found" would match the
-# not-found signature and pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -41,7 +39,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 find_evaluator_id() {
   local name="${1:-${EVALUATOR_NAME}}"
-  # errexit is cleared inside `$( )`, so the explicit `\|\| return 1` is what propagates a probe
+  # errexit is cleared inside `$( )`, so the explicit `|| return 1` is what propagates a probe
   # error instead of reading as "no evaluator".
   local out
   out="$(aws bedrock-agentcore-control list-evaluators --region "${REGION}" \

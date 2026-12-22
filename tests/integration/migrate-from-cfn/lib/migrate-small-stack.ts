@@ -11,6 +11,12 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
+// covers: AWS::AppConfig::Environment
+// covers: AWS::IAM::Policy
+// covers: AWS::Lambda::Permission
+// covers: AWS::S3::BucketPolicy
+// covers: AWS::SNS::TopicPolicy
+// covers: AWS::SQS::QueuePolicy
 /**
  * Keep under 51,200 bytes (inline TemplateBody) and use SDK-provider types, so destroy does not go
  * through Cloud Control.

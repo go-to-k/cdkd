@@ -1,6 +1,25 @@
 #!/usr/bin/env node
 // @ts-check
 
+/**
+ * Usage (from the repo root, after the refresh has written the fixtures):
+ *
+ *   node scripts/diagnose-schema-refresh.mjs \
+ *     [--nested-key-log <file>] [--nested-key-rc <status>] \
+ *     [--failed-checks <a,b>] [--sdk-wire-log <file>] [--skipped-log <file>] \
+ *     [--fixtures-dir <dir>] \
+ *     [--decision-count-out <file>] [--auto-tolerated <file>] \
+ *     [--changelog-out <file>] > body.md
+ *
+ * Separate modes, taking no other flag:
+ *
+ *   node scripts/diagnose-schema-refresh.mjs --umbrella-checklist > checklist.md
+ *
+ *   node scripts/diagnose-schema-refresh.mjs --backfill-issues > plan.json
+ *
+ *   node scripts/diagnose-schema-refresh.mjs --write-auto-tolerated <file>
+ */
+
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, existsSync, statSync, writeFileSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
@@ -12,10 +31,18 @@ import { companionFiles } from './provider-companion-files.ts';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..');
 
+/**
+ * @param {string} abs
+ * @returns {string[]}
+ */
 function providerFamily(abs) {
   return [abs, ...companionFiles(abs)];
 }
 
+/**
+ * @param {string} abs
+ * @returns {string[]}
+ */
 function importedSdkClients(abs) {
   return [
     ...new Set(
@@ -29,8 +56,7 @@ function importedSdkClients(abs) {
 }
 
 /**
- * @type {(import('./diagnose-schema-refresh.d.mts').EvidenceDeps & Pick<typeof
- * import('./published-sdk-typings.ts'), 'publishedSdkInterfaces'>) | undefined}
+ * @type {{ typedSdkMember: typeof import('./offline-property-evidence.ts').typedSdkMember, providerWiresProperty: typeof import('./offline-property-evidence.ts').providerWiresProperty, publishedSdkInterfaces: typeof import('./published-sdk-typings.ts').publishedSdkInterfaces } | undefined}
  */
 let evidenceDeps;
 
@@ -72,6 +98,16 @@ function requireEvidenceDeps() {
 export const UNREADABLE = Symbol('unreadable');
 
 /**
+ * @typedef {import('./diagnose-schema-refresh.d.mts').NestedKeyDivergence} NestedKeyDivergence
+ * @typedef {import('./diagnose-schema-refresh.d.mts').SdkLagRow} SdkLagRow
+ * @typedef {import('./diagnose-schema-refresh.d.mts').DiagnosisInput} DiagnosisInput
+ * @typedef {import('./diagnose-schema-refresh.d.mts').SdkEvidence} SdkEvidence
+ * @typedef {import('./diagnose-schema-refresh.d.mts').RemovedEntry} RemovedEntry
+ * @typedef {import('./diagnose-schema-refresh.d.mts').AddedEntry} AddedEntry
+ * @typedef {import('./diagnose-schema-refresh.d.mts').RemovedDropEntry} RemovedDropEntry
+ */
+
+/**
  * Must match both failure prefixes `gen-nested-key-coverage.ts` prints: `FAIL` (blocking verdicts)
  * and `failed` (crash).
  */
@@ -79,8 +115,12 @@ export const NESTED_KEY_FAILURE_RE = /nested-key-coverage:\s*(FAIL|failed)\b/;
 
 export const WIRE_MISSING_NESTED = 'sdk-wire-coverage: MISSING nested paths on';
 
+/**
+ * @param {string} log
+ * @returns {Array<{resourceType: string, paths: string[]}>}
+ */
 export function parseWireMissingNested(log) {
-  /** @type {Map<string, Set<string>>} */
+    /** @type {Map<string, Set<string>>} */
   const byType = new Map();
   const needle = WIRE_MISSING_NESTED.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(`${needle} (AWS::[A-Za-z0-9]+::[A-Za-z0-9]+) \\[([^\\]\\n]*)\\]`, 'g');
@@ -96,6 +136,11 @@ export function parseWireMissingNested(log) {
 const FIXTURES_DIR = join(REPO_ROOT, 'tests/fixtures/cfn-schemas');
 const PROVIDERS_DIR = join(REPO_ROOT, 'src/provisioning/providers');
 
+/**
+ * @param {string} committedJson
+ * @param {string} refreshedJson
+ * @returns {{removed: string[], added: string[], writableAdded: string[], createOnlyAdded: string[]}}
+ */
 export function comparePropertySets(committedJson, refreshedJson) {
   const before = JSON.parse(committedJson);
   const after = JSON.parse(refreshedJson);
@@ -110,24 +155,27 @@ export function comparePropertySets(committedJson, refreshedJson) {
   const beforeReadOnly = new Set(
     Array.isArray(before.readOnlyProperties) ? before.readOnlyProperties : []
   );
-  const removed = beforeProps.filter((/* @type {string} */ p) => !afterProps.includes(p));
-  const added = afterProps.filter((/* @type {string} */ p) => !beforeProps.includes(p));
-  const writableAdded = added.filter((/* @type {string} */ p) => !afterReadOnly.has(p));
+  const removed = beforeProps.filter((/** @type {string} */ p) => !afterProps.includes(p));
+  const added = afterProps.filter((/** @type {string} */ p) => !beforeProps.includes(p));
+  const writableAdded = added.filter((/** @type {string} */ p) => !afterReadOnly.has(p));
   return {
     removed,
     added,
     writableAdded,
-    createOnlyAdded: writableAdded.filter((/* @type {string} */ p) => afterCreateOnly.has(p)),
-    writableRemoved: removed.filter((/* @type {string} */ p) => !beforeReadOnly.has(p)),
+    createOnlyAdded: writableAdded.filter((/** @type {string} */ p) => afterCreateOnly.has(p)),
+    writableRemoved: removed.filter((/** @type {string} */ p) => !beforeReadOnly.has(p)),
   };
 }
 
 /**
  * Order-insensitive because the fixture capture sorts `primaryIdentifier`; a missing field reads
  * as empty.
+ * @param {string} committedJson
+ * @param {string} refreshedJson
+ * @returns {{before: string[], after: string[]} | undefined}
  */
 export function comparePrimaryIdentifier(committedJson, refreshedJson) {
-  const read = (/* @type {string} */ json) => {
+  const read = (/** @type {string} */ json) => {
     const parsed = JSON.parse(json);
     return Array.isArray(parsed.primaryIdentifier)
       ? [...parsed.primaryIdentifier].map(String).sort()
@@ -142,9 +190,12 @@ export function comparePrimaryIdentifier(committedJson, refreshedJson) {
 /**
  * A non-zero exit with nothing parsed is a failure too (empty log, missing task, OOM kill), never
  * a clean result.
+ * @param {string} checkOutput
+ * @param {number} [exitCode]
+ * @returns {{divergences: NestedKeyDivergence[], unparsedFailure: boolean}}
  */
 export function parseNestedKeyDivergences(checkOutput, exitCode = 0) {
-  /** @type {import('./diagnose-schema-refresh.d.mts').NestedKeyDivergence[]} */
+    /** @type {NestedKeyDivergence[]} */
   const divergences = [];
   for (const raw of checkOutput.split('\n')) {
     const line = raw.trim();
@@ -168,6 +219,10 @@ export function parseNestedKeyDivergences(checkOutput, exitCode = 0) {
   return { divergences, unparsedFailure };
 }
 
+/**
+ * @param {string} repoRoot
+ * @returns {string}
+ */
 export function readProviderRegistrationSource(repoRoot) {
   return (
     readFileSync(join(repoRoot, 'src/provisioning/provider-classes.ts'), 'utf8') +
@@ -175,20 +230,24 @@ export function readProviderRegistrationSource(repoRoot) {
   );
 }
 
+/**
+ * @param {string} source
+ * @returns {Map<string, string>}
+ */
 export function mapTypesToProviderFiles(source) {
-  /** @type {Map<string, string>} */
+    /** @type {Map<string, string>} */
   const classToPath = new Map();
   for (const m of source.matchAll(/(?:import|export)\s*\{([^}]+)\}\s*from\s*'\.\/(providers\/[a-z0-9-]+)\.js'/g)) {
     for (const name of m[1].split(',').map((n) => n.trim()).filter(Boolean)) {
       classToPath.set(name, `src/provisioning/${m[2]}.ts`);
     }
   }
-  /** @type {Map<string, string>} */
+    /** @type {Map<string, string>} */
   const localToClass = new Map();
   for (const m of source.matchAll(/const\s+([A-Za-z0-9_]+)\s*=\s*new\s+([A-Za-z0-9_]+)\(/g)) {
     localToClass.set(m[1], m[2]);
   }
-  /** @type {Map<string, string>} */
+    /** @type {Map<string, string>} */
   const out = new Map();
   for (const m of source.matchAll(
     /registry\.register\(\s*'([A-Z][\w:]+)'\s*,\s*(?:new\s+([A-Za-z0-9_]+)\(|([A-Za-z0-9_]+))/g
@@ -200,6 +259,13 @@ export function mapTypesToProviderFiles(source) {
   return out;
 }
 
+/**
+ * @param {string} property
+ * @param {string | undefined} providerRelPath
+ * @param {string} [resourceType]
+ * @param {string} [repoRoot]
+ * @returns {string[]}
+ */
 export function findDeclarationCandidates(
   property,
   providerRelPath,
@@ -209,7 +275,7 @@ export function findDeclarationCandidates(
   if (!providerRelPath) return [];
   const abs = join(repoRoot, providerRelPath);
   if (!existsSync(abs)) return [];
-  /** @type {string[]} */
+    /** @type {string[]} */
   const hits = [];
   for (const file of providerFamily(abs)) {
     const rel = file === abs ? providerRelPath : relative(repoRoot, file);
@@ -219,6 +285,13 @@ export function findDeclarationCandidates(
   return hits;
 }
 
+/**
+ * @param {string[]} lines
+ * @param {string} rel
+ * @param {string} property
+ * @param {string | undefined} resourceType
+ * @returns {string[]}
+ */
 function declarationCandidatesIn(lines, rel, property, resourceType) {
   let from = 0;
   let to = lines.length;
@@ -233,7 +306,7 @@ function declarationCandidatesIn(lines, rel, property, resourceType) {
     }
   }
 
-  /** @type {string[]} */
+    /** @type {string[]} */
   const hits = [];
   for (let i = from; i < to; i++) {
     if (lines[i].includes(`'${property}'`) || lines[i].includes(`"${property}"`)) {
@@ -246,6 +319,10 @@ function declarationCandidatesIn(lines, rel, property, resourceType) {
 /**
  * Case-insensitive across all imported clients on purpose: some SDKs use camelCase, and a false
  * "not modelled" invites deleting a live property.
+ * @param {string} property
+ * @param {string | undefined} providerRelPath
+ * @param {string} [repoRoot]
+ * @returns {SdkEvidence | undefined}
  */
 export function sdkModelsMember(property, providerRelPath, repoRoot = REPO_ROOT) {
   if (!providerRelPath) return undefined;
@@ -256,9 +333,9 @@ export function sdkModelsMember(property, providerRelPath, repoRoot = REPO_ROOT)
   if (clients.length === 0) return undefined;
 
   const needle = new RegExp(`\\b${property}\\b`, 'i');
-  /** @type {Record<string, string | undefined>} */
+    /** @type {Record<string, string | undefined>} */
   const versions = {};
-  /** @type {string[]} */
+    /** @type {string[]} */
   const consulted = [];
   for (const client of clients) {
     const modelsDir = join(repoRoot, 'node_modules', client, 'dist-types/models');
@@ -283,6 +360,11 @@ export function sdkModelsMember(property, providerRelPath, repoRoot = REPO_ROOT)
   return { client: consulted[0], modelled: false, version: versions[consulted[0]], consulted };
 }
 
+/**
+ * @param {string} resourceType
+ * @param {Array<{client: string, version: string}>} rows
+ * @returns {Array<{client: string, version: string, matched: boolean}>}
+ */
 export function clientsForType(resourceType, rows) {
   const service = (resourceType.split('::')[1] ?? '').toLowerCase();
   const matched = service
@@ -292,11 +374,16 @@ export function clientsForType(resourceType, rows) {
   return rows.map((r) => ({ ...r, matched: service !== '' && rows.length === 1 }));
 }
 
+/**
+ * @param {string | undefined} providerRelPath
+ * @param {string} [repoRoot]
+ * @returns {Array<{client: string, version: string}>}
+ */
 export function sdkClientVersions(providerRelPath, repoRoot = REPO_ROOT) {
   if (!providerRelPath) return [];
   const abs = join(repoRoot, providerRelPath);
   if (!existsSync(abs)) return [];
-  /** @type {Array<{client: string, version: string}>} */
+    /** @type {Array<{client: string, version: string}>} */
   const out = [];
   const clients = importedSdkClients(abs);
   for (const client of clients) {
@@ -313,6 +400,12 @@ export function sdkClientVersions(providerRelPath, repoRoot = REPO_ROOT) {
   return out;
 }
 
+/**
+ * @param {string} client
+ * @param {string | undefined} installed
+ * @param {(pkg: string) => string} [viewLatest]
+ * @returns {{installed: string, latest: string, behind: boolean} | undefined}
+ */
 export function sdkVersionLag(client, installed, viewLatest = defaultViewLatest) {
   if (!installed) return undefined;
   let latest;
@@ -325,6 +418,10 @@ export function sdkVersionLag(client, installed, viewLatest = defaultViewLatest)
   return { installed, latest, behind: latest !== installed };
 }
 
+/**
+ * @param {string} pkg
+ * @returns {string}
+ */
 function defaultViewLatest(pkg) {
   return execFileSync('npm', ['view', pkg, 'version'], {
     encoding: 'utf8',
@@ -333,8 +430,12 @@ function defaultViewLatest(pkg) {
   });
 }
 
+/**
+ * @param {string} generatedSource
+ * @returns {Map<string, Set<string>>}
+ */
 export function parseDeclaredProperties(generatedSource) {
-  /** @type {Map<string, Set<string>>} */
+    /** @type {Map<string, Set<string>>} */
   const declared = new Map();
   if (generatedSource.trim() === '') return declared;
 
@@ -542,6 +643,10 @@ export const CHECK_GUIDANCE = {
 };
 
 
+/**
+ * @param {Pick<DiagnosisInput, 'removed' | 'divergences'> & Partial<Pick<DiagnosisInput, 'nestedKeyUnparsed' | 'failedChecks' | 'unreadable' | 'pendingSdkBump' | 'identifierChanges'>>} input
+ * @returns {number}
+ */
 export function countDecisions({
   removed,
   divergences,
@@ -562,8 +667,14 @@ export function countDecisions({
   );
 }
 
+/**
+ * @param {ReadonlyArray<import('./diagnose-schema-refresh.d.mts').RemovedEntry>} removed
+ * @param {Record<string, Record<string, string> | undefined> | undefined} bogusTolerated
+ * @param {ReadonlyArray<{resourceType: string, property: string}>} [settledThisCycle]
+ * @returns {{remaining: import('./diagnose-schema-refresh.d.mts').RemovedEntry[], settled: Array<{resourceType: string, property: string, rationale: string}>}}
+ */
 export function partitionSettledRemovals(removed, bogusTolerated, settledThisCycle = []) {
-  // @type {Array<{resourceType: string, property: string, rationale: string}>}
+    /** @type {Array<{resourceType: string, property: string, rationale: string}>} */
   const settled = [];
   const remaining = removed
     .map((e) => ({
@@ -584,7 +695,14 @@ export function partitionSettledRemovals(removed, bogusTolerated, settledThisCyc
   return { remaining, settled };
 }
 
-/** Never overwrites an existing `bogusTolerated` entry: those rationales are human-written. */
+/**
+ * Never overwrites an existing `bogusTolerated` entry: those rationales are human-written.
+ * @param {import('./diagnose-schema-refresh.d.mts').RemovedEntry[]} removed
+ * @param {Map<string, string>} providerFiles
+ * @param {string} [repoRoot]
+ * @param {import('./diagnose-schema-refresh.d.mts').EvidenceDeps} [deps]
+ * @returns {{ written: Array<{ resourceType: string, property: string, rationale: string }>, escalated: Array<{ resourceType: string, property: string, reason: string }> }}
+ */
 export function writeAutoTolerated(
   removed,
   providerFiles,
@@ -659,6 +777,16 @@ export function writeAutoTolerated(
 /**
  * A rename candidate always escalates: the SDK keeps old names, so SDK plus wiring evidence cannot
  * tell a rename from a removal.
+ * @param {object} input
+ * @param {string} input.property
+ * @param {string | undefined} input.client
+ * @param {string | undefined} input.providerRelPath
+ * @param {readonly string[]} input.renameCandidates
+ * @param {readonly string[]} [input.schemaRenameCandidates]
+ * @param {typeof import('./offline-property-evidence.ts').typedSdkMember} input.typedMember
+ * @param {typeof import('./offline-property-evidence.ts').providerWiresProperty} input.wires
+ * @param {string} [input.repoRoot]
+ * @returns {{ auto: false, reason: string } | { auto: true, rationale: string }}
  */
 export function classifyRemovedProperty({
   property,
@@ -726,6 +854,10 @@ export function classifyRemovedProperty({
   };
 }
 
+/**
+ * @param {DiagnosisInput} input
+ * @returns {string}
+ */
 export function renderDiagnosis(input) {
   const {
     removed,
@@ -866,7 +998,7 @@ export function renderDiagnosis(input) {
       ''
     );
     for (const change of identifierChanges) {
-      const renderList = (/* @type {string[]} */ names) =>
+      const renderList = (/** @type {string[]} */ names) =>
         names.length === 0 ? '_(none)_' : names.map((n) => renderKey(n)).join(', ');
       lines.push(
         `#### ${D()}${renderName(change.resourceType)}`,
@@ -1108,7 +1240,7 @@ export function renderDiagnosis(input) {
       'this here.',
       '',
       ...unreadable.map(
-        ( f) =>
+        ( /** @type {string} */ f) =>
           `- ${D()}${renderName(f.replace(/\.json$/, '').replace(/-/g, '::'))}`
       ),
       ''
@@ -1141,6 +1273,11 @@ export function renderDiagnosis(input) {
   return lines.join('\n');
 }
 
+/**
+ * @param {string} property
+ * @param {readonly string[]} writableAdded
+ * @returns {string[]}
+ */
 export function pairRenames(property, writableAdded) {
   if (!property) return [];
   return writableAdded.filter(
@@ -1153,6 +1290,10 @@ export function pairRenames(property, writableAdded) {
   );
 }
 
+/**
+ * @param {string} name
+ * @returns {string}
+ */
 export function renderName(name) {
   // Schema-bundle names are untrusted: a crafted key could forge Markdown in the PR body. `:` is
   // allowed for resource types.
@@ -1162,16 +1303,28 @@ export function renderName(name) {
 }
 
 
+/**
+ * @param {string} key
+ * @returns {string}
+ */
 export function renderKey(key) {
   return /^[A-Za-z0-9._:#-]+$/.test(key)
     ? `\`${key}\``
     : '**[key rejected: unexpected characters]**';
 }
 
+/**
+ * @param {string} text
+ * @returns {string}
+ */
 export function renderDetail(text) {
   return text.replace(/[`<>[\]()|\\\r\n]/g, '').trim();
 }
 
+/**
+ * @param {RemovedEntry[]} removed
+ * @returns {string[]}
+ */
 function removedProcedure(removed) {
   const first = removed[0];
   const type = first?.resourceType ?? 'AWS::Service::Type';
@@ -1209,8 +1362,14 @@ function removedProcedure(removed) {
   ];
 }
 
+/**
+ * @param {NestedKeyDivergence[]} divergences
+ * @param {SdkLagRow[]} [sdkLag]
+ * @param {NestedKeyDivergence[]} [unresolved]
+ * @returns {string[]}
+ */
 function divergenceProcedure(divergences, sdkLag, unresolved = []) {
-  /** @type {string[]} */
+    /** @type {string[]} */
   const lagLines = [];
   const lags = sdkLag ?? [];
   const missing = divergences.some((d) => d.bucket === 'definition-member-missing');
@@ -1322,9 +1481,12 @@ function divergenceProcedure(divergences, sdkLag, unresolved = []) {
 /**
  * `HEAD` is requested first: an unborn HEAD reports every path `missing`, which would look like
  * all-new fixtures instead of UNREADABLE.
+ * @param {string[]} relPaths
+ * @param {string} [cwd]
+ * @returns {Map<string, string | undefined | typeof UNREADABLE>}
  */
 export function committedVersions(relPaths, cwd = REPO_ROOT) {
-  /** @type {Map<string, string | undefined | typeof UNREADABLE>} */
+    /** @type {Map<string, string | undefined | typeof UNREADABLE>} */
   const result = new Map(relPaths.map((p) => [p, UNREADABLE]));
   let out;
   try {
@@ -1338,7 +1500,7 @@ export function committedVersions(relPaths, cwd = REPO_ROOT) {
     return result;
   }
   let pos = 0;
-  /** @returns {{type: string, body?: Buffer} | undefined} */
+    /** @returns {{type: string, body?: Buffer} | undefined} */
   const next = () => {
     const eol = out.indexOf(0x0a, pos);
     if (eol === -1) return undefined;
@@ -1361,10 +1523,18 @@ export function committedVersions(relPaths, cwd = REPO_ROOT) {
   return result;
 }
 
+/**
+ * @param {Array<{resourceType: string, bucket: string}>} divergences
+ * @param {(resourceType: string) => Array<{client: string, version: string}>} clientsFor
+ * @param {(client: string, installed: string) => {installed: string, latest: string, behind: boolean} | undefined} [versionLag]
+ * @returns {SdkLagRow[]}
+ */
 export function buildSdkLag(divergences, clientsFor, versionLag = sdkVersionLag) {
-  /** @type {import('./diagnose-schema-refresh.d.mts').SdkLagRow[]} */
+    /** @type {SdkLagRow[]} */
   const out = [];
-  /** @type {Map<string, {installed: string, latest: string, behind: boolean} | undefined>} */
+    /**
+   * @type {Map<string, {installed: string, latest: string, behind: boolean} | undefined>}
+   */
   const byClient = new Map();
   const emitted = new Set();
   for (const d of divergences) {
@@ -1388,14 +1558,20 @@ export function buildSdkLag(divergences, clientsFor, versionLag = sdkVersionLag)
 /**
  * Anchored to the exact sentence `gen-nested-key-coverage.ts` emits; a reworded detail must stay a
  * decision.
+ * @param {string} detail
+ * @returns {{definition: string, member: string} | undefined}
  */
 export function parseDefinitionMemberMissing(detail) {
   const m = /^SDK interface `([A-Za-z0-9_$]+)` has no `([A-Za-z0-9_$]+)` member$/.exec(detail);
   return m ? { definition: m[1], member: m[2] } : undefined;
 }
 
+/**
+ * @param {import('./diagnose-schema-refresh.d.mts').PendingSdkBump[]} pending
+ * @returns {Array<{client: string, installed: string, latest: string}>}
+ */
 export function pendingBumpGroups(pending) {
-  /** @type {Map<string, {client: string, installed: string, latest: string}>} */
+    /** @type {Map<string, {client: string, installed: string, latest: string}>} */
   const groups = new Map();
   for (const p of pending) {
     const key = `${p.client}@${p.latest}`;
@@ -1408,16 +1584,20 @@ export function pendingBumpGroups(pending) {
   );
 }
 
+/**
+ * @param {{ divergences: NestedKeyDivergence[], sdkLag?: SdkLagRow[], publishedInterfaces?: (client: string, version: string) => ReadonlyMap<string, ReadonlyMap<string, unknown>> | undefined, }} input
+ * @returns {{divergences: NestedKeyDivergence[], pendingSdkBump: import('./diagnose-schema-refresh.d.mts').PendingSdkBump[], unresolved: NestedKeyDivergence[]}}
+ */
 export function partitionPendingSdkBump({
   divergences,
   sdkLag = [],
   publishedInterfaces = requireEvidenceDeps().publishedSdkInterfaces,
 }) {
-  /** @type {import('./diagnose-schema-refresh.d.mts').PendingSdkBump[]} */
+    /** @type {import('./diagnose-schema-refresh.d.mts').PendingSdkBump[]} */
   const pendingSdkBump = [];
-  /** @type {import('./diagnose-schema-refresh.d.mts').NestedKeyDivergence[]} */
+    /** @type {NestedKeyDivergence[]} */
   const remaining = [];
-  /** @type {import('./diagnose-schema-refresh.d.mts').NestedKeyDivergence[]} */
+    /** @type {NestedKeyDivergence[]} */
   const unresolved = [];
   const fetched = new Map();
   const interfacesFor = (client, latest) => {
@@ -1436,7 +1616,7 @@ export function partitionPendingSdkBump({
     const rows = typeRows
       .filter((l) => l.behind)
       .sort((a, b) => Number(b.matched) - Number(a.matched));
-    /** @type {import('./diagnose-schema-refresh.d.mts').PendingSdkBump | undefined} */
+        /** @type {import('./diagnose-schema-refresh.d.mts').PendingSdkBump | undefined} */
     let settled;
     let answered = false;
     for (const row of rows) {
@@ -1472,6 +1652,10 @@ export function partitionPendingSdkBump({
   return { divergences: remaining, pendingSdkBump, unresolved };
 }
 
+/**
+ * @param {{ files: string[], committedOf: (file: string) => string | undefined | typeof UNREADABLE, currentOf: (file: string) => string, providerFiles: Map<string, string>, declared: Map<string, Set<string>>, declarationCandidates?: typeof findDeclarationCandidates, sdkEvidence?: typeof sdkModelsMember, }} input
+ * @returns {{removed: RemovedEntry[], writableAdded: AddedEntry[], sdkUnwiredRemoved: RemovedDropEntry[], readOnlyAddedCount: number, unreadable: string[], identifierChanges: IdentifierChange[]}}
+ */
 export function collectFixtureDeltas({
   files,
   committedOf,
@@ -1481,15 +1665,15 @@ export function collectFixtureDeltas({
   declarationCandidates = findDeclarationCandidates,
   sdkEvidence = sdkModelsMember,
 }) {
-  /** @type {import('./diagnose-schema-refresh.d.mts').RemovedEntry[]} */
+    /** @type {RemovedEntry[]} */
   const removed = [];
-  /** @type {import('./diagnose-schema-refresh.d.mts').AddedEntry[]} */
+    /** @type {AddedEntry[]} */
   const writableAdded = [];
-  /** @type {import('./diagnose-schema-refresh.d.mts').RemovedDropEntry[]} */
+    /** @type {RemovedDropEntry[]} */
   const sdkUnwiredRemoved = [];
-  /** @type {string[]} */
+    /** @type {string[]} */
   const unreadable = [];
-  /** @type {{resourceType: string, before: string[], after: string[]}[]} */
+    /** @type {{resourceType: string, before: string[], after: string[]}[]} */
   const identifierChanges = [];
   let readOnlyAddedCount = 0;
 
@@ -1502,9 +1686,9 @@ export function collectFixtureDeltas({
     if (committed === undefined) continue;
     let delta;
     let resourceType;
-    /** @type {{before: string[], after: string[]} | undefined} */
+        /** @type {{before: string[], after: string[]} | undefined} */
     let identifierChange;
-    /** @type {string} */
+        /** @type {string} */
     let current;
     try {
       current = currentOf(file);
@@ -1521,13 +1705,13 @@ export function collectFixtureDeltas({
 
     const providerRelPath = providerFiles.get(resourceType);
     const declaredHere = declared.get(resourceType) ?? new Set();
-    const actionable = delta.removed.filter((/* @type {string} */ p) => declaredHere.has(p));
+    const actionable = delta.removed.filter((/** @type {string} */ p) => declaredHere.has(p));
     if (actionable.length > 0) {
-      /** @type {Record<string, string[]>} */
+            /** @type {Record<string, string[]>} */
       const candidates = {};
-      /** @type {Record<string, import('./diagnose-schema-refresh.d.mts').SdkEvidence | undefined>} */
+            /** @type {Record<string, SdkEvidence | undefined>} */
       const sdk = {};
-      /** @type {Record<string, string[]>} */
+            /** @type {Record<string, string[]>} */
       const renameCandidates = {};
       for (const property of actionable) {
         candidates[property] = declarationCandidates(property, providerRelPath, resourceType);
@@ -1552,7 +1736,7 @@ export function collectFixtureDeltas({
     }
 
     const sdkUnwiredGone = delta.writableRemoved.filter(
-      (/* @type {string} */ p) => !declaredHere.has(p)
+      (/** @type {string} */ p) => !declaredHere.has(p)
     );
     if (sdkUnwiredGone.length > 0) {
       let retainsOtherDrops = false;
@@ -1562,7 +1746,7 @@ export function collectFixtureDeltas({
           Array.isArray(after.readOnlyProperties) ? after.readOnlyProperties : []
         );
         retainsOtherDrops = (Array.isArray(after.properties) ? after.properties : []).some(
-          (/* @type {string} */ p) => !afterReadOnly.has(p) && !declaredHere.has(p)
+          (/** @type {string} */ p) => !afterReadOnly.has(p) && !declaredHere.has(p)
         );
       } catch {
         unreadable.push(file);
@@ -1592,6 +1776,10 @@ export function collectFixtureDeltas({
   };
 }
 
+/**
+ * @param {string} [repoRoot]
+ * @returns {Map<string, Set<string>>}
+ */
 export function loadDeclaredPropertiesSource(repoRoot = REPO_ROOT) {
   const generatedPath = join(repoRoot, 'src/provisioning/property-coverage.generated.ts');
   if (!existsSync(generatedPath)) {
@@ -1629,10 +1817,15 @@ export const KNOWN_FLAGS = [
   '--fixtures-dir',
 ];
 
+/** @param {string} arg */
 export function knownFlagFor(arg) {
   return KNOWN_FLAGS.find((f) => arg === f || arg.startsWith(`${f}=`));
 }
 
+/**
+ * @param {number} fixtureCount
+ * @param {number} declaredCount
+ */
 export function assertFixtureFloor(fixtureCount, declaredCount) {
   if (fixtureCount === 0) {
     throw new Error(
@@ -1651,13 +1844,22 @@ export function assertFixtureFloor(fixtureCount, declaredCount) {
 export const UMBRELLA_EMPTY_SENTINEL =
   '_No remaining SDK-unwired properties — every declared type is fully covered._';
 
+/**
+ * @param {string} generatedSource
+ * @returns {string[]}
+ */
 export function renderUmbrellaChecklist(generatedSource) {
   return parseSdkUnwiredByType(generatedSource).flatMap(({ type, properties }) =>
     properties.map((property) => `- [ ] ${renderName(type)}: ${renderName(property)}`)
   );
 }
 
-/** @typedef {{type: string, properties: string[]}} SdkUnwiredGroup */
+
+/**
+ * @typedef {object} SdkUnwiredGroup
+ * @property {string} type
+ * @property {string[]} properties
+ */
 
 /**
  * Must match the rationale in `scripts/gen-property-coverage.ts`; not imported because this module
@@ -1668,6 +1870,8 @@ export const NOT_IMPLEMENTED_RATIONALE = 'not yet implemented by cdkd';
 /**
  * Only NOT_IMPLEMENTED_RATIONALE rows count: other `sdkUnwired` rows are deliberate and their
  * issues could never close.
+ * @param {string} generatedSource
+ * @returns {SdkUnwiredGroup[]}
  */
 export function parseSdkUnwiredByType(generatedSource) {
   const boundaries = [...generatedSource.matchAll(/\[\s*'([A-Z][\w:]+)'\s*,\s*\{/g)];
@@ -1677,7 +1881,7 @@ export function parseSdkUnwiredByType(generatedSource) {
         'checklist over a module the parser could not read.'
     );
   }
-  /** @type {SdkUnwiredGroup[]} */
+    /** @type {SdkUnwiredGroup[]} */
   const groups = [];
   for (let i = 0; i < boundaries.length; i++) {
     const slice = generatedSource.slice(
@@ -1710,6 +1914,8 @@ export const CHANGELOG_ENTRY_LIMIT = 2000;
 /**
  * Throws rather than returning an empty set: a missed exemption puts a false one-way-pin claim in
  * the changelog.
+ * @param {string} registrySource
+ * @returns {Set<string>}
  */
 export function parseStickyCcMigrationExempt(registrySource) {
   const table = /STICKY_CC_MIGRATION_EXEMPT[^=]*=\s*new Map(?:<[^>]*>)?\(\s*\[([\s\S]*?)\n\]\s*\)/.exec(
@@ -1740,10 +1946,15 @@ export function parseStickyCcMigrationExempt(registrySource) {
   return new Set(types);
 }
 
+/**
+ * @param {ReadonlyMap<string, string>} providerFiles
+ * @param {string} [repoRoot]
+ * @returns {{optedOut: Set<string>, unreadable: Set<string>}}
+ */
 export function parseCcFallbackOptOuts(providerFiles, repoRoot = REPO_ROOT) {
-  /** @type {Set<string>} */
+    /** @type {Set<string>} */
   const optedOut = new Set();
-  /** @type {Set<string>} */
+    /** @type {Set<string>} */
   const unreadable = new Set();
   for (const [resourceType, relPath] of providerFiles) {
     let source;
@@ -1760,6 +1971,10 @@ export function parseCcFallbackOptOuts(providerFiles, repoRoot = REPO_ROOT) {
   return { optedOut, unreadable };
 }
 
+/**
+ * @param {string} generatedSource
+ * @returns {Set<string>}
+ */
 export function parseNonProvisionableTypes(generatedSource) {
   const table = /NON_PROVISIONABLE_TYPES[^=]*=\s*new Set(?:<[^>]*>)?\(\s*\[([\s\S]*?)\n\]\s*\)/.exec(
     generatedSource
@@ -1781,6 +1996,10 @@ export function parseNonProvisionableTypes(generatedSource) {
   return new Set(types);
 }
 
+/**
+ * @param {string} unsupportedTypesSource
+ * @returns {Set<string>}
+ */
 export function parseSdkNonProvisionableTypes(unsupportedTypesSource) {
   const table =
     /SDK_PROVIDER_NON_PROVISIONABLE_TYPES[^=]*=\s*new Set(?:<[^>]*>)?\(\s*\[([\s\S]*?)\n\]\s*\)/.exec(
@@ -1800,6 +2019,10 @@ export function parseSdkNonProvisionableTypes(unsupportedTypesSource) {
   return new Set(types);
 }
 
+/**
+ * @param {string} [repoRoot]
+ * @returns {Set<string>}
+ */
 export function loadNoCloudControlHandlerTypes(repoRoot = REPO_ROOT) {
   return new Set([
     ...parseNonProvisionableTypes(
@@ -1811,6 +2034,10 @@ export function loadNoCloudControlHandlerTypes(repoRoot = REPO_ROOT) {
   ]);
 }
 
+/**
+ * @param {{writableAdded: readonly AddedEntry[], exemptTypes: ReadonlySet<string>, unroutableTypes?: ReadonlySet<string>, unknownRoutingTypes?: ReadonlySet<string>, declared?: ReadonlyMap<string, ReadonlySet<string>>, sdkUnwiredRemoved?: readonly RemovedDropEntry[]}} input
+ * @returns {string | null}
+ */
 export function renderChangelogFragment({
   writableAdded,
   exemptTypes,
@@ -1895,9 +2122,12 @@ export function renderChangelogFragment({
   }
 
   const sentences = [headline];
-  /** @type {number[]} */
+    /** @type {number[]} */
   const priority = [0];
-  /** @param {string} text @param {number} giveUpFirst */
+    /**
+   * @param {string} text
+   * @param {number} giveUpFirst
+   */
   const push = (text, giveUpFirst) => {
     sentences.push(text);
     priority.push(giveUpFirst);
@@ -1906,7 +2136,7 @@ export function renderChangelogFragment({
   const CONSEQUENCE = 3;
   const EXPLANATION = 6;
   const ABSENCE = 9;
-  /** @type {number[]} */
+    /** @type {number[]} */
   const droppable = [];
 
   const routedCount = routed.reduce((n, e) => n + e.properties.length, 0);
@@ -2048,7 +2278,7 @@ export function renderChangelogFragment({
     if (index < 0 || index >= sentences.length) return;
     sentences[index] = sentences[index].replace(from, to);
   };
-  const summarise = (/* @type {number} */ n, /* @type {number} */ types) =>
+  const summarise = (/** @type {number} */ n, /** @type {number} */ types) =>
     `${n} across ${types} resource type${types === 1 ? '' : 's'}, listed in this PR's fixture diff`;
   if (count > 0) {
     collapseList(0, pairs.join('; '), summarise(count, considered.length));
@@ -2056,7 +2286,7 @@ export function renderChangelogFragment({
   if (removedCount > 0) {
     collapseList(0, removedPairs.join('; '), summarise(removedCount, removedDrops.length));
   }
-  for (const [names, replacement] of /* @type {Array<[string[], string]>} */ ([
+  for (const [names, replacement] of /** @type {Array<[string[], string]>} */ ([
     [routedNames, `${routed.length} of those types`],
     [unroutableNames, `${unroutable.length} of those types`],
     [unknownNames, `${unknown.length} of those types`],
@@ -2104,6 +2334,10 @@ export function renderChangelogFragment({
   return assemble();
 }
 
+/**
+ * @param {string} generatedSource
+ * @returns {string}
+ */
 export function renderUmbrellaDocument(generatedSource) {
   const rows = renderUmbrellaChecklist(generatedSource);
   return rows.length > 0 ? rows.join('\n') : UMBRELLA_EMPTY_SENTINEL;
@@ -2114,10 +2348,15 @@ export const SUBISSUE_TYPE_MARKER_PREFIX = '<!-- backfill-type: ';
 
 export const SUBISSUE_TYPE_MARKER_SUFFIX = ' -->';
 
+/** @param {string} type */
 export function subIssueTypeMarker(type) {
   return `${SUBISSUE_TYPE_MARKER_PREFIX}${type}${SUBISSUE_TYPE_MARKER_SUFFIX}`;
 }
 
+/**
+ * @param {number} count
+ * @returns {'small (S)' | 'medium (M)' | 'large (L)'}
+ */
 export function subIssueEffort(count) {
   if (count <= 3) return 'small (S)';
   if (count <= 12) return 'medium (M)';
@@ -2127,6 +2366,8 @@ export function subIssueEffort(count) {
 /**
  * Keep the `Dup-check:` line: `issue-conventions.yml` flags any new issue without it, bot-created
  * ones included.
+ * @param {SdkUnwiredGroup} group
+ * @returns {string}
  */
 export function renderSubIssueBody({ type, properties }) {
   const count = properties.length;
@@ -2225,6 +2466,10 @@ export function renderSubIssueBody({ type, properties }) {
   ].join('\n');
 }
 
+/**
+ * @param {string} generatedSource
+ * @returns {string}
+ */
 export function renderSubIssuePlan(generatedSource) {
   const groups = parseSdkUnwiredByType(generatedSource);
   return JSON.stringify(
@@ -2245,13 +2490,16 @@ export const VALUELESS_FLAGS = new Set(['--umbrella-checklist', '--backfill-issu
 
 export const RENDER_ONLY_FLAGS = new Set(['--umbrella-checklist', '--backfill-issues']);
 
+/**
+ * @param {string[]} args
+ * @returns {{ unknown: string[], repeated: string[], valued: string[] }}
+ */
 export function classifyArgs(args) {
-  /** @type {string[]} */
+    /** @type {string[]} */
   const unknown = [];
-  /** @type {string[]} */
+    /** @type {string[]} */
   const repeated = [];
-  /** @type {string[]} */
-  const valued = [];
+    const valued = [];
   const seen = new Set();
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -2311,7 +2559,7 @@ function main() {
     process.stdout.write(renderSubIssuePlan(loadDeclaredPropertiesSource()) + '\n');
     return;
   }
-  const rawArg = (/* @type {string} */ flag) => {
+  const rawArg = (/** @type {string} */ flag) => {
     // A dash-leading value is another flag, not a value, in both the glued and space spellings.
     const glued = args.find((a) => a.startsWith(`${flag}=`));
     if (glued !== undefined) {
@@ -2324,7 +2572,7 @@ function main() {
     return value === undefined || /^-/.test(value) ? null : value;
   };
 
-  const readArg = (/* @type {string} */ flag) => {
+  const readArg = (/** @type {string} */ flag) => {
     const path = rawArg(flag);
     if (path === undefined) return '';
     if (path === null || path === '') {
@@ -2387,7 +2635,7 @@ function main() {
     return;
   }
 
-  const readArgValue = (/* @type {string} */ flag) => {
+  const readArgValue = (/** @type {string} */ flag) => {
     const raw = rawArg(flag);
     if (raw === undefined) return '';
     if (raw === null) {
@@ -2395,7 +2643,7 @@ function main() {
     }
     return raw;
   };
-  const readNumArg = (/* @type {string} */ flag) => {
+  const readNumArg = (/** @type {string} */ flag) => {
     const raw = rawArg(flag);
     if (raw === undefined) return 0;
     if (raw === null || raw.trim() === '') return 1;
@@ -2407,9 +2655,9 @@ function main() {
     readNumArg('--nested-key-rc')
   );
   const autoRecord = readArg('--auto-tolerated');
-  /** @type {Array<{resourceType: string, property: string, rationale: string}>} */
+    /** @type {Array<{resourceType: string, property: string, rationale: string}>} */
   let autoTolerated = [];
-  /** @type {Array<{resourceType: string, property: string, reason: string}>} */
+    /** @type {Array<{resourceType: string, property: string, reason: string}>} */
   let autoEscalated = [];
   if (autoRecord !== '') {
     const parsed = JSON.parse(autoRecord);
@@ -2418,13 +2666,13 @@ function main() {
   }
   // Read the same REPO_ROOT file `writeAutoTolerated` writes, not `--fixtures-dir`.
   const tolerancePath = join(REPO_ROOT, 'tests/fixtures/cfn-schemas/_todo-backfill.json');
-  /** @type {Record<string, Record<string, string>>} */
+    /** @type {Record<string, Record<string, string>>} */
   let liveTolerance = {};
   if (existsSync(tolerancePath)) {
     // Must not throw: settling nothing only over-counts, while a throw loses the whole report.
     try {
       liveTolerance = JSON.parse(readFileSync(tolerancePath, 'utf8')).bogusTolerated ?? {};
-    } catch (/* @type {any} */ error) {
+    } catch (/** @type {any} */ error) {
       process.stderr.write(
         `could not read ${tolerancePath} (${error?.message ?? error}) — no removal will be ` +
           'treated as settled, so this report OVER-counts rather than hiding a decision.' +

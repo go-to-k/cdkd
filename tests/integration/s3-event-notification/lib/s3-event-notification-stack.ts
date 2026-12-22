@@ -9,6 +9,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 export const sharedBucketName = (): string =>
   `cdkd-s3evt-shared-${cdk.Aws.ACCOUNT_ID}-${cdk.Aws.REGION}`;
 
+// covers: AWS::Lambda::Permission
 /** covers: Custom::S3BucketNotifications */
 export class S3EventNotificationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

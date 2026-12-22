@@ -1,5 +1,6 @@
 /**
- * A measurement is a real-AWS update plus `drift --revert`; a `refuses` row carries exactly one of
+ * To measure: update ONE property the main update call serves, then `drift --revert`; `clean` proves
+ * only that property. A `refuses` row carries exactly one of
  * `fix` or `exemption`.
  */
 export type CcUpdateFix =

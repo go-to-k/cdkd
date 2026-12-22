@@ -6,6 +6,7 @@ import * as destinations from 'aws-cdk-lib/aws-lambda-destinations';
 
 type RemovalPhase = 'retry-dest' | 'age-dest' | 'rollback';
 
+// covers: AWS::Lambda::EventInvokeConfig
 export class LambdaEventInvokeConfigUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

@@ -30,8 +30,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# `capture` keeps stderr and lets the assertion run on failure; this block must match
-# CANONICAL_CAPTURE_BLOCK in scripts/check-integ-capture-shape.ts.
 capture() {
   local out err rc=0
   err="$(mktemp)"

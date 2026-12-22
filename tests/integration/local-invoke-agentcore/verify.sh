@@ -15,8 +15,6 @@ AGUI="CdkLocalInvokeAgentCoreFixture/AguiAgent"
 BASE_IMAGE="public.ecr.aws/docker/library/node:20-slim"
 CODE_BASE_IMAGE="public.ecr.aws/docker/library/python:3.12-slim"
 
-# Under `set -eo pipefail`, `VAR=$(cmd | tail -1)` dies before the assertion; keep in sync with
-# CANONICAL_CAPTURE_BLOCK in check-integ-capture-shape.ts.
 capture() {
   local out err rc=0
   err="$(mktemp)"

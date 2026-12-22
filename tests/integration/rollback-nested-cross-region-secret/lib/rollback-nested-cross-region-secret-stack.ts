@@ -18,6 +18,7 @@ export const CHILD_FAILING_QUEUE_PREFIX = 'CdkdRbNestedXregionChildFailing';
 /** Must stay region-less: that is what this fixture tests. */
 export const SHARED_SECRET_EXPRESSION = `{{resolve:ssm:${SHARED_SECURE_PARAM_NAME}}}`;
 
+// covers: AWS::CloudFormation::Stack
 export class RbNestedXregionProducerStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

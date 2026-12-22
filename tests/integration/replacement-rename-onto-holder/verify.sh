@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# After a SIGKILL (no trap runs), delete by hand: everything named cdkd-integ-rroh-*, the target
+# group CdkdReplacementRenam*, then the VPC with CIDR 10.88.0.0/24.
 
 set -euo pipefail
 

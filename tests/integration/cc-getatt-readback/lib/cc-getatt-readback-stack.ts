@@ -6,6 +6,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as pipes from 'aws-cdk-lib/aws-pipes';
 import * as rg from 'aws-cdk-lib/aws-resourcegroups';
 
+// covers: AWS::Pipes::Pipe
 export class CcGetattReadbackStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

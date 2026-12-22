@@ -4,8 +4,6 @@ set -euo pipefail
 
 export AWS_PAGER=""
 
-# Only a not-found error proves gone. The `aws` first-arg guard stops a shell "command not found"
-# from passing as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

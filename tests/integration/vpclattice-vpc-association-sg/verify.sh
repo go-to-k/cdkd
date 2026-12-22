@@ -5,8 +5,6 @@ set -euo pipefail
 export AWS_PAGER=""
 export AWS_CLI_AUTO_PROMPT=off
 
-# The aws-prefix guard stops a shell "command not found" from matching the not-found signature and
-# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

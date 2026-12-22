@@ -3,8 +3,6 @@
 set -euo pipefail
 export AWS_PAGER=""
 
-# gone = a not-found error only; other failures abort. The `aws` guard stops "command not found"
-# reading as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

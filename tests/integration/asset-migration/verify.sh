@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Deletes the region's default asset storage on exit: never run alongside another copy or a deploy
-# that may auto-create it in the same region.
+# SAFETY NOTE: deletes the region's default asset storage on exit; never run alongside another
+# copy or a deploy that may auto-create it in the same region.
 
 set -euo pipefail
 
-# gone_probe: 0 = not found, 1 = exists, other errors are fatal. The `aws` first-arg check stops
-# "command not found" passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

@@ -2,8 +2,6 @@
 
 set -euo pipefail
 
-# The `aws` first-arg guard stops a forgotten description from running a missing command whose
-# "not found" would read as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

@@ -8,8 +8,6 @@ CDKD="node ../../../dist/cli.js"
 LAMBDA_IMAGE="public.ecr.aws/lambda/java:17"
 JDK_IMAGE="amazoncorretto:17"
 
-# Keep byte-identical to CANONICAL_CAPTURE_BLOCK (scripts/check-integ-capture-shape.ts); a bare
-# $(... | tail -1) loses errors.
 capture() {
   local out err rc=0
   err="$(mktemp)"

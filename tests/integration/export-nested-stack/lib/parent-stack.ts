@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
+// covers: AWS::CloudFormation::Stack
 class ChildNestedStack extends cdk.NestedStack {
   public readonly param: ssm.StringParameter;
 

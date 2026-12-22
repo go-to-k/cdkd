@@ -7,8 +7,6 @@ cd "$(dirname "$0")"
 CDKD="node ../../../dist/cli.js"
 IMAGE="public.ecr.aws/lambda/ruby:3.3"
 
-# `capture` keeps stderr and lets the assertion run on failure; this block must match
-# CANONICAL_CAPTURE_BLOCK in scripts/check-integ-capture-shape.ts.
 capture() {
   local out err rc=0
   err="$(mktemp)"

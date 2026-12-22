@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Only a not-found error means gone. The `aws` first-arg guard stops a shell "command not found"
-# from passing as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -24,8 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 
-# Keep this block byte-identical to CANONICAL_CAPTURE_BLOCK in
-# scripts/check-integ-capture-shape.ts.
 capture() {
   local out err rc=0
   err="$(mktemp)"

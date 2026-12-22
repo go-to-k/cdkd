@@ -29,12 +29,18 @@ const MAX_RETRIES = 6;
 const MAX_NESTED_PATHS_PER_PROPERTY = 5000;
 const MAX_NESTED_PATH_DEPTH = 12;
 
-/** @param {string} type @returns {string} */
+/**
+ * @param {string} type
+ * @returns {string}
+ */
 export function fixtureFilename(type) {
   return type.replace(/::/g, '-') + '.json';
 }
 
-/** @param {string} source @returns {string[]} */
+/**
+ * @param {string} source
+ * @returns {string[]}
+ */
 export function extractRegisteredTypes(source) {
   const re = /registry\.register\(\s*['"]([A-Z][\w:]+)['"]/g;
   const types = new Set();
@@ -45,9 +51,12 @@ export function extractRegisteredTypes(source) {
   return Array.from(types).sort();
 }
 
-/** @param {string} schemaJson @returns {string[]} */
+/**
+ * @param {string} schemaJson
+ * @returns {string[]}
+ */
 export function extractTopLevelProperties(schemaJson) {
-  /** @type {{properties?: Record<string, unknown>, readOnlyProperties?: string[]}} */
+    /** @type {{properties?: Record<string, unknown>, readOnlyProperties?: string[]}} */
   const schema = JSON.parse(schemaJson);
   if (!schema.properties || typeof schema.properties !== 'object') {
     return [];
@@ -55,9 +64,12 @@ export function extractTopLevelProperties(schemaJson) {
   return Object.keys(schema.properties).sort();
 }
 
-/** @param {string} schemaJson @returns {string[]} */
+/**
+ * @param {string} schemaJson
+ * @returns {string[]}
+ */
 export function extractReadOnlyProperties(schemaJson) {
-  /** @type {{readOnlyProperties?: string[]}} */
+    /** @type {{readOnlyProperties?: string[]}} */
   const schema = JSON.parse(schemaJson);
   if (!Array.isArray(schema.readOnlyProperties)) {
     return [];
@@ -69,9 +81,12 @@ export function extractReadOnlyProperties(schemaJson) {
     .sort();
 }
 
-/** @param {string} schemaJson @returns {string[]} */
+/**
+ * @param {string} schemaJson
+ * @returns {string[]}
+ */
 export function extractCreateOnlyProperties(schemaJson) {
-  /** @type {{createOnlyProperties?: string[]}} */
+    /** @type {{createOnlyProperties?: string[]}} */
   const schema = JSON.parse(schemaJson);
   if (!Array.isArray(schema.createOnlyProperties)) {
     return [];
@@ -83,28 +98,42 @@ export function extractCreateOnlyProperties(schemaJson) {
     .sort();
 }
 
-/** Must use the same parse as the live resolver. @param {string} schemaJson @returns {string[][]} */
+/**
+ * Must use the same parse as the live resolver.
+ * @param {string} schemaJson
+ * @returns {string[][]}
+ */
 export function extractCreateOnlyPropertyPaths(schemaJson) {
-  /** @type {{createOnlyProperties?: unknown}} */
+    /** @type {{createOnlyProperties?: unknown}} */
   const schema = JSON.parse(schemaJson);
   return parseCreateOnlyPropertyPointers(schema.createOnlyProperties).sort(comparePaths);
 }
 
-/** @param {string} schemaJson @returns {string[][]} */
+/**
+ * @param {string} schemaJson
+ * @returns {string[][]}
+ */
 export function extractConditionalCreateOnlyPropertyPaths(schemaJson) {
-  /** @type {{conditionalCreateOnlyProperties?: unknown}} */
+    /** @type {{conditionalCreateOnlyProperties?: unknown}} */
   const schema = JSON.parse(schemaJson);
   return parseCreateOnlyPropertyPointers(schema.conditionalCreateOnlyProperties).sort(comparePaths);
 }
 
-/** @param {string} schemaJson @returns {string[][]} */
+/**
+ * @param {string} schemaJson
+ * @returns {string[][]}
+ */
 export function extractReadOnlyPropertyPaths(schemaJson) {
-  /** @type {{readOnlyProperties?: unknown}} */
+    /** @type {{readOnlyProperties?: unknown}} */
   const schema = JSON.parse(schemaJson);
   return parseReadOnlyPropertyPointers(schema.readOnlyProperties).sort(comparePaths);
 }
 
-/** @param {string[]} a @param {string[]} b @returns {number} */
+/**
+ * @param {string[]} a
+ * @param {string[]} b
+ * @returns {number}
+ */
 function comparePaths(a, b) {
   const shared = Math.min(a.length, b.length);
   for (let i = 0; i < shared; i++) {
@@ -113,9 +142,12 @@ function comparePaths(a, b) {
   return a.length - b.length;
 }
 
-/** @param {string} schemaJson @returns {string[]} */
+/**
+ * @param {string} schemaJson
+ * @returns {string[]}
+ */
 export function extractPrimaryIdentifier(schemaJson) {
-  /** @type {{primaryIdentifier?: string[]}} */
+    /** @type {{primaryIdentifier?: string[]}} */
   const schema = JSON.parse(schemaJson);
   if (!Array.isArray(schema.primaryIdentifier)) {
     return [];
@@ -127,9 +159,14 @@ export function extractPrimaryIdentifier(schemaJson) {
     .sort();
 }
 
-/** @param {string} schemaJson @returns {Record<string, string[]>} */
+/**
+ * @param {string} schemaJson
+ * @returns {Record<string, string[]>}
+ */
 export function extractNestedPropertyNames(schemaJson) {
-  /** @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>}} */
+    /**
+   * @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>}}
+   */
   const schema = JSON.parse(schemaJson);
   if (!schema.properties || typeof schema.properties !== 'object') {
     return {};
@@ -137,14 +174,18 @@ export function extractNestedPropertyNames(schemaJson) {
   const definitions =
     schema.definitions && typeof schema.definitions === 'object' ? schema.definitions : {};
 
-  /** @param {unknown} node @param {Set<string>} names @param {Set<string>} seenRefs */
+    /**
+   * @param {unknown} node
+   * @param {Set<string>} names
+   * @param {Set<string>} seenRefs
+   */
   function walk(node, names, seenRefs) {
     if (node === null || typeof node !== 'object') return;
     if (Array.isArray(node)) {
       for (const item of node) walk(item, names, seenRefs);
       return;
     }
-    const obj = /* @type {Record<string, unknown>} */ (node);
+    const obj = /** @type {Record<string, unknown>} */ (node);
     const ref = obj['$ref'];
     if (typeof ref === 'string' && ref.startsWith('#/definitions/')) {
       const defName = ref.slice('#/definitions/'.length);
@@ -170,7 +211,7 @@ export function extractNestedPropertyNames(schemaJson) {
     }
   }
 
-  /** @type {Record<string, string[]>} */
+    /** @type {Record<string, string[]>} */
   const out = {};
   for (const [topName, sub] of Object.entries(schema.properties)) {
     const names = new Set();
@@ -183,11 +224,15 @@ export function extractNestedPropertyNames(schemaJson) {
 }
 
 /**
- * Cycle guard is per-branch (ancestors only). @param {string} schemaJson @param {string}
- * [typeName] @returns {Record<string, string[]>}
+ * Cycle guard is per-branch (ancestors only).
+ * @param {string} schemaJson
+ * @param {string} [typeName]
+ * @returns {Record<string, string[]>}
  */
 export function extractNestedPropertyPaths(schemaJson, typeName = '<schema>') {
-  /** @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>}} */
+    /**
+   * @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>}}
+   */
   const schema = JSON.parse(schemaJson);
   if (!schema.properties || typeof schema.properties !== 'object') {
     return {};
@@ -195,9 +240,11 @@ export function extractNestedPropertyPaths(schemaJson, typeName = '<schema>') {
   const definitions =
     schema.definitions && typeof schema.definitions === 'object' ? schema.definitions : {};
 
-  /**
-   * @param {unknown} node @param {readonly string[]} prefix @param {ReadonlySet<string>}
-   * ancestorRefs @param {Set<string>} paths
+    /**
+   * @param {unknown} node
+   * @param {readonly string[]} prefix
+   * @param {ReadonlySet<string>} ancestorRefs
+   * @param {Set<string>} paths
    */
   function walk(node, prefix, ancestorRefs, paths) {
     if (node === null || typeof node !== 'object') return;
@@ -206,7 +253,7 @@ export function extractNestedPropertyPaths(schemaJson, typeName = '<schema>') {
       return;
     }
     if (prefix.length >= MAX_NESTED_PATH_DEPTH) return;
-    const obj = /* @type {Record<string, unknown>} */ (node);
+    const obj = /** @type {Record<string, unknown>} */ (node);
     const ref = obj['$ref'];
     if (typeof ref === 'string' && ref.startsWith('#/definitions/')) {
       const defName = ref.slice('#/definitions/'.length);
@@ -233,10 +280,10 @@ export function extractNestedPropertyPaths(schemaJson, typeName = '<schema>') {
     }
   }
 
-  /** @type {Record<string, string[]>} */
+    /** @type {Record<string, string[]>} */
   const out = {};
   for (const [topName, sub] of Object.entries(schema.properties)) {
-    /** @type {Set<string>} */
+        /** @type {Set<string>} */
     const paths = new Set();
     walk(sub, [], new Set(), paths);
     if (paths.size > MAX_NESTED_PATHS_PER_PROPERTY) {
@@ -256,12 +303,14 @@ export function extractNestedPropertyPaths(schemaJson, typeName = '<schema>') {
 }
 
 /**
- * @param {unknown} node @param {Record<string, unknown>} definitions @param {Set<string>} seenRefs
- * @returns {'array'|'object'|'scalar'|'mixed'}
+ * @param {unknown} node
+ * @param {Record<string, unknown>} definitions
+ * @param {Set<string>} seenRefs
+ * @returns {'array' | 'object' | 'scalar' | 'mixed'}
  */
 function classifyShape(node, definitions, seenRefs) {
   if (node === null || typeof node !== 'object' || Array.isArray(node)) return 'scalar';
-  const obj = /* @type {Record<string, unknown>} */ (node);
+  const obj = /** @type {Record<string, unknown>} */ (node);
   const ref = obj['$ref'];
   if (typeof ref === 'string' && ref.startsWith('#/definitions/')) {
     const defName = ref.slice('#/definitions/'.length);
@@ -284,27 +333,35 @@ function classifyShape(node, definitions, seenRefs) {
     const arms = obj[key];
     if (Array.isArray(arms) && arms.length > 0) {
       const kinds = new Set(arms.map((a) => classifyShape(a, definitions, new Set(seenRefs))));
-      return kinds.size === 1 ? /* @type {any} */ ([...kinds][0]) : 'mixed';
+      return kinds.size === 1 ? /** @type {any} */ ([...kinds][0]) : 'mixed';
     }
   }
   return 'scalar';
 }
 
-/** @param {string} schemaJson @returns {Record<string, Record<string, string>>} */
+/**
+ * @param {string} schemaJson
+ * @returns {Record<string, Record<string, string>>}
+ */
 export function extractDefinitionShapes(schemaJson) {
-  /** @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>}} */
+    /**
+   * @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>}}
+   */
   const schema = JSON.parse(schemaJson);
   const definitions =
     schema.definitions && typeof schema.definitions === 'object' ? schema.definitions : {};
 
-  /** @type {Record<string, Record<string, string>>} */
+    /** @type {Record<string, Record<string, string>>} */
   const out = {};
-  /** @param {string} name @param {unknown} def */
+    /**
+   * @param {string} name
+   * @param {unknown} def
+   */
   const addDefinition = (name, def) => {
     if (def === null || typeof def !== 'object') return;
-    const props = /* @type {Record<string, unknown>} */ (def)['properties'];
+    const props = /** @type {Record<string, unknown>} */ (def)['properties'];
     if (!props || typeof props !== 'object' || Array.isArray(props)) return;
-    /** @type {Record<string, string>} */
+        /** @type {Record<string, string>} */
     const members = {};
     for (const [memberName, sub] of Object.entries(props)) {
       members[memberName] = classifyShape(sub, definitions, new Set());
@@ -320,21 +377,24 @@ export function extractDefinitionShapes(schemaJson) {
 }
 
 /**
- * A missing entry is UNKNOWN: combinator and inline-object required lists are not captured. @param
- * {string} schemaJson @returns {Record<string, string[]>}
+ * A missing entry is UNKNOWN: combinator and inline-object required lists are not captured.
+ * @param {string} schemaJson
+ * @returns {Record<string, string[]>}
  */
 export function extractDefinitionRequired(schemaJson) {
-  /**
-   * @type {{properties?: Record<string, unknown>, required?: unknown, definitions?: Record<string,
-   * unknown>}}
+    /**
+   * @type {{properties?: Record<string, unknown>, required?: unknown, definitions?: Record<string, unknown>}}
    */
   const schema = JSON.parse(schemaJson);
   const definitions =
     schema.definitions && typeof schema.definitions === 'object' ? schema.definitions : {};
 
-  /** @type {Record<string, string[]>} */
+    /** @type {Record<string, string[]>} */
   const out = {};
-  /** @param {string} name @param {unknown} required */
+    /**
+   * @param {string} name
+   * @param {unknown} required
+   */
   const addRequired = (name, required) => {
     if (!Array.isArray(required)) return;
     const members = required.filter((m) => typeof m === 'string').sort();
@@ -344,39 +404,50 @@ export function extractDefinitionRequired(schemaJson) {
   addRequired('#top', schema.required);
   for (const [name, def] of Object.entries(definitions)) {
     if (def === null || typeof def !== 'object') continue;
-    addRequired(name, /* @type {Record<string, unknown>} */ (def)['required']);
+    addRequired(name, /** @type {Record<string, unknown>} */ (def)['required']);
   }
   return out;
 }
 
 /**
- * Map values are left out: they sit under user-chosen keys. @param {string} schemaJson @returns
- * {Record<string, string[]>}
+ * Map values are left out: they sit under user-chosen keys.
+ * @param {string} schemaJson
+ * @returns {Record<string, string[]>}
  */
 export function extractNestedRequired(schemaJson) {
   return walkNestedRequired(schemaJson).direct;
 }
 
 /**
- * An arm's own required list is an alternative, never recorded here. @param {string} schemaJson
+ * @param {string} schemaJson
  * @returns {Record<string, string[]>}
  */
 export function extractCombinatorNestedRequired(schemaJson) {
   return walkNestedRequired(schemaJson).combinator;
 }
 
-/** @param {string} schemaJson @returns {Record<string, string[]>} */
+/**
+ * @param {string} schemaJson
+ * @returns {Record<string, string[]>}
+ */
 export function extractOrphanNestedRequired(schemaJson) {
   return walkNestedRequired(schemaJson).orphan;
 }
 
 const CONDITIONAL_KEYWORDS = ['not', 'if', 'then', 'else', 'dependentSchemas', 'dependentRequired'];
 
-/** @param {unknown} from @param {Record<string, unknown>} definitions @returns {string[]} */
+/**
+ * @param {unknown} from
+ * @param {Record<string, unknown>} definitions
+ * @returns {string[]}
+ */
 function orphanRoots(from, definitions) {
-  const defOf = (/* @type {string} */ name) =>
+  const defOf = (/** @type {string} */ name) =>
     Object.hasOwn(definitions, name) ? definitions[name] : undefined;
-  /** @param {unknown} node @param {Set<string>} into */
+    /**
+   * @param {unknown} node
+   * @param {Set<string>} into
+   */
   const refsIn = (node, into) => {
     if (node === null || typeof node !== 'object') return;
     if (Array.isArray(node)) {
@@ -389,7 +460,7 @@ function orphanRoots(from, definitions) {
       } else refsIn(v, into);
     }
   };
-  /** @param {Set<string>} set */
+    /** @param {Set<string>} set */
   const close = (set) => {
     for (let grew = true; grew; ) {
       grew = false;
@@ -400,7 +471,7 @@ function orphanRoots(from, definitions) {
       }
     }
   };
-  /** @type {Set<string>} */
+    /** @type {Set<string>} */
   const reached = new Set();
   refsIn(from, reached);
   close(reached);
@@ -417,28 +488,34 @@ function orphanRoots(from, definitions) {
     close(covered);
     const left = orphans.filter((n) => !covered.has(n)).sort();
     if (left.length === 0) return roots;
-    roots.push(/* @type {string} */ (left[0]));
-    covered.add(/* @type {string} */ (left[0]));
+    roots.push(/** @type {string} */ (left[0]));
+    covered.add(/** @type {string} */ (left[0]));
   }
 }
 
 /**
- * @param {string} schemaJson @returns {{direct: Record<string, string[]>, combinator:
- * Record<string, string[]>, orphan: Record<string, string[]>}}
+ * @param {string} schemaJson
+ * @returns {{direct: Record<string, string[]>, combinator: Record<string, string[]>, orphan: Record<string, string[]>}}
  */
 function walkNestedRequired(schemaJson) {
-  /** @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>}} */
+    /**
+   * @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>}}
+   */
   const schema = JSON.parse(schemaJson);
   const definitions =
     schema.definitions && typeof schema.definitions === 'object' ? schema.definitions : {};
   const properties =
     schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
   /** Own definitions only: __proto__ / constructor must not reach Object.prototype. */
-  const defOf = (/* @type {string} */ name) =>
+  const defOf = (/** @type {string} */ name) =>
     Object.hasOwn(definitions, name) ? definitions[name] : undefined;
 
-  /** @typedef {Map<string, Set<string>>} Lists */
-  /** @param {Lists} out @param {readonly string[]} prefix @param {unknown} required */
+      /**
+       * @typedef {Map<string, Set<string>>} Lists
+       * @param {Lists} out
+       * @param {readonly string[]} prefix
+       * @param {unknown} required
+       */
   const record = (out, prefix, required) => {
     if (!Array.isArray(required)) return;
     const members = new Set(required.filter((m) => typeof m === 'string'));
@@ -447,15 +524,18 @@ function walkNestedRequired(schemaJson) {
     out.set(key, seen ? new Set([...seen].filter((m) => members.has(m))) : members);
   };
 
-  /**
-   * @param {{direct: Lists, combinator: Lists}} out @param {unknown} node @param {readonly
-   * string[]} prefix @param {ReadonlySet<string>} ancestorRefs @param {boolean} inCombinator
+    /**
+   * @param {{direct: Lists, combinator: Lists}} out
+   * @param {unknown} node
+   * @param {readonly string[]} prefix
+   * @param {ReadonlySet<string>} ancestorRefs
+   * @param {boolean} inCombinator
    * @param {boolean} isArm
    */
   function walk(out, node, prefix, ancestorRefs, inCombinator, isArm) {
     if (node === null || typeof node !== 'object' || Array.isArray(node)) return;
     if (prefix.length >= MAX_NESTED_PATH_DEPTH) return;
-    const obj = /* @type {Record<string, unknown>} */ (node);
+    const obj = /** @type {Record<string, unknown>} */ (node);
     const where = prefix.join('.') || '#top';
     for (const keyword of CONDITIONAL_KEYWORDS) {
       if (obj[keyword] !== undefined) {
@@ -503,12 +583,15 @@ function walkNestedRequired(schemaJson) {
   }
 
   // fromEntries, not result[key] =, so a property named __proto__ stays an ordinary key.
-  /** @param {Lists} lists @returns {Record<string, string[]>} */
+    /**
+   * @param {Lists} lists
+   * @returns {Record<string, string[]>}
+   */
   const finish = (lists) =>
     Object.fromEntries(
       [...lists.keys()]
         .sort()
-        .map((key) => /* @type {[string, string[]]} */ ([key, [...(lists.get(key) ?? [])].sort()]))
+        .map((key) => /** @type {[string, string[]]} */ ([key, [...(lists.get(key) ?? [])].sort()]))
         .filter(([, members]) => members.length > 0)
     );
 
@@ -531,16 +614,16 @@ function walkNestedRequired(schemaJson) {
 }
 
 /**
- * @param {string} schemaJson @returns {Record<string, {kind: 'oneOf' | 'anyOf', arms:
- * string[][]}>}
+ * @param {string} schemaJson
+ * @returns {Record<string, {kind: 'oneOf' | 'anyOf', arms: string[][]}>}
  */
 export function extractRequiredAlternatives(schemaJson) {
   return walkRequiredAlternatives(schemaJson).direct;
 }
 
 /**
- * @param {string} schemaJson @returns {Record<string, {kind: 'oneOf' | 'anyOf', arms:
- * string[][]}>}
+ * @param {string} schemaJson
+ * @returns {Record<string, {kind: 'oneOf' | 'anyOf', arms: string[][]}>}
  */
 export function extractOrphanRequiredAlternatives(schemaJson) {
   return walkRequiredAlternatives(schemaJson).orphan;
@@ -548,29 +631,30 @@ export function extractOrphanRequiredAlternatives(schemaJson) {
 
 /** @param {string} schemaJson */
 function walkRequiredAlternatives(schemaJson) {
-  /**
-   * @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>} &
-   * Record<string, unknown>}
+    /**
+   * @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>} & Record<string, unknown>}
    */
   const schema = JSON.parse(schemaJson);
-  /** @typedef {Record<string, {kind: 'oneOf' | 'anyOf', arms: string[][]}>} Alternatives */
+    /** @typedef {Record<string, {kind: 'oneOf' | 'anyOf', arms: string[][]}>} Alternatives */
   if (!schema.properties || typeof schema.properties !== 'object') {
-    return { direct: /* @type {Alternatives} */ ({}), orphan: /* @type {Alternatives} */ ({}) };
+    return { direct: /** @type {Alternatives} */ ({}), orphan: /** @type {Alternatives} */ ({}) };
   }
   const definitions =
     schema.definitions && typeof schema.definitions === 'object' ? schema.definitions : {};
-  const defOf = (/* @type {string} */ name) =>
+  const defOf = (/** @type {string} */ name) =>
     Object.hasOwn(definitions, name) ? definitions[name] : undefined;
 
-  /**
-   * @param {Map<string, {kind: 'oneOf'|'anyOf', arms: string[][]}>} out @param {unknown} node
-   * @param {readonly string[]} prefix @param {ReadonlySet<string>} ancestorRefs @param {boolean}
-   * isArm
+    /**
+   * @param {Map<string, {kind: 'oneOf' | 'anyOf', arms: string[][]}>} out
+   * @param {unknown} node
+   * @param {readonly string[]} prefix
+   * @param {ReadonlySet<string>} ancestorRefs
+   * @param {boolean} isArm
    */
   function walk(out, node, prefix, ancestorRefs, isArm) {
     if (node === null || typeof node !== 'object' || Array.isArray(node)) return;
     if (prefix.length >= MAX_NESTED_PATH_DEPTH) return;
-    const obj = /* @type {Record<string, unknown>} */ (node);
+    const obj = /** @type {Record<string, unknown>} */ (node);
     const ref = obj['$ref'];
     if (typeof ref === 'string' && ref.startsWith('#/definitions/')) {
       const defName = ref.slice('#/definitions/'.length);
@@ -578,12 +662,12 @@ function walkRequiredAlternatives(schemaJson) {
         walk(out, defOf(defName), prefix, new Set([...ancestorRefs, defName]), isArm);
       }
     }
-    for (const kind of /* @type {const} */ (['oneOf', 'anyOf'])) {
+    for (const kind of /** @type {const} */ (['oneOf', 'anyOf'])) {
       const arms = obj[kind];
       if (!Array.isArray(arms) || arms.length === 0) continue;
       const required = arms.map((arm) =>
         arm && typeof arm === 'object' && Array.isArray(arm.required)
-          ? arm.required.filter((/* @type {unknown} */ m) => typeof m === 'string')
+          ? arm.required.filter((/** @type {unknown} */ m) => typeof m === 'string')
           : []
       );
       for (const arm of arms) walk(out, arm, prefix, ancestorRefs, true);
@@ -625,8 +709,11 @@ function walkRequiredAlternatives(schemaJson) {
     }
   }
 
-  /** @param {Map<string, {kind: 'oneOf' | 'anyOf', arms: string[][]}>} m @returns {Alternatives} */
-  const finish = (m) => Object.fromEntries([...m.keys()].sort().map((k) => [k, /* @type {never} */ (m.get(k))]));
+    /**
+   * @param {Map<string, {kind: 'oneOf' | 'anyOf', arms: string[][]}>} m
+   * @returns {Alternatives}
+   */
+  const finish = (m) => Object.fromEntries([...m.keys()].sort().map((k) => [k, /** @type {never} */ (m.get(k))]));
   const main = new Map();
   walk(main, schema, [], new Set(), false);
   const direct = finish(main);
@@ -641,13 +728,17 @@ function walkRequiredAlternatives(schemaJson) {
   return { direct, orphan };
 }
 
-/**
- * @typedef {{types: Set<string>|undefined, raw: Set<string>|undefined, enum: Map<string,
- * unknown>|undefined, props: Map<string, ShapeNode>, closed: boolean, items: ShapeNode|undefined}}
- * ShapeNode
- */
 
-/** @returns {ShapeNode} */
+/**
+ * @typedef {object} ShapeNode
+ * @property {Set<string> | undefined} types
+ * @property {Set<string> | undefined} raw
+ * @property {Map<string, unknown> | undefined} enum
+ * @property {Map<string, ShapeNode>} props
+ * @property {boolean} closed
+ * @property {ShapeNode | undefined} items
+ * @returns {ShapeNode}
+ */
 function anyShape() {
   return {
     types: undefined,
@@ -660,8 +751,10 @@ function anyShape() {
 }
 
 /**
- * @template T @param {Map<string, T> | undefined} a @param {Map<string, T> | undefined} b @returns
- * {Map<string, T> | undefined}
+ * @template T
+ * @param {Map<string, T> | undefined} a
+ * @param {Map<string, T> | undefined} b
+ * @returns {Map<string, T> | undefined}
  */
 function joinMaps(a, b) {
   if (a === undefined) return b;
@@ -671,11 +764,12 @@ function joinMaps(a, b) {
 }
 
 /**
- * @template T @param {readonly (Map<string, T> | undefined)[]} maps @returns {Map<string, T> |
- * undefined}
+ * @template T
+ * @param {readonly (Map<string, T> | undefined)[]} maps
+ * @returns {Map<string, T> | undefined}
  */
 function meetMaps(maps) {
-  /** @type {Map<string, T>} */
+    /** @type {Map<string, T>} */
   const out = new Map();
   for (const m of maps) {
     if (m === undefined) return undefined;
@@ -690,11 +784,13 @@ const asMap = (set) => (set === undefined ? undefined : new Map([...set].map((t)
 const asSet = (map) => (map === undefined ? undefined : new Set(map.keys()));
 
 /**
- * Contradicting kinds read as "anything", which never refuses. @param {ShapeNode} a @param
- * {ShapeNode} b @returns {ShapeNode}
+ * Contradicting kinds read as "anything", which never refuses.
+ * @param {ShapeNode} a
+ * @param {ShapeNode} b
+ * @returns {ShapeNode}
  */
 function joinShapes(a, b) {
-  /** @type {Set<string> | undefined} */
+    /** @type {Set<string> | undefined} */
   let types;
   if (a.types === undefined) types = b.types;
   else if (b.types === undefined) types = a.types;
@@ -719,10 +815,13 @@ function joinShapes(a, b) {
   };
 }
 
-/** @param {readonly ShapeNode[]} arms @returns {ShapeNode} */
+/**
+ * @param {readonly ShapeNode[]} arms
+ * @returns {ShapeNode}
+ */
 function meetShapes(arms) {
   if (arms.length === 0) return anyShape();
-  /** @type {Set<string> | undefined} */
+    /** @type {Set<string> | undefined} */
   let types = new Set();
   for (const arm of arms) {
     if (arm.types === undefined) {
@@ -735,7 +834,7 @@ function meetShapes(arms) {
   const props = new Map();
   const keys = new Set(objectArms.flatMap((a) => [...a.props.keys()]));
   for (const key of keys) {
-    /** @type {ShapeNode[]} */
+        /** @type {ShapeNode[]} */
     const nodes = [];
     let constrained = true;
     for (const arm of objectArms) {
@@ -748,7 +847,7 @@ function meetShapes(arms) {
   const arrayArms = arms.filter((a) => a.types === undefined || a.types.has('array'));
   const items =
     arrayArms.length > 0 && arrayArms.every((a) => a.items)
-      ? meetShapes(arrayArms.map((a) => /* @type {ShapeNode} */ (a.items)))
+      ? meetShapes(arrayArms.map((a) => /** @type {ShapeNode} */ (a.items)))
       : undefined;
   return {
     types,
@@ -762,12 +861,17 @@ function meetShapes(arms) {
 
 /**
  * Emit an entry only where JSON Schema itself refuses the other kind: a false one blocks a valid
- * deploy. @param {string} schemaJson @returns {Record<string, string>}
+ * deploy.
+ * @param {string} schemaJson
+ * @returns {Record<string, string>}
  */
 export function extractPropertyShapes(schemaJson) {
-  /** @type {Map<string, string>} */
+    /** @type {Map<string, string>} */
   const out = new Map();
-  /** @param {ShapeNode} node @param {string} path */
+    /**
+   * @param {ShapeNode} node
+   * @param {string} path
+   */
   function flatten(node, path) {
     if (node.types?.size === 1) {
       const [kind] = node.types;
@@ -777,22 +881,25 @@ export function extractPropertyShapes(schemaJson) {
     if (node.items) flatten(node.items, `${path}[]`);
   }
   for (const [topName, tree] of shapeTrees(schemaJson)) flatten(tree, topName);
-  /** @type {Record<string, string>} */
+    /** @type {Record<string, string>} */
   const result = {};
-  for (const key of [...out.keys()].sort()) result[key] = /* @type {string} */ (out.get(key));
+  for (const key of [...out.keys()].sort()) result[key] = /** @type {string} */ (out.get(key));
   return result;
 }
 
 /**
- * @param {string} schemaJson @returns {{propertyTypes: Record<string, string>, propertyEnums:
- * Record<string, unknown[]>}}
+ * @param {string} schemaJson
+ * @returns {{propertyTypes: Record<string, string>, propertyEnums: Record<string, unknown[]>}}
  */
 export function extractPropertyTypes(schemaJson) {
-  /** @type {Map<string, string>} */
+    /** @type {Map<string, string>} */
   const types = new Map();
-  /** @type {Map<string, unknown[]>} */
+    /** @type {Map<string, unknown[]>} */
   const enums = new Map();
-  /** @param {ShapeNode} node @param {string} path */
+    /**
+   * @param {ShapeNode} node
+   * @param {string} path
+   */
   function flatten(node, path) {
     if (node.raw !== undefined) types.set(path, [...node.raw].sort().join('|'));
     if (node.enum !== undefined) {
@@ -806,16 +913,18 @@ export function extractPropertyTypes(schemaJson) {
     if (node.items) flatten(node.items, `${path}[]`);
   }
   for (const [topName, tree] of shapeTrees(schemaJson)) flatten(tree, topName);
-  /** @param {Map<string, unknown>} m */
+    /** @param {Map<string, unknown>} m */
   const sortedRecord = (m) => Object.fromEntries([...m.keys()].sort().map((k) => [k, m.get(k)]));
   return { propertyTypes: sortedRecord(types), propertyEnums: sortedRecord(enums) };
 }
 
-/** @param {string} schemaJson @returns {Map<string, ShapeNode>} */
+/**
+ * @param {string} schemaJson
+ * @returns {Map<string, ShapeNode>}
+ */
 function shapeTrees(schemaJson) {
-  /**
-   * @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>,
-   * handlers?: unknown}}
+    /**
+   * @type {{properties?: Record<string, unknown>, definitions?: Record<string, unknown>, handlers?: unknown}}
    */
   const schema = JSON.parse(schemaJson);
   if (!schema.properties || typeof schema.properties !== 'object') return new Map();
@@ -824,14 +933,16 @@ function shapeTrees(schemaJson) {
   const definitions =
     schema.definitions && typeof schema.definitions === 'object' ? schema.definitions : {};
 
-  /**
-   * @param {unknown} node @param {ReadonlySet<string>} ancestorRefs @param {number} depth @returns
-   * {ShapeNode}
+    /**
+   * @param {unknown} node
+   * @param {ReadonlySet<string>} ancestorRefs
+   * @param {number} depth
+   * @returns {ShapeNode}
    */
   function shapeOf(node, ancestorRefs, depth) {
     if (node === null || typeof node !== 'object' || Array.isArray(node)) return anyShape();
     if (depth >= MAX_NESTED_PATH_DEPTH) return anyShape();
-    const obj = /* @type {Record<string, unknown>} */ (node);
+    const obj = /** @type {Record<string, unknown>} */ (node);
     const ref = obj['$ref'];
     if (typeof ref === 'string') {
       if (!ref.startsWith('#/definitions/')) return anyShape();
@@ -839,10 +950,10 @@ function shapeTrees(schemaJson) {
       if (ancestorRefs.has(defName)) return anyShape();
       return shapeOf(definitions[defName], new Set([...ancestorRefs, defName]), depth);
     }
-    const kindOf = (/* @type {unknown} */ t) =>
+    const kindOf = (/** @type {unknown} */ t) =>
       t === 'array' || t === 'object' ? t : 'scalar';
     const rawType = obj['type'];
-    /** @type {ShapeNode} */
+        /** @type {ShapeNode} */
     let result = {
       types:
         typeof rawType === 'string'
@@ -888,7 +999,7 @@ function shapeTrees(schemaJson) {
     return result;
   }
 
-  /** @type {Map<string, ShapeNode>} */
+    /** @type {Map<string, ShapeNode>} */
   const trees = new Map();
   for (const [topName, sub] of Object.entries(schema.properties)) {
     trees.set(topName, shapeOf(sub, new Set(), 0));
@@ -896,7 +1007,11 @@ function shapeTrees(schemaJson) {
   return trees;
 }
 
-/** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
+/**
+ * @template T
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
 async function withRetry(fn) {
   let lastErr;
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
@@ -909,7 +1024,7 @@ async function withRetry(fn) {
         err && typeof err === 'object' && 'name' in err ? String(err.name) : '';
       const status =
         err && typeof err === 'object' && '$metadata' in err
-          ? /* @type {{httpStatusCode?: number}} */ (err.$metadata)?.httpStatusCode
+          ? /** @type {{httpStatusCode?: number}} */ (err.$metadata)?.httpStatusCode
           : undefined;
       const retryable =
         /Rate exceeded|Throttl|TooManyRequests/i.test(msg) ||
@@ -930,14 +1045,15 @@ async function withRetry(fn) {
 /** @returns {string} */
 function today() {
   // Date only: a full timestamp would churn every fixture on each refresh.
-  return /* @type {string} */ (new Date().toISOString().split('T')[0]);
+  return /** @type {string} */ (new Date().toISOString().split('T')[0]);
 }
 
 /**
- * Shared by both capture sources. @param {string} schemaJson @param {string} resourceType @param
- * {string} generatedAt @returns {{resourceType: string, generatedAt: string, properties: string[],
- * readOnlyProperties: string[], createOnlyProperties: string[], createOnlyPropertyPaths:
- * string[][], primaryIdentifier: string[]} & Record<string, unknown>}
+ * Shared by both capture sources.
+ * @param {string} schemaJson
+ * @param {string} resourceType
+ * @param {string} generatedAt
+ * @returns {{resourceType: string, generatedAt: string, properties: string[], readOnlyProperties: string[], createOnlyProperties: string[], createOnlyPropertyPaths: string[][], primaryIdentifier: string[]} & Record<string, unknown>}
  */
 export function buildFixture(schemaJson, resourceType, generatedAt) {
   const nestedProperties = extractNestedPropertyNames(schemaJson);
@@ -979,18 +1095,22 @@ export function buildFixture(schemaJson, resourceType, generatedAt) {
   };
 }
 
-/** @param {Record<string, unknown>} fixture @returns {string} */
+/**
+ * @param {Record<string, unknown>} fixture
+ * @returns {string}
+ */
 export function serializeFixture(fixture) {
   return JSON.stringify(fixture, null, 2) + '\n';
 }
 
 /**
- * generatedAt is ignored: every refresh restamps it. @param {Record<string, unknown>} candidate
- * @param {string | undefined} committedText @returns {boolean}
+ * @param {Record<string, unknown>} candidate
+ * @param {string | undefined} committedText
+ * @returns {boolean}
  */
 export function fixtureDiffersIgnoringDate(candidate, committedText) {
   if (committedText === undefined) return true;
-  /** @type {Record<string, unknown>} */
+    /** @type {Record<string, unknown>} */
   let committed;
   try {
     committed = JSON.parse(committedText);
@@ -1029,17 +1149,24 @@ export const MAX_DOWNLOAD_BYTES = 12 * 1024 * 1024;
  */
 export const MAX_UNCOMPRESSED_BYTES = 48 * 1024 * 1024;
 
-/** @param {string} type @returns {string} */
+/**
+ * @param {string} type
+ * @returns {string}
+ */
 export function zipEntryName(type) {
   return type.toLowerCase().replace(/::/g, '-') + '.json';
 }
 
 /**
- * A type missing from the bundle keeps its fixture. @param {{entries: ReadonlyMap<string, string>,
- * types: readonly string[], fixturesDir: string, generatedAt: string, writeFixture: (path: string,
- * text: string) => void, readFixture: (path: string) => string | undefined}} args @returns
- * {{drifted: string[], unchanged: string[], missing: string[], failed: Array<{type: string, error:
- * string}>}}
+ * A type missing from the bundle keeps its fixture.
+ * @param {object} args
+ * @param {ReadonlyMap<string, string>} args.entries
+ * @param {readonly string[]} args.types
+ * @param {string} args.fixturesDir
+ * @param {string} args.generatedAt
+ * @param {(path: string, text: string) => void} args.writeFixture
+ * @param {(path: string) => string | undefined} args.readFixture
+ * @returns {{drifted: string[], unchanged: string[], missing: string[], failed: Array<{type: string, error: string}>}}
  */
 export function refreshFixturesFromEntries({
   entries,
@@ -1077,9 +1204,9 @@ export function refreshFixturesFromEntries({
     );
   }
 
-  /* @type {string[]} */ const drifted = [];
-  /* @type {string[]} */ const unchanged = [];
-  /* @type {Array<{type: string, error: string}>} */ const failed = [];
+  /** @type {string[]} */ const drifted = [];
+  /** @type {string[]} */ const unchanged = [];
+  /** @type {Array<{type: string, error: string}>} */ const failed = [];
   for (const resourceType of types) {
     const schemaJson = entries.get(zipEntryName(resourceType));
     if (schemaJson === undefined) continue;
@@ -1102,10 +1229,13 @@ export function refreshFixturesFromEntries({
   return { drifted, unchanged, missing, failed };
 }
 
-/** @param {Buffer} zipBuffer @returns {Map<string, string>} */
+/**
+ * @param {Buffer} zipBuffer
+ * @returns {Map<string, string>}
+ */
 export function readSchemaBundle(zipBuffer) {
   const zip = new AdmZip(zipBuffer);
-  /** @type {Map<string, string>} */
+    /** @type {Map<string, string>} */
   const entries = new Map();
   let uncompressed = 0;
   for (const entry of zip.getEntries()) {
@@ -1134,7 +1264,10 @@ export function readSchemaBundle(zipBuffer) {
   return entries;
 }
 
-/** @param {string} url @returns {Promise<Buffer>} */
+/**
+ * @param {string} url
+ * @returns {Promise<Buffer>}
+ */
 export async function downloadSchemaBundle(url, fetchImpl = fetch) {
   // Refuse redirects: the bundle has no checksum, so the origin is the only thing pinned.
   let resp;
@@ -1165,7 +1298,7 @@ export async function downloadSchemaBundle(url, fetchImpl = fetch) {
   }
   // Stream with a running total: a chunked response has no content-length, and arrayBuffer() would
   // buffer it all first.
-  /** @type {Buffer[]} */
+    /** @type {Buffer[]} */
   const chunks = [];
   let total = 0;
   for await (const chunk of resp.body) {
@@ -1182,8 +1315,9 @@ export async function downloadSchemaBundle(url, fetchImpl = fetch) {
 }
 
 /**
- * @param {readonly string[]} types @param {string | undefined} localZipPath @returns
- * {Promise<number>}
+ * @param {readonly string[]} types
+ * @param {string | undefined} localZipPath
+ * @returns {Promise<number>}
  */
 async function refreshFromZip(types, localZipPath) {
   const source = localZipPath ?? PUBLIC_SCHEMA_ZIP_URL;
@@ -1231,8 +1365,9 @@ async function refreshFromZip(types, localZipPath) {
 }
 
 /**
- * @param {CloudFormationClient} client @param {string} resourceType @returns {Promise<{type:
- * string, ok: true, propertyCount: number} | {type: string, ok: false, error: string}>}
+ * @param {CloudFormationClient} client
+ * @param {string} resourceType
+ * @returns {Promise<{type: string, ok: true, propertyCount: number} | {type: string, ok: false, error: string}>}
  */
 async function processType(client, resourceType) {
   try {
@@ -1256,8 +1391,12 @@ async function processType(client, resourceType) {
 }
 
 /**
- * @template T @template R @param {T[]} items @param {number} concurrency @param {(item: T) =>
- * Promise<R>} worker @returns {Promise<R[]>}
+ * @template T
+ * @template R
+ * @param {T[]} items
+ * @param {number} concurrency
+ * @param {(item: T) => Promise<R>} worker
+ * @returns {Promise<R[]>}
  */
 async function pooled(items, concurrency, worker) {
   const results = new Array(items.length);

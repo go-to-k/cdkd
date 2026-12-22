@@ -2,8 +2,6 @@
 
 set -euo pipefail
 
-# gone_probe treats only a not-found error as gone; other failures FAIL. The `aws` guard stops a
-# "command not found" from passing as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

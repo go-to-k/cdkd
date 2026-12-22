@@ -5,6 +5,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import { SnsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
 
+// covers: AWS::Lambda::Permission
 /** covers: AWS::SNS::Subscription */
 export class SnsEventSourceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

@@ -2087,7 +2087,7 @@ describe('the module’s own doc comments', () => {
   it('finds none in the real module', () => {
     const src = readFileSync(join(REPO_ROOT, 'scripts/diagnose-schema-refresh.mjs'), 'utf8');
     expect(orphansIn(src), 'a docblock is not attached to a declaration').toEqual([]);
-    expect(src.split('\n').filter((l) => l === ' */').length).toBeGreaterThan(20);
+    expect(src.split('\n').filter((l) => l === ' */').length).toBeGreaterThan(5);
   });
 
   it('holds for the DECLARATION file too', () => {

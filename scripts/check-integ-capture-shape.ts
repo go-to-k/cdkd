@@ -1,25 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 /** Every fixture carries this block byte-for-byte; edit it here and in each verify.sh together. */
-export const CANONICAL_CAPTURE_BLOCK = `# --- capture ---------------------------------------------------------------
-# Under \`set -euo pipefail\` the shape
-#     VAR=$(\${CDKD} local invoke ... 2>/dev/null | tail -1)
-# aborts the WHOLE script at the ASSIGNMENT when the CLI exits non-zero:
-# pipefail fails the pipeline, the substitution fails, \`set -e\` kills the
-# script BEFORE the assertion, and the CLI's stderr is already gone -- a log
-# that ends at \`[2/4] Invoking ...\` with no error text (issue #3106's lane
-# paid a re-run to learn a transient had hit; issue #3126 swept the shape).
-# \`capture\` runs the command with its exit status captured EXPLICITLY. On a
-# non-zero exit it prints the status, the last stdout line and the tail of
-# the captured stderr, and emits NOTHING on stdout -- the assertion still
-# runs and FAILS with its own text, and a response that happened to look
-# right never passes a failed invoke (the old shape's one merit, kept). On
-# success it emits the last stdout line. The stderr file is per call and
-# removed here, so the EXIT trap chain carries no entry for it. Every
-# fixture that uses this block carries it byte-for-byte (copy
-# CANONICAL_CAPTURE_BLOCK from scripts/check-integ-capture-shape.ts); the
-# fence is tests/unit/scripts/integ-verify-capture-shape.test.ts.
-capture() {
+export const CANONICAL_CAPTURE_BLOCK = `capture() {
   local out err rc=0
   err="$(mktemp)"
   out="$("$@" 2>"\${err}")" || rc=$?

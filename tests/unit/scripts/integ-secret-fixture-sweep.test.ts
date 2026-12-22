@@ -215,6 +215,7 @@ describe('a secret-seeding integ fixture must sweep S3 object versions', () => {
       'drift-revert-nested-write-only',
       'elasticache-replicationgroup-getatt',
       'eventbridge-api-destination',
+      'export',
       'final-snapshot-delete-parameters',
       'global-cluster-and-force-options',
       'iam-access-key',

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
+# After a SIGKILL (no trap runs), delete by hand: CdkdPcHandback-{Tg,Topic,Rule,Lb}-*, then the VPC
+# with CIDR 10.89.0.0/24.
 
 set -euo pipefail
 
-# The aws guard stops a shell "command not found" from matching as "gone" and silently passing.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

@@ -1788,7 +1788,7 @@ describe('claims this lane corrected stay corrected TREE-WIDE', () => {
       `the retired-quotation escape now covers ${silenced.length} line(s):\n  ${silenced.join('\n  ')}\n` +
         'If that is intended, raise the literal here in the same commit and say why. ' +
         'If it is not, the new line is silencing a live claim.'
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it.each(FALSIFIED_CLAIMS.map((c) => [c.re.source, c] as const))(

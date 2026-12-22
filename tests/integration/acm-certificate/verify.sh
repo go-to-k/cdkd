@@ -35,7 +35,7 @@ acm_arns_for_fixture() {
 }
 
 cleanup() {
-  # Restore the incoming status on exit: the destroy ends in `\|\| true`, so a failed assertion
+  # Restore the incoming status on exit: the destroy ends in `|| true`, so a failed assertion
   # would otherwise report success.
   local rc=$?
   # Restore a seeded state.json before the destroy below reads it.
@@ -103,7 +103,7 @@ fixture_cert_count() {
     echo "ACM probe FAILED (aws exited ${rc}): ${all}" >&2
     return "${rc}"
   fi
-  # Tolerate only grep's exit 1 (no matches); `\|\| true` would let a real grep failure read as 0
+  # Tolerate only grep's exit 1 (no matches); `|| true` would let a real grep failure read as 0
   # certificates.
   printf '%s' "${all}" | tr '\t' '\n' | grep -c 'arn:aws:acm:' || [[ $? -eq 1 ]]
 }

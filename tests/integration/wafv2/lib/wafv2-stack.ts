@@ -3,6 +3,8 @@ import { Construct } from 'constructs';
 import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 
+// covers: AWS::ApiGateway::Account
+// covers: AWS::ApiGateway::RestApi
 /**
  * ApplicationConfig (AWS refuses arbitrary attribute names) and MonetizationConfig (needs payment
  * setup) are deliberately not exercised.

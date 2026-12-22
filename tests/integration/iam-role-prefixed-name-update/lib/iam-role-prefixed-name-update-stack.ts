@@ -3,6 +3,7 @@ import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
+// covers: AWS::IAM::Policy
 /** covers: AWS::IAM::Role, AWS::IAM::Group, AWS::Lambda::Function */
 export class IamRolePrefixedNameUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

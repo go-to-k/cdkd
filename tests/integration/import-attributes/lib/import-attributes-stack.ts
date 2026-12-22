@@ -5,6 +5,7 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 
 export const LOG_GROUP_NAME = 'cdkd-import-attributes-example-8468';
 
+// covers: AWS::IAM::ManagedPolicy
 export class ImportAttributesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

@@ -3,8 +3,6 @@
 # hence the us-west-2 default.
 set -euo pipefail
 
-# First-arg guard: without it, a non-aws command's "command not found" matches the not-found
-# signature and passes silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

@@ -596,8 +596,6 @@ describe('DeployEngine — --replace wire-through', () => {
     });
 
     it('WARNS that the retained resource is untracked and still costing money', async () => {
-      // The logger mock is a module-level singleton that nothing clears between cases, hence the
-      // `mockClear` calls.
       rejectWith('Resource type AWS::DynamoDB::Table does not support UPDATE action');
       vi.mocked(getLogger().info).mockClear();
       vi.mocked(getLogger().warn).mockClear();

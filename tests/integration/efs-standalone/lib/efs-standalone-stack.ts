@@ -7,6 +7,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 /** Must match the mount target address that verify.sh asserts. */
 const MOUNT_TARGET_IP = '10.0.0.100';
 
+// covers: AWS::EC2::SecurityGroup
 export class EfsStandaloneStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

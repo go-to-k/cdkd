@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
+// covers: AWS::CloudFormation::Stack
 class ChildNestedStack extends cdk.NestedStack {
   public readonly queue: sqs.CfnQueue;
 

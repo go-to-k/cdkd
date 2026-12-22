@@ -2,8 +2,6 @@
 
 set -euo pipefail
 
-# The aws-first guard matters: a forgotten description makes the shell's "command not found" pass
-# as a gone resource.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

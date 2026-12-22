@@ -28,8 +28,8 @@ STACK="CdkdIamOidcProviderExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-# Never use a real provider's issuer URL: one per account, and cleanup/destroy delete whatever is
-# at that URL.
+# Never use a real provider's issuer URL: an account holds one provider per URL, and cleanup/destroy
+# delete whatever is there.
 OIDC_HOST_PREFIX="cdkd-integ-oidc"
 CDKD_OIDC_HOST="${OIDC_HOST_PREFIX}-$(date +%s)-$$.example.com"
 export CDKD_OIDC_HOST

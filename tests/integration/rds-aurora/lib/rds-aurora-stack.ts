@@ -4,6 +4,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as rds from 'aws-cdk-lib/aws-rds';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
+// covers: AWS::RDS::DBProxyEndpoint
 /**
  * SecurityCluster is a separate L1 because one SDK-unwired prop routes a whole resource to Cloud
  * Control, and verify.sh asserts provisionedBy=sdk.

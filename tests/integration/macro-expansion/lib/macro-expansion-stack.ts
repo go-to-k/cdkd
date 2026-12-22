@@ -3,6 +3,7 @@ import * as sam from 'aws-cdk-lib/aws-sam';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
+// covers: AWS::IAM::Role
 export class MacroExpansionStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

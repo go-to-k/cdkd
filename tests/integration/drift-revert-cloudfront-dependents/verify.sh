@@ -5,8 +5,6 @@ set -euo pipefail
 # A profile's auto-prompt or pager would hang a rejected `aws` command instead of failing it.
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 
-# The `aws` first-arg guard stops a forgotten assert_gone description passing as "gone" via
-# "command not found".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out

@@ -14,6 +14,10 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as kms from 'aws-cdk-lib/aws-kms';
 
+// covers: AWS::KMS::Alias
+// covers: AWS::KMS::Key
+// covers: AWS::Lambda::Url
+// covers: AWS::SNS::Subscription
 export class CompositeStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

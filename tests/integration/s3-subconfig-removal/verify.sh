@@ -4,8 +4,6 @@ set -euo pipefail
 
 export AWS_PAGER=""
 
-# The first-arg `aws` guard stops a missing assert_gone description from passing on the shell's
-# "command not found".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
