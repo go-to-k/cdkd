@@ -145,23 +145,82 @@ function desiredAttachments(desired: Bag): {
   return { backend, listener };
 }
 
-/** Cloud Control's read model shows every policy's port lists as `[]`, whatever is attached. */
-export function policiesWithoutPorts(value: unknown): unknown {
-  if (!Array.isArray(value)) return value;
-  return value.map((policy) => {
-    if (!isObject(policy)) return policy;
-    const { InstancePorts: _instance, LoadBalancerPorts: _listener, ...rest } = policy;
-    return rest;
-  });
+const STICKINESS_ATTRIBUTE: Record<string, [key: string, type: string]> = {
+  LBCookieStickinessPolicy: ['CookieExpirationPeriod', 'LBCookieStickinessPolicyType'],
+  AppCookieStickinessPolicy: ['CookieName', 'AppCookieStickinessPolicyType'],
+};
+
+function attributeKey(attributes: unknown): string {
+  return JSON.stringify(
+    arrayOf(attributes)
+      .filter(isObject)
+      .map((a) => [String(a['Name']), String(a['Value'])])
+      .sort((x, y) => (x[0]! < y[0]! ? -1 : x[0]! > y[0]! ? 1 : 0))
+  );
+}
+
+/** What an entry spells: an SSL policy naming a reference is that reference, expanded or not. */
+function spellingOf(policy: Bag): string {
+  const type = String(policy['PolicyType']);
+  if (type === 'SSLNegotiationPolicyType') {
+    const reference = arrayOf(policy['Attributes']).find(
+      (a) => isObject(a) && a['Name'] === REFERENCE
+    ) as Bag | undefined;
+    if (typeof reference?.['Value'] === 'string') return `${type}|ref:${reference['Value']}`;
+  }
+  return `${type}|${attributeKey(policy['Attributes'])}`;
+}
+
+/**
+ * Whether the read model shows the template's `Policies`. Cloud Control reads every port list as
+ * `[]`, a stickiness policy under its own key, a reference SSL policy expanded, and the ELB's
+ * default SSL policy although no template names it. Ports are confirmed against ELB elsewhere.
+ */
+export function classicElbPoliciesShown(desired: Bag, live: Bag): boolean {
+  const want = new Map<string, string>();
+  for (const [name, policy] of declaredPolicies(desired)) want.set(name, spellingOf(policy));
+  const elsewhere = new Set<string>();
+  for (const key of Object.keys(STICKINESS_ATTRIBUTE)) {
+    for (const name of namesIn(desired[key])) elsewhere.add(name);
+  }
+  const held = new Map<string, string>();
+  for (const entry of arrayOf(live['Policies'])) {
+    const name = policyName(entry);
+    if (name === undefined) continue;
+    if (!want.has(name) && isDefaultSslPolicy(entry)) continue;
+    held.set(name, spellingOf(entry as Bag));
+  }
+  for (const [key, [attribute, type]] of Object.entries(STICKINESS_ATTRIBUTE)) {
+    for (const entry of arrayOf(live[key])) {
+      const name = policyName(entry);
+      if (name === undefined || elsewhere.has(name)) continue;
+      const value = (entry as Bag)[attribute];
+      held.set(
+        name,
+        spellingOf({
+          PolicyType: type,
+          Attributes: value === undefined ? [] : [{ Name: attribute, Value: value }],
+        })
+      );
+    }
+  }
+  return (
+    held.size === want.size && [...want].every(([name, spelling]) => held.get(name) === spelling)
+  );
 }
 
 /**
  * Whether ELB attaches exactly the template's policies at each port. Names the template never
  * mentions (an HTTPS listener's default SSL policy) are left out of the comparison.
  */
-export function holdsDesiredAttachments(desired: Bag, live: ClassicElbAttachments): boolean {
+export function holdsDesiredAttachments(
+  desired: Bag,
+  live: ClassicElbAttachments,
+  previous: Bag = {}
+): boolean {
   const want = desiredAttachments(desired);
   const managed = new Set<string>([
+    ...managedNames(previous),
     ...managedNames(desired),
     ...[...want.listener.values()].flatMap((names) => [...names]),
   ]);

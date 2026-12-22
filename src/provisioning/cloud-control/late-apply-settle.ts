@@ -24,7 +24,7 @@ import {
   CLASSIC_ELB_RESOURCE_TYPE,
   buildClassicElbPolicyClient,
   holdsDesiredAttachments,
-  policiesWithoutPorts,
+  classicElbPoliciesShown,
   type ClassicElbPolicyClient,
 } from './elb-classic-policy-detach.js';
 
@@ -47,7 +47,7 @@ export interface LateApplySettleInput {
   pause?: (ms: number) => Promise<boolean>;
   now?: () => number;
   /** Classic ELB: whether ELB attaches the sent policies; the read model cannot show it. */
-  attachmentsHeld?: () => Promise<boolean>;
+  attachmentsHeld?: () => Promise<boolean | undefined>;
   debug: (message: string) => void;
   warn: (message: string) => void;
 }
@@ -128,7 +128,8 @@ function showsSent(
   name: string,
   sent: unknown,
   live: Record<string, unknown>,
-  context: UpdateContext | undefined
+  context: UpdateContext | undefined,
+  desired: Readonly<Record<string, unknown>> = {}
 ): boolean {
   // Removed-shape check precedes the snapshot branch, else a snapshot at that shape confirms a
   // re-add of another shape.
@@ -147,7 +148,7 @@ function showsSent(
     }
   }
   if (resourceType === CLASSIC_ELB_RESOURCE_TYPE && name === 'Policies') {
-    return showsDesired(policiesWithoutPorts(sent), policiesWithoutPorts(live[name]));
+    return classicElbPoliciesShown({ ...desired, Policies: sent }, live);
   }
   return showsDesired(sent, live[name]);
 }
@@ -216,16 +217,21 @@ export async function confirmLateApplyRevert(
                 )
               : removals.has(name)
                 ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsSent(input.resourceType, name, desired[name], live, context)
+                : !showsSent(input.resourceType, name, desired[name], live, context, desired)
           );
+    // An unread attachment is not held, but no reason to re-send (each re-send detaches again).
+    let unread = false;
     if (
       live !== undefined &&
       input.attachmentsHeld !== undefined &&
       names.includes('Policies') &&
-      !off.includes('Policies') &&
-      !(await input.attachmentsHeld())
+      off.length === 0
     ) {
-      off = [...off, 'Policies'];
+      const attached = await input.attachmentsHeld();
+      if (attached !== true) {
+        off = [...off, 'Policies'];
+        unread = attached === undefined;
+      }
     }
     const t = now();
     if (off.length === 0) {
@@ -238,7 +244,7 @@ export async function confirmLateApplyRevert(
       }
     } else {
       heldSince = undefined;
-      if (live !== undefined && t - lastSend >= LATE_APPLY_STABLE_MS) {
+      if (live !== undefined && !unread && t - lastSend >= LATE_APPLY_STABLE_MS) {
         resends += 1;
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
@@ -329,21 +335,30 @@ export async function confirmedUpdate(
   let elb: Promise<ClassicElbPolicyClient> | undefined;
   const attachmentsHeld =
     ids.resourceType === CLASSIC_ELB_RESOURCE_TYPE && provider.cloudControlClient !== undefined
-      ? async (): Promise<boolean> => {
+      ? async (): Promise<boolean | undefined> => {
           const client = provider.cloudControlClient;
-          if (client === undefined) return false;
-          elb ??= (provider.buildClassicElbClient ?? buildClassicElbPolicyClient)(() =>
-            client.config.region()
-          );
+          if (client === undefined) return undefined;
+          if (elb === undefined) {
+            elb = (provider.buildClassicElbClient ?? buildClassicElbPolicyClient)(() =>
+              client.config.region()
+            );
+            elb.catch((error: unknown) =>
+              ids.log.warn(
+                `${ids.logicalId}: cdkd cannot read the Classic ELB policy attachments, so it cannot confirm the sent Policies: ${error instanceof Error ? error.message : String(error)}`
+              )
+            );
+          }
           try {
             const live = await (await elb).describe(current);
-            return live !== undefined && holdsDesiredAttachments({ ...ids.desired }, live);
+            return (
+              live !== undefined &&
+              holdsDesiredAttachments({ ...ids.desired }, live, { ...(ids.previous ?? {}) })
+            );
           } catch (error) {
-            // A failed read is never evidence that AWS holds the value.
             ids.log.debug(
               `${ids.logicalId}: could not read the Classic ELB attachments: ${String(error)}`
             );
-            return false;
+            return undefined;
           }
         }
       : undefined;

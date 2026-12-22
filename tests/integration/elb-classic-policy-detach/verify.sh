@@ -154,6 +154,26 @@ deploy_phase() { # usage: deploy_phase <phase>; a refused update fails the run h
   fi
 }
 
+expect_settled() { # usage: expect_settled <logical id> <phase label>
+  local body marks
+  body="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || return 1
+  marks="$(jq -r --arg id "$1" '.resources[$id].unsettledProperties // [] | join(",")' <<<"${body}")" || return 1
+  if [ -n "${marks}" ]; then
+    echo "FAIL: $2: state keeps $1 unsettled (${marks}) although AWS holds the template's policies (go-to-k/cdkd#8897)" >&2
+    exit 1
+  fi
+  echo "    ok: $2: $1 has no unsettled property"
+}
+no_revert_failure() { # usage: no_revert_failure <log> <phase label>
+  local needle
+  for needle in "did not hold the sent" "Rollback failed" "--revert-failed" "does not yet show the requested"; do
+    if grep -qF -- "${needle}" "$1"; then
+      echo "FAIL: $2: the automatic rollback did not confirm the revert ('${needle}', go-to-k/cdkd#8897)" >&2
+      exit 1
+    fi
+  done
+}
+
 echo "==> Phase 1: deploy v1"
 deploy_phase v1
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
@@ -180,15 +200,10 @@ for needle in "detaching Classic ELB policy pp from backend port 80" "NoSuchPoli
     exit 1
   fi
 done
-# go-to-k/cdkd#8897: the revert used to wait 300 s and fail although AWS held the pre-deploy policies.
-for needle in "did not hold the sent" "Rollback failed" "--revert-failed"; do
-  if grep -qF -- "${needle}" "${BAD_LOG}"; then
-    echo "FAIL: Phase 1b: the automatic rollback did not confirm the revert ('${needle}', go-to-k/cdkd#8897)" >&2
-    exit 1
-  fi
-done
+no_revert_failure "${BAD_LOG}" "Phase 1b"
 rm -f "${BAD_LOG}"
 expect_attachments "pp|st|pp|st=60" "Phase 1b (after the automatic rollback)"
+expect_settled Lb "Phase 1b"
 
 echo "==> Phase 2: an unattached policy added"
 deploy_phase add
@@ -283,7 +298,7 @@ fi
 expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8"
 expect_reference ssl "${TLS12}" "Phase 8"
 
-echo "==> Phase 8b: a failing update, then rollback --revert-failed"
+echo "==> Phase 8b: a failing update, reverted by the automatic rollback"
 BAD_LOG="$(mktemp)"
 if CDKD_TEST_PHASE=hbad node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes >"${BAD_LOG}" 2>&1; then
@@ -292,19 +307,18 @@ if CDKD_TEST_PHASE=hbad node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "$
   exit 1
 fi
 sed 's/^/    | /' "${BAD_LOG}"
-for needle in "NoSuchPolicyType" "keeping Classic ELB policy ELBSecurityPolicy-"; do
+for needle in "NoSuchPolicyType" "keeping Classic ELB policy ELBSecurityPolicy-" \
+  "reverting what the failed UPDATE of LbHttps"; do
   if ! grep -qF "${needle}" "${BAD_LOG}"; then
     echo "FAIL: Phase 8b: the failed deploy's output lacks '${needle}'" >&2
     exit 1
   fi
 done
+no_revert_failure "${BAD_LOG}" "Phase 8b"
 rm -f "${BAD_LOG}"
-if ! node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes; then
-  echo "FAIL: Phase 8b: rollback --revert-failed failed (go-to-k/cdkd#8138: the default SSL policy deleted while attached)" >&2
-  exit 1
-fi
 expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8b"
 expect_reference ssl "${TLS12}" "Phase 8b"
+expect_settled LbHttps "Phase 8b"
 
 drift_clean() {
   if ! node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
