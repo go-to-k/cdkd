@@ -120,14 +120,17 @@ target_of() { # usage: target_of <table>[/index/<index>] [region] [Write|Read] -
   printf '%s' "${out}" | tr -s '[:space:]' ' '
 }
 # Auto Scaling raises the live write capacity to a new minimum shortly after the call returns.
-assert_capacity() { # usage: assert_capacity <phase> <table> "<mode> <read> <write>"
+assert_capacity() { # usage: assert_capacity <phase> <table> "<mode> <read> <write>" ["<other accepted reading>"]
   local got=""
   for _ in $(seq 1 12); do
     got="$(capacity_of "$2")" || { echo "FAIL: $1: describe-table $2 failed" >&2; exit 1; }
-    [ "${got}" = "$3" ] && { echo "    OK: $1: $2 reads '${got}'"; return 0; }
+    if [ "${got}" = "$3" ] || { [ -n "${4:-}" ] && [ "${got}" = "$4" ]; }; then
+      echo "    OK: $1: $2 reads '${got}'"
+      return 0
+    fi
     sleep 10
   done
-  echo "FAIL: $1: $2 reads '${got}', expected '$3' (mode, read, write)" >&2
+  echo "FAIL: $1: $2 reads '${got}', expected '$3'${4:+ or '$4'} (mode, read, write)" >&2
   exit 1
 }
 # The listing lags a register or deregister by several seconds.
@@ -155,9 +158,11 @@ assert_log() { # usage: assert_log <phase> <log> <needle>
   grep -qF -- "$3" "$2" || { tail -40 "$2" >&2; echo "FAIL: $1: the output does not say '$3'" >&2; exit 1; }
 }
 
-assert_switched() { # usage: assert_switched <phase> [replica index read]
+assert_switched() { # usage: assert_switched <phase> [replica index read, for a phase long after the switch]
   local r resource index_capacity replica_read want
-  assert_capacity "$1" "${REPLICATED}" "PROVISIONED 7 4"
+  # Auto Scaling takes an idle table from its seed (4) to its minimum (3) about 15 minutes after
+  # the switch, so the phases long after it accept both.
+  assert_capacity "$1" "${REPLICATED}" "PROVISIONED 7 4" "${2:+PROVISIONED 7 3}"
   # DynamoDB registers targets up to 40000 of its own when it switches a replicated table.
   for r in "${REGION}" "${REPLICA_REGION}"; do
     for resource in "${REPLICATED}" "${REPLICATED}/index/gsi"; do
