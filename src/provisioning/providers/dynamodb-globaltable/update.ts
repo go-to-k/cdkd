@@ -513,7 +513,9 @@ export async function updateInScope(
       p0.newBilling === 'PROVISIONED' &&
       (switched || retry) &&
       !p0.liveHasCrossRegionReplica &&
-      declaredCrossRegions(properties, currentRegion).length > 0
+      declaredCrossRegions(properties, currentRegion).some(
+        (region) => !declaredCrossRegions(previousProperties, currentRegion).includes(region)
+      )
     ) {
       // The record's equal bounds hide that an on-demand table holds none, and AWS refuses a first
       // replica without them.

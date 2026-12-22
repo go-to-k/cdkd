@@ -68,6 +68,7 @@ import {
   settleRegionalTargets,
   withoutReplicaReads,
 } from '../../../src/provisioning/providers/dynamodb-globaltable/scalable-target-regions.js';
+import { autoScalingRetryDelays } from '../../../src/provisioning/providers/dynamodb-globaltable/capacity.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import type { CreateContext, UpdateContext } from '../../../src/types/resource.js';
 
@@ -1408,6 +1409,63 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
         context
       );
       expect(targetCalls().filter((call) => call.includes('table:Read'))).toEqual(expected);
+    });
+
+    it('a switch that adds no region registers nothing for an index it removes', async () => {
+      liveReplicated('PAY_PER_REQUEST');
+      delete live['Replicas'];
+      mockAutoScalingSend.mockResolvedValue({ ScalableTargets: [], ScalingPolicies: [] });
+      const had: Rec = { ...replicated(6, 6), GlobalSecondaryIndexes: [INDEX] };
+      const desired: Rec = {
+        ...without(had, 'GlobalSecondaryIndexes'),
+        BillingMode: 'PROVISIONED',
+        Replicas: REGIONS.map((Region) => ({ Region, [READ]: { ReadCapacityUnits: 7 } })),
+      };
+      await update(desired, had, { replayingState: true });
+      expect(targetCalls().filter((call) => call.startsWith('put') && call.includes('index:'))).toEqual([]);
+    });
+
+    it('a switch takes the default capacity as the start of a read nothing declares', async () => {
+      liveReplicated('PAY_PER_REQUEST');
+      const own = await mockAutoScalingSend();
+      mockAutoScalingSend.mockReset().mockResolvedValue({
+        ...own,
+        ScalableTargets: own.ScalableTargets.map((target: Rec) =>
+          target['ScalableDimension'] === 'dynamodb:index:ReadCapacityUnits'
+            ? { ...target, MinCapacity: 5 }
+            : target
+        ),
+      });
+      const record = replicated(6, 6, {
+        Replicas: REGIONS.map((Region) => ({ Region, [READ]: { ReadCapacityUnits: 7 } })),
+      });
+      await update({ ...record, BillingMode: 'PROVISIONED' }, record, { replayingState: true });
+      expect(targetCalls()).toEqual(SETTLED);
+    });
+
+    it('a throttled listing is asked again', async () => {
+      liveReplicated('PAY_PER_REQUEST');
+      const own = mockAutoScalingSend.getMockImplementation()!;
+      autoScalingRetryDelays.sleep = async () => {};
+      const throttled = new Set<string>();
+      mockAutoScalingSend.mockImplementation(async (command: unknown, region: string) => {
+        if (
+          (command as object).constructor.name === 'DescribeScalableTargetsCommand' &&
+          region === 'us-west-2' &&
+          !throttled.has(region)
+        ) {
+          throttled.add(region);
+          throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+        }
+        return own(command, region);
+      });
+      try {
+        await update(replicated(6, 6, { BillingMode: 'PROVISIONED' }), replicated(6, 6));
+      } finally {
+        delete autoScalingRetryDelays.sleep;
+      }
+      expect([...throttled]).toEqual(['us-west-2']);
+      expect(targetCalls()).toEqual(SETTLED);
     });
 
     it('a region whose targets cannot be listed keeps them and says so', async () => {

@@ -1,13 +1,18 @@
 import {
   DescribeScalableTargetsCommand,
+  type DescribeScalableTargetsCommandOutput,
   type ScalableTarget,
 } from '@aws-sdk/client-application-auto-scaling';
+import { withRetry } from '../../../deployment/retry.js';
+import { isThrottlingError } from '../../../deployment/retryable-errors.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import {
+  DEFAULT_CAPACITY_UNITS,
   asRecord,
   autoScalingResourceId,
+  autoScalingRetryDelays,
   collectAutoScalingTargets,
   type AutoScalingTargetSpec,
 } from './capacity.js';
@@ -178,7 +183,7 @@ function sourceReads(
   currentRegion: string,
   indexName: string | undefined
 ): number[] {
-  return sides.flatMap((side) => {
+  const declared = sides.flatMap((side) => {
     const replica = records(side['Replicas']).find((entry) => entry['Region'] === currentRegion);
     const holders =
       indexName === undefined
@@ -193,6 +198,7 @@ function sourceReads(
       .find((n) => n !== undefined);
     return units === undefined ? [] : [Number(units)];
   });
+  return declared.length > 0 ? declared : [DEFAULT_CAPACITY_UNITS];
 }
 
 /** The shape every target DynamoDB registers itself was measured to have; any other is kept. */
@@ -314,14 +320,23 @@ export async function settleRegionalTargets(
       const found: ScalableTarget[] = [];
       let NextToken: string | undefined;
       do {
-        const page = await client.send(
-          new DescribeScalableTargetsCommand({
-            ServiceNamespace: 'dynamodb',
-            ResourceIds: [undefined, ...indexNames].map((name) =>
-              autoScalingResourceId(physicalId, name)
+        const token: string | undefined = NextToken;
+        const page: DescribeScalableTargetsCommandOutput = await withRetry(
+          () =>
+            client.send(
+              new DescribeScalableTargetsCommand({
+                ServiceNamespace: 'dynamodb',
+                ResourceIds: [undefined, ...indexNames].map((name) =>
+                  autoScalingResourceId(physicalId, name)
+                ),
+                ...(token !== undefined && { NextToken: token }),
+              })
             ),
-            ...(NextToken !== undefined && { NextToken }),
-          })
+          `${autoScalingResourceId(physicalId)} targets in ${region}`,
+          {
+            isRetryable: (_message, error) => isThrottlingError(error),
+            ...(autoScalingRetryDelays.sleep ? { sleep: autoScalingRetryDelays.sleep } : {}),
+          }
         );
         found.push(...(page.ScalableTargets ?? []));
         NextToken = page.NextToken;

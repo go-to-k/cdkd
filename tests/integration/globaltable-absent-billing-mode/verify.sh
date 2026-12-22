@@ -268,6 +268,9 @@ echo "==> Phase 7c: the second region is removed"
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,one-region node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 assert_gone "Phase 7c: the replica of ${REPLICATED} remains" aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
+for r in "${REGION}" "${REPLICA_REGION}"; do
+  assert_no_targets "Phase 7c" "${REPLICATED}" "${r}"
+done
 echo "==> Phase 7d: one deploy switches the table and adds its first other region"
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_switched "Phase 7d"
