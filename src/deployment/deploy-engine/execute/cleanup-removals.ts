@@ -2,6 +2,7 @@
  * Delete removed resources only after every create, update and output succeeded; a failed deploy
  * must leave them tracked.
  */
+import { noteAccessKeyReleased } from '../../stack-access-keys.js';
 import {
   projectCleanupTarget,
   retainedReferences,
@@ -149,6 +150,10 @@ async function deleteRemoval(
     )
   ) {
     return;
+  }
+  // This pass runs only after the deploy succeeded: no template reader reads a removed key.
+  if (previousState?.heldForCredentialReaders !== undefined) {
+    noteAccessKeyReleased(previousState.resourceType, previousState.physicalId);
   }
   let deleteOutcome: ResourceOutcomeSignal | void;
   try {

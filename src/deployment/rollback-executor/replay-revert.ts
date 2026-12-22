@@ -1,5 +1,6 @@
 import { keepRemedy, recordKeep } from './readopt-keep.js';
 import { getStackRecords } from '../stack-records-scope.js';
+import { noteAccessKeyLetGo } from '../stack-access-keys.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { markRethrownDeleteFailure } from '../../provisioning/protection-refusal.js';
@@ -245,6 +246,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
+    noteAccessKeyLetGo(op.resourceType, survivorId);
     // `UpdateReplacePolicy: Retain` on the NEW copy governs this delete: CloudFormation reports
     // DELETE_SKIPPED and orphans it.
     const survivorMessages = retainedSurvivorMessages(

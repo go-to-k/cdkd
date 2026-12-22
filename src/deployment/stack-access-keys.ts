@@ -6,6 +6,7 @@ import { cdkdRemedy, pasteableCommand, proseQuoted } from '../utils/pasteable-co
 interface StateSource {
   resources?: unknown;
   supersededResources?: unknown;
+  heldAccessKeys?: unknown;
 }
 
 /** One stack operation's view of the access keys it may delete. */
@@ -128,6 +129,12 @@ function verdictOf(keys: StackAccessKeys, keyId: string): Verdict {
           held = true;
         }
         own = true;
+      }
+    }
+    const heldList = source.heldAccessKeys;
+    if (Array.isArray(heldList)) {
+      for (const entry of heldList as Array<{ physicalId?: unknown } | null>) {
+        if (entry?.physicalId === keyId) held = true;
       }
     }
     const rows = source.supersededResources;

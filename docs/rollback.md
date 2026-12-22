@@ -209,7 +209,8 @@ things are outside its reach:
   one is deleted like any rotated key's old copy, and a copy of its secret
   kept outside the template is yours to replace, as for any rotation. Until
   the deploy succeeds the old key is not deleted, and if the deploy fails it
-  stays kept under the rule above.
+  stays kept under the rule above. Removing such a key from the template
+  releases it the same way: a successful deploy deletes it.
 
 ### Resources with a `DeletionPolicy`
 

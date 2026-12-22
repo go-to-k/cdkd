@@ -114,7 +114,20 @@ export interface StackState {
    */
   supersededJournalSegments?: SupersededJournalSegment[];
 
+  /**
+   * v19+: current access keys kept for readers that may hold them, keyed by physical id. Loading
+   * marks each matching record `heldForCredentialReaders`; a save moves the marks back here.
+   */
+  heldAccessKeys?: HeldAccessKey[];
+
   lastModified: number;
+}
+
+export interface HeldAccessKey {
+  /** Informational: the record's logical id when it was held. */
+  logicalId: string;
+  physicalId: string;
+  heldForCredentialReaders: HeldCredentialReaders;
 }
 
 /** Metadata only: never store a secret value or a hash of one. */

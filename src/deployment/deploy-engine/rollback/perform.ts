@@ -137,7 +137,7 @@ async function performRollbackBody(
   // records.
   dropHeldSuperseded(previousState, stateResources);
   const cleanup = segmentCleanupOptions(true, supersededHost, previousState);
-  recordStackAccessKeys({ resources: stateResources });
+  // stateResources is the deploy's live bag, already a source; rows this rollback adds are not.
   recordStackAccessKeys(supersededHost);
   // Before the failed-op pass, which may reach a rotated key's user first.
   holdStartedRotations(completedOperations);

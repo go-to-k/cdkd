@@ -493,7 +493,7 @@ reads ([below](#minreaderversion-reading-a-newer-record-read-only)).
 | 16 | `stackIdFromInstance` on the stack |
 | 17 | `noEchoValueMacs` on each resource; written only for a state that holds one, else 16 |
 | 18 | `referenceProvenance[token].versionsSent`; written only for a state that holds one, else 17 or 16 |
-| 19 | `heldForCredentialReaders` on a superseded entry or a resource record; written only for a state that holds one, else 18, 17 or 16 |
+| 19 | `heldForCredentialReaders` on a superseded entry, or a `heldAccessKeys` entry; written only for a state that holds one, else 18, 17 or 16 |
 
 `version: 2` and `version: 4` have no section of their own below: the first is
 the key layout every later section assumes, and the second is described with
@@ -1867,9 +1867,16 @@ deploy re-sends and attests).
 ### `version: 19` adds `heldForCredentialReaders` (written only with a hold)
 
 Schema `version: 19` adds `SupersededResourceRecord.heldForCredentialReaders`
-(issue [#8841](https://github.com/go-to-k/cdkd/issues/8841)), and the same
-field on a current resource record: `cdkd rollback --orphan` leaves a rotated
-key at its new state while a reader may hold it. A rollback keeps
+(issue [#8841](https://github.com/go-to-k/cdkd/issues/8841)), and the
+stack-level `heldAccessKeys` list for a current key: `cdkd rollback --orphan`
+leaves a rotated key at its new state while a reader may hold it. Each list
+entry names the key's physical id, its logical id and the same
+`heldForCredentialReaders` value. A load marks the matching current
+`AWS::IAM::AccessKey` record in memory, and a save moves the marks back into
+the list, so a command that rebuilds or renames the record keeps the hold. An
+entry whose key no record holds any longer is dropped at the save: a
+successful rotation, a template removal or `cdkd state orphan` ends the hold.
+A rollback keeps
 a rotated access key's new copy when any reader's operation in the failed
 deploy started ([What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
 The entry names those readers (`holders`: logical id, type, physical id) and,

@@ -88,8 +88,8 @@ export interface ResourceState {
   updateReplacePolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined;
 
   /**
-   * v19+: a rotated access key `--orphan` left current while a reader may hold it. Only the
-   * stack's destroy deletes it; a replacement keeps the old copy held.
+   * In memory only: a current access key `--orphan` left while a reader may hold it. Persisted in
+   * `StackState.heldAccessKeys`; never written on the record.
    */
   heldForCredentialReaders?: HeldCredentialReaders | undefined;
 

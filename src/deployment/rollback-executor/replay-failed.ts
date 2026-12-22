@@ -241,7 +241,7 @@ export async function replayFailedOperationsUnbound(
             noteRolledBackCreate(rolledBack, op, failedCreateRecord);
           }
           await noteRetainedResource(op.resourceType, op.logicalId);
-          noteAccessKeyLetGo(op.resourceType, failedCreateRecord?.physicalId);
+          noteAccessKeyLetGo(op.resourceType, op.physicalId);
           logger.info(
             `  Rollback: leaving partially-created ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
               `(DeletionPolicy: Retain)${op.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}` : ''}` +

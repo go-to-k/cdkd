@@ -1,4 +1,5 @@
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { applyHeldAccessKeys, liftHeldAccessKeys } from '../held-access-keys.js';
 import {
   noteAndMaskCreateOnlyCredentials,
   noteCreateOnlyCredentials,
@@ -186,6 +187,7 @@ export async function getState(
     );
     if (!bodyMayCarryReferences(bodyString)) markTokenFreeState(state);
     noteCreateOnlyCredentials(state);
+    applyHeldAccessKeys(state);
     this.logger.debug(
       `Retrieved state: ${shownStackName} (${shownRegionName}), ETag: ${response.ETag}`
     );
@@ -312,10 +314,11 @@ export async function saveState(
 
   // minReaderVersion is dropped on purpose: absent means the stamped version is the oldest reader.
   const { minReaderVersion: _minReaderVersion, ...stateFields } = state;
+  const lifted = liftHeldAccessKeys({ ...stateFields, ...stackInstanceIdCarriedFrom(state) });
   const unmasked: StackState = {
-    ...stateFields,
-    ...stackInstanceIdCarriedFrom(state),
-    version: stateSchemaVersionFor(state),
+    ...lifted,
+    ...stackInstanceIdCarriedFrom(lifted),
+    version: stateSchemaVersionFor(lifted),
     stackName,
     region,
   };
