@@ -60,7 +60,7 @@ function setNothing(error: unknown): boolean {
 }
 
 type Next = (args: object) => Promise<object>;
-interface SdkClient {
+export interface SdkClient {
   readonly middlewareStack: unknown;
   destroy(): void;
 }

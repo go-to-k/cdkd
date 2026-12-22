@@ -78,6 +78,8 @@ import { markTouchedKeysOnFailure } from './failed-update-marks.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { stringifyJsonProperties, stripNullValues } from './shared.js';
+import { withDeclaredSubscription, withoutWhatInlineChildHolds } from './inline-parent-hold.js';
+import { withSnsClientInCcRegion } from './sns-topic-subscriptions.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './update-steps.js';
@@ -120,21 +122,54 @@ export async function update(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
-  context?: UpdateContext
+  declared: Record<string, unknown>,
+  recordedPrevious: Record<string, unknown>,
+  recordedContext?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  await awaitRefusalEdgeTarget(logicalId, resourceType, properties);
+  await awaitRefusalEdgeTarget(logicalId, resourceType, declared);
   // Every line that can name the identifier, and the thrown error, must go through `idLog`.
-  const mask = maskerOrIdentity(context?.maskSecrets);
+  const mask = maskerOrIdentity(recordedContext?.maskSecrets);
   const idLog = new IdScrubLog(
     this.logger,
     mask,
-    holdsSecretDerivedLeaf(properties, mask) || holdsSecretDerivedLeaf(previousProperties, mask)
+    holdsSecretDerivedLeaf(declared, mask) || holdsSecretDerivedLeaf(recordedPrevious, mask)
   );
   idLog.addId(physicalId);
-  return inIdLogScope(idLog, () =>
-    confirmedUpdate(
+  return inIdLogScope(idLog, async () => {
+    const checkRegion = (): Promise<void> =>
+      this.assertRecordedRegionAgainstClient(
+        'pre-update',
+        recordedContext?.expectedRegion,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    const {
+      properties,
+      previous: previousProperties,
+      context,
+    } = await withoutWhatInlineChildHolds(
+      {
+        resourceType,
+        logicalId,
+        clients: {
+          ec2: async () => {
+            await checkRegion();
+            return this.ec2ClientInCcRegion(resourceType, logicalId, physicalId);
+          },
+          sns: async (use) => {
+            await checkRegion();
+            return withSnsClientInCcRegion(this, use);
+          },
+        },
+        logger: idLog,
+      },
+      physicalId,
+      declared,
+      recordedPrevious,
+      recordedContext
+    );
+    const result = await confirmedUpdate(
       this,
       {
         logicalId,
@@ -166,8 +201,9 @@ export async function update(
           debug: (message) => idLog.debug(message),
         });
       }
-    )
-  );
+    );
+    return properties === declared ? result : withDeclaredSubscription(result, declared);
+  });
 }
 
 export async function applyUpdateInIdLogScope(
@@ -614,6 +650,7 @@ export async function applyUpdateInIdLogScope(
           previous: cleanPreviousProperties, desired: cleanProperties,
           region: () => this.cloudControlClient.config.region(),
           warn: (message: string) => idLog.warn(message),
+          sleep: (ms: number) => this.sleep(ms),
         };
         if (step) {
           segment = await step(stepInput);

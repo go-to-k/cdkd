@@ -134,7 +134,8 @@ function allowedProperty(pc: PropertyChange, rules: Rule[]): Rule | undefined {
     pc.maskedExpressionChanged ||
     pc.unsettled ||
     pc.inPlacePropagated ||
-    pc.replacementPropagated
+    pc.replacementPropagated ||
+    pc.provisionalReplacement
   )
     return whole;
   return covered(pc.path, pc.oldValue, pc.newValue) ? first : undefined;

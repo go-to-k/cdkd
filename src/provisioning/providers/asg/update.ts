@@ -29,7 +29,7 @@ import { zoneMembers } from './shared.js';
 import { ignoresUnmodifiedGroupSize } from './update-policy.js';
 import { runInstanceRefresh, runningRefreshOf, selectInstanceRefresh } from './instance-refresh.js';
 import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
-import { launchTemplateRefusal } from './core.js';
+import { launchTemplateRefusal, mixedInstancesPolicyFromReadback } from './core.js';
 
 export async function update(
   this: ASGProvider,
@@ -351,7 +351,12 @@ export async function update(
         }),
         ...(launchTemplate && { LaunchTemplate: launchTemplate }),
         ...(properties['MixedInstancesPolicy'] !== undefined && {
-          MixedInstancesPolicy: properties['MixedInstancesPolicy'] as never,
+          MixedInstancesPolicy: (context?.desiredFromAwsReadback === true
+            ? mixedInstancesPolicyFromReadback(
+                properties['MixedInstancesPolicy'],
+                previousProperties['MixedInstancesPolicy']
+              )
+            : properties['MixedInstancesPolicy']) as never,
         }),
         ...(vpcZoneIdentifier !== undefined && { VPCZoneIdentifier: vpcZoneIdentifier }),
         ...(zones.AvailabilityZones !== undefined && {

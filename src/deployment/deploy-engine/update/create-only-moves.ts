@@ -137,6 +137,7 @@ export async function raiseResolvedCreateOnlyReplacements(
       inPlacePropagated: _inPlace,
       replacementPropagated: _replaced,
       nestedCreateOnlyCeiling: _nested,
+      provisionalReplacement: _provisional,
       ...row
     } = existing ?? { path: key, oldValue: current[key], newValue: desired[key] };
     return { ...row, requiresReplacement: true };

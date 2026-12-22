@@ -1471,6 +1471,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-nested-unset-members",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert",
       "annotated": true,
       "scenarios": [
@@ -2409,6 +2414,11 @@
     {
       "name": "infra-security",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "inline-parent-move",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -5313,6 +5323,7 @@
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",
     "drift-json-string-content",
+    "drift-nested-unset-members",
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
     "drift-revert-cloudfront-dependents",
@@ -5427,6 +5438,7 @@
     "import-pending-change",
     "import-reimport-masked-attrs",
     "import-secret-observed",
+    "inline-parent-move",
     "inplace-attr-propagation",
     "iot-topic-rule-role",
     "kinesis-esm-filter",
