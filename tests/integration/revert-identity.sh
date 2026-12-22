@@ -126,6 +126,12 @@ _revert_identity_probe() {
       cls=gen-id; val="$(_revert_identity_aws ec2 describe-subnets --region "${region}" --subnet-ids "${pid}" --query 'Subnets[0].SubnetId')" || rc=$? ;;
     AWS::EC2::Instance)
       cls=gen-id; val="$(_revert_identity_aws ec2 describe-instances --region "${region}" --instance-ids "${pid}" --query 'Reservations[0].Instances[0].InstanceId')" || rc=$? ;;
+    AWS::EC2::VPC)
+      cls=gen-id; val="$(_revert_identity_aws ec2 describe-vpcs --region "${region}" --vpc-ids "${pid}" --query 'Vpcs[0].VpcId')" || rc=$? ;;
+    AWS::EC2::VPCEndpoint)
+      cls=gen-id; val="$(_revert_identity_aws ec2 describe-vpc-endpoints --region "${region}" --vpc-endpoint-ids "${pid}" --query 'VpcEndpoints[0].VpcEndpointId')" || rc=$? ;;
+    AWS::Logs::DeliveryDestination)
+      cls=no-id; val="$(_revert_identity_aws logs get-delivery-destination --region "${region}" --name "${pid}" --query 'deliveryDestination.arn')" || rc=$? ;;
     AWS::EC2::Volume)
       cls=gen-id; val="$(_revert_identity_aws ec2 describe-volumes --region "${region}" --volume-ids "${pid}" --query 'Volumes[0].VolumeId')" || rc=$? ;;
     AWS::Batch::ComputeEnvironment)

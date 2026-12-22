@@ -115,6 +115,21 @@ live() {
     jq -ce '.addon | select(.status == "ACTIVE" and .createdAt and .addonArn) | [.createdAt,.addonArn]'
 }
 
+# The minor version EKS runs on each node group, and that its release belongs to it.
+node_versions() {
+  local name out=""
+  for name in UpgradedNodes UnpinnedNodes; do
+    out+="$(aws eks describe-nodegroup --region "${REGION}" --cluster-name "${STACK}" --nodegroup-name "${name}" --output json |
+      jq -er '.nodegroup | select(.status == "ACTIVE") | .version as $v | select(.releaseVersion | startswith($v + ".")) | $v') "
+  done
+  echo "${out% }"
+}
+
+node_ids() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
+    jq -ce '[.resources | .UpgradedNodes, .UnpinnedNodes | select(.provisionedBy == "cc-api") | .physicalId] | select(length == 2)'
+}
+
 STACK_PHASE=before
 cleanup
 preflight
@@ -122,7 +137,15 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 STACK_PHASE=active
+NEW_VERSION="$(aws eks describe-cluster-versions --region "${REGION}" --default-only --output json |
+  jq -er '.clusterVersions[0].clusterVersion | select(test("^1\\.[0-9]+$"))')"
+CDKD_TEST_NODE_VERSION="1.$((${NEW_VERSION#1.} - 1))"
+export CDKD_TEST_NODE_VERSION
 deploy
+OLD_NODES="$(node_versions)"
+test "${OLD_NODES}" = "${CDKD_TEST_NODE_VERSION} ${CDKD_TEST_NODE_VERSION}"
+CLUSTER_VERSION="$(aws eks describe-cluster --region "${REGION}" --name "${STACK}" --query cluster.version --output text)"
+test "${CLUSTER_VERSION}" = "${NEW_VERSION}"
 
 # The active CA is assigned at creation; reapply it before testing omission.
 CA="$(active_ca)"
@@ -135,16 +158,27 @@ UPDATED="$(set -eo pipefail; live)"
 test "${BEFORE}" = "${AFTER}"
 test "${LIVE}" = "${UPDATED}"
 
+echo "==> Upgrade one node group by its declared Version, and drop the other's Version"
+IDS="$(node_ids)"
+CDKD_TEST_NEW_NODE_VERSION="${NEW_VERSION}" CDKD_TEST_UPDATE=true deploy
+NEW_NODES="$(node_versions)"
+test "${NEW_NODES}" = "${NEW_VERSION} ${NEW_VERSION}"
+KEPT_IDS="$(node_ids)"
+test "${KEPT_IDS}" = "${IDS}"
+
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 STACK_PHASE=destroyed
 assert_empty
 
 preflight
 assert_gone "node group still present" aws eks describe-nodegroup --region "${REGION}" --cluster-name "${STACK}" --nodegroup-name ProbeNodes
+for name in UpgradedNodes UnpinnedNodes; do
+  assert_gone "node group ${name} still present" aws eks describe-nodegroup --region "${REGION}" --cluster-name "${STACK}" --nodegroup-name "${name}"
+done
 assert_gone "add-on still present" aws eks describe-addon --region "${REGION}" --cluster-name "${STACK}" --addon-name vpc-cni
 assert_gone "VPC still present" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "$(jq -r '.vpc' <<<"${BEFORE}")"
 while read -r role; do
   assert_gone "role still present" aws iam get-role --role-name "${role}"
 done < <(jq -r '.roles[]' <<<"${BEFORE}")
 cleanup
-echo "[verify] PASS — EKS write-only omissions preserved the cluster, active CA, node group and add-on"
+echo "[verify] PASS — EKS write-only omissions preserved the cluster, active CA, node group and add-on, and a Version upgrade and removal moved the node groups"

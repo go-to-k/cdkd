@@ -1,4 +1,5 @@
 import { enclosingDeadlineRemainingMs } from '../deployment/resource-deadline.js';
+import { commandHole } from '../utils/pasteable-command.js';
 
 /** Re-declared so the provisioning layer does not import CLI types. */
 export interface ResolvedResourceTimeouts {
@@ -7,15 +8,38 @@ export interface ResolvedResourceTimeouts {
 }
 
 let resolved: ResolvedResourceTimeouts | undefined;
+let resolvedWarnAfter: ResolvedResourceTimeouts | undefined;
+let commandTakesTimeoutFlag = false;
 
-export function setResolvedResourceTimeouts(opt: ResolvedResourceTimeouts | undefined): void {
+/** Call only from a command that accepts `--resource-timeout`: messages then name the flag. */
+export function setResolvedResourceTimeouts(
+  opt: ResolvedResourceTimeouts | undefined,
+  warnAfter?: ResolvedResourceTimeouts
+): void {
   resolved = opt;
+  resolvedWarnAfter = warnAfter;
+  commandTakesTimeoutFlag = true;
+}
+
+export function resolvedResourceWarnAfterMs(resourceType: string): number | undefined {
+  return resolvedWarnAfter?.perTypeMs?.[resourceType] ?? resolvedWarnAfter?.globalMs;
+}
+
+/** Empty on a command without the flag (`cdkd rollback`). */
+export function raiseTimeoutHint(resourceType: string): string {
+  if (!commandTakesTimeoutFlag) return '';
+  return `; to change the limit, re-run with --resource-timeout ${resourceType}=${commandHole('duration')}`;
 }
 
 /** No default timeout on purpose: only an explicit user value may raise an inner waiter's floor. */
 export function resolvedResourceTimeoutMs(resourceType: string): number | undefined {
   if (!resolved) return undefined;
   return resolved.perTypeMs?.[resourceType] ?? resolved.globalMs;
+}
+
+/** 0 when the user set none. */
+export function longestExplicitResourceTimeoutMs(): number {
+  return Math.max(0, resolved?.globalMs ?? 0, ...Object.values(resolved?.perTypeMs ?? {}));
 }
 
 export function resolvedPerTypeResourceTimeoutMs(resourceType: string): number | undefined {
@@ -67,4 +91,6 @@ export function sdkWaitPolls(resourceType: string, ownPolls: number, pollMs: num
 
 export function clearResolvedResourceTimeouts(): void {
   resolved = undefined;
+  resolvedWarnAfter = undefined;
+  commandTakesTimeoutFlag = false;
 }

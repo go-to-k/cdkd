@@ -73,7 +73,7 @@ function namedInRefusal(tokens: readonly string[], words: string): boolean {
  * Below an array any element declaring it counts: the read model's element order may differ from
  * the template's.
  */
-function declaredAnywhere(desired: unknown, tokens: readonly string[]): boolean {
+export function declaredAnywhere(desired: unknown, tokens: readonly string[]): boolean {
   if (tokens.length === 0) return desired !== undefined;
   if (desired === undefined) return false;
   if (Array.isArray(desired)) {
@@ -85,7 +85,7 @@ function declaredAnywhere(desired: unknown, tokens: readonly string[]): boolean 
   return Object.hasOwn(desired, head) && declaredAnywhere(desired[head], rest);
 }
 
-function isNonEmpty(value: unknown): boolean {
+export function isNonEmpty(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return false;
   if (Array.isArray(value)) return value.length > 0;
   if (isPlainObject(value)) return Object.keys(value).length > 0;
@@ -100,7 +100,7 @@ export function plainKeptRemoval(row: CcRemovalMeasurement): boolean {
   );
 }
 
-function topLevelLiftable(
+export function topLevelLiftable(
   resourceType: string | undefined,
   key: string,
   desired: Record<string, unknown>

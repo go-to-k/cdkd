@@ -2,6 +2,7 @@
  * A baseline taken from a fresh read must keep every difference drift would report, else drift
  * compares AWS with itself.
  */
+import { withoutEfsAddedResource } from '../provisioning/settle-after-own-write.js';
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
 import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.js';
 import { revertPathSegments } from '../cli/commands/drift/redaction.js';
@@ -13,6 +14,7 @@ import {
   isOmittedVersionDefault,
   NOT_A_POLICY_PATH,
   policyFoldLeafEqual,
+  OMITTED_POLICY_VERSION,
   verbatimEchoDriftKeys,
 } from '../analyzer/drift-verbatim-paths.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../provisioning/read-only-properties.js';
@@ -115,13 +117,7 @@ async function seedExpected(
       const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
       if (outcome !== 'wrote') continue;
-      const { differs, standsIn } = keepReadAtIntrinsics(
-        baseline,
-        read,
-        declared,
-        key,
-        verbatimEchoDriftKeys(record.resourceType)
-      );
+      const { differs, standsIn } = keepReadAtIntrinsics(baseline, read, declared, key, record);
       if (standsIn) unseeded.push({ key, reason: 'unresolved' });
       if (!differs) continue;
     }
@@ -141,13 +137,15 @@ async function seedExpected(
  */
 function keepReadAtIntrinsics(
   baseline: Record<string, unknown>,
-  read: Record<string, unknown>,
+  answer: Record<string, unknown>,
   declared: Record<string, unknown>,
   key: string,
-  policyKeys: readonly string[]
+  { resourceType, physicalId }: Pick<ResourceState, 'resourceType' | 'physicalId'>
 ): { differs: boolean; standsIn: boolean } {
   const paths = key === TAGS ? [] : collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
   let standsIn = false;
+  const read = withoutEfsAddedResource(resourceType, declared, answer, physicalId);
+  const policyKeys = verbatimEchoDriftKeys(resourceType);
   const isPolicyKey = policyKeys.includes(key);
   if (
     paths.length > 0 &&
@@ -597,7 +595,7 @@ function seedKey(
     return 'wrote';
   }
   let wrote = false;
-  const verbatim = verbatimEchoDriftKeys(resourceType).includes(key);
+  const verbatim = verbatimEchoDriftKeys(resourceType);
   for (const change of changes) {
     wrote = seedAt(baseline, live, declared, change.path, key, verbatim) || wrote;
   }
@@ -696,27 +694,32 @@ function seedAt(
   declared: Record<string, unknown>,
   path: string,
   key: string,
-  verbatim: boolean
+  verbatim: readonly string[]
 ): boolean {
-  if (verbatim) {
-    const document = structuredClone(declared[key]);
-    // A service adds `Version` to a document submitted without one; that is not drift.
-    const held = isPlainRecord(live[key]) ? live[key] : undefined;
-    if (
-      isPlainRecord(document) &&
-      !hasOwnKey(document, 'Version') &&
-      held !== undefined &&
-      isOmittedVersionDefault(`${key}.Version`, held['Version'], [key])
-    ) {
-      setOwn(document, 'Version', held['Version']);
+  const whole = verbatim.includes(key)
+    ? key
+    : verbatim.find((at) => path === at || path.startsWith(`${at}.`));
+  const at = whole?.split('.');
+  if (whole !== undefined && at !== undefined && valueAt(declared, at) !== undefined) {
+    const document = structuredClone(valueAt(declared, at));
+    const held = valueAt(live, at);
+    for (const name of verbatim) {
+      if (name !== whole && !name.startsWith(`${whole}.`)) continue;
+      const below = name.split('.').slice(at.length);
+      withServiceVersion(valueAt(document, below), valueAt(held, below));
     }
-    if (isDeepStrictEqual(document, live[key])) return false;
-    setOwn(baseline, key, document);
-    return true;
+    if (isDeepStrictEqual(document, held)) return false;
+    if (setLeaf(baseline, at, document)) return true;
   }
   const segments = objectPathIn(path, declared) ?? [key];
   if (segments[0] !== key) return writeMerged(baseline, live, declared, [key]);
   return writeMerged(baseline, live, declared, segments);
+}
+
+/** A service adds `Version` to a document submitted without one; that is not drift. */
+function withServiceVersion(document: unknown, held: unknown): void {
+  if (!isPlainRecord(document) || !isPlainRecord(held) || hasOwnKey(document, 'Version')) return;
+  if (held['Version'] === OMITTED_POLICY_VERSION) setOwn(document, 'Version', held['Version']);
 }
 
 function writeMerged(

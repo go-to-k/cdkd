@@ -67,6 +67,7 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
   return { ...actual, setupStateBackend: (...args: unknown[]) => setupMock(...args) };
 });
 
+import { InterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { withStackScope, generateResourceName } from '../../../src/provisioning/resource-name.js';
 
@@ -162,6 +163,32 @@ describe('rollbackCommand: a journaled abandoned Cloud Control CREATE (#3252)', 
     expect(order.at(-1)).toBe('release');
     expect(backend.deleteRollbackJournal).not.toHaveBeenCalled();
   });
+
+  it.each(['the check', 'the lock wait'])(
+    'Ctrl-C during %s keeps the journal, releases the lock and changes nothing (#8869)',
+    async (when) => {
+      const order: string[] = [];
+      const backend = install(order);
+      const press = (): void => void process.emit('SIGINT');
+      if (when === 'the lock wait') {
+        const { lockManager } = (await setupMock()) as {
+          lockManager: { acquireLockWithRetry: ReturnType<typeof vi.fn> };
+        };
+        lockManager.acquireLockWithRetry.mockImplementation(async () => press());
+      }
+      reader.resumeAbandonedRequest.mockImplementation(async () => {
+        press();
+        throw new InterruptedWaitError('The check');
+      });
+      await expect(rollbackCommand(STACK, { ...opts })).rejects.toThrow(
+        /Rollback interrupted\. Journal preserved/
+      );
+      expect(reader.resumeAbandonedRequest).toHaveBeenCalledTimes(when === 'the check' ? 1 : 0);
+      expect(order.at(-1)).toBe('release');
+      expect(backend.rewriteRollbackJournalFailedOperations).not.toHaveBeenCalled();
+      expect(backend.deleteRollbackJournal).not.toHaveBeenCalled();
+    }
+  );
 
   it('settles a create that made its resource before the journal is read for the plan', async () => {
     const order: string[] = [];
