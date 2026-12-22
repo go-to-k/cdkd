@@ -271,6 +271,8 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
   const NEW_TYPED = [['Count']];
   // go-to-k/cdkd#6104: and its accepted create-only drops.
   const NEW_DROPS = ['SnapshotIdentifier'];
+  const LEFT = { 'Replicas.ScalableTargets.eu-west-1.All': ['-'] };
+  const OWED = new Map([['Replicas.ScalableTargets.eu-west-1.All', new Set(['-'])]]);
 
   function contextOf(del: ReturnType<typeof vi.fn>): Record<string, unknown> {
     expect(del).toHaveBeenCalledOnce();
@@ -284,7 +286,7 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
       { logicalId: 'B', changeType: 'CREATE', resourceType: 'AWS::S3::Bucket', physicalId: 'phys-B' },
     ];
     const state: Record<string, ResourceState> = {
-      B: res({ physicalId: 'phys-B', attributes: NEW_ATTRS, noEchoLeaves: NEW_LEAVES, typedPayloadLeaves: NEW_TYPED, acceptedCreateOnlyDrops: NEW_DROPS }),
+      B: res({ physicalId: 'phys-B', attributes: NEW_ATTRS, noEchoLeaves: NEW_LEAVES, typedPayloadLeaves: NEW_TYPED, acceptedCreateOnlyDrops: NEW_DROPS, unsettledProperties: ['Replicas'], unsettledItems: LEFT }),
     };
 
     await replayRollback(ops, state, 'S', ctx);
@@ -294,6 +296,7 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedNoEchoLeaves', NEW_LEAVES);
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedTypedPayloadLeaves', NEW_TYPED);
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedCreateOnlyDrops', NEW_DROPS);
+    expect(del.mock.calls[0]?.[4]).toHaveProperty('owedItems', OWED);
   });
 
   it('reverse-replacement re-adopt: the NEW record deleted', async () => {
@@ -311,7 +314,7 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
       },
     ];
     const state: Record<string, ResourceState> = {
-      B: res({ physicalId: 'new-b', attributes: NEW_ATTRS, noEchoLeaves: NEW_LEAVES, typedPayloadLeaves: NEW_TYPED, acceptedCreateOnlyDrops: NEW_DROPS }),
+      B: res({ physicalId: 'new-b', attributes: NEW_ATTRS, noEchoLeaves: NEW_LEAVES, typedPayloadLeaves: NEW_TYPED, acceptedCreateOnlyDrops: NEW_DROPS, unsettledProperties: ['Replicas'], unsettledItems: LEFT }),
     };
 
     await replayRollback(ops, state, 'S', ctx);
@@ -321,6 +324,7 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedNoEchoLeaves', NEW_LEAVES);
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedTypedPayloadLeaves', NEW_TYPED);
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedCreateOnlyDrops', NEW_DROPS);
+    expect(del.mock.calls[0]?.[4]).toHaveProperty('owedItems', OWED);
     expect(del.mock.calls[0]?.[1]).toBe('new-b');
   });
 
@@ -346,7 +350,7 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
       },
     ];
     const state: Record<string, ResourceState> = {
-      B: res({ physicalId: 'new-b', properties: { BucketName: 'b' }, attributes: NEW_ATTRS, noEchoLeaves: NEW_LEAVES, typedPayloadLeaves: NEW_TYPED, acceptedCreateOnlyDrops: NEW_DROPS }),
+      B: res({ physicalId: 'new-b', properties: { BucketName: 'b' }, attributes: NEW_ATTRS, noEchoLeaves: NEW_LEAVES, typedPayloadLeaves: NEW_TYPED, acceptedCreateOnlyDrops: NEW_DROPS, unsettledProperties: ['Replicas'], unsettledItems: LEFT }),
     };
 
     await replayRollback(ops, state, 'S', ctx);
@@ -357,6 +361,7 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedNoEchoLeaves', NEW_LEAVES);
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedTypedPayloadLeaves', NEW_TYPED);
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedCreateOnlyDrops', NEW_DROPS);
+    expect(del.mock.calls[0]?.[4]).toHaveProperty('owedItems', OWED);
     expect(del.mock.calls[0]?.[1]).toBe('new-b');
   });
 
@@ -375,7 +380,7 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
       },
     ];
     const state: Record<string, ResourceState> = {
-      B: res({ physicalId: 'new-b', attributes: NEW_ATTRS, noEchoLeaves: NEW_LEAVES, typedPayloadLeaves: NEW_TYPED, acceptedCreateOnlyDrops: NEW_DROPS }),
+      B: res({ physicalId: 'new-b', attributes: NEW_ATTRS, noEchoLeaves: NEW_LEAVES, typedPayloadLeaves: NEW_TYPED, acceptedCreateOnlyDrops: NEW_DROPS, unsettledProperties: ['Replicas'], unsettledItems: LEFT }),
     };
 
     await replayRollback(ops, state, 'S', ctx);
@@ -385,6 +390,7 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedNoEchoLeaves', NEW_LEAVES);
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedTypedPayloadLeaves', NEW_TYPED);
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedCreateOnlyDrops', NEW_DROPS);
+    expect(del.mock.calls[0]?.[4]).toHaveProperty('owedItems', OWED);
     expect(del.mock.calls[0]?.[1]).toBe('new-b');
   });
 
@@ -442,7 +448,7 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
       },
     ];
     const state: Record<string, ResourceState> = {
-      B: res({ physicalId: 'phys-B', attributes: NEW_ATTRS, noEchoLeaves: NEW_LEAVES, typedPayloadLeaves: NEW_TYPED, acceptedCreateOnlyDrops: NEW_DROPS }),
+      B: res({ physicalId: 'phys-B', attributes: NEW_ATTRS, noEchoLeaves: NEW_LEAVES, typedPayloadLeaves: NEW_TYPED, acceptedCreateOnlyDrops: NEW_DROPS, unsettledProperties: ['Replicas'], unsettledItems: LEFT }),
     };
 
     await replayFailedOperations(failed, state, 'S', ctx, {});
@@ -452,5 +458,6 @@ describe('rollback executor — recordedAttributes on every delete arm (#4157)',
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedNoEchoLeaves', NEW_LEAVES);
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedTypedPayloadLeaves', NEW_TYPED);
     expect(del.mock.calls[0]?.[4]).toHaveProperty('recordedCreateOnlyDrops', NEW_DROPS);
+    expect(del.mock.calls[0]?.[4]).toHaveProperty('owedItems', OWED);
   });
 });

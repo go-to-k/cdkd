@@ -144,6 +144,12 @@ export function owedItemsOf(record: unknown): ReadonlyMap<string, ReadonlySet<st
 
 type Items = ReadonlyMap<string, ReadonlySet<string>>;
 
+/** For the delete of a recorded resource: the names go with the record. */
+export function owedDeleteContext(record: unknown): { owedItems?: Items } {
+  const owedItems = owedItemsOf(record);
+  return owedItems.size > 0 ? { owedItems } : {};
+}
+
 /** The names of both, per path. */
 export function joinedItems(...lists: readonly (Items | undefined)[]): Map<string, Set<string>> {
   const joined = new Map<string, Set<string>>();

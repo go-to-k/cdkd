@@ -46,6 +46,8 @@ import {
 import { protectedDeleteMessage } from './protection-preflight.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { replicaTeardownPlan } from './delete-replicas.js';
+import { owedAtDelete } from './scaling-leftovers.js';
+import { joinedItems } from '../../../state/unsettled-properties.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
@@ -218,6 +220,26 @@ export async function deleteGlobalTableResource(
   this.droppedReplicaRegions.set(droppedKey, droppedReplicaRegions);
   const targetsPending = this.replicaTargetsPending.get(droppedKey) ?? new Set<string>();
   this.replicaTargetsPending.set(droppedKey, targetsPending);
+  const owed = owedAtDelete(
+    joinedItems(context?.owedItems, this.owedByFailedUpdate.get(physicalId)),
+    currentRegion
+  );
+  const removeOwedIndexTargets = async (described: readonly string[]): Promise<void> => {
+    for (const { dimension, indexName } of owed.indexTargets) {
+      if (indexName === undefined || described.includes(indexName)) continue;
+      await this.applyAutoScalingDiff(
+        physicalId,
+        dimension,
+        {},
+        undefined,
+        await this.getLocalAutoScalingClient(),
+        indexName,
+        budget,
+        deleteMask,
+        progress
+      );
+    }
+  };
   try {
     const describe = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: physicalId })
@@ -283,6 +305,7 @@ export async function deleteGlobalTableResource(
     for (const region of recordedReplicaRegions(properties)) {
       if (region !== currentRegion) targetsPending.add(region);
     }
+    for (const region of owed.regions) targetsPending.add(region);
     for (const region of [...targetsPending]) {
       if (plan.replicaRegions.includes(region)) continue;
       await this.deregisterRemovedReplicaScalableTargets(physicalId, region, {
@@ -399,6 +422,7 @@ export async function deleteGlobalTableResource(
         progress
       );
     }
+    await removeOwedIndexTargets(tableIndexNames);
   } catch (describeErr) {
     if (describeErr instanceof ProvisioningError) throw describeErr;
     if (isInterruptedWaitError(describeErr)) throw describeErr;
@@ -514,6 +538,7 @@ export async function deleteGlobalTableResource(
     this.protectionFlips.release(deleteBudgetKey(physicalId, context?.expectedRegion));
     this.droppedReplicaRegions.delete(droppedKey);
     this.replicaTargetsPending.delete(droppedKey);
+    this.owedByFailedUpdate.delete(physicalId);
   } catch (error) {
     if (error instanceof ResourceNotFoundException) {
       const clientRegion = await this.dynamoDBClient.config.region();
@@ -525,9 +550,19 @@ export async function deleteGlobalTableResource(
       } else {
         this.logger.debug(`DynamoDB GlobalTable ${physicalId} does not exist, skipping`);
       }
+      // The table's targets outlive it, and the record that names them goes now.
+      for (const region of owed.regions) {
+        await this.deregisterRemovedReplicaScalableTargets(physicalId, region, {
+          budget,
+          maskSecrets: deleteMask,
+          progress,
+        });
+      }
+      await removeOwedIndexTargets([]);
       this.deleteBudgets.release(deleteBudgetKey(physicalId, context?.expectedRegion));
       this.droppedReplicaRegions.delete(droppedKey);
       this.replicaTargetsPending.delete(droppedKey);
+      this.owedByFailedUpdate.delete(physicalId);
       this.protectionFlips.release(deleteBudgetKey(physicalId, context?.expectedRegion));
       return;
     }

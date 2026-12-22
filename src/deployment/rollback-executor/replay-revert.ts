@@ -73,6 +73,7 @@ import {
   owedMarks,
   recordedUnsettledValues,
   unsettledContextOf,
+  owedDeleteContext,
 } from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
@@ -313,6 +314,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
             recordedNoEchoLeaves: current.noEchoLeaves,
             recordedTypedPayloadLeaves: current.typedPayloadLeaves,
             recordedCustomResourceStackId: current.customResourceStackId,
+            ...owedDeleteContext(current),
             maskSecrets: mask,
           }
         )

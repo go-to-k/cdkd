@@ -71,6 +71,7 @@ import {
   unsettledPropertiesOf,
   withUnsettledItems,
   withUnsettledProperties,
+  owedDeleteContext,
 } from '../../state/unsettled-properties.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
@@ -408,6 +409,7 @@ export async function replayFailedOperationsUnbound(
                   ]),
                   recordedTypedPayloadLeaves: failedCreateRecord?.typedPayloadLeaves,
                   recordedCustomResourceStackId: failedCreateRecord?.customResourceStackId,
+                  ...owedDeleteContext(failedCreateRecord),
                   ...(op.physicalIdRecoveredFromError === true && {
                     failedCreateOrphan: true,
                     ...(op.resourceType === 'AWS::DynamoDB::Table' &&

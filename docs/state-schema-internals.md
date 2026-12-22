@@ -1758,7 +1758,8 @@ on demand whose listing failed, with the reads they started at. A successful
 update reports them too (`ResourceUpdateResult.leftUnsettledItems`). No read of
 the table shows them, so `drift --accept` / `--revert` keep them, and the
 provider's next `update()` retries them; a path it reports replaces the
-recorded one, and an empty list says nothing is left.
+recorded one, and an empty list says nothing is left. A delete removes them
+too (`DeleteContext.owedItems`), since the targets outlive the table.
 
 A name can be secret-derived. The persist pass rewrites it (the
 `scrubResourceRecord` value scan, and the `NoEcho` persist arm by value), as

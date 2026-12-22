@@ -67,7 +67,11 @@ import {
 } from '../../../src/provisioning/interrupt-watch.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { recordAfterRollbackUpdate } from '../../../src/deployment/rollback-executor/replay-retry.js';
-import { unsettledContextOf, unsettledItemsOf } from '../../../src/state/unsettled-properties.js';
+import {
+  owedDeleteContext,
+  unsettledContextOf,
+  unsettledItemsOf,
+} from '../../../src/state/unsettled-properties.js';
 import { recordedStarts } from '../../../src/provisioning/providers/dynamodb-globaltable/scaling-leftovers.js';
 import type { ResourceUpdateResult, SecretMasker, UpdateContext } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -202,6 +206,10 @@ beforeEach(() => {
   warnSpy.mockReset();
   mockSend.mockReset().mockImplementation(async (command: { input: Rec }, region: string) => {
     if (command.constructor.name === 'DescribeTableCommand') return { Table: describeTable(region) };
+    if (command.constructor.name === 'DeleteTableCommand') {
+      describeTable(region);
+      delete aws.tables[region];
+    }
     if (command.constructor.name !== 'UpdateTableCommand') return {};
     for (const entry of (command.input['ReplicaUpdates'] ?? []) as Rec[]) {
       for (const [verb, action] of Object.entries(entry)) applyReplica(verb, action as Rec);
@@ -922,6 +930,124 @@ describe('a scaling target AWS would not remove (#8894)', () => {
 });
 
 /** The property twin of `specs/tla/replica-scaling`: ReadAfterIndex and NoForgottenTarget. */
+describe('the delete of a table whose record names targets', () => {
+  const OLD_READ = 'us-east-1 old Read';
+  const OLD_WRITE = 'us-east-1 old Write';
+  const destroy = (
+    items: Record<string, string[]>,
+    provider = new DynamoDBGlobalTableProvider()
+  ): Promise<unknown> =>
+    provider.delete(
+      'T',
+      TABLE,
+      GLOBAL,
+      template(),
+      {
+        expectedRegion: EAST,
+        ...owedDeleteContext({
+          unsettledProperties: Object.keys(items).map((path) => path.split('.')[0]),
+          unsettledItems: items,
+        }),
+      }
+    );
+  const calls = (): number => mockSend.mock.calls.length + mockAutoScalingSend.mock.calls.length;
+
+  it.each<[string, Record<string, string[]>, string[], string[]]>([
+    ['a removed index, its read', { 'Replicas.ScalableTargets.us-east-1.Read': ['old'] }, [OLD_READ], [OLD_WRITE]],
+    ['a removed index, its write', { 'GlobalSecondaryIndexes.ScalableTargets.us-east-1.Write': ['old'] }, [OLD_WRITE], [OLD_READ]],
+    ['a switch that listed nothing', { 'BillingMode.ScalableTargets.us-east-1.Start.7': ['old'] }, [OLD_READ, OLD_WRITE], []],
+    ['a removed replica', { 'Replicas.ScalableTargets.us-west-2.All': ['-'] }, ['us-west-2 table Read', 'us-west-2 old Read'], [OLD_READ]],
+    ['an index of a removed replica', { 'Replicas.ScalableTargets.us-west-2.Read': ['old'] }, ['us-west-2 old Read'], [OLD_READ]],
+  ])('%s: its targets go too', async (_l, items, gone, kept) => {
+    for (const key of [...gone, ...kept]) aws.targets.set(key, '3-6');
+    await destroy(items);
+    expect([...aws.targets.keys()]).toEqual(kept);
+    expect(aws.tables).toEqual({});
+  });
+
+  it('they go when the table itself is gone already', async () => {
+    aws.tables = {};
+    for (const key of [OLD_READ, 'us-west-2 table Read']) aws.targets.set(key, '3-6');
+    await destroy({
+      'Replicas.ScalableTargets.us-east-1.Read': ['old'],
+      'Replicas.ScalableTargets.us-west-2.All': ['-'],
+    });
+    expect([...aws.targets.keys()]).toEqual([]);
+  });
+
+  it('a table that lives in that region under the same name keeps its targets', async () => {
+    aws.tables = { [WEST]: { read: 1, write: 1, indexes: {} } };
+    aws.targets.set('us-west-2 table Read', '3-6');
+    await destroy({ 'Replicas.ScalableTargets.us-west-2.All': ['-'] });
+    expect([...aws.targets.keys()]).toEqual(['us-west-2 table Read']);
+    expect(warned(/were left registered/)).toBe(1);
+  });
+
+  it('a refused removal warns and the delete goes on, as for any other target', async () => {
+    aws.targets.set(OLD_READ, '3-6');
+    refuse = (call) => (call.endsWith(OLD_READ) ? denied() : undefined);
+    await destroy({ 'Replicas.ScalableTargets.us-east-1.Read': ['old'] });
+    expect(aws.tables).toEqual({});
+    expect(warned(/old|us-east-1/)).toBeGreaterThan(0);
+  });
+
+  it('a masked name is not used', async () => {
+    await destroy({ 'Replicas.ScalableTargets.us-east-1.Read': ['***'] });
+    expect(sent.join()).not.toContain('***');
+  });
+
+  it('no owed name, or one the table still has, costs no call', async () => {
+    const run = async (items: Record<string, string[]>): Promise<number> => {
+      aws.tables = { [EAST]: { read: 7, write: 3, indexes: structuredClone(GSI) } };
+      const before = calls();
+      await destroy(items);
+      return calls() - before;
+    };
+    const base = await run({});
+    expect(await run({ Tags: ['k'] })).toBe(base);
+    expect(await run({ 'Replicas.ScalableTargets.us-east-1.Read': ['gsi', '-'] })).toBe(base);
+    expect(await run({ 'Replicas.ScalableTargets.us-east-1.Read': ['old'] })).toBeGreaterThan(base);
+  });
+
+  it('what an update of this run left goes too', async () => {
+    twoRegions(GSI);
+    const provider = new DynamoDBGlobalTableProvider();
+    const key = 'us-east-1 gsi Write';
+    aws.targets.set(key, '3-6');
+    refuse = (call) => (call === `DeregisterScalableTarget ${key}` ? denied() : undefined);
+    const answer = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (command: { input: Rec }, region: string) => {
+      if (command.constructor.name === 'UpdateTimeToLiveCommand') throw denied();
+      return answer(command, region);
+    });
+    const next = template(fixed(9), undefined, {
+      TimeToLiveSpecification: { AttributeName: 'ttl', Enabled: true },
+    });
+    await expect(
+      provider.update('T', TABLE, GLOBAL, next, template(fixed(9), { east: fixed(7), west: fixed(7) }))
+    ).rejects.toThrow();
+    expect(aws.targets.has(key)).toBe(true);
+    expect(aws.tables[EAST]!.indexes).toEqual({});
+    refuse = () => undefined;
+    await destroy({}, provider);
+    expect([...aws.targets.keys()]).toEqual([]);
+    expect(provider.owedByFailedUpdate.size).toBe(0);
+  });
+
+  it('a table that is gone already ends what an update of this run left', async () => {
+    aws.tables = {};
+    aws.targets.set(OLD_READ, '3-6');
+    const provider = new DynamoDBGlobalTableProvider();
+    provider.owedByFailedUpdate.set(
+      TABLE,
+      new Map([['Replicas.ScalableTargets.us-east-1.Read', new Set(['old'])]])
+    );
+    await destroy({}, provider);
+    expect([...aws.targets.keys()]).toEqual([]);
+    expect(provider.owedByFailedUpdate.size).toBe(0);
+  });
+});
+
 describe('any run of updates with refused scaling calls (generated)', () => {
   type Read = 'fixed' | 'scaled';
   interface Shape {
