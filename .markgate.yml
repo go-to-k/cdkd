@@ -355,6 +355,7 @@ gates:
       - "src/provisioning/cc-top-level-removals-batch-8.ts"
       - "src/provisioning/cloud-control/update.ts"
       - "src/provisioning/cloud-control/failed-update-marks.ts"
+      - "src/provisioning/cloud-control/feature-group-second-call.ts"
       - "src/deployment/rollback-executor/replay-deleted-outside.ts"
       - "src/deployment/deleted-outside-cdkd.ts"
       - "src/deployment/deploy-engine/rollback/unsettled-revert.ts"
