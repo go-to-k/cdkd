@@ -8135,6 +8135,7 @@
         "rename-refactor",
         "replacement-fanout",
         "replacement-immutable-name",
+        "rollback-stacked-renames",
         "scheduled-task",
         "schema-scalar-coerce",
         "ssm-secure-dynamic-ref"
@@ -8189,6 +8190,9 @@
         "replacement-immutable-name": [
           "l2",
           "literal"
+        ],
+        "rollback-stacked-renames": [
+          "l1"
         ],
         "scheduled-task": [
           "l2"
@@ -12559,6 +12563,7 @@
         "recreate-sns-topic-subscriptions",
         "replace-resource-flag",
         "replaced-queue-topic-failed-rollback",
+        "rollback-stacked-renames",
         "secret-derived-immutable-names",
         "sns-event-source",
         "sns-inline-subscription",
@@ -12602,6 +12607,9 @@
         ],
         "replaced-queue-topic-failed-rollback": [
           "literal"
+        ],
+        "rollback-stacked-renames": [
+          "l1"
         ],
         "secret-derived-immutable-names": [
           "l1",
@@ -12696,6 +12704,7 @@
         "retain-orphan-redeploy",
         "role-arn-default-region",
         "rollback-inplace-revert-order",
+        "rollback-stacked-renames",
         "s3-lifecycle",
         "scheduled-task",
         "schema-v10-to-v11-migration",
@@ -12924,6 +12933,9 @@
         ],
         "rollback-inplace-revert-order": [
           "l2"
+        ],
+        "rollback-stacked-renames": [
+          "l1"
         ],
         "s3-lifecycle": [
           "l2"
@@ -13210,6 +13222,7 @@
         "rollback-replay-effective-props",
         "rollback-same-id-recreate",
         "rollback-sqs-cooldown",
+        "rollback-stacked-renames",
         "route53",
         "s3-analytics-inventory",
         "s3-event-notification",
@@ -13685,6 +13698,9 @@
           "l1"
         ],
         "rollback-sqs-cooldown": [
+          "l1"
+        ],
+        "rollback-stacked-renames": [
           "l1"
         ],
         "route53": [

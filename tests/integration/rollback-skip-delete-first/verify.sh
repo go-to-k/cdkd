@@ -3,11 +3,16 @@
 # segment, on real AWS (go-to-k/cdkd#7343).
 #
 # The skip a deploy can reach: a delete-first replacement whose new resource
-# was CREATED and whose per-resource deadline then fired. The chain, in src:
-#   - execute/helpers.ts `settleReportedCreates`: the provider reported the new
-#     load balancer's ARN (`reportCreatedResource`, before its active-state
-#     wait), so the failed UPDATE is tagged `replacementOrphaned: delete-first`
-#     and its new resource is journaled as a sibling CREATE orphan;
+# was CREATED, then failed its wiring and could not be cleaned up. The new load
+# balancer's `deletion_protection.enabled` is applied, its minimum capacity is
+# refused (1 LCU), and the provider's cleanup delete is refused by that
+# protection. (A deadline inside the active-state wait no longer leaves it:
+# since #8744 that wait ends itself, and the provider deletes the new one.)
+# The chain, in src:
+#   - providers/elbv2/load-balancer.ts: the failed cleanup reports the new ARN
+#     (`markCreatedBeforeFailure`), so the failed UPDATE is tagged
+#     `replacementOrphaned: delete-first` and its new resource is journaled as a
+#     sibling CREATE orphan;
 #   - rollback/perform.ts: the UPDATE joins the replay (`replacementNeverSwapped`);
 #   - rollback-executor/plan/failed-ops.ts: the op journals
 #     `oldDeletedBeforeCreate`, so it is `recreate-failed-replaced-deleted`;
@@ -40,11 +45,10 @@
 # Phases:
 #   1. Deploy the internal ALB (and its public-subnet VPC). Record its ARN.
 #   2. Deploy the internet-facing ALB (DeletionPolicy Retain, UpdateReplacePolicy
-#      Delete) with --replace and a 30 s per-type --resource-timeout. MUST
-#      exit 1. Assert:
-#        - premise: the old ALB is gone (delete-first ran), the deadline fired
-#          (the timeout line, and the RESOURCE_FAILED event), and the journal
-#          holds the new ALB's ARN, a different one, as the created orphan;
+#      Delete) with --replace. MUST exit 1. Assert:
+#        - premise: the old ALB is gone (delete-first ran), the new one's
+#          cleanup was refused (its line, and the RESOURCE_FAILED event), and
+#          the journal holds the new ALB's ARN, a different one, as the created orphan;
 #        - the skip: the warn line naming the kept new copy, the summary
 #          line and one ROLLBACK_RESOURCE_SKIPPED event for Alb's UPDATE;
 #        - the new copy was retained (its line), and is still live;
@@ -63,8 +67,8 @@
 # gateway, no Elastic IP. ~10-15 min, most of it the baseline ALB's active
 # wait and the interfaces' release.
 #
-# After a run killed with SIGKILL (no trap runs), delete by hand the load
-# balancer named `cdkd-rb-skip-delete-first`, then run
+# After a run killed with SIGKILL (no trap runs), turn off deletion protection
+# on the load balancer named `cdkd-rb-skip-delete-first`, delete it, then run
 # `cdkd state destroy CdkdRollbackSkipDeleteFirstExample --state-bucket <bucket> --yes`.
 #
 # Required env vars:
@@ -98,9 +102,6 @@ cd "$(dirname "$0")"
 
 export AWS_PAGER=""
 export AWS_CLI_AUTO_PROMPT=off
-# The arm needs the provider's active-state wait: under CDKD_NO_WAIT=true the
-# create returns at once and the deadline never fires.
-unset CDKD_NO_WAIT
 
 STACK="CdkdRollbackSkipDeleteFirstExample"
 REGION="${AWS_REGION:-us-east-1}"
@@ -111,9 +112,6 @@ JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 LB_NAME="cdkd-rb-skip-delete-first"
 LB_TYPE="AWS::ElasticLoadBalancingV2::LoadBalancer"
 LB_LOGICAL_ID="Alb"
-# Inside the 1-5 s the provider takes to report the new ARN, and far below the
-# 90-180 s its active-state wait takes, so the deadline fires inside the wait.
-LB_TIMEOUT="30s"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 CLI="node ${LOCAL_DIST}"
@@ -121,9 +119,11 @@ LOG_DIR=""
 
 # Needles, copied from src (each with a sentinel from the same line, so a
 # reworded line fails as a drift instead of reading as "did not happen"):
-#   utils/error-handler/base-errors.ts ResourceTimeoutError
-TIMEOUT_NEEDLE="Resource ${LB_LOGICAL_ID} (${LB_TYPE}) in ${REGION} timed out after ${LB_TIMEOUT} during UPDATE"
-TIMEOUT_SENTINEL="(elapsed "
+#   providers/elbv2/load-balancer.ts, the refused cleanup of a failed create
+CLEANUP_NEEDLE="Failed to clean up partially-created LoadBalancer ${LB_LOGICAL_ID} ("
+CLEANUP_SENTINEL="Manual deletion may be required before the next deploy: "
+#   the same create's error
+CREATE_FAILED="Failed to create LoadBalancer ${LB_LOGICAL_ID}: "
 #   rollback-executor/replay-failed-replaced-deleted.ts skipFailedReplacedDeleted
 SKIP_NEEDLE="Rollback: Skipping failed UPDATE of ${LB_LOGICAL_ID} (${LB_TYPE}) — its replacement deleted the old resource"
 SKIP_SENTINEL="before the new one's create failed, so there is nothing to revert"
@@ -159,6 +159,8 @@ reap_lb() {
     for arn in ${arns}; do
       case "${arn}" in
         arn:*:loadbalancer/app/cdkd-rb-skip-delete-first/?*)
+          aws elbv2 modify-load-balancer-attributes --load-balancer-arn "${arn}" --region "${REGION}" \
+            --attributes Key=deletion_protection.enabled,Value=false >/dev/null 2>&1
           aws elbv2 delete-load-balancer --load-balancer-arn "${arn}" --region "${REGION}" >/dev/null 2>&1
           aws elbv2 wait load-balancers-deleted --load-balancer-arns "${arn}" --region "${REGION}" >/dev/null 2>&1
           ;;
@@ -310,33 +312,33 @@ esac
 echo "[verify] phase 1 ok: internal ALB live, state records it"
 
 # ---------------------------------------------------------------------------
-# PHASE 2: THE ARM — delete-first replacement past its deadline
+# PHASE 2: THE ARM — delete-first replacement whose new copy cannot be cleaned up
 # ---------------------------------------------------------------------------
 P2_LOG="${LOG_DIR}/phase2-deploy.log"
-echo "[verify] phase 2: flip Scheme with --replace --resource-timeout ${LB_TYPE}=${LB_TIMEOUT} (MUST FAIL, rolled back)"
+echo "[verify] phase 2: flip Scheme with --replace (MUST FAIL, rolled back)"
 P2_RC=0
 CDKD_TEST_UPDATE=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
-  --replace --resource-timeout "${LB_TYPE}=${LB_TIMEOUT}" >"${P2_LOG}" 2>&1 || P2_RC=$?
+  --replace >"${P2_LOG}" 2>&1 || P2_RC=$?
 sed 's/^/  /' "${P2_LOG}"
 if [ "${P2_RC}" -ne 1 ]; then
-  echo "[verify] FAIL: phase 2 deploy exited ${P2_RC} (expected 1: the deadline failure, rolled back)" >&2
+  echo "[verify] FAIL: phase 2 deploy exited ${P2_RC} (expected 1: the refused capacity, rolled back)" >&2
   exit 1
 fi
 
 # PREMISE 1: the delete-first ran — the old ALB is gone.
 assert_gone "phase 2: the old ALB ${OLD_ARN} still exists — the replacement never went delete-first" \
   aws elbv2 describe-load-balancers --load-balancer-arns "${OLD_ARN}" --region "${REGION}"
-# PREMISE 2: the deadline fired, inside the UPDATE.
-expect_line "${P2_LOG}" "${TIMEOUT_NEEDLE}" "${TIMEOUT_SENTINEL}" "phase 2: the ${LB_TIMEOUT} deadline"
+# PREMISE 2: the new ALB's wiring failed and its cleanup was refused.
+expect_line "${P2_LOG}" "${CLEANUP_NEEDLE}" "${CLEANUP_SENTINEL}" "phase 2: the refused cleanup"
 P2_RUN_ID="$(newest_run_id deploy)"
 if ! P2_EVENTS="$(${CLI} events "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --run "${P2_RUN_ID}" --format json)"; then
   echo "[verify] FAIL: could not read run ${P2_RUN_ID}'s events" >&2
   exit 1
 fi
-if ! jq -e --arg id "${LB_LOGICAL_ID}" --arg t "timed out after ${LB_TIMEOUT} during UPDATE" \
+if ! jq -e --arg id "${LB_LOGICAL_ID}" --arg t "${CREATE_FAILED}" \
   '[.[] | select(.eventType == "RESOURCE_FAILED" and .logicalId == $id and ((.error.message // "") | contains($t)))] | length == 1' \
   >/dev/null <<<"${P2_EVENTS}"; then
-  echo "[verify] FAIL: phase 2: run ${P2_RUN_ID} has no single RESOURCE_FAILED for ${LB_LOGICAL_ID} naming the deadline" >&2
+  echo "[verify] FAIL: phase 2: run ${P2_RUN_ID} has no single RESOURCE_FAILED for ${LB_LOGICAL_ID} naming the failed create" >&2
   jq --arg id "${LB_LOGICAL_ID}" '[.[] | select(.logicalId == $id)]' <<<"${P2_EVENTS}" | sed 's/^/  /' >&2
   exit 1
 fi
@@ -371,7 +373,7 @@ case "${NEW_ARN}" in
   arn:*:loadbalancer/app/${LB_NAME}/?*) ;;
   *)
     echo "[verify] FAIL: phase 2: the kept segment journals no created orphan of ${LB_LOGICAL_ID} (got '${NEW_ARN}');" >&2
-    echo "         the provider never reported the new ALB, so the deadline did not fire after its create" >&2
+    echo "         the provider never reported the new ALB it could not clean up" >&2
     jq '.segments[-1].failedOperations' <<<"${P2_JOURNAL}" | sed 's/^/  /' >&2
     exit 1
     ;;
@@ -380,7 +382,7 @@ if [ "${NEW_ARN}" = "${OLD_ARN}" ]; then
   echo "[verify] FAIL: phase 2: the created orphan's ARN equals the old one (${OLD_ARN})" >&2
   exit 1
 fi
-echo "[verify]   premise ok: old ALB deleted, new ALB ${NEW_ARN##*/} created, ${LB_TIMEOUT} deadline fired"
+echo "[verify]   premise ok: old ALB deleted, new ALB ${NEW_ARN##*/} created, its cleanup refused"
 echo "[verify]   ok: journal kept the auto-rollback-started segment naming the skipped UPDATE"
 
 # THE SKIP, as printed and as recorded.

@@ -159,7 +159,7 @@ custom-resource-getatt-data	2026-12-07T17:49:27Z	PASS	335	verify.sh	rc ok, orph 
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
 custom-resource-noecho-nested	2026-12-04T19:47:19Z	PASS	1513	verify.sh	rc ok, orph clean (PR #7696)
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-custom-resource-physid-replace	2026-12-01T18:37:47Z	PASS	166	verify.sh	rc ok, orph clean, own bucket (#7532)
+custom-resource-physid-replace	2026-12-22T04:02:32Z	PASS	161	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 custom-resource-provider	2026-12-20T19:46:18Z	PASS	266	verify.sh	rc ok, orph clean (PR #8767)
 custom-resource-resolved-secret	2026-11-29T10:29:03Z	PASS	343	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-service-token-change	2026-11-29T12:29:11Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -187,7 +187,7 @@ diff-fail-on-destructive	2026-12-15T00:50:55Z	PASS	155	verify.sh	Issue 8319: mix
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
-diff-superseded-old-copy	2026-12-20T11:58:08Z	PASS	130	verify.sh	rc ok, orph clean; #8751 phase 4b
+diff-superseded-old-copy	2026-12-22T03:56:32Z	PASS	129	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 dlm-lifecycle-policy	2026-12-18T03:21:30Z	PASS	236	verify.sh	rc ok, orph clean; multi-AZ policy + 2 copy rules (#8474)
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-17T08:31:04Z	PASS	316	verify.sh	Issue 8510 (PR 8520): rc ok, orph clean
@@ -277,7 +277,7 @@ elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destro
 emr-cluster	2026-12-17T16:07:50Z	PASS	2418	verify.sh	rc ok, orph clean, phases 3f/3g
 emr-instance-configs	2026-12-18T23:13:12Z	PASS	1959	verify.sh	rc ok, orph clean
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
-esm-replacement-rollback	2026-12-15T16:47:02Z	PASS	125	verify.sh	us-east-1; ESM replacement rollback and redeploy passed; destroy 5 deleted/0 errors and 0 orphans; dedicated state bucket removed
+esm-replacement-rollback	2026-12-22T04:29:21Z	PASS	136	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 eventbridge	2026-12-16T17:16:05Z	PASS	325	verify.sh	rc ok, orph clean; Phase 1.1 #8454 ok
 eventbridge-api-destination	2026-11-29T12:54:20Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -359,7 +359,7 @@ import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#
 import-migrate-pending-change	2026-12-15T22:15:58Z	PASS	160	verify.sh	rc ok, orph clean; role and policy identity preserved
 import-migrate-removed-resource	2026-12-01T04:48:23Z	PASS	241	verify.sh	#7449 PR #7454 at 7b5a21571; own state bucket; rc ok, orph clean
 import-migrate-vpc	2026-12-15T12:23:26Z	PASS	381	verify.sh	6b2c478c4 rc ok, orph clean (rerun alone; first run lost a Vite build lock)
-import-nested-stack	2026-12-20T15:53:27Z	PASS	170	verify.sh	3 deleted, orph clean
+import-nested-stack	2026-12-22T04:27:02Z	PASS	164	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 import-noecho-parameter	2026-12-20T15:33:07Z	PASS	145	verify.sh	3 deleted, orph clean
 import-pending-change	2026-12-15T22:13:01Z	PASS	75	verify.sh	rc ok, orph clean; retried after local pnpm shim failure
 import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -485,7 +485,7 @@ nested-stack	2026-12-04T19:47:19Z	PASS	85	verify.sh	rc ok, orph clean (PR #7696)
 nested-stack-3level	2026-11-29T20:15:47Z	PASS	536	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-11-29T12:52:55Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-stack-rollback	2026-12-05T04:58:19Z	PASS	101	verify.sh	rc ok, destroy 0 errors, orph clean, own bucket, us-east-1 (#7723 @45f168841)
+nested-stack-rollback	2026-12-22T04:24:13Z	PASS	101	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 nested-stack-secret	2026-11-30T13:43:43Z	PASS	391	verify.sh	rc ok, orph clean (#7388)
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
@@ -505,7 +505,7 @@ opensearch-application-tags	2026-12-20T06:37:59Z	PASS	360	verify.sh	rc ok, orph 
 opensearch-domain-aiml	2026-12-20T07:01:31Z	PASS	1999	verify.sh	rc ok, orph clean
 opensearch-domain-getatt	2026-12-20T17:34:53Z	PASS	4399	verify.sh	rc ok incl. Step 2d (#8724) at deef2f295, orph clean
 opensearch-domain-removal-replace	2026-12-20T07:44:12Z	PASS	3717	verify.sh	us-east-1, rc ok, orph clean (#8709)
-orphan-getatt-takeover	2026-12-15T05:30:30Z	PASS	146	verify.sh	us-east-1, no orphans, dedicated bucket removed
+orphan-getatt-takeover	2026-12-22T04:05:11Z	PASS	142	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 orphan-resource	2026-11-29T12:45:19Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 output-never-resolved-diff	2026-11-29T11:31:06Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
 outputs-only-export	2026-11-29T12:46:29Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -549,7 +549,7 @@ ref-shape-compound-cc-ids	2026-11-29T14:31:21Z	PASS	102	verify.sh	rc ok, orph cl
 ref-shape-vector-namespace-attachment	2026-11-29T12:47:01Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 refactor-command	2026-12-13T17:48:45Z	PASS	108	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
 refactor-lambda-version	2026-11-30T12:59:00Z	PASS	301	verify.sh	rc ok, orph clean; #7389 permission arm
-refactor-move	2026-11-29T19:12:28Z	PASS	152	verify.sh	#7329 hint carries --state-bucket/--state-prefix
+refactor-move	2026-12-22T04:04:54Z	PASS	158	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 remote-nested-stack-refusal	2026-11-29T13:02:41Z	PASS	23	verify.sh	rc ok, orph clean; #7208 full sweep
 removal-delete-failure-kept	2026-12-01T18:59:05Z	PASS	90	verify.sh	rc ok, orph clean; #7540
 remove-protection	2026-12-20T15:43:42Z	PASS	781	verify.sh	protected destroy refused as expected, final destroy clean
@@ -562,8 +562,8 @@ replace-predelete-snapshot-failed-rollback	2026-11-29T11:39:12Z	PASS	157	verify.
 replace-resource-flag	2026-12-15T16:14:40Z	PASS	85	verify.sh	rc ok, orph clean, us-east-1
 replace-snapshot-failed-rollback	2026-11-29T09:09:34Z	PASS	1601	verify.sh	rc ok, orph clean; #7208 full sweep
 replace-squatter-refusal	2026-11-29T12:45:47Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-replaced-delete-failed-rollback	2026-12-15T16:52:59Z	PASS	210	verify.sh	us-east-1; IAM policy and ACM certificate rollback passed; both destroys reported 3 deleted/0 errors; 0 orphans and sensitive state versions; dedicated state bucket removed
-replaced-queue-topic-failed-rollback	2026-12-15T16:14:51Z	PASS	60	verify.sh	rc ok, orph clean, us-west-2
+replaced-delete-failed-rollback	2026-12-22T04:32:53Z	PASS	210	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
+replaced-queue-topic-failed-rollback	2026-12-22T03:58:46Z	PASS	74	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-fanout	2026-12-15T16:15:58Z	PASS	80	verify.sh	rc ok, orph clean, us-east-1
 replacement-immutable-name	2026-12-15T13:42:43Z	PASS	155	verify.sh	862a2ecf9 rc ok, orph clean
@@ -575,27 +575,28 @@ retain-orphan-redeploy	2026-12-15T08:36:31Z	PASS	323	verify.sh	rc ok, orph clean
 retain-orphan-secret	2026-12-15T08:36:31Z	PASS	88	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
-rollback-command	2026-12-02T02:44:27Z	PASS	872	verify.sh	rc ok, orph clean, own bucket, us-east-2 (#7558 @81c01060a)
+rollback-command	2026-12-22T04:22:35Z	PASS	886	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-cross-region-secret	2026-11-30T18:48:08Z	PASS	290	verify.sh	rc ok, orph clean, own bucket (#7441)
-rollback-deferred-old-gone	2026-12-19T17:19:32Z	PASS	150	verify.sh	#8674 sha 3a8b5c5f3; rc ok, orph clean
+rollback-deferred-old-gone	2026-12-22T03:57:25Z	PASS	211	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-deletion-policy-snapshot	2026-11-29T12:44:39Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-explicit-name-rewrite	2026-11-29T18:56:20Z	PASS	201	verify.sh	PR7326 de840d42b; own state bucket, rc 0, orph clean
 rollback-failure-injection	2026-12-02T02:44:27Z	PASS	391	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-inplace-revert-order	2026-12-04T13:00:09Z	PASS	256	verify.sh	rc ok, orph clean; own state bucket
 rollback-invalid-refusal	2026-12-17T01:13:00Z	PASS	751	verify.sh	rc ok, orph clean; nested arm (#8488)
-rollback-lost-copy-settle	2026-12-05T09:53:29Z	PASS	166	verify.sh	rc ok, settle warning + 2nd rollback exit 1 asserted, orph clean
-rollback-minted-id-survivor	2026-12-15T01:09:46Z	PASS	60	verify.sh	PR 8322, destroy 0 errors, 0 orphans
+rollback-lost-copy-settle	2026-12-22T03:59:51Z	PASS	166	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
+rollback-minted-id-survivor	2026-12-22T03:57:35Z	PASS	63	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-observed-baseline-refresh	2026-12-19T18:21:07Z	PASS	141	verify.sh	rc ok, orph clean; #8661 on #8678
-rollback-orphan-reader-keep	2026-12-16T20:26:02Z	PASS	100	verify.sh	rc ok, orph clean
-rollback-recreated-connection-readers	2026-12-20T18:28:29Z	PASS	181	verify.sh	rc ok, orph clean
+rollback-orphan-reader-keep	2026-12-22T04:01:54Z	PASS	100	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
+rollback-recreated-connection-readers	2026-12-22T04:00:14Z	PASS	159	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-regenerated-secret	2026-12-02T02:44:27Z	PASS	191	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
-rollback-replacement-retain	2026-12-02T02:44:27Z	PASS	110	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
+rollback-replacement-retain	2026-12-22T04:03:10Z	PASS	76	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-replay-cc-generated-name	2026-12-02T02:44:27Z	PASS	186	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-same-id-recreate	2026-12-02T02:44:27Z	PASS	170	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
-rollback-skip-delete-first	2026-12-02T05:04:25Z	PASS	240	verify.sh	#7570 plan row shows the kept-copy skip, no recreate; own bucket us-east-1; destroy 0 err, 0 orph
+rollback-skip-delete-first	2026-12-22T04:38:34Z	PASS	320	verify.sh	#8842; new copy kept by a refused cleanup (since #8744 a deadline cannot); own bucket us-east-1; destroy 0 err, 0 orph
 rollback-sqs-cooldown	2026-12-12T08:19:48Z	PASS	165	verify.sh	rc ok, destroy clean, orph clean, own state bucket
+rollback-stacked-renames	2026-12-22T03:57:44Z	PASS	201	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-type-change-same-id	2026-12-19T17:19:32Z	PASS	100	verify.sh	#8674 sha 3a8b5c5f3; rc ok, orph clean
 route53	2026-12-20T19:46:18Z	PASS	1167	verify.sh	rc ok, orph clean (PR #8767)
 route53-drift-import	2026-12-13T19:59:21Z	PASS	100	verify.sh	rc ok, orph clean
@@ -689,8 +690,8 @@ stepfunctions-s3-definition	2026-12-15T09:15:37Z	PASS	55	verify.sh	us-east-1: rc
 stepfunctions-sync-managed-rule	2026-11-29T12:45:51Z	PASS	79	verify.sh	rc ok, orph clean; #7208 full sweep
 stream-delete-redeploy	2026-12-08T13:12:46Z	PASS	1520	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean
 subnet-mappublicip-removal	2026-11-29T12:51:34Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
-superseded-sg-destroy-order	2026-11-30T18:53:08Z	PASS	621	verify.sh	rc ok, orph clean (#7441)
-superseded-stage-equal-id	2026-11-29T11:17:15Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
+superseded-sg-destroy-order	2026-12-22T04:07:42Z	PASS	595	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
+superseded-stage-equal-id	2026-12-22T04:02:40Z	PASS	231	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 synthetics-canary	2026-12-15T20:07:09Z	PASS	201	verify.sh	8e474f075 rc ok, orph clean, #8375 verified in us-east-1 and us-west-2
 tags-propagation	2026-12-15T13:42:43Z	PASS	358	verify.sh	862a2ecf9 rc ok, orph clean
 template-rules	2026-11-30T17:51:19Z	PASS	85	verify.sh	#7438 6d8a2dff3 rc ok, orph clean

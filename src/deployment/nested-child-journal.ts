@@ -57,6 +57,7 @@ import type {
   SupersededResourceRecord,
 } from '../types/state.js';
 import {
+  recordsToReplay,
   supersededAfterRollback,
   supersededResourcesOf,
   withoutSuperseded,
@@ -742,10 +743,9 @@ export async function revertNestedChildFromJournal(args: {
       );
     }
 
-    const stateResources: Record<string, ResourceState> = { ...base.resources };
+    const stateResources = recordsToReplay(base);
     const mintedOrphans: StackOrphanRecord[] = [];
-    // go-to-k/cdkd#5064: the CREATEs the replay took back, read by every save as
-    // it stands (as `mintedOrphans`), so each retires its generation.
+    // go-to-k/cdkd#5064: every save retires the generation of each CREATE taken back.
     const rolledBackCreates: RolledBackCreate[] = [];
     // go-to-k/cdkd#5064: the new resources a renamed reversal's deferred
     // delete has yet to remove, kept in every save meanwhile.

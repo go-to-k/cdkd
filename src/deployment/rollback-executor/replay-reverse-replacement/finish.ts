@@ -28,6 +28,7 @@ import {
   maskedRollbackEventError,
   retainedSurvivorId,
 } from '../messages.js';
+import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from '../replaced-survivor.js';
 import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
@@ -351,10 +352,15 @@ export async function finishReverseReplacement(
     op.provisionedBy
   );
   const supersededPolicy = current.updateReplacePolicy;
+  const deletesNew = !retained && !deletedNewFirst && !adoptedLiveNewResource;
+  const { verifiable, recorded } = deletesNew
+    ? await keptCopyIdentity(ctx, op.resourceType, current.physicalId)
+    : { verifiable: false, recorded: {} };
   const superseded: SupersededResourceRecord = {
     logicalId: op.logicalId,
     supersededAt: Date.now(),
     state: current,
+    ...recorded,
     ...((supersededPolicy === 'Delete' ||
       supersededPolicy === 'Snapshot' ||
       supersededPolicy === 'RetainExceptOnCreate') && { updateReplacePolicy: supersededPolicy }),
@@ -365,8 +371,12 @@ export async function finishReverseReplacement(
   // Only what a later run can delete with the context this one has
   // (`canRecordSuperseded`); a principal's delete reads no inline-policy
   // claim, so a role qualifies. Anything else keeps the in-memory deferral.
-  const recordSuperseded = deferral?.onSuperseded !== undefined && canRecordSuperseded(current, {});
-  if (recordSuperseded) deferral?.onSuperseded?.(superseded);
+  // A delete sent right away is recorded too: it can fail, or the run be killed before it.
+  const hooks = deferral ?? s.movedIdCleanups;
+  const canKeep =
+    deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
+  const recordSuperseded = canKeep && verifiable;
+  if (recordSuperseded) hooks?.onSuperseded?.(superseded);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);
 
@@ -580,12 +590,13 @@ export async function finishReverseReplacement(
    * The new resource stays: it is recorded as superseded, so the next deploy
    * deletes it (`ReplayDeferral.keep`). A survivor event names it.
    */
+  const keptRemedy = recordSuperseded ? supersededKeptRemedy('not-sent') : UNVERIFIED_COPY_REMEDY;
   const keep = (reason: string): void => {
     logger.warn(
       mask(
         `  Rollback: old ${safe(op.logicalId)} re-created, but the new resource ` +
           `(${displaySafe(mask(String(displayPhysicalId(current.resourceType, current.physicalId))))}) was not deleted: ${reason}. ` +
-          `${supersededKeptRemedy('not-sent')}.`
+          `${keptRemedy}.`
       )
     );
     result.warnings++;
@@ -600,9 +611,14 @@ export async function finishReverseReplacement(
       physicalId: current.physicalId,
       reason: mask(
         `The old resource was re-created; the new one (${displayPhysicalId(current.resourceType, current.physicalId)}) was not deleted: ` +
-          `${reason}. ${supersededKeptRemedy('not-sent')}.`
+          `${reason}. ${keptRemedy}.`
       ),
     });
+  };
+  const settle = async (): Promise<void> => {
+    if (!recordSuperseded) return;
+    hooks?.onSupersededSettled?.(superseded);
+    await afterOp?.(op.logicalId);
   };
   if (deferral !== undefined) {
     logger.info(
@@ -665,12 +681,9 @@ export async function finishReverseReplacement(
         }
         // Gone, or held by a record: the entry goes, with a save. A delete that
         // failed keeps it, so the next deploy retries it (#5111).
-        if (recordSuperseded && gone) {
-          deferral.onSupersededSettled?.(superseded);
-          await afterOp?.(op.logicalId);
-        }
+        if (gone) await settle();
       },
-      recordSuperseded ? keep : undefined
+      canKeep ? keep : undefined
     );
     return;
   }
@@ -687,7 +700,7 @@ export async function finishReverseReplacement(
     (leftByOrphan.settledOrphaned?.length ?? 0) > 0 &&
     canRecordSuperseded(current, {})
   ) {
-    leftByOrphan.recordSuperseded(superseded);
+    if (verifiable) leftByOrphan.recordSuperseded(superseded);
     // Saved before anything else runs: a kill here leaves it recorded.
     await afterOp?.(op.logicalId);
     keep(
@@ -695,5 +708,5 @@ export async function finishReverseReplacement(
     );
     return;
   }
-  await finish();
+  if (await finish()) await settle();
 }
