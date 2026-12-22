@@ -55,7 +55,7 @@ async function run(explicitMs: number, setupMs: number, readyMs: number | undefi
       await new Promise((resolve) => setTimeout(resolve, setupMs));
       return provider.waitForOperation('tok-8728', 'Q', 'CREATE', TYPE, undefined, true);
     },
-    { ...budget, warnAfterMs: Math.min(budget.warnAfterMs, explicitMs / 2), onTimeout: () => new Error('outer timeout') }
+    { ...budget, timeoutMs: budget.timeoutMs!, warnAfterMs: Math.min(budget.warnAfterMs, explicitMs / 2), onTimeout: () => new Error('outer timeout') }
   ).catch((error: unknown) => error);
   await vi.advanceTimersByTimeAsync(explicitMs + MINUTE_MS);
   return result;

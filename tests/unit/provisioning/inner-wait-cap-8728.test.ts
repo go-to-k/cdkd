@@ -39,10 +39,6 @@ const OTHER_READERS: Readonly<Record<string, string>> = {
   'src/provisioning/slow-cc-operation-timeouts.ts': 'defines the floor and innerWaitCapMs',
   'src/provisioning/cloud-control-provider.ts': 'declares MAX_WAIT_TIME_MS',
   'src/provisioning/providers/rds/shared.ts': 'defines RDS_DELETE_WAIT_MS from the floor',
-  'src/deployment/deploy-engine/resource-budget.ts':
-    'the OUTER deploy deadline, where a per-type override already wins',
-  'src/cli/commands/destroy-runner/delete-resource.ts':
-    'the OUTER destroy deadline, where a per-type override already wins',
 };
 
 function sourceFiles(dir: string): string[] {
@@ -54,7 +50,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('inner waits sized from the slow-type floor (#8728)', () => {
-  it('read the cap through innerWaitCapMs, or are a named reader', () => {
+  it('read the cap through innerWaitCapMs or ccPollCapMs, or are a named reader', () => {
     const bare: string[] = [];
     const readers = new Set<string>();
     for (const path of sourceFiles(join(ROOT, 'src'))) {
@@ -64,7 +60,7 @@ describe('inner waits sized from the slow-type floor (#8728)', () => {
         .forEach((line, i) => {
           const code = line.trim();
           if (code.startsWith('*') || code.startsWith('//') || code.startsWith('/*')) return;
-          if (!FLOOR_SOURCES.test(code) || /innerWaitCapMs\(|sdkWaitCapMs\(/.test(code)) return;
+          if (!FLOOR_SOURCES.test(code) || /innerWaitCapMs\(|ccPollCapMs\(|sdkWaitCapMs\(/.test(code)) return;
           // An import, or one name of a multi-line import list.
           if (code.startsWith('import ') || /^[A-Za-z_]\w*,?$/.test(code)) return;
           if (OTHER_READERS[file] !== undefined) readers.add(file);
