@@ -46,7 +46,8 @@ export async function updateSubnetIpv6CidrBlock(
   desired: string | undefined,
   recoverOnFailure = true,
   markUnsettled?: UpdateContext['markUnsettled'],
-  mayDetach?: (associationId: string) => boolean
+  mayDetach?: (associationId: string) => boolean,
+  heldByChild?: (associationId: string) => boolean
 ): Promise<ReadonlySet<SubnetDetachAttribute>> {
   let response = await this.ec2Client.send(new DescribeSubnetsCommand({ SubnetIds: [physicalId] }));
   let subnet = response.Subnets?.[0];
@@ -86,6 +87,7 @@ export async function updateSubnetIpv6CidrBlock(
     canonicalCurrent === canonicalizeIpv6Cidr(desired)
   )
     return new Set();
+  if (current?.AssociationId && heldByChild?.(current.AssociationId) === true) return new Set();
   if (current?.AssociationId && mayDetach !== undefined && !mayDetach(current.AssociationId)) {
     throw new ProvisioningError(
       `Subnet ${logicalId} holds an IPv6 association this update did not make; leaving it alone`,

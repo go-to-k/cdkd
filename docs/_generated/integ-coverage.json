@@ -2166,6 +2166,7 @@
         "ec2-eip-instance-association",
         "ec2-vpc",
         "export",
+        "inline-parent-move",
         "network-firewall-keep-nat-gateways",
         "vpc-nat-gateway"
       ],
@@ -2185,6 +2186,9 @@
           "l1"
         ],
         "export": [
+          "l1"
+        ],
+        "inline-parent-move": [
           "l1"
         ],
         "network-firewall-keep-nat-gateways": [
@@ -2210,6 +2214,7 @@
         "ec2-route-targets",
         "getatt-cache-kinesis-lambda-ec2",
         "import-migrate-vpc",
+        "inline-parent-move",
         "propagation-races-2",
         "remove-protection",
         "remove-protection-compensation",
@@ -2253,6 +2258,9 @@
         ],
         "import-migrate-vpc": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "propagation-races-2": [
           "l1"
@@ -2347,6 +2355,7 @@
         "getatt-vpc-managed-policy",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -2624,6 +2633,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -4415,6 +4427,7 @@
         "ec2-instance",
         "ec2-instance-fanout",
         "ec2-sg-ipv6-default-egress",
+        "ec2-sg-separate-egress",
         "ec2-sg-source-group-name",
         "ec2-vpc",
         "ec2-vpc-endpoint",
@@ -4560,6 +4573,11 @@
           "l2"
         ],
         "ec2-sg-ipv6-default-egress": [
+          "l1",
+          "l2",
+          "literal"
+        ],
+        "ec2-sg-separate-egress": [
           "l1",
           "l2",
           "literal"
@@ -4900,6 +4918,7 @@
         "import-attribute-readback-network",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -5243,6 +5262,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -6043,6 +6065,7 @@
         "ec2-instance-volume-attachment-drift",
         "ec2-route-targets",
         "ec2-sg-ipv6-default-egress",
+        "ec2-sg-separate-egress",
         "ec2-subnet-dns64",
         "ec2-transit-gateway-metering-policy",
         "ec2-vpc",
@@ -6082,6 +6105,7 @@
         "import-attribute-readback-network",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -6346,6 +6370,9 @@
           "l1",
           "literal"
         ],
+        "ec2-sg-separate-egress": [
+          "l1"
+        ],
         "ec2-subnet-dns64": [
           "l1"
         ],
@@ -6474,6 +6501,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -6797,6 +6827,7 @@
         "getatt-vpc-managed-policy",
         "import-migrate-vpc",
         "infra-security",
+        "inline-parent-move",
         "lambda-accelerator-config",
         "lambda-capacity-provider-default-name",
         "lambda-esm-documentdb",
@@ -7074,6 +7105,9 @@
         ],
         "infra-security": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "lambda-accelerator-config": [
           "l2"
@@ -12778,6 +12812,7 @@
         "drift-sns-sibling-subscription",
         "export-common-shapes",
         "import-migrate-removed-resource",
+        "inline-parent-move",
         "noecho-named-producer",
         "recreate-sns-topic-subscriptions",
         "replace-resource-flag",
@@ -12810,6 +12845,10 @@
           "literal"
         ],
         "import-migrate-removed-resource": [
+          "literal"
+        ],
+        "inline-parent-move": [
+          "l1",
           "literal"
         ],
         "noecho-named-producer": [
@@ -12898,6 +12937,7 @@
         "import-attribute-readback",
         "import-migrate-removed-resource",
         "importvalue-chain",
+        "inline-parent-move",
         "intrinsics-torture",
         "intrinsics-torture-2",
         "launchtemplate-asg-inplace",
@@ -13067,6 +13107,9 @@
         ],
         "importvalue-chain": [
           "l2"
+        ],
+        "inline-parent-move": [
+          "l1"
         ],
         "intrinsics-torture": [
           "l2"
@@ -13356,6 +13399,7 @@
         "drift-verbatim-readback",
         "dynamodb-globaltable",
         "dynamodb-stream-filter",
+        "ec2-sg-separate-egress",
         "ecr-scanning",
         "ecs-cluster-capacity-settings",
         "ecs-service-circuit-breaker-rollback",
@@ -13384,6 +13428,7 @@
         "import-migrate-removed-resource",
         "import-pending-change",
         "import-retain-destroy",
+        "inline-parent-move",
         "intrinsics-torture",
         "iot-topic-rule-role",
         "kinesis-stream-mode-switch",
@@ -13631,6 +13676,9 @@
         "dynamodb-stream-filter": [
           "l2"
         ],
+        "ec2-sg-separate-egress": [
+          "l1"
+        ],
         "ecr-scanning": [
           "l1"
         ],
@@ -13726,6 +13774,9 @@
           "literal"
         ],
         "import-retain-destroy": [
+          "l1"
+        ],
+        "inline-parent-move": [
           "l1"
         ],
         "intrinsics-torture": [

@@ -1709,6 +1709,11 @@
       "scenarios": []
     },
     {
+      "name": "ec2-sg-separate-egress",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ec2-sg-source-group-name",
       "annotated": false,
       "scenarios": []
@@ -2404,6 +2409,11 @@
     {
       "name": "infra-security",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "inline-parent-move",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -5345,6 +5355,7 @@
     "ec2-instance-volume-attachment-drift",
     "ec2-route-targets",
     "ec2-sg-ipv6-default-egress",
+    "ec2-sg-separate-egress",
     "ec2-sg-source-group-name",
     "ec2-subnet-dns64",
     "ec2-transit-gateway-metering-policy",
@@ -5421,6 +5432,7 @@
     "import-pending-change",
     "import-reimport-masked-attrs",
     "import-secret-observed",
+    "inline-parent-move",
     "inplace-attr-propagation",
     "iot-topic-rule-role",
     "kinesis-esm-filter",

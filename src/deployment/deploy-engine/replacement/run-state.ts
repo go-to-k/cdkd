@@ -5,7 +5,8 @@ import { type RollbackRetainedCopy } from '../../kept-in-history.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
 import type { ResourceChange, StackState, SupersededResourceRecord } from '../../../types/state.js';
-import type { ResourceUpdateResult } from '../../../types/resource.js';
+import type { ResourceDeleteResult, ResourceUpdateResult } from '../../../types/resource.js';
+import { deleteHandedOver } from '../../delete-outcome.js';
 import type { DeferredReplacedDelete } from './deferred-deletes.js';
 
 /**
@@ -66,6 +67,13 @@ export class ReplacementRunState {
       }
       throw error;
     }
+  }
+
+  /** Answers whether the old resource is gone; one handed over is alive, as a retained one is. */
+  noteOldDeleted(logicalId: string, result: void | ResourceDeleteResult): boolean {
+    const gone = !deleteHandedOver(result);
+    (gone ? this.oldDeletedBeforeCreate : this.retainedOldOnReplacement).add(logicalId);
+    return gone;
   }
 
   noteInPlaceUpdate(

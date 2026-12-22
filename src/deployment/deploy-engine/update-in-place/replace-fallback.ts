@@ -66,6 +66,7 @@ import { convertDeleteBag } from '../../scalar-coerce.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { assertNoUnmeasuredProtection } from '../../../provisioning/unmeasured-protection.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
+import { recreatedAsContext } from '../../../provisioning/inline-parent-holders.js';
 import { verifyRestoreSourceIdentity } from '../../restore-source-identity.js';
 import { maskedInputSources } from '../resolver-context.js';
 import type { ProviderRoutingDecision } from '../../../provisioning/provider-registry.js';
@@ -216,6 +217,7 @@ export async function replaceFallbackFor(
   if (retainOldOnReplace) {
     await noteRetainedResource(resourceType, logicalId);
   }
+  let handedOver = false;
   if (!retainOldOnReplace && !createFirst) {
     refuseRestoreFromItself(resourceType, replProps, currentResource.physicalId, logicalId, {
       region: engine.stackRegion,
@@ -278,6 +280,7 @@ export async function replaceFallbackFor(
             }),
             ...replacementDeleteContext(engine.replacementDeps(), fallbackUpdateReplacePolicy),
             stackHoldersStillAttached: true,
+            ...recreatedAsContext(resourceType, replProps),
             recordedAttributes: currentResource.attributes,
             recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
             recordedNoEchoLeaves: currentResource.noEchoLeaves,
@@ -325,16 +328,18 @@ export async function replaceFallbackFor(
         )
       );
     }
-    engine.replacementRun.oldDeletedBeforeCreate.add(logicalId);
-    await updateProvider.waitForNameReleased?.(
-      logicalId,
-      currentResource.physicalId,
-      resourceType,
-      {
-        isInterrupted: () => engine.userInterrupted,
-        maskSecrets: createSecretMasker(updateSecrets),
-      }
-    );
+    handedOver = !engine.replacementRun.noteOldDeleted(logicalId, fallbackDeleteResult);
+    if (!handedOver) {
+      await updateProvider.waitForNameReleased?.(
+        logicalId,
+        currentResource.physicalId,
+        resourceType,
+        {
+          isInterrupted: () => engine.userInterrupted,
+          maskSecrets: createSecretMasker(updateSecrets),
+        }
+      );
+    }
   }
   let retainedSurvivorReason: string | undefined;
   let createResult: ResourceCreateResult;
@@ -396,7 +401,7 @@ export async function replaceFallbackFor(
               )
           );
   } catch (createError) {
-    if (createFirst) throw createError;
+    if (createFirst || handedOver) throw createError;
     if (!retainOldOnReplace) {
       // The old resource is already gone here, maybe not by cdkd: name no actor. Mask secrets at
       // construction; keep the cause chained.

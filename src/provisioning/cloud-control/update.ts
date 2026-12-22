@@ -78,6 +78,8 @@ import { markTouchedKeysOnFailure } from './failed-update-marks.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { stringifyJsonProperties, stripNullValues } from './shared.js';
+import { withDeclaredSubscription, withoutWhatInlineChildHolds } from './inline-parent-hold.js';
+import { withSnsClientInCcRegion } from './sns-topic-subscriptions.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './update-steps.js';
@@ -86,7 +88,8 @@ import { applyRefusedUpdate, explainRefusedUpdate } from './service-tag-types.js
 import { applyOmicsWorkflowUpdate, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { moveReceiptRuleToHead, removesReceiptRuleAfter } from './ses-receipt-rule-position.js';
 import { confirmNatClear } from './nat-clear.js';
-import { confirmedUpdate } from './late-apply-settle.js';
+import { classicElbPoliciesHeld, confirmedUpdate } from './late-apply-settle.js';
+import { CLASSIC_ELB_RESOURCE_TYPE } from './elb-classic-policy-detach.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
@@ -119,21 +122,54 @@ export async function update(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
-  context?: UpdateContext
+  declared: Record<string, unknown>,
+  recordedPrevious: Record<string, unknown>,
+  recordedContext?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  await awaitRefusalEdgeTarget(logicalId, resourceType, properties);
+  await awaitRefusalEdgeTarget(logicalId, resourceType, declared);
   // Every line that can name the identifier, and the thrown error, must go through `idLog`.
-  const mask = maskerOrIdentity(context?.maskSecrets);
+  const mask = maskerOrIdentity(recordedContext?.maskSecrets);
   const idLog = new IdScrubLog(
     this.logger,
     mask,
-    holdsSecretDerivedLeaf(properties, mask) || holdsSecretDerivedLeaf(previousProperties, mask)
+    holdsSecretDerivedLeaf(declared, mask) || holdsSecretDerivedLeaf(recordedPrevious, mask)
   );
   idLog.addId(physicalId);
-  return inIdLogScope(idLog, () =>
-    confirmedUpdate(
+  return inIdLogScope(idLog, async () => {
+    const checkRegion = (): Promise<void> =>
+      this.assertRecordedRegionAgainstClient(
+        'pre-update',
+        recordedContext?.expectedRegion,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    const {
+      properties,
+      previous: previousProperties,
+      context,
+    } = await withoutWhatInlineChildHolds(
+      {
+        resourceType,
+        logicalId,
+        clients: {
+          ec2: async () => {
+            await checkRegion();
+            return this.ec2ClientInCcRegion(resourceType, logicalId, physicalId);
+          },
+          sns: async (use) => {
+            await checkRegion();
+            return withSnsClientInCcRegion(this, use);
+          },
+        },
+        logger: idLog,
+      },
+      physicalId,
+      declared,
+      recordedPrevious,
+      recordedContext
+    );
+    const result = await confirmedUpdate(
       this,
       {
         logicalId,
@@ -165,8 +201,9 @@ export async function update(
           debug: (message) => idLog.debug(message),
         });
       }
-    )
-  );
+    );
+    return properties === declared ? result : withDeclaredSubscription(result, declared);
+  });
 }
 
 export async function applyUpdateInIdLogScope(
@@ -597,6 +634,8 @@ export async function applyUpdateInIdLogScope(
         previousProperties: cleanPreviousProperties,
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
         previousPoliciesReadBack: classicElbRecordedPolicySides(context),
+        classicElbAttachedPorts: context?.classicElbAttachedPorts,
+        replaying: context?.replayingState === true,
         log: idLog,
         patch,
         live,
@@ -718,6 +757,15 @@ export async function applyUpdateInIdLogScope(
         live: withoutMaskedPlaceholders(resourceType, result.attributes),
         writeOnly: writeOnlyProperties,
       });
+      // The read model spells Classic ELB policies apart from the template; the settle confirms their ports with ELB.
+      if (
+        resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
+        context?.unsettledProperties?.has('Policies') === true &&
+        unapplied.some((path) => path[0] === 'Policies') &&
+        classicElbPoliciesHeld(cleanProperties, result.attributes, cleanPreviousProperties, context)
+      ) {
+        unapplied = unapplied.filter((path) => path[0] !== 'Policies');
+      }
       // Also compare when undetected: a half-failed run or an out-of-band address leaves live
       // differing from previous.
       if (
