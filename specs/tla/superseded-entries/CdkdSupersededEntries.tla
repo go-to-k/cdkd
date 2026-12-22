@@ -15,8 +15,8 @@
    earlier copy had included. The re-adopt deletes the newer copy BEFORE it
    moves the record, so its failure changes nothing here and is not modelled;
    the re-create deletes it after, and may fail. Copies cdkd leaves untracked on
-   purpose (`UpdateReplacePolicy: Retain`, a type `canRecordSuperseded` refuses)
-   and a first deploy's CREATE (the property twin has it) are left out.
+   purpose (`UpdateReplacePolicy: Retain`, a type `canRecordSuperseded` refuses,
+   an S3 bucket `keptCopyIdentity` could not identify) and a first deploy's CREATE (the property twin has it) are left out.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/superseded-resources.ts
@@ -34,8 +34,8 @@
      Readopt     the replay takes a live old copy back; the save drops its entry
                  (`dropHeldSuperseded` through `supersededAfterRollback`).
      Recreate    the old copy is gone (`onSupersededSettled`), re-created under
-                 its own name or an id AWS mints; the newer copy's delete lands
-                 or fails (`recordFailedDelete`).
+                 its own name or an id AWS mints; the newer copy is recorded,
+                 then its delete lands (`settle`) or fails.
      Rerun       the run stopped; the next one loads what was saved.
      Take        another owner creates a resource under a free name.
      Deploy      the next deploy deletes every entry it loads.
