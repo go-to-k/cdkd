@@ -222,7 +222,7 @@ drift-sibling-query-logging-archive-rule	2026-12-18T23:13:12Z	PASS	175	verify.sh
 drift-sibling-recapture-subnet-ipv6	2026-12-13T21:27:56Z	PASS	166	verify.sh	rc ok, orph clean; #8255 PR #8272
 drift-sns-sibling-subscription	2026-12-18T23:13:12Z	PASS	186	verify.sh	rc ok, orph clean
 drift-unapplied-update	2026-12-18T22:59:44Z	PASS	195	verify.sh	rc ok, orph clean
-drift-verbatim-readback	2026-11-29T19:52:15Z	PASS	1855	verify.sh	rc ok, orph clean; SecretsManager ResourcePolicy revert (#7311)
+drift-verbatim-readback	2026-12-22T11:07:37Z	PASS	2153	verify.sh	rc ok, orph clean
 dsql	2026-12-19T10:58:09Z	PASS	431	verify.sh	rc ok, orph clean; multi-Region Tags-only patch arm (#8629)
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-12-18T12:22:06Z	PASS	155	verify.sh	rc ok, orph clean
@@ -237,7 +237,7 @@ dynamodb-ondemand	2026-12-15T13:58:40Z	PASS	606	verify.sh	us-east-1; destroy 0 e
 dynamodb-sse	2026-12-15T14:23:30Z	PASS	61	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-stream-filter	2026-12-15T14:24:53Z	PASS	135	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-streams	2026-12-17T06:07:00Z	PASS	347	verify.sh	us-east-1; WarmThroughput 6/6 on the provisioned 5/5 table (was 12000/4000); ESM backfills, stream enable on update, stream ResourcePolicy/Tags and consumer re-follow passed; destroys 10 and 5 deleted/0 errors, 0 orphans
-dynamodb-table-policy-baseline	2026-12-15T14:28:45Z	PASS	155	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
+dynamodb-table-policy-baseline	2026-12-22T11:11:11Z	PASS	211	verify.sh	rc ok, orph clean
 dynamodb-tableclass-switch	2026-12-15T14:33:26Z	PASS	201	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-ttl-attr-change	2026-12-15T14:21:15Z	PASS	1964	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 ec2-association-replace	2026-12-05T07:10:15Z	PASS	291	verify.sh	rc ok, orph clean; own state bucket, rollback-replay fixes 77e8e64b1
@@ -364,7 +364,7 @@ import-migrate-removed-resource	2026-12-01T04:48:23Z	PASS	241	verify.sh	#7449 PR
 import-migrate-vpc	2026-12-15T12:23:26Z	PASS	381	verify.sh	6b2c478c4 rc ok, orph clean (rerun alone; first run lost a Vite build lock)
 import-nested-stack	2026-12-22T04:27:02Z	PASS	164	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 import-noecho-parameter	2026-12-20T15:33:07Z	PASS	145	verify.sh	3 deleted, orph clean
-import-pending-change	2026-12-22T07:55:08Z	PASS	81	verify.sh	rc ok, orph clean
+import-pending-change	2026-12-22T11:12:32Z	PASS	80	verify.sh	rc ok, orph clean
 import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 import-retain-destroy	2026-11-29T12:30:19Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
 import-secret-observed	2026-11-29T20:15:47Z	PASS	160	verify.sh	#7330 2e217ae71 rc ok, orph clean
@@ -590,7 +590,7 @@ rollback-invalid-refusal	2026-12-17T01:13:00Z	PASS	751	verify.sh	rc ok, orph cle
 rollback-lost-copy-settle	2026-12-22T03:59:51Z	PASS	166	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-minted-id-survivor	2026-12-22T03:57:35Z	PASS	63	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
-rollback-observed-baseline-refresh	2026-12-22T07:57:34Z	PASS	146	verify.sh	rc ok, orph clean
+rollback-observed-baseline-refresh	2026-12-22T11:14:58Z	PASS	145	verify.sh	rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-22T04:01:54Z	PASS	100	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-recreated-connection-readers	2026-12-22T04:00:14Z	PASS	159	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-regenerated-secret	2026-12-02T02:44:27Z	PASS	191	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)

@@ -1955,6 +1955,7 @@
         "data-pipeline",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-verbatim-readback",
         "dynamodb-autoscaling",
         "dynamodb-fix-forward-orphan",
         "dynamodb-globaltable",
@@ -2019,6 +2020,10 @@
         ],
         "drift-revert-autoscaling": [
           "l2",
+          "literal"
+        ],
+        "drift-verbatim-readback": [
+          "l1",
           "literal"
         ],
         "dynamodb-autoscaling": [
@@ -5984,6 +5989,7 @@
         "drift-sg-sibling-rules",
         "drift-sibling-recapture-subnet-ipv6",
         "drift-unapplied-update",
+        "drift-verbatim-readback",
         "ec2-association-replace",
         "ec2-eip-instance-association",
         "ec2-instance",
@@ -6260,6 +6266,9 @@
           "literal"
         ],
         "drift-unapplied-update": [
+          "l1"
+        ],
+        "drift-verbatim-readback": [
           "l1"
         ],
         "ec2-association-replace": [
@@ -6642,10 +6651,15 @@
       "resourceType": "AWS::EC2::VPCEndpoint",
       "integs": [
         "cc-to-sdk-reroute-vpc-endpoint",
+        "drift-verbatim-readback",
         "ec2-vpc-endpoint"
       ],
       "signals": {
         "cc-to-sdk-reroute-vpc-endpoint": [
+          "l1",
+          "literal"
+        ],
+        "drift-verbatim-readback": [
           "l1",
           "literal"
         ],
@@ -7197,6 +7211,7 @@
         "created-before-failure-revert",
         "cross-region-concurrent-stacks",
         "destroy-data-guard",
+        "drift-verbatim-readback",
         "ecr",
         "ecr-replication-destroy",
         "ecr-scanning",
@@ -7227,6 +7242,10 @@
         ],
         "destroy-data-guard": [
           "l2"
+        ],
+        "drift-verbatim-readback": [
+          "l1",
+          "literal"
         ],
         "ecr": [
           "l2"
@@ -7633,6 +7652,7 @@
       "integs": [
         "cc-to-sdk-reroute-mount-target",
         "drift-revert-vpc",
+        "drift-verbatim-readback",
         "ecs-fargate",
         "efs-immutable-replacement",
         "efs-lambda",
@@ -7649,6 +7669,10 @@
         ],
         "drift-revert-vpc": [
           "l1"
+        ],
+        "drift-verbatim-readback": [
+          "l1",
+          "literal"
         ],
         "ecs-fargate": [
           "l2"
@@ -8124,6 +8148,7 @@
         "cc-to-sdk-reroute-common-types-12",
         "cc-to-sdk-reroute-common-types-4",
         "cc-update-read-back-defaults",
+        "drift-verbatim-readback",
         "eventbridge",
         "eventbridge-archive",
         "eventbus-policy",
@@ -8151,6 +8176,10 @@
         ],
         "cc-update-read-back-defaults": [
           "l1"
+        ],
+        "drift-verbatim-readback": [
+          "l1",
+          "literal"
         ],
         "eventbridge": [
           "l2"
@@ -11220,6 +11249,7 @@
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
         "drift-sdk-unset-keys",
+        "drift-verbatim-readback",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -11233,6 +11263,10 @@
         ],
         "drift-sdk-unset-keys": [
           "l1"
+        ],
+        "drift-verbatim-readback": [
+          "l1",
+          "literal"
         ],
         "logs-delivery": [
           "l1",
@@ -11297,6 +11331,7 @@
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "drift-sibling-query-logging-archive-rule",
+        "drift-verbatim-readback",
         "ec2-vpc",
         "ecs-fargate",
         "ecs-service-update-props",
@@ -11419,6 +11454,10 @@
           "l1"
         ],
         "drift-sibling-query-logging-archive-rule": [
+          "l1",
+          "literal"
+        ],
+        "drift-verbatim-readback": [
           "l1",
           "literal"
         ],
