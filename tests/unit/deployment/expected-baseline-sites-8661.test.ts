@@ -124,10 +124,19 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
 
   it.each([
     ['a member', { P: { Arn: { 'Fn::GetAtt': ['B', 'Arn'] }, N: 1 } }, { P: { Arn: 'arn', N: 2 } }, { P: { Arn: 'arn', N: 1 } }],
-    ['a member the read lacks', { P: { Arn: { Ref: 'B' }, N: 1 } }, { P: { N: 2 } }, { P: { N: 1 } }],
+    ['a member the read lacks', { P: { Arn: { Ref: 'B' }, N: 1 } }, { P: { N: 2 } }, { P: { Arn: { Ref: 'B' }, N: 1 } }],
+    ['a member with no value', { P: { Arn: { 'Fn::If': ['C', 'a', { Ref: 'AWS::NoValue' }] }, N: 1 } }, { P: { N: 2 } }, { P: { N: 1 } }],
+    ['a name AWS holds under another prefix', { P: { A: { 'Fn::Sub': 'x-${B}' } }, N: 1 }, { P: { A: 'y-b' }, N: 1 }, { P: { A: { 'Fn::Sub': 'x-${B}' } }, N: 1 }],
+    ['a name its reference spells', { P: { A: { 'Fn::Join': ['-', ['x', { Ref: 'B' }, 'z']] } }, N: 1 }, { P: { A: 'x-b-z' }, N: 2 }, { P: { A: 'x-b-z' }, N: 1 }],
+    ['a name AWS holds with another middle', { P: { A: { 'Fn::Sub': '${A}-mid-${B}' } }, N: 1 }, { P: { A: 'a-other-b' }, N: 1 }, { P: { A: { 'Fn::Sub': '${A}-mid-${B}' } }, N: 1 }],
+    ['one source AWS holds in one of two rules', { L: [22, 443].map((Port) => ({ Port, G: { Ref: 'G' } })) },
+      { L: [{ Port: 22, G: 'g' }, { Port: 443, G: 'h' }] }, { L: [22, 443].map((Port) => ({ Port, G: { Ref: 'G' } })) }],
+    ['a tag AWS lacks', { Tags: [{ Key: 'a', Value: { Ref: 'B' } }] }, { Tags: [{ Key: 'b', Value: 'v' }] },
+      { Tags: [{ Key: 'b', Value: 'v' }, { Key: 'a', Value: { Ref: 'B' } }] }],
+    ['names listed in another order', { L: [{ 'Fn::Sub': 'x-${A}' }, { Ref: 'B' }], N: 1 }, { L: ['b', 'x-a'], N: 2 }, { L: ['x-a', 'b'], N: 1 }],
     ['a block the read lacks', { P: { I: { Arn: { Ref: 'B' } } }, N: 1 }, { N: 2 }, { N: 1 }],
-    ['a block the read holds empty', { P: { D: { Arn: { Ref: 'B' } } }, N: 1 }, { P: { D: {} }, N: 2 }, { P: { D: {} }, N: 1 }],
-    ['a nested block the read lacks', { P: { I: { Arn: { Ref: 'B' } }, N: 1 } }, { P: { N: 2 } }, { P: { N: 1 } }],
+    ['a block the read holds empty', { P: { D: { Arn: { Ref: 'B' } } }, N: 1 }, { P: { D: {} }, N: 2 }, { P: { D: { Arn: { Ref: 'B' } } }, N: 1 }],
+    ['a nested block the read lacks', { P: { I: { Arn: { Ref: 'B' } }, N: 1 } }, { P: { N: 2 } }, { P: { I: { Arn: { Ref: 'B' } }, N: 1 } }],
     [
       'one tag',
       { Tags: [{ Key: 'a', Value: { Ref: 'B' } }, { Key: 'b', Value: 'want' }] },
@@ -359,6 +368,13 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       { Statement: [['s', ['a', 'b']], ['r', ['b', 'a']]].map(([Action, AWS]) => ({ Effect: 'Allow', Principal: { AWS }, Action, Resource: '*' })) }, true],
     ['a log group, whose ARN ends in a wildcard', { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: { 'Fn::GetAtt': ['G', 'Arn'] } }] },
       { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: 'arn:aws:logs:us-east-1:123456789012:log-group:g:*' }] }, true],
+    ['a prefix AWS widened', { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: { 'Fn::Sub': '${B.Arn}/team/*' } }] },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: 'arn/*' }] }, false],
+    ['a name AWS widened by one character', { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: { 'Fn::Join': ['', [{ Ref: 'B' }, '/r.csv']] } }] },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: 'arn/r.cs?' }] }, false],
+    ['one of two roles AWS replaced in one statement',
+      { Statement: ['s', 'r'].map((Action) => ({ Effect: 'Allow', Principal: { AWS: [{ Ref: 'A' }, { Ref: 'B' }] }, Action, Resource: '*' })) },
+      { Statement: [['s', ['a', 'b']], ['r', ['a', 'c']]].map(([Action, AWS]) => ({ Effect: 'Allow', Principal: { AWS }, Action, Resource: '*' })) }, false],
     ['one role AWS holds in one of two statements',
       { Statement: ['s', 'r'].map((Action) => ({ Effect: 'Allow', Principal: { AWS: { 'Fn::GetAtt': ['R', 'Arn'] } }, Action, Resource: '*' })) },
       { Statement: [['s', 'arn'], ['r', '*']].map(([Action, AWS]) => ({ Effect: 'Allow', Principal: { AWS }, Action, Resource: '*' })) }, false],
@@ -404,6 +420,19 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     });
     if (takesAws === 'reports') expect(JSON.stringify(out.baseline)).not.toContain('SourceArn');
     else expect(out.baseline[key]).toEqual(takesAws ? live : declared);
+  });
+
+  it('pairs a long list of bare references', async () => {
+    const read = { L: Array.from({ length: 400 }, (_, i) => `g${i}`) };
+    const started = performance.now();
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ L: read.L.map((_, i) => ({ Ref: `G${i}` })) }),
+      read,
+      provider: provider(() => read),
+    });
+    expect(out.baseline).toEqual(read);
+    expect(performance.now() - started).toBeLessThan(4000);
   });
 
   it('pairs a long list of alike items without repeating the work per item', async () => {
