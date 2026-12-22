@@ -8,7 +8,7 @@ import {
   collectAutoScalingTargets,
   type DynamoDBScalableDimension,
 } from './capacity.js';
-import { leaveUnsettled, settleItems } from './projection.js';
+import { leaveUnsettled, settleItems, wasLeft } from './projection.js';
 
 export interface RegionalTarget {
   region: string;
@@ -37,8 +37,11 @@ export function leaveUnlistedSwitch(
   starts: readonly number[],
   maskSecrets: SecretMasker
 ): void {
-  for (const units of starts) {
-    leaveUnsettled('BillingMode', `BillingMode.ScalableTargets.${region}.Start.${String(units)}`, [
+  leaveUnsettled('BillingMode');
+  for (const units of starts.map(String)) {
+    // The record masks a secret in a value, never in a path.
+    if (maskSecrets(units) !== units) continue;
+    leaveUnsettled('BillingMode', `BillingMode.ScalableTargets.${region}.Start.${units}`, [
       recordedName(indexName, maskSecrets),
     ]);
   }
@@ -65,13 +68,27 @@ function recordedName(indexName: string | undefined, maskSecrets: SecretMasker):
   return indexName === undefined ? TABLE : maskSecrets(indexName);
 }
 
+/** After the Delete of a replica: whatever ends this early, its targets are still to be removed. */
+export async function removeReplicaTargets(
+  region: string,
+  run: () => Promise<void>
+): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    leaveRemovedReplicaTargets(region);
+    throw error;
+  }
+}
+
 export function leaveRemovedReplicaTargets(region: string): void {
   leaveUnsettled('Replicas', `Replicas.ScalableTargets.${region}.All`, [TABLE]);
 }
 
 /**
- * Applies one target. One that AWS refused, or that a stop cut between its two writes, is left by
- * name: a target without its policy reads as unscaled, so a later template would forget it.
+ * Applies one target. A removal that did not finish, and a target registered without its policy,
+ * are left by name: the latter reads as unscaled, so a later template would forget it. A refused
+ * registration is not: a target there may be the user's.
  */
 export async function applyRegionalTarget(
   provider: DynamoDBGlobalTableProvider,
@@ -84,12 +101,17 @@ export async function applyRegionalTarget(
 ): Promise<
   Exclude<Awaited<ReturnType<typeof applyAutoScalingDiff>>, 'refused' | void> | undefined
 > {
+  const progress = { stripped: false, registered: false };
   const leave = (): void => {
     const key = scalingPropertyKey(target);
     const side = target.dimension.includes('Write') ? 'Write' : 'Read';
-    leaveUnsettled(key, `${key}.ScalableTargets.${target.region}.${side}`, [
-      recordedName(target.indexName, maskSecrets),
-    ]);
+    const path = `${key}.ScalableTargets.${target.region}.${side}`;
+    const name = recordedName(target.indexName, maskSecrets);
+    if (settings === undefined || progress.registered || wasLeft(path, name)) {
+      leaveUnsettled(key, path, [name]);
+    } else {
+      leaveUnsettled(key);
+    }
   };
   try {
     const outcome = await provider.applyAutoScalingDiff(
@@ -100,7 +122,8 @@ export async function applyRegionalTarget(
       client,
       target.indexName,
       undefined,
-      maskSecrets
+      maskSecrets,
+      progress
     );
     if (outcome === 'refused') {
       leave();
@@ -140,10 +163,12 @@ export async function retryLeftTargets(
     const live = region === currentRegion || liveRegions.has(region);
     if (side === 'All') {
       if (!live) {
-        await provider.deregisterRemovedReplicaScalableTargets(physicalId, region, {
-          maskSecrets,
-          retry: true,
-        });
+        await removeReplicaTargets(region, () =>
+          provider.deregisterRemovedReplicaScalableTargets(physicalId, region, {
+            maskSecrets,
+            retry: true,
+          })
+        );
       }
       continue;
     }

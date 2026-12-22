@@ -441,6 +441,9 @@ export async function settleRegionalTargets(
   };
   try {
     const here = mode === 'switched' || mode === 'on-demand' || args.retry;
+    // CloudFormation removes a hand-made target of a removed index in this region too.
+    const byHand = here ? [] : removed.filter((target) => !declaredIn(currentRegion, target));
+    for (const target of byHand) await put(currentRegion, target, undefined);
     for (const region of here ? [currentRegion, ...elsewhere] : elsewhere) {
       await settleRegion(region);
     }

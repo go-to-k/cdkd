@@ -189,6 +189,8 @@ export const unsettledScope = new AsyncLocalStorage<{
   unsettled: ReadonlySet<string>;
   attempted?: (path: string, items: readonly string[]) => void;
   left?: { names: Set<string>; items: Map<string, Set<string>> };
+  /** The items an earlier update left, which this one was given. */
+  given?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
 }>();
 
 export const REGION_SEGMENT = /^[a-z]{2}(-[a-z]+)+-\d+$/;
@@ -220,6 +222,10 @@ export function leaveUnsettled(key: string, path?: string, items: readonly strin
 export function settleItems(path: string): void {
   const items = unsettledScope.getStore()?.left?.items;
   if (items !== undefined && !items.has(path)) items.set(path, new Set());
+}
+
+export function wasLeft(path: string, item: string): boolean {
+  return unsettledScope.getStore()?.given?.get(path)?.has(item) === true;
 }
 
 export function isUnsettled(key: string): boolean {

@@ -64,6 +64,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
   itemsNotReported,
+  owedMarks,
   unsettledContextOf,
   unsettledItemsOf,
   recordedUnsettledValues,
@@ -616,6 +617,7 @@ export async function replayFailedOperationsUnbound(
             mask,
             false
           );
+          const owed = owedMarks();
           const revertFailedResult = await inOriginalPrefix(() =>
             updateWithRollbackRetry(
               provider,
@@ -630,6 +632,7 @@ export async function replayFailedOperationsUnbound(
                   maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
                   expectedRegion: ctx.region,
                   replayingState: true,
+                  markAttempted: owed.markAttempted,
                   recordedAttributes: current.attributes,
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
@@ -649,7 +652,10 @@ export async function replayFailedOperationsUnbound(
               mask,
               ctx.logOnlyNeedlesFor?.(op.logicalId)
             )
-          );
+          ).catch((error: unknown) => {
+            stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
+            throw error;
+          });
           // NoEcho needles from returned attributes must be recorded before the redaction below.
           if (revertFailedResult)
             recordNoEchoAttributeValues(revertFailedResult, secrets, desiredProps);

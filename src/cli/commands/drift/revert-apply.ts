@@ -34,8 +34,8 @@ import {
   unsettledPropertiesOf,
   unsettledItemsOf,
   leftUnsettledItemsOf,
-  isOwedPath,
   owedItemsOf,
+  owedMarks,
   unsettledItemsTopKey,
   withLeftUnsettled,
   withUnsettledItems,
@@ -100,7 +100,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     [...unsettledPropertiesOf(stateResource)].filter((n) => !keptMarks.includes(n))
   );
   // A failed revert is asked for no other mark: a later --revert reads the rest from AWS.
-  const owedByFailure = new Map<string, ReadonlySet<string>>();
+  const owedByFailure = owedMarks();
   try {
     const revertPrevious = await settleUnsettledPrevious({
       provider,
@@ -220,9 +220,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           // key's region, which ambient clients may not match.
           {
             desiredFromAwsReadback: true,
-            markAttempted: (path, items) => {
-              if (isOwedPath(path)) owedByFailure.set(path, new Set(items));
-            },
+            markAttempted: owedByFailure.markAttempted,
             declaredEmptyProperties: declaredEmptyProperties(stateResource.properties),
             declaredTrueProperties: declaredTrueProperties(stateResource.properties),
             declaredSetProperties: declaredSetProperties(stateResource.properties),
@@ -415,13 +413,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     });
     recordReturnedIdentity(args, updateResult, 'reverted');
   } catch (err) {
-    if (owedByFailure.size > 0) {
-      const names = [...owedByFailure.keys()].map(unsettledItemsTopKey);
-      settledByRevert.set(
-        outcome.logicalId,
-        withUnsettledItems(withUnsettledProperties(stateResource, names), owedByFailure)
-      );
-    }
+    const kept = owedByFailure.keptOn(stateResource);
+    if (kept !== stateResource) settledByRevert.set(outcome.logicalId, kept);
     if (err instanceof ResourceUpdateNotSupportedError) {
       tally.totalUnsupported++;
       // Only revert-owned refusals word a revert remedy; others name deploy-only remedies

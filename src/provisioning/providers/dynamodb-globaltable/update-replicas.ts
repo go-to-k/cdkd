@@ -8,6 +8,7 @@ import {
   readReplicationMode,
   replicationModeUpdate,
   replicationModeCorrection,
+  localReplicaEntry,
   readReplicaTableClass,
   tableClassToSend,
 } from './replica-shape.js';
@@ -24,7 +25,8 @@ import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
 import type { UpdatePhaseTableResult } from './update-table.js';
 import { indexNamesOf } from './scalable-target-regions.js';
-import { applyRegionalTarget } from './scaling-leftovers.js';
+import { applyRegionalTarget, removeReplicaTargets } from './scaling-leftovers.js';
+import { recordedPreviousOf } from '../../cloud-control/unapplied-update.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export type UpdatePhaseReplicasResult = Awaited<ReturnType<typeof updatePhaseReplicas>>;
@@ -149,11 +151,20 @@ export async function updatePhaseReplicas(
         ReplicaUpdates: [{ Delete: { RegionName: region } }],
       })
     );
-    await this.waitForReplicaGone(physicalId, region, logicalId, undefined, undefined, maskSecrets);
-    // go-to-k/cdkd#5581: the targets DynamoDB registered for this replica
-    // (its write dimension included) outlive it; drop them once its table
-    // is past the point of return.
-    await this.deregisterRemovedReplicaScalableTargets(physicalId, region, { maskSecrets });
+    await removeReplicaTargets(region, async () => {
+      await this.waitForReplicaGone(
+        physicalId,
+        region,
+        logicalId,
+        undefined,
+        undefined,
+        maskSecrets
+      );
+      // go-to-k/cdkd#5581: the targets DynamoDB registered for this replica
+      // (its write dimension included) outlive it; drop them once its table
+      // is past the point of return.
+      await this.deregisterRemovedReplicaScalableTargets(physicalId, region, { maskSecrets });
+    });
   }
   for (const replica of replicaDiff.added) {
     const region = replica['Region'] as string | undefined;
@@ -289,7 +300,11 @@ export async function updatePhaseReplicas(
     const updateAction: UpdateReplicationGroupMemberAction = { RegionName: region };
     // Same CFn -> SDK per-replica GSI throughput translation as the
     // create-side `addReplica` (Issue #1387).
-    const existing = withIndexesIn(replica, existsFor(replica, oldReplica));
+    const existing = withIndexesIn(
+      replica,
+      // Unsettled, the previous side is AWS's, which no longer shows the index.
+      existsFor(replica, localReplicaEntry(recordedPreviousOf(previousProperties, context), region))
+    );
     const replicaIndexes = toSdkReplicaGlobalSecondaryIndexes(
       existing['GlobalSecondaryIndexes'],
       newBilling,
@@ -424,7 +439,8 @@ export async function updatePhaseReplicas(
     currentRegion,
     previousProperties,
     properties,
-    addedReplicaRegions,
+    // A table of this name in an unlisted region is not this table's replica.
+    new Set([...addedReplicaRegions, ...unlistedRegions]),
     context?.desiredFromAwsReadback === true,
     warn,
     maskSecrets
@@ -503,7 +519,8 @@ export async function updatePhaseReplicas(
         ? 'replay'
         : 'template',
     warn,
-    maskSecrets
+    maskSecrets,
+    unlistedRegions
   );
   return { addedReplicaRegions, replicaKeepOnRemoval };
 }

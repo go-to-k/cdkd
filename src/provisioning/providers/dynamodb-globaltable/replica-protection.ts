@@ -444,7 +444,8 @@ export async function convergeReplicaDisassociationProtection(
   previousProperties: Record<string, unknown> | undefined,
   origin: 'template' | 'replay' | 'readback',
   warn: (message: string) => void,
-  maskSecrets: SecretMasker
+  maskSecrets: SecretMasker,
+  unlistedRegions: readonly string[] = []
 ): Promise<void> {
   const desired = Array.isArray(properties['Replicas'])
     ? (properties['Replicas'] as unknown[])
@@ -459,7 +460,7 @@ export async function convergeReplicaDisassociationProtection(
   for (const entry of desired) {
     const replica = asRecord(entry);
     const region = replica?.['Region'];
-    if (typeof region !== 'string' || region === '') continue;
+    if (typeof region !== 'string' || region === '' || unlistedRegions.includes(region)) continue;
     const declared = readReplicaDisassociationProtection(replica);
     const previous =
       previousProperties === undefined

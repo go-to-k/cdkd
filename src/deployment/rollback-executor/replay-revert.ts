@@ -70,6 +70,7 @@ import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from './replaced-survivor.js
 import { convertDeleteBag } from '../scalar-coerce.js';
 import {
   itemsNotReported,
+  owedMarks,
   recordedUnsettledValues,
   unsettledContextOf,
 } from '../../state/unsettled-properties.js';
@@ -533,6 +534,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     revertVia === 'cc-api' && current.provisionedBy !== 'cc-api'
       ? await ccIdentifierFromSdkRecord(current)
       : current.physicalId;
+  const owed = owedMarks();
   const revertResult = await inOriginalPrefix(() =>
     updateWithRollbackRetry(
       provider,
@@ -551,6 +553,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           maskStackSecretNames: replayStackMask(s),
           expectedRegion: ctx.region,
           replayingState: true,
+          markAttempted: owed.markAttempted,
           restoredObservedProperties: restored.observedProperties,
           ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
           recordedAttributes: current.attributes,
@@ -574,7 +577,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       mask,
       ctx.logOnlyNeedlesFor?.(op.logicalId)
     )
-  );
+  ).catch((error: unknown) => {
+    stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
+    throw error;
+  });
   // `NoEcho` returned attributes must become needles BEFORE the redaction below, or they persist
   // in the clear.
   if (revertResult) recordNoEchoAttributeValues(revertResult, secrets, desiredProps);

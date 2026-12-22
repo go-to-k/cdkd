@@ -68,7 +68,7 @@ import { withResourceDeadline } from '../../../src/deployment/resource-deadline.
 import { recordAfterRollbackUpdate } from '../../../src/deployment/rollback-executor/replay-retry.js';
 import { unsettledContextOf, unsettledItemsOf } from '../../../src/state/unsettled-properties.js';
 import { recordedStarts } from '../../../src/provisioning/providers/dynamodb-globaltable/scaling-leftovers.js';
-import type { ResourceUpdateResult, UpdateContext } from '../../../src/types/resource.js';
+import type { ResourceUpdateResult, SecretMasker, UpdateContext } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 type Rec = Record<string, unknown>;
@@ -421,6 +421,22 @@ describe('a replica deleted by hand (#8889)', () => {
     ).toEqual([]);
   });
 
+  it.each([
+    ['DeletionProtectionEnabled', false],
+    ['DisassociationProtectionEnabled', true],
+  ])('an unchanged %s is not sent to another table of that name', async (member, value) => {
+    const answer = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (command: { input: Rec }, region: string) =>
+      region === WEST && command.constructor.name === 'DescribeTableCommand'
+        ? { Table: { TableName: TABLE, TableStatus: 'ACTIVE', [member]: !value } }
+        : answer(command, region)
+    );
+    const had = template({ ...fixed(9), [member]: value });
+    await update({ ...had, [WRITE]: { WriteCapacityAutoScalingSettings: auto(3, 8) } }, had);
+    const west = mockSend.mock.calls.filter(([, region]) => region === WEST);
+    expect(west.map(([command]) => command.constructor.name)).not.toContain('UpdateTableCommand');
+  });
+
   it('a rollback warns, leaves that region alone and does the rest', async () => {
     const wide = { [WRITE]: { WriteCapacityAutoScalingSettings: auto(3, 8) } };
     await update(template(fixed(8), { east: fixed(6), west: fixed(5) }, wide), template(fixed(9)), {
@@ -528,6 +544,13 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     arrange();
     const result = await update(desired, previous);
     expect(result.leftUnsettled).toBeUndefined();
+  });
+
+  it('a removed index takes a target made by hand with it in every region', async () => {
+    twoRegions(GSI);
+    for (const region of [EAST, WEST]) aws.targets.set(`${region} gsi Read`, '7-50');
+    await update(template(fixed(9)), template(fixed(9), { east: fixed(7), west: fixed(7) }));
+    expect([...aws.targets.keys()].filter((key) => key.includes('gsi'))).toEqual([]);
   });
 
   it('the next update keeps a target the template declares again', async () => {
@@ -660,6 +683,17 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     expect(aws.targets.get(`${WEST} table Read`)).toBe('5-40000');
   });
 
+  it('a secret starting read is never written into a path', async () => {
+    twoRegions();
+    refuse = (call) => (call === `DescribeScalableTargets ${WEST}` ? denied() : undefined);
+    const provisioned = template(fixed(9));
+    const result = await update({ ...provisioned, BillingMode: 'PAY_PER_REQUEST' }, provisioned, {
+      maskSecrets: ((text: string) => (text === '7' ? '***' : text)) as SecretMasker,
+    });
+    expect(result.leftUnsettled).toEqual(['BillingMode']);
+    expect(JSON.stringify(result.leftUnsettledItems ?? {})).not.toContain('Start');
+  });
+
   it('an index name of 255 characters keeps its starting read', () => {
     const name = 'i'.repeat(255);
     const path = 'BillingMode.ScalableTargets.us-west-2.Start.7';
@@ -679,6 +713,45 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     refuse = () => undefined;
     await update(template(fixed(9)), template(fixed(9)), nextContext(desired, second));
     expect(aws.targets.has(`${WEST} table Read`)).toBe(false);
+  });
+
+  it("a target of the user is kept after cdkd's own registration was refused", async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Read`, '2-4');
+    refuse = (call) => (call === `RegisterScalableTarget ${WEST} table Read` ? denied() : undefined);
+    const wanted = template(scaled(5, 10));
+    const first = await update(wanted, template(fixed(9)));
+    expect(first.leftUnsettled).toEqual(['Replicas']);
+    refuse = () => undefined;
+    await update(template(fixed(9)), template(fixed(9)), nextContext(wanted, first));
+    expect(aws.targets.get(`${WEST} table Read`)).toBe('2-4');
+  });
+
+  it('a retry in the same run finishes a removal whose update failed later', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Write`, '3-6');
+    refuse = (call) => (call.startsWith('DescribeScalableTargets') ? denied() : undefined);
+    const answer = mockSend.getMockImplementation()!;
+    let failing = true;
+    mockSend.mockImplementation(async (command: { input: Rec }, region: string) => {
+      if (failing && command.constructor.name === 'UpdateTimeToLiveCommand') throw denied();
+      return answer(command, region);
+    });
+    const provider = new DynamoDBGlobalTableProvider();
+    const attempt = () =>
+      provider.update(
+        'T',
+        TABLE,
+        GLOBAL,
+        { ...template(), TimeToLiveSpecification: { AttributeName: 'ttl', Enabled: true } },
+        template(fixed(9))
+      );
+    await expect(attempt()).rejects.toThrow();
+    expect(aws.targets.has(`${WEST} table Write`)).toBe(true);
+    failing = false;
+    refuse = () => undefined;
+    await attempt();
+    expect(aws.targets.has(`${WEST} table Write`)).toBe(false);
   });
 
   it('a target without its policy is removed when the template then drops the scaling', async () => {
@@ -784,6 +857,24 @@ describe('a stop between the two writes of one target', () => {
     expect(attempted.get('Replicas.ScalableTargets.us-west-2.Read')).toEqual(['-']);
     expect(sent).toContain(`${first} ${WEST} table Read`);
     expect(sent).not.toContain(`${second} ${WEST} table Read`);
+  });
+
+  it('Ctrl-C between the two writes of a removed replica leaves its targets for later', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Write`, '3-6');
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    process.on('SIGINT', keep);
+    refuse = (call) => {
+      if (call === `DeleteScalingPolicy ${WEST} table Write`) process.emit('SIGINT');
+      return undefined;
+    };
+    const attempted = new Map<string, readonly string[]>();
+    await expect(
+      update(template(), template(fixed(9)), {
+        markAttempted: (path, items) => attempted.set(path, items),
+      })
+    ).rejects.toThrow();
+    expect(attempted.get('Replicas.ScalableTargets.us-west-2.All')).toEqual(['-']);
   });
 
   it('a Ctrl-C from before the target keeps its two writes together', async () => {

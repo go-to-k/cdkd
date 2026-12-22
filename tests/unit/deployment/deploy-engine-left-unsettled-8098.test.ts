@@ -302,6 +302,21 @@ describe('`cdkd rollback` over the persisted record (go-to-k/cdkd#8098)', () => 
     expect(update).toHaveBeenCalledOnce();
   });
 
+  it('a revert that fails keeps the targets AWS refused before the failure', async () => {
+    const path = 'Schedule.ScalableTargets.us-west-2.Write';
+    const update = vi.fn(async (...args: unknown[]) => {
+      const context = args[5] as UpdateContext;
+      context.markAttempted?.('Schedule', ['added']);
+      context.markAttempted?.(path, ['a']);
+      throw new Error('AccessDenied');
+    });
+    const state = { Mw: recordOf({ unsettledProperties: ['Duration'] }) };
+    await replayRollback([op], state, 'stack', ctxWith(update));
+    expect(update).toHaveBeenCalled();
+    expect([...(state.Mw.unsettledProperties ?? [])].sort()).toEqual(['Duration', 'Schedule']);
+    expect(state.Mw.unsettledItems).toEqual({ [path]: ['a'] });
+  });
+
   it('a path the revert reports finished is dropped while AWS still shows its key unproven', async () => {
     const path = 'Schedule.ScalableTargets.us-west-2.Write';
     const update = vi.fn(async () => ({

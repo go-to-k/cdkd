@@ -241,6 +241,7 @@ export async function applyAutoScalingDiff(
             ...(autoScalingRetryDelays.sleep ? { sleep: autoScalingRetryDelays.sleep } : {}),
           }
         );
+        if (progress) progress.registered = true;
       } catch (err) {
         // A user abort is not an AWS failure (issue #2053 review). Swallowing it
         // printed up to two "Could not ... Run: aws application-autoscaling ..."

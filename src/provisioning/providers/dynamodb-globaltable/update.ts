@@ -98,8 +98,17 @@ export async function update(
   resourceType: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  context?: UpdateContext
+  givenContext?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  // A retry or a rollback of a failed update finds the replica gone, and only this still says why.
+  const owed = this.owedByFailedUpdate.get(physicalId);
+  this.owedByFailedUpdate.delete(physicalId);
+  const context: UpdateContext | undefined = owed
+    ? {
+        ...givenContext,
+        unsettledItems: new Map([...(givenContext?.unsettledItems ?? []), ...owed]),
+      }
+    : givenContext;
   const replicaRegions = new Set<string>([
     ...declaredReplicaRegions(properties),
     ...declaredReplicaRegions(previousProperties),
@@ -116,6 +125,7 @@ export async function update(
       unsettled: context?.unsettledProperties ?? new Set(),
       attempted: (path, items) => context?.markAttempted?.(path, items),
       left,
+      given: context?.unsettledItems,
     },
     async () => {
       const update = warnImmutablesKeptOnRevert(
@@ -136,6 +146,7 @@ export async function update(
       );
       const result = await update.catch((error: unknown) => {
         // The failed record keeps marks only, and a retry's AWS-side baseline shows none of these.
+        if (left.items.size > 0) this.owedByFailedUpdate.set(physicalId, left.items);
         for (const [path, items] of left.items) {
           context?.markUnsettled?.(unsettledItemsTopKey(path));
           context?.markAttempted?.(path, [...items]);

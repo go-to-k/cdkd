@@ -139,11 +139,30 @@ export function withLeftUnsettled(
 const OWED_PATH = /^\w+\.ScalableTargets\./;
 
 export function owedItemsOf(record: unknown): ReadonlyMap<string, ReadonlySet<string>> {
-  return new Map([...unsettledItemsOf(record)].filter(([path]) => isOwedPath(path)));
+  return new Map([...unsettledItemsOf(record)].filter(([path]) => OWED_PATH.test(path)));
 }
 
-export function isOwedPath(path: string): boolean {
-  return OWED_PATH.test(path);
+/**
+ * Collects what a failing `update()` still owes, for the callers whose failure keeps no other mark:
+ * a drift revert and a rollback. The last attempt speaks for each path.
+ */
+export function owedMarks(): {
+  markAttempted: (path: string, items: readonly string[]) => void;
+  keptOn: (record: ResourceState) => ResourceState;
+} {
+  const owed = new Map<string, ReadonlySet<string>>();
+  return {
+    markAttempted: (path, items) => {
+      if (OWED_PATH.test(path)) owed.set(path, new Set(items));
+    },
+    keptOn: (record) =>
+      owed.size === 0
+        ? record
+        : withUnsettledItems(
+            withUnsettledProperties(record, [...owed.keys()].map(unsettledItemsTopKey)),
+            owed
+          ),
+  };
 }
 
 /** `items` without the paths `result` reports; see {@link withoutReportedItems}. */
