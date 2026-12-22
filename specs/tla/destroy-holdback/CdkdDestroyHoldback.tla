@@ -18,12 +18,12 @@
      Walk(r)       one resource's delete, dispatched once every resource
                    that depends on it has settled (the delete graph's order).
      blocked       the blockedBy map: a blocked resource is never sent a
-                   delete and keeps its record (delete-resource.ts:147).
+                   delete and keeps its record (delete-resource.ts:131).
      Block         blockDependenciesOf over the blocking graph's transitive
-                   dependencies (under-lock.ts:483), called from the failure
-                   arms (delete-resource.ts:826, :850) and, with HoldOnRetry,
+                   dependencies (under-lock.ts:314), called from the failure
+                   arms (delete-resource.ts:558, :566) and, with HoldOnRetry,
                    from the skip arm when the outcome carries
-                   retryNeedsDependencies (delete-resource.ts:675).
+                   retryNeedsDependencies (delete-resource.ts:476).
      outcome       what the provider answers, fixed per resource: deleted;
                    failed; a skip whose retry needs the dependencies (the
                    custom-resource handler arms, delete.ts:324, :370, and

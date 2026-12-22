@@ -160,7 +160,7 @@ async function replay(trace: Trace): Promise<void> {
   expect(registeredForceQuitFlushCount()).toBe(0);
   ctl.s = s;
   // S10w (Window = TRUE): every create awaits between its record and its
-  // completion (create.ts:448), the harness's held window.
+  // completion (create.ts:347), the harness's held window.
   const window = trace.config.endsWith('S10w');
   ctl.windows = new Set(window ? [lid(0), lid(1), lid(2)] : []);
   const o: Observed = { returned: new Set(), deleted: new Set(), saves: [], segments: [], hardSaveFailures: 0, saveCalls: 0 };

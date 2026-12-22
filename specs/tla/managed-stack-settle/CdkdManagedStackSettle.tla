@@ -17,22 +17,22 @@
    Code map:
      Success   create.ts:184 confirmManagedStackAfterCreate, after the
                handler's SUCCESS and before the resource is returned.  The
-               same call sits in wait.ts:475 resumeCreatedResource (the #3252
+               same call sits in wait.ts:286 resumeCreatedResource (the #3252
                resume of an earlier run's SUCCESS), which Elastic Beanstalk
                never reaches: a resume needs an AWS-minted identifier, and an
                environment's is the name the create sent
-     Locate    managed-stack-settle.ts:371 the stack name; a read cdkd
+     Locate    managed-stack-settle.ts:294 the stack name; a read cdkd
                cannot make (AccessDenied, gone) is accepted with a warning,
-               managed-stack-settle.ts:373
-     Read      managed-stack-settle.ts:397 no read once the resource
+               managed-stack-settle.ts:296
+     Read      managed-stack-settle.ts:317 no read once the resource
                deadline passed (accepted with a warning);
-               managed-stack-settle.ts:414 settled accepts;
-               managed-stack-settle.ts:419 failed throws a FAILED create
-               carrying the identifier (:431), whose catch,
+               managed-stack-settle.ts:334 settled accepts;
+               managed-stack-settle.ts:339 failed throws a FAILED create
+               carrying the identifier (:350), whose catch,
                create.ts:254 cleanupFailedCreateRemnant, deletes the resource
-     Wait      managed-stack-settle.ts:445 the bound (WaitBudget polls),
-               :449 one poll between reads; at the bound, or on a Ctrl-C
-               (:454), the create is accepted with a warning
+     Wait      managed-stack-settle.ts:364 the bound (WaitBudget polls),
+               :368 one poll between reads; at the bound, or on a Ctrl-C
+               (:373), the create is accepted with a warning
 
    AWS traits (per run):
      pc        ticks the stack stays in progress (0..Bound)
