@@ -70,6 +70,8 @@ import {
   type NoEchoCoordinate,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { resourcesWithoutRedactedSiblingMembers } from '../secret-redaction/redacted-sibling-baselines.js';
+import { redactedSiblingsAmong } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 
 /**
  * `fingerprintNoEchoValues` and `provenanceCapture` are getters because deploy() reassigns both
@@ -486,6 +488,16 @@ export function pruneMembersSiblingsStoppedWriting(
       ...record,
       observedProperties: carryRedactionMarks(observed, pruned),
     };
+    changed++;
+  }
+  // A capture can hold the member of a redacted sibling this deploy then deleted.
+  const healed = resourcesWithoutRedactedSiblingMembers(
+    next,
+    redactedSiblingsAmong(Object.entries(previous))
+  );
+  for (const [logicalId, record] of Object.entries(healed)) {
+    if (record === next[logicalId]) continue;
+    next[logicalId] = record;
     changed++;
   }
   return changed;

@@ -32,7 +32,7 @@ const LIST_KEY: Readonly<Record<SgDirection, 'SecurityGroupIngress' | 'SecurityG
   egress: 'SecurityGroupEgress',
 };
 
-const PEER_KEYS: Readonly<Record<SgDirection, readonly string[]>> = {
+export const SG_PEER_KEYS: Readonly<Record<SgDirection, readonly string[]>> = {
   ingress: [
     'CidrIp',
     'CidrIpv6',
@@ -49,7 +49,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 export function sgRuleOwnershipIdentity(rule: unknown, direction: SgDirection): string | undefined {
   if (!isPlainRecord(rule)) return undefined;
-  const keys = ['IpProtocol', 'FromPort', 'ToPort', ...PEER_KEYS[direction]];
+  const keys = ['IpProtocol', 'FromPort', 'ToPort', ...SG_PEER_KEYS[direction]];
   if (keys.some((key) => isRedactedRecordedValue(rule[key]))) return undefined;
   const from = cfnIngressPortValue(rule['FromPort']);
   const to = cfnIngressPortValue(rule['ToPort']);
@@ -58,7 +58,7 @@ export function sgRuleOwnershipIdentity(rule: unknown, direction: SgDirection): 
     sgProtocolKey(rule['IpProtocol']),
     from,
     to,
-    ...PEER_KEYS[direction].map((key) =>
+    ...SG_PEER_KEYS[direction].map((key) =>
       key.startsWith('Cidr') ? sgCidrKey(rule[key] ?? null) : scalarText(rule[key] ?? null)
     ),
   ]);

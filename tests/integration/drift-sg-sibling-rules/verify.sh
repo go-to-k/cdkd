@@ -25,11 +25,14 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 
 cd "$(dirname "$0")"
 . ../revert-identity.sh
+# shellcheck source=../s3-versions.sh
+. ../s3-versions.sh
 REVERT_DIR=""
 
 STACK="CdkdDriftSgSiblingRulesExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 # An inherited CDKD_TEST_UPDATE would deploy phase 3's change early.
 unset CDKD_TEST_UPDATE
 DRIFT_LOG=""
@@ -37,6 +40,9 @@ PLANT_FILE=""
 GROUP_A=""
 GROUP_B=""
 GROUP_C=""
+GROUP_D=""
+RULE_SECRET=""
+RULE_CIDR=""
 VPC_ID=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -57,6 +63,11 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" >/dev/null 2>&1
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
+  fi
+  if [ -n "${RULE_SECRET:-}" ]; then
+    aws secretsmanager delete-secret --secret-id "${RULE_SECRET}" --region "${REGION}" \
+      --force-delete-without-recovery >/dev/null 2>&1
   fi
   set -eu
 }
@@ -83,6 +94,20 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 REVERT_DIR="$(mktemp -d)"
+
+echo "==> Creating the secret SgD's separate rules take their address from (go-to-k/cdkd#8931)"
+RULE_CIDR="10.$((RANDOM % 200 + 20)).$((RANDOM % 250 + 1)).$((RANDOM % 250 + 1))/32"
+RULE_SECRET="cdkd-drift-sg-sibling-rules-$$-${RANDOM}"
+aws secretsmanager create-secret --name "${RULE_SECRET}" --region "${REGION}" \
+  --secret-string "${RULE_CIDR}" >/dev/null
+export CDKD_TEST_RULE_SECRET="${RULE_SECRET}"
+withhold() { sed "s|${RULE_CIDR}|<withheld>|g"; }
+assert_no_value() { # usage: assert_no_value <label> <text>; never prints the value
+  if grep -qF -- "${RULE_CIDR}" <<<"$2"; then
+    echo "FAIL: $1 holds the secret address of SgD's separate rules (#8931)" >&2
+    exit 1
+  fi
+}
 
 ports() { # usage: ports <group-id> IpPermissions|IpPermissionsEgress
   local out
@@ -118,7 +143,8 @@ run_drift() { # usage: run_drift [extra drift flags...] -> sets DRIFT_RC; output
     >"${DRIFT_LOG}" 2>&1
   DRIFT_RC=$?
   set -e
-  sed 's/^/    | /' "${DRIFT_LOG}"
+  sed 's/^/    | /' "${DRIFT_LOG}" | withhold
+  assert_no_value "the cdkd drift output" "$(cat "${DRIFT_LOG}")"
 }
 expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
   if [ "${DRIFT_RC}" != "$1" ]; then
@@ -128,15 +154,17 @@ expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
 }
 
 echo "==> Phase 1: deploy"
-node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes | withhold
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 GROUP_A="$(jq -r '.outputs.GroupA // empty' <<<"${STATE_JSON}")"
 GROUP_B="$(jq -r '.outputs.GroupB // empty' <<<"${STATE_JSON}")"
 GROUP_C="$(jq -r '.outputs.GroupC // empty' <<<"${STATE_JSON}")"
+GROUP_D="$(jq -r '.outputs.GroupD // empty' <<<"${STATE_JSON}")"
 VPC_ID="$(jq -r '.outputs.VpcId // empty' <<<"${STATE_JSON}")"
 case "${GROUP_A}" in sg-?*) ;; *) echo "FAIL: GroupA output is not a group id: '${GROUP_A}'" >&2; exit 1 ;; esac
 case "${GROUP_B}" in sg-?*) ;; *) echo "FAIL: GroupB output is not a group id: '${GROUP_B}'" >&2; exit 1 ;; esac
 case "${GROUP_C}" in sg-?*) ;; *) echo "FAIL: GroupC output is not a group id: '${GROUP_C}'" >&2; exit 1 ;; esac
+case "${GROUP_D}" in sg-?*) ;; *) echo "FAIL: GroupD output is not a group id: '${GROUP_D}'" >&2; exit 1 ;; esac
 case "${VPC_ID}" in vpc-?*) ;; *) echo "FAIL: VpcId output is not a VPC id: '${VPC_ID}'" >&2; exit 1 ;; esac
 read_ports
 expect_ports "SgA ingress" "${A_IN}" "443 5432"
@@ -156,7 +184,7 @@ set +e
 REDEPLOY_LOG="$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"
 REDEPLOY_RC=$?
 set -e
-printf '%s\n' "${REDEPLOY_LOG}" | sed 's/^/    | /'
+printf '%s\n' "${REDEPLOY_LOG}" | sed 's/^/    | /' | withhold
 if [ "${REDEPLOY_RC}" != 0 ]; then
   echo "FAIL: the no-change redeploy exited ${REDEPLOY_RC}" >&2
   exit 1
@@ -189,9 +217,70 @@ echo "==> Phase 2: cdkd drift on the fresh stack reports no drift"
 run_drift
 expect_drift_rc 0 "Phase 2"
 
+echo "==> Phase 2b: SgD's separate rules hold a secret address (go-to-k/cdkd#8931)"
+assert_secret_rules_live() { # usage: assert_secret_rules_live <label>
+  local key live
+  for key in IpPermissions IpPermissionsEgress; do
+    live="$(aws ec2 describe-security-groups --group-ids "${GROUP_D}" --region "${REGION}" \
+      --query "SecurityGroups[0].${key}" --output json)" || return 1
+    grep -qF -- "${RULE_CIDR}" <<<"${live}" \
+      || { echo "FAIL: $1: SgD's ${key} does not hold its separate rule's address" >&2; exit 1; }
+  done
+  echo "    ok: both separate rules are live on SgD ($1)"
+}
+assert_state_clean() { # usage: assert_state_clean <label>; sets STATE_JSON
+  STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+  jq -e '.resources | length > 0' <<<"${STATE_JSON}" >/dev/null \
+    || { echo "FAIL: $1: the state object could not be read" >&2; exit 1; }
+  assert_no_value "the state object $1" "${STATE_JSON}"
+  echo "    ok: the state object does not hold the address $1"
+}
+refresh_observed() {
+  node "${LOCAL_DIST}" state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes 2>&1 | withhold
+}
+assert_secret_rules_live "after the deploy"
+assert_state_clean "after the deploy"
+refresh_observed
+assert_state_clean "after refresh-observed"
+run_drift
+expect_drift_rc 0 "Phase 2b (refreshed)"
+
+echo "==> Phase 2b: a baseline an older cdkd wrote with the address is not printed, and is healed"
+PLANT_FILE="$(mktemp)"
+jq --arg g "${GROUP_D}" --arg c "${RULE_CIDR}" '
+  (.resources[] | select(.resourceType == "AWS::EC2::SecurityGroup" and .physicalId == $g) | .observedProperties)
+    |= (.SecurityGroupIngress = ((.SecurityGroupIngress // [])
+          + [{IpProtocol: "tcp", FromPort: 6443, ToPort: 6443, CidrIp: $c}])
+      | .SecurityGroupEgress = ((.SecurityGroupEgress // [])
+          + [{IpProtocol: "tcp", FromPort: 7443, ToPort: 7443, CidrIp: $c}]))' \
+  <<<"${STATE_JSON}" >"${PLANT_FILE}"
+grep -qF -- "${RULE_CIDR}" "${PLANT_FILE}" \
+  || { echo "FAIL: premise: could not plant the address in ${GROUP_D}'s baseline" >&2; exit 1; }
+aws s3 cp "${PLANT_FILE}" "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json >/dev/null
+rm -f "${PLANT_FILE}"
+run_drift
+expect_drift_rc 0 "Phase 2b (planted)"
+refresh_observed
+assert_state_clean "after healing the planted baseline"
+
+echo "==> Phase 2b: a rule added beside the secret one is told apart by its rule id"
+aws ec2 authorize-security-group-ingress --group-id "${GROUP_D}" --region "${REGION}" \
+  --ip-permissions 'IpProtocol=tcp,FromPort=6443,ToPort=6443,IpRanges=[{CidrIp=10.9.0.0/16}]' >/dev/null
+run_drift
+expect_drift_rc 1 "Phase 2b (rule added out of band)"
+grep -qF '10.9.0.0/16' "${DRIFT_LOG}" \
+  || { echo "FAIL: Phase 2b: the drift report does not name the added rule" >&2; exit 1; }
+run_drift --revert -y
+expect_drift_rc 0 "Phase 2b (--revert)"
+assert_secret_rules_live "after --revert"
+assert_state_clean "after --revert"
+run_drift
+expect_drift_rc 0 "Phase 2b (reverted)"
+
 echo "==> Phase 3: UPDATE SgA while the sibling rules exist"
 CDKD_TEST_UPDATE=inline node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" --yes
+  --region "${REGION}" --yes | withhold
 read_ports
 expect_ports "SgA ingress (after update)" "${A_IN}" "443 5432 8443"
 expect_ports "SgA egress (after update)" "${A_OUT}" "443 8080"
@@ -252,9 +341,10 @@ revert_drift_json() { # usage: revert_drift_json [env args...] -- prints `cdkd d
   out=$(env "$@" node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || rc=$?
   if [ "${rc}" -gt 2 ] || ! jq -e . >/dev/null 2>&1 <<<"${out}"; then
     echo "FAIL: cdkd drift exited ${rc} without a JSON report (#6609 revert arm)" >&2
-    printf '%s\n' "${out}" >&2
+    printf '%s\n' "${out}" | withhold >&2
     return 1
   fi
+  assert_no_value "the cdkd drift --json report" "${out}"
   printf '%s' "${out}"
 }
 assert_member_drifted() { # usage: assert_member_drifted <drift JSON> <type> <member key> <label>
@@ -294,7 +384,7 @@ assert_member_drifted "${DRIFT_6A}" AWS::EC2::SecurityGroup SecurityGroupIngress
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-6a-before" "${STACK}" "${SG_A_LID}" || exit 1
 REVERT_6A_RC=0
 run_revert >"${REVERT_DIR}/revert-6a.log" 2>&1 || REVERT_6A_RC=$?
-sed 's/^/    | /' "${REVERT_DIR}/revert-6a.log"
+sed 's/^/    | /' "${REVERT_DIR}/revert-6a.log" | withhold
 revert_identity_verify "${REVERT_DIR}/revert-ids-6a-before" "${REVERT_DIR}/revert-ids-6a-after" 1 "${REVERT_DIR}/revert-6a.log" || exit 1
 [ "${REVERT_6A_RC}" -eq 0 ] || { echo "FAIL: Phase 6a: cdkd drift --revert exited ${REVERT_6A_RC}, want 0" >&2; exit 1; }
 read_ports
@@ -332,7 +422,7 @@ run_drift
 expect_drift_rc 0 "Phase 6b (planted, sibling still recorded)"
 echo "==> Phase 6b: remove the standalone 5432 ingress"
 CDKD_TEST_UPDATE=inline,nofrom node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" --yes
+  --region "${REGION}" --yes | withhold
 read_ports
 expect_ports "SgA ingress (sibling removed)" "${A_IN}" "443 8443"
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
@@ -351,7 +441,7 @@ expect_ports "SgA ingress (after --revert)" "${A_IN}" "443 8443"
 
 echo "==> Phase 6c: UPDATE SgA, dropping its inline 8443 ingress (go-to-k/cdkd#6609, D)"
 CDKD_TEST_UPDATE=nofrom node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" --yes
+  --region "${REGION}" --yes | withhold
 read_ports
 expect_ports "SgA ingress (8443 dropped)" "${A_IN}" "443"
 expect_ports "SgA egress (8443 dropped)" "${A_OUT}" "443 8080"
@@ -372,7 +462,7 @@ assert_member_drifted "${DRIFT_6C}" AWS::EC2::SecurityGroup SecurityGroupEgress 
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-6c-before" "${STACK}" "${SG_A_LID}" || exit 1
 REVERT_6C_RC=0
 run_revert CDKD_TEST_UPDATE=nofrom >"${REVERT_DIR}/revert-6c.log" 2>&1 || REVERT_6C_RC=$?
-sed 's/^/    | /' "${REVERT_DIR}/revert-6c.log"
+sed 's/^/    | /' "${REVERT_DIR}/revert-6c.log" | withhold
 revert_identity_verify "${REVERT_DIR}/revert-ids-6c-before" "${REVERT_DIR}/revert-ids-6c-after" 1 "${REVERT_DIR}/revert-6c.log" || exit 1
 [ "${REVERT_6C_RC}" -eq 0 ] || { echo "FAIL: Phase 6c: cdkd drift --revert exited ${REVERT_6C_RC}, want 0" >&2; exit 1; }
 read_ports
@@ -414,7 +504,7 @@ expect_group_drift "drift reports SgC's revoked default egress" "${DRIFT_6D}" "$
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-6d-before" "${STACK}" "${SG_C_LID}" || exit 1
 REVERT_6D_RC=0
 run_revert CDKD_TEST_UPDATE=nofrom >"${REVERT_DIR}/revert-6d.log" 2>&1 || REVERT_6D_RC=$?
-sed 's/^/    | /' "${REVERT_DIR}/revert-6d.log"
+sed 's/^/    | /' "${REVERT_DIR}/revert-6d.log" | withhold
 revert_identity_verify "${REVERT_DIR}/revert-ids-6d-before" "${REVERT_DIR}/revert-ids-6d-after" 1 "${REVERT_DIR}/revert-6d.log" || exit 1
 [ "${REVERT_6D_RC}" -eq 0 ] || { echo "FAIL: Phase 6d: cdkd drift --revert exited ${REVERT_6D_RC}, want 0" >&2; exit 1; }
 expect_ports "SgC egress (after the 6d revert)" "$(ports "${GROUP_C}" IpPermissionsEgress)" "-1"
@@ -439,10 +529,16 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 assert_gone "security group ${GROUP_A} leaked" aws ec2 describe-security-groups --group-ids "${GROUP_A}"
 assert_gone "security group ${GROUP_B} leaked" aws ec2 describe-security-groups --group-ids "${GROUP_B}"
 assert_gone "security group ${GROUP_C} leaked" aws ec2 describe-security-groups --group-ids "${GROUP_C}"
+assert_gone "security group ${GROUP_D} leaked" aws ec2 describe-security-groups --group-ids "${GROUP_D}"
 assert_gone "VPC ${VPC_ID} leaked" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}"
 assert_gone "state ${STATE_KEY} leaked" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
+aws secretsmanager delete-secret --secret-id "${RULE_SECRET}" --region "${REGION}" \
+  --force-delete-without-recovery >/dev/null
 trap - EXIT INT TERM
+# Phase 2b planted the address in one state version, so the versions go too.
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "drift-sg-sibling-rules state teardown"
 rm -f "${DRIFT_LOG:-}"
 rm -rf "${REVERT_DIR}"
 echo "PASS: drift-sg-sibling-rules"

@@ -3,6 +3,7 @@ import {
   noteAndMaskCreateOnlyCredentials,
   noteCreateOnlyCredentials,
 } from '../../deployment/secret-redaction/create-only-credential-copies.js';
+import { stateWithoutRedactedSiblingMembers } from '../../deployment/secret-redaction/redacted-sibling-baselines.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
 import { timePhase, timePhaseSync } from '../../utils/phase-timings.js';
 import {
@@ -319,7 +320,7 @@ export async function saveState(
     stackName,
     region,
   };
-  const body = noteAndMaskCreateOnlyCredentials(unmasked);
+  const body = noteAndMaskCreateOnlyCredentials(stateWithoutRedactedSiblingMembers(unmasked));
   const ownWriteSlot = ownStateWriteSlot(this.config.bucket, newKey);
   let bodySent: string | undefined;
 

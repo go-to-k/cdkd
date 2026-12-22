@@ -1,5 +1,10 @@
 import { acceptRawReadValue } from '../../../provisioning/providers/ec2/instance-drift-ebs.js';
 import { listAcceptedRemovals } from '../../../provisioning/cc-unset-at-capture.js';
+import {
+  recordWithoutRedactedSiblingMembers,
+  resourcesWithoutRedactedSiblingMembers,
+} from '../../../deployment/secret-redaction/redacted-sibling-baselines.js';
+import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -347,7 +352,21 @@ export async function runAccept(
           existing.observedProperties === undefined,
           accepted.map((change) => change.path)
         );
-        resources[outcome.logicalId] = acceptedRecord;
+        const { siblings = {} } = buildReadCurrentStateContext(
+          report.state,
+          outcome.logicalId,
+          report.crossStackWriters?.siblings
+        );
+        const stored = recordWithoutRedactedSiblingMembers(acceptedRecord, siblings);
+        if (stored !== acceptedRecord) {
+          logger.warn(
+            safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+              `a member that may belong to a record holding a redacted value was NOT recorded, ` +
+              `so no secret reaches state; cdkd drift may keep reporting it until it is declared ` +
+              `on this resource or removed.`
+          );
+        }
+        resources[outcome.logicalId] = stored;
       }
 
       // Drop skippedOutputs: a stale one makes `cdkd diff` preview a key as absent that the next
@@ -356,7 +375,11 @@ export async function runAccept(
       const newState: StackState = {
         ...carriedState,
         ...stackInstanceIdCarriedFrom(report.state),
-        resources,
+        // The save itself checks this stack's records only.
+        resources: resourcesWithoutRedactedSiblingMembers(
+          resources,
+          report.crossStackWriters?.siblings ?? {}
+        ),
         lastModified: Date.now(),
       };
 

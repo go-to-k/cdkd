@@ -424,6 +424,21 @@ property:
 | `AWS::Route53::QueryLoggingConfig` | `AWS::Route53::HostedZone` `QueryLoggingConfig` | the config, unless the zone's template sets it |
 | `AWS::AccessAnalyzer::ArchiveRule` | `AWS::AccessAnalyzer::Analyzer` `ArchiveRules` | that rule (matched by name) |
 
+When state holds such a resource's value redacted (`***` or a
+`{{resolve:...}}` reference), cdkd cannot tell its member by that value. It
+then leaves out every member that may be that resource's: the member is not
+printed, not recorded in the other resource's snapshot by any command, and not
+removed by `--revert`. The run prints which resource limits the comparison. A
+member that cannot be that resource's (a rule on another port, a policy of
+another name) is still compared. A security-group rule recorded with its
+`sgr-` id is told apart by that id, so a rule someone adds on the same protocol
+and ports is still reported and `--revert` revokes it; `--accept` warns and
+does not record it. A snapshot an older cdkd wrote with such a value is cleaned
+by the next command that writes the stack's state, and drift does not print the
+value meanwhile. `cdkd deploy`, `cdkd state refresh-observed` and `cdkd import`
+know only their own stack's resources, so a redacted resource in another stack
+is recognized by `cdkd drift` alone.
+
 ### Writers in other stacks
 
 These resources count wherever they are recorded: in the drifted stack, or in

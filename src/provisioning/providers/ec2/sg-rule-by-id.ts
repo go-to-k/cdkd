@@ -12,6 +12,7 @@ import {
   sgRuleOwnershipIdentity,
   sgSiblingDecidedById,
 } from '../../sg-sibling-rules.js';
+import { redactedSiblingSgRuleIds } from '../../sibling-owned-members/redacted-siblings.js';
 import { type CfnSgRule, sgCidrKey } from './sg-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
@@ -66,6 +67,7 @@ export interface SiblingIdOwnership {
 export async function siblingIdOwnedSgRules(
   provider: EC2Provider,
   groupId: string,
+  groupName: string | undefined,
   properties: Record<string, unknown> | undefined,
   context: ReadCurrentStateContext | undefined
 ): Promise<SiblingIdOwnership | undefined> {
@@ -79,6 +81,8 @@ export async function siblingIdOwnedSgRules(
     const id = recordedRuleIdOf(sibling);
     if (id !== undefined) byId.set(id, lid);
   }
+  const redacted = redactedSiblingSgRuleIds(groupId, groupName, context?.siblings);
+  for (const [lid, id] of redacted) byId.set(id, lid);
   if (byId.size === 0) return undefined;
   let rules: SecurityGroupRule[] | undefined;
   let failure = 'more pages than cdkd reads';
@@ -112,6 +116,12 @@ export async function siblingIdOwnedSgRules(
     if (identity === undefined) continue;
     out.owned[direction].add(identity);
     out.decided.add(lid);
+  }
+  const unlisted = [...redacted.keys()].filter((lid) => !out.decided.has(lid));
+  if (unlisted.length > 0) {
+    provider.logger.warn(
+      safeMsg`readCurrentState: ${unlisted.join(', ')} records a redacted value and a rule id ${groupId} does not hold, so a rule of ${groupId} that may be its own is not compared or recorded`
+    );
   }
   for (const direction of ['ingress', 'egress'] as const) {
     const inline = properties?.[LIST_KEY[direction]];

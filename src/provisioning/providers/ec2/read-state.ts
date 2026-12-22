@@ -1,3 +1,4 @@
+import { withoutUndecidedSiblingSgRules } from '../../sibling-owned-members/redacted-siblings.js';
 import { coerceCfnBoolean } from '../../config-shape.js';
 import {
   DescribeVpcAttributeCommand,
@@ -221,7 +222,7 @@ export async function readSecurityGroupCurrentState(
   );
   const sg = resp.SecurityGroups?.[0];
   if (!sg) return RESOURCE_NOT_FOUND;
-  const idOwned = await siblingIdOwnedSgRules(this, physicalId, properties, context);
+  const idOwned = await siblingIdOwnedSgRules(this, physicalId, sg.GroupName, properties, context);
 
   const result: Record<string, unknown> = {};
   if (sg.GroupName !== undefined) result['GroupName'] = sg.GroupName;
@@ -302,18 +303,34 @@ function sgRuleLists(
   const stateIngress = Array.isArray(properties?.['SecurityGroupIngress'])
     ? (properties['SecurityGroupIngress'] as Array<Record<string, unknown>>)
     : undefined;
-  const ingressRules = withoutSiblingOwnedSgRules(
-    flattenIpPermissions(sg.IpPermissions ?? [], 'ingress'),
-    owned('ingress'),
-    'ingress'
+  const decidable = (key: 'SecurityGroupIngress' | 'SecurityGroupEgress', rules: CfnSgRule[]) =>
+    withoutUndecidedSiblingSgRules(
+      key,
+      rules,
+      physicalId,
+      sg.GroupName,
+      properties,
+      context,
+      idOwned?.decided ?? new Set()
+    );
+  const ingressRules = decidable(
+    'SecurityGroupIngress',
+    withoutSiblingOwnedSgRules(
+      flattenIpPermissions(sg.IpPermissions ?? [], 'ingress'),
+      owned('ingress'),
+      'ingress'
+    )
   );
   const stateEgress = Array.isArray(properties?.['SecurityGroupEgress'])
     ? (properties['SecurityGroupEgress'] as Array<Record<string, unknown>>)
     : undefined;
-  const egressRules = withoutSiblingOwnedSgRules(
-    flattenIpPermissions(sg.IpPermissionsEgress ?? [], 'egress'),
-    owned('egress'),
-    'egress'
+  const egressRules = decidable(
+    'SecurityGroupEgress',
+    withoutSiblingOwnedSgRules(
+      flattenIpPermissions(sg.IpPermissionsEgress ?? [], 'egress'),
+      owned('egress'),
+      'egress'
+    )
   );
   return {
     SecurityGroupIngress: reconcileSgRules(ingressRules, stateIngress, 'ingress'),
