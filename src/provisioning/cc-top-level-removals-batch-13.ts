@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_8874, keptWithReadOnly8874, unlessChanged8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14, RESET_8876, refused14 } from './cc-top-level-removals-batch-14.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -148,6 +149,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::BedrockAgentCore::Harness',
     {
+      Memory: keptWithReadOnly8874('Memory.ManagedMemoryConfiguration.Arn'),
       Hooks: KEPT_14,
       Skills: KEPT_14,
       AllowedTools: KEPT_13,
@@ -297,13 +299,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::EC2::EC2Fleet',
     {
+      // With a capacity change beside it, EC2 judges the Context itself, which needs a real one.
       Context: refused13(
         'EC2 rejects the fleet update with nothing to modify',
         'keep Context in the template'
       ),
-      ExcessCapacityTerminationPolicy: refused13(
-        'EC2 rejects the fleet update with nothing to modify',
-        'keep ExcessCapacityTerminationPolicy in the template'
+      ExcessCapacityTerminationPolicy: unlessChanged8874(
+        refused13(
+          'EC2 rejects the fleet update with nothing to modify',
+          'keep ExcessCapacityTerminationPolicy in the template'
+        ),
+        'TargetCapacitySpecification'
       ),
     },
   ],
@@ -616,6 +622,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     'AWS::Redshift::Cluster',
     {
       AvailabilityZone: KEPT_14,
+      AvailabilityZoneRelocation: KEPT_8874,
       ElasticIp: KEPT_14,
       KmsKeyId: KEPT_14,
       LoggingProperties: RESET_14,

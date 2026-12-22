@@ -42,7 +42,7 @@ export const OMICS_WORKFLOW_FIELDS: ReadonlyMap<string, Readonly<Record<string, 
 export interface ServiceStepResult {
   readonly model?: Model;
   readonly sent: boolean;
-  readonly unsettled?: boolean;
+  readonly unsettled?: readonly string[];
   readonly written?: readonly string[];
   /**
    * What Cloud Control applies first, and the step that follows it. The step answers undefined when

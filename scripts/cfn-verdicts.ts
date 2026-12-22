@@ -237,6 +237,16 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
       'remove Status from an IoT topic rule destination, SecurityGroups from an S3 Files mount target or Enabled from a Payment Cryptography key.',
   },
   {
+    id: 'cc-readback-omitted-sdb-domain-description',
+    file: 'src/provisioning/cc-readback-omitted-removals.ts',
+    subject:
+      '`AWS::SDB::Domain` `Description` removal refused: CloudFormation supports no update of the type',
+    kind: 'plan-time',
+    measuredOn: '2026-12-22',
+    evidence: '#8874',
+    remeasure: 'deploy a SimpleDB domain with a Description, then UPDATE removing it; expect UPDATE_FAILED',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:

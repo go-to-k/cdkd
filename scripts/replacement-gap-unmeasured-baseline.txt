@@ -169,4 +169,3 @@ removal AWS::WorkSpaces::Workspace VolumeEncryptionKey
 removal AWS::WorkSpacesWeb::UserSettings AdditionalEncryptionContext
 removal AWS::WorkSpacesWeb::UserSettings CustomerManagedKey
 removal AWS::WorkspacesInstances::WorkspaceInstance Tags
-removal AWS::XRay::SamplingRule SamplingRuleRecord

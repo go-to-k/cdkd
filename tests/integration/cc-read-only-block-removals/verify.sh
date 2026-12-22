@@ -231,36 +231,26 @@ jq -e '.resources.Instance | has("ccRemovalShownKeys") | not' >/dev/null <<<"${S
   echo "FAIL: the Instance record names a removal the read already shows applied: $(jq -c '.resources.Instance.ccRemovalShownKeys' <<<"${STATE}")" >&2
   exit 1
 }
-HARNESS_RECORD_BEFORE="$(jq -cS '.resources.Harness' <<<"${STATE}")"
 HARNESS_BEFORE="$(harness_read | jq -cS '.harness | {v: .harnessVersion, m: .memory, s: .status}')"
 
-echo "==> Phase 3: remove the harness Memory (unmeasured, read-only ARN held): refused at plan"
-set +e
-deploy 3 >"${LOG}" 2>&1
-RC=$?
-set -e
-mask <"${LOG}"
-[ "${RC}" != "0" ] || { echo "FAIL: phase 3 deploy exited 0; the Memory removal was not refused" >&2; exit 1; }
-for needle in "Refusing to deploy" "No resource was changed" \
-  "Cloud Control would also remove the read-only Memory.ManagedMemoryConfiguration.Arn"; do
-  grep -qF "${needle}" "${LOG}" || { echo "FAIL: phase 3 output lacks '${needle}'" >&2; exit 1; }
-done
+echo "==> Phase 3: remove the harness Memory (measured kept): deployed, AWS keeps it"
+deploy 3 2>&1 | tee "${LOG}" | mask
 HARNESS_AFTER="$(harness_read | jq -cS '.harness | {v: .harnessVersion, m: .memory, s: .status}')"
 [ "${HARNESS_AFTER}" = "${HARNESS_BEFORE}" ] || {
-  echo "FAIL: the harness changed after the refusal: $(mask <<<"${HARNESS_BEFORE}") -> $(mask <<<"${HARNESS_AFTER}")" >&2
+  echo "FAIL: the harness changed; CloudFormation keeps it: $(mask <<<"${HARNESS_BEFORE}") -> $(mask <<<"${HARNESS_AFTER}")" >&2
   exit 1
 }
 jq -e --arg arn "${MEMORY_ARN}" '.s == "READY" and .m.managedMemoryConfiguration.arn == $arn' >/dev/null <<<"${HARNESS_AFTER}" || {
   echo "FAIL: the harness is not READY with managed memory ${MEMORY_ID}: $(mask <<<"${HARNESS_AFTER}")" >&2
   exit 1
 }
-[ "$(state_json | jq -cS '.resources.Harness')" = "${HARNESS_RECORD_BEFORE}" ] || {
-  echo "FAIL: the Harness record changed after the refused deploy" >&2
+state_json | jq -e '.resources.Harness | .provisionedBy == "cc-api" and (.properties | has("Memory") | not)' >/dev/null || {
+  echo "FAIL: the Harness record still names Memory or left Cloud Control" >&2
   exit 1
 }
-echo "    OK: refused at plan with the cause; harness and record untouched"
+echo "    OK: the removal deployed, the harness kept its managed memory, the record follows the template"
 
-echo "==> Phase 4: add the rollback harness Memory beside a failing queue: the rollback keeps it"
+echo "==> Phase 4: add the rollback harness Memory beside a failing queue: the rollback leaves it in AWS"
 RB_HID="$(state_json | jq -r '.resources.RollbackHarness.physicalId // empty')" || exit 1
 RB_HID="${RB_HID##*/}"
 [ -n "${RB_HID}" ] && [ "$(harness_id "${RB_HARNESS_NAME}")" = "${RB_HID}" ] ||
@@ -272,8 +262,6 @@ set -e
 mask <"${LOG}"
 [ "${RC}" != "0" ] || { echo "FAIL: phase 4 deploy exited 0; the failing queue did not fail" >&2; exit 1; }
 for needle in "FailingQueue (AWS::SQS::Queue): the failed CREATE recorded no physical id" \
-  "RollbackHarness (AWS::BedrockAgentCore::Harness): Memory is kept, not removed" \
-  "Cloud Control would also remove the read-only Memory.ManagedMemoryConfiguration.Arn" \
   "RollbackHarness restored successfully"; do
   grep -qF "${needle}" "${LOG}" || { echo "FAIL: phase 4 output lacks '${needle}'" >&2; exit 1; }
 done
@@ -284,32 +272,12 @@ RB_READ="$(aws bedrock-agentcore-control get-harness --harness-id "${RB_HID}" --
 RB_MEMORY_ARN="$(jq -r '.harness.memory.managedMemoryConfiguration.arn // empty' <<<"${RB_READ}")"
 RB_MEMORY_ID="${RB_MEMORY_ARN##*/}"
 [ -n "${RB_MEMORY_ARN}" ] || { echo "FAIL: the rollback harness holds no managed memory after the rollback" >&2; exit 1; }
-STATE="$(state_json)"
-jq -e '.resources.RollbackHarness.provisionedBy == "cc-api" and
-    (.resources.RollbackHarness.properties.Memory.ManagedMemoryConfiguration.EventExpiryDuration == 30) and
-    (.resources | has("FailingQueue") | not)' >/dev/null <<<"${STATE}" || {
-  echo "FAIL: the RollbackHarness record does not keep Memory, or the queue was recorded" >&2
+state_json | jq -e '(.resources.RollbackHarness | .provisionedBy == "cc-api" and (.properties | has("Memory") | not)) and
+    (.resources | has("FailingQueue") | not)' >/dev/null || {
+  echo "FAIL: the RollbackHarness record is not the one before the failed deploy, or the queue was recorded" >&2
   exit 1
 }
-echo "    OK: rollback kept the Memory block (managed memory ${RB_MEMORY_ID}), harness restored, record keeps it"
-RB_RECORD_BEFORE="$(jq -cS '.resources.RollbackHarness' <<<"${STATE}")"
-
-echo "==> Phase 5: the template without the kept Memory: refused at plan"
-set +e
-deploy 5 >"${LOG}" 2>&1
-RC=$?
-set -e
-mask <"${LOG}"
-[ "${RC}" != "0" ] || { echo "FAIL: phase 5 deploy exited 0; the kept Memory removal was not refused" >&2; exit 1; }
-for needle in "Refusing to deploy" "No resource was changed" "RollbackHarness" \
-  "Cloud Control would also remove the read-only Memory.ManagedMemoryConfiguration.Arn"; do
-  grep -qF "${needle}" "${LOG}" || { echo "FAIL: phase 5 output lacks '${needle}'" >&2; exit 1; }
-done
-[ "$(state_json | jq -cS '.resources.RollbackHarness')" = "${RB_RECORD_BEFORE}" ] || {
-  echo "FAIL: the RollbackHarness record changed after the refused deploy" >&2
-  exit 1
-}
-echo "    OK: refused at plan; record untouched"
+echo "    OK: harness restored, managed memory ${RB_MEMORY_ID} left in AWS as CloudFormation leaves it"
 
 echo "==> Destroy"
 RORB_PHASE=2 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

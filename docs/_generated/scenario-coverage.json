@@ -841,6 +841,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-removal-cfn-completes",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-removal-end-states",
       "annotated": false,
       "scenarios": []
@@ -5228,6 +5233,7 @@
     "cc-read-masked-members",
     "cc-read-only-block-removals",
     "cc-readback-omitted-removal",
+    "cc-removal-cfn-completes",
     "cc-removal-end-states",
     "cc-removal-lifted-refusals",
     "cc-removal-read-back-groups",
