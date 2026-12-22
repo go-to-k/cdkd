@@ -20,7 +20,15 @@ const w = vi.hoisted(() => ({
   marker: null as null | { meta: Record<string, string>; etag: string; at: Date },
   markerWrites: 0,
   asset: null as null | { lastModified: Date },
+  /** Holds every marker write until two runs have read the marker (or one finished). */
+  race: null as null | { heads: number; release: () => void; held: Promise<void> },
 }));
+
+function armRace(): void {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  w.race = { heads: 0, release, held };
+}
 
 const B = 'b'.repeat(64) + '.zip';
 const BUCKET = 'cdkd-assets-123456789012-us-east-1';
@@ -32,9 +40,11 @@ const notFound = () =>
 async function markerSend(cmd: { constructor: { name: string }; input: Record<string, unknown> }) {
   await w.step();
   if (cmd.constructor.name === 'HeadObjectCommand') {
+    if (w.race !== null && ++w.race.heads >= 2) w.race.release();
     if (w.marker === null) throw notFound();
     return { ETag: w.marker.etag, LastModified: w.marker.at, Metadata: w.marker.meta };
   }
+  if (w.race !== null) await w.race.held;
   const { IfMatch, IfNoneMatch, Metadata } = cmd.input as {
     IfMatch?: string;
     IfNoneMatch?: string;
@@ -226,10 +236,12 @@ const gc = (start: number, olderThan: number) =>
     dryRun: false,
     yes: true,
     verbose: false,
-  })).catch((error: { code?: string }) => {
-    const expected = ['GC_LOCKED', 'GC_STATE_CHANGED', 'GC_CONCURRENT_RUN'];
-    if (!expected.includes(error.code ?? '')) throw error;
-  });
+  }))
+    .catch((error: { code?: string }) => {
+      const expected = ['GC_LOCKED', 'GC_STATE_CHANGED', 'GC_CONCURRENT_RUN'];
+      if (!expected.includes(error.code ?? '')) throw error;
+    })
+    .finally(() => w.race?.release());
 
 describe('a deploy reusing an asset never loses it to a concurrent gc (#8870)', () => {
   it('B exists whenever the deploy reads it or its state names it', async () => {
@@ -240,12 +252,16 @@ describe('a deploy reusing an asset never loses it to a concurrent gc (#8870)', 
         fc.array(fc.nat({ max: 24 }), { minLength: 4, maxLength: 4 }),
         // A tiny --older-than makes the deploy's own upload a candidate too.
         fc.constantFrom(30 * 24 * 60 * 60 * 1000, 1),
-        async (s, secondGc, [deployStart, gap, gc1Start, gc2Start], olderThan) => {
+        // Two runs that both read the marker before either writes it: the conditional write's race.
+        fc.boolean(),
+        async (s, secondGc, [deployStart, gap, gc1Start, gc2Start], olderThan, raced) => {
         w.step = () => s.schedule(Promise.resolve()).then(() => undefined);
         w.state = new Map([[STATE, stateBody(false, 0)]]);
         w.marker = null;
         w.markerWrites = 0;
         w.asset = { lastModified: new Date(0) };
+        w.race = null;
+        if (secondGc && raced) armRace();
         const violations: string[] = [];
         const runs = [
           deploy(violations, deployStart!, gap!),
