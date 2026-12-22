@@ -392,7 +392,7 @@ describe('an attachment whose tags Cloud Control cannot change (#8876)', () => {
     );
     await expect(run).rejects.toThrow('timed out');
     expire();
-    await expect(retry).rejects.toThrow('--resource-timeout');
+    await expect(retry).rejects.toBe(error);
     expect(send).toHaveBeenCalledTimes(1);
   });
 

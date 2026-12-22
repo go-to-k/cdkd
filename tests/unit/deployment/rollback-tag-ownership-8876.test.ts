@@ -9,10 +9,13 @@ import { fakeAttempts } from '../provisioning/fake-attempts.js';
  * cdkd's call, and AWS did not refuse that call. That is proof enough even when the call timed out or
  * AWS answered 5xx; only another owner who sets the same key after that read would lose it. The
  * `markAttempted` cases of cc-service-tag-types-8873 and cloud-control-omics-workflow-update-8798 prove
- * that side. The run that failed names nothing: its own error already told about the tag. Each row runs the real rollback and the real
- * provider against a fake service, for a tag list (Global Accelerator) and a tag map (Omics).
+ * that side. The run that failed names nothing: its own error already told about the tag. Each row runs
+ * the real rollback and the real provider against a fake service: a tag list (Global Accelerator), a tag
+ * map (Omics), and a whole update sent through the service because Cloud Control refuses its own read
+ * model (Assurance).
  */
-const { cc, cfn, ga, omics, warn } = vi.hoisted(() => ({
+const { assurance, cc, cfn, ga, omics, warn } = vi.hoisted(() => ({
+  assurance: vi.fn(),
   cc: vi.fn(),
   cfn: vi.fn(),
   ga: vi.fn(),
@@ -38,6 +41,15 @@ vi.mock('@aws-sdk/client-global-accelerator', async (original) => ({
     private readonly attempts = fakeAttempts();
     middlewareStack = this.attempts.middlewareStack;
     send = (command: unknown) => this.attempts.attempt(async () => ga(command));
+    destroy = () => undefined;
+  },
+}));
+vi.mock('@aws-sdk/client-assurance', async (original) => ({
+  ...(await original<object>()),
+  AssuranceClient: class {
+    private readonly attempts = fakeAttempts();
+    middlewareStack = this.attempts.middlewareStack;
+    send = (command: unknown) => this.attempts.attempt(async () => assurance(command));
     destroy = () => undefined;
   },
 }));
@@ -86,10 +98,22 @@ function removeTags(keys: string[]): Promise<object> {
 }
 
 const asList = (t: Tags) => Object.entries(t).map(([Key, Value]) => ({ Key, Value }));
-const WORLDS = {
+interface World {
+  type: string;
+  id: string;
+  /** The property the update changes beside the tags. */
+  other: string;
+  bag: (name: string, t: Tags) => Record<string, unknown>;
+  model: () => Record<string, unknown>;
+  /** Cloud Control's answer to every update, for a type it cannot update at all. */
+  refusal?: string;
+}
+const ENVIRONMENT = 'arn:aws:assurance:us-east-1:account:environment/1';
+const WORLDS: Record<string, World> = {
   'a Global Accelerator attachment (tag list)': {
     type: 'AWS::GlobalAccelerator::CrossAccountAttachment',
     id: 'arn:aws:globalaccelerator::account:attachment/1',
+    other: 'Name',
     bag: (Name: string, t: Tags) => ({ Name, Tags: asList(t) }),
     // The real read model answers `Tags: []` whatever AWS holds.
     model: () => ({ Name: name, Tags: [], AttachmentArn: 'arn:aws:globalaccelerator::account:attachment/1' }),
@@ -97,8 +121,23 @@ const WORLDS = {
   'an Omics workflow (tag map)': {
     type: 'AWS::Omics::Workflow',
     id: '8789728',
+    other: 'Name',
     bag: (Name: string, t: Tags) => ({ Name, Tags: t }),
     model: () => ({ Name: name, Tags: shown(), Id: '8789728', Arn: 'arn:aws:omics:us-east-1:account:workflow/8789728' }),
+  },
+  'an Assurance environment (Cloud Control refuses the update)': {
+    type: 'AWS::Assurance::Environment',
+    id: ENVIRONMENT,
+    other: 'Description',
+    bag: (Description, t) => ({ EnvironmentName: 'n', Description, Tags: asList(t) }),
+    model: () => ({
+      EnvironmentName: 'n',
+      DomainPrefix: '4f03c11f-9d97',
+      EnvironmentArn: ENVIRONMENT,
+      Description: name,
+      Tags: asList(shown()),
+    }),
+    refusal: 'Model validation failed (#/DomainPrefix: failed validation constraint for keyword [pattern])',
   },
 };
 
@@ -167,6 +206,8 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
     cc.mockImplementation((command: Command) => {
       const ProgressEvent = { RequestToken: 't', OperationStatus: 'SUCCESS', Identifier: world.id };
       if (command.constructor.name === 'UpdateResourceCommand') {
+        if (world.refusal)
+          return Promise.reject(Object.assign(new Error(world.refusal), { name: 'ValidationException' }));
         for (const op of JSON.parse(command.input['PatchDocument'] as string) as Array<{ path: string; value: string }>)
           if (op.path === '/Name') name = op.value;
         return Promise.resolve({ ProgressEvent });
@@ -190,6 +231,15 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
           return removeTags(command.input['TagKeys'] as string[]);
       }
     });
+    assurance.mockImplementation((command: Command) => {
+      if (command.constructor.name === 'TagResourceCommand')
+        return setTags(
+          Object.fromEntries((command.input['tags'] as Array<{ key: string; value: string }>).map((t) => [t.key, t.value]))
+        );
+      if (command.constructor.name === 'UntagResourceCommand') return removeTags(command.input['tagKeys'] as string[]);
+      name = command.input['description'] as string;
+      return Promise.resolve({});
+    });
     omics.mockImplementation((command: Command) => {
       if (command.constructor.name === 'TagResourceCommand') return setTags(command.input['tags'] as Tags);
       if (command.constructor.name === 'UntagResourceCommand') return removeTags(command.input['tagKeys'] as string[]);
@@ -199,7 +249,11 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
   });
   afterEach(() => vi.useRealTimers());
 
-  async function rollback(row: Row): Promise<string[]> {
+  /** The rows say `Name` for the property beside the tags. */
+  const named = (names?: string[]) => names?.map((n) => (n === 'Name' ? world.other : n));
+
+  async function rollback({ unsettled, earlier, ...rest }: Row): Promise<string[]> {
+    const row = { ...rest, unsettled: named(unsettled), earlier: named(earlier) };
     const provider = new CloudControlProvider();
     provider.sleep = (ms: number) => {
       vi.setSystemTime(Date.now() + ms);
