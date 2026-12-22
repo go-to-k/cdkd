@@ -36,6 +36,7 @@ import {
 import { S3StateBackend } from '../../state/s3-state-backend.js';
 import {
   listAllStateKeys,
+  assetSourceSuffixOf,
   describeStateKey,
   STATE_KEY_MAX_CODE_POINTS,
   STATE_FILE_SUFFIX,
@@ -98,13 +99,16 @@ export async function scanStateReferences(
   stateBackend: Pick<S3StateBackend, 'listRawKeys' | 'getRawObject'>,
   names: string[]
 ): Promise<string[]> {
-  const stateKeys = await listAllStateKeys(stateBackend);
   const referencing: string[] = [];
-  for (const key of stateKeys) {
+  for (const key of await stateBackend.listRawKeys('')) {
+    const suffix = assetSourceSuffixOf(key);
+    if (suffix === undefined) continue;
     const body = await stateBackend.getRawObject(key);
     if (body === null) continue;
     if (names.some((name) => body.includes(name))) {
-      referencing.push(describeStateKey(key, STATE_FILE_SUFFIX, DEFAULT_STATE_PREFIX));
+      const stack = describeStateKey(key, suffix, DEFAULT_STATE_PREFIX);
+      const entry = suffix === STATE_FILE_SUFFIX ? stack : `${stack} (pending rollback)`;
+      if (!referencing.includes(entry)) referencing.push(entry);
     }
   }
   return referencing;

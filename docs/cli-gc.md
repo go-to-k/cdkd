@@ -55,9 +55,11 @@ the job of `cdk gc`, which in turn cannot reach cdkd-owned storage.
 | [Abandoned custom-resource response placeholders](#custom-resource-response-placeholders) | The state bucket | The whole account |
 | [Orphaned wait condition signal objects](#wait-condition-signal-objects) | The state bucket | The whole account |
 
-An asset is unreferenced when no state file in the state bucket mentions it.
-gc reads every state file, so it sees the stacks deployed under any
-`--state-prefix`, and nested stacks as well.
+An asset is unreferenced when no state file and no pending rollback journal
+in the state bucket mentions it. gc reads every one, so it sees the stacks
+deployed under any `--state-prefix`, and nested stacks as well. The journal
+holds what a [`cdkd rollback`](cli-rollback.md) would restore, so an asset a
+failed deploy replaced stays protected until the rollback runs.
 [What counts as a reference](#what-counts-as-a-reference) lists the forms it
 recognizes.
 
@@ -91,8 +93,9 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
 - **A stack is locked.** Any stack lock in the state bucket aborts the run,
   and gc lists the locked stacks. A deploy in progress may have published
   assets that its state does not record yet.
-- **A state file cannot be read.** A state file that is not valid JSON aborts
-  the run, because gc cannot know what that file references.
+- **A state file cannot be read.** A state file or rollback journal that is
+  not valid JSON aborts the run, because gc cannot know what that file
+  references.
 - **An item is recent.** gc keeps an object or image newer than
   `--older-than`, even when it is unreferenced. This protects publishes in
   progress and the assets a recent rollback may need.
@@ -143,8 +146,9 @@ names. Custom names therefore work.
 
 gc looks for references in each resource's recorded properties and
 attributes, and in the stack's outputs. In the state file those are the
-`properties`, `observedProperties`, `attributes` and `outputs` fields. An
-asset is protected when it appears there in any of these forms:
+`properties`, `observedProperties`, `attributes` and `outputs` fields. A
+pending rollback journal is read whole. An asset is protected when it appears
+there in any of these forms:
 
 | Form | Example |
 | --- | --- |
@@ -288,7 +292,7 @@ checks the locks again after reading the state files.
 | Refusal | When |
 | --- | --- |
 | `GC_LOCKED` | A stack in the state bucket holds an active lock. Wait for it, or clear a stale one with [`cdkd force-unlock`](cli-force-unlock.md). |
-| `GC_STATE_UNREADABLE` | A state file is not valid JSON, or a wait condition sweep cannot walk it, so its references cannot be read. Repair or remove it, then run again. |
+| `GC_STATE_UNREADABLE` | A state file or rollback journal is not valid JSON, or a wait condition sweep cannot walk it, so its references cannot be read. Repair or remove it, then run again. |
 | `ASSET_STORAGE_FOREIGN_BUCKET` | The asset bucket exists but is not owned by this account, or access is denied. Nothing is touched. |
 | `GC_DELETE_FAILED` | One or more objects or images could not be deleted. |
 | `NON_INTERACTIVE_CONFIRM` | The confirmation prompt was reached without a terminal. Pass `-y` / `--yes`, or `--dry-run` to report only. |

@@ -24,8 +24,8 @@ The flags are listed under [`cdkd bootstrap`](cli-bootstrap.md#options).
 1. It reads the asset bucket and repository names from the region's marker, so
    custom names work.
 2. It refuses with `ASSET_STORAGE_IN_USE` while the state of any deployed
-   stack still references the bucket or repository. `--force` overrides this
-   check.
+   stack, or a pending rollback journal, still references the bucket or
+   repository. `--force` overrides this check.
 3. It prints the deletion plan and asks for confirmation (`y/N`, default no).
 4. It empties and deletes the asset bucket, including all versions and delete
    markers.

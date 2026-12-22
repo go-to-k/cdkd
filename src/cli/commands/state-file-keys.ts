@@ -32,6 +32,26 @@ export async function listAllStateKeys(
   return keys.filter((k) => k.endsWith(STATE_FILE_SUFFIX));
 }
 
+/**
+ * Every object the state backend keeps under a stack, by file name: true when it names assets a
+ * stack still needs. A file a later replay reads properties from (a rollback) must be true.
+ */
+export const STACK_OBJECT_ASSET_SOURCES: Readonly<Record<string, boolean>> = {
+  'state.json': true,
+  'rollback-journal.json': true,
+  'retained.json': false,
+  'stack-instance.json': false,
+  'create-tokens.json': false,
+};
+
+/** The matching file-name suffix, or undefined when the key is not an asset-reference source. */
+export function assetSourceSuffixOf(key: string): string | undefined {
+  for (const [name, source] of Object.entries(STACK_OBJECT_ASSET_SOURCES)) {
+    if (source && key.endsWith(`/${name}`)) return `/${name}`;
+  }
+  return undefined;
+}
+
 export async function listAllLockKeys(
   stateBackend: Pick<S3StateBackend, 'listRawKeys'>
 ): Promise<string[]> {

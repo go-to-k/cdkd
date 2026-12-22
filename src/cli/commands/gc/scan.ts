@@ -4,12 +4,12 @@ import { CdkdError } from '../../../utils/error-handler.js';
 import type { BootstrapMarker } from '../../../assets/asset-storage.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import {
-  listAllStateKeys,
   parseStateKey,
   isPasteableIdent,
   STATE_KEY_MAX_CODE_POINTS,
   STATE_FILE_SUFFIX,
   DEFAULT_STATE_PREFIX,
+  assetSourceSuffixOf,
 } from '../state-file-keys.js';
 import { displayIdent, displaySafe, safeMsg, UNRENDERABLE } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
@@ -21,6 +21,16 @@ import {
 } from './wait-condition-signals.js';
 
 const RETAINED_FILE_SUFFIX = '/retained.json';
+
+function sourceScanRefusal(key: string): CdkdError {
+  return new CdkdError(
+    `${displayIdent(key, { maxCodePoints: STATE_KEY_MAX_CODE_POINTS })} is not valid JSON — ` +
+      `aborting: a pending 'cdkd rollback' restores the assets it names, and gc must know every ` +
+      `referenced asset before deleting anything. Repair it, or remove it to discard that ` +
+      `stack's pending rollback (inspect the object at that key), then re-run.`,
+    'GC_STATE_UNREADABLE'
+  );
+}
 
 /** Name the key and container, never a value: the state document is untrusted and may hold secrets. */
 function signalScanRefusal(key: string, reason: string): CdkdError {
@@ -76,7 +86,15 @@ export async function scanReferencedAssets(
     imageTags: new Set(),
     imageDigests: new Set(),
   };
-  const stateKeys = await listAllStateKeys(stateBackend);
+  const allKeys = await stateBackend.listRawKeys('');
+  const stateKeys = allKeys.filter((k) => k.endsWith(STATE_FILE_SUFFIX));
+  const otherSourceKeys =
+    marker === null
+      ? []
+      : allKeys.filter((k) => {
+          const suffix = assetSourceSuffixOf(k);
+          return suffix !== undefined && suffix !== STATE_FILE_SUFFIX;
+        });
   const purpose =
     marker !== null && signals !== undefined
       ? 'asset and wait condition handle references'
@@ -152,6 +170,20 @@ export async function scanReferencedAssets(
     if (signals !== undefined) {
       const malformed = collectSignalReferences(parsed, account.stateBucket, signals.referenced);
       if (malformed !== undefined) throw signalScanRefusal(key, malformed);
+    }
+  }
+  if (marker !== null) {
+    for (const key of otherSourceKeys) {
+      const body = await stateBackend.getRawObject(key);
+      if (body === null) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        // No cause: V8's SyntaxError quotes the body.
+        throw sourceScanRefusal(key);
+      }
+      collectAssetReferences(parsed, marker, refs);
     }
   }
   if (signals !== undefined) {

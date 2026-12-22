@@ -139,7 +139,9 @@ Index of every area: [code-layout.md](code-layout.md).
 - **src/cli/commands/gc.ts** (+ `gc/`) - `cdkd gc` garbage-collects unreferenced objects /
   images from ONE region's cdkd-owned asset storage, with names read from the
   bootstrap marker, not the naming convention (CDK bootstrap storage is
-  never touched). It scans EVERY state file in the bucket for asset references;
+  never touched). It scans EVERY state file and pending rollback journal in the bucket for asset
+  references (`STACK_OBJECT_ASSET_SOURCES` in `state-file-keys.ts`, shared with
+  bootstrap --destroy's in-use check);
   guards are lock.json and malformed-state aborts, the `--older-than` age
   guard (default 30d, inclusive-KEEP at the boundary) and `ExpectedBucketOwner`
   on every S3 call. It shares `state-file-keys.ts` with `bootstrap-destroy.ts` so
