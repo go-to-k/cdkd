@@ -20,7 +20,7 @@ export async function resolveBucketKmsKey(args: {
     throw new CdkdError(
       `AWS_MANAGED_KEY (the AWS CDK CLI's value for the aws/s3 key) cannot encrypt the ${bucketLabel}: ` +
         'cdkd needs a customer managed key. Pass the id, ARN or alias of a key you created, or omit ' +
-        'the flag to keep SSE-S3.',
+        "the flag to keep the bucket's current encryption.",
       'INVALID_OPTIONS'
     );
   }

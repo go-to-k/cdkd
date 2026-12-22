@@ -42,7 +42,10 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 REF_TMP="$(mktemp -d)"
 
+# `cleanup prerun` only clears leftovers; from the EXIT trap a failed REF_BUCKET
+# teardown turns a passing run into a failure.
 cleanup() {
+  local rc=$? ref_failed=0
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -x "${LOCAL_DIST}" ]; then
@@ -66,13 +69,20 @@ cleanup() {
       if ! REF_DEL_OUT="$(aws s3api delete-objects --bucket "${REF_BUCKET}" --output json \
         --delete "file://${REF_TMP}/delete.json" 2>&1)"; then
         echo "WARN: delete-objects failed on ${REF_BUCKET}: ${REF_DEL_OUT}" >&2
+        ref_failed=1
       else
         case "${REF_DEL_OUT}" in
-          *'"Errors"'*) echo "WARN: delete-objects reported per-object errors on ${REF_BUCKET}: ${REF_DEL_OUT}" >&2 ;;
+          *'"Errors"'*)
+            echo "WARN: delete-objects reported per-object errors on ${REF_BUCKET}: ${REF_DEL_OUT}" >&2
+            ref_failed=1
+            ;;
         esac
       fi
     fi
-    aws s3api delete-bucket --bucket "${REF_BUCKET}" --region "${REGION}" >/dev/null 2>&1
+    if ! aws s3api delete-bucket --bucket "${REF_BUCKET}" --region "${REGION}" >/dev/null; then
+      echo "WARN: could not delete ${REF_BUCKET}" >&2
+      ref_failed=1
+    fi
   fi
   rm -rf "${REF_TMP}"
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -80,6 +90,10 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
   set -eu
+  if [ "${1:-}" != "prerun" ] && [ "${rc}" -eq 0 ] && [ "${ref_failed}" -eq 1 ]; then
+    echo "FAIL: ${REF_BUCKET} teardown failed" >&2
+    exit 1
+  fi
 }
 
 trap cleanup EXIT
@@ -107,7 +121,7 @@ if [ ! -d node_modules ]; then
 fi
 
 echo "==> Pre-run cleanup"
-cleanup
+cleanup prerun
 mkdir -p "${REF_TMP}"
 
 fn_layer_arn() {

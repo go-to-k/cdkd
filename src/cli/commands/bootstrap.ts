@@ -20,6 +20,7 @@ import {
 } from '../region-options.js';
 import { getDefaultStateBucketName } from '../config-loader.js';
 import {
+  assetKeyOnStateBucketError,
   effectiveAssetBucketName,
   ensureAssetStorage,
   getBootstrapMarkerKey,
@@ -28,7 +29,6 @@ import {
   validateContainerRepoName,
   type BootstrapMarker,
 } from '../../assets/asset-storage.js';
-import { safeMsg } from '../../utils/display-safe.js';
 import { S3StateBackend } from '../../state/s3-state-backend.js';
 import { rebuildClientForBucketRegion } from '../../utils/bucket-region-client.js';
 import {
@@ -445,7 +445,9 @@ async function bootstrapCommand(options: {
           // inside ensureAssetStorage.
           ...(options.assetBucket && { assetBucketName: options.assetBucket }),
           ...(options.containerRepo && { containerRepoName: options.containerRepo }),
-          ...(assetKmsKeyArn !== undefined && { kmsKeyArn: assetKmsKeyArn }),
+          ...(assetKmsKeyArn !== undefined && {
+            kms: { keyArn: assetKmsKeyArn, stateBucketName: bucketName },
+          }),
         });
       } finally {
         ecrClient.destroy();
@@ -526,7 +528,10 @@ async function refuseAssetKeyOnStateBucket(args: {
       if (body !== null) {
         try {
           marker = parseBootstrapMarker(body, key);
-        } catch {
+        } catch (error) {
+          if (error instanceof CdkdError && error.code === 'UNSUPPORTED_BOOTSTRAP_MARKER_VERSION') {
+            throw error;
+          }
           // ensureAssetStorage rewrites a malformed marker with the default names.
           marker = null;
         }
@@ -541,14 +546,7 @@ async function refuseAssetKeyOnStateBucket(args: {
     args.accountId,
     args.markerRegion
   );
-  if (assetBucket === args.bucketName) {
-    throw new CdkdError(
-      safeMsg`The asset bucket ${assetBucket} is also the state bucket, so --bootstrap-kms-key-id ` +
-        "would change the state bucket's encryption. Use --state-kms-key-id for the state bucket, " +
-        'or give the asset storage its own bucket.',
-      'INVALID_OPTIONS'
-    );
-  }
+  if (assetBucket === args.bucketName) throw assetKeyOnStateBucketError(assetBucket);
 }
 
 /**

@@ -72,7 +72,7 @@ empty_and_delete_bucket() { (
   local b="$1" objs out rc=0
   case "${b}" in
     cdkd-kms-it-?*) ;;
-    *) echo "[verify] WARN: teardown sweep refused for bucket '${b}'" >&2; return 0 ;;
+    *) echo "[verify] WARN: teardown sweep refused for bucket '${b}'" >&2; return 1 ;;
   esac
   aws s3api head-bucket --bucket "${b}" >/dev/null 2>&1 || return 0
   for field in Versions DeleteMarkers; do

@@ -56,7 +56,16 @@ export interface EnsureAssetStorageOptions {
   assetBucketName?: string;
   containerRepoName?: string;
   /** `--bootstrap-kms-key-id`, resolved to the key ARN; never passed by auto-create. */
-  kmsKeyArn?: string;
+  kms?: { keyArn: string; stateBucketName: string };
+}
+
+export function assetKeyOnStateBucketError(bucket: string): CdkdError {
+  return new CdkdError(
+    safeMsg`The asset bucket ${bucket} is also the state bucket, so --bootstrap-kms-key-id ` +
+      "would change the state bucket's encryption. Use --state-kms-key-id for the state bucket, " +
+      'or give the asset storage its own bucket.',
+    'INVALID_OPTIONS'
+  );
 }
 
 /** The asset bucket a bootstrap uses: the requested name, else the marker's, else the default. */
@@ -131,6 +140,10 @@ export async function ensureAssetStorage(
     accountId,
     region
   );
+  // The caller's own check read the marker earlier; a concurrent bootstrap may have rewritten it.
+  if (options.kms !== undefined && assetBucket === options.kms.stateBucketName) {
+    throw assetKeyOnStateBucketError(assetBucket);
+  }
   const containerRepo =
     options.containerRepoName ??
     existingMarker?.containerRepo ??
@@ -214,7 +227,7 @@ export async function ensureAssetStorage(
       bucket: assetBucket,
       expectedBucketOwner: accountId,
       created: bucketCreated,
-      ...(options.kmsKeyArn !== undefined && { kmsKeyArn: options.kmsKeyArn }),
+      ...(options.kms !== undefined && { kmsKeyArn: options.kms.keyArn }),
       flag: '--bootstrap-kms-key-id',
       unreadCode: 'ASSET_BUCKET_ENCRYPTION_UNREAD',
     });
@@ -249,7 +262,7 @@ export async function ensureAssetStorage(
     logger.info(
       safeMsg`✓ Configured asset bucket (${encryptionLabel(encryption)}, public access block, deny external access)`
     );
-  } else if (options.kmsKeyArn !== undefined) {
+  } else if (options.kms !== undefined) {
     const encryption = await applyEncryption();
     logger.info(safeMsg`✓ Asset bucket encryption: ${encryptionLabel(encryption)}`);
   }

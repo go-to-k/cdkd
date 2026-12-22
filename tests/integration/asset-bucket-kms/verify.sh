@@ -39,6 +39,32 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 
+# 0 = exists, 1 = gone (a clear not-found), 2 = could not tell (AccessDenied,
+# throttling): teardown keeps going on 2 but counts it as a failure.
+probe_state() { # usage: probe_state aws <service> <read-verb> [args...]
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 0
+  fi
+  if grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    return 1
+  fi
+  echo "[verify] WARN: could not tell whether it exists ($*): ${out}" >&2
+  return 2
+}
+# A delete whose not-found answer means "already gone"; any other failure returns 1.
+delete_or_gone() { # usage: delete_or_gone aws <service> <delete-verb> [args...]
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 0
+  fi
+  if grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    return 0
+  fi
+  echo "[verify] WARN: delete failed ($*): ${out}" >&2
+  return 1
+}
+
 cd "$(dirname "$0")"
 
 STACK="CdkdAssetBucketKmsExample"
@@ -78,7 +104,11 @@ empty_and_delete_bucket() { (
     cdkd-akms-it-?*) ;;
     *) echo "[verify] WARN: teardown sweep refused for bucket '${b}'" >&2; return 1 ;;
   esac
-  aws s3api head-bucket --bucket "${b}" >/dev/null 2>&1 || return 0
+  probe_state aws s3api head-bucket --bucket "${b}"
+  case $? in
+    1) return 0 ;;
+    2) rc=1 ;;
+  esac
   for field in Versions DeleteMarkers; do
     while :; do
       objs="$(aws s3api list-object-versions --bucket "${b}" --max-keys 500 \
@@ -107,7 +137,11 @@ empty_and_delete_bucket() { (
 delete_role() { (
   set +eu
   local p rc=0
-  aws iam get-role --role-name "${ROLE_NAME}" >/dev/null 2>&1 || return 0
+  probe_state aws iam get-role --role-name "${ROLE_NAME}"
+  case $? in
+    1) return 0 ;;
+    2) rc=1 ;;
+  esac
   for p in $(aws iam list-attached-role-policies --role-name "${ROLE_NAME}" \
     --query 'AttachedPolicies[].PolicyArn' --output text); do
     aws iam detach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${p}" || rc=1
@@ -115,28 +149,21 @@ delete_role() { (
   for p in $(aws iam list-role-policies --role-name "${ROLE_NAME}" --query 'PolicyNames[]' --output text); do
     aws iam delete-role-policy --role-name "${ROLE_NAME}" --policy-name "${p}" || rc=1
   done
-  aws iam delete-role --role-name "${ROLE_NAME}" || rc=1
+  delete_or_gone aws iam delete-role --role-name "${ROLE_NAME}" || rc=1
   return "${rc}"
 ) }
 
 # Attempts every step whatever the earlier ones did; returns 1 if any failed.
 teardown() {
   local rc=0
-  if aws lambda get-function --function-name "${FN_NAME}" >/dev/null 2>&1; then
-    aws lambda delete-function --function-name "${FN_NAME}" || rc=1
-  fi
+  delete_or_gone aws lambda delete-function --function-name "${FN_NAME}" || rc=1
   delete_role || rc=1
-  if aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/${FN_NAME}" \
-    --query 'logGroups[0].logGroupName' --output text 2>/dev/null | grep -q "${FN_NAME}"; then
-    aws logs delete-log-group --log-group-name "/aws/lambda/${FN_NAME}" || rc=1
-  fi
+  delete_or_gone aws logs delete-log-group --log-group-name "/aws/lambda/${FN_NAME}" || rc=1
   empty_and_delete_bucket "${ASSET_BUCKET}" || rc=1
-  if aws ecr describe-repositories --repository-names "${CONTAINER_REPO}" >/dev/null 2>&1; then
-    aws ecr delete-repository --repository-name "${CONTAINER_REPO}" --force >/dev/null || rc=1
-  fi
+  delete_or_gone aws ecr delete-repository --repository-name "${CONTAINER_REPO}" --force || rc=1
   empty_and_delete_bucket "${STATE_BUCKET}" || rc=1
   if [ "${ALIAS_CREATED}" -eq 1 ]; then
-    aws kms delete-alias --alias-name "${KEY_ALIAS}" || rc=1
+    delete_or_gone aws kms delete-alias --alias-name "${KEY_ALIAS}" || rc=1
   fi
   if [ -n "${KEY_ARN}" ]; then
     aws kms schedule-key-deletion --key-id "${KEY_ARN}" --pending-window-in-days 7 >/dev/null || rc=1

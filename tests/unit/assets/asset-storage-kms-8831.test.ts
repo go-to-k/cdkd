@@ -42,7 +42,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
 
 import { S3Client } from '@aws-sdk/client-s3';
 import { ECRClient } from '@aws-sdk/client-ecr';
-import { ensureAssetStorage } from '../../../src/assets/asset-storage.js';
+import { ASSET_SUPPORT_VERSION, ensureAssetStorage } from '../../../src/assets/asset-storage.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 
 const ACCOUNT = '123456789012';
@@ -74,19 +74,23 @@ function scriptBucket(exists: boolean, current: unknown = SSE_S3): void {
   });
 }
 
-function run(opts: { force?: boolean; kmsKeyArn?: string } = {}) {
+const STATE_BUCKET = `cdkd-state-${ACCOUNT}`;
+
+function run(opts: { force?: boolean; kmsKeyArn?: string; markerBody?: string } = {}) {
   const putRawObject = vi.fn().mockResolvedValue(undefined);
   const promise = ensureAssetStorage({
     s3Client: new S3Client({ region: 'us-east-1' }) as S3Client,
     ecrClient: new ECRClient({}) as ECRClient,
     stateBackend: {
       putRawObject,
-      getRawObject: vi.fn().mockResolvedValue(null),
+      getRawObject: vi.fn().mockResolvedValue(opts.markerBody ?? null),
     } as unknown as S3StateBackend,
     accountId: ACCOUNT,
     region: 'us-east-1',
     force: opts.force ?? false,
-    ...(opts.kmsKeyArn !== undefined && { kmsKeyArn: opts.kmsKeyArn }),
+    ...(opts.kmsKeyArn !== undefined && {
+      kms: { keyArn: opts.kmsKeyArn, stateBucketName: STATE_BUCKET },
+    }),
   });
   return { promise, putRawObject };
 }
@@ -229,5 +233,35 @@ describe('ensureAssetStorage with --bootstrap-kms-key-id (go-to-k/cdkd#8831)', (
       'GetBucketEncryption',
     ]);
     expect(putRawObject).not.toHaveBeenCalled();
+  });
+
+  it("refuses before any write when the marker it reads names the state bucket (the caller's earlier read did not)", async () => {
+    scriptBucket(true);
+    const markerBody = JSON.stringify({
+      assetBucket: STATE_BUCKET,
+      containerRepo: 'some-repo',
+      assetSupportVersion: ASSET_SUPPORT_VERSION,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    });
+    const { promise, putRawObject } = run({ kmsKeyArn: KEY, markerBody });
+    await expect(promise).rejects.toMatchObject({
+      code: 'INVALID_OPTIONS',
+      message: expect.stringMatching(/is also the state bucket/),
+    });
+    expect(mockS3Send).not.toHaveBeenCalled();
+    expect(mockEcrSend).not.toHaveBeenCalled();
+    expect(putRawObject).not.toHaveBeenCalled();
+  });
+
+  it('the same marker without a key is accepted (only the key is refused)', async () => {
+    scriptBucket(true);
+    const markerBody = JSON.stringify({
+      assetBucket: STATE_BUCKET,
+      containerRepo: 'some-repo',
+      assetSupportVersion: ASSET_SUPPORT_VERSION,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    });
+    await run({ markerBody }).promise;
+    expect(bucketCalls()).toEqual(['HeadBucket']);
   });
 });

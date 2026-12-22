@@ -1085,7 +1085,10 @@ describe('cdkd bootstrap --bootstrap-kms-key-id (go-to-k/cdkd#8831)', () => {
       'ap-northeast-1',
     ]);
     expect(mockEnsureAssetStorage).toHaveBeenCalledWith(
-      expect.objectContaining({ kmsKeyArn: ASSET_KEY, force: false })
+      expect.objectContaining({
+        kms: { keyArn: ASSET_KEY, stateBucketName: `cdkd-state-${ACCOUNT}` },
+        force: false,
+      })
     );
     // The state bucket's encryption is not part of this flag.
     expect(s3CommandNames()).not.toContain(PutBucketEncryptionCommand.name);
@@ -1097,7 +1100,7 @@ describe('cdkd bootstrap --bootstrap-kms-key-id (go-to-k/cdkd#8831)', () => {
     scriptStateBucket(true);
     await runBootstrap(['--region', 'us-east-1']);
     expect(mockKmsSend).toHaveBeenCalledTimes(1);
-    expect(mockEnsureAssetStorage.mock.calls[0]![0]).not.toHaveProperty('kmsKeyArn');
+    expect(mockEnsureAssetStorage.mock.calls[0]![0]).not.toHaveProperty('kms');
     const lines = loggerInfo.mock.calls.map((c) => String(c[0]));
     expect(lines.some((l) => l.includes('kms:Decrypt'))).toBe(false);
   });
@@ -1190,6 +1193,24 @@ describe('cdkd bootstrap --bootstrap-kms-key-id (go-to-k/cdkd#8831)', () => {
         runBootstrap(['--region', 'us-east-1', '--state-bucket', defaultAsset, '--bootstrap-kms-key-id', 'alias/a'])
       ).rejects.toThrow(/is also the state bucket/);
       expectNothingWritten();
+    });
+
+    it('keeps the upgrade message for a marker of a newer cdkd', async () => {
+      scriptStateBucket(true);
+      scriptKey(usableKey);
+      existingMarkers.set(
+        'cdkd-bootstrap/us-east-1.json',
+        JSON.stringify({
+          assetBucket: 'other-asset-bucket',
+          containerRepo: 'some-repo',
+          assetSupportVersion: ASSET_SUPPORT_VERSION + 1,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        })
+      );
+      await expect(
+        runBootstrap(['--region', 'us-east-1', '--state-bucket', SAME, '--bootstrap-kms-key-id', 'alias/a'])
+      ).rejects.toMatchObject({ code: 'UNSUPPORTED_BOOTSTRAP_MARKER_VERSION' });
+      expect(encryptionPuts()).toBe(0);
     });
 
     it('accepts a marker naming another bucket', async () => {

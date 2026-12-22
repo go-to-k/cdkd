@@ -88,7 +88,7 @@ sweep_seeds() {
     payload="${payload}{\"Key\":\"${SEED_BASE}-${i}/x\"},"
   done
   payload="${payload%,}],\"Quiet\":true}"
-  out="$(aws s3api delete-objects --bucket "${STATE_BUCKET}" --output json --delete "${payload}")"
+  out="$(aws s3api delete-objects --bucket "${STATE_BUCKET}" --output json --delete "${payload}")" || return 1
   case "${out}" in
     *'"Errors"'*)
       echo "FAIL: seed sweep reported per-object errors on ${STATE_BUCKET}: ${out}" >&2
