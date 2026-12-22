@@ -24,8 +24,10 @@ import {
   ccReadbackOmittedRemovalWarning,
 } from '../../../src/provisioning/cc-readback-omitted-removals.js';
 import { readOnlyRemovalMayNeedProof } from '../../../src/provisioning/cc-read-only-removal-proof.js';
+import { REMOVED_OBJECT_CARRY } from '../../../src/provisioning/cc-nested-create-only-patch.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
+import { CFN_REFUSED_CLOSED_OBJECT_MEMBERS } from '../../../src/provisioning/closed-object-members.generated.js';
 import { createOnlyPathsChangeReplaces } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
 import { classifyCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
@@ -58,7 +60,7 @@ const UNMEASURED: Readonly<Record<string, string>> = {
   'AWS::Lightsail::Instance.State': READ_ONLY_WHOLE,
   'AWS::MSK::Configuration.LatestRevision': READ_ONLY_WHOLE,
   'AWS::MemoryDB::Cluster.ClusterEndpoint': READ_ONLY_WHOLE,
-  'AWS::OpenSearchServerless::SecurityConfig.IamIdentityCenterOptions': IDENTITY_CENTER,
+  'AWS::OpenSearchServerless::SecurityConfig.IamIdentityCenterOptions': REPLACES,
   'AWS::OpenSearchService::Domain.IdentityCenterOptions': IDENTITY_CENTER,
   'AWS::Panorama::Package.StorageLocation': READ_ONLY_WHOLE,
   'AWS::Redshift::Cluster.Endpoint': READ_ONLY_WHOLE,
@@ -70,6 +72,23 @@ const UNMEASURED: Readonly<Record<string, string>> = {
   'AWS::VpcLattice::Service.DnsEntry': READ_ONLY_WHOLE,
   'AWS::VpcLattice::ServiceNetworkServiceAssociation.DnsEntry': READ_ONLY_WHOLE,
 };
+
+const WORKGROUP = 'AWS::RedshiftServerless::Workgroup';
+
+type MemberTree = { readonly $?: readonly string[] } & { readonly [member: string]: MemberTree };
+
+/** The members of an object property the schema does not call read-only, as dotted paths. */
+function writableMembers(type: string, property: string): string[] {
+  const readOnly = new Set((READ_ONLY_PATHS_SNAPSHOT.get(type) ?? []).map((path) => path.filter((part) => part !== '*').join('.')));
+  const walk = (tree: MemberTree | undefined, path: string): string[] =>
+    (tree?.$ ?? []).flatMap((member) => {
+      const at = `${path}.${member}`;
+      if (readOnly.has(at)) return [];
+      const below = tree?.[member];
+      return below?.$ === undefined ? [at] : walk(below, at);
+    });
+  return walk((JSON.parse(CFN_REFUSED_CLOSED_OBJECT_MEMBERS.get(type) ?? '{}') as MemberTree)[property], property);
+}
 
 function readOnlyRulePairs(): string[] {
   const pairs: string[] = [];
@@ -130,7 +149,7 @@ const LIFTED_BY: Readonly<Record<string, string>> = {
   'AWS::EC2::EC2Fleet.ExcessCapacityTerminationPolicy': 'TargetCapacitySpecification',
 };
 
-/** Measured with a second change too: AWS still fails the update on both engines. */
+/** Measured with a second change too: CloudFormation still fails the update beside each sibling tried (#8874). */
 const FAILS_BESIDE_ANY_CHANGE: ReadonlySet<string> = new Set([
   'AWS::EC2::Instance.DisableApiTermination',
   'AWS::EC2::Instance.EbsOptimized',
@@ -166,6 +185,14 @@ describe('plan-time refusals of removals CloudFormation completes (#8874)', () =
     ).toEqual(Object.keys(UNMEASURED).sort());
     for (const [pair, why] of Object.entries(UNMEASURED)) {
       const [type, property] = [pair.slice(0, pair.lastIndexOf('.')), pair.slice(pair.lastIndexOf('.') + 1)];
+      // The schema leaves one member of the workgroup's own output copy unmarked.
+      const writable = writableMembers(type, property).filter(
+        (path) => !(pair === `${WORKGROUP}.Workgroup` && path.startsWith('Workgroup.PricePerformanceTarget.'))
+      );
+      const wholly = writable.length === 0;
+      expect(wholly, `${pair}: read-only as a whole`).toBe(
+        why === READ_ONLY_WHOLE
+      );
       if (why !== REPLACES) continue;
       const paths = CREATE_ONLY_PATHS_SNAPSHOT.get(type) ?? [];
       const old: Record<string, unknown> = {};
@@ -182,6 +209,10 @@ describe('plan-time refusals of removals CloudFormation completes (#8874)', () =
       .filter(({ row }) => NOTHING_TO_MODIFY.test(row.cause ?? '') && !conditioned(row))
       .map(({ pair }) => pair)
       .filter((pair) => !FAILS_BESIDE_ANY_CHANGE.has(pair) && !UNMEASURED_BESIDE_A_CHANGE.has(pair));
+    const rows = new Set(refusedRows.map(({ pair }) => pair));
+    for (const pair of [...FAILS_BESIDE_ANY_CHANGE, ...UNMEASURED_BESIDE_A_CHANGE]) {
+      expect(rows.has(pair), `${pair} is no longer a refused row`).toBe(true);
+    }
     expect(found, 'measure each beside a second change, then condition or list it').toEqual([]);
   });
 
@@ -220,6 +251,17 @@ describe('plan-time refusals of removals CloudFormation completes (#8874)', () =
     }
   );
 
+  it('carries the measured S3 Files defaults into the reset', () => {
+    expect(REMOVED_OBJECT_CARRY['AWS::S3Files::FileSystem']).toEqual({
+      SynchronizationConfiguration: {
+        ExpirationDataRules: [{ DaysAfterLastAccess: 30 }],
+        ImportDataRules: [
+          { Prefix: '', SizeLessThan: 131072, Trigger: 'ON_DIRECTORY_FIRST_ACCESS' },
+        ],
+      },
+    });
+  });
+
   it('keeps every measured omission out of the patch', () => {
     const omitted = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, rows]) =>
       Object.entries(rows)
@@ -238,15 +280,45 @@ describe('plan-time refusals of removals CloudFormation completes (#8874)', () =
       .map(([property, row]) => ({ type, property, row }))
   );
 
+  it('holds exactly the removals measured to complete unread', () => {
+    // By hand: dropping a row would refuse the removal again.
+    expect(completes.map(({ type, property }) => `${type}.${property}`).sort()).toEqual([
+      'AWS::Cognito::UserPool.EmailAuthenticationMessage',
+      'AWS::Cognito::UserPool.EmailAuthenticationSubject',
+      'AWS::CustomerProfiles::Integration.EventTriggerNames',
+      'AWS::MediaConnect::FlowSource.SenderControlPort',
+      'AWS::MediaConnect::FlowSource.SenderIpAddress',
+    ]);
+  });
+
+  it.each(['AWS::SDB::Domain Description', 'AWS::IAM::VirtualMFADevice Tags'])(
+    'refuses a removal CloudFormation is measured to fail, whatever the record proves: %s',
+    (pair) => {
+      const [type, property] = pair.split(' ') as [string, string];
+      for (const record of [
+        { observedProperties: { Other: 1 }, ccReadModelOmittedKeys: [property] },
+        { observedProperties: { Other: 1 } },
+        {},
+      ]) {
+        const refused = findCcWriteOnlyRemovalRefusals(planned(type, { [property]: 'sent' }, {}, record));
+        expect(refused.map((r) => r.property)).toEqual([property]);
+      }
+      const held = planned(type, { [property]: 'sent' }, {}, { observedProperties: { [property]: 'sent' } });
+      expect(findCcWriteOnlyRemovalRefusals(held)).toEqual([]);
+    }
+  );
+
   it.each(completes)('$type $property deploys with a warning, proven omitted or not', ({ type, property, row }) => {
     expect(TOP_LEVEL_PROPERTIES.get(type)).toContain(property);
-    for (const proof of [[property], undefined]) {
+    for (const record of [
+      { observedProperties: { Other: 1 }, ccReadModelOmittedKeys: [property] },
+      { observedProperties: { Other: 1 } },
+      // `--no-capture-observed-state` records no read-back.
+      {},
+    ]) {
       const warned: string[] = [];
       const refused = findCcWriteOnlyRemovalRefusals({
-        ...planned(type, { [property]: 'sent' }, {}, {
-          observedProperties: { Other: 1 },
-          ...(proof !== undefined && { ccReadModelOmittedKeys: proof }),
-        }),
+        ...planned(type, { [property]: 'sent' }, {}, record),
         onUnprovenReadbackOmission: (hit) => warned.push(hit.property),
       });
       expect(refused).toEqual([]);
@@ -255,7 +327,7 @@ describe('plan-time refusals of removals CloudFormation completes (#8874)', () =
     // `cdkd diff` and `cdkd deploy` both print this text: what is unknown, how to check, no value.
     const text = ccReadbackOmittedRemovalWarning('R', type, property);
     expect(text).toContain(row.cause);
-    expect(text).toContain(`cdkd does not know whether AWS dropped the value`);
+    expect(text).toContain(`cdkd does not know whether AWS still holds ${property}`);
     expect(text).toContain(`To check, ${row.nextStep}`);
   });
 

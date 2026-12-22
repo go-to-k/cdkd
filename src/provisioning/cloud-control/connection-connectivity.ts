@@ -6,12 +6,13 @@ import type {
   ConnectionAuthorizationType,
   UpdateConnectionCommandInput,
 } from '@aws-sdk/client-eventbridge';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { coerceCfnBoolean } from '../config-shape.js';
+import { InterruptedWaitError } from '../interrupt-watch.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import type { ServiceStepResult } from './omics-workflow-update.js';
@@ -22,14 +23,13 @@ type Model = Record<string, unknown>;
 export const CONNECTION_TYPE = 'AWS::Events::Connection';
 const PROPERTY = 'InvocationConnectivityParameters';
 const PATH = `/${PROPERTY}`;
-const MOVING_STATES: ReadonlySet<string> = new Set([
-  'CREATING',
-  'UPDATING',
-  'AUTHORIZING',
-  'DEAUTHORIZING',
-]);
+const USABLE_STATES: ReadonlySet<string> = new Set(['ACTIVE', 'AUTHORIZED']);
+const FAILED_STATES: ReadonlySet<string> = new Set(['DEAUTHORIZED', 'FAILED_CONNECTIVITY']);
+/** What one UpdateConnection call writes beside the endpoint. */
+const WRITTEN_BESIDE = ['AuthorizationType', 'AuthParameters', 'Description', 'KmsKeyIdentifier'];
 const POLL_MS = 5000;
 const POLLS = 36;
+const WAITING = 'the wait for the connection to leave its endpoint';
 
 /** The template may spell the flag as a string, which the service API refuses. */
 function withBooleanFlags(value: unknown): unknown {
@@ -73,46 +73,63 @@ export async function clearConnectionConnectivity(input: {
   const client = new EventBridgeClient({ ...ambientClientDefaults(), region });
   try {
     const held = await client.send(new DescribeConnectionCommand({ Name: physicalId }));
-    if (held.InvocationConnectivityParameters !== undefined) {
-      context?.markUnsettled?.(PROPERTY);
+    const clears = held.InvocationConnectivityParameters !== undefined;
+    if (clears) {
+      throwIfDeadlineExpired();
+      // Before the call: a rollback after it must send each of these back.
+      const moved = new Set(patch.map((op) => op.path.split('/')[1]));
+      for (const key of [PROPERTY, ...WRITTEN_BESIDE.filter((k) => moved.has(k))]) {
+        context?.markUnsettled?.(key);
+      }
       await client.send(
         new UpdateConnectionCommand({
           Name: physicalId,
-          // The API needs the authorization beside the change. The template's own is what
-          // CloudFormation sends, and what Cloud Control is sent right after.
+          // The template's whole update, as CloudFormation sends it: a new secret must not be
+          // stored under the old key. Cloud Control is sent the rest of the patch right after.
           AuthorizationType: desired['AuthorizationType'] as ConnectionAuthorizationType,
           AuthParameters: withBooleanFlags(
             desired['AuthParameters']
           ) as UpdateConnectionCommandInput['AuthParameters'],
-          Description: held.Description,
-          KmsKeyIdentifier: held.KmsKeyIdentifier,
+          Description: (desired['Description'] as string | undefined) ?? held.Description,
+          KmsKeyIdentifier:
+            (desired['KmsKeyIdentifier'] as string | undefined) ?? held.KmsKeyIdentifier,
           InvocationConnectivityParameters: {
             ResourceParameters: { ResourceConfigurationArn: '' },
           },
         })
       );
       live.invalidate();
-      for (let poll = 0; ; poll++) {
-        const now = await client.send(new DescribeConnectionCommand({ Name: physicalId }));
-        const settled = !MOVING_STATES.has(now.ConnectionState ?? '');
-        if (settled && now.InvocationConnectivityParameters === undefined) break;
-        if (
-          poll === POLLS ||
-          !(await waitUnlessInterrupted(
-            deadlineSleep,
-            POLL_MS,
-            'the connection to leave its endpoint'
-          ))
-        ) {
+    }
+    // Also after an earlier attempt's call: it may still be settling.
+    let now = clears
+      ? await client.send(new DescribeConnectionCommand({ Name: physicalId }))
+      : held;
+    for (let poll = 0; ; poll++) {
+      const state = now.ConnectionState ?? '';
+      if (now.InvocationConnectivityParameters === undefined) {
+        if (USABLE_STATES.has(state)) break;
+        if (FAILED_STATES.has(state)) {
+          // Not this call's doing: Cloud Control sends the authorization again, which may repair it.
+          if (!clears) break;
           return fail(
-            `EventBridge did not confirm the removal of ${PROPERTY}. Check the connection and retry the deploy.`
+            `EventBridge removed ${PROPERTY} but left the connection ${state}. Check its authorization parameters and retry the deploy.`
           );
         }
       }
+      if (poll === POLLS) {
+        return fail(
+          `EventBridge did not confirm the removal of ${PROPERTY}. Check the connection and retry the deploy.`
+        );
+      }
+      if (!(await waitUnlessInterrupted(deadlineSleep, POLL_MS, WAITING))) {
+        throw new InterruptedWaitError(WAITING);
+      }
+      now = await client.send(new DescribeConnectionCommand({ Name: physicalId }));
     }
   } finally {
     client.destroy();
   }
+  throwIfDeadlineExpired();
   patch.splice(at, 1);
   if (patch.length > 0) return undefined;
   const model = await live.readRequired('confirm the connection update', true);

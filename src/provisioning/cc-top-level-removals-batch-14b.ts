@@ -1,5 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14b (dated in scripts/cfn-verdicts.ts) */
-import { keptWithReadOnly8874, RESET_8874 } from './cc-lifted-removal-rows.js';
+import { KEPT_8874, RESET_8874, keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 
@@ -256,6 +256,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   [
     'AWS::PaymentCryptography::Key',
     {
+      DeriveKeyUsage: KEPT_8874,
       Enabled: refused14(
         'the Payment Cryptography handler rejects an update without Enabled',
         'keep Enabled in the template'

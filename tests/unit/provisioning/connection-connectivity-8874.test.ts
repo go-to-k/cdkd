@@ -177,8 +177,8 @@ describe('removing a connection private endpoint (#8874)', () => {
   it('sends the other changes through Cloud Control without the block', async () => {
     const { error } = await update({ ...base, Description: 'other' });
     expect(error).toBeUndefined();
-    // The held description: Cloud Control writes the template's right after.
-    expect(calls('UpdateConnectionCommand')[0].input.Description).toBe('text');
+    // The template's own, as CloudFormation sends it; Cloud Control is sent it again.
+    expect(calls('UpdateConnectionCommand')[0].input.Description).toBe('other');
     expect(patches().flat().map((op) => op.path)).toContain('/Description');
     expect(live).toMatchObject({ Description: 'other' });
     expect(live).not.toHaveProperty(PROPERTY);
@@ -195,9 +195,105 @@ describe('removing a connection private endpoint (#8874)', () => {
     }
   );
 
+  it('stores a new secret under the new key, and marks everything the call writes', async () => {
+    live['KmsKeyIdentifier'] = 'key-1';
+    const desired = {
+      ...base,
+      KmsKeyIdentifier: 'key-2',
+      AuthParameters: { ApiKeyAuthParameters: { ApiKeyName: 'k', ApiKeyValue: `${SECRET}-2` } },
+    };
+    const markUnsettled = vi.fn();
+    const before = { ...previous, KmsKeyIdentifier: 'key-1' };
+    const { error } = await update(desired, before, { markUnsettled });
+    expect(error).toBeUndefined();
+    const [sent] = calls('UpdateConnectionCommand');
+    expect(sent.input).toMatchObject({
+      KmsKeyIdentifier: 'key-2',
+      AuthParameters: desired.AuthParameters,
+    });
+    const marked = markUnsettled.mock.calls.map(([key]) => key);
+    expect(marked).toEqual(expect.arrayContaining([PROPERTY, 'AuthParameters', 'KmsKeyIdentifier']));
+    expect(marked).not.toContain('Description');
+  });
+
+  it('keeps the key and the description AWS holds when the template declares none', async () => {
+    live['KmsKeyIdentifier'] = 'key-1';
+    const { Description: _text, ...desired } = base;
+    const { error } = await update(desired);
+    expect(error).toBeUndefined();
+    expect(calls('UpdateConnectionCommand')[0].input).toMatchObject({
+      KmsKeyIdentifier: 'key-1',
+      Description: 'text',
+    });
+  });
+
+  it('sends Cloud Control nothing the call made stale', async () => {
+    const { error } = await update({ ...base, Description: 'other' });
+    expect(error).toBeUndefined();
+    const reads = cc.mock.calls.map(([cmd]) => cmd.constructor.name);
+    // The model is read again after the endpoint left it.
+    expect(reads.filter((name) => name === 'GetResourceCommand').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it.each(['DEAUTHORIZED', 'FAILED_CONNECTIVITY'])('fails when the connection ends %s', async (end) => {
+    settling = ['DEAUTHORIZING', end];
+    const { error } = await update(base);
+    expect(error?.message).toContain(`left the connection ${end}`);
+    expect(patches()).toEqual([]);
+  });
+
+  it('waits out an earlier attempt that is still settling', async () => {
+    const { [PROPERTY]: _gone, ...rest } = live;
+    live = rest;
+    let polls = 0;
+    const describe_ = native.getMockImplementation()!;
+    native.mockImplementation(async (cmd) => {
+      state = ++polls < 3 ? 'DEAUTHORIZING' : 'AUTHORIZED';
+      return describe_(cmd);
+    });
+    const { error } = await update({ ...base, Description: 'other' });
+    expect(error).toBeUndefined();
+    expect(polls).toBe(3);
+    expect(calls('UpdateConnectionCommand')).toHaveLength(0);
+    expect(patches()).toHaveLength(1);
+  });
+
+  it('lets Cloud Control re-send the authorization of a connection an earlier attempt left unauthorized', async () => {
+    const { [PROPERTY]: _gone, ...rest } = live;
+    live = rest;
+    state = 'DEAUTHORIZED';
+    const { error } = await update(base);
+    expect(error).toBeUndefined();
+    expect(patches().flat().map((op) => op.path)).toContain('/AuthParameters');
+  });
+
+  it('sends nothing once the deadline passed during the first read', async () => {
+    const describe_ = native.getMockImplementation()!;
+    native.mockImplementation(async (cmd) => {
+      await new Promise((done) => setTimeout(done, 30_000));
+      return describe_(cmd);
+    });
+    let inner: Promise<unknown> = Promise.resolve();
+    const outer = withResourceDeadline(
+      () =>
+        (inner = provider
+          .update('Conn', 'c', TYPE, base, previous)
+          .catch((error: unknown) => error)) as Promise<unknown>,
+      { warnAfterMs: 5_000, timeoutMs: 20_000, onTimeout: () => new Error('deadline fired') } as never
+    ).catch((error: Error) => error.message);
+    for (let second = 0; second < 60; second++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      await new Promise((next) => yieldToEventLoop(next));
+    }
+    expect(await outer).toBe('deadline fired');
+    expect(await inner).toBeInstanceOf(Error);
+    expect(calls('UpdateConnectionCommand')).toHaveLength(0);
+  });
+
   it('writes nothing when AWS already dropped the block (a retried deploy)', async () => {
     const { [PROPERTY]: _gone, ...rest } = live;
     live = rest;
+    state = 'AUTHORIZED';
     const { error } = await update(base);
     expect(error).toBeUndefined();
     expect(calls('UpdateConnectionCommand')).toHaveLength(0);

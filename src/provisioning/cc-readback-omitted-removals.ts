@@ -16,16 +16,16 @@ export interface CcReadbackOmittedMeasurement {
   readonly nextStep: string;
 }
 
-/** Cloud Control sends the same update as CloudFormation; what AWS then holds cannot be read. */
-function completesUnreadRow(property: string, check: string): CcReadbackOmittedMeasurement {
+/** `readWith` was asked in the measurement and returned none while the template declared it. */
+function completesUnreadRow(property: string, readWith: string): CcReadbackOmittedMeasurement {
   return {
     cfn: 'completes',
     measuredOn: '2026-12-22',
     evidence: '#8874',
     cause:
-      `The removal completes, as under CloudFormation, but no AWS read returns ${property}, ` +
-      `so cdkd does not know whether AWS dropped the value or still uses it`,
-    nextStep: `${check}. To be sure of a value, keep ${property} declared with it`,
+      `The removal completes, as under CloudFormation, but cdkd does not know whether AWS still ` +
+      `holds ${property}: when measured, AWS returned none even while the template declared it`,
+    nextStep: `look for it in \`${readWith}\`. To be sure of a value, keep ${property} declared`,
   };
 }
 
@@ -54,11 +54,11 @@ export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
     {
       EmailAuthenticationMessage: completesUnreadRow(
         'EmailAuthenticationMessage',
-        'sign in with an email one-time password and read the message Cognito sends'
+        'aws cognito-idp get-user-pool-mfa-config'
       ),
       EmailAuthenticationSubject: completesUnreadRow(
         'EmailAuthenticationSubject',
-        'sign in with an email one-time password and read the subject Cognito sends'
+        'aws cognito-idp get-user-pool-mfa-config'
       ),
     },
   ],
@@ -67,21 +67,15 @@ export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
     {
       EventTriggerNames: completesUnreadRow(
         'EventTriggerNames',
-        'ingest a record that matches the event trigger and see whether it still fires'
+        'aws customer-profiles get-integration'
       ),
     },
   ],
   [
     'AWS::MediaConnect::FlowSource',
     {
-      SenderControlPort: completesUnreadRow(
-        'SenderControlPort',
-        'see whether the sender still receives control traffic from the flow on that port'
-      ),
-      SenderIpAddress: completesUnreadRow(
-        'SenderIpAddress',
-        'see whether the flow still exchanges control traffic with that sender address'
-      ),
+      SenderControlPort: completesUnreadRow('SenderControlPort', 'aws mediaconnect describe-flow'),
+      SenderIpAddress: completesUnreadRow('SenderIpAddress', 'aws mediaconnect describe-flow'),
     },
   ],
   [
@@ -98,15 +92,6 @@ export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
           'so the removal would report success without sending anything',
         nextStep: 'keep Description declared, or replace the domain to create it without one',
       },
-    },
-  ],
-  [
-    'AWS::PaymentCryptography::Key',
-    {
-      DeriveKeyUsage: completesUnreadRow(
-        'DeriveKeyUsage',
-        'derive a key from it and see which usages AWS accepts'
-      ),
     },
   ],
 ]);
@@ -156,11 +141,12 @@ export type ReadbackRecord = Pick<
   'provisionedBy' | 'properties' | 'observedProperties' | 'ccReadModelOmittedKeys'
 >;
 
-export function readModelOmits(
+/** `unread`: no read-back was recorded at all (`--no-capture-observed-state`). */
+function omissionOf(
   resourceType: string,
   property: string,
   record: ReadbackRecord
-): 'proven' | 'unproven' | false {
+): 'proven' | 'unproven' | 'unread' | false {
   if (record.provisionedBy !== 'cc-api') return false;
   const recorded = record.properties?.[property];
   if (nothingRecorded(recorded)) return false;
@@ -172,15 +158,25 @@ export function readModelOmits(
       : undefined;
   if (bag !== undefined && Object.hasOwn(bag, property)) return false;
   if (record.ccReadModelOmittedKeys?.includes(property) === true) return 'proven';
-  return bag === undefined ? false : 'unproven';
+  return bag === undefined ? 'unread' : 'unproven';
 }
 
-function completesUnread(
+export function readModelOmits(
+  resourceType: string,
+  property: string,
+  record: ReadbackRecord
+): 'proven' | 'unproven' | false {
+  const omission = omissionOf(resourceType, property, record);
+  return omission === 'unread' ? false : omission;
+}
+
+/** What is unknown after a removal CloudFormation completes, and how to check it. */
+export function completedUnreadRemovalText(
   resourceType: string,
   property: string
-): CcReadbackOmittedMeasurement | undefined {
+): string | undefined {
   const row = CC_READBACK_OMITTED_REMOVALS.get(resourceType)?.[property];
-  return row?.cfn === 'completes' ? row : undefined;
+  return row?.cfn === 'completes' ? `${row.cause}. To check, ${row.nextStep}.` : undefined;
 }
 
 /**
@@ -206,10 +202,11 @@ export function decideCcReadbackOmittedRemoval(
   const declared = TOP_LEVEL_PROPERTIES.get(resourceType);
   if (declared !== undefined && !declared.includes(property)) return neither;
   if (CC_READBACK_OMITTED_ACCEPTED.get(resourceType)?.[property] !== undefined) return neither;
-  const omits = readModelOmits(resourceType, property, record);
-  if (omits !== false && completesUnread(resourceType, property) !== undefined) {
-    return { refused: false, warned: true };
-  }
+  const omits = omissionOf(resourceType, property, record);
+  // A measured outcome needs no proof from this record.
+  const measured = CC_READBACK_OMITTED_REMOVALS.get(resourceType)?.[property]?.cfn;
+  if (omits !== false && measured === 'fails') return { refused: true, warned: false };
+  if (omits !== false && measured === 'completes') return { refused: false, warned: true };
   return { refused: omits === 'proven', warned: omits === 'unproven' };
 }
 
@@ -245,11 +242,11 @@ export function ccReadbackOmittedRemovalWarning(
   property: string
 ): string {
   const name = displayIdent(property);
-  const measured = completesUnread(resourceType, property);
+  const measured = completedUnreadRemovalText(resourceType, property);
   if (measured !== undefined) {
     return (
       `${displayIdent(logicalId)} (${displayIdent(resourceType)}): ${name} is removed from the ` +
-      `template. ${measured.cause}. To check, ${measured.nextStep}.`
+      `template. ${measured}`
     );
   }
   return (

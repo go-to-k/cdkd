@@ -51,41 +51,49 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -n "${LOG}" ] && rm -f "${LOG}"
-  local st fs loc pkg key gw target vpc id
+  # The state names what phase 1 recorded; its own reads stand in once the state is gone.
+  local st fs loc pkg gw target vpc keys subnets key id
   st="$(state_json 2>/dev/null)"
-  if [ -n "${st}" ]; then
-    fs="$(owned "${st}" Files)"
-    loc="$(owned "${st}" Location)"
-    pkg="$(owned "${st}" Package)"
-    gw="$(owned "${st}" Gateway)"
-    target="$(owned "${st}" Target)"
-    vpc="$(jq -r '[.resources[] | select(.resourceType == "AWS::EC2::VPC") | .physicalId][0] // empty' <<<"${st}")"
-    [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
-      --region "${REGION}" --stack-region "${REGION}" --yes >/dev/null 2>&1
-    aws events delete-connection --name "${NAME}" --region "${REGION}" >/dev/null 2>&1
-    aws events delete-archive --archive-name "${NAME}" --region "${REGION}" >/dev/null 2>&1
-    aws events delete-event-bus --name "${NAME}" --region "${REGION}" >/dev/null 2>&1
-    [ -n "${loc}" ] && aws datasync delete-location --location-arn "${loc}" --region "${REGION}" >/dev/null 2>&1
-    [ -n "${pkg}" ] && aws sagemaker delete-model-package --model-package-name "${pkg}" --region "${REGION}" >/dev/null 2>&1
-    aws sagemaker delete-model-package-group --model-package-group-name "${NAME}" --region "${REGION}" >/dev/null 2>&1
-    [ -n "${fs}" ] && aws s3files delete-file-system --file-system-id "${fs##*/}" --region "${REGION}" >/dev/null 2>&1
-    [ -n "${target}" ] && aws vpc-lattice delete-resource-configuration --resource-configuration-identifier "${target}" --region "${REGION}" >/dev/null 2>&1
-    [ -n "${gw}" ] && aws vpc-lattice delete-resource-gateway --resource-gateway-identifier "${gw}" --region "${REGION}" >/dev/null 2>&1
-    for key in $(jq -r '.resources[] | select(.resourceType == "AWS::KMS::Key") | .physicalId' <<<"${st}"); do
-      aws kms schedule-key-deletion --key-id "${key}" --pending-window-in-days 7 --region "${REGION}" >/dev/null 2>&1
+  fs="$(owned "${st}" Files)"
+  loc="$(owned "${st}" Location)"
+  pkg="$(owned "${st}" Package)"
+  gw="$(owned "${st}" Gateway)"
+  target="$(owned "${st}" Target)"
+  vpc="$(jq -r '[.resources[] | select(.resourceType == "AWS::EC2::VPC") | .physicalId][0] // empty' <<<"${st}")"
+  keys="$(jq -r '.resources[] | select(.resourceType == "AWS::KMS::Key") | .physicalId' <<<"${st}")"
+  subnets="$(jq -r '.resources[] | select(.resourceType == "AWS::EC2::Subnet") | .physicalId' <<<"${st}")"
+  fs="${fs:-${FILES_ID:-}}"
+  loc="${loc:-${LOCATION:-}}"
+  pkg="${pkg:-${PACKAGE:-}}"
+  gw="${gw:-${GATEWAY:-}}"
+  target="${target:-${TARGET:-}}"
+  vpc="${vpc:-${VPC:-}}"
+  keys="${keys:-${KEY_A:-} ${KEY_B:-}}"
+  subnets="${subnets:-${SUBNETS:-}}"
+  [ -n "${st}" ] && [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
+    --region "${REGION}" --stack-region "${REGION}" --yes >/dev/null 2>&1
+  # The names below are unique to this run.
+  aws events delete-connection --name "${NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws events delete-archive --archive-name "${NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws events delete-event-bus --name "${NAME}" --region "${REGION}" >/dev/null 2>&1
+  [ -n "${loc}" ] && aws datasync delete-location --location-arn "${loc}" --region "${REGION}" >/dev/null 2>&1
+  [ -n "${pkg}" ] && aws sagemaker delete-model-package --model-package-name "${pkg}" --region "${REGION}" >/dev/null 2>&1
+  aws sagemaker delete-model-package-group --model-package-group-name "${NAME}" --region "${REGION}" >/dev/null 2>&1
+  [ -n "${fs}" ] && aws s3files delete-file-system --file-system-id "${fs##*/}" --region "${REGION}" >/dev/null 2>&1
+  [ -n "${target}" ] && aws vpc-lattice delete-resource-configuration --resource-configuration-identifier "${target}" --region "${REGION}" >/dev/null 2>&1
+  [ -n "${gw}" ] && aws vpc-lattice delete-resource-gateway --resource-gateway-identifier "${gw}" --region "${REGION}" >/dev/null 2>&1
+  for key in ${keys}; do
+    aws kms schedule-key-deletion --key-id "${key}" --pending-window-in-days 7 --region "${REGION}" >/dev/null 2>&1
+  done
+  if [ -n "${vpc}" ] && aws ec2 describe-vpcs --vpc-ids "${vpc}" --region "${REGION}" >/dev/null 2>&1; then
+    sleep 30
+    for id in ${subnets}; do
+      aws ec2 delete-subnet --subnet-id "${id}" --region "${REGION}" >/dev/null 2>&1
     done
-    if [ -n "${vpc}" ] && aws ec2 describe-vpcs --vpc-ids "${vpc}" --region "${REGION}" >/dev/null 2>&1; then
-      sleep 30
-      for id in $(jq -r '.resources[] | select(.resourceType == "AWS::EC2::Subnet") | .physicalId' <<<"${st}"); do
-        aws ec2 delete-subnet --subnet-id "${id}" --region "${REGION}" >/dev/null 2>&1
-      done
-      aws ec2 delete-vpc --vpc-id "${vpc}" --region "${REGION}" >/dev/null 2>&1
-    fi
-    if [ -n "$(owned "${st}" Bucket)" ]; then
-      aws s3 rm "s3://${NAME}" --recursive --region "${REGION}" >/dev/null 2>&1
-      aws s3api delete-bucket --bucket "${NAME}" --region "${REGION}" >/dev/null 2>&1
-    fi
+    aws ec2 delete-vpc --vpc-id "${vpc}" --region "${REGION}" >/dev/null 2>&1
   fi
+  aws s3 rm "s3://${NAME}" --recursive --region "${REGION}" >/dev/null 2>&1
+  aws s3api delete-bucket --bucket "${NAME}" --region "${REGION}" >/dev/null 2>&1
   aws iam delete-role-policy --role-name "${NAME}" --policy-name p >/dev/null 2>&1
   aws iam delete-role --role-name "${NAME}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -155,6 +163,13 @@ FILES_ID="$(owned "${STATE}" Files)"
 FILES_ID="${FILES_ID##*/}"
 LOCATION="$(owned "${STATE}" Location)"
 PACKAGE="$(owned "${STATE}" Package)"
+GATEWAY="$(owned "${STATE}" Gateway)"
+TARGET="$(owned "${STATE}" Target)"
+VPC="$(jq -r '[.resources[] | select(.resourceType == "AWS::EC2::VPC") | .physicalId][0] // empty' <<<"${STATE}")"
+SUBNETS="$(jq -r '.resources[] | select(.resourceType == "AWS::EC2::Subnet") | .physicalId' <<<"${STATE}")"
+for id in "${FILES_ID}" "${LOCATION}" "${PACKAGE}" "${GATEWAY}" "${TARGET}" "${VPC}"; do
+  [ -n "${id}" ] || { echo "FAIL: phase 1: the state lacks a resource this fixture checks" >&2; exit 1; }
+done
 KEY_A="$(jq -r '[.resources | to_entries[] | select(.key | startswith("KeyA")) | .value.physicalId][0]' <<<"${STATE}")"
 KEY_B="$(jq -r '[.resources | to_entries[] | select(.key | startswith("KeyB")) | .value.physicalId][0]' <<<"${STATE}")"
 eq "phase 1: synchronization rules" "$(sync_rules)" "${DECLARED_RULES}"
@@ -211,6 +226,13 @@ assert_gone "bucket ${NAME} still exists after destroy" aws s3api head-bucket --
 assert_gone "role ${NAME} still exists after destroy" aws iam get-role --role-name "${NAME}"
 assert_gone "the location still exists after destroy" aws datasync describe-location-object-storage --location-arn "${LOCATION}" --region "${REGION}"
 assert_gone "the model package group still exists after destroy" aws sagemaker describe-model-package-group --model-package-group-name "${NAME}" --region "${REGION}"
+assert_gone "the model package still exists after destroy" aws sagemaker describe-model-package --model-package-name "${PACKAGE}" --region "${REGION}"
+assert_gone "the resource configuration still exists after destroy" aws vpc-lattice get-resource-configuration --resource-configuration-identifier "${TARGET}" --region "${REGION}"
+assert_gone "the resource gateway still exists after destroy" aws vpc-lattice get-resource-gateway --resource-gateway-identifier "${GATEWAY}" --region "${REGION}"
+assert_gone "the VPC still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${VPC}" --region "${REGION}"
+for key in "${KEY_A}" "${KEY_B}"; do
+  eq "after destroy: the state of a KMS key" "$(aws kms describe-key --key-id "${key}" --region "${REGION}" --query KeyMetadata.KeyState --output text)" PendingDeletion
+done
 assert_gone "state ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: every resource and the state are gone"
 trap - EXIT INT TERM

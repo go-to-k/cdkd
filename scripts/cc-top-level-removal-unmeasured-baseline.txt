@@ -515,7 +515,7 @@ AWS::PCS::Queue Tags
 AWS::Panorama::ApplicationInstance Tags
 AWS::Panorama::Package StorageLocation Tags
 AWS::Panorama::PackageVersion MarkLatest
-AWS::PaymentCryptography::Key DeriveKeyUsage KeyCheckValueAlgorithm
+AWS::PaymentCryptography::Key KeyCheckValueAlgorithm
 AWS::Personalize::Recommender RecommenderConfig Tags
 AWS::Pinpoint::InAppTemplate Content CustomConfig Layout Tags TemplateDescription
 AWS::Pipes::Pipe Description DesiredState Enrichment EnrichmentParameters KmsKeyIdentifier LogConfiguration Tags

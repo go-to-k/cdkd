@@ -70,15 +70,16 @@ for (const type of ccRouted) {
 function owner(
   type: string,
   property: string
-): 'write-only' | 'alias' | 'ledger' | 'required' | 'accepted' | 'completes' | 'provenance' {
+): 'write-only' | 'alias' | 'ledger' | 'required' | 'accepted' | 'measured' | 'provenance' {
   if (snapshotWriteOnlyTopLevelKeys(type).has(property)) return 'write-only';
   // go-to-k/cdkd#8696: sent through the key its value reads back under.
   if (readModelAliasTarget(type, property) !== undefined) return 'alias';
   if (CC_TOP_LEVEL_REMOVALS.get(type)?.[property] !== undefined) return 'ledger';
   if (topLevelRequiredDecides(type, property)) return 'required';
   if (CC_READBACK_OMITTED_ACCEPTED.get(type)?.[property] !== undefined) return 'accepted';
-  // #8874: CloudFormation completes it, so an omission warns whether or not it is proven.
-  if (CC_READBACK_OMITTED_REMOVALS.get(type)?.[property]?.cfn === 'completes') return 'completes';
+  // #8874: a measured outcome needs no proof (cc-plan-refusal-lifted-8874.test.ts drives each).
+  const cfn = CC_READBACK_OMITTED_REMOVALS.get(type)?.[property]?.cfn;
+  if (cfn === 'completes' || cfn === 'fails') return 'measured';
   return 'provenance';
 }
 
@@ -132,7 +133,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     // The measured MFA site is in it; the provisioned product's Tags removal is
     // applied after the update instead (go-to-k/cdkd#8180).
     expect(owner('AWS::ServiceCatalog::CloudFormationProvisionedProduct', 'Tags')).toBe('accepted');
-    expect(owner('AWS::IAM::VirtualMFADevice', 'Tags')).toBe('provenance');
+    expect(owner('AWS::IAM::VirtualMFADevice', 'Tags')).toBe('measured');
   });
 
   it('refuses every provenance row an own-write read-back proves omitted, warns on an unproven one, and passes a held key', () => {
@@ -244,7 +245,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     const taken: string[] = [];
     for (const { type, property } of population) {
       const by = owner(type, property);
-      if (by === 'provenance' || by === 'completes') continue;
+      if (by === 'provenance' || by === 'measured') continue;
       // A shape-conditioned row owns only its measured shape (cc-removal-guards-defer-8672.test.ts).
       if (CC_TOP_LEVEL_REMOVALS.get(type)?.[property]?.onlyWhileValue !== undefined) continue;
       counts[by]++;

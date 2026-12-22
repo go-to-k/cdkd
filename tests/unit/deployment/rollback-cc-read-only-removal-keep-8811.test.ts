@@ -45,15 +45,15 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   AwsClients: vi.fn(),
 }));
 
-const SECURITY_CONFIG = 'AWS::OpenSearchServerless::SecurityConfig';
-const BASE = { Name: 'h', Type: 'iamidentitycenter' };
-const OPTIONS = { GroupAttribute: 'groups' };
+const DOMAIN = 'AWS::OpenSearchService::Domain';
+const BASE = { DomainName: 'h', EngineVersion: 'OpenSearch_2.19' };
+const OPTIONS = { RolesKey: 'GroupId' };
 const APPLICATION_ARN = 'arn:aws:sso::111111111111:application/i/apl-1';
-const OBSERVED_OPTIONS = { GroupAttribute: 'groups', ApplicationArn: APPLICATION_ARN };
+const OBSERVED_OPTIONS = { RolesKey: 'GroupId', IdentityCenterApplicationARN: APPLICATION_ARN };
 /** The forward record's read model, holding the read-only application ARN. */
-const PROVEN = { observedProperties: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS } };
+const PROVEN = { observedProperties: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS } };
 /** No proof: the read model lacks the ARN. */
-const UNPROVEN = { observedProperties: { ...BASE, IamIdentityCenterOptions: OPTIONS } };
+const UNPROVEN = { observedProperties: { ...BASE, IdentityCenterOptions: OPTIONS } };
 
 function res(
   type: string,
@@ -128,14 +128,14 @@ async function runArm(
   const op = {
     logicalId: 'R',
     changeType: 'UPDATE',
-    resourceType: SECURITY_CONFIG,
+    resourceType: DOMAIN,
     physicalId: 'p',
     provisionedBy: opts.route ?? 'cc-api',
-    previousState: res(SECURITY_CONFIG, opts.restored, opts.restoredExtra),
+    previousState: res(DOMAIN, opts.restored, opts.restoredExtra),
     ...(opts.attempted !== undefined && { attemptedProperties: opts.attempted }),
   };
   const state: Record<string, ResourceState> = {
-    R: res(SECURITY_CONFIG, opts.current, opts.currentExtra),
+    R: res(DOMAIN, opts.current, opts.currentExtra),
   };
   const outcome =
     arm === 'revert'
@@ -162,80 +162,80 @@ describe('completed op revert through Cloud Control (#8811)', () => {
   it('keeps a proven read-only block removal: sent, recorded, warned in the plan check words', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       currentExtra: PROVEN,
     });
     expect(run.update).toHaveBeenCalledTimes(1);
-    expect(run.update.mock.calls[0]![3]['IamIdentityCenterOptions']).toEqual(OPTIONS);
-    expect(run.record?.properties?.['IamIdentityCenterOptions']).toEqual(OPTIONS);
-    expect(run.warned).toContain('IamIdentityCenterOptions is kept, not removed');
+    expect(run.update.mock.calls[0]![3]['IdentityCenterOptions']).toEqual(OPTIONS);
+    expect(run.record?.properties?.['IdentityCenterOptions']).toEqual(OPTIONS);
+    expect(run.warned).toContain('IdentityCenterOptions is kept, not removed');
     expect(run.warned).toContain(
-      'Cloud Control would also remove the read-only IamIdentityCenterOptions.ApplicationArn AWS holds'
+      'Cloud Control would also remove the read-only IdentityCenterOptions.IdentityCenterApplicationARN AWS holds'
     );
-    expect(run.warned).toContain('a Cloud Control deploy of a template without IamIdentityCenterOptions is refused');
-    expect(run.warned).toContain('keep IamIdentityCenterOptions in the template');
+    expect(run.warned).toContain('a Cloud Control deploy of a template without IdentityCenterOptions is refused');
+    expect(run.warned).toContain('keep IdentityCenterOptions in the template');
     // Names schema paths only, never a value.
     expect(run.warned).not.toContain(APPLICATION_ARN);
-    expect(run.warned).not.toContain('GroupAttribute');
+    expect(run.warned).not.toContain('RolesKey');
   });
 
   it('proves the block from AWS when the forward record holds no read model (a deploy captures it last)', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       restoredExtra: { observedProperties: { ...BASE } },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
       captureObservedState: false,
     });
     expect(run.readCurrentState).toHaveBeenCalledTimes(1);
-    expect(run.update.mock.calls[0]![3]['IamIdentityCenterOptions']).toEqual(OPTIONS);
-    expect(run.record?.properties?.['IamIdentityCenterOptions']).toEqual(OPTIONS);
-    expect(run.warned).toContain('IamIdentityCenterOptions is kept, not removed');
+    expect(run.update.mock.calls[0]![3]['IdentityCenterOptions']).toEqual(OPTIONS);
+    expect(run.record?.properties?.['IdentityCenterOptions']).toEqual(OPTIONS);
+    expect(run.warned).toContain('IdentityCenterOptions is kept, not removed');
     expect(run.warned).not.toContain(APPLICATION_ARN);
     expect(run.warned).toContain(
       "is refused, before any AWS call while the record holds AWS's read-back of it, else by Cloud Control"
     );
     // A read-back is never copied into the record's read model (plaintext).
-    expect(Object.hasOwn(run.record?.observedProperties ?? {}, 'IamIdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.record?.observedProperties ?? {}, 'IdentityCenterOptions')).toBe(false);
   });
 
   it('the observed refresh after the revert makes the next deploy refuse at plan', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       restoredExtra: { observedProperties: { ...BASE } },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
     });
-    expect(run.warned).toContain('IamIdentityCenterOptions is kept, not removed');
-    expect(forwardRefuses(run.record!, 'IamIdentityCenterOptions')).toBe(true);
+    expect(run.warned).toContain('IdentityCenterOptions is kept, not removed');
+    expect(forwardRefuses(run.record!, 'IdentityCenterOptions')).toBe(true);
   });
 
   it('a read-back proof supersedes the #8171 omission warning on the same key', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       currentExtra: { observedProperties: { ...BASE } },
       restoredExtra: { observedProperties: { ...BASE } },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
       captureObservedState: false,
     });
-    expect(run.warned).toContain('IamIdentityCenterOptions is kept, not removed');
+    expect(run.warned).toContain('IdentityCenterOptions is kept, not removed');
     expect(run.warned).not.toContain('go-to-k/cdkd#8171');
   });
 
   it('a secret-marked block is never read back: warned as a secret', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       currentExtra: {
-        noEchoLeaves: [['IamIdentityCenterOptions', 'GroupAttribute']],
+        noEchoLeaves: [['IdentityCenterOptions', 'RolesKey']],
       },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
       captureObservedState: false,
     });
     expect(run.readCurrentState).not.toHaveBeenCalled();
     expect(run.warned).toContain('Its value is a secret reference or masked');
-    expect(run.warned).toContain('IamIdentityCenterOptions may hold read-only members');
+    expect(run.warned).toContain('IdentityCenterOptions may hold read-only members');
     expect(run.warned).not.toContain('AWS cannot apply the removal');
   });
 
@@ -246,7 +246,7 @@ describe('completed op revert through Cloud Control (#8811)', () => {
   ])('a forward record without a read model and a read-back that %s: refused before the update, with the cause', async (_label, read, cause) => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       captureObservedState: false,
       deployBag: new Map([['kept-secret-ttl', '{{resolve:secretsmanager:x:SecretString:k::}}']]),
       failures: 1,
@@ -254,9 +254,9 @@ describe('completed op revert through Cloud Control (#8811)', () => {
     });
     expect(run.update).not.toHaveBeenCalled();
     expect(`${run.errors}\n${run.warned}`).toContain('Rollback refused for R');
-    expect(`${run.errors}\n${run.warned}`).toContain('the revert removes IamIdentityCenterOptions, which holds read-only members');
+    expect(`${run.errors}\n${run.warned}`).toContain('the revert removes IdentityCenterOptions, which holds read-only members');
     expect(`${run.errors}\n${run.warned}`).toContain(cause);
-    expect(`${run.errors}\n${run.warned}`).toContain('keep IamIdentityCenterOptions in the template and deploy again');
+    expect(`${run.errors}\n${run.warned}`).toContain('keep IdentityCenterOptions in the template and deploy again');
     expect(`${run.errors}\n${run.warned}\n${run.infos}`).not.toContain('kept-secret-ttl');
     expect(run.infos).not.toContain('Restoring R');
   });
@@ -264,7 +264,7 @@ describe('completed op revert through Cloud Control (#8811)', () => {
   it('a proven forward record is not read back', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       currentExtra: PROVEN,
       captureObservedState: false,
     });
@@ -275,13 +275,13 @@ describe('completed op revert through Cloud Control (#8811)', () => {
     const value = 'kept-secret-ttl';
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: { GroupAttribute: value } },
-      live: { ...BASE, IamIdentityCenterOptions: { GroupAttribute: value, ApplicationArn: APPLICATION_ARN } },
+      current: { ...BASE, IdentityCenterOptions: { RolesKey: value } },
+      live: { ...BASE, IdentityCenterOptions: { RolesKey: value, IdentityCenterApplicationARN: APPLICATION_ARN } },
       deployBag: new Map([[value, '{{resolve:secretsmanager:x:SecretString:k::}}']]),
       failures: 1,
     });
     expect(run.update).not.toHaveBeenCalled();
-    expect(`${run.errors}\n${run.warned}`).toContain('the value kept for IamIdentityCenterOptions is a secret');
+    expect(`${run.errors}\n${run.warned}`).toContain('the value kept for IdentityCenterOptions is a secret');
     expect(`${run.errors}\n${run.warned}\n${run.infos}`).not.toContain(value);
     expect(run.infos).not.toContain('Restoring R');
     expect(run.warned).not.toContain('kept, not removed');
@@ -292,27 +292,27 @@ describe('completed op revert through Cloud Control (#8811)', () => {
     const warned: string[] = [];
     const restored = keepRecordedCcRemovals({
       logicalId: 'R',
-      resourceType: SECURITY_CONFIG,
-      restored: res(SECURITY_CONFIG, { ...BASE }),
-      current: res(SECURITY_CONFIG, { ...BASE, IamIdentityCenterOptions: OPTIONS }),
+      resourceType: DOMAIN,
+      restored: res(DOMAIN, { ...BASE }),
+      current: res(DOMAIN, { ...BASE, IdentityCenterOptions: OPTIONS }),
       warn: (m) => warned.push(m),
       viaCloudControl: true,
-      readOnlyProof: { candidates: ['IamIdentityCenterOptions'], readback: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS } },
+      readOnlyProof: { candidates: ['IdentityCenterOptions'], readback: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS } },
       readbackHeld,
     });
-    expect(readbackHeld).toEqual(['IamIdentityCenterOptions']);
-    expect(restored.properties?.['IamIdentityCenterOptions']).toEqual(OPTIONS);
-    const full = (text: string) => text.replaceAll('groups', '***');
+    expect(readbackHeld).toEqual(['IdentityCenterOptions']);
+    expect(restored.properties?.['IdentityCenterOptions']).toEqual(OPTIONS);
+    const full = (text: string) => text.replaceAll('GroupId', '***');
     expect(() => refuseKeptPlaintextSecrets(restored.properties, readbackHeld, full, 'R')).toThrow(
-      /the value kept for IamIdentityCenterOptions is a secret/
+      /the value kept for IdentityCenterOptions is a secret/
     );
     // A block the forward record proves is not a read-back keep.
     const fromRecord: string[] = [];
     keepRecordedCcRemovals({
       logicalId: 'R',
-      resourceType: SECURITY_CONFIG,
-      restored: res(SECURITY_CONFIG, { ...BASE }),
-      current: res(SECURITY_CONFIG, { ...BASE, IamIdentityCenterOptions: OPTIONS }, PROVEN),
+      resourceType: DOMAIN,
+      restored: res(DOMAIN, { ...BASE }),
+      current: res(DOMAIN, { ...BASE, IdentityCenterOptions: OPTIONS }, PROVEN),
       warn: () => undefined,
       viaCloudControl: true,
       readbackHeld: fromRecord,
@@ -323,7 +323,7 @@ describe('completed op revert through Cloud Control (#8811)', () => {
   it('no read model is copied: without the observed refresh the warning says Cloud Control refuses', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       currentExtra: PROVEN,
       restoredExtra: { observedProperties: { ...BASE } },
       captureObservedState: false,
@@ -336,13 +336,13 @@ describe('completed op revert through Cloud Control (#8811)', () => {
   it('a secrecy marker on the record keeps a proven block out of the record', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       currentExtra: {
         ...PROVEN,
-        noEchoLeaves: [['IamIdentityCenterOptions', 'GroupAttribute']],
+        noEchoLeaves: [['IdentityCenterOptions', 'RolesKey']],
       },
     });
-    expect(Object.hasOwn(run.record?.properties ?? {}, 'IamIdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'IdentityCenterOptions')).toBe(false);
     expect(run.warned).toContain('Its value is a secret reference or masked');
     expect(run.warned).not.toContain('kept, not removed');
   });
@@ -350,22 +350,22 @@ describe('completed op revert through Cloud Control (#8811)', () => {
   it('without the proof the removal is reverted as recorded (the forward plan check sends it too)', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       currentExtra: UNPROVEN,
     });
-    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'IamIdentityCenterOptions')).toBe(false);
-    expect(Object.hasOwn(run.record?.properties ?? {}, 'IamIdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'IdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'IdentityCenterOptions')).toBe(false);
     expect(run.warned).not.toContain('kept, not removed');
   });
 
   it('an SDK route is handed the previous properties: nothing kept', async () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       currentExtra: PROVEN,
       route: 'sdk',
     });
-    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'IamIdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'IdentityCenterOptions')).toBe(false);
     expect(run.warned).not.toContain('kept, not removed');
   });
 });
@@ -376,14 +376,14 @@ describe('failed op revert through Cloud Control (#8811)', () => {
       restored: { ...BASE },
       current: { ...BASE },
       currentExtra: { observedProperties: { ...BASE } },
-      attempted: { ...BASE, IamIdentityCenterOptions: OPTIONS },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      attempted: { ...BASE, IdentityCenterOptions: OPTIONS },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
     });
     expect(run.readCurrentState).toHaveBeenCalledTimes(1);
-    expect(run.update.mock.calls[0]![3]['IamIdentityCenterOptions']).toEqual(OBSERVED_OPTIONS);
-    expect(run.record?.properties?.['IamIdentityCenterOptions']).toEqual(OBSERVED_OPTIONS);
-    expect(run.warned).toContain('IamIdentityCenterOptions is kept, not removed');
-    expect(run.warned).toContain('read-only IamIdentityCenterOptions.ApplicationArn');
+    expect(run.update.mock.calls[0]![3]['IdentityCenterOptions']).toEqual(OBSERVED_OPTIONS);
+    expect(run.record?.properties?.['IdentityCenterOptions']).toEqual(OBSERVED_OPTIONS);
+    expect(run.warned).toContain('IdentityCenterOptions is kept, not removed');
+    expect(run.warned).toContain('read-only IdentityCenterOptions.IdentityCenterApplicationARN');
     expect(run.warned).not.toContain(APPLICATION_ARN);
   });
 
@@ -392,49 +392,49 @@ describe('failed op revert through Cloud Control (#8811)', () => {
       restored: { ...BASE },
       current: { ...BASE },
       currentExtra: { observedProperties: { ...BASE } },
-      attempted: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      attempted: { ...BASE, IdentityCenterOptions: OPTIONS },
       live: { ...BASE },
     });
     expect(run.readCurrentState).toHaveBeenCalledTimes(1);
-    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'IamIdentityCenterOptions')).toBe(false);
-    expect(Object.hasOwn(run.record?.properties ?? {}, 'IamIdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.update.mock.calls[0]![3], 'IdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'IdentityCenterOptions')).toBe(false);
     expect(run.warned).not.toContain('kept, not removed');
   });
 
   it.each([
-    ['a masked leaf', { GroupAttribute: '***' }],
+    ['a masked leaf', { RolesKey: '***' }],
   ])('an attempted block holding %s is never read into the record', async (_label, options) => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
       current: { ...BASE },
       currentExtra: { observedProperties: { ...BASE } },
-      attempted: { ...BASE, IamIdentityCenterOptions: options },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      attempted: { ...BASE, IdentityCenterOptions: options },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
     });
-    expect(Object.hasOwn(run.record?.properties ?? {}, 'IamIdentityCenterOptions')).toBe(false);
-    expect(Object.hasOwn(run.record?.observedProperties ?? {}, 'IamIdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'IdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.record?.observedProperties ?? {}, 'IdentityCenterOptions')).toBe(false);
     expect(run.warned).toContain('Its value is a secret reference or masked');
     expect(run.warned).not.toContain('kept, not removed');
   });
 
   it('an attempted block holding a dynamic reference is never read into the record', async () => {
-    const readCurrentState = vi.fn(async () => ({ ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS }));
+    const readCurrentState = vi.fn(async () => ({ ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS }));
     const warned: string[] = [];
     const out = await keepLiveCcRemovals(
       { readCurrentState } as unknown as ResourceProvider,
-      { logicalId: 'R', resourceType: SECURITY_CONFIG, revertVia: 'cc-api' },
+      { logicalId: 'R', resourceType: DOMAIN, revertVia: 'cc-api' },
       'p',
-      res(SECURITY_CONFIG, { ...BASE }),
+      res(DOMAIN, { ...BASE }),
       {
         removedFrom: {
           ...BASE,
-          IamIdentityCenterOptions: { GroupAttribute: '{{resolve:ssm:/p}}' },
+          IdentityCenterOptions: { RolesKey: '{{resolve:ssm:/p}}' },
         },
-        current: res(SECURITY_CONFIG, { ...BASE }, { observedProperties: { ...BASE } }),
+        current: res(DOMAIN, { ...BASE }, { observedProperties: { ...BASE } }),
         warn: (m) => warned.push(m),
       }
     );
-    expect(Object.hasOwn(out.properties ?? {}, 'IamIdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(out.properties ?? {}, 'IdentityCenterOptions')).toBe(false);
     expect(warned.join('\n')).toContain('Its value is a secret reference or masked');
     expect(warned.join('\n')).not.toContain('kept, not removed');
   });
@@ -442,14 +442,14 @@ describe('failed op revert through Cloud Control (#8811)', () => {
   it('the readback proof supersedes a #8171 omission warning on the same key', async () => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       currentExtra: { observedProperties: { ...BASE } },
-      attempted: { ...BASE, IamIdentityCenterOptions: OPTIONS },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      attempted: { ...BASE, IdentityCenterOptions: OPTIONS },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
     });
     expect(run.readCurrentState).toHaveBeenCalledTimes(1);
-    expect(run.record?.properties?.['IamIdentityCenterOptions']).toEqual(OBSERVED_OPTIONS);
-    expect(run.warned).toContain('IamIdentityCenterOptions is kept, not removed');
+    expect(run.record?.properties?.['IdentityCenterOptions']).toEqual(OBSERVED_OPTIONS);
+    expect(run.warned).toContain('IdentityCenterOptions is kept, not removed');
     expect(run.warned).not.toContain('go-to-k/cdkd#8171');
   });
 
@@ -458,11 +458,11 @@ describe('failed op revert through Cloud Control (#8811)', () => {
       restored: { ...BASE },
       current: { ...BASE },
       currentExtra: { observedProperties: { ...BASE } },
-      attempted: { ...BASE, IamIdentityCenterOptions: { ApplicationArn: APPLICATION_ARN } },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      attempted: { ...BASE, IdentityCenterOptions: { IdentityCenterApplicationARN: APPLICATION_ARN } },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
     });
     expect(run.readCurrentState).not.toHaveBeenCalled();
-    expect(run.warned).not.toContain('IamIdentityCenterOptions');
+    expect(run.warned).not.toContain('IdentityCenterOptions');
   });
 
   it.each([
@@ -474,7 +474,7 @@ describe('failed op revert through Cloud Control (#8811)', () => {
       restored: { ...BASE },
       current: { ...BASE },
       currentExtra: { observedProperties: { ...BASE } },
-      attempted: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      attempted: { ...BASE, IdentityCenterOptions: OPTIONS },
       failures: 1,
       ...read,
     });
@@ -482,55 +482,55 @@ describe('failed op revert through Cloud Control (#8811)', () => {
     expect(run.update).not.toHaveBeenCalled();
     expect(`${run.errors}\n${run.warned}`).toContain('Rollback refused for R');
     expect(`${run.errors}\n${run.warned}`).toContain(cause);
-    expect(`${run.errors}\n${run.warned}`).not.toContain('GroupAttribute');
+    expect(`${run.errors}\n${run.warned}`).not.toContain('RolesKey');
   });
 
   it('the automatic rollback keeps a block its own update added and left unsettled (previousFromRecord)', async () => {
     // The record is the pre-failure bag; the attempted bag is dropped, so
-    // only the unsettled name says the update added IamIdentityCenterOptions.
+    // only the unsettled name says the update added IdentityCenterOptions.
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
       current: { ...BASE },
-      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IamIdentityCenterOptions'] },
-      attempted: { ...BASE, IamIdentityCenterOptions: OPTIONS },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
-      ownUnsettled: ['IamIdentityCenterOptions'],
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IdentityCenterOptions'] },
+      attempted: { ...BASE, IdentityCenterOptions: OPTIONS },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
+      ownUnsettled: ['IdentityCenterOptions'],
       // A real Cloud Control provider: the converged-removal refusal runs, and
       // passes a block the keep put back on the sent side.
       ccInstance: true,
     });
-    expect(run.warned).toContain('IamIdentityCenterOptions is kept, not removed');
+    expect(run.warned).toContain('IdentityCenterOptions is kept, not removed');
     const calls = run.update.mock.calls;
     expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) expect(call[3]['IamIdentityCenterOptions']).toEqual(OBSERVED_OPTIONS);
+    for (const call of calls) expect(call[3]['IdentityCenterOptions']).toEqual(OBSERVED_OPTIONS);
     // Another unsettled name of this run is no candidate unless it holds read-only members.
     const other = await runArm('revert-failed', {
       restored: { ...BASE },
       current: { ...BASE },
-      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IamIdentityCenterOptions'] },
-      attempted: { ...BASE, IamIdentityCenterOptions: OPTIONS },
-      live: { ...BASE, IamIdentityCenterOptions: { GroupAttribute: 'groups' } },
-      ownUnsettled: ['IamIdentityCenterOptions'],
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IdentityCenterOptions'] },
+      attempted: { ...BASE, IdentityCenterOptions: OPTIONS },
+      live: { ...BASE, IdentityCenterOptions: { RolesKey: 'GroupId' } },
+      ownUnsettled: ['IdentityCenterOptions'],
     });
-    expect(other.warned).not.toContain('IamIdentityCenterOptions is kept, not removed');
+    expect(other.warned).not.toContain('IdentityCenterOptions is kept, not removed');
   });
 
   it('a resource gone from AWS is not refused for its read-only block: its own not-found path decides', async () => {
     // The completed-op arm: a not-found answer proves nothing and is never refused.
     const proof = await readOnlyProofReadback(
       { readCurrentState: async () => RESOURCE_NOT_FOUND } as unknown as ResourceProvider,
-      { logicalId: 'R', resourceType: SECURITY_CONFIG },
+      { logicalId: 'R', resourceType: DOMAIN },
       'p',
-      res(SECURITY_CONFIG, { ...BASE }),
-      ['IamIdentityCenterOptions']
+      res(DOMAIN, { ...BASE }),
+      ['IdentityCenterOptions']
     );
     expect(proof).toBeUndefined();
     for (const arm of ['revert', 'revert-failed'] as const) {
       const run = await runArm(arm, {
         restored: { ...BASE },
-        current: arm === 'revert' ? { ...BASE, IamIdentityCenterOptions: OPTIONS } : { ...BASE },
+        current: arm === 'revert' ? { ...BASE, IdentityCenterOptions: OPTIONS } : { ...BASE },
         currentExtra: arm === 'revert' ? {} : { observedProperties: { ...BASE } },
-        ...(arm === 'revert' ? { captureObservedState: false } : { attempted: { ...BASE, IamIdentityCenterOptions: OPTIONS } }),
+        ...(arm === 'revert' ? { captureObservedState: false } : { attempted: { ...BASE, IdentityCenterOptions: OPTIONS } }),
         live: 'gone',
         
       });
@@ -544,15 +544,15 @@ describe('failed op revert through Cloud Control (#8811)', () => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
       current: { ...BASE },
-      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IamIdentityCenterOptions'] },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IdentityCenterOptions'] },
       attempted: {
         ...BASE,
-        IamIdentityCenterOptions: { GroupAttribute: '{{resolve:secretsmanager:x:SecretString:k::}}' },
+        IdentityCenterOptions: { RolesKey: '{{resolve:secretsmanager:x:SecretString:k::}}' },
       },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
-      ownUnsettled: ['IamIdentityCenterOptions'],
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
+      ownUnsettled: ['IdentityCenterOptions'],
     });
-    expect(Object.hasOwn(run.record?.properties ?? {}, 'IamIdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'IdentityCenterOptions')).toBe(false);
     expect(run.warned).toContain('Its value is a secret reference or masked');
     expect(run.warned).not.toContain('kept, not removed');
   });
@@ -560,12 +560,12 @@ describe('failed op revert through Cloud Control (#8811)', () => {
   it('an unsettled name the record already holds is judged once, as the record names it', async () => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
-      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IamIdentityCenterOptions'] },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
-      ownUnsettled: ['IamIdentityCenterOptions'],
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IdentityCenterOptions'] },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
+      ownUnsettled: ['IdentityCenterOptions'],
     });
-    expect(run.warned.split('IamIdentityCenterOptions is kept, not removed').length - 1).toBe(1);
+    expect(run.warned.split('IdentityCenterOptions is kept, not removed').length - 1).toBe(1);
   });
 
   it.each([
@@ -575,8 +575,8 @@ describe('failed op revert through Cloud Control (#8811)', () => {
     const run = await runArm(arm, {
       restored: { ...BASE },
       current: { ...BASE },
-      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IamIdentityCenterOptions'] },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IdentityCenterOptions'] },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
       ccInstance: true,
       failures: 1,
       ...extra,
@@ -584,36 +584,36 @@ describe('failed op revert through Cloud Control (#8811)', () => {
     expect(run.update).not.toHaveBeenCalled();
     const text = `${run.errors}\n${run.warned}`;
     expect(text).toContain('Rollback refused for R');
-    expect(text).toContain('AWS holds IamIdentityCenterOptions, which the record names unsettled');
-    expect(text).not.toContain('GroupAttribute');
+    expect(text).toContain('AWS holds IdentityCenterOptions, which the record names unsettled');
+    expect(text).not.toContain('RolesKey');
   });
 
   it('a null the restored record declares is a removal too: refused like an absent one', async () => {
     const run = await runArm('revert', {
-      restored: { ...BASE, IamIdentityCenterOptions: null },
+      restored: { ...BASE, IdentityCenterOptions: null },
       current: { ...BASE },
-      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IamIdentityCenterOptions'] },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IdentityCenterOptions'] },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
       ccInstance: true,
       failures: 1,
     });
     expect(run.update).not.toHaveBeenCalled();
-    expect(`${run.errors}\n${run.warned}`).toContain('AWS holds IamIdentityCenterOptions, which the record names unsettled');
+    expect(`${run.errors}\n${run.warned}`).toContain('AWS holds IdentityCenterOptions, which the record names unsettled');
   });
 
   it('the automatic rollback keeps a record-proven block out of the record when the attempted bag held it as a secret', async () => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
-      currentExtra: { ...PROVEN, unsettledProperties: ['IamIdentityCenterOptions'] },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
+      currentExtra: { ...PROVEN, unsettledProperties: ['IdentityCenterOptions'] },
       attempted: {
         ...BASE,
-        IamIdentityCenterOptions: { GroupAttribute: '{{resolve:secretsmanager:x:SecretString:k::}}' },
+        IdentityCenterOptions: { RolesKey: '{{resolve:secretsmanager:x:SecretString:k::}}' },
       },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
-      ownUnsettled: ['IamIdentityCenterOptions'],
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
+      ownUnsettled: ['IdentityCenterOptions'],
     });
-    expect(run.record?.properties?.['IamIdentityCenterOptions']).not.toEqual(OBSERVED_OPTIONS);
+    expect(run.record?.properties?.['IdentityCenterOptions']).not.toEqual(OBSERVED_OPTIONS);
     expect(run.warned).toContain('Its value is a secret reference or masked');
   });
 
@@ -621,7 +621,7 @@ describe('failed op revert through Cloud Control (#8811)', () => {
     const run = await runArm('revert', {
       restored: { ...BASE },
       current: { ...BASE },
-      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IamIdentityCenterOptions'] },
+      currentExtra: { observedProperties: { ...BASE }, unsettledProperties: ['IdentityCenterOptions'] },
       live: {},
       ccInstance: true,
       failures: 1,
@@ -646,12 +646,12 @@ describe('failed op revert through Cloud Control (#8811)', () => {
       current: { ...BASE },
       currentExtra: {
         observedProperties: { ...BASE },
-        noEchoLeaves: [['IamIdentityCenterOptions', 'GroupAttribute']],
+        noEchoLeaves: [['IdentityCenterOptions', 'RolesKey']],
       },
-      attempted: { ...BASE, IamIdentityCenterOptions: OPTIONS },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      attempted: { ...BASE, IdentityCenterOptions: OPTIONS },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
     });
-    expect(Object.hasOwn(run.record?.properties ?? {}, 'IamIdentityCenterOptions')).toBe(false);
+    expect(Object.hasOwn(run.record?.properties ?? {}, 'IdentityCenterOptions')).toBe(false);
     expect(run.warned).toContain('Its value is a secret reference or masked');
     expect(run.warned).not.toContain('kept, not removed');
   });
@@ -659,15 +659,15 @@ describe('failed op revert through Cloud Control (#8811)', () => {
   it('keeps the block when the record itself holds it and its read-only member', async () => {
     const run = await runArm('revert-failed', {
       restored: { ...BASE },
-      current: { ...BASE, IamIdentityCenterOptions: OPTIONS },
+      current: { ...BASE, IdentityCenterOptions: OPTIONS },
       currentExtra: PROVEN,
-      attempted: { ...BASE, IamIdentityCenterOptions: OPTIONS },
-      live: { ...BASE, IamIdentityCenterOptions: OBSERVED_OPTIONS },
+      attempted: { ...BASE, IdentityCenterOptions: OPTIONS },
+      live: { ...BASE, IdentityCenterOptions: OBSERVED_OPTIONS },
     });
     expect(run.readCurrentState).toHaveBeenCalledTimes(1);
-    expect(run.record?.properties?.['IamIdentityCenterOptions']).toEqual(OBSERVED_OPTIONS);
-    expect(run.warned).toContain('IamIdentityCenterOptions is kept, not removed');
-    expect(run.warned).toContain('read-only IamIdentityCenterOptions.ApplicationArn');
+    expect(run.record?.properties?.['IdentityCenterOptions']).toEqual(OBSERVED_OPTIONS);
+    expect(run.warned).toContain('IdentityCenterOptions is kept, not removed');
+    expect(run.warned).toContain('read-only IdentityCenterOptions.IdentityCenterApplicationARN');
     expect(run.warned).not.toContain(APPLICATION_ARN);
   });
 });
@@ -785,6 +785,6 @@ describe('the replay keeps by proof exactly what the plan check refuses by proof
       );
     });
     expect(proven.length).toBeGreaterThanOrEqual(30);
-    expect(proven.map(([t, p]) => `${t}.${p}`)).toContain(`${SECURITY_CONFIG}.IamIdentityCenterOptions`);
+    expect(proven.map(([t, p]) => `${t}.${p}`)).toContain(`${DOMAIN}.IdentityCenterOptions`);
   });
 });
