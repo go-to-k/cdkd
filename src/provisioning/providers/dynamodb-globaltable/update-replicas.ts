@@ -160,6 +160,7 @@ export async function updatePhaseReplicas(
     // in the new replica entry must be applied via a separate
     // `TagResource` against the replica's region-scoped ARN.
     const newReplicaTags: unknown = replica['Tags'];
+    throwIfDeadlineExpired(); // go-to-k/cdkd#8837
     await this.applyCrossRegionReplicaTagsDiff(
       tableArn,
       region,

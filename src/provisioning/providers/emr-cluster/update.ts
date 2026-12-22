@@ -30,6 +30,7 @@ import { isSecretDerivedValue, type MaskerFn } from '../../masked-retry-logger.j
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { managedScalingPolicyUnbuildable, nonObjectPolicyBlock } from './create.js';
 import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
 import {
@@ -649,10 +650,12 @@ export async function update(
 
   this.logger.debug(`Updating EMR Cluster ${logicalId}: ${physicalId}`);
 
+  // go-to-k/cdkd#8837: no write past --resource-timeout (a check before each).
   try {
     if (terminationProtectedChanged) {
       // A removed `TerminationProtected` sends false: CloudFormation resets
       // it too (measured, #7506: true -> false, in place).
+      throwIfDeadlineExpired();
       await this.getClient().send(
         new SetTerminationProtectionCommand({
           JobFlowIds: [physicalId],
@@ -662,6 +665,7 @@ export async function update(
     }
 
     if (instancesPlan.unhealthyNodeReplacement) {
+      throwIfDeadlineExpired();
       await this.getClient().send(
         new SetUnhealthyNodeReplacementCommand({
           JobFlowIds: [physicalId],
@@ -679,6 +683,7 @@ export async function update(
     );
 
     if (visibleChanged) {
+      throwIfDeadlineExpired();
       await this.getClient().send(
         new SetVisibleToAllUsersCommand({
           JobFlowIds: [physicalId],
@@ -688,6 +693,7 @@ export async function update(
     }
 
     if (stepConcurrencyChanged) {
+      throwIfDeadlineExpired();
       await this.getClient().send(
         new ModifyClusterCommand({
           ClusterId: physicalId,
@@ -701,6 +707,7 @@ export async function update(
         properties['ManagedScalingPolicy'] as Record<string, unknown> | undefined
       );
       if (next) {
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new PutManagedScalingPolicyCommand({
             ClusterId: physicalId,
@@ -708,6 +715,7 @@ export async function update(
           })
         );
       } else {
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new RemoveManagedScalingPolicyCommand({ ClusterId: physicalId })
         );
@@ -719,6 +727,7 @@ export async function update(
         properties['AutoTerminationPolicy'] as Record<string, unknown> | undefined
       );
       if (next && next.IdleTimeout !== undefined) {
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new PutAutoTerminationPolicyCommand({
             ClusterId: physicalId,
@@ -726,6 +735,7 @@ export async function update(
           })
         );
       } else {
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new RemoveAutoTerminationPolicyCommand({ ClusterId: physicalId })
         );
@@ -733,6 +743,7 @@ export async function update(
     }
 
     if (tagsChanged) {
+      throwIfDeadlineExpired();
       await this.applyTagDiff(
         physicalId,
         resourceType,
@@ -817,6 +828,7 @@ export async function applyTagDiff(
     );
   }
   if (toSet.length > 0) {
+    throwIfDeadlineExpired(); // go-to-k/cdkd#8837
     await this.getClient().send(new AddTagsCommand({ ResourceId: physicalId, Tags: toSet }));
   }
 }

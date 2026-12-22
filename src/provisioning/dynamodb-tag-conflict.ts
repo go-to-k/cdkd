@@ -2,6 +2,7 @@ import { markNonRetryable } from '../deployment/retryable-errors.js';
 import {
   deadlineRetrySleep,
   enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
 } from '../deployment/resource-deadline.js';
 import { startInterruptWatch } from './interrupt-watch.js';
 
@@ -28,13 +29,17 @@ export async function sendAfterTableTags(
 ): Promise<void> {
   // Keep the ordinary path free of timers, watches and extra AWS calls.
   let watch: ReturnType<typeof startInterruptWatch> | undefined;
+  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it waited out.
+  let lastRefusal: unknown;
   try {
     for (let retry = 0; ; retry++) {
+      throwIfDeadlineExpired(lastRefusal);
       try {
         await send();
         return;
       } catch (error) {
         if (!tableTagsBusy(error)) throw error;
+        lastRefusal = error;
         onConflict?.(error);
         // Stop the outer deploy/rollback retry from replaying accepted writes.
         if (retry >= 32) throw markNonRetryable(error);

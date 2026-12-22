@@ -28,7 +28,10 @@
    restore) runs under `continueAfterDeadline`. SleepStops = FALSE is main
    before #8837 (the provider loop polls on behind the reported timeout);
    KeepGoing = FALSE is the stop applied to the cleanup too, which then
-   abandons a remnant.
+   abandons a remnant. A change an operation makes for itself and undoes
+   after (a detach re-attached, a disable re-enabled) is checked once before
+   the change and restored under `continueAfterDeadline`; RestoreKeepGoing =
+   FALSE is the restore stopped at the deadline, which strands the change.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/retry.ts
@@ -52,20 +55,23 @@
                or re-send goes out.
      CleanupStep  one send of a cleanup's loop; under `continueAfterDeadline`
                its sleeps ignore the deadline.
+     PairChange   the change (a detach, a disable), after its one
+               `throwIfDeadlineExpired()`.
+     PairRestore  its restore (a re-attach, a re-enable).
    Fix = FALSE is main before #8836. SharedFinal = FALSE is #8836's first
    cut: the loop stopped on the deadline while the compensation's answer read
    the budget alone. *)
 EXTENDS Naturals
 
-CONSTANTS Fix, SharedFinal, MaxRetries, SleepStops, KeepGoing
+CONSTANTS Fix, SharedFinal, MaxRetries, SleepStops, KeepGoing, RestoreKeepGoing
 
 VARIABLES phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped,
-          poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget
+          poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair
 
 vars == <<phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer, stripped,
-          poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
+          poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair>>
 
-loopVars == <<poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
+loopVars == <<poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair>>
 
 TypeOK ==
   /\ phase \in {"running", "failed", "done"}
@@ -80,6 +86,7 @@ TypeOK ==
   /\ pollSendsAfterTimeout \in 0..MaxRetries
   /\ cleanup \in {"running", "done", "abandoned"}
   /\ cleanupBudget \in 0..MaxRetries
+  /\ pair \in {"idle", "skipped", "changed", "restored", "stranded"}
 
 Init ==
   /\ phase = "running"
@@ -97,6 +104,8 @@ Init ==
   \* A cleanup loop (a failed create's remnant delete) is under way.
   /\ cleanup = "running"
   /\ cleanupBudget = MaxRetries
+  \* An operation about to make a change it undoes after.
+  /\ pair = "idle"
 
 \* What the loop itself decides on, asked at the decision.
 LoopStops == budget = 0 \/ (Fix /\ late)
@@ -179,13 +188,13 @@ PollStep ==
             /\ pollSendsAfterTimeout' =
                  IF timedOut THEN pollSendsAfterTimeout + 1 ELSE pollSendsAfterTimeout
             /\ poll' = "sleeping"
-  /\ UNCHANGED <<oldVars, cleanup, cleanupBudget>>
+  /\ UNCHANGED <<oldVars, cleanup, cleanupBudget, pair>>
 
 \* The poll saw its answer, or ran out of its own budget.
 PollEnd ==
   /\ poll = "sleeping"
   /\ poll' = "ended"
-  /\ UNCHANGED <<oldVars, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
+  /\ UNCHANGED <<oldVars, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget, pair>>
 
 \* One wait and send of the cleanup. Its sleep is the same shared one: only
 \* `continueAfterDeadline` (KeepGoing) keeps it going past the deadline.
@@ -200,9 +209,23 @@ CleanupStep ==
               ELSE /\ cleanupBudget' = cleanupBudget - 1
                    \* Some attempt deletes the remnant.
                    /\ cleanup' \in {"running", "done"}
-  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout>>
+  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout, pair>>
+
+\* The change is checked once: past the deadline it is never made.
+PairChange ==
+  /\ pair = "idle"
+  /\ pair' = IF timedOut THEN "skipped" ELSE "changed"
+  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
+
+\* The restore of a change made: under `continueAfterDeadline` (RestoreKeepGoing)
+\* it is sent whenever it comes.
+PairRestore ==
+  /\ pair = "changed"
+  /\ pair' = IF timedOut /\ ~RestoreKeepGoing THEN "stranded" ELSE "restored"
+  /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
 
 Next == Late \/ Fire \/ Fail \/ Succeed \/ Retry \/ GiveUp \/ PollStep \/ PollEnd \/ CleanupStep
+          \/ PairChange \/ PairRestore
 
 Spec == Init /\ [][Next]_vars
 
@@ -221,4 +244,7 @@ NoPollAfterTimeout == pollSendsAfterTimeout = 0
 
 \* A cleanup that must finish is never cut off by the deadline.
 NoCleanupAbandoned == cleanup # "abandoned"
+
+\* A change made for the operation is never left without its restore.
+NoChangeStranded == pair # "stranded"
 ==============================================================================

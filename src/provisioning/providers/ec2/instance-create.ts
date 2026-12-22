@@ -459,6 +459,7 @@ export async function createInstance(
       // the create (CloudFormation fails it the same way, measured), and the
       // wiring cleanup below terminates the new instance.
       for (const volume of volumes) {
+        throwIfDeadlineExpired(); // go-to-k/cdkd#8837
         await this.attachInstanceVolume(logicalId, instanceId, resourceType, volume, () => {
           volumeAttachIssued = true;
         });
@@ -507,6 +508,7 @@ export async function createInstance(
           );
         }
         for (const volumeId of volumeIds) {
+          throwIfDeadlineExpired(); // go-to-k/cdkd#8837
           await this.applyTags(
             volumeId,
             desiredTags,
@@ -534,7 +536,7 @@ export async function createInstance(
         // Best effort: the instance is terminated below either way, and
         // CloudFormation leaves an association on a terminated instance.
         try {
-          await this.deleteSsmAssociationById(createdAssociationId);
+          await continueAfterDeadline(() => this.deleteSsmAssociationById(createdAssociationId!));
         } catch (associationError) {
           const head = `Could not delete the SSM association ${createdAssociationId} of the partially-created EC2 Instance ${logicalId} (${instanceId}): `;
           this.logger.warn(

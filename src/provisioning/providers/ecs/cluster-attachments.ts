@@ -10,6 +10,7 @@ import {
   deadlineSleep,
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { logicalIdShown } from '../../composite-id.js';
@@ -153,12 +154,16 @@ export async function sendWhenAttachmentsSettle<T>(
   log: MaskedLogSinks,
   write: () => Promise<T>
 ): Promise<T> {
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
+    // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it waited out.
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await write();
     } catch (error) {
       const name = error instanceof Error ? error.name : undefined;
       if (attempt >= 3 || name === undefined || !BUSY_ERROR_NAMES.has(name)) throw error;
+      lastRefusal = error;
       // A failed read keeps the write's own error, not the read's.
       const status = await attachmentsStatus(client, cluster).catch(() => undefined);
       if (status !== IN_PROGRESS) throw error;

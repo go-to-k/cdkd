@@ -112,6 +112,8 @@ export async function dropReplicasForDelete(
           new DescribeTableCommand({ TableName: tableName })
         );
         if (before.Table?.DeletionProtectionEnabled === true) {
+          // go-to-k/cdkd#8837: the catch below puts back the earlier regions' flips.
+          throwIfDeadlineExpired();
           flipSent = true;
           await this.sendReplicaDeletionProtection(
             tableName,

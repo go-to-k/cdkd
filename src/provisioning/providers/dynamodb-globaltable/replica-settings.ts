@@ -40,6 +40,7 @@ import {
 } from './replica-shape.js';
 import { asRecord } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * `update()`'s customer managed key pass for a table with cross-region
@@ -355,6 +356,7 @@ export async function applyReplicaSettings(
     };
 
     for (const op of ops) {
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       try {
         await this.sendReplicaSettingOp(
           client,
@@ -406,6 +408,7 @@ export async function applyReplicaSettings(
       streamPolicyChanged &&
       (await describe()).streamArn !== previousLocalStreamArn
     ) {
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       await this.deleteOldStreamPolicy(
         client,
         previousLocalStreamArn,
@@ -430,6 +433,7 @@ export async function applyReplicaSettings(
       this.logger.debug(
         maskSecrets(`Bringing the ${region} replica of ${tableName} to its declared ${member}`)
       );
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       try {
         await this.sendReplicaSettingOp(
           client,
@@ -566,6 +570,7 @@ export async function applyReplicaIndexInsights(
     // No op here addresses an arn.
     const describe = (): Promise<{ tableArn?: string; streamArn?: string }> => Promise.resolve({});
     for (const op of ops) {
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       await this.sendReplicaSettingOp(
         client,
         tableName,
@@ -593,6 +598,7 @@ export async function applyReplicaIndexInsights(
       onlyUnchanged
     );
     for (const op of planReplicaSettingCorrections(onlyUnchanged, live, only)) {
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       try {
         await this.sendReplicaSettingOp(
           client,

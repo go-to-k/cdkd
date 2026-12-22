@@ -23,6 +23,10 @@ import type {
 import { safeMsg } from '../../../utils/display-safe.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { survivingHolderOfPhysicalId } from '../../surviving-holders.js';
 import { isEc2NotFoundCode, isNamedError } from './common.js';
@@ -216,6 +220,7 @@ export async function waitForVpnGatewayAttachment(
     // `attached`, send the detach again, once.
     if (target === 'detached' && redetach && !redetachSent && states.includes('attached')) {
       redetachSent = true;
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837: the read may have crossed it
       try {
         await redetach();
       } catch (error) {
@@ -492,9 +497,8 @@ export async function detachVpcGateway(
  *
  * Worst case, a same-kind VPN swap chains three
  * {@link VPN_GATEWAY_ATTACHMENT_WAIT_MS} waits (the failed attach, this
- * detach, this re-attach), so the per-resource `--resource-timeout` can cut
- * the recovery short. The record still names the old gateway and every step
- * here is idempotent, so a redeploy converges.
+ * detach, this re-attach). The caller runs it past the per-resource
+ * `--resource-timeout` (go-to-k/cdkd#8837): it undoes this swap's changes.
  */
 export async function recoverFailedGatewaySwap(
   this: EC2Provider,
@@ -665,6 +669,9 @@ export async function updateVpcGatewayAttachment(
         newAttachSent = true;
       });
 
+    // go-to-k/cdkd#8837: checked once before the first change; a stop after
+    // it lands in the recovery below, which finishes past the deadline.
+    throwIfDeadlineExpired();
     try {
       if (recorded.kind !== desired.kind) {
         await attachNew();
@@ -674,16 +681,18 @@ export async function updateVpcGatewayAttachment(
         await attachNew();
       }
     } catch (swapError) {
-      await this.recoverFailedGatewaySwap({
-        logicalId,
-        resourceType,
-        physicalId: newPhysicalId,
-        vpcId,
-        desired,
-        old: oldGatewayId === undefined ? undefined : { kind: recorded.kind, id: oldGatewayId },
-        newAttachSent,
-        expectedRegion: context?.expectedRegion,
-      });
+      await continueAfterDeadline(() =>
+        this.recoverFailedGatewaySwap({
+          logicalId,
+          resourceType,
+          physicalId: newPhysicalId,
+          vpcId,
+          desired,
+          old: oldGatewayId === undefined ? undefined : { kind: recorded.kind, id: oldGatewayId },
+          newAttachSent,
+          expectedRegion: context?.expectedRegion,
+        })
+      );
       throw swapError;
     }
     this.logger.debug(

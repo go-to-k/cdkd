@@ -147,6 +147,7 @@ export async function createPhaseCommit(
       if (!region || region === currentRegion) continue;
       const replicaTags = desiredReplicaTags.get(replica);
       if (!replicaTags || replicaTags.length === 0) continue;
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       await this.applyCrossRegionReplicaTagsDiff(
         tableInfo.tableArn,
         region,

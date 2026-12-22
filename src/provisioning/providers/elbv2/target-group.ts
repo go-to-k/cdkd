@@ -55,7 +55,10 @@ import {
   RETAIN_REMOVED_ATTRIBUTE,
   targetGroupAttributes,
 } from './shared.js';
-import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ElasticLoadBalancingV2::TargetGroup ──────────────────────
 
@@ -511,6 +514,9 @@ export async function updateTargetGroup(
     if (targetsToRegister.length > 0) {
       await this.waitForLambdaTargetsActive(logicalId, properties['TargetType'], targetsToRegister);
     }
+    // go-to-k/cdkd#8837: checked once before the early deregister; its
+    // put-back below finishes past the deadline.
+    if (deregisterFirst.length > 0) throwIfDeadlineExpired();
     await sendDeregister(deregisterFirst);
     if (targetsToRegister.length > 0) {
       try {
@@ -521,8 +527,10 @@ export async function updateTargetGroup(
         if (deregisterFirst.length === 0) throw registerError;
         // The early deregister already took those targets down: put them back.
         try {
-          await this.getClient().send(
-            new RegisterTargetsCommand({ TargetGroupArn: physicalId, Targets: deregisterFirst })
+          await continueAfterDeadline(() =>
+            this.getClient().send(
+              new RegisterTargetsCommand({ TargetGroupArn: physicalId, Targets: deregisterFirst })
+            )
           );
         } catch (reRegisterError) {
           throw new Error(

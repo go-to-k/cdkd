@@ -789,7 +789,7 @@ describe('parent review round (#5457)', () => {
     ]);
   });
 
-  it('a modify failing at the deadline leaves the instance stopped and says so', async () => {
+  it('a modify failing at the deadline still starts the instance it stopped (#8837)', async () => {
     world.states = ['running', 'running', 'stopped'];
     world.failModify = () => {
       deadline.expired = true;
@@ -800,9 +800,10 @@ describe('parent review round (#5457)', () => {
     expect(mutatingCalls().map((c) => c.name)).toEqual([
       'StopInstancesCommand',
       'ModifyInstanceAttributeCommand',
+      'StartInstancesCommand',
     ]);
     expect(logs.warn.mock.calls.flat().join('\n')).toMatch(
-      /is stopped, with its previous settings; cdkd did not start it again\. Start it with: aws ec2 start-instances/
+      /change failed after instance .* was stopped; cdkd started it again, with its previous settings\./
     );
   });
 

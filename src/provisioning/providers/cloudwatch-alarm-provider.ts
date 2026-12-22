@@ -49,7 +49,11 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { deadlineSleep, deadlineRetrySleep } from '../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  deadlineRetrySleep,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 /**
  * A throttled alarm write (go-to-k/cdkd#4774, #4781): the SDK error by name or
@@ -343,12 +347,10 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
   }
 
   /**
-   * The throttle backoff ceilings of {@link sendWithThrottleRetry}, one per
-   * retry (go-to-k/cdkd#4774, #4781). Each wait is drawn from
-   * `[ceiling/2, ceiling)`, so the retries hold back at least ~45s and at most
-   * ~91s in total — longer than the destroy's whole per-resource retry
-   * (5s + 10s + 20s), which a stack of a few hundred alarms exhausts against
-   * CloudWatch's request quota. Tests shorten them.
+   * The throttle backoff ceilings of {@link sendWithThrottleRetry}, one per retry
+   * (go-to-k/cdkd#4774, #4781). Each wait is drawn from `[ceiling/2, ceiling)`: ~45-91s in
+   * total, longer than the destroy's per-resource retry (5s + 10s + 20s), which a stack
+   * of a few hundred alarms exhausts against CloudWatch's quota. Tests shorten them.
    */
   throttleDelaysMs: readonly number[] = [
     1_000, 2_000, 4_000, 8_000, 16_000, 20_000, 20_000, 20_000,
@@ -361,29 +363,27 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
   throttleSleep: (ms: number) => Promise<void> = (ms) => deadlineSleep(ms);
 
   /**
-   * Send one alarm write (`PutMetricAlarm` / `DeleteAlarms`), retrying a
-   * throttle with jittered backoff ({@link throttleDelaysMs}).
-   *
-   * Each alarm is written by its own call and a deploy or destroy runs them in
-   * parallel, so a stack with many alarms meets CloudWatch's `Throttling`
-   * (`Rate exceeded`). Retrying here, with jitter, comes before the engine's
-   * retry, whose schedule re-sends every throttled alarm at the same moments.
-   * Both calls are safe to resend: `PutMetricAlarm` overwrites the alarm of
-   * that name, and `DeleteAlarms` of a gone alarm reads as already deleted.
-   * Any other failure, and a throttle past the budget, is thrown unchanged.
+   * Send one alarm write (`PutMetricAlarm` / `DeleteAlarms`), retrying a throttle
+   * (`Rate exceeded`: a stack's alarms are written in parallel) with jittered backoff
+   * ({@link throttleDelaysMs}) before the engine's lockstep retry. Both calls are safe
+   * to resend (an overwrite; a gone alarm reads as deleted). Any other failure, and a
+   * throttle past the budget, is thrown unchanged; no re-send past the deadline (#8837).
    */
   private async sendWithThrottleRetry(
     label: 'PutMetricAlarm' | 'DeleteAlarms',
     logicalId: string,
     send: () => Promise<unknown>
   ): Promise<void> {
+    let lastRefusal: unknown;
     for (let retry = 0; ; retry++) {
+      throwIfDeadlineExpired(lastRefusal);
       try {
         await send();
         return;
       } catch (error) {
         const ceiling = this.throttleDelaysMs[retry];
         if (ceiling === undefined || !isAlarmWriteThrottle(error)) throw error;
+        lastRefusal = error;
         const delay = Math.round(ceiling / 2 + (this.throttleJitter() * ceiling) / 2);
         this.logger.debug(
           safeMsg`${label} for ${logicalId} was throttled; retrying in ${delay}ms (retry ${retry + 1}/${this.throttleDelaysMs.length})`

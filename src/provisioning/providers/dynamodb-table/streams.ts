@@ -97,6 +97,7 @@ export async function sendStreamMemberOp(
   freshStream: boolean,
   maskSecrets: SecretMasker
 ): Promise<void> {
+  throwIfDeadlineExpired(); // go-to-k/cdkd#8837: no stream write past --resource-timeout
   // The arn embeds the table name, a RESOLVED template value.
   const target = maskSecrets(streamArn);
   // A stream minted a moment ago may not be addressable by these APIs yet;

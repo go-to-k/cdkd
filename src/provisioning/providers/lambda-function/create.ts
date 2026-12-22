@@ -581,7 +581,9 @@ export async function applyPostCreateConfig(
     // runs on past the --resource-timeout (its sleep is kept going below).
     for (let attempt = 0; attempt < LAMBDA_CLEANUP_DELETE_MAX_ATTEMPTS; attempt++) {
       try {
-        await this.lambdaClient.send(new DeleteFunctionCommand({ FunctionName: ctx.functionName }));
+        await continueAfterDeadline(() =>
+          this.lambdaClient.send(new DeleteFunctionCommand({ FunctionName: ctx.functionName }))
+        );
         cleanupFailure = undefined;
         break;
       } catch (deleteError) {

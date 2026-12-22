@@ -545,6 +545,9 @@ export async function deleteInIdLogScope(
     registry: this.protectionFlips,
     key: protectionFlipKey(resourceType, physicalId, context?.expectedRegion),
     run: async (flip) => {
+      // go-to-k/cdkd#8837: checked once before the flip; a stop after it
+      // fails the delete, whose compensation re-enables the guard.
+      throwIfDeadlineExpired();
       let protectedEc2: ProtectedEc2Instance | undefined;
       if (ec2Client !== undefined) {
         protectedEc2 = {
@@ -637,6 +640,8 @@ export async function deleteThroughCloudControl(
   protectedEc2: ProtectedEc2Instance | undefined,
   properties: Record<string, unknown> | undefined
 ): Promise<void | ResourceDeleteResult> {
+  // go-to-k/cdkd#8837: no delete starts past --resource-timeout.
+  throwIfDeadlineExpired();
   // Issue #3455: resolved OUTSIDE the `try` below, so a region refusal can
   // never reach its already-deleted arm, which matches message substrings
   // that the interpolated logical id can contain.

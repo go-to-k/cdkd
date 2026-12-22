@@ -9,6 +9,10 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 import type { IdLogSink } from './id-log.js';
 import { maskCallerIdentity } from './caller-identity.js';
 
@@ -173,6 +177,9 @@ export async function switchLakeFormationOffServiceLinkedRole(
   log.info(
     `${logicalId}: the Lake Formation location moves off the service-linked role, which Lake Formation's UpdateResource refuses; deregistering and registering it with its own role, as CloudFormation does`
   );
+  // go-to-k/cdkd#8837: checked once before the deregister; its restore below
+  // finishes past the deadline.
+  throwIfDeadlineExpired();
   await runCcOperation(provider, 'DELETE', logicalId, resourceType, () =>
     provider.cloudControlClient.send(
       new DeleteResourceCommand({ TypeName: resourceType, Identifier: physicalId })
@@ -186,33 +193,35 @@ export async function switchLakeFormationOffServiceLinkedRole(
   } catch (registerError) {
     // The location is deregistered now. Put the service-linked registration
     // back, so the record (and a rollback replay) still describes AWS.
-    try {
-      await createRegistration(
-        provider,
-        logicalId,
-        resourceType,
-        serviceLinkedRestoreModel(physicalId, live)
-      );
-    } catch (restoreError) {
-      // A create whose wait failed may still have registered the location
-      // (the restore then fails on AlreadyExists): say what AWS holds now.
-      const after = await readLiveRegistration(provider, resourceType, physicalId, log);
-      const now =
-        after === 'gone'
-          ? "The location is not registered with Lake Formation now: register it again (aws lakeformation register-resource --resource-arn <the location's ARN> --use-service-linked-role), then re-run the deploy."
-          : after === undefined
-            ? "cdkd could not read whether the location is registered now: check it (aws lakeformation describe-resource --resource-arn <the location's ARN>), then re-run the deploy."
-            : `The location is registered with ${isServiceLinkedRoleArn(after['RoleArn']) ? 'the service-linked role' : 'its own role'} now; re-run the deploy.`;
-      throw markNonRetryable(
-        new ProvisioningError(
-          `${logicalId}: cdkd deregistered the Lake Formation location to register it with its own role, the register failed (${failureText(registerError)}), and registering it back with the service-linked role failed too (${failureText(restoreError)}). ${now}`,
-          resourceType,
+    await continueAfterDeadline(async () => {
+      try {
+        await createRegistration(
+          provider,
           logicalId,
-          physicalId,
-          registerError instanceof Error ? registerError : undefined
-        )
-      );
-    }
+          resourceType,
+          serviceLinkedRestoreModel(physicalId, live)
+        );
+      } catch (restoreError) {
+        // A create whose wait failed may still have registered the location
+        // (the restore then fails on AlreadyExists): say what AWS holds now.
+        const after = await readLiveRegistration(provider, resourceType, physicalId, log);
+        const now =
+          after === 'gone'
+            ? "The location is not registered with Lake Formation now: register it again (aws lakeformation register-resource --resource-arn <the location's ARN> --use-service-linked-role), then re-run the deploy."
+            : after === undefined
+              ? "cdkd could not read whether the location is registered now: check it (aws lakeformation describe-resource --resource-arn <the location's ARN>), then re-run the deploy."
+              : `The location is registered with ${isServiceLinkedRoleArn(after['RoleArn']) ? 'the service-linked role' : 'its own role'} now; re-run the deploy.`;
+        throw markNonRetryable(
+          new ProvisioningError(
+            `${logicalId}: cdkd deregistered the Lake Formation location to register it with its own role, the register failed (${failureText(registerError)}), and registering it back with the service-linked role failed too (${failureText(restoreError)}). ${now}`,
+            resourceType,
+            logicalId,
+            physicalId,
+            registerError instanceof Error ? registerError : undefined
+          )
+        );
+      }
+    });
     log.warn(
       `${logicalId}: registering the Lake Formation location with its own role failed; cdkd registered it back with the service-linked role`
     );

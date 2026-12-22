@@ -52,6 +52,11 @@ import {
   withoutReadbackPlaceholders,
 } from './shared.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
+import {
+  continueAfterDeadline,
+  rethrowIfDeadlineStopped,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { triggerReadResourceAbsence } from './absence.js';
 import { TRIGGER_KEYS } from './readback-keys.js';
 
@@ -230,6 +235,9 @@ export async function triggerUpdate(
     try {
       const cur = await this.getClient().send(new GetTriggerCommand({ Name: physicalId }));
       if (cur.Trigger?.State === 'ACTIVATED') {
+        // go-to-k/cdkd#8837: checked once before the stop; the re-activation
+        // that undoes it finishes past the deadline.
+        throwIfDeadlineExpired();
         restart = true;
         await this.getClient().send(new StopTriggerCommand({ Name: physicalId }));
         // StopTrigger is async — UpdateTrigger fails if the trigger has not
@@ -237,6 +245,8 @@ export async function triggerUpdate(
         await this.waitForTriggerDeactivated(physicalId);
       }
     } catch (err) {
+      // Nothing stopped yet: a deadline stop ends the update here.
+      if (!restart) rethrowIfDeadlineStopped(err);
       // If GetTrigger fails for any reason other than NotFound, fall
       // through and let UpdateTrigger surface a clear AWS error.
       if (!(err instanceof EntityNotFoundException)) {
@@ -290,6 +300,8 @@ export async function triggerUpdate(
       }
     }
     try {
+      // A stop here still re-activates the trigger below.
+      throwIfDeadlineExpired();
       await this.getClient().send(
         new UpdateTriggerCommand({ Name: physicalId, TriggerUpdate: update })
       );
@@ -298,7 +310,9 @@ export async function triggerUpdate(
     }
     if (restart) {
       try {
-        await this.getClient().send(new StartTriggerCommand({ Name: physicalId }));
+        await continueAfterDeadline(() =>
+          this.getClient().send(new StartTriggerCommand({ Name: physicalId }))
+        );
       } catch (restartError) {
         if (updateError === undefined) throw restartError;
         // The class at default level, AWS's text (which can name the

@@ -240,6 +240,8 @@ export async function sendReplicaDeletionProtection(
   opts: { budget?: ElapsedBudget | undefined } = {}
 ): Promise<void> {
   await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, { ...opts, region });
+  // go-to-k/cdkd#8837: the settle wait may have crossed --resource-timeout.
+  throwIfDeadlineExpired();
   await this.writeReplicaDeletionProtection(tableName, region, enabled);
 }
 
@@ -582,6 +584,7 @@ export async function setReplicaDisassociationProtection(
   );
   // A refusal propagates as the deletion-protection write's does: the
   // caller's masked wrap names its class, never AWS's text (#2319).
+  throwIfDeadlineExpired(); // go-to-k/cdkd#8837: the settle wait may have crossed it
   markUnsettled('Replicas');
   this.logger.debug(
     maskSecrets(

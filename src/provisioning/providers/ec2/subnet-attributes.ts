@@ -113,8 +113,16 @@ export async function updateSubnetIpv6CidrBlock(
         }
         markUnsettled?.(blocker.unsettledKey);
         throwIfDeadlineExpired();
-        await this.writeSubnetAttribute(physicalId, blocker.attribute, false);
+        await this.ec2Client.send(
+          new ModifySubnetAttributeCommand({
+            SubnetId: physicalId,
+            [blocker.attribute]: { Value: false },
+          })
+        );
+        // go-to-k/cdkd#8837: registered once AWS took the write, before its
+        // read-back, so a stop in that wait still turns it back on.
         cleared.add(blocker.attribute);
+        await this.waitForSubnetAttribute(physicalId, false, blocker.attribute);
       }
       markUnsettled?.('Ipv6CidrBlock');
       throwIfDeadlineExpired();
@@ -169,17 +177,22 @@ export async function updateSubnetIpv6CidrBlock(
       this.logger.warn(
         safeMsg`Subnet ${logicalId}: IPv6 association recovery failed; inspect DescribeSubnets and redeploy before using the subnet`
       );
-    if (block !== undefined && recoverOnFailure && !isInterruptedWaitError(error)) {
+    // Nothing changed (a stop before the first write) puts nothing back: the
+    // re-read could otherwise act on an association this call never touched.
+    const changed = detached || cleared.size > 0;
+    if (changed && block !== undefined && recoverOnFailure && !isInterruptedWaitError(error)) {
       try {
         await continueAfterDeadline(async () => {
-          await this.updateSubnetIpv6CidrBlock(
-            logicalId,
-            physicalId,
-            resourceType,
-            block,
-            false,
-            markUnsettled
-          );
+          if (detached) {
+            await this.updateSubnetIpv6CidrBlock(
+              logicalId,
+              physicalId,
+              resourceType,
+              block,
+              false,
+              markUnsettled
+            );
+          }
           for (const attribute of cleared) {
             await this.writeSubnetAttribute(physicalId, attribute, true);
           }
@@ -187,7 +200,7 @@ export async function updateSubnetIpv6CidrBlock(
       } catch {
         warnRecovery();
       }
-    } else if (recoverOnFailure && (detached || cleared.size > 0)) {
+    } else if (recoverOnFailure && changed) {
       warnRecovery();
     }
     throw error;

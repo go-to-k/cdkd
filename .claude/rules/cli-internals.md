@@ -83,7 +83,8 @@ reaches stdout, so the payload is the LAST stdout line. Contract in
   zero, negative, missing or unknown unit, a malformed `TYPE`, and
   `warn >= timeout` (globally and per type). Cancellation is
   `Promise.race`-style — the provider call keeps running after the timer
-  fires, so its loops stop themselves and its cleanups run under
+  fires, so its loops stop themselves; its cleanups, and each restore of a
+  change it made (checked once before that change), run under
   `continueAfterDeadline`: helpers in `src/deployment/resource-deadline.ts`,
   the population in `deadline-loop-population.test.ts` (#8836, #8837).
 

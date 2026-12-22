@@ -376,17 +376,22 @@ export async function update(
       const held = new Set([...recorded].map((name) => name.toLowerCase()));
       for (const name of desired) {
         const respell = held.has(name.toLowerCase()) ? respelled : [];
-        for (const policyName of respell) {
-          throwIfDeadlineExpired();
-          try {
-            await remove(name, policyName);
-          } catch (error) {
-            if (!(error instanceof NoSuchEntityException)) throw error;
+        // go-to-k/cdkd#8837: the deadline is checked once, before the first
+        // remove; a stop between two would leave the policy absent with no
+        // put to restore it, so the removes then run to the put.
+        if (respell.length > 0) throwIfDeadlineExpired();
+        await continueAfterDeadline(async () => {
+          for (const policyName of respell) {
+            try {
+              await remove(name, policyName);
+            } catch (error) {
+              if (!(error instanceof NoSuchEntityException)) throw error;
+            }
+            log.debug(
+              `Deleted inline policy ${v(policyName)} from ${kind} ${v(name)} before putting it as ${v(newPolicyName)}`
+            );
           }
-          log.debug(
-            `Deleted inline policy ${v(policyName)} from ${kind} ${v(name)} before putting it as ${v(newPolicyName)}`
-          );
-        }
+        });
         try {
           // go-to-k/cdkd#8837: inside the `try`, so a deadline that stops the
           // put after a respelled copy was removed still puts that copy back.

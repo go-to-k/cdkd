@@ -11,7 +11,10 @@ import {
 } from './lakeformation-role-switch.js';
 import { applyProvisionedProductTags } from './sc-provisioned-product-tags.js';
 import { carriedLivePaths, markCarriedFromLive } from '../cc-nested-create-only-patch.js';
-import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#8080: an `AWS::ElasticLoadBalancing::LoadBalancer` (Classic
@@ -858,17 +861,19 @@ export async function prepareClassicElbUpdate(
   const client = await buildClient(() => provider.cloudControlClient.config.region());
   const finish: ClassicElbUpdateFinish = {
     plan: [],
-    async reattach() {
-      const after = await client.describe(physicalId);
-      if (after === undefined) return;
-      for (const step of planListenerReattaches(properties, after)) {
-        log.info(
-          `${logicalId}: re-attaching Classic ELB ${step.policyNames.length === 1 ? 'policy' : 'policies'} ${step.policyNames.join(', ')} to listener port ${step.port} after the update (go-to-k/cdkd#8138)`
-        );
-        throwIfDeadlineExpired();
-        await client.setListener(physicalId, step.port, step.policyNames);
-      }
-    },
+    // A restore of what the update took off: it finishes past the
+    // per-resource deadline (go-to-k/cdkd#8837).
+    reattach: () =>
+      continueAfterDeadline(async () => {
+        const after = await client.describe(physicalId);
+        if (after === undefined) return;
+        for (const step of planListenerReattaches(properties, after)) {
+          log.info(
+            `${logicalId}: re-attaching Classic ELB ${step.policyNames.length === 1 ? 'policy' : 'policies'} ${step.policyNames.join(', ')} to listener port ${step.port} after the update (go-to-k/cdkd#8138)`
+          );
+          await client.setListener(physicalId, step.port, step.policyNames);
+        }
+      }),
     destroy() {
       client.destroy();
     },
@@ -879,23 +884,27 @@ export async function prepareClassicElbUpdate(
     if (live === undefined) return finish;
     const options = { desiredFromAwsReadback: input.desiredFromAwsReadback };
     finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
-    for (const step of finish.plan) {
-      const where = step.kind === 'backend' ? 'backend port' : 'listener port';
-      log.info(
-        `${logicalId}: detaching Classic ELB ${step.drop.length === 1 ? 'policy' : 'policies'} ${step.drop.join(', ')} from ${where} ${step.port} before the update (go-to-k/cdkd#8080)`
-      );
-      throwIfDeadlineExpired();
-      if (step.kind === 'backend') await client.setBackend(physicalId, step.port, step.keep);
-      else await client.setListener(physicalId, step.port, step.keep);
-    }
     const deleted = stickinessPoliciesToDelete(previousProperties, properties, live, options);
-    for (const name of deleted) {
-      log.info(
-        `${logicalId}: deleting Classic ELB stickiness policy ${name}, which the update drops or changes, before the update (go-to-k/cdkd#8080)`
-      );
-      throwIfDeadlineExpired();
-      await client.deletePolicy(physicalId, name);
-    }
+    // The deadline is checked once, before the first write: a stop between
+    // two detaches would leave some taken off and the update unsent, with
+    // nothing re-attaching them (go-to-k/cdkd#8837).
+    if (finish.plan.length > 0 || deleted.length > 0) throwIfDeadlineExpired();
+    await continueAfterDeadline(async () => {
+      for (const step of finish.plan) {
+        const where = step.kind === 'backend' ? 'backend port' : 'listener port';
+        log.info(
+          `${logicalId}: detaching Classic ELB ${step.drop.length === 1 ? 'policy' : 'policies'} ${step.drop.join(', ')} from ${where} ${step.port} before the update (go-to-k/cdkd#8080)`
+        );
+        if (step.kind === 'backend') await client.setBackend(physicalId, step.port, step.keep);
+        else await client.setListener(physicalId, step.port, step.keep);
+      }
+      for (const name of deleted) {
+        log.info(
+          `${logicalId}: deleting Classic ELB stickiness policy ${name}, which the update drops or changes, before the update (go-to-k/cdkd#8080)`
+        );
+        await client.deletePolicy(physicalId, name);
+      }
+    });
     const model = await keepLive(finish.plan.length > 0 || deleted.length > 0);
     if (model !== undefined) await respellReadModelSslPolicies(input, model, client);
     return finish;

@@ -39,7 +39,7 @@ import { readsNoEchoDeleteValues } from './noecho-delete-reresolution.js';
 import { isMarkedNonRetryable } from './retryable-errors.js';
 import { runDeleteAttempt } from '../provisioning/providers/deletion-protection-compensation/flip-record.js';
 import { equalIdNamesDifferentResources } from './type-change-guard.js';
-import { sleepWithinDeadline } from './resource-deadline.js';
+import { sleepWithinDeadline, throwIfDeadlineExpired } from './resource-deadline.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 
 /**
@@ -741,7 +741,9 @@ export function isInUseOrConflictRefusal(error: unknown): boolean {
  * would multiply that wait. `stop` ends the waiting early (an interrupt).
  */
 export async function retryWhileInUse<T>(send: () => Promise<T>, stop: () => boolean): Promise<T> {
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await send();
     } catch (error) {
@@ -753,6 +755,7 @@ export async function retryWhileInUse<T>(send: () => Promise<T>, stop: () => boo
       ) {
         throw error;
       }
+      lastRefusal = error;
       // go-to-k/cdkd#8836: no new attempt behind a reported --resource-timeout,
       // whether it fired before or during the wait; the refusal it stops on
       // never shows the copy gone. Nor does an interrupt during the wait.

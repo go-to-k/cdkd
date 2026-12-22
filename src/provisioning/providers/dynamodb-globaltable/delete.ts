@@ -46,6 +46,7 @@ import {
 import { protectedDeleteMessage } from './protection-preflight.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { replicaTeardownPlan } from './delete-replicas.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 /**
@@ -562,6 +563,8 @@ export async function deleteGlobalTableResource(
             progress
           );
         }
+        // go-to-k/cdkd#8837: no replica drop past --resource-timeout.
+        throwIfDeadlineExpired();
         await this.dropReplicaForDelete(
           physicalId,
           region,

@@ -9,6 +9,7 @@ import type { MaskerFn } from '../masked-retry-logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { markNotGone } from '../not-gone.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 /** How long {@link deleteBusOnceManagedRulesClear} waits out rules an AWS service manages. */
 export interface ManagedRuleWait {
@@ -63,13 +64,17 @@ export async function deleteBusOnceManagedRulesClear(opts: {
   // (the last rule went between the two calls); a listing that keeps coming
   // back empty while AWS keeps refusing waits like a managed rule does.
   let retriedEmptyListing = false;
+  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it waited out.
+  let lastRefusal: unknown;
   try {
     for (;;) {
+      throwIfDeadlineExpired(lastRefusal);
       try {
         await remove();
         return;
       } catch (error) {
         if (!isRefusal(error)) throw error;
+        lastRefusal = error;
       }
       const rules = await listRulesOnBus(client, busName);
       const unmanaged = rules.filter((rule) => !rule.managedBy);

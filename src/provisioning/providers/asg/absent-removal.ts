@@ -1,3 +1,5 @@
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+
 /**
  * Removals of a group's list members that tolerate a member already gone.
  *
@@ -49,6 +51,8 @@ export async function removeMembers<T>(
     if (members.length === 1) return;
   }
   for (const member of members) {
+    // go-to-k/cdkd#8837: no removal past --resource-timeout.
+    throwIfDeadlineExpired();
     try {
       await remove([member]);
     } catch (error) {

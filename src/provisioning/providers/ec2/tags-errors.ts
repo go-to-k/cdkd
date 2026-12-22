@@ -33,6 +33,7 @@ import {
   deadlineRetrySleep,
   deadlineSleep,
   sleepWithinDeadline,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
 /**
@@ -290,14 +291,18 @@ export async function withDependencyViolationRetry<T>(
   // (b) operation throws non-DependencyViolation (re-throw immediately),
   // (c) elapsed >= budget AND operation still throws DependencyViolation
   // (re-throw the last DependencyViolation error, marked non-retryable).
+  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
+  let lastRefusal: unknown;
   // eslint-disable-next-line no-constant-condition
   while (true) {
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await operation();
     } catch (error) {
       if (!this.isDependencyViolationError(error)) {
         throw error;
       }
+      lastRefusal = error;
       const elapsed = Date.now() - startedAt;
       if (elapsed >= totalBudgetMs) {
         // `isDependencyViolationError` admits only an `Error`.
@@ -474,10 +479,13 @@ export async function whileLaunchedInstanceNotVisible<T>(
   instanceId: string,
   call: () => Promise<T>
 ): Promise<T> {
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired(lastRefusal); // go-to-k/cdkd#8837
     try {
       return await call();
     } catch (error) {
+      lastRefusal = error;
       if (
         attempt >= LAUNCHED_INSTANCE_VISIBILITY_ATTEMPTS ||
         !isNamedError(error, INSTANCE_NOT_FOUND_NAMES)

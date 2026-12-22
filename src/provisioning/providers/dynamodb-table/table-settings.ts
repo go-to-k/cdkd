@@ -17,6 +17,7 @@ import { coerceCfnInteger } from '../../config-shape.js';
 import {
   deadlineRetrySleep,
   enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import {
@@ -266,7 +267,10 @@ export async function retryOnTransientControlPlane<T>(
   // which every table of the deploy shares: it keeps the doubling backoff,
   // so a busy account is not polled every 2 s.
   let limitBackoffMs = TRANSIENT_CONTROL_PLANE_RETRY_MS;
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
+    // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await op();
     } catch (error) {
@@ -286,6 +290,7 @@ export async function retryOnTransientControlPlane<T>(
         budgetMs - waitedMs
       );
       if (!transient || delayMs <= 0) throw error;
+      lastRefusal = error;
       if (quotaLimited) limitBackoffMs = Math.min(limitBackoffMs * 2, 30000);
       const retryLine = `Transient error on "${label}" (attempt ${attempt}, ${waitedMs / 1000}s of ${budgetMs / 1000}s waited): ${msg} — retrying in ${delayMs}ms`;
       this.logger.debug(options.maskSecrets ? options.maskSecrets(retryLine) : retryLine);

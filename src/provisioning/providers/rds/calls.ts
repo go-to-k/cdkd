@@ -22,6 +22,7 @@ import {
 } from '../../../deployment/retryable-errors.js';
 import {
   enclosingDeadlineRemainingMs,
+  isResourceDeadlineStop,
   throwIfDeadlineExpired,
   deadlineRetrySleep,
 } from '../../../deployment/resource-deadline.js';
@@ -332,15 +333,25 @@ export async function sendHttpEndpointChange(
   enable: boolean
 ): Promise<void> {
   let delay = 5_000;
+  // go-to-k/cdkd#8837: the busy refusal being retried, which a stop at the
+  // deadline reports (in the wait or right before the resend).
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt += 1) {
-    await this.waitForClusterState(
-      logicalId,
-      physicalId,
-      (cluster) => cluster.Status === 'available',
-      'pending changes to settle before the Data API call'
-    );
     try {
-      throwIfDeadlineExpired();
+      await this.waitForClusterState(
+        logicalId,
+        physicalId,
+        (cluster) => cluster.Status === 'available',
+        'pending changes to settle before the Data API call'
+      );
+    } catch (error) {
+      if (lastRefusal !== undefined && isResourceDeadlineStop(error)) {
+        throwIfDeadlineExpired(lastRefusal);
+      }
+      throw error;
+    }
+    throwIfDeadlineExpired(lastRefusal);
+    try {
       await this.getClient().send(
         enable
           ? new EnableHttpEndpointCommand({ ResourceArn: arn })
@@ -355,6 +366,7 @@ export async function sendHttpEndpointChange(
       this.logger.debug(
         safeMsg`DBCluster ${logicalId}: the Data API call was refused as busy (${name}); retrying`
       );
+      lastRefusal = error;
       await deadlineRetrySleep(delay, error, (ms) => this.sleep(ms));
       delay = Math.min(delay * 2, 10_000);
     }
@@ -438,7 +450,11 @@ async function sendReplicationCall<T>(
   region: string,
   call: (client: RDSClient) => Promise<T>
 ): Promise<T> {
+  // go-to-k/cdkd#8837: an `available` read past the deadline sends nothing
+  // more; the busy refusal being waited out is what the stop reports.
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await sendInRegion(region, call);
     } catch (error) {
@@ -451,15 +467,21 @@ async function sendReplicationCall<T>(
       this.logger.debug(
         safeMsg`${logicalId}: automated backup replication call refused as busy (${awsErrorName(error)}); waiting to resend`
       );
+      lastRefusal = error;
       await deadlineRetrySleep(15_000, error, (ms) => this.sleep(ms));
       const budgetMs = Math.min(1_800_000, enclosingDeadlineRemainingMs() - 30_000);
       if (budgetMs <= 0) throw error;
-      await this.waitForInstanceAvailable(
-        logicalId,
-        physicalId,
-        budgetMs,
-        'changing its automated backup replication'
-      );
+      try {
+        await this.waitForInstanceAvailable(
+          logicalId,
+          physicalId,
+          budgetMs,
+          'changing its automated backup replication'
+        );
+      } catch (waitError) {
+        if (isResourceDeadlineStop(waitError)) throwIfDeadlineExpired(error);
+        throw waitError;
+      }
     }
   }
 }

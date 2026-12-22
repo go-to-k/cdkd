@@ -28,6 +28,7 @@ import {
   withOffFeatureSettingsGuard,
 } from './cc-read-model-omitted-enablers.js';
 import { refusalText } from './cc-up-front-removal-fallback.js';
+import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
 import { keptUndeclaredLog, unnamedRefusalFallbacks } from './cc-kept-undeclared-retry.js';
 import {
   isContentRefusalCode,
@@ -790,7 +791,10 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   // immutable member nobody has listed yet gets the pre-#8078 request back
   // instead of a failed deploy.
   let preRemovals = patch.slice(base.length);
+  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
+  let lastRefusal: unknown;
   for (;;) {
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await args.send(patch);
     } catch (error) {
@@ -800,6 +804,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
         const fallbacks = unnamedRefusalFallbacks(error, empty, patch, preRemovals, base, args);
         return retryEmptyMemberRefusal(args, patch, error).catch(fallbacks);
       }
+      lastRefusal = error;
       preRemovals = preRemovals.filter((op) => !named.includes(op));
       patch = [...base, ...preRemovals];
       args.onRemovalRefused?.(named.map((op) => op.path));
@@ -838,6 +843,7 @@ async function retryEmptyMemberRefusal<T>(
   patch: readonly JsonPatchOp[],
   error: unknown
 ): Promise<T> {
+  throwIfDeadlineExpired(error);
   const refusals = parseEmptyMemberRefusals(error);
   if (refusals === undefined) return retryNamedMemberRefusal(args, patch, error);
   let liveModel: Record<string, unknown> | undefined;
@@ -865,6 +871,7 @@ async function retryEmptyMemberRefusal<T>(
   // never a declared string, so the two never meet).
   const replaces = await respelledReplacesFor(args, patch, liveModel, error);
   if (replaces.length > 0) args.onDeclaredSpellingRetry?.(replaces.map((op) => op.path));
+  throwIfDeadlineExpired(error);
   return args.send([...decision.retry, ...replaces]);
 }
 
@@ -965,6 +972,7 @@ async function retryNamedMemberRefusal<T>(
   if (removed.length > 0) args.onNamedMemberRetry?.(removed);
   if (respelled.length > 0) args.onDeclaredSpellingRetry?.(respelled);
   const retry = [...patch, ...removals, ...replaces];
+  throwIfDeadlineExpired(error);
   try {
     return await args.send(retry);
   } catch (retryError) {

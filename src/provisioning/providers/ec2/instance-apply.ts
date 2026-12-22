@@ -11,9 +11,11 @@ import {
   StartInstancesCommand,
 } from '@aws-sdk/client-ec2';
 import {
+  continueAfterDeadline,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
@@ -405,10 +407,12 @@ export async function applyInstanceMemberUpdates(
   // the same volume.
   if (plan.volumes !== undefined) {
     for (const volume of plan.volumes.detach) {
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       await this.detachInstanceVolume(logicalId, physicalId, resourceType, volume);
       applied.push(`volume ${volume.VolumeId} detached from ${volume.Device}`);
     }
     for (const volume of plan.volumes.attach) {
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       await this.attachInstanceVolume(logicalId, physicalId, resourceType, volume);
       applied.push(`volume ${volume.VolumeId} attached at ${volume.Device}`);
     }
@@ -458,6 +462,9 @@ export async function applyInstanceMemberUpdates(
       this.logger.info(
         safeMsg`Stopping EC2 Instance ${logicalId} (${physicalId}) to change its ${stopMembers.join(' and ')}; it is started again afterwards`
       );
+      // go-to-k/cdkd#8837: checked once before the stop; the start that
+      // undoes it finishes past the deadline.
+      throwIfDeadlineExpired();
       await this.ec2Client.send(new StopInstancesCommand({ InstanceIds: [physicalId] }));
       stopIssued = true;
       await this.waitForInstanceState(logicalId, physicalId, resourceType, 'stopped');
@@ -535,7 +542,9 @@ export async function applyInstanceMemberUpdates(
     }
     if (!startAfter) return;
     phase = 'start';
-    await this.ec2Client.send(new StartInstancesCommand({ InstanceIds: [physicalId] }));
+    await continueAfterDeadline(() =>
+      this.ec2Client.send(new StartInstancesCommand({ InstanceIds: [physicalId] }))
+    );
     instancesLeftStoppedByCdkd.delete(physicalId);
     if (process.env['CDKD_NO_WAIT'] === 'true') {
       this.logger.debug(
@@ -572,12 +581,19 @@ export async function applyInstanceMemberUpdates(
       throw error;
     }
     if (!stopIssued && !startAfter) throw error;
+    // go-to-k/cdkd#8837: the restart undoes this update's stop, so it runs
+    // past the deadline too; an instance the deadline caught still stopping
+    // cannot be started yet, and the warning below says how.
     const retryStart =
-      phase !== 'start' && !isInterruptedWaitError(error) && !enclosingDeadlineExpired();
+      phase !== 'start' &&
+      !isInterruptedWaitError(error) &&
+      !(phase === 'stop' && enclosingDeadlineExpired());
     if (retryStart) {
       let startFailure: unknown;
       try {
-        await this.ec2Client.send(new StartInstancesCommand({ InstanceIds: [physicalId] }));
+        await continueAfterDeadline(() =>
+          this.ec2Client.send(new StartInstancesCommand({ InstanceIds: [physicalId] }))
+        );
       } catch (e) {
         startFailure = e ?? new Error('StartInstances failed');
       }

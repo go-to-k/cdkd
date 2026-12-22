@@ -451,7 +451,10 @@ export async function retrySettlingRefusal(
   const watch = startInterruptWatch(maskSecrets(`DynamoDB ${label}`));
   try {
     let delayMs = SETTLING_RETRY_INITIAL_MS;
+    let lastRefusal: unknown;
     for (let attempt = 1; ; attempt++) {
+      // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
+      throwIfDeadlineExpired(lastRefusal);
       try {
         await call();
         return;
@@ -466,6 +469,7 @@ export async function retrySettlingRefusal(
           // a principal IAM has not propagated yet.
           isResourcePolicyPrincipalError(detail);
         if (!settling || attempt >= SETTLING_RETRY_ATTEMPTS) throw error;
+        lastRefusal = error;
         this.logger.debug(
           maskSecrets(
             `Transient refusal of ${label} (attempt ${attempt}/${SETTLING_RETRY_ATTEMPTS}): ` +

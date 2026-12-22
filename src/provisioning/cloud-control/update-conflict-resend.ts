@@ -1,4 +1,7 @@
-import { enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
@@ -56,10 +59,14 @@ export async function resendUpdateOnConflict<T>(
   options: ConflictResendOptions
 ): Promise<T> {
   let since: number | undefined;
+  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the conflict it waited out.
+  let lastRefusal: unknown;
   for (let resend = 0; ; resend++) {
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await attempt();
     } catch (error) {
+      lastRefusal = error;
       since ??= Date.now();
       const delay = CONFLICT_RESEND_DELAYS_MS[resend];
       if (
