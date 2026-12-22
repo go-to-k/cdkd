@@ -929,7 +929,6 @@ describe('a scaling target AWS would not remove (#8894)', () => {
   });
 });
 
-/** The property twin of `specs/tla/replica-scaling`: ReadAfterIndex and NoForgottenTarget. */
 describe('the delete of a table whose record names targets', () => {
   const OLD_READ = 'us-east-1 old Read';
   const OLD_WRITE = 'us-east-1 old Write';
@@ -963,6 +962,19 @@ describe('the delete of a table whose record names targets', () => {
     await destroy(items);
     expect([...aws.targets.keys()]).toEqual(kept);
     expect(aws.tables).toEqual({});
+  });
+
+  it.each([
+    ['Replicas.ScalableTargets.us-east-1.Read', ['Read']],
+    ['WriteProvisionedThroughputSettings.ScalableTargets.us-east-1.Write', ['Write']],
+    ['BillingMode.ScalableTargets.us-east-1.Start.7', ['Read', 'Write']],
+  ])('%s: so do those of a table that is gone already', async (path, sides) => {
+    aws.tables = {};
+    for (const side of ['Read', 'Write']) aws.targets.set(`us-east-1 table ${side}`, '3-6');
+    await destroy({ [path]: ['-'] });
+    expect([...aws.targets.keys()]).toEqual(
+      ['Read', 'Write'].filter((side) => !sides.includes(side)).map((side) => `us-east-1 table ${side}`)
+    );
   });
 
   it('they go when the table itself is gone already', async () => {
@@ -1048,6 +1060,7 @@ describe('the delete of a table whose record names targets', () => {
   });
 });
 
+/** The property twin of `specs/tla/replica-scaling`: ReadAfterIndex and NoForgottenTarget. */
 describe('any run of updates with refused scaling calls (generated)', () => {
   type Read = 'fixed' | 'scaled';
   interface Shape {

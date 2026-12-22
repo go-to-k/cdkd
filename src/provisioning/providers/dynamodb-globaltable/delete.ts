@@ -224,9 +224,10 @@ export async function deleteGlobalTableResource(
     joinedItems(context?.owedItems, this.owedByFailedUpdate.get(physicalId)),
     currentRegion
   );
-  const removeOwedIndexTargets = async (described: readonly string[]): Promise<void> => {
-    for (const { dimension, indexName } of owed.indexTargets) {
-      if (indexName === undefined || described.includes(indexName)) continue;
+  // `liveIndexes`: the indexes of a table that exists; its targets there are removed anyway.
+  const removeOwedLocalTargets = async (liveIndexes?: readonly string[]): Promise<void> => {
+    for (const { dimension, indexName } of owed.localTargets) {
+      if (liveIndexes && (indexName === undefined || liveIndexes.includes(indexName))) continue;
       await this.applyAutoScalingDiff(
         physicalId,
         dimension,
@@ -422,7 +423,7 @@ export async function deleteGlobalTableResource(
         progress
       );
     }
-    await removeOwedIndexTargets(tableIndexNames);
+    await removeOwedLocalTargets(tableIndexNames);
   } catch (describeErr) {
     if (describeErr instanceof ProvisioningError) throw describeErr;
     if (isInterruptedWaitError(describeErr)) throw describeErr;
@@ -558,7 +559,7 @@ export async function deleteGlobalTableResource(
           progress,
         });
       }
-      await removeOwedIndexTargets([]);
+      await removeOwedLocalTargets();
       this.deleteBudgets.release(deleteBudgetKey(physicalId, context?.expectedRegion));
       this.droppedReplicaRegions.delete(droppedKey);
       this.replicaTargetsPending.delete(droppedKey);

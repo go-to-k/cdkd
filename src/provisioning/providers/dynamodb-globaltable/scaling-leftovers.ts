@@ -153,16 +153,13 @@ export async function applyRegionalTarget(
   }
 }
 
-/**
- * What a delete must remove beside the targets of the table as AWS describes it: `regions` are
- * swept whole, `indexTargets` are in the deploy region.
- */
+/** What a delete must remove: `regions` are swept whole, `localTargets` are in the deploy region. */
 export function owedAtDelete(
   items: ReadonlyMap<string, ReadonlySet<string>>,
   currentRegion: string
-): { regions: Set<string>; indexTargets: Omit<RegionalTarget, 'region'>[] } {
+): { regions: Set<string>; localTargets: Omit<RegionalTarget, 'region'>[] } {
   const regions = new Set<string>();
-  const indexTargets = new Map<string, Omit<RegionalTarget, 'region'>>();
+  const localTargets = new Map<string, Omit<RegionalTarget, 'region'>>();
   for (const [path, names] of items) {
     const [, region, side] = LEFT_TARGETS.exec(path) ?? UNLISTED_SWITCH.exec(path) ?? [];
     if (region === undefined) continue;
@@ -174,15 +171,19 @@ export function owedAtDelete(
     const sides = (['Read', 'Write'] as const).filter(
       (each) => side !== (each === 'Read' ? 'Write' : 'Read')
     );
-    for (const indexName of names) {
-      if (indexName === TABLE || !isUsableAttemptedName(indexName)) continue;
+    for (const name of names) {
+      if (!isUsableAttemptedName(name)) continue;
       for (const each of sides) {
-        const dimension = `dynamodb:index:${each}CapacityUnits` as const;
-        indexTargets.set(`${dimension} ${indexName}`, { dimension, indexName });
+        localTargets.set(
+          `${each} ${name}`,
+          name === TABLE
+            ? { dimension: `dynamodb:table:${each}CapacityUnits` }
+            : { dimension: `dynamodb:index:${each}CapacityUnits`, indexName: name }
+        );
       }
     }
   }
-  return { regions, indexTargets: [...indexTargets.values()] };
+  return { regions, localTargets: [...localTargets.values()] };
 }
 
 /** Removes the targets an earlier update could not, unless the template now declares them. */
