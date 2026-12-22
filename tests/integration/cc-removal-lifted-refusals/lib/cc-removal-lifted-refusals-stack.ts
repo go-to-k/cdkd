@@ -136,20 +136,20 @@ export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
     const registry = new eventschemas.CfnRegistry(this, 'Registry', {
       registryName: `cdkd-clr-${suffix}`,
     });
-    // The Description removal is refused alone; the Content change lifts it.
+    // The Description removal is refused alone; the Content change lifts it, and AWS keeps the text.
     const schema = new eventschemas.CfnSchema(this, 'Schema', {
       registryName: `cdkd-clr-${suffix}`,
       schemaName: `cdkd-clr-${suffix}`,
       type: 'OpenApi3',
       content: JSON.stringify({
         openapi: '3.0.0',
-        info: { version: removal ? '2.0.0' : '1.0.0', title: 'Event' },
+        info: { version: removal ? '2.0.0' : media ? '1.1.0' : '1.0.0', title: 'Event' },
         paths: {},
         components: {
           schemas: { Event: { type: 'object', properties: { id: { type: 'string' } } } },
         },
       }),
-      ...(removal ? {} : { description: 'cdkd integ schema' }),
+      ...(removal ? {} : { description: media ? 'cdkd integ schema new' : 'cdkd integ schema' }),
     });
     schema.addDependency(registry);
 

@@ -396,7 +396,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
     {
       Description: refused14(
         'EventBridge Schemas rejects an update with no change to the schema',
-        'keep Description, or change Content in the same deploy',
+        'keep Description, or declare its new text beside a Content change (removing it beside one deploys, but AWS keeps the old text)',
         { onlyWhileSetUnchanged: 'Content' }
       ),
       Tags: RESET,

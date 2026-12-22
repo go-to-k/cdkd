@@ -653,6 +653,32 @@ describe('delete a retained reference before its target (#8260)', () => {
     );
   }, 30_000);
 
+  it.each([[true, ['Room', 'Logging']], [false, ['Logging', 'Room']]])(
+    'deletes a logging configuration after the room that keeps it, and at once without the readback: %s (#8040)',
+    async (readback, expected) => {
+      // The cc-kept-removal-omission shape: only the room's delete waits for the network.
+      const logging = arnOf('ivschat', 'logging-configuration/a1');
+      const state = stack({
+        Logging: { resourceType: 'AWS::IVSChat::LoggingConfiguration', physicalId: logging, properties: {} },
+        Room: {
+          resourceType: 'AWS::IVSChat::Room', physicalId: arnOf('ivschat', 'room/r1'), properties: { MaximumMessageLength: 321 },
+          ...(readback && { observedProperties: { LoggingConfigurationIdentifiers: [logging] } }),
+        },
+        Network: { resourceType: 'AWS::NetworkManager::GlobalNetwork', physicalId: 'n1', properties: {}, dependencies: ['Room'] },
+      });
+      const order: string[] = [];
+      await runDeletesInDependencyOrder({
+        ...buildDeleteGraph(state, logger as never),
+        supersededSlots: [],
+        interrupted: () => false,
+        deleteResource: async (id) => { order.push(id); },
+        deleteSupersededRow: async () => {},
+      });
+      expect(order).toHaveLength(3);
+      expect(order.filter((id) => id !== 'Network')).toEqual(expected);
+    }
+  );
+
   it('a kept old app holds its policy alone', () => {
     const held = new Map<string, string>();
     const removals = [policyArn, policyArn + '0'].map((physicalId, i) => ({

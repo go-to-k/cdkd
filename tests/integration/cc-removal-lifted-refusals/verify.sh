@@ -183,7 +183,8 @@ SCHEMA_PID=$(cc_record Schema)
 ENDPOINT_PID=$(cc_record Endpoint)
 SCHEMA=$(read_schema)
 [ "$(member .Description "${SCHEMA}")" = "cdkd integ schema" ] || { echo "FAIL: phase 1: schema description: $(got .Description "${SCHEMA}")" >&2; exit 1; }
-SCHEMA_V1=$(member .SchemaVersion "${SCHEMA}")
+SCHEMA_V1=$(member '.SchemaVersion | select(. != null)' "${SCHEMA}")
+[ -n "${SCHEMA_V1}" ] || { echo "FAIL: phase 1: the schema has no version" >&2; exit 1; }
 RECORDED=$(recorded_property Schema Description)
 [ "${RECORDED}" = "cdkd integ schema" ] || { echo "FAIL: phase 1: recorded schema description: ${RECORDED}" >&2; exit 1; }
 ENDPOINT=$(read_endpoint)
@@ -198,7 +199,11 @@ RCS=$(read_rcs "${RCS_ID}")
 [ "$(member .TwoWayMediaS3BucketName "${RCS}")" = "${BUCKET_NAME}" ] || { echo "FAIL: RCS agent media bucket: $(got .TwoWayMediaS3BucketName "${RCS}")" >&2; exit 1; }
 [ "$(member .TwoWayMediaS3KeyPrefix "${RCS}")" = "in/" ] || { echo "FAIL: RCS agent media key prefix: $(got .TwoWayMediaS3KeyPrefix "${RCS}")" >&2; exit 1; }
 [[ "$(member .TwoWayMediaS3Role "${RCS}")" == *":role/${SMS_ROLE}" ]] || { echo "FAIL: RCS agent media role: $(got .TwoWayMediaS3Role "${RCS}")" >&2; exit 1; }
-echo "    OK: the media triple is live"
+SCHEMA=$(read_schema)
+[ "$(member .Description "${SCHEMA}")" = "cdkd integ schema new" ] || { echo "FAIL: schema description after a new text beside a Content change: $(got .Description "${SCHEMA}")" >&2; exit 1; }
+SCHEMA_V2=$(member '.SchemaVersion | select(. != null)' "${SCHEMA}")
+[ -n "${SCHEMA_V2}" ] && [ "${SCHEMA_V2}" != "${SCHEMA_V1}" ] || { echo "FAIL: the schema still has version ${SCHEMA_V1} after its Content change" >&2; exit 1; }
+echo "    OK: the media triple and the schema's new Description are live"
 
 echo "==> Deploy (CDKD_TEST_REMOVAL=true: the shapes a sibling lifts)"
 env -u CDKD_TEST_UPDATE CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -221,15 +226,15 @@ GUARD=$(read_guardrail "${ASSISTANT_ID}" "${GUARD_ID}")
 [ "$(cc_record Schema)" = "${SCHEMA_PID}" ] || { echo "FAIL: the schema was replaced or left cc-api" >&2; exit 1; }
 [ "$(cc_record Endpoint)" = "${ENDPOINT_PID}" ] || { echo "FAIL: the origin endpoint was replaced or left cc-api" >&2; exit 1; }
 SCHEMA=$(read_schema)
-[ "$(member .SchemaVersion "${SCHEMA}")" != "${SCHEMA_V1}" ] || { echo "FAIL: the schema still has version ${SCHEMA_V1} after its Content change" >&2; exit 1; }
+[ "$(member .SchemaVersion "${SCHEMA}")" != "${SCHEMA_V2}" ] || { echo "FAIL: the schema still has version ${SCHEMA_V2} after its Content change" >&2; exit 1; }
 [ "$(member '.Content | fromjson | .info.version' "${SCHEMA}")" = "2.0.0" ] || { echo "FAIL: the schema does not hold the new Content" >&2; exit 1; }
 RECORDED=$(recorded_property Schema Description)
 [ "${RECORDED}" = "null" ] || { echo "FAIL: the state still records the removed schema Description: ${RECORDED}" >&2; exit 1; }
-echo "    Live schema Description after its removal: $(got .Description "${SCHEMA}")"
+[ "$(member .Description "${SCHEMA}")" = "cdkd integ schema new" ] || { echo "FAIL: AWS no longer keeps the removed schema Description: $(got .Description "${SCHEMA}")" >&2; exit 1; }
 ENDPOINT=$(read_endpoint)
 [ "$(member '(.DashManifests // []) | length' "${ENDPOINT}")" = "0" ] || { echo "FAIL: the endpoint kept DashManifests after its removal: $(got .DashManifests "${ENDPOINT}")" >&2; exit 1; }
 [ "$(member '.HlsManifests[0].ManifestName' "${ENDPOINT}")" = "hls" ] || { echo "FAIL: the endpoint lost HlsManifests: $(got .HlsManifests "${ENDPOINT}")" >&2; exit 1; }
-echo "    OK: new schema version beside the Description removal, DASH gone and HLS kept — in place, on cc-api"
+echo "    OK: new schema version beside the Description removal, AWS keeps the text, DASH gone and HLS kept — in place, on cc-api"
 echo "    OK: media triple cleared, flow on DefinitionString, word policy gone, topic policy kept — in place, on cc-api"
 
 echo "==> Destroy"

@@ -15254,6 +15254,7 @@
     "AWS::IAM::RolePolicy",
     "AWS::IAM::UserPolicy",
     "AWS::IAM::VirtualMFADevice",
+    "AWS::IVSChat::LoggingConfiguration",
     "AWS::IVSChat::Room",
     "AWS::ImageBuilder::DistributionConfiguration",
     "AWS::ImageBuilder::ImagePipeline",
