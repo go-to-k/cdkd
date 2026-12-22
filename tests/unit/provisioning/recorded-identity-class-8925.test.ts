@@ -239,12 +239,17 @@ function answer(c: Case, reads: Array<string | Error>): void {
   );
 }
 
-async function run(c: Case, recorded: Record<string, unknown> | undefined): Promise<unknown> {
+async function run(
+  c: Case,
+  recorded: Record<string, unknown> | undefined,
+  extra: { removeProtection?: boolean } = {}
+): Promise<unknown> {
   const provider = realAws.getProvider(c.type) as ResourceProvider;
   let done = false;
   const result = provider
     .delete('Res', c.physicalId, c.type, c.properties ?? {}, {
       expectedRegion: 'us-east-1',
+      ...extra,
       ...(recorded && { recordedAttributes: recorded }),
     })
     .then(
@@ -345,6 +350,68 @@ it.each(['AWS::DocDB::DBCluster', 'AWS::Neptune::DBCluster'])(
     expect(sent).toEqual([c.read, c.read]);
   }
 );
+
+const clusters = (id: string) => ({
+  DBClusters: [{ DBClusterIdentifier: 'c1', DbClusterResourceId: id, DeletionProtection: true, Status: 'available' }],
+});
+const RDS_CLUSTER: Case = {
+  ...CASES.find((c) => c.type === 'AWS::DocDB::DBCluster')!,
+  type: 'AWS::RDS::DBCluster',
+  client: RDSClient,
+};
+const RDS_INSTANCE: Case = {
+  ...RDS_CLUSTER,
+  type: 'AWS::RDS::DBInstance',
+  read: 'DescribeDBInstancesCommand',
+  del: 'DeleteDBInstanceCommand',
+  answer: (id) => ({
+    DBInstances: [{ DBInstanceIdentifier: 'c1', DbiResourceId: id, DeletionProtection: true, DBInstanceStatus: 'available' }],
+  }),
+};
+it.each([
+  ['ClusterResourceId', { ...CASES.find((c) => c.type === 'AWS::DocDB::DBCluster')!, answer: clusters }],
+  ['ClusterResourceId', { ...CASES.find((c) => c.type === 'AWS::Neptune::DBCluster')!, answer: clusters }],
+  ['DBClusterResourceId', { ...RDS_CLUSTER, answer: clusters }],
+  ['DbiResourceId', RDS_INSTANCE],
+] as Array<[string, Case]>)(
+  'another one that takes the name after the protection flip is not deleted (%s, $type)',
+  async (key, c) => {
+    answer(c, [c.mine, c.other]);
+    const error = await run(c, { [key]: c.mine }, { removeProtection: true });
+    expect(error).toBeInstanceOf(RecordedIdentityMismatchError);
+    expect(sent).not.toContain(c.del);
+    expect(sent.filter((name) => name.startsWith('Modify'))).toHaveLength(1);
+  }
+);
+
+it('a vector bucket that takes the name before the second try is not deleted', async () => {
+  const c = CASES.find(({ type }) => type === 'AWS::S3Vectors::VectorBucket')!;
+  answer(c, [c.mine, c.other]);
+  const send = vi.mocked(S3VectorsClient.prototype.send as (command: object) => Promise<unknown>);
+  const respond = send.getMockImplementation()!;
+  send.mockImplementation(async (command: object) => {
+    if (command.constructor.name === 'ListIndexesCommand') return { indexes: [] };
+    if (command.constructor.name !== c.del) return respond.call(undefined as never, command);
+    sent.push(c.del);
+    throw Object.assign(new Error('not empty'), { name: 'ConflictException' });
+  });
+  expect(await run(c, { CreationTime: c.mine })).toBeInstanceOf(RecordedIdentityMismatchError);
+  expect(sent.filter((name) => name === c.del)).toHaveLength(1);
+});
+
+it('an empty list after another Lightsail alarm was read confirms nothing', async () => {
+  const c = CASES.find(({ type }) => type === 'AWS::Lightsail::Alarm')!;
+  const listed = [{ alarms: [{ name: 'al', arn: c.other }] }, { alarms: [] }];
+  answer({ ...c, answer: () => listed.shift() }, [c.other]);
+  expect(await run(c, { AlarmArn: c.mine })).toBeInstanceOf(RecordedIdentityError);
+  expect(sent).not.toContain(c.del);
+});
+
+it('joins the delete of a game server group that lost its Auto Scaling group', async () => {
+  const c = CASES.find(({ type }) => type === 'AWS::GameLift::GameServerGroup')!;
+  answer({ ...c, answer: () => ({ GameServerGroup: { Status: 'DELETING' } }) }, [c.mine]);
+  expect(await run(c, { AutoScalingGroupArn: c.mine })).toBeUndefined();
+});
 
 it('sends the delete of a Lightsail alarm GetAlarms does not list yet', async () => {
   const c = CASES.find(({ type }) => type === 'AWS::Lightsail::Alarm')!;

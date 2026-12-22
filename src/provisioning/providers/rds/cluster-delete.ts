@@ -127,13 +127,9 @@ export async function deleteDBClusterOnce(
   try {
     // Verify the recorded DBClusterResourceId before any write: the identifier may now belong to
     // another cluster.
-    const identityRead = await readRecordedClusterIdentity.call(
-      this,
-      logicalId,
-      physicalId,
-      resourceType,
-      context
-    );
+    const confirmIdentity = () =>
+      readRecordedClusterIdentity.call(this, logicalId, physicalId, resourceType, context);
+    const identityRead = await confirmIdentity();
 
     if (context?.removeProtection === true) {
       try {
@@ -229,8 +225,13 @@ export async function deleteDBClusterOnce(
     const finalSnapshotId = context?.finalSnapshotIdentifier;
     // A final snapshot needs `available`, which the protection flip briefly removes; never wait
     // once AWS accepted the delete.
-    const sendDelete = () =>
-      this.getClient().send(
+    const sendDelete = async () => {
+      // The wait before this send leaves time for another cluster to take the name.
+      if (flip.flippedOffByThisRun || detachedFrom !== undefined || progress.stripped) {
+        await confirmIdentity();
+        throwIfDeadlineExpired();
+      }
+      return this.getClient().send(
         new DeleteDBClusterCommand({
           DBClusterIdentifier: physicalId,
           ...(finalSnapshotId
@@ -239,6 +240,7 @@ export async function deleteDBClusterOnce(
           ...deleteAutomatedBackupsInput(properties),
         })
       );
+    };
     // Latch a joined delete as accepted only after its wait succeeds, so a wrong join still
     // restores protection.
     let joinedInFlight = false;

@@ -34,6 +34,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 OOB_INDEX="cdkd-oob-index-6749"
 OOB_INDEX_BUCKET=""
+HAND_MADE_BUCKET=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -41,6 +42,10 @@ cleanup() {
   if [ -n "${OOB_INDEX_BUCKET}" ]; then
     aws s3vectors delete-index --vector-bucket-name "${OOB_INDEX_BUCKET}" --index-name "${OOB_INDEX}" \
       --region "${REGION}" >/dev/null 2>&1
+  fi
+  # The state destroy refuses this one: it is not the recorded bucket.
+  if [ -n "${HAND_MADE_BUCKET}" ]; then
+    aws s3vectors delete-vector-bucket --vector-bucket-name "${HAND_MADE_BUCKET}" --region "${REGION}" >/dev/null 2>&1
   fi
   destroy_rc=0
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
@@ -427,7 +432,7 @@ RECORDED_TIME="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resou
 aws s3vectors delete-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}"
 RECREATED=""
 for _ in $(seq 1 12); do
-  aws s3vectors create-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}" >/dev/null && { RECREATED=1; break; }
+  aws s3vectors create-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}" >/dev/null && { RECREATED=1; HAND_MADE_BUCKET="${BUCKET_NAME}"; break; }
   sleep 10
 done
 [ -n "${RECREATED}" ] || { echo "FAIL [#8925] premise: could not re-create ${BUCKET_NAME} by hand" >&2; exit 1; }
@@ -445,6 +450,7 @@ aws s3vectors get-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "
 echo "    OK: the hand-made vector bucket and the record are kept"
 # The destroy below finds the recorded bucket gone.
 aws s3vectors delete-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}"
+HAND_MADE_BUCKET=""
 
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \

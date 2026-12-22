@@ -503,8 +503,8 @@ export class S3VectorsProvider implements ResourceProvider {
     // Like CloudFormation, never delete indexes on bucket delete unless forceDataDelete is set.
     const allowEmpty = context?.forceDataDelete === true;
 
-    try {
-      await confirmRecordedIdentity({
+    const confirmIdentity = () =>
+      confirmRecordedIdentity({
         label: 'S3 vector bucket',
         permission: 's3vectors:GetVectorBucket',
         resourceType,
@@ -515,6 +515,8 @@ export class S3VectorsProvider implements ResourceProvider {
           this.getClient().send(new GetVectorBucketCommand({ vectorBucketName: physicalId })),
         identityOf: (live) => isoTimestampAttribute(live.vectorBucket?.creationTime),
       });
+    try {
+      await confirmIdentity();
     } catch (error) {
       if (error instanceof RecordedIdentityError) throw error;
       return this.failVectorBucketDelete(logicalId, physicalId, resourceType, error, context);
@@ -529,6 +531,9 @@ export class S3VectorsProvider implements ResourceProvider {
     for (let attempt = 1; ; attempt++) {
       throwIfDeadlineExpired();
       try {
+        // Emptying, or the wait before a second try, leaves time for another bucket to take the name.
+        if (allowEmpty || attempt > 1) await confirmIdentity();
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new DeleteVectorBucketCommand({
             vectorBucketName: physicalId,
@@ -537,6 +542,7 @@ export class S3VectorsProvider implements ResourceProvider {
         this.logger.debug(`Successfully deleted S3 VectorBucket ${logicalId}`);
         return;
       } catch (error) {
+        if (error instanceof RecordedIdentityError) throw error;
         if (this.isNotFoundError(error) || allowEmpty || attempt > 1) {
           return this.failVectorBucketDelete(logicalId, physicalId, resourceType, error, context);
         }

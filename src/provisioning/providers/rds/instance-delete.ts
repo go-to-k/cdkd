@@ -4,7 +4,7 @@ import {
   ModifyDBInstanceCommand,
   type DBInstance,
 } from '@aws-sdk/client-rds';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import { enclosingDeadlineRemainingMs, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
@@ -103,13 +103,9 @@ export async function deleteDBInstanceOnce(
   this.logger.debug(`Deleting DBInstance ${logicalId}`);
 
   try {
-    const identityRead = await readRecordedInstanceIdentity.call(
-      this,
-      logicalId,
-      physicalId,
-      resourceType,
-      context
-    );
+    const confirmIdentity = () =>
+      readRecordedInstanceIdentity.call(this, logicalId, physicalId, resourceType, context);
+    const identityRead = await confirmIdentity();
 
     if (context?.removeProtection === true) {
       try {
@@ -194,8 +190,13 @@ export async function deleteDBInstanceOnce(
         safeMsg`Could not read the replicated backups of DBInstance ${logicalId}: ${describeAwsFailure(readError).summary}`
       );
     }
-    const sendDelete = () =>
-      this.getClient().send(
+    const sendDelete = async () => {
+      // The wait before this send leaves time for another instance to take the name.
+      if (flip.flippedOffByThisRun) {
+        await confirmIdentity();
+        throwIfDeadlineExpired();
+      }
+      return this.getClient().send(
         new DeleteDBInstanceCommand({
           DBInstanceIdentifier: physicalId,
           ...(finalSnapshotId
@@ -204,6 +205,7 @@ export async function deleteDBInstanceOnce(
           ...deleteAutomatedBackupsInput(properties),
         })
       );
+    };
     // Latch a joined delete only once its wait confirms it, so a wrong join keeps the protection
     // restore.
     let joinedInFlight = false;

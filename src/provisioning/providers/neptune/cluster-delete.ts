@@ -91,17 +91,19 @@ export async function deleteDBClusterOnce(
   this.logger.debug(`Deleting Neptune DBCluster ${logicalId}`);
 
   try {
-    const identityRead = await confirmRecordedIdentity({
-      label: 'Neptune DBCluster',
-      permission: 'rds:DescribeDBClusters',
-      replacedBy: 'a restore from a snapshot or to a point in time under the same identifier',
-      resourceType,
-      logicalId,
-      physicalId,
-      context,
-      read: () => this.describeDBCluster(physicalId),
-      identityOf: (cluster) => cluster?.DbClusterResourceId,
-    });
+    const confirmIdentity = () =>
+      confirmRecordedIdentity({
+        label: 'Neptune DBCluster',
+        permission: 'rds:DescribeDBClusters',
+        replacedBy: 'a restore from a snapshot or to a point in time under the same identifier',
+        resourceType,
+        logicalId,
+        physicalId,
+        context,
+        read: () => this.describeDBCluster(physicalId),
+        identityOf: (cluster) => cluster?.DbClusterResourceId,
+      });
+    const identityRead = await confirmIdentity();
     if (context?.removeProtection === true) {
       try {
         await observeThenDisableProtection({
@@ -152,8 +154,10 @@ export async function deleteDBClusterOnce(
 
     const finalSnapshotId = context?.finalSnapshotIdentifier;
     // A final snapshot needs `available`, which the protection flip briefly takes away.
-    const sendDelete = () =>
-      this.getClient().send(
+    const sendDelete = async () => {
+      // The wait before this send leaves time for another cluster to take the name.
+      if (flip.flippedOffByThisRun) await confirmIdentity();
+      return this.getClient().send(
         new DeleteDBClusterCommand({
           DBClusterIdentifier: physicalId,
           ...(finalSnapshotId
@@ -161,6 +165,7 @@ export async function deleteDBClusterOnce(
             : { SkipFinalSnapshot: true }),
         })
       );
+    };
     // A joined delete counts as accepted only once its wait confirms it, so a wrong join still
     // restores protection.
     let joinedInFlight = false;

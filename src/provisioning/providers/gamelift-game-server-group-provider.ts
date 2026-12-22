@@ -754,7 +754,12 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
             this.getClient().send(
               new DescribeGameServerGroupCommand({ GameServerGroupName: physicalId })
             ),
-          identityOf: (live) => live.GameServerGroup?.AutoScalingGroupArn,
+          // A group already deleting can have lost its Auto Scaling group; the delete joins it.
+          identityOf: ({ GameServerGroup: live }) =>
+            live?.AutoScalingGroupArn ??
+            (live?.Status === 'DELETE_SCHEDULED' || live?.Status === 'DELETING'
+              ? (context?.recordedAttributes?.['AutoScalingGroupArn'] as string)
+              : undefined),
         })
       );
     } catch (error) {

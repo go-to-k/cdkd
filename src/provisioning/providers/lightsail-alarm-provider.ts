@@ -334,6 +334,7 @@ export class LightsailAlarmProvider implements ResourceProvider {
       physicalId,
       'pre-delete'
     );
+    let sawAlarm = false;
     try {
       await confirmRecordedIdentity({
         label: 'Lightsail alarm',
@@ -346,12 +347,14 @@ export class LightsailAlarmProvider implements ResourceProvider {
           this.send('GetAlarms', logicalId, (client) =>
             client.send(new GetAlarmsCommand({ alarmName: physicalId }))
           ),
-        // GetAlarms can lag a create, so an empty list proves nothing: the delete decides.
+        // GetAlarms can lag a create, so an empty first list proves nothing: the delete decides.
+        // After another alarm was read, it does not confirm ours.
         identityOf: ({ alarms }) => {
           const live = alarms?.find((alarm) => alarm.name === physicalId);
-          return live !== undefined
-            ? live.arn
-            : (context?.recordedAttributes?.['AlarmArn'] as string);
+          if (live === undefined && !sawAlarm)
+            return context?.recordedAttributes?.['AlarmArn'] as string;
+          sawAlarm = true;
+          return live?.arn;
         },
       });
       await this.send('DeleteAlarm', logicalId, (client) =>
