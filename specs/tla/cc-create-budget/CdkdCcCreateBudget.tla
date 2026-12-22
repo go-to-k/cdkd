@@ -47,8 +47,7 @@
    above it. X runs it with Bound = 285, the slowest measured create
    (47.5 min, AWS::MSK::Cluster); E-prefix (Derived = 0) is the flat cap
    every type outside the hand-written table had.
-   Further cited files:
-     src/provisioning/handler-timeouts.generated.ts
+   Further cited file:
      src/provisioning/cloud-control/handler-settle.ts *)
 EXTENDS Naturals
 
