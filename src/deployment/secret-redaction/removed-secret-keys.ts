@@ -18,14 +18,15 @@ export function removedKeyOf(
   coordinate: NoEchoCoordinate,
   prior: unknown,
   next: unknown
-): RemovedSecretKey | undefined {
+): RemovedSecretKey | 'dropped-item' | undefined {
   const out: (string | number)[] = [];
   let before = prior;
   let after = next;
   for (let i = 0; i < coordinate.length; i++) {
     const segment = coordinate[i]!;
     if (typeof segment === 'number') {
-      if (!Array.isArray(before) || !Array.isArray(after)) return undefined;
+      if (!Array.isArray(before)) return undefined;
+      if (!Array.isArray(after)) return isPlainObject(after) ? 'dropped-item' : undefined;
       const key = identityKeyFor(after, before);
       const element: unknown = before[segment];
       let index: number;
@@ -36,7 +37,7 @@ export function removedKeyOf(
       } else {
         index = after.length === before.length ? segment : -1;
       }
-      if (index < 0) return undefined;
+      if (index < 0) return 'dropped-item';
       out.push(index);
       before = element;
       after = after[index];

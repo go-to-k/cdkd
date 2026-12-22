@@ -174,6 +174,7 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       { L: [{ P: 1, G: 'a' }, { P: 1, G: 'b' }], N: 2 },
       { L: [{ P: 1, G: 'a' }, { P: 1, G: 'b' }], N: 1 },
     ],
+    ['a block AWS returns in another shape', { D: { A: { Ref: 'R' } }, N: 1 }, { D: [{ A: 'a' }], N: 1 }, { D: { A: { Ref: 'R' } }, N: 1 }],
     ['every tag', { Tags: { 'Fn::GetAtt': ['B', 'Tags'] }, N: 1 }, { Tags: [{ Key: 'a', Value: 'v' }], N: 2 }, { Tags: [{ Key: 'a', Value: 'v' }], N: 1 }],
   ])('an unresolved intrinsic stays as read (go-to-k/cdkd#8854): %s', async (_n, properties, live, want) => {
     const out = await baselineHoldingExpected({
@@ -334,6 +335,16 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       { Statement: { Effect: 'Allow', Principal: { AWS: ['arn', '*'] }, Action: 'a', Resource: '*' } }, false],
     ['a bare account id', { Statement: [{ Effect: 'Allow', Principal: { AWS: '123456789012' }, Action: 'a', Resource: { Ref: 'R' } }] },
       { Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::123456789012:root' }, Action: 'a', Resource: 'q' }] }, true],
+    ['an object statement AWS returns as a list',
+      { Statement: { Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*', Condition: { ArnEquals: { 'aws:SourceArn': { Ref: 'T' } } } } },
+      { Version: '2008-10-17', Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*', Condition: { ArnEquals: { 'aws:SourceArn': 'arn' } } }] }, true],
+    ['an object statement whose condition AWS lost',
+      { Statement: { Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*', Condition: { ArnEquals: { 'aws:SourceArn': { Ref: 'T' } } } } },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*' }] }, false],
+    ['a whole principal of one value', { Statement: [{ Effect: 'Allow', Principal: { Ref: 'P' }, Action: 'a', Resource: '*' }] },
+      { Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn' }, Action: 'a', Resource: '*' }] }, true],
+    ['a whole principal of two values', { Statement: [{ Effect: 'Allow', Principal: { Ref: 'P' }, Action: 'a', Resource: '*' }] },
+      { Statement: [{ Effect: 'Allow', Principal: { AWS: ['arn', '*'] }, Action: 'a', Resource: '*' }] }, false],
     ['two pairs of alike statements',
       { Statement: ['s', 's', 'r', 'r'].map((Action, i) => ({ Effect: 'Allow', Principal: { AWS: { Ref: `R${i}` } }, Action, Resource: '*' })) },
       { Statement: ['s', 's', 'r', 'r'].map((Action, i) => ({ Effect: 'Allow', Principal: { AWS: `arn${i}` }, Action, Resource: '*' })) }, true],
@@ -343,6 +354,7 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     const read = { PolicyDocument: live, Queues: ['q'] };
     const out = await baselineHoldingExpected({ logicalId: ID, record: rec(), read, provider: provider(() => read) });
     expect((await driftPaths(rec({ observedProperties: out.baseline }), read)).length === 0).toBe(isClean);
+    if (JSON.stringify(declared).includes('Condition')) expect(JSON.stringify(out.baseline)).toContain('aws:SourceArn');
   });
 
   it('pairs a long list of alike items without repeating the work per item', async () => {

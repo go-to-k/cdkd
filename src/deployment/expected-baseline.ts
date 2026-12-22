@@ -148,7 +148,12 @@ function keepReadAtIntrinsics(
 ): { differs: boolean; standsIn: boolean } {
   const paths = key === TAGS ? [] : collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
   let standsIn = false;
-  const policy = policyKeys.includes(key);
+  if (paths.length > 0 && policyKeys.includes(key)) {
+    const filled = filledFromRead(declared[key], read[key], { path: key, keys: policyKeys });
+    standsIn = filled !== UNPAIRED;
+    setOwn(baseline, key, structuredClone(standsIn ? filled : declared[key]));
+    return { differs: !isDeepStrictEqual(baseline[key], read[key]), standsIn };
+  }
   const filledLists = new Set<string>();
   for (const path of paths) {
     const segments = objectPathIn(path, declared) ?? [key];
@@ -158,19 +163,15 @@ function keepReadAtIntrinsics(
       const id = JSON.stringify(segments);
       if (filledLists.has(id)) continue;
       filledLists.add(id);
-      const filled = filledFromRead(
-        expected,
-        held,
-        policy ? { path: segments.join('.'), keys: policyKeys } : undefined
-      );
+      const filled = filledFromRead(expected, held);
       // Unpaired, the declared list replaces the merge, which may have fused an intrinsic item with
       // a live one.
       if (filled !== UNPAIRED) standsIn = true;
       setLeaf(baseline, segments, structuredClone(filled === UNPAIRED ? expected : filled));
       continue;
     }
-    if (policy && holdsSeveral(held)) {
-      setLeaf(baseline, segments, structuredClone(expected));
+    if (shapeDiffersAbove(read, segments)) {
+      setLeaf(baseline, segments.slice(0, 1), structuredClone(declared[key]));
       continue;
     }
     standsIn = true;
@@ -190,6 +191,19 @@ function keepReadAtIntrinsics(
 }
 
 const UNPAIRED = Symbol('unpaired');
+
+type Bag = Record<string, unknown>;
+
+/** A read that holds another shape there does not lack the value. */
+function shapeDiffersAbove(read: Bag, segments: readonly string[]): boolean {
+  let at: unknown = read;
+  for (const segment of segments) {
+    if (at === undefined) return false;
+    if (!isPlainRecord(at)) return true;
+    at = hasOwnKey(at, segment) ? at[segment] : undefined;
+  }
+  return false;
+}
 
 const intrinsicPaths = new WeakMap<object, readonly string[]>();
 
@@ -213,11 +227,18 @@ interface PolicyPath {
   readonly keys: readonly string[];
 }
 
+const isAdded = (expected: Bag, live: Bag, key: string, { path, keys }: PolicyPath): boolean =>
+  !hasOwnKey(expected, key) && !isOmittedVersionDefault(`${path}.${key}`, live[key], keys);
+
 const policyMember = (at: PolicyPath | undefined, key: string): PolicyPath | undefined =>
   at && { ...at, path: `${at.path}.${key}` };
 
-/** One intrinsic may stand for a list, but in a policy the others may be grants added outside cdkd. */
-const holdsSeveral = (live: unknown): boolean => Array.isArray(live) && live.length > 1;
+/** In a policy an intrinsic is filled with one value only: others may be grants added outside cdkd. */
+function holdsOneValue(live: unknown): boolean {
+  if (typeof live !== 'object' || live === null) return true;
+  const members = Object.values(live);
+  return members.length === 1 && holdsOneValue(members[0]);
+}
 
 function policyFits(expected: unknown, live: unknown, { path, keys }: PolicyPath): boolean {
   const form = (value: unknown): unknown => {
@@ -247,7 +268,7 @@ function foldedEqual(a: unknown, b: unknown): boolean {
 function filledFromRead(expected: unknown, live: unknown, policy?: PolicyPath): unknown {
   if (live === undefined) return UNPAIRED;
   if (expected === live) return live;
-  if (isIntrinsic(expected)) return policy && holdsSeveral(live) ? UNPAIRED : live;
+  if (isIntrinsic(expected)) return policy && !holdsOneValue(live) ? UNPAIRED : live;
   if (!holdsIntrinsic(expected)) {
     const fits =
       policy === undefined
@@ -262,8 +283,14 @@ function filledFromRead(expected: unknown, live: unknown, policy?: PolicyPath): 
       ? filledFromRead(expected[0], live, policy)
       : UNPAIRED;
   }
+  if (policy && isPlainRecord(expected) && Array.isArray(live) && live.length === 1) {
+    const filled = filledFromRead(expected, live[0], policy);
+    return filled === UNPAIRED ? UNPAIRED : [filled];
+  }
   if (!isPlainRecord(expected) || !isPlainRecord(live)) return UNPAIRED;
-  if (policy && Object.keys(live).some((key) => !hasOwnKey(expected, key))) return UNPAIRED;
+  if (policy && Object.keys(live).some((key) => isAdded(expected, live, key, policy))) {
+    return UNPAIRED;
+  }
   const out = { ...live };
   for (const [key, value] of Object.entries(expected)) {
     const filled = filledFromRead(

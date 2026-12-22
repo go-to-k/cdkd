@@ -170,7 +170,7 @@
    DrainMark = TRUE (main): on the success path the drain names P unsettled
    when the update changed P (both sides declared, no removal), the previous
    snapshot held the previous record's value, and the read still shows that
-   snapshot and not d (observed-capture.ts:344; observed-capture-unapplied.ts:120,
+   snapshot and not d (observed-capture.ts:238; observed-capture-unapplied.ts:120,
    :167).  A P the provider reports in transition is left unnamed
    (`hide`, observed-capture-unapplied.ts:205).  A dropped write is modelled
    on the success path only: a failure saves no snapshot, so drift compares

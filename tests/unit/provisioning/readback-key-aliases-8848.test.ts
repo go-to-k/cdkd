@@ -543,6 +543,46 @@ describe('a kept secret in a list AWS returns in another order', () => {
     expect(next.observedMaskedLeaves).toEqual([[EXTENDED, 'Columns', 1, 'Comment']]);
   });
 
+  it.each([
+    ['named by its snapshot', { properties, observedProperties: snapshot, observedMaskedLeaves: leaves }],
+    ['named without a snapshot', { properties, observedMaskedLeaves: leaves }],
+    [
+      'known by its reference',
+      { properties: { Columns: [{ Name: 'a', Comment: REFERENCE }, { Name: 'b' }] } },
+    ],
+  ])('after the template drops the whole item: %s', async (name, prior) => {
+    const next = { Columns: [{ Name: 'b' }] };
+    for (const order of [readback.Columns, [...readback.Columns].reverse()]) {
+      const resources = { R: withOffTemplateEchoesMasked(record(next), {}, new Set(), [prior]) };
+      await importCapture(resources, ['R'], { Columns: order });
+      expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+      const deployed = withOffTemplateEchoesMasked(
+        record(next, { observedProperties: { Columns: order } }),
+        { readback: { Columns: order } },
+        new Set(),
+        [prior]
+      );
+      expect(JSON.stringify(deployed)).not.toContain(OLD_SECRET);
+      if (name !== 'named without a snapshot') {
+        expect(JSON.stringify(deployed)).toContain('public');
+      }
+    }
+  });
+
+  it.each([
+    [{ properties: { Columns: [{ Name: 'a', Comment: REFERENCE }] } }],
+    [{ properties, observedProperties: snapshot, observedMaskedLeaves: leaves }],
+  ])('after the template replaces the list with a reference: %#', (prior) => {
+    const read = { Columns: [{ Name: 'a', Comment: OLD_SECRET }] };
+    const next = withOffTemplateEchoesMasked(
+      record({ Columns: { Ref: 'P' } }, { observedProperties: read }),
+      { readback: read },
+      new Set(),
+      [prior]
+    );
+    expect(JSON.stringify(next)).not.toContain(OLD_SECRET);
+  });
+
   it('by state refresh-observed', async () => {
     const saved: string[] = [];
     await refreshObservedForStack(
