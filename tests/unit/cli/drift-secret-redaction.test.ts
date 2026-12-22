@@ -4010,6 +4010,31 @@ describe('cdkd drift --revert refuses an unresolved intrinsic OBJECT baseline (i
     );
   });
 
+  it('refuses it where the baseline holds the list in another order', async () => {
+    const update = vi.fn();
+    const raw = { Key: 'a', Value: { Ref: 'B' } };
+    const literal = { Key: 'b', Value: 'v' };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Param: {
+          ...rawIntrinsicResource(),
+          properties: { Name: 'n', Tags: [raw, literal] },
+          observedProperties: { Name: 'n', Tags: [literal, raw] },
+        },
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: 'n', Tags: [literal, { Key: 'a', Value: 'live' }] }),
+      update,
+    });
+
+    await runDrift(['TestStack', '--revert', '--yes']);
+
+    expect(update).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('refused to revert');
+  });
+
   it('refuses even when the overlay MERGE fuses the intrinsic with a live record', async () => {
     // PR 2912 review, round 1 major: on exactly this population
     // (`observedProperties` undefined) the overlay routes drifted keys

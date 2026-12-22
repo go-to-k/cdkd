@@ -602,13 +602,19 @@ export function buildStackState(
           observedBaselineRefusalReason: 'unverifiable-parameter' as const,
         }),
     };
-    if (prior && prior.physicalId === row.physicalId && prior.resourceType === row.resourceType) {
+    // By identity, not logical id: a renamed resource still holds the secret.
+    const sameResource = (record: ResourceState | undefined): boolean =>
+      record?.physicalId === row.physicalId && record?.resourceType === row.resourceType;
+    const known = sameResource(prior)
+      ? prior
+      : Object.values(existingState?.resources ?? {}).find(sameResource);
+    if (known) {
       // The capture masks a removed secret AWS kept at these positions.
       resources[row.logicalId] = withOffTemplateEchoesMasked(
         resources[row.logicalId]!,
         {},
         undefined,
-        [prior]
+        [known]
       );
     }
   }

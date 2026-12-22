@@ -163,6 +163,7 @@ export async function captureObservedForImportedResources(
               noEchoLeaves: resource.noEchoLeaves,
               physicalId: resource.physicalId,
               previous: resource.observedMaskedLeaves,
+              previousWithoutReadback: resource.observedProperties === undefined,
               publicTokens: new Set(
                 [stackState.region, stackState.stackName].filter(
                   (token): token is string => typeof token === 'string' && token !== ''

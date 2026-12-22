@@ -19,7 +19,7 @@ import { resolveStateSecretExpressions, isDriftSecretRefusal } from './secret-re
 import { driftBaselineOf, revertPathSegments } from './redaction.js';
 import { otherPhysicalIds, stripDerivedEchoMembers } from './baseline-keys.js';
 import {
-  collectUnresolvedIntrinsicObjectPaths,
+  collectUnresolvedIntrinsicObjects,
   preserveLiveValuesAtUnresolvedTokens,
 } from './revert-merge.js';
 import {
@@ -242,23 +242,29 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     const topLevelKey = change.path.split('.', 1)[0];
     if (topLevelKey) driftedTopLevelKeys.add(topLevelKey);
   }
-  const held = collectUnresolvedIntrinsicObjectPaths(desiredProperties, driftedTopLevelKeys);
-  // A readback can hold a real `Ref` / `Fn::*` key: in an observed baseline only the record's own
-  // intrinsic, which AWS does not hold, is unresolved.
-  const observed = stateResource.observedProperties !== undefined;
-  const inTemplate = new Set(
-    observed && held.length > 0
-      ? collectUnresolvedIntrinsicObjectPaths(stateResource.properties ?? {}, driftedTopLevelKeys)
-      : []
-  );
-  const inAws = new Set(
-    observed && held.length > 0
-      ? collectUnresolvedIntrinsicObjectPaths(outcome.awsProperties ?? {}, driftedTopLevelKeys)
-      : []
-  );
-  const intrinsicObjectPaths = observed
-    ? held.filter((path) => inTemplate.has(path) && !inAws.has(path))
-    : held;
+  const held = collectUnresolvedIntrinsicObjects(desiredProperties, driftedTopLevelKeys);
+  // A readback can hold a real `Ref` / `Fn::*` key, so in an observed baseline only the record's own
+  // intrinsic, where AWS holds none, is unresolved. By value: a list's order can differ.
+  if (stateResource.observedProperties !== undefined && held.size > 0) {
+    const inAws = collectUnresolvedIntrinsicObjects(
+      outcome.awsProperties ?? {},
+      driftedTopLevelKeys
+    );
+    const spelled = (values: Iterable<unknown>): Set<string> =>
+      new Set([...values].map((value) => JSON.stringify(value)));
+    const template = spelled(
+      collectUnresolvedIntrinsicObjects(
+        stateResource.properties ?? {},
+        driftedTopLevelKeys
+      ).values()
+    );
+    const real = spelled(inAws.values());
+    for (const [path, value] of held) {
+      const text = JSON.stringify(value);
+      if (!template.has(text) || inAws.has(path) || real.has(text)) held.delete(path);
+    }
+  }
+  const intrinsicObjectPaths = [...held.keys()].sort();
   if (intrinsicObjectPaths.length > 0) {
     tally.totalUnresolvable++;
     logger.error(

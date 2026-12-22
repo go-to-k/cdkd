@@ -5,6 +5,7 @@ import type { NoEchoCoordinate } from './noecho-leaves.js';
 export interface PriorSecretRecord {
   readonly properties?: unknown;
   readonly noEchoLeaves?: unknown;
+  readonly observedProperties?: unknown;
   readonly observedMaskedLeaves?: unknown;
 }
 

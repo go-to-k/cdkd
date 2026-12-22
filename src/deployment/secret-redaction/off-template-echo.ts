@@ -316,6 +316,7 @@ export interface OffTemplateEchoInput {
   readonly noEchoLeaves?: unknown;
   readonly physicalId?: unknown;
   readonly previous?: unknown;
+  readonly previousWithoutReadback?: boolean;
   readonly publicTokens?: ReadonlySet<string> | undefined;
   readonly provenPublic?: ProvenPublicValue | undefined;
   readonly prior?: readonly PriorSecretRecord[] | undefined;
@@ -454,9 +455,24 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // Recorded entries never lapse on a changed leaf: nothing proves AWS dropped the secret, and its
   // needle may be gone.
+  // A position kept without a readback indexes a list as `properties` orders it, so it is sought in
+  // AWS's order too.
+  const located = (leaves: NoEchoCoordinate[] | undefined, unlocated: boolean) =>
+    (leaves ?? []).flatMap((coordinate) => {
+      if (!unlocated || !coordinate.some((segment) => typeof segment === 'number')) {
+        return [coordinate];
+      }
+      const at = readbackPathOf(readback, properties, coordinate, isSecretReference);
+      return at === undefined ? [coordinate] : [coordinate, at];
+    });
   const previous = [
-    ...(observedMaskedLeavesOf({ observedMaskedLeaves: input.previous }) ?? []),
-    ...(input.prior ?? []).flatMap((prior) => observedMaskedLeavesOf(prior) ?? []),
+    ...located(
+      observedMaskedLeavesOf({ observedMaskedLeaves: input.previous }),
+      input.previousWithoutReadback === true
+    ),
+    ...(input.prior ?? []).flatMap((prior) =>
+      located(observedMaskedLeavesOf(prior), prior.observedProperties === undefined)
+    ),
   ];
   const holdsMaskAbove = (coordinate: NoEchoCoordinate): boolean =>
     coordinate.some((_, i) => isWhollyMask(valueAtCoordinate(masked, coordinate.slice(0, i + 1))));

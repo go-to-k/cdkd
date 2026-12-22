@@ -32,7 +32,10 @@ import { revertWriteOnlyResendNames } from '../../../src/cli/commands/drift/reve
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
 import { substituteMarkedNoEchoLeaves } from '../../../src/deployment/rollback-executor/replay-noecho.js';
-import { withOffTemplateEchoesMasked } from '../../../src/deployment/secret-redaction/off-template-echo.js';
+import {
+  maskOffTemplateEchoes,
+  withOffTemplateEchoesMasked,
+} from '../../../src/deployment/secret-redaction/off-template-echo.js';
 import { redactForState } from '../../../src/deployment/secret-redaction.js';
 import { updateWithConflictResend } from '../../../src/provisioning/cloud-control/update-conflict-resend.js';
 import { readCurrentState as ccRead } from '../../../src/provisioning/cloud-control/read.js';
@@ -417,9 +420,10 @@ it('an import of another resource keeps a kept value of a removed secret masked'
 });
 
 it.each([
-  ['the same stream', 's', true],
-  ['another stream', 'other', false],
-])('a re-import of %s keeps what its record knew to be secret', async (_n, physicalId, kept) => {
+  ['the same stream', 's', 'Fh', true],
+  ['the same stream under a new logical id', 's', 'Old', true],
+  ['another stream', 'other', 'Fh', false],
+])('a re-import of %s keeps what its record knew to be secret', async (_n, physicalId, id, kept) => {
   const { Prefix: _removed, ...rest } = block('');
   const prior = record({ [EXTENDED]: block(REFERENCE) });
   const { resources } = buildStackState(
@@ -432,7 +436,7 @@ it.each([
       version: STATE_SCHEMA_VERSION_CURRENT,
       stackName: 'S',
       region: 'us-east-1',
-      resources: { Fh: prior },
+      resources: { [id]: prior },
       outputs: {},
       lastModified: 0,
     },
@@ -440,4 +444,26 @@ it.each([
   );
   await importCapture(resources, ['Fh']);
   expect(JSON.stringify(resources).includes(OLD_SECRET)).toBe(!kept);
+});
+
+it('finds a kept secret in a list AWS returns in another order', () => {
+  const properties = { Columns: [{ Name: 'a' }, { Name: 'b' }] };
+  const readback = { Columns: [{ Name: 'b', Comment: 'public' }, { Name: 'a', Comment: OLD_SECRET }] };
+  const leaves = [['Columns', 0, 'Comment']];
+  const direct = maskOffTemplateEchoes({
+    bag: readback,
+    readback,
+    properties,
+    noEchoLeaves: undefined,
+    previous: leaves,
+    previousWithoutReadback: true,
+  } as never);
+  expect(JSON.stringify(direct.bag)).not.toContain(OLD_SECRET);
+  const written = withOffTemplateEchoesMasked(
+    record(properties, { observedProperties: readback }),
+    { readback },
+    new Set(),
+    [{ properties, observedMaskedLeaves: leaves }]
+  );
+  expect(JSON.stringify(written)).not.toContain(OLD_SECRET);
 });

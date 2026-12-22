@@ -148,6 +148,26 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       { D: { S: [{ P: 'a', A: 'x' }, { P: 'b', A: 'x' }] } },
       { D: { S: [{ P: { Ref: 'R' }, A: 'x' }] } },
     ],
+    [
+      'a list item with members AWS filled in',
+      { L: [{ B: '1' }, { A: { Ref: 'R' }, B: '5' }], N: 1 },
+      { L: [{ A: 'a', B: 5, X: 'd' }, { B: 1, X: 'd' }], N: 2 },
+      { L: [{ B: 1, X: 'd' }, { A: 'a', B: 5, X: 'd' }], N: 1 },
+    ],
+    ['a list of references', { L: [{ Ref: 'A' }, { Ref: 'B' }], N: 1 }, { L: ['a', 'b'], N: 2 }, { L: ['a', 'b'], N: 1 }],
+    ['a list of references and one added outside cdkd', { L: [{ Ref: 'A' }] }, { L: ['a', 'b'] }, { L: [{ Ref: 'A' }] }],
+    [
+      'a list item whose literal list differs',
+      { D: { S: [{ P: { Ref: 'R' }, A: ['x', 'y'] }] } },
+      { D: { S: [{ P: 'other', A: ['x'] }] } },
+      { D: { S: [{ P: { Ref: 'R' }, A: ['x', 'y'] }] } },
+    ],
+    [
+      'a whole list item two of AWS\'s could be',
+      { Targets: [{ 'Fn::GetAtt': ['T', 'Def'] }] },
+      { Targets: [{ Id: 'a', Arn: 'x' }, { Id: 'b', Arn: 'y' }] },
+      { Targets: [{ 'Fn::GetAtt': ['T', 'Def'] }] },
+    ],
     ['every tag', { Tags: { 'Fn::GetAtt': ['B', 'Tags'] }, N: 1 }, { Tags: [{ Key: 'a', Value: 'v' }], N: 2 }, { Tags: [{ Key: 'a', Value: 'v' }], N: 1 }],
   ])('an unresolved intrinsic stays as read (go-to-k/cdkd#8854): %s', async (_n, properties, live, want) => {
     const out = await baselineHoldingExpected({

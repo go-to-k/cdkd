@@ -144,7 +144,11 @@ function keepReadAtIntrinsics(
     const expected = valueAt(declared, segments);
     if (Array.isArray(expected)) {
       const filled = filledFromRead(expected, held);
-      if (filled === UNPAIRED) continue;
+      if (filled === UNPAIRED) {
+        // Whole: the merge may have fused an intrinsic item with a live one.
+        setLeaf(baseline, segments, structuredClone(expected));
+        continue;
+      }
       standsIn = true;
       setLeaf(baseline, segments, filled);
       continue;
@@ -173,46 +177,50 @@ const holdsIntrinsic = (value: unknown): boolean =>
 const isIntrinsic = (value: unknown): boolean =>
   collectUnresolvedIntrinsicObjectPaths({ value }, new Set(['value']))[0] === 'value';
 
-/** `expected` with AWS's value at each intrinsic, or `UNPAIRED` unless exactly one reading fits. */
+/** AWS's value where `expected` fits it, any value fitting an intrinsic; else `UNPAIRED`. */
 function filledFromRead(expected: unknown, live: unknown): unknown {
-  if (isIntrinsic(expected)) return live === undefined ? UNPAIRED : structuredClone(live);
+  if (live === undefined) return UNPAIRED;
+  if (isIntrinsic(expected)) return structuredClone(live);
+  if (!holdsIntrinsic(expected)) {
+    return isDeepStrictEqual(expectedOverLive(expected, live), live)
+      ? structuredClone(live)
+      : UNPAIRED;
+  }
   if (Array.isArray(expected)) {
-    if (!Array.isArray(live)) return UNPAIRED;
-    const rest = [...(live as unknown[])];
-    for (const item of expected) {
-      const at = holdsIntrinsic(item) ? -1 : rest.findIndex((l) => isDeepStrictEqual(l, item));
-      if (at >= 0) rest.splice(at, 1);
-    }
-    const out: unknown[] = [];
-    for (const item of expected as unknown[]) {
-      if (!holdsIntrinsic(item)) {
-        out.push(structuredClone(item));
-        continue;
-      }
-      const fits = rest
-        .map((l, at) => ({ at, value: filledFromRead(item, l) }))
-        .filter((fit) => fit.value !== UNPAIRED);
-      if (fits.length !== 1) return UNPAIRED;
-      out.push(fits[0]!.value);
-      rest.splice(fits[0]!.at, 1);
-    }
-    return out;
+    return Array.isArray(live) ? filledList(expected, live as unknown[]) : UNPAIRED;
   }
-  if (isPlainRecord(expected)) {
-    if (!isPlainRecord(live)) return UNPAIRED;
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(expected)) {
-      const filled = filledFromRead(value, hasOwnKey(live, key) ? live[key] : undefined);
-      if (filled === UNPAIRED) return UNPAIRED;
-      setOwn(out, key, filled);
-    }
-    return out;
+  if (!isPlainRecord(expected) || !isPlainRecord(live)) return UNPAIRED;
+  const out = structuredClone(live);
+  for (const [key, value] of Object.entries(expected)) {
+    const filled = filledFromRead(value, hasOwnKey(live, key) ? live[key] : undefined);
+    if (filled === UNPAIRED) return UNPAIRED;
+    setOwn(out, key, filled);
   }
-  return live !== null &&
-    typeof live !== 'object' &&
-    String(live as string | number) === String(expected)
-    ? expected
-    : UNPAIRED;
+  return out;
+}
+
+/** In declared order. A literal item AWS lacks stays as declared, so drift reports it. */
+function filledList(expected: readonly unknown[], live: readonly unknown[]): unknown {
+  const rest = [...live];
+  const out = expected.map((item) => structuredClone(item));
+  const bare: number[] = [];
+  const partial: number[] = [];
+  expected.forEach((item, index) => {
+    if (isIntrinsic(item)) return void bare.push(index);
+    if (holdsIntrinsic(item)) return void partial.push(index);
+    const at = rest.findIndex((held) => filledFromRead(item, held) !== UNPAIRED);
+    if (at >= 0) out[index] = rest.splice(at, 1)[0];
+  });
+  for (const index of partial) {
+    const fits = rest.flatMap((held, at) =>
+      filledFromRead(expected[index], held) === UNPAIRED ? [] : [at]
+    );
+    if (fits.length !== 1) return UNPAIRED;
+    out[index] = filledFromRead(expected[index], rest.splice(fits[0]!, 1)[0]);
+  }
+  if (bare.length !== 0 && bare.length !== rest.length) return UNPAIRED;
+  bare.forEach((index, at) => (out[index] = structuredClone(rest[at])));
+  return out;
 }
 
 function readsKeyWhenSet(

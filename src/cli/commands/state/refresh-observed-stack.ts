@@ -303,6 +303,7 @@ export async function refreshObservedForStack(
               // Previously masked positions stay masked: no needle can find a removed secret
               // again.
               previous: resource.observedMaskedLeaves,
+              previousWithoutReadback: resource.observedProperties === undefined,
               publicTokens: new Set([region, stackName]),
               provenPublic: (token) => provenPublicValue(publicSsmProof, token),
             });
