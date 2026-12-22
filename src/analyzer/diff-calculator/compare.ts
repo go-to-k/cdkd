@@ -103,7 +103,8 @@ export async function compareProperties(
             key,
             oldValue,
             newValue,
-            equal
+            equal,
+            desiredProperties
           )
         ) {
           requiresReplacement = true;
@@ -123,14 +124,15 @@ export async function compareProperties(
             createOnlyPaths,
             key,
             oldValue,
-            equal
+            equal,
+            desiredProperties
           );
         } else if (
           !requiresReplacement &&
           // An `updateableProperties` verdict covers a change, never a removal; only a conditional
           // predicate decides its own removal.
           !this.replacementRules.rules.get(resourceType)?.conditionalReplacements?.has(key) &&
-          removalMeasuredToReplace(resourceType, [key], oldValue)
+          removalMeasuredToReplace(resourceType, [key], oldValue, desiredProperties)
         ) {
           requiresReplacement = true;
         }

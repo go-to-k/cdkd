@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   downloadSchemaBundle,
   extractCombinatorNestedRequired,
+  extractConditionalCreateOnlyPropertyPaths,
   extractCreateOnlyPropertyPaths,
   extractDefinitionRequired,
   extractNestedRequired,
@@ -63,6 +64,10 @@ export const PRIMARY_IDENTIFIERS_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-primary-identifiers.json'
 );
+export const CONDITIONAL_CREATE_ONLY_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-conditional-create-only-paths.json'
+);
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
 const BUNDLE_URL = bundleUrl('us-east-1');
@@ -95,6 +100,19 @@ export function buildSnapshot(
     'Read OFFLINE by scripts/spec-replacement-candidates.ts (go-to-k/cdkd#7070), and as the',
     'type list of scripts/gen-property-coverage.ts\'s write-only snapshot (go-to-k/cdkd#7253)',
     'and the source of its create-only snapshot (go-to-k/cdkd#8007).',
+    'Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
+}
+
+export function buildConditionalCreateOnlySnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCreateOnlySnapshot {
+  return buildCapture(entries, fallbacks, extractConditionalCreateOnlyPropertyPaths, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with its conditionalCreateOnlyProperties`,
+    'paths: a change or removal there may replace the resource. A candidate source of',
+    'scripts/replacement-gap-population.ts (go-to-k/cdkd#8875).',
     'Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
   ]);
 }
@@ -395,6 +413,7 @@ async function main(): Promise<void> {
   const required = buildTopLevelRequiredSnapshot(entries, fallbacks);
   const captures: ReadonlyArray<readonly [string, RegistryCapture<unknown>]> = [
     [SNAPSHOT_PATH, snapshot],
+    [CONDITIONAL_CREATE_ONLY_SNAPSHOT_PATH, buildConditionalCreateOnlySnapshot(entries, fallbacks)],
     [READ_ONLY_SNAPSHOT_PATH, readOnly],
     [TOP_LEVEL_REQUIRED_SNAPSHOT_PATH, required],
     [TOP_LEVEL_PROPERTIES_SNAPSHOT_PATH, buildTopLevelPropertiesSnapshot(entries, fallbacks)],
@@ -413,7 +432,7 @@ async function main(): Promise<void> {
   }
   process.stderr.write(
     `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
-      `(create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default, top-level deprecated and primary-identifier captures)\n`
+      `(create-only, conditional create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default, top-level deprecated and primary-identifier captures)\n`
   );
 }
 
