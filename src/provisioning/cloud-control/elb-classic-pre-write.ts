@@ -1,3 +1,5 @@
+import { injectiveKey } from '../../state/record-keys.js';
+
 export interface ClassicElbAttachments {
   backend: Map<string, string[]>;
   listener: Map<string, string[]>;
@@ -16,7 +18,7 @@ export function notePreWriteAttachments(
   name: string,
   live: ClassicElbAttachments
 ): void {
-  preWriteAttachments.set(`${region ?? ''}\u0000${name}`, live);
+  preWriteAttachments.set(injectiveKey(region ?? '', name), live);
 }
 
 /** Read once: a later update of the same load balancer records its own. */
@@ -24,7 +26,7 @@ export function takePreWriteAttachments(
   region: string | undefined,
   name: string
 ): ClassicElbAttachments | undefined {
-  const key = `${region ?? ''}\u0000${name}`;
+  const key = injectiveKey(region ?? '', name);
   const live = preWriteAttachments.get(key);
   preWriteAttachments.delete(key);
   return live;
