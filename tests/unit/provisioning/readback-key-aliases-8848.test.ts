@@ -708,6 +708,47 @@ describe('a kept secret in a list AWS returns in another order', () => {
       expect(JSON.stringify(written.observedProperties)).toContain('public-role');
     });
 
+    it('leaves a declared block whose default AWS omits', () => {
+      const other = { Id: 'b', C: { Label: 'public', Enabled: true } };
+      const read = { L: [{ Id: 'a', C: { Enabled: true } }, { Id: 'b', C: { Label: 'public' } }] };
+      const written = write(read, {}, { L: [{ Id: 'a' }, other] }, {}, [
+        record({ L: [{ Id: 'a', C: { Token: REFERENCE } }, other] }),
+      ]);
+      expect((written.observedProperties as typeof read).L[1]).toEqual(read.L[1]);
+    });
+
+    it('masks an echo of the value an import finds', () => {
+      const read = { Targets: [item(2, { RoleArn: OLD_SECRET })], LastRole: OLD_SECRET };
+      const written = withOffTemplateEchoesMasked(
+        record({ Targets: [item(2)] }, { observedProperties: read }),
+        { readback: read },
+        new Set(),
+        [record({ Targets: [item(1, { RoleArn: REFERENCE })] })],
+        true
+      );
+      expect(JSON.stringify(written.observedProperties)).not.toContain(OLD_SECRET);
+    });
+
+    it.each([false, true])('scans a long list of resolved values once (import: %s)', (unsent) => {
+      const list = (each: (i: number) => object) => ({
+        Targets: Array.from({ length: 800 }, (_, i) => each(i)),
+      });
+      const read = list((i) => ({ D: `b${799 - i}`, V: '***' }));
+      const start = performance.now();
+      const written = withOffTemplateEchoesMasked(
+        record(
+          list((i) => ({ D: `b${i}` })),
+          { observedProperties: read }
+        ),
+        { readback: list((i) => ({ D: `b${799 - i}`, V: `${OLD_SECRET}-${i}` })) },
+        new Set(),
+        [record(list((i) => ({ D: `a${i}`, V: `${OLD_SECRET}-${i}` })))],
+        unsent
+      );
+      expect(performance.now() - start).toBeLessThan(5_000);
+      expect(JSON.stringify(written)).not.toContain(OLD_SECRET);
+    });
+
     it('masks a nested list on a later read when the first read omits it', () => {
       const tags = (Value: string) => ({ Tags: [{ Key: 'x', Value }] });
       const first = write({ Targets: [item(2)] }, tags(REFERENCE));
