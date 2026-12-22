@@ -7,13 +7,33 @@
  *   NoEarlyGiveUp -> while the deadline has not fired, a retryable refusal is
  *     retried until the budget or a success ends the loop.
  *
+ * and of the provider-loop invariants (go-to-k/cdkd#8837), each over a random
+ * point at which the deadline fires:
+ *
+ *   NoPollAfterTimeout (CdkdDeadlineRetry.tla:245) -> a `deadlineSleep` loop
+ *     sends nothing once the deadline fired.
+ *   NoCleanupAbandoned (CdkdDeadlineRetry.tla:248) -> a loop under
+ *     `continueAfterDeadline` runs its own budget to the end.
+ *   NoChangeStranded (CdkdDeadlineRetry.tla:251) -> once `runSwap`'s first
+ *     half was accepted, its second half or its recovery completes, with a
+ *     failing second half and with Ctrl-C.
+ *
  * Random attempt durations, outcomes and deadline; fake timers drive the clock.
  * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check
  * prints, pasted into the `fc.assert` parameters below.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
-import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineSleep,
+  runSwap,
+  withResourceDeadline,
+} from '../../../src/deployment/resource-deadline.js';
+import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+} from '../../../src/provisioning/interrupt-watch.js';
 import { withRetry } from '../../../src/deployment/retry.js';
 
 const MAX_RETRIES = 3;
@@ -79,5 +99,144 @@ describe('withRetry under --resource-timeout (property, #8836)', () => {
       ),
       { numRuns: 100, seed: 8836 }
     );
+  });
+});
+
+/**
+ * Run `work` under a deadline of `timeoutMs` on fake time to its end. `fired`
+ * reads whether the deadline has fired, at the moment it is called.
+ */
+async function underDeadline(
+  timeoutMs: number,
+  work: (fired: () => boolean) => Promise<unknown>
+): Promise<void> {
+  let fired = false;
+  let inner: Promise<unknown> | undefined;
+  const outer = withResourceDeadline(
+    () => {
+      inner = work(() => fired);
+      return inner;
+    },
+    {
+      warnAfterMs: 1,
+      timeoutMs,
+      onTimeout: () => {
+        fired = true;
+        return new Error('deadline fired');
+      },
+    }
+  );
+  const outerSettled = outer.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(60_000);
+  await outerSettled;
+  await inner?.catch(() => undefined);
+}
+
+describe('provider loops under --resource-timeout (property, #8837)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('NoPollAfterTimeout: a deadlineSleep loop sends nothing once the deadline fired', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 2, max: 2_000 }),
+        fc.array(fc.integer({ min: 1, max: 400 }), { minLength: 1, maxLength: 12 }),
+        async (timeoutMs, sleeps) => {
+          const sentAfterFire: number[] = [];
+          await underDeadline(timeoutMs, async (fired) => {
+            for (const ms of sleeps) {
+              await deadlineSleep(ms);
+              if (fired()) sentAfterFire.push(ms);
+            }
+          });
+          expect(sentAfterFire).toEqual([]);
+        }
+      ),
+      { numRuns: 100, seed: 8837 }
+    );
+  });
+
+  it('NoCleanupAbandoned: a continueAfterDeadline loop runs its own budget to the end', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 2, max: 2_000 }),
+        fc.array(fc.integer({ min: 1, max: 400 }), { minLength: 1, maxLength: 12 }),
+        async (timeoutMs, sleeps) => {
+          let steps = 0;
+          await underDeadline(timeoutMs, () =>
+            continueAfterDeadline(async () => {
+              for (const ms of sleeps) {
+                await deadlineSleep(ms);
+                steps += 1;
+              }
+            })
+          );
+          expect(steps).toBe(sleeps.length);
+        }
+      ),
+      { numRuns: 100, seed: 8837 }
+    );
+  });
+
+  describe('NoChangeStranded', () => {
+    beforeEach(() => {
+      disarmInterruptWatchForTests();
+      interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    });
+    afterEach(() => {
+      disarmInterruptWatchForTests();
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+    });
+
+    it('once the first half was accepted, the second half or the recovery completes', async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.record({
+            timeoutMs: fc.integer({ min: 2, max: 2_000 }),
+            firstMs: fc.integer({ min: 0, max: 600 }),
+            secondSleeps: fc.array(fc.integer({ min: 1, max: 400 }), { maxLength: 6 }),
+            secondFails: fc.boolean(),
+            recoverSleeps: fc.array(fc.integer({ min: 1, max: 400 }), { maxLength: 6 }),
+            // Ctrl-C at this point of fake time, or never.
+            interruptAtMs: fc.option(fc.integer({ min: 0, max: 2_500 }), { nil: undefined }),
+          }),
+          async (run) => {
+            disarmInterruptWatchForTests();
+            let accepted = false;
+            let secondDone = false;
+            let recoverDone = false;
+            if (run.interruptAtMs !== undefined) {
+              setTimeout(() => process.emit('SIGINT'), run.interruptAtMs);
+            }
+            await underDeadline(run.timeoutMs, () =>
+              runSwap({
+                what: 'property swap',
+                first: async (accept) => {
+                  await delay(run.firstMs);
+                  accept();
+                  accepted = true;
+                  return 'first';
+                },
+                second: async () => {
+                  for (const ms of run.secondSleeps) await deadlineSleep(ms);
+                  if (run.secondFails) throw new Error('second half refused');
+                  secondDone = true;
+                },
+                recover: async () => {
+                  for (const ms of run.recoverSleeps) await deadlineSleep(ms);
+                  recoverDone = true;
+                },
+              })
+            );
+            if (accepted) expect(secondDone || recoverDone).toBe(true);
+          }
+        ),
+        { numRuns: 150, seed: 8837 }
+      );
+    });
   });
 });

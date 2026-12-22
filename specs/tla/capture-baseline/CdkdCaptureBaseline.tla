@@ -17,10 +17,10 @@
      src/cli/commands/import/observed-capture.ts
 
    Code map:
-     Head      read-state.ts:45 a read after own write takes up to
-               OWN_WRITE_HEAD_ATTEMPTS HEADs; read-state.ts:71 the last 404
+     Head      read-state.ts#headAttempts a read after own write takes up to
+               OWN_WRITE_HEAD_ATTEMPTS HEADs; read-state.ts#readCurrentState the last 404
                is RESOURCE_NOT_FOUND
-     Confirm   read-state.ts:60 a 404 HEAD is confirmed by one GET
+     Confirm   read-state.ts#bucketAnswersGet a 404 HEAD is confirmed by one GET
                (ConfirmByGet)
      Miss      observed-capture.ts:147 (not found) and :157 (threw) mark the
                read missed; observed-capture.ts:202 settleOwnWriteRead stamps

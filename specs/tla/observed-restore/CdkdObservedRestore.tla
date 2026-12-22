@@ -72,12 +72,12 @@
           - t declared, P settled: send t unless it equals the previous side,
             which is the RECORD's value, or AWS's live value when the record
             omits P (kinesis/update.ts:180-187, readLiveRetentionHours, #7563;
-            ec2-vpc-endpoint-provider.ts:538-546; S3 diffs record vs
+            ec2-vpc-endpoint-provider.ts#previousPolicy; S3 diffs record vs
             template, apply-diffs.ts:399).
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
             value read as Default.
           - t declared, P unsettled: the previous side is what AWS holds now
-            (settleUnsettledPrevious, unsettled-convergence.ts:134,
+            (unsettled-convergence.ts#settleUnsettledPrevious,
             update-in-place.ts:258), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
             (apply-diffs.ts:396, kinesis/update.ts:170, retention-restore.ts:18,
@@ -100,9 +100,9 @@
             pipes/removal-restore.ts:69 -- P leaves the diff; a KMS key
             this deploy deletes is detached, :61, and one a later deploy
             deletes on the key's delete path, key-referent-detach.ts --,
-            ecs/service-removal-keep.ts:125-131 -- likewise for an ECS
-            service's target group or Cloud Map service, :126-130, one kept
-            by an earlier deploy, :118-123, and before the referent's delete,
+            ecs/service-removal-keep.ts#withKeptServiceRemovals -- likewise for
+            an ECS service's target group or Cloud Map service, one kept by
+            an earlier deploy (#withoutRemovedReferents), and before the referent's delete,
             service-referent-detach.ts --).
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
@@ -118,9 +118,9 @@
           (update-in-place.ts:604-646) and kicks off a capture
           (update-in-place.ts:680) that only the success path drains.  P stays
           unsettled only when it was, the template declares it and AWS does
-          not show it yet (update-in-place.ts:487, unsettled-convergence.ts:477;
+          not show it yet (update-in-place.ts:487, unsettled-convergence.ts#unsettledAfterUpdate;
           an undeclared name is proven unless the provider's removal verdict
-          sees the read still holding it, unsettled-convergence.ts:576; a
+          sees the read still holding it, unsettled-convergence.ts#keptAfterUpdate; a
           keep-on-removal property sends nothing and has none).
           (A Cloud Control update also marks a name its read-back showed
           unapplied, update-in-place.ts:500; no provider here routes through
@@ -169,7 +169,7 @@
             private-dns-restore.ts:20,
             appconfig-environment-restore.ts:23,
             apigateway/removal-restore.ts:141, pipes/removal-restore.ts:57,
-            service-removal-keep.ts:120, billing-removal.ts:51;
+            service-removal-keep.ts#withKeptServiceRemovals, billing-removal.ts:51;
             kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
@@ -195,7 +195,7 @@
             MethodSettings member has no usable snapshot, the reader emitting
             only declared fields: kept and named, :255); pipes/removal-restore.ts:58, :84, where the
             read-back's '' / {} placeholders restore none;
-            service-removal-keep.ts:134-139, the same, where
+            service-removal-keep.ts#withKeptServiceRemovals, the same, where
             readCurrentState emits `[]` for none; billing-removal.ts:54-56,
             a DynamoDB global table's BillingMode); no usable snapshot: send
             nothing and warn
@@ -208,7 +208,7 @@
             appconfig-environment-restore.ts:32,
             apigateway/removal-restore.ts:158-163, :241-250 and :194-199,
             rest-api-held-binary-types.ts:69-76, pipes/removal-restore.ts:89,
-            service-removal-keep.ts:142-147, billing-removal.ts:57).
+            service-removal-keep.ts#withKeptServiceRemovals, billing-removal.ts:57).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (stepfunctions/removal-restore.ts:215-222,
@@ -354,8 +354,8 @@
          (cluster-rollback-restore.ts:43) is a snapshot holding Default.
      A6  A readback always reports P and AWS is never mid-change at the next
          deploy: the code also keeps a name unsettled when it is moving or the
-         read fails (unsettled-convergence.ts:551-553, :561-562), and refuses the update
-         while it moves (unsettled-convergence.ts:134); neither writes P. *)
+         read fails (unsettled-convergence.ts#keptAfterUpdate), and refuses the update
+         while it moves (unsettled-convergence.ts#settleUnsettledPrevious); neither writes P. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, Default, MaxDeploys, MaxOob, DeclareDefault, Lag,
