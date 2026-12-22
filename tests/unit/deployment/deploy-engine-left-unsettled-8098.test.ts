@@ -45,7 +45,9 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import {
+  replayFailedOperations,
   replayRollback,
+  type FailedOperation,
   type CompletedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
@@ -302,7 +304,7 @@ describe('`cdkd rollback` over the persisted record (go-to-k/cdkd#8098)', () => 
     expect(update).toHaveBeenCalledOnce();
   });
 
-  it('a revert that fails keeps the targets AWS refused before the failure', async () => {
+  it.each(['rollback', '--revert-failed'])('a failing %s keeps the targets AWS refused before it', async (kind) => {
     const path = 'Schedule.ScalableTargets.us-west-2.Write';
     const update = vi.fn(async (...args: unknown[]) => {
       const context = args[5] as UpdateContext;
@@ -311,7 +313,17 @@ describe('`cdkd rollback` over the persisted record (go-to-k/cdkd#8098)', () => 
       throw new Error('AccessDenied');
     });
     const state = { Mw: recordOf({ unsettledProperties: ['Duration'] }) };
-    await replayRollback([op], state, 'stack', ctxWith(update));
+    if (kind === 'rollback') {
+      await replayRollback([op], state, 'stack', ctxWith(update));
+    } else {
+      const failed = { ...op, attemptedProperties: { ...BEFORE, Duration: 9 } };
+      await replayFailedOperations(
+        [failed as unknown as FailedOperation],
+        state,
+        'stack',
+        ctxWith(update)
+      );
+    }
     expect(update).toHaveBeenCalled();
     expect([...(state.Mw.unsettledProperties ?? [])].sort()).toEqual(['Duration', 'Schedule']);
     expect(state.Mw.unsettledItems).toEqual({ [path]: ['a'] });
