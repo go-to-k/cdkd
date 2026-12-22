@@ -324,6 +324,35 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
     expect([...(result.leftUnsettled ?? [])].sort()).toEqual(['Policies', 'Scheme']);
   });
 
+  it('keeps Policies at the bound when the last re-send came after the last attachment read', async () => {
+    const run = input({
+      context: { unsettledProperties: new Set(['Policies', 'Scheme']) },
+      desired: { ...desired, Scheme: 'internal' },
+      read: async () => ({ ...structuredClone(readModel), Scheme: 'internet-facing' }),
+      attachmentsHeld: async () => true,
+    });
+    const result = await confirmLateApplyRevert(run);
+    expect(run.resend).toHaveBeenCalled();
+    expect([...(result.leftUnsettled ?? [])].sort()).toEqual(['Policies', 'Scheme']);
+  });
+
+  it('a recorded value without Policies drops the read-back previous Policies from the managed names', async () => {
+    const oob = { PolicyName: 'oob', PolicyType: 'ProxyProtocolPolicyType', Attributes: PP.Attributes };
+    const run = input({
+      previous: { ...desired, Policies: [...readModel.Policies, oob] },
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Policies']),
+        unsettledRecordedValues: {},
+        unsettledForwardValues: { Policies: desired.Policies },
+      },
+      read: async () => ({ ...structuredClone(readModel), Policies: [...readModel.Policies, oob] }),
+      attachmentsHeld: async () => true,
+    });
+    await confirmLateApplyRevert(run);
+    expect(run.resend).not.toHaveBeenCalled();
+  });
+
   it('a rollback judges managed names by the recorded value, not the read-back previous side', async () => {
     const st = desired.Policies[1]!;
     const oob = { PolicyName: 'oob', PolicyType: 'ProxyProtocolPolicyType', Attributes: PP.Attributes };
@@ -486,6 +515,24 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
     const deploy = { ...ids(), context: { unsettledProperties: new Set(['Policies']) } };
     const result = await confirmedUpdate(p.value, deploy, run);
     expect(result.leftUnsettled).toContain('Policies');
+    expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', undefined);
+  });
+
+  it('an update that throws before any attachment read clears an earlier note', async () => {
+    const p = provider(async () => restored());
+    const run = vi.fn(async () => {
+      throw new Error('handler failed');
+    });
+    await expect(confirmedUpdate(p.value, ids(), run)).rejects.toThrow(/handler failed/);
+    expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', undefined);
+  });
+
+  it('a settle of other names notes no Policies confirmation', async () => {
+    const p = provider(async () => restored());
+    const run = vi.fn(async () => ({ physicalId: 'lb-1', wasReplaced: false }));
+    const other = { ...ids(), context: { replayingState: true, unsettledProperties: new Set(['Listeners']) } };
+    await confirmedUpdate(p.value, other, run);
+    expect(p.value.buildClassicElbClient).not.toHaveBeenCalled();
     expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', undefined);
   });
 

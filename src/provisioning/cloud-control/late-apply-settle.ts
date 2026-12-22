@@ -200,6 +200,8 @@ export async function confirmLateApplyRevert(
   // write.
   let lastSend = start;
   let off: string[] = names;
+  // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
+  let attachmentsProven = false;
   for (;;) {
     const live = await input.read();
     const previous =
@@ -234,6 +236,7 @@ export async function confirmLateApplyRevert(
       !off.includes('Policies')
     ) {
       const attached = await input.attachmentsHeld();
+      attachmentsProven = attached === true;
       if (attached !== true) {
         off = [...off, 'Policies'];
         unread = attached === undefined;
@@ -265,6 +268,7 @@ export async function confirmLateApplyRevert(
               : withRemovalsToResend(previous ?? input.previous, removals, off, live)
           );
           lastSend = now();
+          attachmentsProven = false;
         } catch (error) {
           if (!isRefusedBeforeSend(error)) throw error;
           resends -= 1;
@@ -280,7 +284,9 @@ export async function confirmLateApplyRevert(
       throw new InterruptedWaitError('the update confirmation');
     }
   }
-  const unheld = off.length > 0 ? off : names;
+  const unproven =
+    input.attachmentsHeld !== undefined && names.includes('Policies') && !attachmentsProven;
+  const unheld = off.length > 0 ? [...new Set([...off, ...(unproven ? ['Policies'] : [])])] : names;
   const what =
     `Cloud Control accepted the update of ${input.logicalId}, but AWS did not hold the sent ` +
     `${unheld.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s within ${bound / 1000}s ` +
@@ -399,14 +405,16 @@ export async function confirmedUpdate(
       warn: (message) => ids.log.warn(message),
       ...(attachmentsHeld === undefined ? {} : { attachmentsHeld }),
     });
-    confirmed = !(result.leftUnsettled ?? []).includes('Policies');
+    confirmed = elb !== undefined && !(result.leftUnsettled ?? []).includes('Policies');
     return result;
   } catch (error) {
     if (current === ids.physicalId) throw error;
     markMovedIdentifier(error, ids.logicalId, ids.resourceType, current);
     throw error instanceof Error ? markNonRetryable(error) : error;
   } finally {
-    if (elb !== undefined) {
+    if (ids.resourceType === CLASSIC_ELB_RESOURCE_TYPE) {
+      if (current !== ids.physicalId)
+        provider.noteClassicElbAttachmentsHeld?.(ids.physicalId, undefined);
       provider.noteClassicElbAttachmentsHeld?.(current, confirmed ? { ...ids.desired } : undefined);
     }
     if (elb !== undefined) await elb.then((client) => client.destroy()).catch(() => undefined);
@@ -421,7 +429,13 @@ function classicElbPreviousSides(
   previous: Readonly<Record<string, unknown>> | undefined,
   context: UpdateContext | undefined
 ): Record<string, unknown>[] {
-  const sides = [{ ...(previous ?? {}), ...(context?.unsettledRecordedValues ?? {}) }];
+  const base: Record<string, unknown> = { ...(previous ?? {}) };
+  const recorded = context?.unsettledRecordedValues;
+  // An unsettled previous `Policies` is the read-back; the record says what cdkd sent.
+  if (recorded !== undefined && context?.unsettledProperties?.has('Policies') === true) {
+    delete base['Policies'];
+  }
+  const sides = [{ ...base, ...(recorded ?? {}) }];
   if (context?.unsettledForwardValues !== undefined)
     sides.push({ ...context.unsettledForwardValues });
   return sides;
