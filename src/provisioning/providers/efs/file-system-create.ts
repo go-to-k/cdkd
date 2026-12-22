@@ -90,8 +90,8 @@ export async function createFileSystem(
 ): Promise<ResourceCreateResult> {
   log.debug(`Creating EFS FileSystem ${logicalId}`);
 
-  // CreationToken (max 64 chars) must be stable across retries, stack-scoped, and differ on
-  // replacement: hash only create-only inputs.
+  // CreationToken (max 64 chars) must be retry-stable, stack-scoped and new on replacement: hash
+  // only create-only inputs.
   const reservation = await reserveStackCreateToken({
     logicalId,
     immutableInputs: [
@@ -137,7 +137,8 @@ export async function createFileSystem(
     );
     const arn = created.arn ?? available.FileSystemArn;
 
-    // EFS rejects these calls while the file system is still creating, so they run after the wait.
+    // EFS rejects these calls while the file system is still creating, so they must run after the
+    // wait.
     await this.applyLifecyclePolicies(fileSystemId, properties['LifecyclePolicies'], log);
     await this.applyBackupPolicy(fileSystemId, properties['BackupPolicy'], log);
     await this.applyFileSystemPolicy(
@@ -162,7 +163,6 @@ export async function createFileSystem(
     if (fileSystemId !== undefined) {
       markAuxiliaryFailure(error, logicalId);
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         const fileSystemIdNow = fileSystemId;
         await continueAfterDeadline(async () => {
           await this.getClient().send(
@@ -204,8 +204,8 @@ export async function createFileSystem(
 }
 
 /**
- * Adopt a live holder only if this create may have made it (this run, ledger, SDK resend) and its
- * CreationTime is not before the first send, on AWS's clock.
+ * Adopt a live holder only if this create may have made it and its CreationTime (AWS clock) is not
+ * before the first send, less clock skew.
  */
 export async function sendCreateFileSystem(
   this: EFSProvider,
@@ -329,10 +329,7 @@ export async function sendCreateFileSystem(
   }
 }
 
-/**
- * Word this so no name-collision classifier matches it: the token's holder is a file system this
- * create did not make.
- */
+/** Word this so no name-collision classifier matches it. */
 export function foreignHolderMessage(
   this: EFSProvider,
   logicalId: string,

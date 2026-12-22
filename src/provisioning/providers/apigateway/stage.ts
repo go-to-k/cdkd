@@ -42,13 +42,7 @@ import {
 } from './shared.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
-// ─── AWS::ApiGateway::Stage ──────────────────────────────────────
-
-/**
- * `createStage()`'s pre-flight: every check it makes on the bag before any
- * AWS call. It makes no call, so a destroy-then-create replacement runs it
- * BEFORE deleting the old stage (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: a destroy-then-create replacement runs it BEFORE deleting the old stage. */
 export function createStagePreflight(
   logicalId: string,
   resourceType: string,
@@ -60,7 +54,6 @@ export function createStagePreflight(
   deploymentId: string;
   stageName: string;
 } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
   const restApiId = properties['RestApiId'] as string;
@@ -74,9 +67,8 @@ export function createStagePreflight(
     );
   }
 
-  // go-to-k/cdkd#7366: `StageName` is optional; CloudFormation generates one
-  // (measured 2026-11-30), so an omitted name is generated through the type's
-  // rule. A declared empty name is still refused: CreateStage refuses it.
+  // An omitted StageName is generated, as CloudFormation does; a declared empty one is left for
+  // the refusal.
   const stageName =
     (properties['StageName'] as string | undefined) ??
     generatedNameFor('AWS::ApiGateway::Stage', logicalId);
@@ -88,11 +80,6 @@ export function createStagePreflight(
     );
   }
 
-  // #1471/#1493 class: a present-but-malformed nested block (a string,
-  // array, or unresolved intrinsic) indexes every sub-field to undefined,
-  // which would silently create the stage WITHOUT the declared config.
-  // Create is template-borne, so refuse loudly (the update path warns and
-  // skips instead — see updateStage).
   for (const key of ['AccessLogSetting', 'CanarySetting'] as const) {
     const block = properties[key];
     if (block != null && !isPlainObjectBlock(block)) {
@@ -106,9 +93,6 @@ export function createStagePreflight(
   return { desiredTags, restApiId, deploymentId, stageName };
 }
 
-/**
- * Create an API Gateway Stage
- */
 export async function createStage(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -123,14 +107,9 @@ export async function createStage(
     properties
   );
 
-  // go-to-k/cdkd#4583: set when the post-create cleanup could not delete the
-  // stage, which then exists with no state record.
   let stageLeftBehind = false;
   try {
-    // CFn declares CacheClusterSize as a string enum ('0.5' | '1.6' | ...)
-    // and so does the SDK, but an unquoted YAML template legitimately
-    // carries the NUMBER 0.5 — stringify so both shapes reach AWS as the
-    // enum string instead of being rejected by the serializer.
+    // Unquoted YAML gives the number 0.5, but AWS takes the string enum.
     const rawCacheClusterSize = properties['CacheClusterSize'] as string | number | undefined;
     await this.apiGatewayClient.send(
       new CreateStageCommand({
@@ -156,13 +135,11 @@ export async function createStage(
         ),
       })
     );
-    // go-to-k/cdkd#5511: report before the post-create patch.
+    // Report the created resource before the post-create patch.
     reportCreatedResource(logicalId, resourceType, stageName);
 
-    // MethodSettings (issue #966), AccessLogSetting and ClientCertificateId
-    // (#609 backfill): CreateStage does not accept any of these — they are
-    // applied via UpdateStage patch operations, merged into ONE post-create
-    // UpdateStage call so the create-failure cleanup below covers them all.
+    // CreateStage accepts none of these; apply them in ONE UpdateStage so the failure cleanup
+    // covers all.
     const methodSettings = properties['MethodSettings'] as CfnStageMethodSetting[] | undefined;
     const postCreateOps = buildMethodSettingsPatchOps(undefined, methodSettings);
     const accessLogSetting = properties['AccessLogSetting'] as CfnStageAccessLogSetting | undefined;
@@ -200,22 +177,13 @@ export async function createStage(
           })
         );
       } catch (patchError) {
-        // The stage was already created but no state record will be
-        // written — without cleanup the corpse holds the stage name and
-        // every retry dies with ConflictException (same class as the
-        // Cloud Control create-remnant fix, PR #957). Best-effort delete,
-        // then rethrow the original failure.
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
             await this.apiGatewayClient.send(new DeleteStageCommand({ restApiId, stageName }));
             retractCreatedResource(logicalId, resourceType, stageName);
           });
         } catch (cleanupError) {
           stageLeftBehind = true;
-          // An AWS-authored failure is named by its class at warn, and AWS's
-          // text (a denied `DeleteStage` names the caller) goes to `debug`
-          // under the same head (go-to-k/cdkd#2319).
           const cleanupFailure = describeAwsFailure(cleanupError);
           const cleanupHead = `Failed to clean up stage ${log.value(stageName)} after a post-create patch failure: `;
           if (cleanupFailure.redacted) log.debug(`${cleanupHead}${cleanupFailure.detail}`);
@@ -223,8 +191,6 @@ export async function createStage(
             `${cleanupHead}${cleanupFailure.redacted ? cleanupFailure.summary : cleanupFailure.detail}`
           );
         }
-        // The stage itself was created: an "already exists" from the patch is
-        // not this stage's name collision (#3826).
         throw markAuxiliaryFailure(patchError, logicalId);
       }
     }
@@ -256,26 +222,11 @@ export async function createStage(
   }
 }
 
-/** The scalar `CanarySetting` members a template removal keeps (go-to-k/cdkd#7776). */
 const CANARY_SCALAR_MEMBERS = ['DeploymentId', 'PercentTraffic', 'UseStageCache'] as const;
 
 /**
- * go-to-k/cdkd#7776: the canary block the update diffs, with each scalar
- * member the desired block omits while the previous block declares it set
- * to the value to hold. CloudFormation keeps the live value of a member a
- * template drops while the block stays (real CloudFormation A/B, us-east-1:
- * `UseStageCache` true and `PercentTraffic` 25 kept, `DeploymentId` kept and
- * the update succeeds), so the member-level twin of `withKeptRemovals`:
- *
- * - a template update holds the previous value (nothing sent);
- * - a rollback revert holds what the restored record OBSERVED for the
- *   member; a snapshot without it is AWS holding none (the reader emits each
- *   member only while API Gateway returns it), so the reset arm runs (not
- *   for DeploymentId, which has no accepted reset: keep and warn); no
- *   snapshot, or an unusable block or value: keep and warn, as
- *   `withKeptRemovals` does;
- * - a `cdkd drift --revert` readback is left alone (an absent member is AWS
- *   holding none).
+ * CloudFormation keeps a dropped canary scalar. Rollback resets it only if AWS held none;
+ * DeploymentId has no accepted reset.
  */
 function withKeptCanaryMembers(
   canary: CfnStageCanarySetting,
@@ -294,9 +245,6 @@ function withKeptCanaryMembers(
       continue;
     }
     if (snapshotBag !== undefined) {
-      // No canary block observed, or one without the member: AWS held none,
-      // so the reset arm runs — except for DeploymentId, which has no reset
-      // API Gateway accepts (an empty id is refused): it stays, said aloud.
       const heldNone =
         !Object.hasOwn(snapshotBag, 'CanarySetting') ||
         (isPlainObjectBlock(snapshotCanary) && !Object.hasOwn(snapshotCanary, member));
@@ -331,11 +279,6 @@ function withKeptCanaryMembers(
   return held as CfnStageCanarySetting;
 }
 
-/**
- * Update an API Gateway Stage
- *
- * Uses UpdateStageCommand with patch operations for changed properties.
- */
 export async function updateStage(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -347,7 +290,6 @@ export async function updateStage(
   keep: KeepMode = { kind: 'template' }
 ): Promise<ResourceUpdateResult> {
   log.debug(`Updating API Gateway Stage ${logicalId}: ${log.value(physicalId)}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
   const restApiId = properties['RestApiId'] as string;
@@ -361,20 +303,10 @@ export async function updateStage(
     );
   }
 
-  // Build patch operations for changed properties. UpdateStage supports
-  // both `replace` (deploymentId / description / tracingEnabled, and
-  // adding/replacing a single variables key) and `remove` (dropping a
-  // variables key), so the patch op type covers both.
   const patchOperations: Array<{ op: 'replace' | 'remove'; path: string; value?: string }> = [];
 
-  // go-to-k/cdkd#7538: a removed AccessLogSetting, CacheClusterEnabled,
-  // CanarySetting, ClientCertificateId, Description, DocumentationVersion or
-  // TracingEnabled is kept, as CloudFormation keeps it (removal-restore.ts):
-  // `desired` holds the value to keep, so the diffs below send nothing for
-  // it. Their reset arms (`''`, `false`, `remove`) now run only for an
-  // explicit value, or for a rollback revert whose pre-deploy snapshot shows
-  // AWS held none. A kept client certificate or canary whose referent this
-  // deploy deletes from the stack is detached instead (removal-restore.ts).
+  // Removed STAGE_KEPT_ON_REMOVAL settings are kept, as CloudFormation does, except a certificate
+  // or canary whose referent this deploy deletes: it is detached.
   const desired = withKeptRemovals(
     STAGE_KEPT_ON_REMOVAL,
     properties,
@@ -385,13 +317,8 @@ export async function updateStage(
   );
   patchOperations.push(...keptReferentDetachOps(desired, previousProperties, keep));
 
-  // go-to-k/cdkd#8647: a canary this update ADDS without a DeploymentId takes
-  // the stage's deployment from API Gateway, read when its first
-  // `/canarySettings/*` op applies, so this op goes BEFORE them: the canary
-  // starts on the stage's new deployment. CloudFormation leaves it on the
-  // stage's previous one (measured, us-east-1); cdkd does not follow, since
-  // a canary pinned there makes the delete of a Deployment this deploy
-  // replaces refused while the template declares the canary.
+  // Must precede `/canarySettings/*` ops: a canary added without DeploymentId takes the stage's
+  // deployment when they apply.
   const deploymentId = properties['DeploymentId'] as string | undefined;
   const prevDeploymentId = previousProperties['DeploymentId'] as string | undefined;
   if (deploymentId && deploymentId !== prevDeploymentId) {
@@ -408,8 +335,6 @@ export async function updateStage(
     });
   }
 
-  // TracingEnabled — X-Ray. UpdateStage renders the boolean as a string
-  // value ('true' / 'false') under the `/tracingEnabled` path.
   const tracingEnabled = desired['TracingEnabled'] as boolean | undefined;
   const prevTracingEnabled = previousProperties['TracingEnabled'] as boolean | undefined;
   if (tracingEnabled !== prevTracingEnabled) {
@@ -420,11 +345,6 @@ export async function updateStage(
     });
   }
 
-  // CacheClusterEnabled — response cache cluster (#609 backfill). Boolean
-  // renders as a string 'true' / 'false' patch value (the /tracingEnabled
-  // pattern). A template removal keeps the live cluster, as CloudFormation
-  // does (go-to-k/cdkd#7538, `desired` above); `false` is sent only when
-  // declared, or by a rollback revert to a stage that had none.
   const cacheClusterEnabled = desired['CacheClusterEnabled'] as boolean | undefined;
   const prevCacheClusterEnabled = previousProperties['CacheClusterEnabled'] as boolean | undefined;
   if (cacheClusterEnabled !== prevCacheClusterEnabled) {
@@ -435,11 +355,6 @@ export async function updateStage(
     });
   }
 
-  // CacheClusterSize — only patched when PRESENT and changed (#609
-  // backfill). Never cleared on removal, as CloudFormation keeps it
-  // (go-to-k/cdkd#7538): `/cacheClusterSize` accepts only valid enum
-  // values (no empty clear). Stringified because an unquoted YAML
-  // template carries the NUMBER 0.5 for the CFn string enum '0.5'.
   const rawCacheClusterSize = properties['CacheClusterSize'] as string | number | undefined;
   const prevRawCacheClusterSize = previousProperties['CacheClusterSize'] as
     | string
@@ -457,11 +372,7 @@ export async function updateStage(
     });
   }
 
-  // ClientCertificateId — scalar (#609 backfill). A template removal keeps
-  // the certificate attached, as CloudFormation does (go-to-k/cdkd#7538).
-  // An explicit '' (a rollback revert to a stage that had none, or a removal
-  // beside the certificate's own removal from the stack) detaches it: UpdateStage supports `remove` only for map keys / whole nested
-  // blocks, and API Gateway reads an empty-string replace as a detach.
+  // `remove` is unsupported here; API Gateway reads an empty-string replace as a detach.
   const clientCertificateId = desired['ClientCertificateId'] as string | undefined;
   const prevClientCertificateId = previousProperties['ClientCertificateId'] as string | undefined;
   if (clientCertificateId !== prevClientCertificateId) {
@@ -472,8 +383,6 @@ export async function updateStage(
     });
   }
 
-  // DocumentationVersion — scalar (#609 backfill). Kept on a template
-  // removal like ClientCertificateId above (go-to-k/cdkd#7538); '' clears.
   const documentationVersion = desired['DocumentationVersion'] as string | undefined;
   const prevDocumentationVersion = previousProperties['DocumentationVersion'] as string | undefined;
   if (documentationVersion !== prevDocumentationVersion) {
@@ -484,21 +393,8 @@ export async function updateStage(
     });
   }
 
-  // AccessLogSetting — nested {DestinationArn, Format} block applied via
-  // field-level replace ops (#609 backfill). The WHOLE block dropped from
-  // the template keeps access logging on, as CloudFormation does
-  // (go-to-k/cdkd#7538, `desired` above); `remove /accessLogSettings` runs
-  // only on a rollback revert to a stage that logged nothing. A sub-field
-  // dropped while the block remains is kept too, as CloudFormation keeps it
-  // (go-to-k/cdkd#7943, `withKeptAccessLogMembers`): API Gateway refuses an
-  // empty one ("Access Log value must not be empty"), so no arm sends `''`.
-  // #1471/#1493 class guard (DESIRED side only — the previous side comes
-  // from cdkd state): a present-but-malformed block would index every
-  // sub-field to undefined and emit CLEAR patches, silently disabling a
-  // live config from a broken template. On the update path we WARN and
-  // SKIP the property (a rollback replays update() with a state record as
-  // the desired bag, so a refusal would make the stage un-rollbackable;
-  // emitting the remove op would be the very harm the guard exists for).
+  // Warn and skip a malformed desired block: emitting clear patches would disable live config, and
+  // refusing would block rollback.
   const rawAccessLog = desired['AccessLogSetting'];
   const accessLogMalformed = rawAccessLog != null && !isPlainObjectBlock(rawAccessLog);
   if (accessLogMalformed) {
@@ -520,7 +416,7 @@ export async function updateStage(
           (message) => log.warn(message)
         ) as CfnStageAccessLogSetting);
   if (accessLogMalformed) {
-    // Skip both the patch and the removal arm for this property.
+    // Malformed: skip patch and removal.
   } else if (accessLog == null) {
     if (prevAccessLog != null) {
       patchOperations.push({ op: 'remove', path: '/accessLogSettings' });
@@ -545,20 +441,6 @@ export async function updateStage(
     }
   }
 
-  // CanarySetting — nested canary release block (#609 backfill). The WHOLE
-  // block dropped from the template leaves the canary in place, as
-  // CloudFormation does (go-to-k/cdkd#7538); `remove /canarySettings` runs
-  // only on a rollback revert to a stage that had none, or when the canary's
-  // deployment leaves the stack in the same deploy. Sub-field changes
-  // patch the individual /canarySettings/* paths. A scalar sub-field dropped
-  // while the block remains is kept too, as CloudFormation keeps it
-  // (go-to-k/cdkd#7776, `withKeptCanaryMembers`); the `0` / `false` resets
-  // run only for a rollback revert to a canary that had none, or a
-  // `cdkd drift --revert` whose readback baseline holds none. A desired
-  // canary without DeploymentId never sends one: API Gateway refuses an
-  // empty `/canarySettings/deploymentId` ("Deployment id must be non-empty").
-  // Same #1471/#1493 guard as AccessLogSetting above: warn and skip a
-  // present-but-malformed desired block instead of emitting clear patches.
   const rawCanary = desired['CanarySetting'];
   const canaryMalformed = rawCanary != null && !isPlainObjectBlock(rawCanary);
   if (canaryMalformed) {
@@ -572,7 +454,7 @@ export async function updateStage(
       ? undefined
       : withKeptCanaryMembers(rawCanary as CfnStageCanarySetting, prevCanary, keep, logicalId);
   if (canaryMalformed) {
-    // Skip both the patch and the removal arm for this property.
+    // Malformed: skip patch and removal.
   } else if (canary == null) {
     if (prevCanary != null) {
       patchOperations.push({ op: 'remove', path: '/canarySettings' });
@@ -592,8 +474,6 @@ export async function updateStage(
         value: canary.DeploymentId,
       });
     } else if (canary.DeploymentId === undefined && prevCanary?.DeploymentId !== undefined) {
-      // Reached only by a `cdkd drift --revert` readback (the template and
-      // replay paths hold the member above): no empty reset exists.
       log.warn(
         `${logicalId} (AWS::ApiGateway::Stage): the revert baseline's CanarySetting holds no ` +
           `DeploymentId, but API Gateway accepts no empty canary deployment id, so the live one ` +
@@ -601,20 +481,13 @@ export async function updateStage(
       );
     }
     if (canary.UseStageCache !== prevCanary?.UseStageCache) {
-      // Boolean renders as a string 'true' / 'false' patch value.
       patchOperations.push({
         op: 'replace',
         path: '/canarySettings/useStageCache',
         value: String(canary.UseStageCache ?? false),
       });
     }
-    // StageVariableOverrides — per-key replace / remove, mirroring the
-    // /variables/{key} pattern below. A key dropped from the map (or the
-    // whole map dropped) while the canary stays is kept, as CloudFormation
-    // keeps it (go-to-k/cdkd#7869; unlike `Variables`, whose dropped key
-    // CloudFormation removes): `withKeptOverrides` holds the value to keep,
-    // so the `remove` arm below runs only for a rollback revert to a canary
-    // that held none, or a `cdkd drift --revert`.
+    // Unlike `Variables`, CloudFormation keeps a dropped override key.
     const overrides = withKeptOverrides(
       canary.StageVariableOverrides ?? {},
       prevCanary?.StageVariableOverrides ?? {},
@@ -632,9 +505,7 @@ export async function updateStage(
       }
     }
     for (const key of Object.keys(prevOverrides)) {
-      // `Object.hasOwn`, not `in` (issue #2776's sweep): a key named
-      // `constructor` / `toString` answers `in` through the prototype chain,
-      // so dropping it from the template emitted no `remove` op.
+      // `Object.hasOwn`, not `in`: keys like `constructor` match through the prototype chain.
       if (!Object.hasOwn(overrides, key)) {
         patchOperations.push({
           op: 'remove',
@@ -644,9 +515,6 @@ export async function updateStage(
     }
   }
 
-  // Variables — stage variables map. UpdateStage takes one patch op per
-  // key: `replace /variables/{key}` to add or change, `remove
-  // /variables/{key}` to delete a key that is no longer declared.
   const variables = (properties['Variables'] as Record<string, string> | undefined) ?? {};
   const prevVariables =
     (previousProperties['Variables'] as Record<string, string> | undefined) ?? {};
@@ -656,19 +524,11 @@ export async function updateStage(
     }
   }
   for (const key of Object.keys(prevVariables)) {
-    // `Object.hasOwn` for the reason given at the overrides twin above.
     if (!Object.hasOwn(variables, key)) {
       patchOperations.push({ op: 'remove', path: `/variables/${key}` });
     }
   }
 
-  // MethodSettings (issue #966) — per-method-path overrides
-  // (throttling / metrics / logging / caching) ride the same UpdateStage
-  // call as field-level replace/remove ops; a whole entry dropped from the
-  // template removes every override for that method path. A field an entry
-  // drops while the entry stays is kept, as CloudFormation keeps it
-  // (go-to-k/cdkd#7869), except on a `cdkd drift --revert`, whose readback
-  // baseline is AWS holding none.
   const prevMethodSettings = previousProperties['MethodSettings'] as
     | CfnStageMethodSetting[]
     | undefined;
@@ -691,8 +551,6 @@ export async function updateStage(
       );
     }
 
-    // Apply tag diff. API Gateway Stage tags require a constructed ARN:
-    // arn:{partition}:apigateway:{region}::/restapis/{restApiId}/stages/{stageName}
     const stageArn = await this.buildStageArn(restApiId, physicalId);
     if (stageArn) {
       await this.applyTagDiff(
@@ -702,8 +560,6 @@ export async function updateStage(
         previousProperties['Tags'],
         properties['Tags'],
         log,
-        // Display-only (issue #2177): the RestApiId segment is a bag value,
-        // masked RAW like the Method ids; the raw ARN still goes to AWS.
         stageArn.replace(`/restapis/${restApiId}/`, `/restapis/${log.value(restApiId)}/`)
       );
     }
@@ -734,9 +590,6 @@ export async function updateStage(
   }
 }
 
-/**
- * Delete an API Gateway Stage
- */
 export async function deleteStage(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -788,16 +641,12 @@ export async function deleteStage(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, which the delete classifiers
-    // read as "already deleted" on a `NotFound` needle: only the typed
-    // not-found above means this one is gone (go-to-k/cdkd#2319).
+    // Only the typed not-found above means gone: `NotFound` text in a wrapped message reads as
+    // already deleted.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
 
-/**
- * Get API Gateway Stage attribute
- */
 export function getStageAttribute(
   this: ApiGatewayProvider,
   physicalId: string,

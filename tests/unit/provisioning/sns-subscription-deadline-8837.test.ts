@@ -1,9 +1,3 @@
-/**
- * go-to-k/cdkd#8837 round 2: once an SNS subscription update cleared the
- * filter policy it sets back under a new scope, the deadline does not stop
- * the rest: the subscription is never left unfiltered. A plan with no clear
- * stops at the deadline.
- */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import {
   GetSubscriptionAttributesCommand,
@@ -53,7 +47,6 @@ const NEW_SUB_ARN = `${TOPIC_ARN}:9a1d7e30-0000-4000-8000-000000000002`;
 const BASE = { TopicArn: TOPIC_ARN, Protocol: 'https', Endpoint: ENDPOINT };
 const REVERT = { desiredFromAwsReadback: true } as const;
 
-/** What `GetSubscriptionAttributes` reports for a pending https subscription (measured shape). */
 function pending(extra: Record<string, string> = {}): Record<string, string> {
   return {
     SubscriptionArn: SUB_ARN,
@@ -86,7 +79,6 @@ const setCalls = (): Array<[string | undefined, string | undefined]> =>
     .filter((c): c is SetSubscriptionAttributesCommand => c instanceof SetSubscriptionAttributesCommand)
     .map((c) => [c.input.AttributeName, c.input.AttributeValue]);
 
-/** The first write answers only after a 1 s deadline fired. */
 function slowFirstWrite(): void {
   let first = true;
   const inner = mockSend.getMockImplementation()!;
@@ -140,8 +132,6 @@ describe('SNS subscription update under --resource-timeout (#8837)', () => {
         { ...BASE, FilterPolicy: { a: ['x'] } }
       )
     );
-    // The swap runs to its end, then the update stops at the deadline as
-    // every swap does (runSwap).
     expect(isResourceDeadlineStop(result)).toBe(true);
     expect(setCalls()).toEqual([
       ['FilterPolicy', ''],

@@ -1,11 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// go-to-k/cdkd#8837: provider loops under the per-resource deadline
-// (`--resource-timeout`) send nothing new once it fired, through each shared
-// stop: the EC2 provider's `sleep`, Cloud Control's `sleep` with the
-// handler-settle waits, an SDK waiter's abort signal, and a provider
-// `withRetry` that opts in. A cleanup that must finish still does.
-
 const { mockSend, providerLogger } = vi.hoisted(() => ({
   mockSend: vi.fn(),
   providerLogger: {
@@ -49,7 +43,6 @@ const opts = (timeoutMs: number) => ({
   onTimeout: () => new Error('deadline fired'),
 });
 
-/** Run `work` under a deadline of `timeoutMs`, advancing fake time to the end. */
 async function underDeadline<T>(
   timeoutMs: number,
   work: () => Promise<T>,
@@ -90,13 +83,10 @@ describe('provider loops under --resource-timeout (#8837)', () => {
         name: 'InvalidInstanceID.NotFound',
       });
     });
-    // Reads at 0 s, 1 s and 3 s (backoff 1 s, 2 s, 4 s); the 4 s backoff
-    // after the 3 s read ends at the 5 s deadline and throws.
     const { inner, outer } = await underDeadline(5_000, () =>
       provider.whileLaunchedInstanceNotVisible('Instance', 'i-1', call)
     );
     await expect(outer).rejects.toThrow('deadline fired');
-    // The stopped retry reports the refusal it was retrying, never "gone".
     const error = await inner.catch((e: unknown) => e);
     expect((error as Error).name).toBe('InvalidInstanceID.NotFound');
     expect(isMarkedNotGone(error)).toBe(true);
@@ -129,7 +119,6 @@ describe('provider loops under --resource-timeout (#8837)', () => {
       }
     });
     await expect(inner).rejects.toBeInstanceOf(ResourceDeadlineStoppedError);
-    // Sends at 0, 5 and 10 s; the wait after 10 s throws at the 12 s deadline.
     expect(resends).toHaveBeenCalledTimes(3);
   });
 
@@ -153,16 +142,12 @@ describe('provider loops under --resource-timeout (#8837)', () => {
       }
     );
     await expect(outer).rejects.toThrow('deadline fired');
-    // Before #8837 the waiter polled its own 15 minutes and the swallowing
-    // catch then reported the delete done.
     const error = await inner.then(
       () => 'resolved',
       (e: unknown) => e
     );
     expect(error).not.toBe('resolved');
     expect(isMarkedNotGone(error)).toBe(true);
-    // `underDeadline` ran an hour of fake time, far past the waiter's own
-    // 15-minute budget: nothing was described after the deadline fired.
     expect(describesAtFire).toBeGreaterThan(0);
     expect(describeCount()).toBe(describesAtFire);
   });
@@ -174,8 +159,6 @@ describe('provider loops under --resource-timeout (#8837)', () => {
     const { inner } = await underDeadline(1_500, () => withGuardReadRetry(read, 'probe'));
     const error = await inner.catch((e: unknown) => e);
     expect((error as Error).name).toBe('ThrottlingException');
-    // withRetry's first backoff is 1 s, the second 2 s: the deadline at 1.5 s
-    // stops it before a third read.
     expect(read.mock.calls.length).toBeLessThanOrEqual(2);
   });
 });
@@ -199,7 +182,6 @@ describe('cleanups that must finish past --resource-timeout (#8837)', () => {
   it('the --remove-protection compensation restore finishes its retries after the deadline fired', async () => {
     const writes = vi.fn();
     const { inner, outer } = await underDeadline(2_000, async () => {
-      // The delete's own wait, stopped at the deadline:
       const stopped = await deadlineSleep(60_000).then(
         () => undefined,
         (e: unknown) => e
@@ -211,7 +193,6 @@ describe('cleanups that must finish past --resource-timeout (#8837)', () => {
         physicalId: 'db-1',
         logger: providerLogger as never,
         site,
-        // A re-enable that waits out two busy refusals, 10 s apart.
         reEnable: async () => {
           for (let attempt = 1; attempt <= 3; attempt++) {
             writes();

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
 
 import {
+  isInterruptWatchSigintListener,
   InterruptedWaitError,
   beginCommandInterruptScope,
   disarmInterruptWatchForTests,
@@ -22,7 +23,7 @@ let forcedQuits: number[] = [];
 
 function fireSigint(exclude: readonly unknown[]): void {
   for (const listener of process.listeners('SIGINT')) {
-    if (exclude.includes(listener)) continue;
+    if (exclude.includes(listener) && !isInterruptWatchSigintListener(listener)) continue;
     (listener as unknown as () => void)();
   }
 }
@@ -43,6 +44,20 @@ describe('interrupt watch — arming (issue #2053 review item 4)', () => {
     disarmInterruptWatchForTests();
     delete interruptWatchTestSeam.commandOwnsInterrupts;
     delete interruptWatchTestSeam.forceQuit;
+  });
+
+  it('latches a Ctrl-C that arrives after the scope opens but before any wait starts', () => {
+    beginCommandInterruptScope();
+    removeCommandHandler = installCommandHandler();
+    fireSigint([]);
+    const watch = startInterruptWatch('first wait of the run');
+    try {
+      expect(watch.isInterrupted()).toBe(true);
+      expect(forcedQuits).toEqual([]);
+    } finally {
+      watch.dispose();
+      endCommandInterruptScope();
+    }
   });
 
   it('does NOT arm outside a command scope — default terminate must survive', () => {

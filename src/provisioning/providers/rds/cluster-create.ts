@@ -354,7 +354,6 @@ export async function createDBCluster(
     } catch (innerError) {
       let ownWriter = false;
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         await continueAfterDeadline(async () => {
           if (wantsDeletionProtection) {
             try {

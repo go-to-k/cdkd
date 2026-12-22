@@ -91,64 +91,27 @@ export class ASGProvider implements ResourceProvider {
   ec2Client?: EC2Client;
   readonly providerRegion = ambientRegion();
   logger: ConsoleLogger = getLogger().child('ASGProvider');
-  /** `--remove-protection` flips per group, kept across `delete()` re-entry (#2204). */
   readonly protectionFlips = new ProtectionFlipRegistry();
-  /**
-   * go-to-k/cdkd#6437: the instance refresh this process last started per
-   * group, so a rollback revert cancels only a refresh cdkd itself started.
-   */
   readonly startedRefreshes = new Map<string, string>();
-  /**
-   * The `DeletionProtection` level each flip record's flip removed. Keyed by
-   * the RECORD, not the group, so it lives and dies with it: the registry
-   * hands a re-entered `delete()` the same record (and so this level), and a
-   * released or aged-out record takes its level with it.
-   */
   readonly removedProtection = new WeakMap<ProtectionFlipRecord, string>();
-  /**
-   * `--remove-protection` flips of `DisableApiTermination` on the instances a
-   * group launched (issues #796 / #2204), one record per INSTANCE, so each
-   * latches across `delete()` re-entry like the group's own record, and a
-   * failed re-enable keeps its record for a later delete to retry.
-   */
   readonly instanceProtectionFlips = new ProtectionFlipRegistry();
   /**
-   * The instances whose flip records each GROUP record's attempts acquired,
-   * keyed by that record for the reason {@link removedProtection} is: a
-   * terminal failure on a re-entered attempt must still restore an instance
-   * an EARLIER attempt flipped, even when the later describe no longer lists
-   * it.
+   * Keyed by the group's flip record so a re-entered attempt can still restore instances an
+   * earlier attempt flipped.
    */
   readonly groupInstanceFlips = new WeakMap<
     ProtectionFlipRecord,
     Map<string, ProtectionFlipRecord>
   >();
 
-  /**
-   * Issue #1160: the reset `UpdateAutoScalingGroup` is sent for a property the
-   * template REMOVED (models_0.d.ts = the AWS SDK command/model doc).
-   */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     [
       'AWS::AutoScaling::AutoScalingGroup',
       new Map<string, unknown>([
-        // go-to-k/cdkd#5004 and #1160 (real CloudFormation A/Bs, us-east-1):
-        // CloudFormation RESETS five members on removal, so cdkd resets them
-        // too: the three below, plus MaxInstanceLifetime and
-        // AvailabilityZoneImpairmentPolicy, which `update()` resets locally. The
-        // other nine members of this type (HealthCheckType,
-        // HealthCheckGracePeriod, Cooldown, TerminationPolicies,
-        // NewInstancesProtectedFromScaleIn, CapacityRebalance,
-        // DesiredCapacityType, DefaultInstanceWarmup, DeletionProtection) are
-        // KEPT at their live value by CloudFormation, so they are deliberately
-        // absent from this table and from the local clears in `update()`.
-        // SDK doc: "To clear a previously set value, specify a value of -1."
+        // CloudFormation resets only five members on removal (two in update()); the rest keep
+        // their live value, so never add them here.
         ['InstanceMaintenancePolicy', { MinHealthyPercentage: -1, MaxHealthyPercentage: -1 }],
-        // SDK doc: "default - Auto Scaling uses the Capacity Reservation
-        // preference from your launch template or an open Capacity
-        // Reservation." — the behavior of a group that never set the field.
         ['CapacityReservationSpecification', { CapacityReservationPreference: 'default' }],
-        // SDK doc: "The default is balanced-best-effort."
         ['AvailabilityZoneDistribution', { CapacityDistributionStrategy: 'balanced-best-effort' }],
       ]),
     ],
@@ -244,7 +207,6 @@ export class ASGProvider implements ResourceProvider {
     return getEc2Client.call(this);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -383,7 +345,6 @@ export class ASGProvider implements ResourceProvider {
     return getAttribute.call(this, physicalId, _resourceType, attributeName, logicalId);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return AUTO_SCALING_GROUP_READBACK_KEYS;
   }
@@ -420,10 +381,7 @@ export class ASGProvider implements ResourceProvider {
   removeInstanceTerminationProtection(
     groupName: string,
     logicalId: string,
-    // AWS's describe error can echo the group name, which may be a resolved
-    // secret on the create path.
     maskSecrets: SecretMasker,
-    // Instances already flipped by an earlier pass of the same retire.
     alreadyFlipped: Set<string>
   ): Promise<void> {
     return removeInstanceTerminationProtection.call(
@@ -460,7 +418,6 @@ export class ASGProvider implements ResourceProvider {
 
   fetchArn(
     groupName: string,
-    // The create path passes its masker: the name may be a resolved secret.
     maskSecrets: SecretMasker = (text) => text
   ): Promise<string | undefined> {
     return fetchArn.call(this, groupName, maskSecrets);
@@ -470,10 +427,6 @@ export class ASGProvider implements ResourceProvider {
     return isNotFoundError.call(this, error);
   }
 
-  /**
-   * go-to-k/cdkd#7977: an exact-name `DescribeAutoScalingGroups` listing no
-   * group. A group whose delete is in progress still exists.
-   */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -517,7 +470,6 @@ export class ASGProvider implements ResourceProvider {
   ): Promise<{
     next: Record<ListKind, unknown[]>;
     prev: Record<ListKind, unknown[]>;
-    /** Live entries an unreadable record hid, left attached on purpose. */
     retained: Record<AttachmentKind, string[]>;
   }> {
     return readUpdateLists.call(this, logicalId, physicalId, resourceType, desired, recorded);
@@ -553,11 +505,8 @@ export class ASGProvider implements ResourceProvider {
     nextArns: string[],
     prevArns: string[],
     maskSecrets?: SecretMasker,
-    // Live target groups a secret-derived record hid, which this update leaves
-    // attached: the convergence poll must expect them too (go-to-k/cdkd#3948).
     retainedArns: string[] = [],
     movedIn: TrafficSourceEntry[] = [],
-    // Target groups the TrafficSources step owns, either side of the poll.
     eitherArns: string[] = []
   ): Promise<void> {
     return applyTargetGroupArnsDiff.call(
@@ -575,29 +524,12 @@ export class ASGProvider implements ResourceProvider {
   private static readonly TG_CONVERGENCE_TIMEOUT_MS = 30_000;
   private static readonly TG_CONVERGENCE_POLL_INTERVAL_MS = 1_000;
 
-  /**
-   * `maskSecrets` is the caller's secret masker (issue #1932 item 3, adopted
-   * here by issue #1997), threaded from `UpdateContext` via
-   * `applyTargetGroupArnsDiff`. `expected` is built from the RESOLVED
-   * `TargetGroupARNs` bag, so a `{{resolve:secretsmanager:...}}` scalar in it is
-   * already plaintext by the time this method names it. It defaults to IDENTITY
-   * so every existing caller and unit test keeps working unchanged.
-   */
   async waitForTargetGroupArnsConvergence(
     physicalId: string,
     expected: Set<string>,
     maskSecrets: SecretMasker = (text) => text,
-    // Listed or not, both converge (go-to-k/cdkd#8837): target groups the
-    // later TrafficSources step attaches or detaches.
     either: ReadonlySet<string> = new Set()
   ): Promise<void> {
-    // ONE masked sink per level for every line in this method (issue #1997),
-    // rather than a `maskSecrets(...)` at each call: a line added later is
-    // masked by construction instead of by the author remembering. Each is the
-    // OUTER of two layers — a finished message is always longer than the value
-    // inside it, so it can only reach `maskSecretsInText`'s SUBSTRING arm, which
-    // ignores needles below `MIN_NEEDLE_LENGTH` (4); the per-ARN mask below is
-    // the inner layer, reaching the WHOLE-VALUE arm at any length.
     const warn = (message: string): void => this.logger.warn(maskSecrets(message));
     const debug = (message: string): void => this.logger.debug(maskSecrets(message));
     const deadlineMs = Date.now() + ASGProvider.TG_CONVERGENCE_TIMEOUT_MS;
@@ -609,11 +541,7 @@ export class ASGProvider implements ResourceProvider {
           new DescribeAutoScalingGroupsCommand({ AutoScalingGroupNames: [physicalId] })
         );
       } catch (err) {
-        // Transient throttle / network blip during the 30s window must
-        // not throw out of applyTargetGroupArnsDiff — the Attach/Detach
-        // already succeeded, and propagating would fail the whole
-        // update path. Log + retry; the loop will fall through to the
-        // timeout-warn path if the API is genuinely down.
+        // A transient poll error must not fail the update: the Attach/Detach already succeeded.
         debug(
           `applyTargetGroupArnsDiff convergence poll: transient error, retrying — ${
             describeAwsFailure(err).detail
@@ -632,19 +560,7 @@ export class ASGProvider implements ResourceProvider {
       }
       await deadlineSleep(ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS);
     }
-    // Timeout — surface as a warning rather than failure so the caller
-    // still sees the SDK-side success; drift can re-report if the
-    // propagation is still stuck. Includes observed vs expected so
-    // post-mortem doesn't need a re-deploy.
-    // Sort both sides before stringify for visual symmetry — expected
-    // comes from the caller's insertion order, observed from AWS-side
-    // order; eyeballing the diff in logs is easier when both are sorted.
-    //
-    // Each ARN is masked INDIVIDUALLY before being stringified (issue #1997):
-    // `JSON.stringify` escapes `"` / `\` / newlines, so a secret carrying any of
-    // them no longer OCCURS in the finished line and the outer sink alone would
-    // miss it. The observed side is masked too — it comes back from AWS, but a
-    // resolved secret sent by an earlier deploy is exactly what AWS echoes.
+    // Mask each ARN before JSON.stringify: escaping can hide a secret from the whole-line mask.
     const expectedSorted = [...expected].sort().map((a) => maskSecrets(a));
     const observedSorted = [...lastObserved].sort().map((a) => maskSecrets(a));
     warn(
@@ -677,7 +593,6 @@ export class ASGProvider implements ResourceProvider {
   }
 }
 
-/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
 const AUTO_SCALING_GROUP_READBACK_KEYS = [
   'AutoScalingGroupName',
   'AvailabilityZoneDistribution',

@@ -89,8 +89,8 @@ export function isNotFoundError(this: RDSProvider, error: unknown, faultName: st
 }
 
 /**
- * Thrown messages are persisted, so AWS text (ARNs) stays out of them; `build` runs twice and must
- * thread `error` as `cause`.
+ * Thrown messages are persisted, so AWS text (ARNs) stays out; `build` runs twice and must thread
+ * `error` as `cause`.
  */
 export function wrapCaughtError(
   this: RDSProvider,
@@ -268,8 +268,6 @@ export async function sendHttpEndpointChange(
   enable: boolean
 ): Promise<void> {
   let delay = 5_000;
-  // go-to-k/cdkd#8837: the busy refusal being retried, which a stop at the
-  // deadline reports (in the wait or right before the resend).
   let lastRefusal: unknown;
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -366,8 +364,6 @@ async function sendReplicationCall<T>(
   region: string,
   call: (client: RDSClient) => Promise<T>
 ): Promise<T> {
-  // go-to-k/cdkd#8837: an `available` read past the deadline sends nothing
-  // more; the busy refusal being waited out is what the stop reports.
   let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
     throwIfDeadlineExpired(lastRefusal);
@@ -519,10 +515,8 @@ export async function applyBackupReplication(
     await startReplication();
     return started();
   }
-  // go-to-k/cdkd#8837: the instance replicates nowhere between the stop and
-  // the start (a region move or a same-region retention or key change), so
-  // once a stop went out, its settle wait and the start run to their end;
-  // the wait confirming the start is the swap's caller's.
+  // Nothing replicates between stop and start, so once a stop is sent, its settle wait and the
+  // start must run to the end.
   await runSwap({
     what: `automated backup replication change of ${logicalId}`,
     first: stopAll,

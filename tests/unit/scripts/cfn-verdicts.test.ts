@@ -169,10 +169,6 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'The CreateChangeSet capability requirement and a placeholder warning are API requirements, not a refusal of a measured input.',
   },
-  'src/deployment/intrinsic-resolver/getatt-construct-core.ts': {
-    hits: 1,
-    reason: 'An Fn::GetAtt of an attribute the schema does not define is template-language semantics.',
-  },
   'src/local/ecs-task-resolver/container.ts': {
     hits: 2,
     reason: 'A cross-stack Fn::GetAtt / Fn::Sub is template-language semantics.',
@@ -217,10 +213,6 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'Custom-named replacement is template semantics.',
   },
-  'src/provisioning/providers/apigateway/stage-referent-detach.ts': {
-    hits: 1,
-    reason: 'Describes what CloudFormation cleanup does; cdkd succeeds by detaching.',
-  },
   'src/provisioning/providers/apigatewayv2/integration.ts': {
     hits: 1,
     reason: 'The API refuses a service integration without its subtype; a service requirement.',
@@ -229,21 +221,13 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'UpdatePolicy semantics (two instance-refresh policies declared together).',
   },
-  'src/provisioning/providers/dynamodb-globaltable/update-indexes.ts': {
-    hits: 1,
-    reason: 'DynamoDB cannot modify an existing index KeySchema or Projection; a service limit.',
-  },
   'src/provisioning/providers/dynamodb-globaltable/update-plan.ts': {
     hits: 1,
     reason: 'DynamoDB itself refuses replica updates without an auto-scaled write side; a service limit.',
   },
   'src/provisioning/providers/dynamodb-globaltable/update-replicas.ts': {
-    hits: 2,
-    reason: 'Points at the refusal in update-plan.ts and warns on a replay; no refusal here.',
-  },
-  'src/provisioning/providers/dynamodb-table/read-current-state.ts': {
     hits: 1,
-    reason: 'Explains why a disabled TTL read is omitted; no refusal.',
+    reason: 'Points at the refusal in update-plan.ts and warns on a replay; no refusal here.',
   },
   'src/provisioning/providers/ec2/security-group.ts': {
     hits: 1,

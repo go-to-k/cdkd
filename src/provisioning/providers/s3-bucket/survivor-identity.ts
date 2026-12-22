@@ -12,8 +12,8 @@ import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 const UNKNOWN: SurvivorIdentityRead = { kind: 'unknown' };
 
 /**
- * A bucket that exists (location answer or AccessDenied) but is absent from this account's
- * ListBuckets is foreign. CreationDate can move on writes.
+ * A bucket that exists (location answer or AccessDenied) but is absent from ListBuckets is
+ * foreign. CreationDate can move on writes.
  */
 export async function replacedSurvivorIdentity(
   this: S3BucketProvider,

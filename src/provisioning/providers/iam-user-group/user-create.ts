@@ -265,7 +265,6 @@ export async function createUser(
     } catch (innerError) {
       if (!adopted) {
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
             await this.removeUserFromAllGroups(userName, log);
             await this.detachAllUserPolicies(userName, log);

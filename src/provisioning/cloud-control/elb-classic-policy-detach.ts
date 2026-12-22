@@ -10,8 +10,8 @@ import {
 } from '../../deployment/resource-deadline.js';
 
 /**
- * ELB refuses deleting an attached policy (409) and Cloud Control cannot detach: its read model
- * shows InstancePorts as []. So detach via the ELB API first.
+ * ELB refuses deleting an attached policy and Cloud Control cannot detach (read model shows
+ * InstancePorts []), so detach via ELB first.
  */
 export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 
@@ -186,8 +186,8 @@ export function stickinessPoliciesToDelete(
 }
 
 /**
- * The handler re-creates every Policies entry differing from its read model, whose port lists are
- * always [].
+ * The handler re-creates every Policies entry that differs from its read model, whose port lists
+ * are always [].
  */
 export function recreatedPolicies(
   previous: Bag,
@@ -209,8 +209,8 @@ export function recreatedPolicies(
 }
 
 /**
- * On a drift revert, never detach a backend policy that is still declared but has no ports: the
- * handler would not re-attach it.
+ * On a drift revert, never detach a still-declared backend policy that has no ports: the handler
+ * would not re-attach it.
  */
 export function planClassicElbDetaches(
   previous: Bag,
@@ -282,8 +282,8 @@ function isDefaultSslPolicy(entry: unknown): boolean {
 }
 
 /**
- * The handler deletes live policies the patched model lacks, so re-state undeclared ones verbatim.
- * A drift revert still drops out-of-band policies.
+ * The handler deletes live policies missing from the patched model, so re-state undeclared ones
+ * verbatim (not on a drift revert).
  */
 export function keepUndeclaredLivePolicies(
   patch: readonly PatchOp[],
@@ -338,8 +338,8 @@ export function keepUndeclaredLivePolicies(
 const STICKINESS_KEYS = ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'] as const;
 
 /**
- * Re-stated entries must keep the read model's empty port lists: the handler compares verbatim and
- * would delete an attached policy (409).
+ * Re-stated entries keep empty port lists: the handler compares verbatim and would delete an
+ * attached policy (409).
  */
 export function markPolicyListsRestated(patch: readonly PatchOp[]): void {
   for (const op of patch) {
@@ -404,8 +404,8 @@ export function sslPoliciesSpelledAsReadModel(
 }
 
 /**
- * CreateLoadBalancerPolicy rejects Reference-Security-Policy with other attributes; send it alone
- * only when the others equal its expansion exactly.
+ * CreateLoadBalancerPolicy rejects Reference-Security-Policy with other attributes: send it alone
+ * only if they match its expansion.
  */
 export function respellSslPolicies(
   patch: readonly PatchOp[],
@@ -576,17 +576,12 @@ export interface ClassicElbDetachInput {
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
-  /** Called once AWS took each detach or delete (go-to-k/cdkd#8837). */
   onWrite?: (() => void) | undefined;
 }
 
 export interface ClassicElbUpdateFinish {
   plan: ClassicElbDetach[];
   reattach(): Promise<void>;
-  /**
-   * Put back what the detaches took off, but a deleted policy (warned): for
-   * an update that was never sent (go-to-k/cdkd#8837).
-   */
   restoreDetached(): Promise<void>;
   destroy(): void;
 }
@@ -630,7 +625,7 @@ export async function prepareClassicElbUpdate(
     markPolicyListsRestated(patch);
     return model;
   };
-  // Read before any write, so a still-throttled read refuses the update with nothing changed.
+  // Read before any write, so a throttled read refuses the update with nothing changed.
   if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
     await liveModel.readRequired(purpose);
   }
@@ -643,19 +638,15 @@ export async function prepareClassicElbUpdate(
     kind: 'backend' | 'listener';
     port: string;
     names: string[];
-    /** What the detach left attached. */
     keep: string[];
   }> = [];
   const gone = new Set<string>();
   const finish: ClassicElbUpdateFinish = {
     plan: [],
-    // Puts back what prepare detached when the update never went out; it
-    // finishes past the per-resource deadline (go-to-k/cdkd#8837).
     restoreDetached: () =>
       continueAfterDeadline(async () => {
         for (const { kind, port, names, keep } of done.reverse()) {
           const back = names.filter((name) => !gone.has(name));
-          // Nothing to put back when only deleted policies were taken off.
           if (back.length === keep.length && back.every((name, i) => name === keep[i])) continue;
           if (kind === 'backend') await client.setBackend(physicalId, port, back);
           else await client.setListener(physicalId, port, back);
@@ -665,8 +656,6 @@ export async function prepareClassicElbUpdate(
           `${logicalId}: the update did not apply after cdkd deleted Classic ELB stickiness ${gone.size === 1 ? 'policy' : 'policies'} ${[...gone].join(', ')}; re-run the deploy to create ${gone.size === 1 ? 'it' : 'them'} again`
         );
       }),
-    // A restore of what the update took off: it finishes past the
-    // per-resource deadline (go-to-k/cdkd#8837).
     reattach: () =>
       continueAfterDeadline(async () => {
         const after = await client.describe(physicalId);
@@ -688,9 +677,8 @@ export async function prepareClassicElbUpdate(
     const options = { desiredFromAwsReadback: input.desiredFromAwsReadback };
     finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
     const deleted = stickinessPoliciesToDelete(previousProperties, properties, live, options);
-    // The deadline is checked once, before the first write: a stop between
-    // two detaches would leave some taken off and the update unsent, with
-    // nothing re-attaching them (go-to-k/cdkd#8837).
+    // Check the deadline only before the first write: stopping between detaches would leave them
+    // off with nothing re-attaching.
     if (finish.plan.length > 0 || deleted.length > 0) throwIfDeadlineExpired();
     await continueAfterDeadline(async () => {
       for (const step of finish.plan) {
@@ -721,7 +709,6 @@ export async function prepareClassicElbUpdate(
     if (model !== undefined) await respellReadModelSslPolicies(input, model, client);
     return finish;
   } catch (error) {
-    // go-to-k/cdkd#8837: the update is not sent; put back what went out.
     if (done.length > 0 || gone.size > 0) {
       await finish
         .restoreDetached()

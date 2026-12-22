@@ -229,7 +229,6 @@ export async function createTargetGroup(
           );
         }
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
             await this.getClient().send(new DeleteTargetGroupCommand({ TargetGroupArn: tgArn }));
             retractCreatedResource(logicalId, resourceType, tgArn);
@@ -293,8 +292,8 @@ export async function updateTargetGroup(
   this.logger.debug(`Updating TargetGroup ${logicalId}: ${maskSecrets(physicalId)}`);
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
-  // TargetControlPort has no modify API and the schema omits it as createOnly, so replace. An
-  // absent QuicCid flag means false, except on a readback.
+  // TargetControlPort has no modify API (schema omits createOnly), so replace. An absent QuicCid
+  // flag means false, except on a readback.
   const immutableChanged = (key: string, coerce: boolean | 'boolean'): boolean => {
     const next = properties[key];
     const prev = previousProperties[key];
@@ -344,8 +343,8 @@ export async function updateTargetGroup(
         ? rawMatcher
         : undefined;
 
-    // CloudFormation retains removed health-check fields except `HealthCheckPort`, which resets to
-    // `traffic-port`.
+    // CloudFormation retains removed health-check fields, except `HealthCheckPort`, which resets
+    // to `traffic-port`.
     const healthCheckPort = clearOnUpdateRemoval(
       properties['HealthCheckPort'] as string | undefined,
       previousProperties['HealthCheckPort'] as string | undefined,
@@ -411,8 +410,8 @@ export async function updateTargetGroup(
     const newTargetKeys = new Set(newTargets.map(targetKey));
     const targetsToRegister = newTargets.filter((t) => !oldTargetKeys.has(targetKey(t)));
     const targetsToDeregister = oldTargets.filter((t) => !newTargetKeys.has(targetKey(t)));
-    // A QuicServerId change must deregister first (AWS refuses otherwise), except a change to no
-    // server id.
+    // AWS refuses a QuicServerId change unless deregistered first, except a change to no server
+    // id.
     const baseKey = (t: TargetDescription) =>
       JSON.stringify([t.Id, t.Port ?? null, t.AvailabilityZone ?? null]);
     const quicRegisterBaseKeys = new Set(
@@ -450,10 +449,8 @@ export async function updateTargetGroup(
       throwIfDeadlineExpired();
       await register(targetsToRegister);
     } else {
-      // go-to-k/cdkd#8837: the early deregister and the register of the same
-      // targets under their new QuicServerId run as one swap; a failed
-      // register puts the targets back. The other new targets are ordinary
-      // forward work after it.
+      // The early deregister and re-register under a new QuicServerId run as one swap: a failed
+      // register restores the targets.
       const swappedBaseKeys = new Set(deregisterFirst.map(baseKey));
       const reRegistered = targetsToRegister.filter((t) => swappedBaseKeys.has(baseKey(t)));
       await runSwap({

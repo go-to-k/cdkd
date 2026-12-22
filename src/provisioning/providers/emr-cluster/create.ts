@@ -277,7 +277,6 @@ export async function create(
     let survivorId: string | undefined;
     if (clusterId !== undefined) {
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         const clusterIdNow = clusterId;
         await continueAfterDeadline(async () => {
           await this.getClient().send(
