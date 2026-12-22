@@ -24,6 +24,7 @@ export interface CcReadBackDefault {
    * value the template is changing to.
    */
   readonly pruneWhateverLive?: true;
+  readonly revertOnly?: true;
   readonly revertRefusedUnless?: {
     readonly path: readonly string[];
     readonly supporting: readonly unknown[];
@@ -54,16 +55,24 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
     },
   ],
   'AWS::CloudFront::ResponseHeadersPolicy': [
-    'ContentSecurityPolicy',
-    'ContentTypeOptions',
-    'ReferrerPolicy',
-    'StrictTransportSecurity',
-    'XSSProtection',
-  ].map((member) => ({
-    path: ['ResponseHeadersPolicyConfig', 'SecurityHeadersConfig', member],
-    value: {},
-    pruneWhateverLive: true as const,
-  })),
+    ...[
+      'ContentSecurityPolicy',
+      'ContentTypeOptions',
+      'ReferrerPolicy',
+      'StrictTransportSecurity',
+      'XSSProtection',
+    ].map((member) => ({
+      path: ['ResponseHeadersPolicyConfig', 'SecurityHeadersConfig', member],
+      value: {},
+      pruneWhateverLive: true as const,
+    })),
+    {
+      path: ['ResponseHeadersPolicyConfig', 'SecurityHeadersConfig', 'FrameOptions'],
+      value: {},
+      pruneWhateverLive: true,
+      revertOnly: true,
+    },
+  ],
   'AWS::Batch::JobDefinition': [
     { path: ['ContainerProperties', 'FargatePlatformConfiguration'], anyValueWhenUndeclared: true },
     {
@@ -303,6 +312,7 @@ export function withCcReadBackDefaultRemovals(
   const extra: JsonPatchOp[] = [];
   for (const listed of defaults) {
     if (!appliesToPatch(listed, patch, desired)) continue;
+    if (listed.revertOnly && !desiredFromAwsReadback) continue;
     const condition = listed.onlyWhen;
     if (condition) {
       requestModel ??= appliedModel(liveModel, patch);
@@ -360,7 +370,14 @@ export function withCcReadBackDefaultRemovals(
         out = out.map((o, i) => (i === ancestor ? pruned : o));
         continue;
       }
-      if (out.some((op) => op.path === pointer || op.path.startsWith(`${pointer}/`))) continue;
+      if (out.some((op) => op.path === pointer || op.path.startsWith(`${pointer}/`))) {
+        // A patch emptying the member member-by-member lands on the refused placeholder.
+        if (!desiredFromAwsReadback || !entry.pruneWhateverLive || arrayPlaceholder) continue;
+        if (!isDeepStrictEqual(valueAt(appliedModel(liveModel, out), path), entry.value)) continue;
+        out = out.filter((op) => op.path !== pointer && !op.path.startsWith(`${pointer}/`));
+        if (valueAt(liveModel, path) !== ABSENT) extra.push({ op: 'remove', path: pointer });
+        continue;
+      }
       const live = valueAt(liveModel, path);
       if (live === ABSENT) continue;
       if (!entry.anyValueWhenUndeclared && !isDeepStrictEqual(live, entry.value)) continue;

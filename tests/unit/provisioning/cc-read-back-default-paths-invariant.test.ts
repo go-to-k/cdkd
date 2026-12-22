@@ -342,6 +342,7 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
         withCcReadBackDefaultRemovals(type, patch, { [OTHER]: 'new' }, live)
       );
       for (const e of entries) {
+        if (e.revertOnly === true) continue;
         // A revert-only entry (no value, no anyValueWhenUndeclared) is sent on
         // a deploy by design: the template's replace decides it.
         if (e.value === undefined && !e.anyValueWhenUndeclared) continue;

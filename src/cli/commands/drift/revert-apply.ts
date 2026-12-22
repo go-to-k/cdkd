@@ -396,8 +396,14 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       resourceType: outcome.resourceType,
       paths: verifiedPaths,
       driftedBefore: outcome.changes.map((change) => change.path),
-      ...((updateResult?.withheld !== undefined || offFeatureDropped.length > 0) && {
-        withheld: [...(updateResult?.withheld ?? []), ...offFeatureWithheld(offFeatureDropped)],
+      ...((updateResult?.withheld !== undefined ||
+        offFeatureDropped.length > 0 ||
+        (args.nestedWithheld?.length ?? 0) > 0) && {
+        withheld: [
+          ...(updateResult?.withheld ?? []),
+          ...offFeatureWithheld(offFeatureDropped),
+          ...(args.nestedWithheld ?? []),
+        ],
       }),
       differsFromSent: (live) =>
         sentDiffPaths(

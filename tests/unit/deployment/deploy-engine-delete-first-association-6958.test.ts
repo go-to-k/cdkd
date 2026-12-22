@@ -329,6 +329,11 @@ describe('a gateway attachment or a route table association is replaced delete-f
       });
       // Nothing left for the cleanup phase: the old link went first.
       expect(vi.mocked(provider.delete)).toHaveBeenCalledTimes(1);
+      // go-to-k/cdkd#8920: only a type its parent can hold inline says what is created next.
+      const { recreatedAs } = vi.mocked(provider.delete).mock.calls[0]![4]!;
+      expect(recreatedAs).toEqual(
+        name === 'eip' ? { [shape.holder]: 'h-1', [shape.moved]: 'b' } : undefined
+      );
       expect(
         printed.info.some((l) =>
           l.includes(`${shape.type} allows one link at a time — deleting old Link (link-a) before creating its replacement`)
@@ -424,6 +429,38 @@ describe('a gateway attachment or a route table association is replaced delete-f
     expect(record.properties).toEqual({ [shape.holder]: 'h-1', [shape.moved]: 'a' });
     expect(vi.mocked(provider.create).mock.calls[1]?.[3]).toMatchObject({ replayingState: true });
   });
+
+  it.each([false, true])(
+    'an old link handed over to its parent is re-adopted, not re-created (go-to-k/cdkd#8920, new create refused: %s)',
+    async (refused) => {
+      shape = SHAPES['eip']!;
+      live = new Map([['link-a', { [shape.holder]: 'h-1', [shape.moved]: 'a' }]]);
+      provider.delete = vi.fn(async (_logicalId: string, physicalId: string) => {
+        order.push(`delete ${physicalId}`);
+        if (physicalId === 'link-a') return { outcome: 'deleted' as const, handedOver: true as const };
+        live.delete(physicalId);
+        return undefined;
+      });
+      provider.create = vi.fn(async () => {
+        order.push('create link-b');
+        if (refused) throw new Error('InvalidParameterValue: the create was refused');
+        live.set('link-b', {});
+        return { physicalId: 'link-b', attributes: {} };
+      });
+      routeFails = true;
+      const error = await deploy({ engine: makeEngine({ noRollback: false }) }).catch((e: Error) => e);
+
+      expect(order).toEqual(
+        refused
+          ? ['delete link-a', 'create link-b']
+          : ['delete link-a', 'create link-b', 'update route-1', 'delete link-b']
+      );
+      expect([...live.keys()]).toEqual(['link-a']);
+      expect(saved.at(-1)!.resources['Link']).toMatchObject({ physicalId: 'link-a' });
+      expect(printed.info.join()).not.toContain('Old resource deleted');
+      if (refused) expect(String((error as Error).cause)).not.toContain('already deleted');
+    }
+  );
 
   it.each(['association', 'eip'])(
     'a refused re-create of an %s is rolled back the same way',
