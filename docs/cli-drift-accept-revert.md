@@ -315,6 +315,7 @@ a member the update leaves out, so removing it is not enough:
 - Where only its own API call clears it, the revert makes that call. For
   example, cdkd deletes an HTTP API route's settings and sends the recorded
   ones. The route uses the stage's default settings between the two calls.
+  If the second call fails, cdkd names the route: run `cdkd drift --revert` again.
 - Where AWS cannot clear it in place, or only with a call that disrupts the
   resource or that cdkd does not make, cdkd leaves the member as it is, reverts
   the rest of the resource, and reports `withheld by cdkd` with the reason.

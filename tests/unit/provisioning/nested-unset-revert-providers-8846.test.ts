@@ -252,9 +252,12 @@ describe('AWS::AutoScaling::AutoScalingGroup MixedInstancesPolicy (go-to-k/cdkd#
       { LaunchTemplateName: 'c', Version: '1' }
     );
     expect(inputOf('UpdateAutoScalingGroupCommand')?.['MixedInstancesPolicy']).toEqual(sent);
-    expect(mixedInstancesPolicyFromReadback(desired, at(b, a))).toMatchObject({
-      LaunchTemplate: { LaunchTemplateSpecification: { LaunchTemplateId: 'lt-a' } },
-    });
+    expect(mixedInstancesPolicyFromReadback(desired, at(b, a))).toEqual(
+      at(
+        { LaunchTemplateId: 'lt-a', Version: '1' },
+        { LaunchTemplateId: 'lt-b', Version: '1' }
+      )
+    );
   });
 
   it('sends the name where the template names another launch template than the live id', () => {

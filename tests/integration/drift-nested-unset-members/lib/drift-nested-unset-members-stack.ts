@@ -85,6 +85,7 @@ export class DriftNestedUnsetMembersStack extends cdk.Stack {
       accessLogSetting: {
         destinationArn: cdk.Fn.select(0, cdk.Fn.split(':*', accessLog.logGroupArn)),
       },
+      variables: { first: 'a', second: 'b' },
     });
 
     const vpc = new ec2.Vpc(this, 'Vpc', {

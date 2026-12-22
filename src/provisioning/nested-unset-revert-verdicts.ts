@@ -75,9 +75,10 @@ export function nestedUnsetVerdictsFor(
  * provider cannot see the template, so a declared member must stay in that bag.
  */
 export const PROVIDER_CLEARED_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
-  'AWS::ApiGateway::Stage': ['AccessLogSetting'],
-  'AWS::ApiGatewayV2::Integration': ['RequestTemplates', 'ResponseParameters'],
-  'AWS::ApiGatewayV2::Stage': ['RouteSettings'],
+  'AWS::ApiGateway::Stage': ['AccessLogSetting', 'Variables'],
+  'AWS::ApiGatewayV2::Integration': ['RequestParameters', 'RequestTemplates', 'ResponseParameters'],
+  'AWS::ApiGatewayV2::Route': ['RequestModels', 'RequestParameters'],
+  'AWS::ApiGatewayV2::Stage': ['RouteSettings', 'StageVariables'],
 };
 
 type Rows = Readonly<Record<string, NestedUnsetVerdict>>;
@@ -174,7 +175,7 @@ const HOOK_NEEDS_RECREATE =
   'launched in between would skip the hook. Run the two calls yourself to clear it.';
 
 const FSX_BACKUPS_ON =
-  'Clearing it turns automatic backups off, and FSx then deletes every automatic backup it took. ' +
+  'Clearing it turns automatic backups off, and FSx may then delete the ones it took. ' +
   'To accept that, set AutomaticBackupRetentionDays to 0 in the template.';
 
 const ATHENA_REMOVE = (flag: string): string =>

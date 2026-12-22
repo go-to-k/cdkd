@@ -17,7 +17,7 @@ import type {
 } from '../../../src/cli/commands/drift/revert.js';
 import { revertDriftedOutcome } from '../../../src/cli/commands/drift/revert-outcome.js';
 import { DriftSecretResolvers } from '../../../src/cli/commands/drift/secret-resolution.js';
-import { NESTED_UNSET_REVERT_VERDICTS } from '../../../src/provisioning/nested-unset-revert-verdicts.js';
+import { NESTED_UNSET_REVERT_VERDICTS, PROVIDER_CLEARED_PROPERTIES } from '../../../src/provisioning/nested-unset-revert-verdicts.js';
 import type { PropertyDrift } from '../../../src/analyzer/drift-calculator.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -488,11 +488,42 @@ describe('every reset-by-value row round-trips', () => {
       ['ResponseParameters.200.ResponseParameters', 'RequestTemplates.b', 'RequestTemplates.oob']
     );
     expect(out.desired).toEqual(pairs('a', 'b'));
-    expect(out.withheld.map((w) => w.path)).toEqual([
-      'RequestTemplates.b',
-      'ResponseParameters.200.ResponseParameters',
-    ]);
+    expect(out.withheld.map((w) => w.path)).toEqual(['RequestTemplates', 'ResponseParameters']);
     expect(out.withheld[0]!.reason).toContain('refresh-observed');
+
+    // Written out: a case taken from the table would leave with its row.
+    const cleared = {
+      'AWS::ApiGateway::Stage': ['AccessLogSetting', 'Variables'],
+      'AWS::ApiGatewayV2::Integration': [
+        'RequestParameters',
+        'RequestTemplates',
+        'ResponseParameters',
+      ],
+      'AWS::ApiGatewayV2::Route': ['RequestModels', 'RequestParameters'],
+      'AWS::ApiGatewayV2::Stage': ['RouteSettings', 'StageVariables'],
+    };
+    expect(PROVIDER_CLEARED_PROPERTIES).toEqual(cleared);
+    for (const [type, keys] of Object.entries(cleared)) {
+      for (const key of keys) {
+        const bag = (...names: string[]): Bag => ({
+          [key]: Object.fromEntries(names.map((n) => [n, n])),
+        });
+        const kept = clear(type, bag('a'), bag('a', 'b', 'oob'), bag('a', 'b'), [key]);
+        expect(kept.desired, `${type} ${key}`).toEqual(bag('a', 'b'));
+        expect(kept.withheld.map((w) => w.path)).toEqual([key]);
+      }
+    }
+
+    // A declared name still behind a dynamic reference can be any live one.
+    const byReference = pairs('a', '{{resolve:secretsmanager:s:SecretString:h}}');
+    const unresolved = clear(
+      'AWS::ApiGatewayV2::Integration',
+      pairs('a'),
+      pairs('a', 'b'),
+      { ResponseParameters: byReference['ResponseParameters'] },
+      ['ResponseParameters.200.ResponseParameters']
+    );
+    expect(unresolved.desired['ResponseParameters']).toEqual(pairs('a', 'b')['ResponseParameters']);
 
     const route = (settings: Bag): Bag => ({ RouteSettings: { 'GET /a': settings } });
     const stage = clear(

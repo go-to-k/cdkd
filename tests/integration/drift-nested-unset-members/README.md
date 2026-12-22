@@ -20,7 +20,10 @@ or withheld with the reason.
    and Firehose's S3 backup mode. Both are withheld with the reason, and the
    rest of their resource is reverted.
 6. `cdkd drift` reports only those two resources.
-7. `cdkd destroy`; every resource and `state.json` are gone.
+7. Remove a declared REST stage variable, record that with
+   `cdkd state refresh-observed`, then set it again beside an undeclared one.
+   The revert (exit 2) keeps the declared variable and removes the other.
+8. `cdkd destroy`; every resource and `state.json` are gone.
 
 ## Run
 

@@ -219,7 +219,19 @@ if grep -qE "SpotMaxPrice|OnDemandBaseCapacity|BufferingHints.IntervalInSeconds:
   exit 1
 fi
 
-echo "[verify] step 8: cdkd destroy"
+echo "[verify] step 8: a declared member that a refreshed record lacks stays, an undeclared one goes"
+aws apigateway update-stage --rest-api-id "${REST}" --stage-name live \
+  --patch-operations 'op=remove,path=/variables/second' </dev/null >/dev/null
+expect_exit 0 ${CLI} state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --yes
+aws apigateway update-stage --rest-api-id "${REST}" --stage-name live \
+  --patch-operations 'op=replace,path=/variables/second,value=b' 'op=replace,path=/variables/oob,value=c' </dev/null >/dev/null
+expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
+grep -F "/RestStage (AWS::ApiGateway::Stage): not reverted — cdkd withheld it" "${LOG}" | grep -qF "refresh-observed" \
+  || { echo "[verify] FAIL: the kept stage variable was not reported with its remedy"; exit 1; }
+aws apigateway get-stage --rest-api-id "${REST}" --stage-name live --output json </dev/null \
+  | expect_json "the stage variables differ" '.variables == {"first":"a","second":"b"}'
+
+echo "[verify] step 9: cdkd destroy"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force </dev/null
 assert_gone "HTTP API ${API} leaked" aws apigatewayv2 get-api --api-id "${API}"
 assert_gone "HTTP API ${PLAIN_API} leaked" aws apigatewayv2 get-api --api-id "${PLAIN_API}"

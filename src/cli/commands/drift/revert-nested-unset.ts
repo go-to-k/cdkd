@@ -32,16 +32,12 @@ export function withNestedUnsetCleared(
   const withheld: Array<{ path: string; reason: string }> = [];
   for (const key of route === 'sdk' ? (PROVIDER_CLEARED_PROPERTIES[resourceType] ?? []) : []) {
     if (!changes.some((change) => covers(change.path, [key])) || !hasOwnKey(desired, key)) continue;
-    const kept: string[] = [];
-    const block = keepDeclared(
-      ownValue(desired, key),
-      ownValue(bags.live, key),
-      ownValue(bags.declared, key),
-      key,
-      kept
-    );
-    if (kept.length > 0) desired = withMember(desired, key, block);
-    withheld.push(...kept.map((path) => ({ path, reason: declaredNotRecorded() })));
+    const held = ownValue(desired, key);
+    const block = keepDeclared(held, ownValue(bags.live, key), ownValue(bags.declared, key));
+    if (block === held) continue;
+    desired = withMember(desired, key, block);
+    // Name the property only: a member's name can hold a secret value.
+    withheld.push({ path: key, reason: declaredNotRecorded() });
   }
   for (const [path, verdict] of Object.entries(nestedUnsetVerdictsFor(route, resourceType))) {
     if (verdict.verdict !== 'reset-by-value' && verdict.verdict !== 'irreversible') continue;
@@ -88,27 +84,26 @@ export function withoutClearedNestedMembers(
 }
 
 const declaredNotRecorded = (): string =>
-  'The template declares it, but the recorded state lacks it. If the live value is right, record ' +
-  `it with ${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))}.`;
+  'The template declares a member of it that the recorded state lacks, so cdkd left that member as ' +
+  `AWS holds it. If the live value is right, record it with ${proseQuoted(
+    cdkdRemedy('cdkd state refresh-observed')
+  )}.`;
 
 /** Puts back, as AWS holds it, each member the template declares and `desired` lacks. */
-function keepDeclared(
-  desired: unknown,
-  live: unknown,
-  declared: unknown,
-  path: string,
-  kept: string[]
-): unknown {
+function keepDeclared(desired: unknown, live: unknown, declared: unknown): unknown {
   if (Array.isArray(desired)) {
     if (!Array.isArray(live) || !Array.isArray(declared)) return desired;
-    const missing = live.filter(
-      (item) =>
-        sameElement(declared, 'Destination', item) !== undefined &&
-        !desired.some((d) => memberOf(d, 'Destination') === memberOf(item, 'Destination'))
-    );
-    if (missing.length === 0) return desired;
-    kept.push(path);
-    return [...(desired as unknown[]), ...(missing as unknown[])];
+    const names = declared.map((item) => memberOf(item, 'Destination'));
+    // An unresolved name can be any live one.
+    const unresolved = names.some((n) => typeof n !== 'string' || n.includes('{{resolve:'));
+    const missing = live.filter((item) => {
+      const name = memberOf(item, 'Destination');
+      return (
+        (unresolved || names.includes(name)) &&
+        !desired.some((d) => memberOf(d, 'Destination') === name)
+      );
+    });
+    return missing.length === 0 ? desired : [...(desired as unknown[]), ...(missing as unknown[])];
   }
   if (!isPlainRecord(desired) || !isPlainRecord(live) || !isPlainRecord(declared)) return desired;
   let out: Bag = desired;
@@ -116,10 +111,8 @@ function keepDeclared(
     const liveMember = ownValue(live, key);
     if (liveMember === undefined || liveMember === null) continue;
     const held = ownValue(desired, key);
-    const at = `${path}.${key}`;
-    if (held === undefined) kept.push(at);
     const next =
-      held === undefined ? liveMember : keepDeclared(held, liveMember, declared[key], at, kept);
+      held === undefined ? liveMember : keepDeclared(held, liveMember, ownValue(declared, key));
     if (next !== held) out = withMember(out, key, next);
   }
   return out;
