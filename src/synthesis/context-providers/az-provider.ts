@@ -3,12 +3,6 @@ import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 
-/**
- * Availability Zones context provider
- *
- * Returns available AZ names for a region.
- * CDK provider type: "availability-zones"
- */
 export class AZContextProvider implements ContextProvider {
   private logger = getLogger().child('AZContextProvider');
   private awsConfig: ContextProviderAwsConfig | undefined;

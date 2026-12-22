@@ -1,12 +1,7 @@
-/**
- * go-to-k/cdkd#7977: `EventBridgeBusProvider.readResourceAbsence`, here to keep
- * the provider file under the src file-size cap.
- */
 import { DescribeEventBusCommand, type EventBridgeClient } from '@aws-sdk/client-eventbridge';
 import { readAbsenceInRegion } from '../../resource-absence.js';
 import { isResourceNotFound } from '../orphan-absence-ids.js';
 
-/** Whether no event bus is named `physicalId` (the bus NAME `create()` records). */
 export async function readEventBusAbsence(
   client: EventBridgeClient,
   physicalId: string,

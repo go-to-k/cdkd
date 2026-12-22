@@ -1,32 +1,6 @@
-/**
- * The PARAMETER-DEPENDENCE WALK: which resources of a raw template depend on
- * which template parameters (issues
- * [#2854](https://github.com/go-to-k/cdkd/issues/2854),
- * [#3468](https://github.com/go-to-k/cdkd/issues/3468)).
- *
- * Pure template analysis with two consumers that must agree: `cdkd import`'s
- * ARM 4 (`src/cli/commands/import-deployed-parameters.ts` supplies the
- * divergent parameter set from `DescribeStacks`) and `cdkd deploy`'s reading of
- * a REASON-LESS `observedBaselineRefused` marker, which has no deployed values
- * at all and therefore treats every declared parameter as divergent
- * ({@link resourcesNamingDeclaredParameter}). It lives in this layer because
- * `src/deployment` may not import from `src/cli`.
- *
- * TAINT THROUGH ANOTHER RESOURCE'S ATTRIBUTES IS FOLLOWED within one stack: the
- * walk records the target of every `Fn::GetAtt` / `${A.Attr}`, and the refused
- * set is closed over those targets. A plain `Ref` of a resource is NOT
- * followed: it yields the physical id, and a secret used as a resource NAME is
- * already disclosed by the identifier itself.
- */
-
 import { TemplateParser } from './template-parser.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 
-/**
- * Every intrinsic the dependence walk knows how to read. An `Fn::`-prefixed
- * key OUTSIDE this list is unclassifiable: it may name a parameter in a way
- * the generic recursion cannot see, so the walk fails closed on it.
- */
 const KNOWN_INTRINSICS: ReadonlySet<string> = new Set([
   'Fn::GetAtt',
   'Fn::Join',
@@ -46,39 +20,19 @@ const KNOWN_INTRINSICS: ReadonlySet<string> = new Set([
   'Fn::Cidr',
 ]);
 
-/** `${Name}` / `${Name.Attr}` in an `Fn::Sub` string; `${!Literal}` is an escape. */
 const SUB_VARIABLE = /\$\{([^!}][^}]*)\}/g;
 
-/** Names a raw subtree depends on, or `unclassifiable` when it cannot be read. */
 export interface ParameterDependencies {
   readonly names: ReadonlySet<string>;
   /**
-   * Logical ids whose ATTRIBUTES the bag reads (`Fn::GetAtt`, `${A.Attr}`). A
-   * plain `Ref` of a resource is deliberately absent: it yields the physical
-   * id, and following it would carry a refusal to everything that merely
-   * points at a tainted resource.
+   * A plain `Ref` is excluded: it yields the physical id, and following it would over-spread
+   * refusals.
    */
   readonly attributeTargets: ReadonlySet<string>;
   readonly unclassifiable: boolean;
 }
 
-/**
- * Which names (parameters, but also resources and pseudo parameters — the
- * caller intersects with the divergent set) the RAW `Properties` of a resource
- * depend on, plus its resource-level `Condition`.
- *
- * Generic by design: instead of modelling each intrinsic's argument grammar it
- * recurses into EVERY value, so a `Ref` nested in an `Fn::Join` / `Fn::Select`
- * / `Fn::Split` operand, an `Fn::FindInMap` key, or an `Fn::Sub` variable-map
- * value is found without being named. Only the three forms that name something
- * by BARE STRING need their own arm: `Ref`, `Fn::Sub`'s template text, and a
- * condition name (`Fn::If`'s first argument, and `Condition` inside the
- * `Conditions` section), which is followed transitively through
- * `template.Conditions`.
- *
- * May throw `RangeError` on a bag deeper than the call stack; the caller wraps
- * it fail-closed, like the discard walk beside it.
- */
+/** May throw `RangeError` on a very deep bag; callers must fail closed. */
 export function collectParameterDependencies(
   properties: unknown,
   resourceCondition: unknown,
@@ -139,8 +93,6 @@ export function collectParameterDependencies(
         continue;
       }
       if (key === 'Fn::GetAtt') {
-        // Names the TARGET RESOURCE, so the caller can carry a refusal from a
-        // parameter-tainted resource to the resources that read its attributes.
         const target = Array.isArray(value) ? (value as unknown[])[0] : value;
         if (typeof target === 'string') {
           const dot = target.indexOf('.');
@@ -180,25 +132,12 @@ export function collectParameterDependencies(
 }
 
 /**
- * The divergent parameters that ANYTHING in the template names. A declared
- * parameter nothing names cannot have shaped a resource — and CDK's
- * `BootstrapVersion` is exactly that on every default-synthesized stack: SSM
- * typed, never bound by the resolver because nothing references it, hence
- * always "divergent". Left in, it would arm the unclassifiable-shape refusal on
- * stacks whose every real parameter is proven.
- *
- * "Names" is the UNION of this module's walk and `TemplateParser`'s reference
- * scan — the same scan the resolver uses to decide an SSM-typed parameter is
- * unreferenced — so the two cannot disagree about `BootstrapVersion`. An
- * unclassifiable shape does NOT keep the whole set here: CloudFormation names a
- * parameter only through `Ref`, `Fn::Sub` text or a condition, and the generic
- * recursion reads those inside any intrinsic, known or not. A walk that THROWS
- * keeps the whole set (fail closed).
+ * Ignore parameters nothing names: CDK's `BootstrapVersion` is always divergent. Fail closed if
+ * the walk throws.
  */
 export function reachableDivergentParameters(
   template: CloudFormationTemplate,
   divergent: ReadonlySet<string>,
-  /** The raw property bags under judgement — the state's, which the template's mirror in production. */
   rawBags: readonly unknown[]
 ): Set<string> {
   if (divergent.size === 0) return new Set();
@@ -216,7 +155,6 @@ export function reachableDivergentParameters(
   }
 }
 
-/** Whether any DECLARED parameter is named by anything in the template. */
 export function namesAnyDeclaredParameter(template: CloudFormationTemplate): boolean {
   const declared = template.Parameters;
   if (declared === null || typeof declared !== 'object') return false;
@@ -224,28 +162,15 @@ export function namesAnyDeclaredParameter(template: CloudFormationTemplate): boo
   return names.size > 0 && reachableDivergentParameters(template, names, []).size > 0;
 }
 
-/** What ARM 4 refuses in one stack, and why. */
 export interface ParameterTaint {
-  /** Every logical id refused: direct dependents, unclassifiable bags, and attribute readers of either. */
   readonly refused: ReadonlySet<string>;
-  /** The subset refused ONLY because its bag could not be classified. */
   readonly unclassifiable: ReadonlySet<string>;
-  /** The divergent parameters some refused resource names. */
   readonly parametersHit: ReadonlySet<string>;
 }
 
 /**
- * The per-stack ARM 4 verdict. Each resource is judged on its TEMPLATE
- * definition (`Properties` + `Condition`) AND on the raw bag the state record
- * carries, unioned: a record preserved by a selective merge holds a previous
- * run's RESOLVED literal (`Value: 'CHANGEME'`), which names no parameter, so
- * judging it on the state bag alone would leave nothing to carry to the
- * freshly imported resource that reads its attribute. Template resources that
- * are not in state at all are judged too, for the same reason.
- *
- * Seeds are direct dependents and unclassifiable bags (a bag that cannot be
- * read cannot be vouched for, and neither can what reads its attributes); the
- * refused set is then closed over ATTRIBUTE reads, to a fixpoint.
+ * Judge the template definition as well as the state bag: a preserved record's bag can hold
+ * resolved literals that name no parameter.
  */
 export function computeParameterTaint(
   template: CloudFormationTemplate,
@@ -285,7 +210,6 @@ export function computeParameterTaint(
         unclassifiable.add(logicalId);
       }
     } catch {
-      // A bag deeper than the call stack: cannot be traversed, cannot be vouched for.
       refused.add(logicalId);
       unclassifiable.add(logicalId);
     }
@@ -302,37 +226,13 @@ export function computeParameterTaint(
   return { refused, unclassifiable, parametersHit };
 }
 
-/** {@link resourcesNamingDeclaredParameter}'s answer: a predicate, plus why it answered "yes" to everything when it did. */
 export type ParameterNamingVerdict = ((logicalId: string) => boolean) & {
   readonly failedClosed: 'unreadable-template' | 'walk-threw' | undefined;
 };
 
 /**
- * The reading of a REASON-LESS `observedBaselineRefused` marker (issue
- * [#3468](https://github.com/go-to-k/cdkd/issues/3468)): which resources'
- * TEMPLATE definitions name a declared parameter, judged with NO deployed
- * values at hand — so every declared parameter anything names is divergent.
- * The answer is {@link computeParameterTaint}'s whole refused set: direct
- * dependents, unclassifiable bags, and attribute readers of either. Pseudo
- * parameters never count (the hit test intersects with DECLARED names) and
- * neither does a parameter nothing names, CDK's Rules-only `BootstrapVersion`
- * included.
- *
- * AN UNCLASSIFIABLE BAG COUNTS ONLY WHEN SOME DECLARED PARAMETER IS NAMED
- * SOMEWHERE in the template, exactly as in ARM 4, and deliberately: this set
- * has to cover what an older import's ARM 4 can have marked ON TEMPLATE
- * EVIDENCE (ARM 4 also read the state bags; a deploy's are resolved literals,
- * so they are not read here), and ARM 4 never ran on a template in which
- * nothing names a declared parameter. Counting the
- * bag regardless would make an old refusal of the other class sticky on every
- * CDK stack (each declares `BootstrapVersion`) and protect nothing.
- *
- * FAILS CLOSED, and never throws: a missing or unreadable template, a
- * `Resources` section that is not an object, or a walk that throws answers
- * `true` for every logical id, and says so in `failedClosed` — a cause CLASS,
- * never a template value or an error message. Absent from a readable
- * template's `Resources` answers `false` — that resource is being removed, and
- * a DELETE reads no baseline.
+ * Fails closed, never throws; `failedClosed` is a cause class, never a template value or error
+ * message.
  */
 export function resourcesNamingDeclaredParameter(
   template: CloudFormationTemplate | undefined
@@ -348,8 +248,6 @@ export function resourcesNamingDeclaredParameter(
       return everything('unreadable-template');
     }
     const parameters: unknown = template.Parameters;
-    // An ABSENT section declares nothing; a present one that is not a map
-    // cannot be read, which is not the same answer.
     if (
       parameters !== undefined &&
       (parameters === null || typeof parameters !== 'object' || Array.isArray(parameters))

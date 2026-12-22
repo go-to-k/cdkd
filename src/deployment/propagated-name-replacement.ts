@@ -8,13 +8,8 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, StackState } from '../types/state.js';
 
 /**
- * Per type: the create-only property that holds its physical name, whether
- * `Ref` returns a value embedding that name (the name itself, an ARN or a
- * URL), and the `Fn::GetAtt` attributes that embed it. Every row is a claim
- * that a new name gives a new value, so only reads whose value is the name
- * placed between fixed text (partition, region, account, a fixed path)
- * belong here. A type or read missing from the table keeps the deploy's
- * run-time decision (go-to-k/cdkd#8687).
+ * List only reads whose value is the name between fixed text, so a new name always gives a new
+ * value.
  */
 export const NAME_DERIVED_READS: Readonly<
   Record<
@@ -39,18 +34,6 @@ export const NAME_DERIVED_READS: Readonly<
   },
 };
 
-/**
- * go-to-k/cdkd#8687: whether a replacement-propagated row (`replacementPropagated`,
- * a ceiling the deploy settles once the reference resolves) is in fact a
- * certain replacement the plan can name. It is when the property's template
- * value is exactly a `Ref` or `Fn::GetAtt` of a resource that is certainly
- * replaced through a literal change of its physical name, and the read is one
- * {@link NAME_DERIVED_READS} lists as embedding that name: the resolved value
- * then moves. Anything else (a wrapping `Fn::Join` / `Fn::Sub` / `Fn::If`, a
- * replacement that keeps the name, a generated or intrinsic name, a masked or
- * referenced value, a type or attribute the table does not list) answers
- * `false`, leaving the decision to the deploy. Reads the plan only.
- */
 export function isNameDerivedPropagatedReplacement(
   pc: PropertyChange,
   readerId: string,
@@ -87,8 +70,6 @@ export function isNameDerivedPropagatedReplacement(
     producer?.changeType !== 'UPDATE' ||
     producer.resourceType !== producerType ||
     record?.resourceType !== producerType ||
-    // A prefix rename (`--prefix-user-supplied-names`) moves the name the
-    // template does not spell: left to the deploy.
     producer.prefixRename !== undefined
   ) {
     return false;
@@ -100,28 +81,20 @@ export function isNameDerivedPropagatedReplacement(
   if (
     typeof oldName !== 'string' ||
     typeof newName !== 'string' ||
-    // cdkd may rewrite a declared name (`generateResourceName` replaces
-    // characters a type refuses, collapses hyphens, truncates past the
-    // limit), so two different literals can name one physical resource. Only
-    // names that rewriting leaves as they are count.
+    // cdkd may rewrite declared names, so two different literals can name one resource.
     !SETTLED_NAME.test(oldName) ||
     !SETTLED_NAME.test(newName) ||
-    // A case-only rename is left to the deploy: some services fold the case.
+    // Some services fold case.
     oldName.toLowerCase() === newName.toLowerCase() ||
-    // One name ending the other may be the same physical name once a stack
-    // prefix is added or dropped.
+    // A stack prefix added or dropped can make these the same physical name.
     oldName.endsWith(newName) ||
     newName.endsWith(oldName) ||
     unreadable(oldName) ||
     unreadable(newName) ||
-    // The template must spell the new name: a resolved value (a `Ref` to a
-    // resource this deploy also renames) was read from the state before it.
     input.template.Resources?.[read.logicalId]?.Properties?.[derivation.name] !== newName
   ) {
     return false;
   }
-  // The reader's record must hold a value read from the old name, so the
-  // moved name is what moves it.
   return (
     typeof pc.oldValue === 'string' &&
     !unreadable(pc.oldValue) &&
@@ -129,18 +102,9 @@ export function isNameDerivedPropagatedReplacement(
   );
 }
 
-/**
- * A name no rewriting changes: letters and digits in single-hyphen-separated
- * runs, within the shortest name limit of the listed types (63).
- */
+/** 63 is the shortest name limit among the NAME_DERIVED_READS types. */
 const SETTLED_NAME = /^(?=.{1,63}$)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
 
-/**
- * Whether `value` holds `name` as its last segment, where each read in
- * {@link NAME_DERIVED_READS} places it: the whole value, or after a `/` or
- * `:` at the end (a log group ARN may add `:*`). The name elsewhere (`aws` in
- * an ARN's head) or inside a longer segment does not count.
- */
 function holdsNameSegment(value: string, name: string): boolean {
   const body = value.endsWith(':*') ? value.slice(0, -2) : value;
   if (body === name) return true;
@@ -149,14 +113,12 @@ function holdsNameSegment(value: string, name: string): boolean {
   return before === '/' || before === ':';
 }
 
-/** A mask, a masked id segment or a dynamic reference: a value the plan cannot compare. */
 function unreadable(value: string): boolean {
   return (
     mentionsMask(value) || mentionsMaskedIdSegment(value) || valueMentionsDynamicReference(value)
   );
 }
 
-/** The resource and attribute a value reads when it is exactly a `Ref` or a `Fn::GetAtt` (either spelling). */
 function plainRead(value: unknown): { logicalId: string; attribute?: string } | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const keys = Object.keys(value);

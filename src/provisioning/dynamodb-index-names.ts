@@ -7,8 +7,6 @@ function nameOf(index: unknown): unknown {
   return typeof index === 'object' && index !== null ? (index as Bag)['IndexName'] : undefined;
 }
 
-// Both CreateVectorIndexAction and CreateGlobalSecondaryIndexAction require
-// 3–255 characters. Check after scalar coercion: a numeric 7 is now "7".
 function valid(name: unknown): name is string {
   return (
     typeof name === 'string' &&
@@ -19,11 +17,8 @@ function valid(name: unknown): name is string {
 }
 
 /**
- * #8362: a rename deletes the old index before creating the new one, even
- * earlier on a billing flip. Validate the whole replacement list before
- * planning either phase. A bare delete and an in-place edit have no new name.
- * An invalid list from state cannot be corrected in the template. Keep the
- * previous list as a unit so its absence never means "delete these indexes".
+ * A rename deletes the old index before creating the new one, so validate the whole list before
+ * planning either phase.
  */
 export function guardIndexReplacements(
   desired: Bag,
@@ -35,8 +30,6 @@ export function guardIndexReplacements(
   warn: (message: string) => void
 ): Bag {
   const keys = ['VectorIndexes', 'GlobalSecondaryIndexes'];
-  // GSI deletes can precede vector creates, including the first vector
-  // index on this table. Check both lists before either planner runs.
   const invalid = keys.find((key) => {
     const entries = desired[key];
     return Array.isArray(entries) && entries.some((entry) => !valid(nameOf(entry)));
@@ -53,7 +46,6 @@ export function guardIndexReplacements(
     });
   });
   if (!removing) return desired;
-  // Do not echo a resolved name, even if it is only one character long.
   const detail =
     `${resourceType} ${logicalId}: every ${invalid} entry must carry a string IndexName ` +
     'of 3 to 255 letters (A-Z, a-z), digits, underscores, periods or hyphens';

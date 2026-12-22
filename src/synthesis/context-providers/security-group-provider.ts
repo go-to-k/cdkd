@@ -3,12 +3,6 @@ import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 
-/**
- * Security Group context provider
- *
- * Looks up security group details by ID.
- * CDK provider type: "security-group"
- */
 export class SecurityGroupContextProvider implements ContextProvider {
   private logger = getLogger().child('SecurityGroupContextProvider');
   private awsConfig: ContextProviderAwsConfig | undefined;

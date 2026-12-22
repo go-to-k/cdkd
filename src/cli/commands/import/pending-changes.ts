@@ -1,54 +1,6 @@
 /**
- * go-to-k/cdkd#8212: an imported record's `properties` must not claim a value
- * AWS does not hold.
- *
- * `cdkd import` records the template's resolved properties, but adopting a
- * resource sends nothing to AWS. Where AWS holds another value, a record
- * claiming the template's would read as already applied: `cdkd diff` shows
- * nothing, `cdkd deploy` sends nothing, and `cdkd drift` compares the live
- * value against a baseline read from the same AWS, so it is silent too. This
- * module compares each adopted record's template properties against the
- * baseline the import just read from AWS, under `cdkd drift`'s own comparison
- * rules (`computeDriftChanges`), and records AWS's value for each top-level
- * key that differs. The next diff then shows the template's change as pending
- * and the next deploy applies it.
- *
- * WHAT IS RECORDED is the REDACTED observed baseline's value, never a raw
- * readback: the same bag the import already persists as `observedProperties`,
- * so this adds no value to state that state did not already hold.
- *
- * A key or member AWS's read does not report differs like any other value:
- * the readback contract (`ResourceProvider.readCurrentState`) reports what the
- * provider manages, an unreadable path is the provider's `getDriftUnknownPaths`
- * (ignored by the comparison, a list path through `*` included,
- * go-to-k/cdkd#8428), and on a Cloud Control record the schema's write-only
- * and read-only paths are looked up and ignored, as `cdkd drift` does for a
- * record compared against its template. An absent top-level key is
- * recorded absent, so the next deploy adds it.
- *
- * NOT RECORDED, WARNED by key name (never value) instead, so a key the next
- * deploy will not apply is named:
- *  - the record holds a secret mask / `NoEcho` / derived-secret position for
- *    the key, or either side holds a mask or a dynamic reference there (a
- *    masked or reference-bearing value written into `properties` would be
- *    sent back as text);
- *  - the template value holds a secret the comparison skipped (a dynamic
- *    reference this import does not resolve, a `NoEcho` mask), so it was not
- *    compared;
- *  - the next diff would REPLACE the resource for the recorded value, by the
- *    DIFF's own verdict (`DiffCalculator.compareProperties`: hand rules, then
- *    the schema's create-only paths); CloudFormation's import never replaces;
- *  - `Tags` in a shape this module cannot merge.
- *
- * `Tags` MERGE, as the deploy merges them (`MERGE_SEMANTICS_KEYS`): a tag AWS
- * holds that the template does not declare is not a difference, and the
- * recorded list names only the template's tags (at AWS's values, a tag AWS
- * lacks left out), so the next deploy adds or corrects the template's tags and
- * never removes a tag another tool put on the resource.
- *
- * A resource with no comparable baseline (its provider reads nothing back,
- * the read failed or found nothing, or the baseline was refused) cannot be
- * compared; the caller names it in one warning.
+ * Import sends nothing to AWS, so properties must record AWS's differing values, taken only from
+ * the redacted baseline.
  */
 import { computeDriftChanges } from '../drift/compare-changes.js';
 import { revertPathSegments } from '../drift/redaction.js';
@@ -67,31 +19,16 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { withDeclaredAtMaskedPlaceholders } from '../../../provisioning/cloud-control/read-masked-members.js';
 import type { getLogger } from '../../../utils/logger.js';
 
-/** What {@link reconcileImportedProperties} decided for one record. */
 export interface PendingChangeOutcome {
-  /** Top-level keys whose value in {@link properties} is AWS's. */
   recorded: string[];
-  /** Keys left at the template's value, so the next deploy will not apply a difference there. */
   unrecorded: { key: string; reason: UnrecordedReason }[];
-  /**
-   * The record's `properties` with AWS's value at each recorded key. A NEW
-   * bag: the caller writes it once every record of the stack is compared, so
-   * a sibling's read context never sees a half-reconciled stack.
-   */
   properties: Record<string, unknown>;
 }
 
 export type UnrecordedReason = 'secret' | 'secret-not-compared' | 'replacement' | 'tags-shape';
 
-/** The tag key. */
 const TAGS = 'Tags';
 
-/**
- * Compare `resource.properties` (the template's, as the import resolved them)
- * against `observed` (the redacted baseline the import read) and answer the
- * bag to record, holding AWS's value at each top-level key that differs.
- * Never mutates `resource`.
- */
 export async function reconcileImportedProperties(args: {
   logicalId: string;
   resource: ResourceState;
@@ -102,9 +39,6 @@ export async function reconcileImportedProperties(args: {
   const { logicalId, resource, provider } = args;
   const declared = resource.properties ?? {};
   const resourceType = resource.resourceType;
-  // The TEMPLATE bag against the live one, as `cdkd drift` compares a record
-  // with no observed baseline, with the same Cloud Control schema lookups it
-  // makes for such a record.
   const cloudControl = resource.provisionedBy === 'cc-api';
   const changes = await computeDriftChanges({
     resource,
@@ -113,8 +47,8 @@ export async function reconcileImportedProperties(args: {
     provider,
     comparisonBaseline: declared,
     aws: args.observed,
-    // No principal lookup: a unique id AWS reports where the template names an
-    // ARN means the principal was re-created, which the template's ARN fixes.
+    // No principal lookup: a unique id where the template has an ARN means the principal was
+    // re-created.
     resolvePrincipalUniqueId: async () => undefined,
     ...(args.readContext && { readContext: args.readContext }),
     ...(cloudControl && {
@@ -122,7 +56,6 @@ export async function reconcileImportedProperties(args: {
       writeOnlyPathsLookup: writeOnlyDriftPaths(resourceType),
     }),
   });
-  // Record the same count drift compares even when only the list was read.
   const observed = natSecondaryReadback(resourceType, args.observed, declared);
   const differing = new Set<string>();
   let tagsCompared = false;
@@ -133,7 +66,6 @@ export async function reconcileImportedProperties(args: {
   }
   const unrecorded: PendingChangeOutcome['unrecorded'] = [];
   const candidate: Record<string, unknown> = structuredClone(declared);
-  // go-to-k/cdkd#8506: a member the read returns masked keeps the template's value.
   const recordable = withDeclaredAtMaskedPlaceholders(resourceType, observed, declared);
   const pending: string[] = [];
   for (const key of [...differing].sort()) {
@@ -145,9 +77,6 @@ export async function reconcileImportedProperties(args: {
     else delete candidate[key];
     pending.push(key);
   }
-  // `Tags` merge, whatever the comparator said about tags only AWS holds. A
-  // read reporting no `Tags` key reports no tags, unless the comparison left
-  // `Tags` out (a write-only or unreadable path: never evidence).
   if (hasOwnKey(declared, TAGS) && (hasOwnKey(observed, TAGS) || tagsCompared)) {
     const tags = mergedTags(declared[TAGS], hasOwnKey(observed, TAGS) ? observed[TAGS] : undefined);
     if (tags === 'shape') {
@@ -161,17 +90,13 @@ export async function reconcileImportedProperties(args: {
       }
     }
   }
-  // A secret the comparison skips (a dynamic reference, a `NoEcho` mask) was
-  // never compared: say so.
   for (const key of Object.keys(declared).sort()) {
     if (differing.has(key) || key === TAGS) continue;
     if (recordedSecrecyOf(resource, { field: 'properties', key }) !== 'clear') {
       unrecorded.push({ key, reason: 'secret-not-compared' });
     }
   }
-  // The next diff compares the template against what is recorded: a recorded
-  // key it would REPLACE the resource for goes back to the template's value.
-  // Repeated, since a hand rule may read a sibling the previous round restored.
+  // Repeat until stable: a replacement rule may read a sibling key restored in the previous round.
   if (pending.length > 0) {
     const diff = new DiffCalculator();
     for (;;) {
@@ -191,7 +116,6 @@ export async function reconcileImportedProperties(args: {
   return { recorded: pending.sort(), unrecorded, properties: candidate };
 }
 
-/** The top-level key of `properties` a comparator path sits under. */
 function topLevelKeyOf(path: string, properties: Record<string, unknown>): string | undefined {
   if (hasOwnKey(properties, path)) return path;
   for (const key of Object.keys(properties)) {
@@ -201,11 +125,6 @@ function topLevelKeyOf(path: string, properties: Record<string, unknown>): strin
   return typeof head === 'string' && hasOwnKey(properties, head) ? head : undefined;
 }
 
-/**
- * The template's tags at AWS's values (a tag AWS lacks left out), `undefined`
- * when AWS holds every template tag as declared, `'shape'` when either side
- * is not a CloudFormation tag list or tag map.
- */
 function mergedTags(declared: unknown, live: unknown): unknown {
   if (tagMap(declared) === undefined) return 'shape';
   if (tagsHeld(declared, live)) return undefined;
@@ -236,13 +155,6 @@ function mergedTags(declared: unknown, live: unknown): unknown {
   return 'shape';
 }
 
-/**
- * The import's report of {@link reconcileImportedProperties} over a stack:
- * one info line naming the resources whose pending changes were recorded, one
- * warning per resource with a key left unapplied, and one warning naming the
- * resources that could not be compared. Logical ids, types and KEYS only,
- * never a value.
- */
 export function reportImportedPendingChanges(
   logger: Pick<ReturnType<typeof getLogger>, 'info' | 'warn'>,
   stackLabel: string,
@@ -267,7 +179,6 @@ export function reportImportedPendingChanges(
     const notCompared = o.outcome.unrecorded.filter((u) => u.reason === 'secret-not-compared');
     if (differing.length > 0) {
       const keys = differing.map((u) => `${u.key} (${reasonText(u.reason)})`).join(', ');
-      // go-to-k/cdkd#8661: a key kept for a replacement is in the drift baseline.
       const reported = differing.filter((u) => u.reason === 'replacement').map((u) => u.key);
       logger.warn(
         safeMsg`${logicalIdShown(id)} (${resourceTypeShown(o.resourceType)}) in ${stackLabel} differs from the ` +
@@ -277,7 +188,6 @@ export function reportImportedPendingChanges(
           (reported.length > 0 ? safeMsg` 'cdkd drift' reports ${reported.join(', ')}.` : '')
       );
     }
-    // No comparison was made here, so nothing is claimed to differ.
     if (notCompared.length > 0) {
       const keys = notCompared.map((u) => u.key).join(', ');
       logger.warn(

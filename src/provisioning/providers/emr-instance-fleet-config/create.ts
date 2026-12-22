@@ -26,12 +26,7 @@ import { reportCreatedResource } from '../../created-resource-sink.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { addInstanceFleetLatch, fleetsCreatedByThisProcess, toNumber } from './shared.js';
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call; returns the parent cluster id. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE removing the old fleet
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: a replacement runs this before removing the old fleet. */
 export function createPreflight(
   this: EMRInstanceFleetConfigProvider,
   logicalId: string,
@@ -72,11 +67,7 @@ export async function create(
   let createdFleetId: string | undefined;
   try {
     const fleet = this.toInstanceFleetConfig(properties);
-    // Issue #2080: after an earlier ambiguous attempt, name the instance fleet
-    // it may have added before a second AddInstanceFleet is sent. Detection
-    // only -- see `orphan-report.ts`. Only a TASK instance fleet can
-    // be duplicated: a cluster holds at most one MASTER and one CORE, so a
-    // replay of either cannot add a second one.
+    // Only a TASK fleet can be duplicated: a cluster holds at most one MASTER and one CORE.
     const reportOrphans = async (lookupWindow: AmbiguousCreateWindow): Promise<void> => {
       const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
       const aws = pasteableAwsCommand(log.mask);
@@ -108,7 +99,6 @@ export async function create(
                 ? item.Id
                 : undefined
           ),
-        // No call reads one instance fleet by id: list the cluster's.
         inspect: () =>
           aws`aws emr list-instance-fleets --cluster-id ${clusterId}${regionArg}`.render(),
         remove: (id) =>
@@ -136,11 +126,8 @@ export async function create(
     }
     const fleetId = response.InstanceFleetId;
     if (fleetId) fleetsCreatedByThisProcess.add(fleetId);
-    // Before the lookup below, so a throw in it still marks the fleet created.
     createdFleetId = fleetId;
-    reportCreatedResource(logicalId, resourceType, fleetId ?? ''); // go-to-k/cdkd#5511
-    // Issue #4687: the SDK replayed this AddInstanceFleet inside its `send`, so
-    // an earlier attempt may have made one too. Detection only.
+    reportCreatedResource(logicalId, resourceType, fleetId ?? '');
     const replayWindow = replayedSendWindow(response, attemptStartMs);
     if (replayWindow !== undefined && fleet.InstanceFleetType === 'TASK') {
       await reportOrphans(replayWindow);
@@ -153,8 +140,6 @@ export async function create(
       );
     }
 
-    // create always ramps capacity UP from 0, so the previous side is {0, 0}
-    // and every dimension settles on `provisioned >= target`.
     await this.waitForFleetReady(
       clusterId,
       fleetId,
@@ -184,13 +169,10 @@ export async function create(
                 error instanceof Error ? error : undefined
               )
           );
-    // go-to-k/cdkd#4583: the fleet exists once AddInstanceFleet returned its
-    // id (the id delete() takes); name it for --revert-failed.
     if (createdFleetId) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, createdFleetId);
-      // go-to-k/cdkd#4945: terminal. A cluster holds one fleet per type, so a
-      // replayed AddInstanceFleet can only collide with this one, and the
-      // engine's retry would replace this error with that collision.
+      // Non-retryable: a replayed AddInstanceFleet only collides with this fleet and would hide
+      // this error.
       markNonRetryable(thrown);
     }
     throw thrown;

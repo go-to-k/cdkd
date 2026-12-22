@@ -1,58 +1,3 @@
-/**
- * Refuse a CREATE that would adopt an existing resource holding its
- * cdkd-GENERATED name unless this stack's own evidence names that resource
- * (go-to-k/cdkd#4705).
- *
- * The name-adopting SDK types (`NAME_ADOPTING_SDK_CREATE_TYPES`: an SQS queue,
- * an SNS topic, a log group, an alarm, an EventBridge rule, an S3 bucket, an
- * ECS cluster, an ELBv2 load balancer or target group, a state machine) do not
- * fail a create whose name is taken: their create hands the existing resource
- * back, or overwrites it. (A log group's create refuses a taken name since
- * go-to-k/cdkd#6655, except the holder licensed here, which it reads through
- * `licensed-name-holder.ts`.) cdkd's generated names derive from the stack name
- * and logical id alone, so the SAME stack deployed under a second state
- * backend (another prefix, bucket or account's bucket) generates the same
- * names and its creates were handed the first deployment's resources, which
- * its rollback and destroy then deleted.
- *
- * As soon as a deploy's plan is known, {@link GeneratedNameGuard.start} looks
- * every planned generated name of those types up -- an EXACT read by name
- * (`ResourceProvider.lookupNames`, else `import()` per name), never an
- * eventually consistent listing -- all at once, so the cost is about one
- * round trip whatever the resource count. Each create then acts on its own
- * answer ({@link GeneratedNameGuard.admit}, right before it is sent):
- *
- * - no holder: create;
- * - a holder this stack's own evidence names -- its state record (any logical
- *   id), its rollback orphans, its rollback journal (a completed op, or a
- *   failed op that recorded a physical id), an intent its create-token ledger
- *   recorded (a crash between that create and its record), what it let go of
- *   under THIS prefix (`retained.json`), or, when this cdkd never wrote that
- *   record here, what an older cdkd's history shows it kept -- take it back.
- *   A kept resource is licensed only when its holder was created no later
- *   than it was kept, for a type that reports a creation time;
- * - any other holder: refuse before the create, CloudFormation-style ("already
- *   exists"), naming `cdkd import` and the likely cause. A queue or bucket
- *   still listed while it is being deleted is re-read across the deletion's
- *   cooldown first;
- * - the lookup refused with 403: warn and create, as before the check (the
- *   403 contract); any other lookup failure refuses.
- *
- * The plan-time reads write nothing. The planned creates' names are recorded
- * as this stack's intent after the approval prompt, under the deploy's lock,
- * one write per type ({@link GeneratedNameGuard.recordPlannedIntents}); only a
- * name that frees up later is recorded at its own admission. Only an approval
- * prompt that ran makes the verdicts decided before it read again, at once,
- * one batched pass per type (a re-read that cannot answer falls back to the
- * earlier verdict, with a warning). {@link GeneratedNameGuard.settle}, in
- * the deploy's `finally` before the lock is released, drops every intent whose
- * create was not sent, came back, or was rejected outright.
- *
- * Between the lookup and the create a holder can still appear: the window of
- * two first deploys at the same moment. Within one bucket, the stack registry
- * marker each first deploy claims before its first provider call serializes
- * them; across buckets that window is a documented residual.
- */
 import { probeFoundSameId, replacementCreateAdoptsName } from './replacement-name-holder.js';
 import {
   explicitNamePropertyFor,
@@ -101,11 +46,6 @@ export type {
   GuardTiming,
 } from './generated-name-guard/types.js';
 
-/**
- * go-to-k/cdkd#6100: a create would send another generated name than the one
- * the guard checked before the deploy. Deterministic, so a re-run meets it
- * again: a cdkd defect, never a lookup that could not answer.
- */
 export class GeneratedNameMismatchError extends Error {
   readonly checked: string;
   readonly sent: string | undefined;
@@ -121,19 +61,7 @@ export class GeneratedNameMismatchError extends Error {
   }
 }
 
-/**
- * Did the create call that threw `error` prove that it created nothing? A
- * definite client rejection (a 4xx: validation, AccessDenied -- not a
- * throttle, 408 or 429) with no ambiguous link and no mark that the
- * provider's create returned before the failure. Anything else -- a timeout,
- * a socket error, a 5xx, an unknown -- may have made the resource.
- *
- * A NAME COLLISION proves nothing either (go-to-k/cdkd#6655): a create that
- * refuses a taken name (a log group) answers it to a replay of its own first
- * request whose response was lost, so the intent is kept (with its failure
- * time) and the next deploy's ledger license, bounded by the holder's
- * creation time, takes back only a resource made in that window.
- */
+/** A name collision proves nothing: a replayed create whose first response was lost gets one too. */
 export function provenNothingCreated(
   error: unknown,
   logicalId: string,
@@ -154,47 +82,23 @@ export function provenNothingCreated(
   return false;
 }
 
-/**
- * One deploy's guard.
- *
- * Reads only, until a create is about to be sent: the lookups start at plan
- * time ({@link GeneratedNameGuard.start}), but a name is recorded in the
- * create-token ledger as this stack's INTENT only after the approval prompt
- * and the destructive-plan check, under the deploy's lock, before its create
- * -- one write per type ({@link recordPlannedIntents}). The
- * deploy's `finally` ({@link settle}, still under the lock) drops every
- * intent whose create was not sent, came back (its resource is then in the
- * record, or the rollback deleted it), or was rejected outright: only a create
- * that was sent and whose outcome is unknown -- a crash, a hang, a timeout, a
- * 5xx, a failure after AWS made it -- keeps its intent, which licenses the
- * re-run taking that resource back.
- */
 export class GeneratedNameGuard {
   private readonly verdicts = new Map<string, Promise<GeneratedNameVerdict>>();
-  /** When each verdict was decided. */
   private readonly decidedAt = new Map<string, number>();
-  /** The candidates by logical id, for a create that asks. */
   private readonly candidates = new Map<string, Candidate>();
-  /** Intents this deploy wrote, by logical id. */
   private readonly recorded = new Set<string>();
-  /** Creates sent; those that returned a resource; those rejected outright. */
   private readonly sent = new Set<string>();
   private readonly returned = new Set<string>();
   private readonly rejected = new Set<string>();
-  /** When each create whose outcome is unknown came back failed (review S-6). */
   private readonly failedAt = new Map<string, number>();
-  /** Each candidate's verdict before any deletion cooldown (what the one planned write records). */
   private readonly firstVerdicts = new Map<string, Promise<GeneratedNameVerdict>>();
-  /** The planned intent writes after approval, one per type, and the creates each covers. */
   private plannedWrites: Map<string, Promise<void>> | undefined;
   private readonly plannedIds = new Set<string>();
-  /** The group commit of planned intents ({@link commitPlanned}). */
   private groupPending: Candidate[] = [];
   private groupNext: Promise<void> | undefined;
   private groupInFlight: Promise<void> = Promise.resolve();
   private queued: Candidate[] = [];
   private flushing: Promise<void> | undefined;
-  /** Every intent write started, so `settle` awaits them all. */
   private readonly writes = new Set<Promise<void>>();
   private evidenceRead: Promise<Evidence> | undefined;
   private abandonedRead: Promise<number | undefined> | undefined;
@@ -213,12 +117,6 @@ export class GeneratedNameGuard {
     this.timing = { ...DEFAULT_TIMING, ...input.timing };
   }
 
-  /**
-   * Start every lookup for the plan's CREATE rows of the name-adopting types
-   * whose name cdkd generates. `undefined` when there is none: nothing is
-   * read or written. Never rejects (each verdict carries its failure). Writes
-   * nothing.
-   */
   static start(input: GeneratedNameGuardInput): GeneratedNameGuard | undefined {
     const candidates: Candidate[] = [];
     for (const change of input.changes) {
@@ -232,8 +130,7 @@ export class GeneratedNameGuard {
       try {
         decision = input.providerFor({ resourceType: change.resourceType, properties });
         if (!replacementCreateAdoptsName(change.resourceType, decision.provisionedBy)) continue;
-        // A malformed or unresolved name property is the create's problem to
-        // report, never a crash of the whole deploy here.
+        // A malformed name property is the create's to report; never crash the whole deploy here.
         const derive = (): string | undefined =>
           decision.provider.generatedCreateName?.(
             change.resourceType,
@@ -269,19 +166,12 @@ export class GeneratedNameGuard {
     return guard;
   }
 
-  /** Look `candidates` up and file each one's verdict. */
   private ask(candidates: readonly Candidate[]): void {
     const { verdicts, first } = this.resolve(candidates);
     for (const [logicalId, verdict] of verdicts) this.verdicts.set(logicalId, verdict);
     for (const [logicalId, verdict] of first) this.firstVerdicts.set(logicalId, verdict);
   }
 
-  /**
-   * Each candidate's verdict, resolved as soon as ITS type's lookup answers
-   * (one type's slow lookup never holds another type's creates). A held,
-   * unlicensed queue or bucket waits out a possible deletion
-   * ({@link waitOutDeletion}); no other create waits for it. Never rejects.
-   */
   private resolve(candidates: readonly Candidate[]): {
     verdicts: Map<string, Promise<GeneratedNameVerdict>>;
     first: Map<string, Promise<GeneratedNameVerdict>>;
@@ -322,12 +212,8 @@ export class GeneratedNameGuard {
   }
 
   /**
-   * The deploy asked `--require-approval`'s question (up front, or a late
-   * replacement's): the verdicts already decided are read again, NOW, in one
-   * batched pass per type. A re-read that cannot answer (failed, or 403)
-   * keeps the earlier free or licensed verdict, with a warning -- never a
-   * refusal mid-deploy. Verdicts still pending are decided after the answer
-   * and are not read twice.
+   * A re-read that fails or gets 403 keeps the earlier verdict with a warning, never a mid-deploy
+   * refusal.
    */
   noteApprovalPrompted(): void {
     const stale = [...this.decidedAt.keys()]
@@ -341,7 +227,6 @@ export class GeneratedNameGuard {
         if (v.kind !== 'failed' && v.kind !== 'unchecked') return v;
         const earlier = await previous.get(id)!;
         if (earlier.kind !== 'free' && earlier.kind !== 'licensed') return v;
-        // Once per create: the pre-cooldown copy below decides the same.
         if (warn)
           this.input.warn?.(
             `${displaySafe(id)}: could not re-read whether a resource holds its generated name after the approval prompt; acting on the earlier lookup.`
@@ -352,17 +237,6 @@ export class GeneratedNameGuard {
     for (const [id, fresh] of first) this.firstVerdicts.set(id, keepEarlier(id, fresh, false));
   }
 
-  /**
-   * The deploy is past its approval prompt and destructive-plan check, under
-   * its lock: record the intent of every planned create whose name it may take
-   * (free, or licensed) -- before the first of them is sent. One write PER
-   * TYPE, each as soon as that type's lookup answers (review G-2): a slow
-   * type never holds another type's creates, and the writes stay at most one
-   * per type, whatever the resource count. Each create awaits its own type's
-   * write; one whose name only frees up later (a deferred lookup, a deletion
-   * cooldown) is recorded at its own admission. Never rejects (a failed write
-   * refuses the creates it covered).
-   */
   recordPlannedIntents(): void {
     if (this.plannedWrites !== undefined) return;
     this.plannedWrites = new Map();
@@ -371,10 +245,6 @@ export class GeneratedNameGuard {
       if (c.deferred) continue;
       byType.set(c.resourceType, [...(byType.get(c.resourceType) ?? []), c]);
     }
-    // perf: the first write waits for every type's lookup to answer, or for
-    // GROUP_WINDOW_MS, whichever comes first -- parallel lookups answer within
-    // milliseconds of each other, so they usually share ONE write, while a
-    // slow type still never holds the others for longer than the window.
     let typesWaiting = byType.size;
     let allArrived!: () => void;
     const arrived = new Promise<void>((resolve) => (allArrived = resolve));
@@ -409,44 +279,27 @@ export class GeneratedNameGuard {
     }
   }
 
-  /** How many planned creates are checked. */
   get size(): number {
     return this.candidates.size;
   }
 
-  /** The plan-time verdict for `logicalId`'s create, or `undefined` when it was not asked about. */
   verdict(logicalId: string): Promise<GeneratedNameVerdict> | undefined {
     return this.verdicts.get(logicalId);
   }
 
-  /** The generated name and its property, for `logicalId`'s create. */
   candidate(logicalId: string): { name: string; property: string | undefined } | undefined {
     const c = this.candidates.get(logicalId);
     return c === undefined ? undefined : { name: c.name, property: c.property };
   }
 
-  /**
-   * The verdict `logicalId`'s create acts on, called right before it is sent
-   * with its RESOLVED properties: a deferred lookup runs now. A name the
-   * create may take (free, or licensed) must be recorded as this stack's
-   * intent before the create: by the one planned write
-   * ({@link recordPlannedIntents}), or, for a name that only freed up later,
-   * by a write shared with the creates admitted together. A write that fails
-   * turns the verdict into `failed` (refuse: a create sent unrecorded could
-   * not be taken back after a crash). `undefined` when the create was not
-   * asked about.
-   */
   async admit(
     logicalId: string,
     resolvedProperties: Record<string, unknown>
   ): Promise<GeneratedNameVerdict | undefined> {
     let c = this.candidates.get(logicalId);
     if (c === undefined) return undefined;
-    // go-to-k/cdkd#6100: the name may depend on a property only the create
-    // resolves (a FIFO queue's `.fifo` behind an intrinsic `FifoQueue`), so
-    // it is derived again from the resolved properties. A deferred lookup
-    // asks for that name; a name asked at plan time that no longer matches
-    // would let the create take a holder nobody checked, so it refuses.
+    // A name may depend on properties only the create resolves (FIFO `.fifo`), so re-derive it and
+    // refuse a mismatch.
     let sent: string | undefined;
     try {
       sent = this.deriveName(c, resolvedProperties);
@@ -479,11 +332,6 @@ export class GeneratedNameGuard {
     return verdict;
   }
 
-  /**
-   * The generated name `c`'s create sends with `properties`, derived as
-   * {@link GeneratedNameGuard.start} derives it (under `c`'s generation for a
-   * replacement); `undefined` when the create sends no generated name.
-   */
   private deriveName(c: Candidate, properties: Record<string, unknown>): string | undefined {
     const derive = (): string | undefined =>
       c.provider.generatedCreateName?.(c.resourceType, c.logicalId, properties);
@@ -494,40 +342,27 @@ export class GeneratedNameGuard {
     return typeof name === 'string' && name !== '' ? name : undefined;
   }
 
-  /** `logicalId`'s create is being sent now. */
   noteSent(logicalId: string): void {
     if (this.candidates.has(logicalId)) this.sent.add(logicalId);
   }
 
-  /** `logicalId`'s create returned its resource. */
   noteReturned(logicalId: string): void {
     if (this.candidates.has(logicalId)) this.returned.add(logicalId);
   }
 
-  /**
-   * `logicalId`'s create threw. When the error proves the call created
-   * nothing ({@link provenNothingCreated}), its intent is dropped at
-   * {@link settle}; otherwise (an unknown outcome) it is kept.
-   */
   noteFailed(logicalId: string, error: unknown): void {
     const c = this.candidates.get(logicalId);
     if (c === undefined) return;
     if (provenNothingCreated(error, logicalId, c.resourceType)) {
       this.rejected.add(logicalId);
     } else if (!this.failedAt.has(logicalId)) {
-      // Review S-6: whatever it made, it made by now.
       this.failedAt.set(logicalId, this.timing.now());
     }
   }
 
   /**
-   * The deploy is over (any outcome; called under its lock), in one ledger
-   * write: drop the intents this deploy wrote whose create was not sent,
-   * returned, or was rejected outright, and stamp when each create of unknown
-   * outcome came back failed (review S-6). A failed write is retried once;
-   * if it still fails, the run is recorded as abandoned NOW (review S-1), so
-   * an intent left for a create never sent bounds what it licenses as G-1's
-   * does. Never throws.
+   * Call under the deploy lock. Keep intents of unknown-outcome creates: they let a re-run take
+   * the resource back.
    */
   async settle(): Promise<void> {
     await Promise.all([...this.writes].map((w) => w.catch(() => undefined)));
@@ -558,11 +393,6 @@ export class GeneratedNameGuard {
     );
   }
 
-  /**
-   * The logical ids whose create took back a resource this stack kept
-   * (`retained.json`, or an older cdkd's history): cleared from that record
-   * once the deploy saved its state.
-   */
   async readoptedFromRetained(): Promise<string[]> {
     const out: string[] = [];
     for (const [logicalId, verdict] of this.verdicts) {
@@ -574,7 +404,6 @@ export class GeneratedNameGuard {
     return out;
   }
 
-  /** Queue `c`'s intent for the next write; resolves once it is stored. */
   private recordIntent(c: Candidate): Promise<void> {
     if (this.recorded.has(c.logicalId)) return Promise.resolve();
     this.queued.push(c);
@@ -593,13 +422,6 @@ export class GeneratedNameGuard {
     return this.flushing;
   }
 
-  /**
-   * go-to-k/cdkd#4705 perf: a type's planned intents, group-committed. Types
-   * whose lookups answer while a write is in flight share the NEXT write, so a
-   * deploy makes at most two serial intent writes before its last type's
-   * creates however many types it has, and no type waits for a slower one's
-   * lookup (review G-2).
-   */
   private commitPlanned(batch: readonly Candidate[]): Promise<void> {
     this.groupPending.push(...batch);
     if (this.groupNext === undefined) {
@@ -620,7 +442,6 @@ export class GeneratedNameGuard {
     return this.groupNext;
   }
 
-  /** One ledger write of `batch`'s intents. */
   private async writeIntents(batch: readonly Candidate[]): Promise<void> {
     await recordAdoptingCreates(
       batch.map((b) => ({ logicalId: b.logicalId, resourceType: b.resourceType, name: b.name }))
@@ -628,7 +449,6 @@ export class GeneratedNameGuard {
     for (const b of batch) this.recorded.add(b.logicalId);
   }
 
-  /** This stack's recorded intents (the ledger), read once. */
   private recordedIntents(): Promise<
     ReadonlyMap<string, { resourceType: string; name: string; firstSentAt: number }> | undefined
   > {
@@ -641,15 +461,12 @@ export class GeneratedNameGuard {
   ): Promise<{ verdicts: Map<string, GeneratedNameVerdict>; deleting: Candidate[] }> {
     const input = this.input;
     const out = new Map<string, GeneratedNameVerdict>();
-    // The ledger's recorded intents are read alongside the lookups: a crash
-    // re-run's license is among them.
     const recorded = this.recordedIntents().then(
       (r) => ({ ok: true as const, value: r }),
       (error: unknown) => ({ ok: false as const, error })
     );
     const { found, typeFailures } = await lookupAll(input, candidates);
 
-    // Evidence is read only when some name is held.
     let evidence: Evidence | { error: unknown } | undefined;
     if (found.size > 0) {
       this.evidenceRead ??= loadEvidence(input);
@@ -674,14 +491,11 @@ export class GeneratedNameGuard {
         out.set(c.logicalId, { kind: 'free' });
         continue;
       }
-      // A crash between this create and its record: the ledger recorded it.
       if (!recordedResult.ok) {
         out.set(c.logicalId, { kind: 'failed', error: recordedResult.error });
         continue;
       }
       const intent = recordedResult.value?.get(c.logicalId);
-      // Review D1: why the ledger's own intent did not license it, kept for
-      // the refusal when nothing else does.
       let ownIntent: 'abandoned' | 'failed' | undefined;
       if (
         intent !== undefined &&
@@ -695,8 +509,6 @@ export class GeneratedNameGuard {
           intent,
           abandonedAt !== undefined && intent.firstSentAt <= abandonedAt ? abandonedAt : undefined
         );
-        // An intent older than the holder licenses nothing; the other evidence
-        // below may still name it.
         if (byIntent.kind !== 'held') {
           out.set(c.logicalId, byIntent);
           continue;
@@ -723,9 +535,6 @@ export class GeneratedNameGuard {
       unlicensed.push(c);
     }
 
-    // An older cdkd's history: read only when this cdkd never wrote
-    // `retained.json` here (orphan and every destroy now write one, an empty
-    // one included), and only for the names nothing else licenses.
     if (
       unlicensed.length > 0 &&
       input.newScheme !== true &&
@@ -739,7 +548,6 @@ export class GeneratedNameGuard {
         this.historyRead ??= input.loadKeptInHistory();
         kept = await this.historyRead;
       } catch {
-        // Unreadable history licenses nothing: the held verdict stands.
         kept = [];
       }
       for (const c of [...unlicensed]) {
@@ -760,20 +568,10 @@ export class GeneratedNameGuard {
       }
     }
 
-    // A queue or bucket being deleted can still read as held: the names
-    // nothing licenses are read again across that window (by `resolve`, for
-    // those creates only) before they are refused.
     const deleting = unlicensed.filter((c) => STILL_LISTED_WHILE_DELETING.has(c.resourceType));
     return { verdicts: out, deleting };
   }
 
-  /**
-   * A license by a KEPT resource (`retained.json`, the history) holds only for
-   * a holder created no later than it was kept, when the type reports a
-   * creation time: a twin re-created after the kept one was deleted out of
-   * band is someone else's. Types without one license by name (a documented
-   * residual).
-   */
   private async licenseIfKeptBefore(
     c: Candidate,
     holder: string,
@@ -791,8 +589,6 @@ export class GeneratedNameGuard {
       );
     } catch (error) {
       if (!isAccessDeniedError(error)) return { kind: 'failed', error };
-      // Review S-2: the creation time is not granted -- licensed by name, as
-      // for a type without one (the documented residual).
       this.creationTimeDenied(c, holder, error);
       return licensed;
     }
@@ -800,15 +596,6 @@ export class GeneratedNameGuard {
     return { kind: 'held', holder };
   }
 
-  /**
-   * A license by this stack's recorded intent holds only for a holder created
-   * no EARLIER than the intent was written (within the clock skew), for a
-   * type that reports a creation time: the create the intent announced made
-   * it. A resource that already held the name -- another backend's -- when an
-   * intent was left behind (a hard crash between the one planned write and
-   * the deploy's settle) is not licensed by it. Types without a creation time
-   * license by name (the documented crash-only residual).
-   */
   private async licenseIfCreatedAfterIntent(
     c: Candidate,
     holder: string,
@@ -817,11 +604,8 @@ export class GeneratedNameGuard {
   ): Promise<GeneratedNameVerdict> {
     const licensed: GeneratedNameVerdict = { kind: 'licensed', holder, via: 'ledger' };
     const held: GeneratedNameVerdict = { kind: 'held', holder };
-    // No creation time: an intent the abandoned run left (sent or not, the
-    // ledger cannot tell), or one whose create came back failed, licenses
-    // nothing -- the `cdkd import` remedy is the safe direction (review G-1,
-    // the maintainer's D1 decision; S-6 bound kept for a 403 too). Otherwise,
-    // a crash's intent licenses by name.
+    // An abandoned or failed-create intent must not license by name; the safe direction is
+    // refusing, with `cdkd import`.
     const byName: GeneratedNameVerdict =
       abandonedAt !== undefined
         ? { kind: 'held', holder, ownIntent: 'abandoned' }
@@ -836,22 +620,18 @@ export class GeneratedNameGuard {
       );
     } catch (error) {
       if (!isAccessDeniedError(error)) return { kind: 'failed', error };
-      // Review S-2: not granted reads as a type without a creation time.
       this.creationTimeDenied(c, holder, error);
       return byName;
     }
     if (createdAt === undefined) return byName;
     const { firstSentAt, failedAt } = intent;
     if (Number.isFinite(firstSentAt) && createdAt < firstSentAt - KEPT_AT_SKEW_MS) return held;
-    // G-1/B1: the abandoned run made nothing after its lease horizon; S-6: a
-    // create that came back failed made nothing after it did.
     for (const until of [abandonedAt, failedAt]) {
       if (until !== undefined && createdAt > until + KEPT_AT_SKEW_MS) return held;
     }
     return licensed;
   }
 
-  /** Review S-2: a holder's creation time was refused (403); noted once per create. */
   private creationTimeDenied(c: Candidate, holder: string, error: unknown): void {
     this.input.warn?.(
       safeMsg`${c.logicalId}: could not read when ${holder} was created (${describeAwsFailure(error).summary}); ` +
@@ -860,11 +640,6 @@ export class GeneratedNameGuard {
     );
   }
 
-  /**
-   * The abandoned run's lease horizon: this deploy's takeover, or the
-   * ledger's record -- the later of the two (a force-unlock after this
-   * takeover can record a newer one).
-   */
   private async abandonedRunAt(): Promise<number | undefined> {
     this.abandonedRead ??= ledgerAbandonedAt()
       .catch(() => undefined)
@@ -877,15 +652,12 @@ export class GeneratedNameGuard {
     return this.abandonedRead;
   }
 
-  /** Re-read held queue / bucket names until they read free or the window ends. */
   private async waitOutDeletion(
     candidates: readonly Candidate[]
   ): Promise<Map<string, GeneratedNameVerdict>> {
     const out = new Map<string, GeneratedNameVerdict>();
     let pending = [...candidates];
     const until = this.timing.now() + this.timing.cooldownMs;
-    // Review H-4: a Ctrl-C ends the wait at once; the creates still waiting
-    // fail with the interrupt (the engine treats it as one, not a failure).
     const watch = startInterruptWatch('generated-name deletion cooldown');
     try {
       while (pending.length > 0 && this.timing.now() < until) {
@@ -910,7 +682,6 @@ export class GeneratedNameGuard {
     }
   }
 
-  /** `ms` of the cooldown, cut short by a Ctrl-C (polled every 200 ms). */
   private sleepUnlessInterrupted(ms: number, watch: InterruptWatch): Promise<void> {
     if (watch.isInterrupted()) return Promise.resolve();
     let timer: ReturnType<typeof setInterval> | undefined;

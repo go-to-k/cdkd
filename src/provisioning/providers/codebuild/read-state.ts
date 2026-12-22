@@ -16,42 +16,6 @@ import {
 import { readAbsenceInRegion } from '../../resource-absence.js';
 import { cfnRegistryCredential, cfnSourceAuth, cfnTriggers } from './readback-members.js';
 
-/**
- * Adopt an existing CodeBuild project into cdkd state.
- *
- * Lookup: `--resource` override or `Properties.Name` → verify via
- * `BatchGetProjects`. There is no `aws:cdk:path` tag walk — AWS rejects
- * `aws:`-prefixed tag writes, so that tag never exists on a real resource
- * (issue #1134); auto-mode import resolves ids from CloudFormation's
- * `DescribeStackResources` instead.
- */
-/**
- * Read the AWS-current CodeBuild Project configuration in CFn-property shape.
- *
- * Issues `BatchGetProjects` and re-shapes the SDK's camelCase response back
- * to CFn's PascalCase shape (the `mapProperties` helper above goes the
- * other way at create time). Coverage targets every user-controllable
- * top-level field via the always-emit pattern (PR #145):
- *  - `Source` / `Artifacts` / `Environment` (with `EnvironmentVariables`
- *    sub-array): full reshape to CFn shape.
- *  - `LogsConfig` (`CloudWatchLogs` + `S3Logs` sub-shapes): always-emit
- *    placeholder so a console-side enable on a previously-default
- *    project surfaces as drift.
- *  - `VpcConfig` (VpcId / Subnets / SecurityGroupIds): always-emit
- *    placeholder.
- *  - `Cache` (Type / Location / Modes): always-emit placeholder.
- *
- * `Triggers`, `Source.Auth` (and each secondary source's) and
- * `Environment.RegistryCredential` are read too (go-to-k/cdkd#8510), see
- * `readback-members.ts`.
- *
- * Tags are surfaced from the same `BatchGetProjects` response (CodeBuild
- * uses lower-case `key`/`value` shape; `normalizeAwsTagsToCfn` re-shapes
- * to CFn `[{Key, Value}]`). CDK's `aws:*` auto-tags are filtered out
- * and the result key is omitted when AWS reports no user tags. Returns
- * `RESOURCE_NOT_FOUND` when the project is gone (`projects` array empty /
- * `projectsNotFound` set).
- */
 export async function readCurrentState(
   this: CodeBuildProvider,
   physicalId: string,
@@ -63,12 +27,8 @@ export async function readCurrentState(
   const read = await readProject.call(this, physicalId);
   const declared = context?.afterOwnWrite === true ? properties?.['Visibility'] : undefined;
   if (typeof declared !== 'string' || declared === '' || read === RESOURCE_NOT_FOUND) return read;
-  // go-to-k/cdkd#6609: the capture right after cdkd's own write. The
-  // visibility is a separate `UpdateProjectVisibility`, so the read can still
-  // show the visibility it replaced (a PUBLIC_READ project read as PRIVATE, or
-  // the reverse): re-read the project until it shows the declared one. AWS
-  // reports a visibility on every project, so another value after the
-  // schedule is recorded as read.
+  // Visibility is set by a separate call, so the read right after cdkd's write can still show the
+  // old value.
   const asMember = (
     answer: Record<string, unknown> | ResourceNotFound
   ): MemberRead<Record<string, unknown>> =>
@@ -84,7 +44,6 @@ export async function readCurrentState(
   return typeof settled === 'object' ? settled.value : read;
 }
 
-/** One `BatchGetProjects`, the project in CFn shape. */
 async function readProject(
   this: CodeBuildProvider,
   physicalId: string
@@ -97,16 +56,10 @@ async function readProject(
     if (err instanceof ResourceNotFoundException) return RESOURCE_NOT_FOUND;
     throw err;
   }
-  // BatchGetProjects reports a missing project as an empty `projects` list.
   if (!project) return RESOURCE_NOT_FOUND;
 
-  // CodeBuild projects are mutable via UpdateProject. Top-level keys are
-  // surfaced two ways: keys AWS always returns (Description / ServiceRole /
-  // EncryptionKey / ...) get a placeholder default so a console-side ADD on
-  // a property not templated at deploy time surfaces as drift; keys AWS
-  // returns only when set (ConcurrentBuildLimit / AutoRetryLimit / ...) are
-  // emit-when-present (gated on `!== undefined`) so a project that never set
-  // them does not grow a phantom-drift key.
+  // Always-returned keys get placeholders so console-side adds drift; set-only keys are
+  // emit-when-present to avoid phantom drift.
   const result: Record<string, unknown> = {};
   if (project.name !== undefined) result['Name'] = project.name;
   result['Description'] = project.description ?? '';
@@ -121,10 +74,6 @@ async function readProject(
   if (project.concurrentBuildLimit !== undefined) {
     result['ConcurrentBuildLimit'] = project.concurrentBuildLimit;
   }
-  // AutoRetryLimit (#609 backfill): emit-when-present — BatchGetProjects
-  // returns project.autoRetryLimit only when the project sets it, so a
-  // template that never set it stays absent from the snapshot (no default
-  // placeholder, which would fire phantom drift on every project).
   if (project.autoRetryLimit !== undefined) {
     result['AutoRetryLimit'] = project.autoRetryLimit;
   }
@@ -143,9 +92,6 @@ async function readProject(
     if (project.source?.reportBuildStatus !== undefined) {
       src['ReportBuildStatus'] = project.source.reportBuildStatus;
     }
-    // Sub-blocks wired on the write side by issue #1386 — reverse-mapped
-    // emit-when-present (same policy as every key above) so the drift
-    // baseline and the AWS-current snapshot stay symmetric.
     if (project.source?.sourceIdentifier !== undefined) {
       src['SourceIdentifier'] = project.source.sourceIdentifier;
     }
@@ -164,7 +110,6 @@ async function readProject(
       }
       src['BuildStatusConfig'] = bsc;
     }
-    // go-to-k/cdkd#8510: the connection or secret ARN, as sent.
     const auth = cfnSourceAuth(project.source?.auth);
     if (auth !== undefined) src['Auth'] = auth;
     result['Source'] = src;
@@ -208,7 +153,6 @@ async function readProject(
     if (project.environment?.certificate !== undefined) {
       env['Certificate'] = project.environment.certificate;
     }
-    // Fleet / DockerServer wired on the write side by issue #1386.
     if (project.environment?.hostKernel !== undefined) {
       env['HostKernel'] = project.environment.hostKernel;
     }
@@ -229,7 +173,6 @@ async function readProject(
       }
       env['DockerServer'] = ds;
     }
-    // go-to-k/cdkd#8510: the secret's ARN or name, as sent.
     const registryCredential = cfnRegistryCredential(project.environment?.registryCredential);
     if (registryCredential !== undefined) env['RegistryCredential'] = registryCredential;
     env['EnvironmentVariables'] = (project.environment?.environmentVariables ?? []).map((ev) => {
@@ -242,11 +185,6 @@ async function readProject(
     result['Environment'] = env;
   }
 
-  // LogsConfig — both sub-shapes (cloudWatchLogs / s3Logs) are user-
-  // controllable. Always-emit nested placeholders so a console-side
-  // enable on either is detectable; AWS's CFn shape uses Status to
-  // toggle each, so a console-side enable shows up as
-  // Status: 'ENABLED' against the always-emit Status: 'DISABLED'.
   {
     const logs: Record<string, unknown> = {};
     const cw: Record<string, unknown> = {
@@ -275,11 +213,6 @@ async function readProject(
     result['LogsConfig'] = logs;
   }
 
-  // VpcConfig — Class 1: AWS only returns vpcId / subnets / securityGroupIds
-  // when the project actually has a VPC config (not all projects do).
-  // Emit `{}` placeholder when AWS reports no VPC config so a console-
-  // side ADD against the empty placeholder shows up via the comparator's
-  // union-walk on the v3 observedProperties baseline.
   if (project.vpcConfig?.vpcId !== undefined) {
     const vpc: Record<string, unknown> = { VpcId: project.vpcConfig.vpcId };
     vpc['Subnets'] = project.vpcConfig.subnets ?? [];
@@ -289,24 +222,18 @@ async function readProject(
     result['VpcConfig'] = {};
   }
 
-  // Cache — always-emit `{Type: 'NO_CACHE'}` placeholder (AWS-default
-  // when not configured) so a console-side enable surfaces as drift.
   {
     const cache: Record<string, unknown> = {
       Type: project.cache?.type ?? 'NO_CACHE',
     };
     if (project.cache?.location !== undefined) cache['Location'] = project.cache.location;
     if (project.cache?.modes !== undefined) cache['Modes'] = project.cache.modes;
-    // CacheNamespace wired on the write side by issue #1386.
     if (project.cache?.cacheNamespace !== undefined) {
       cache['CacheNamespace'] = project.cache.cacheNamespace;
     }
     result['Cache'] = cache;
   }
 
-  // SecondarySources / SecondaryArtifacts — same shape as Source /
-  // Artifacts above; reshape camelCase to PascalCase. Always-emit []
-  // for console-side ADD detection.
   result['SecondarySources'] = (project.secondarySources ?? []).map((s) => {
     const out: Record<string, unknown> = {};
     if (s.type !== undefined) out['Type'] = s.type;
@@ -316,8 +243,6 @@ async function readProject(
     if (s.insecureSsl !== undefined) out['InsecureSsl'] = s.insecureSsl;
     if (s.reportBuildStatus !== undefined) out['ReportBuildStatus'] = s.reportBuildStatus;
     if (s.sourceIdentifier !== undefined) out['SourceIdentifier'] = s.sourceIdentifier;
-    // Same #1386 sub-blocks as the primary Source above (SecondarySources
-    // share the `mapSource` write path, so they must share the read shape).
     if (s.gitSubmodulesConfig !== undefined) {
       out['GitSubmodulesConfig'] = {
         FetchSubmodules: s.gitSubmodulesConfig.fetchSubmodules,
@@ -352,7 +277,6 @@ async function readProject(
     return out;
   });
 
-  // SecondarySourceVersions — simple {sourceIdentifier, sourceVersion} array.
   result['SecondarySourceVersions'] = (project.secondarySourceVersions ?? []).map((v) => {
     const out: Record<string, unknown> = {};
     if (v.sourceIdentifier !== undefined) out['SourceIdentifier'] = v.sourceIdentifier;
@@ -360,7 +284,6 @@ async function readProject(
     return out;
   });
 
-  // FileSystemLocations — array of EFS mount config.
   result['FileSystemLocations'] = (project.fileSystemLocations ?? []).map((f) => {
     const out: Record<string, unknown> = {};
     if (f.type !== undefined) out['Type'] = f.type;
@@ -371,7 +294,6 @@ async function readProject(
     return out;
   });
 
-  // BuildBatchConfig — `{}` placeholder when no batch config exists.
   if (project.buildBatchConfig) {
     const bbc: Record<string, unknown> = {};
     if (project.buildBatchConfig.serviceRole !== undefined) {
@@ -404,18 +326,13 @@ async function readProject(
     result['BuildBatchConfig'] = {};
   }
 
-  // ResourceAccessRole — simple string. Always-emit '' for ADD detection.
   result['ResourceAccessRole'] = project.resourceAccessRole ?? '';
-  // Visibility (go-to-k/cdkd#2762): AWS reports it on every project.
   if (project.projectVisibility !== undefined) {
     result['Visibility'] = project.projectVisibility;
   }
 
-  // go-to-k/cdkd#8510: the webhook, `{ Webhook: false }` when there is none.
   result['Triggers'] = cfnTriggers(project.webhook);
 
-  // Tags from the same BatchGetProjects response (CodeBuild uses lower-case
-  // {key, value} shape).
   const tags = normalizeAwsTagsToCfn(project.tags);
   result['Tags'] = tags;
 
@@ -437,18 +354,10 @@ export async function importImpl(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // `DescribeStackResources` or the template's physical-name property; a
-  // project reaching here needs an explicit `--resource` override.
+  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes.
   return null;
 }
 
-/**
- * go-to-k/cdkd#7977: whether no project is named `physicalId` in the stack's
- * region. `BatchGetProjects` answers a missing name in `projectsNotFound`.
- */
 export function readResourceAbsence(
   this: CodeBuildProvider,
   physicalId: string,

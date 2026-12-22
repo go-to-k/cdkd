@@ -1,7 +1,7 @@
 import type { DeleteOrderingResource } from './implicit-delete-deps.js';
 
-// #8328: child ids are scoped to their API. Use the recorded parent or
-// the observed one, and never join records when the parents disagree.
+// Child ids are scoped to their API: never join records when the recorded and observed parents
+// disagree.
 function scopedId(
   resource: DeleteOrderingResource,
   parent: 'ApiId' | 'RestApiId',
@@ -13,8 +13,8 @@ function scopedId(
   const api = declared ?? observed;
   if (typeof api !== 'string' || !/^[a-z0-9]+$/.test(api) || !/^[a-z0-9]+$/.test(child))
     return undefined;
-  // Cloud Control primaryIdentifier order differs between REST Deployment
-  // (DeploymentId first) and WebSocket Integration (ApiId first).
+  // Cloud Control primaryIdentifier order differs: REST Deployment is DeploymentId first,
+  // WebSocket Integration ApiId first.
   return parent === 'RestApiId' ? `${child}|${api}` : `${api}|${child}`;
 }
 
@@ -22,7 +22,6 @@ const integration = 'AWS::ApiGatewayV2::Integration';
 const deployment = 'AWS::ApiGateway::Deployment';
 const deploymentV2 = 'AWS::ApiGatewayV2::Deployment';
 
-/** Normalize an SDK child id to the composite identity Cloud Control records. */
 export function apiGatewayTargetId(target: DeleteOrderingResource): string | undefined {
   const id = target.physicalId;
   if (typeof id !== 'string') return undefined;
@@ -36,7 +35,7 @@ export function apiGatewayTargetId(target: DeleteOrderingResource): string | und
   }
 }
 
-/** Only called for measured, removed fields with a live observation. */
+/** Only call for measured, removed fields with a live observation. */
 export function retainedApiGatewayChild(
   holder: DeleteOrderingResource,
   key: string,
@@ -52,7 +51,6 @@ export function retainedApiGatewayChild(
     const id = scopedId(holder, 'RestApiId', value);
     if (id) return [deployment, id];
   }
-  // #8040 batch 10: an HTTP or WebSocket API stage keeps its deployment.
   if (holder.resourceType === 'AWS::ApiGatewayV2::Stage' && key === 'DeploymentId') {
     const id = scopedId(holder, 'ApiId', value);
     if (id) return [deploymentV2, id];

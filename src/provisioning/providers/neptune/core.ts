@@ -34,8 +34,7 @@ import { isDbIdentifier } from './shared.js';
 
 export function getClient(this: NeptuneProvider): NeptuneClient {
   if (!this.neptuneClient) {
-    // Built together with the create client, so both capture the identity
-    // active at this ONE call (issue #4639).
+    // Build both clients in one call so they capture the same active identity.
     this.neptuneClient = new NeptuneClient({
       ...ambientClientDefaults(),
       ...(this.providerRegion ? { region: this.providerRegion } : {}),
@@ -50,7 +49,6 @@ export function getClient(this: NeptuneProvider): NeptuneClient {
   return this.neptuneClient;
 }
 
-/** Only a removed DBCluster `VpcSecurityGroupIds` reaches EC2 (issue #1160). */
 export function getEc2Client(this: NeptuneProvider): EC2Client {
   if (!this.ec2Client) {
     this.ec2Client = new EC2Client({
@@ -62,32 +60,14 @@ export function getEc2Client(this: NeptuneProvider): EC2Client {
 }
 
 /**
- * The client `CreateDBSubnetGroup` / `CreateDBCluster` / `CreateDBInstance`
- * and both cluster restores go through: SDK retries on, except a 5xx
- * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
- * keeps the full SDK retry.
- *
- * None of them carries an idempotency token, and each name is unique
- * per account and region, so the SDK's own replay of a 5xx whose request had
- * succeeded collides with what the first send made, and that "already
- * exists" surfaced from the engine's FIRST attempt as a name somebody else
- * holds. Refused here, the 5xx reaches the deploy engine's retry, which
- * marks the create as possibly replayed (`withRetry`, #3978). Nothing is
- * adopted on that collision: a name is not attribution
- * (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+ * No SDK retry on 5xx for creates: with no idempotency token, replaying a successful create
+ * surfaces as a false name collision.
  */
 export function getCreateClient(this: NeptuneProvider): NeptuneClient {
   this.getClient();
   return this.createClient as NeptuneClient;
 }
 
-// ─── Dispatch ─────────────────────────────────────────────────────
-
-/**
- * `create()`'s pre-flight, run before a destroy-then-create replacement's
- * delete (go-to-k/cdkd#7627): dispatches to the per-type pre-flight the
- * create arm runs. A type this provider does not serve refuses nothing here.
- */
 export function refuseCreate(
   this: NeptuneProvider,
   logicalId: string,
@@ -212,27 +192,9 @@ export async function deleteImpl(
   }
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────
-
 /**
- * The failure wrap the DBSubnetGroup / DBCluster / DBInstance create, update
- * and delete catches throw.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
- * assumed-role ARN. AWS's own text goes to `debug` through the operation's
- * masker, and the wrap is stamped `markRedactedCause`, so the retry
- * classifiers read the withheld text on the `cause` chain. An "already
- * exists" is restated ({@link relayedNameCollision}), so a create-first
- * replacement still recognises the collision. A cdkd-authored or transport
- * error keeps its text, masked, stamped only when the mask changed it
- * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like
- * an AWS one, unstamped (it has no chain). The delete catches test not-found
- * before they wrap.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
+ * Thrown messages are persisted, so AWS text is withheld (it can name the caller's ARN). `build`
+ * runs twice: keep it side-effect free.
  */
 export function wrapCaughtError(
   this: NeptuneProvider,
@@ -249,11 +211,8 @@ export function wrapCaughtError(
 }
 
 /**
- * {@link wrapCaughtError} for a delete catch. The wrap names an AWS failure
- * by its CLASS, and the delete classifiers read `NotFound` in a message as
- * "already deleted": a class naming ANOTHER object's not-found (this
- * resource's own not-found returned before the wrap) is marked
- * `markNotGone`, so the record is kept (go-to-k/cdkd#2319).
+ * An error class naming another object's NotFound would read as "already deleted", so mark it
+ * not-gone.
  */
 export function wrapDeleteError(
   this: NeptuneProvider,
@@ -265,11 +224,6 @@ export function wrapDeleteError(
   return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
 }
 
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via Neptune's
- * `AddTagsToResource` / `RemoveTagsFromResource` APIs (keyed by
- * `ResourceName=arn`).
- */
 export async function applyTagDiff(
   this: NeptuneProvider,
   arn: string,
@@ -278,8 +232,6 @@ export async function applyTagDiff(
   oldTagsRaw: unknown,
   newTagsRaw: unknown
 ): Promise<void> {
-  // go-to-k/cdkd#3994: both sides are read through `planTagDiff`; an
-  // unreadable record untags nothing.
   const plan = planTagDiff(oldTagsRaw, newTagsRaw);
   const tagWarning = tagPlanWarning(plan, resourceType, logicalId);
   if (tagWarning !== undefined) {
@@ -309,27 +261,7 @@ export function isNotFoundError(this: NeptuneProvider, error: unknown, faultName
   return name === faultName || message.includes('not found') || message.includes('does not exist');
 }
 
-/**
- * go-to-k/cdkd#4606: whether the DB cluster or DB instance a failed CREATE
- * journaled is the one the record under the same logical id holds (a
- * fix-forward that created a new one there under another identifier).
- *
- * Reached on the SDK route only (Cloud Control's provider has no
- * `isSameResource`, so a Cloud Control-routed orphan is `'unknown'`). Both
- * ids must be DB identifiers; an ARN or anything else is `'unknown'`, as
- * is a DBSubnetGroup. An identifier names at most one cluster (or
- * instance) per account and region at a time, across Neptune, RDS and
- * DocumentDB, and is compared case-insensitively (stored lower-cased), so
- * two spellings equal modulo case are `'same'` without a read. After the
- * region check the record's resource must read back as a Neptune one (else
- * `'unknown'`); the journaled one is `'same'` when it reads back under the
- * record's `DbClusterResourceId` / `DbiResourceId` (immutable, unique,
- * unchanged by a rename), `'different'` under another, and `'different'`
- * when AWS reports its identifier gone: the record's resource answers to
- * its own, other, identifier, so the gone one cannot name it. A read
- * answering with another engine's resource throws (`'unknown'` to the
- * caller): the identifier is no longer a Neptune one.
- */
+/** DB identifiers are case-insensitive and shared across Neptune, RDS and DocumentDB. */
 export async function isSameResource(
   this: NeptuneProvider,
   journaledPhysicalId: string,
@@ -356,21 +288,6 @@ export async function isSameResource(
   return journaledResourceId === recordResourceId ? 'same' : 'different';
 }
 
-/**
- * go-to-k/cdkd#4606: the cluster's `DbClusterResourceId` or the instance's
- * `DbiResourceId`, which AWS generates, never changes (a rename keeps it)
- * and never gives a later resource. A cluster or instance re-created under
- * the identifier, in any case spelling and by any of the engines sharing
- * the namespace, answers with another id (or, for another engine, throws),
- * so the settle keeps it rather than deleting it as the failed CREATE's
- * orphan. A failed CREATE's own token comes from its create response, on
- * the failure's mark (`markCreatedBeforeFailure`); this is the live read.
- *
- * `undefined` for another type, an id that is not a DB identifier, or a
- * client in another region than `expectedRegion`. `RESOURCE_NOT_FOUND`
- * only on the describe's not-found fault NAME (or an empty list); any
- * other failure throws.
- */
 export async function resourceIdentity(
   this: NeptuneProvider,
   physicalId: string,
@@ -388,13 +305,8 @@ export async function resourceIdentity(
 }
 
 /**
- * The Neptune cluster's `DbClusterResourceId` (or the instance's
- * `DbiResourceId`), or `undefined` when AWS reports the identifier gone
- * (its not-found fault NAME, or an empty describe list). Any other
- * failure, a response naming another identifier, one whose engine is not
- * `neptune` (the describe also answers for RDS and DocumentDB resources)
- * and one naming no resource id throw: "could not read" never reads as
- * "gone".
+ * Only the not-found fault or an empty list means gone; the describe also answers for
+ * RDS/DocumentDB, so another engine throws.
  */
 export async function readDbResourceIdIfExists(
   this: NeptuneProvider,

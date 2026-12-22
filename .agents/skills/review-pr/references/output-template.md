@@ -23,10 +23,9 @@ Then, **unless the PR resolved to 3-axis**, emit the default single reviewer:
 Dispatch this single reviewer (run via Agent tool in the main session):
 
   Agent {
-    subagent_type: "general-purpose",
+    subagent_type: "pr-code-reviewer",
     description: "PR <N> code review",
     prompt: |
-      Read your role definition at `.claude/agents/pr-code-reviewer.md` (relative to the repo root) and follow it.
       Inputs:
       - PR number: <N>
       - Branch: <branch>
@@ -51,20 +50,19 @@ Orchestrator check (not delegated):
 ```
 
 **If the PR resolved to `3-axis`**, emit the same block three times in ONE
-parallel message, for `.claude/agents/pr-spec-reviewer.md` (add
+parallel message, with `subagent_type` `pr-spec-reviewer` (add
 `- Design doc: <path>` if `docs/design/` has one for the issue, else
 `- Closes: #N` from the body — never downgrade for want of a doc),
-`.claude/agents/pr-code-reviewer.md`, and `.claude/agents/pr-test-reviewer.md`.
+`pr-code-reviewer`, and `pr-test-reviewer`.
 
 **ADDITIONALLY, if the security add-on trigger fired**, append — whichever set
 resolved, same parallel batch:
 
 ```
   Agent {
-    subagent_type: "general-purpose",
+    subagent_type: "pr-security-reviewer",
     description: "PR <N> security review",
     prompt: |
-      Read your role definition at `.claude/agents/pr-security-reviewer.md` (relative to the repo root) and follow it.
       Inputs:
       - PR number: <N>
       - Branch: <branch>

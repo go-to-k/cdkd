@@ -727,10 +727,7 @@ export function importedNameGenerationFields(
 }
 
 /**
- * go-to-k/cdkd#8842: `state` without the superseded entries whose copy one of
- * its records holds: the import may point that record elsewhere, and no later
- * deploy may delete the copy then. An entry an IMPORTED record holds is left to
- * the next writer: that record's properties are not resolved yet, so they
+ * Against `state`'s own records only: an IMPORTED record's properties are not resolved yet, so they
  * cannot tell two resources of one id apart.
  */
 export function withoutHeld(state: StackState): StackState {

@@ -151,10 +151,18 @@ function statementBlocks(
 /**
  * A callback argument is keyed by a short digest of its text rather than the
  * text itself: the key stays readable, and an edit to the body still changes
- * it, so the entry is classified again.
+ * it, so the entry is classified again. Comments are left out of the digest.
  */
-function callbackOrText(normalized: string, arg: Node): string {
-  if (arg.type !== 'ArrowFunctionExpression' && arg.type !== 'FunctionExpression') return normalized;
+function callbackOrText(source: string, arg: Node): string {
+  if (arg.type !== 'ArrowFunctionExpression' && arg.type !== 'FunctionExpression') return source.replace(/\s+/g, ' ');
+  // Parenthesized, so a lone function expression parses; offsets then shift by one.
+  const parsed = parseSync('callback.ts', `(${source})`);
+  if (parsed.errors.length > 0) throw new Error(`cannot parse a callback: ${parsed.errors[0]!.message}`);
+  let code = source;
+  for (const c of [...parsed.comments].reverse()) {
+    code = `${code.slice(0, c.start - 1)} ${code.slice(c.end - 1)}`;
+  }
+  const normalized = code.replace(/\s+/g, ' ');
   return `<callback:${createHash('sha256').update(normalized).digest('hex').slice(0, 10)}>`;
 }
 
@@ -219,7 +227,7 @@ export function sitesIn(
           ? '<ref>'
           : arg === undefined
             ? '<ref>'
-            : callbackOrText(text.slice(arg.start, arg.end).replace(/\s+/g, ' '), arg);
+            : callbackOrText(text.slice(arg.start, arg.end), arg);
       const name = here?.name ?? '<module>';
       const rel = relative(ROOT, file).split('\\').join('/');
       out.push({

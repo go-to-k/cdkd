@@ -1,18 +1,13 @@
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange } from '../../types/state.js';
 
-/**
- * The version property `UpdatePolicy.EnableVersionUpgrade` upgrades in place,
- * per type.
- */
 const VERSION_UPGRADE_PROPERTIES: ReadonlyMap<string, string> = new Map([
   ['AWS::Elasticsearch::Domain', 'ElasticsearchVersion'],
 ]);
 
 /**
- * `UpdatePolicy.EnableVersionUpgrade` is a literal `true` / `"true"`. An
- * intrinsic (an `Fn::If`) reads as false: the diff then plans the replacement
- * and the stateful gate refuses it before any call, the safe side.
+ * An intrinsic reads as false, the safe side: the planned replacement is refused by the stateful
+ * gate before any call.
  */
 function enablesVersionUpgrade(updatePolicy: unknown): boolean {
   if (typeof updatePolicy !== 'object' || updatePolicy === null) return false;
@@ -21,16 +16,8 @@ function enablesVersionUpgrade(updatePolicy: unknown): boolean {
 }
 
 /**
- * go-to-k/cdkd#7130: an Elasticsearch domain whose template declares
- * `UpdatePolicy: { EnableVersionUpgrade: true }` is never replaced on an
- * `ElasticsearchVersion` change. MEASURED against CloudFormation (us-east-1,
- * t3.small): without the policy, 7.9 -> 7.10 failed "CloudFormation cannot
- * update a stack when a custom-named resource requires replacing", so it
- * replaces; under the policy, 7.9 -> 7.10 completed UPDATE_COMPLETE under the
- * same physical id, the domain reading back 7.10 (an in-place upgrade).
- *
- * Runs on every diff, whatever `--update-policy` says: it only ever removes a
- * replacement.
+ * With `EnableVersionUpgrade`, CloudFormation upgrades `ElasticsearchVersion` in place; without
+ * it, it replaces.
  */
 export function keepVersionUpgradeInPlace(
   changes: Map<string, ResourceChange>,
@@ -48,11 +35,6 @@ export function keepVersionUpgradeInPlace(
   }
 }
 
-/**
- * Whether {@link keepVersionUpgradeInPlace} keeps `key` of a resource of
- * `resourceType` declaring `updatePolicy` in place: the deploy engine's
- * resolved create-only check asks it too (go-to-k/cdkd#8609).
- */
 export function versionUpgradeKeepsInPlace(
   resourceType: string,
   key: string,

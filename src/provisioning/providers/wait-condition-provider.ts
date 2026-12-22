@@ -23,13 +23,11 @@ import type {
 
 const TYPE = 'AWS::CloudFormation::WaitCondition';
 
-/** CloudFormation's ceiling for `Timeout`: 12 hours. */
 export const MAX_WAIT_CONDITION_TIMEOUT_SECONDS = 43200;
 
 const INITIAL_POLL_INTERVAL_MS = 2000;
 const MAX_POLL_INTERVAL_MS = 10000;
 
-/** How long a displayed signal `Reason` may run. */
 const REASON_DISPLAY_CAP = 512;
 
 interface WaitSpec {
@@ -38,19 +36,6 @@ interface WaitSpec {
   timeoutSeconds: number;
 }
 
-/**
- * AWS::CloudFormation::WaitCondition Provider (go-to-k/cdkd#6694).
- *
- * Waits for `Count` `SUCCESS` signals at the `Handle`'s URL — a
- * `WaitConditionHandle` cdkd issued against its state bucket — failing on the
- * first `FAILURE` signal or once `Timeout` seconds pass, as CloudFormation
- * does. `Fn::GetAtt Data` is the JSON object of each signal's `UniqueId` to its
- * `Data`, CloudFormation's shape.
- *
- * Not supported, refused at create: a wait condition with no `Handle` (the
- * `CreationPolicy` form, signalled through `cfn-signal --resource`, which is
- * CloudFormation's `SignalResource` API), and a handle cdkd did not issue.
- */
 export class WaitConditionProvider implements ResourceProvider {
   private logger = getLogger().child('WaitConditionProvider');
 
@@ -58,7 +43,6 @@ export class WaitConditionProvider implements ResourceProvider {
     ['AWS::CloudFormation::WaitCondition', new Set<string>(['Handle', 'Count', 'Timeout'])],
   ]);
 
-  /** Test seam: the poll loop's clock and sleep. */
   protected now = (): number => Date.now();
   protected sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -68,10 +52,6 @@ export class WaitConditionProvider implements ResourceProvider {
     this.signals = signals;
   }
 
-  /**
-   * Lift the per-resource deadline over the longest wait CloudFormation
-   * allows; the provider enforces the declared `Timeout` itself.
-   */
   getMinResourceTimeoutMs(): number {
     return (MAX_WAIT_CONDITION_TIMEOUT_SECONDS + 300) * 1000;
   }
@@ -82,9 +62,7 @@ export class WaitConditionProvider implements ResourceProvider {
     properties: Record<string, unknown>
   ): Promise<ResourceCreateResult> {
     const physicalId = `cdkd-wait-condition-${logicalId}-${randomUUID()}`;
-    // go-to-k/cdkd#6705: the CreationPolicy form (no Handle) is signalled by
-    // `cfn-signal --resource`; the deploy engine waits on it through its
-    // CloudFormation signal receiver, so there is nothing to poll here.
+    // The CreationPolicy form (no Handle) is waited on by the deploy engine, not polled here.
     if (properties['Handle'] === undefined || properties['Handle'] === null) {
       return { physicalId, attributes: { Data: '{}' } };
     }
@@ -93,7 +71,6 @@ export class WaitConditionProvider implements ResourceProvider {
     return { physicalId, attributes: { Data: JSON.stringify(data) } };
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     _resourceType: string,
@@ -102,10 +79,6 @@ export class WaitConditionProvider implements ResourceProvider {
     this.createPreflight(logicalId, properties);
   }
 
-  /**
-   * Every refusal `create()` makes before its first S3 read: the spec and the
-   * handle's kind. The CreationPolicy form (no Handle) waits on nothing here.
-   */
   private createPreflight(
     logicalId: string,
     properties: Record<string, unknown>
@@ -117,12 +90,8 @@ export class WaitConditionProvider implements ResourceProvider {
   }
 
   /**
-   * A changed `Handle`, `Count` or `Timeout` waits again (against what the
-   * handle has received so far); anything else keeps the recorded `Data`.
-   *
-   * A rollback replay or a `drift --revert` restores a recorded wait, which
-   * already completed: it keeps the recorded `Data` without waiting, since the
-   * handle it named may be gone (its signals deleted) or re-created at a new URL.
+   * Rollback replay and `drift --revert` must not wait again: the recorded handle may be gone or
+   * have a new URL.
    */
   async update(
     logicalId: string,
@@ -149,12 +118,10 @@ export class WaitConditionProvider implements ResourceProvider {
     return { physicalId, wasReplaced: false, attributes: { Data: JSON.stringify(data) } };
   }
 
-  /** Nothing exists in AWS for a wait condition; its handle owns the signals. */
   async delete(logicalId: string, _physicalId: string, _resourceType: string): Promise<void> {
     this.logger.debug(safeMsg`No-op delete for WaitCondition ${logicalId}`);
   }
 
-  /** `Data` is recorded at create; nothing can be read back live. */
   async getAttribute(
     physicalId: string,
     resourceType: string,
@@ -169,18 +136,14 @@ export class WaitConditionProvider implements ResourceProvider {
     );
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
-    // readCurrentState reads nothing from AWS (`{}`), so no key is reported.
     return [];
   }
 
-  /** The properties describe a wait, not live configuration: nothing can drift. */
   async readCurrentState(): Promise<Record<string, unknown>> {
     return {};
   }
 
-  /** There is nothing in AWS to find; accept a known id (a CloudFormation migration). */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (input.knownPhysicalId === undefined) return null;
     return { physicalId: input.knownPhysicalId, attributes: {} };
@@ -228,7 +191,6 @@ export class WaitConditionProvider implements ResourceProvider {
     return { handle, count, timeoutSeconds };
   }
 
-  /** The handle's signal key in the state bucket, refusing a handle cdkd cannot read. */
   private signalKeyOf(logicalId: string, spec: WaitSpec): string {
     const verdict = classifyHandleUrl(spec.handle, this.signals.requireBucket());
     if (verdict.kind === 'legacy') {
@@ -253,8 +215,8 @@ export class WaitConditionProvider implements ResourceProvider {
   private async waitForSignals(logicalId: string, spec: WaitSpec): Promise<Record<string, string>> {
     const key = this.signalKeyOf(logicalId, spec);
 
-    // A `--resource-timeout <TYPE>=<d>` below `Timeout` ends the row first; the
-    // engine only abandons the call, so the poll stops there too.
+    // The engine only abandons the call on a per-type timeout, so the poll must stop at that cap
+    // too.
     const perTypeCapMs = resolvedPerTypeResourceTimeoutMs(TYPE);
     const waitMs = Math.min(spec.timeoutSeconds * 1000, perTypeCapMs ?? Infinity);
     const deadline = this.now() + waitMs;
@@ -275,8 +237,6 @@ export class WaitConditionProvider implements ResourceProvider {
         } catch (error) {
           const name = error instanceof Error ? error.name : 'unknown error';
           if (!isTransientReadFailure(error)) {
-            // Access denied, a foreign bucket owner, a signal flood: waiting
-            // cannot fix it, and a silent wait would end blaming the instance.
             throw markNonRetryable(
               new ProvisioningError(
                 safeMsg`WaitCondition ${logicalId} could not read its signals from the cdkd state bucket (${name}).`,
@@ -287,7 +247,6 @@ export class WaitConditionProvider implements ResourceProvider {
               )
             );
           }
-          // A throttle or a blip: the next poll retries until the deadline.
           this.logger.debug(safeMsg`WaitCondition ${logicalId} signal read failed: ${name}`);
         }
         if (signals !== undefined) {
@@ -322,7 +281,6 @@ export class WaitConditionProvider implements ResourceProvider {
   }
 }
 
-/** Error names a later poll can outlast: throttles, 5xx, the network, a version deleted mid-read. */
 const TRANSIENT_READ_ERROR_NAMES = new Set([
   'NoSuchKey',
   'NoSuchVersion',
@@ -346,13 +304,12 @@ function isTransientReadFailure(error: unknown): boolean {
   );
 }
 
-/** A signal field, written by whoever holds the URL, made displayable and capped. */
+/** Signal fields are written by whoever holds the URL: sanitize and cap before display. */
 function bounded(value: string, cap: number): string {
   const { text, truncated } = truncateCodePoints(displaySafe(value), cap);
   return truncated ? `${text}...` : text;
 }
 
-/** A positive or zero integer from a number or a numeric string; `undefined` otherwise. */
 function integerOf(value: unknown): number | undefined {
   const n =
     typeof value === 'number'

@@ -29,13 +29,6 @@ import { exportNamesChanged, outputsDependOnPendingChanges } from '../../export-
 import { resolveTemplateOutputs } from '../../../analyzer/outputs-diff.js';
 import { outputMapsEqual } from '../../deploy-value-equality.js';
 
-/**
- * A selector can excuse a resource, never an Output. Preview the latter only
- * when that distinction could remove the question. An attribute the update
- * may move still resolves to its OLD value, so it cannot prove equality. A
- * stable Ref (e.g. a function name on a code update) can still be compared.
- * Leave the real outputs pass (and its recorded cross-stack reads) untouched.
- */
 async function outputsMayChange(
   engine: DeployEngine,
   state: StackState,
@@ -55,7 +48,7 @@ async function outputsMayChange(
   const sources = noEchoPositionSources(engine.noEchoRun, state.resources, template, conditions);
   const resolved = await resolveTemplateOutputs(
     template,
-    // The preview logs resolution errors. Never give it the raw exception.
+    // The preview logs resolution errors: never give it the raw exception.
     (value) => engine.resolver.resolve(value, preview).catch(() => undefined),
     conditions,
     state.outputs,
@@ -81,11 +74,6 @@ async function outputsMayChange(
   return exportNamesChanged(state, resolved.exportNames);
 }
 
-/**
- * The change path between the plan and the DAG: the generated-name guard, the
- * destructive-plan check, `--require-approval` and the first deploy's
- * instance id (moved from `deploy-flow.ts`).
- */
 export async function prepareChangeExecution(
   engine: DeployEngine,
   {
@@ -113,14 +101,9 @@ export async function prepareChangeExecution(
     resolveStackInstanceId: () => Promise<void>;
     startProvenanceCapture: () => void;
     clock: PhaseClock;
-    /** go-to-k/cdkd#8666: the old copies the cleanup keeps for a consumer outside the run. */
     keptForConsumers?: OldCopiesKeptForConsumers;
   }
 ): Promise<void> {
-  // go-to-k/cdkd#4043: a stack whose only "changes" are readers of a
-  // `NoEcho` parameter (state holds `***` there) has no template change; the
-  // engine compares each with AWS and skips it when unchanged. Said so, as
-  // the no-change path would, rather than reading as a pending update.
   const nonNoEchoChanges = [...changes.values()].filter(
     (c) => c.changeType !== 'NO_CHANGE' && !isNoEchoPromotionOnly(c)
   );
@@ -131,11 +114,6 @@ export async function prepareChangeExecution(
     );
   }
 
-  // go-to-k/cdkd#4705: every planned create of a name-adopting type whose
-  // name cdkd generates is looked up NOW (exact reads, all at once),
-  // overlapping the checks and the prompt below; each create awaits its
-  // own verdict (`refuseUnlicensedGeneratedName`). Reads only: the intents
-  // are written per type after the approval, and settled in the `finally`.
   const abandonedRunAt = (
     engine.lockManager as { abandonedRunEndedBy?: (s: string, r: string) => number | undefined }
   ).abandonedRunEndedBy?.(stackName, engine.stackRegion);
@@ -153,13 +131,8 @@ export async function prepareChangeExecution(
       loadKeptInHistory(keptHistorySources(engine), stackName, engine.stackRegion),
     accountInfo: () => getAccountInfo(engine.stackRegion),
     warn: (message) => engine.logger.warn(message),
-    // G-1: this deploy took over the lock an abandoned run left.
     ...(abandonedRunAt !== undefined && { abandonedRunAt }),
   };
-  // go-to-k/cdkd#5064: the planned names are derived in the stack's naming
-  // scope. A first deploy has no instance id until it is going ahead (past
-  // the prompt below), so its lookups start then, before the first create;
-  // a stack with a record looks up now, overlapping the checks and prompt.
   const startGeneratedNameGuard = (): void => {
     const scope = nameScope();
     const lifetimeId = scope.stackInstanceId;
@@ -168,8 +141,6 @@ export async function prepareChangeExecution(
         ...generatedNameGuardInput,
         ...(lifetimeId !== undefined && {
           newScheme: true,
-          // Phase 2: a planned replacement of the same type creates under
-          // its next generation's name, checked like a create.
           replacementGeneration: (change) => {
             const record = currentState.resources[change.logicalId];
             if (
@@ -177,7 +148,6 @@ export async function prepareChangeExecution(
               record.resourceType !== change.resourceType ||
               !(
                 (change.propertyChanges ?? []).some((pc) => pc.requiresReplacement) ||
-                // A `--recreate-via-*` target is a replacement too.
                 recreateTargetIdsFor(engine.options.recreateTargets, stackName)?.has(
                   change.logicalId
                 ) === true
@@ -198,9 +168,6 @@ export async function prepareChangeExecution(
   };
   if (!idArrivesLater) startGeneratedNameGuard();
 
-  // go-to-k/cdkd#4705: a plan that destroys (or touches a nested-stack row)
-  // is checked against the bucket's other state prefixes BEFORE the approval
-  // prompt and any provider call.
   await checkDestructivePlan({
     options: engine.options,
     stackName,
@@ -209,11 +176,8 @@ export async function prepareChangeExecution(
     template: effectiveTemplate,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
   });
-  // go-to-k/cdkd#7316: the prefix-migration question may have waited too.
   const planAsked = planHookAsked(engine.options.onDestructivePlan, stackName);
 
-  // `--require-approval`: asked on the diff this deploy executes, before any
-  // provider call. The lock is released by the `finally`.
   const prompted = await requireDeploymentApproval({
     options: engine.options,
     outputsMayChange: (targets) =>
@@ -227,8 +191,6 @@ export async function prepareChangeExecution(
     ...(keptForConsumers !== undefined && { keptForConsumers }),
     template: effectiveTemplate,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
-    // go-to-k/cdkd#4601: the `broadening` table prints resolved values;
-    // built only if that level asks.
     secretMask: () =>
       diffLogMasker(
         engine.secretsRun,
@@ -238,14 +200,11 @@ export async function prepareChangeExecution(
         parameterValues,
         currentState.resources
       ),
-    // go-to-k/cdkd#7050: withheld when it prints a value read from a
-    // sub-floor-marked parameter the diff side keeps (`subFloorDisplayTainted`).
     securityShown: (compute, asked) =>
       securityDiffWithPassedSecretWithheld(
         compute,
         new Map(asked.map((change) => [change.logicalId, change])),
         effectiveTemplate,
-        // The diff's set when it ran; else recomputed alike (fail closed).
         engine.secretsRun.subFloorTainted ??
           subFloorDisplayTainted(
             effectiveTemplate,
@@ -254,47 +213,26 @@ export async function prepareChangeExecution(
           )
       ),
   });
-  // go-to-k/cdkd#4705: the prompt may have waited; the lookups made before
-  // it are read again at each create.
-  // A first deploy's guard starts after the prompt (below): nothing to re-read.
   if (prompted || planAsked) engine.generatedNameGuard?.noteApprovalPrompted();
   startProvenanceCapture();
 
-  // Issue #1111 item 3 (review fix): the diff phase above resolves
-  // intrinsics through the SAME counted resolver, so a warn-path
-  // fallback on a to-be-updated resource would otherwise count once
-  // during diff and AGAIN during provisioning (~2x distinct sites in
-  // the summary). Reset here so the change-path summary counts each
-  // fallback site once (provisioning + final output resolution). The
-  // no-change / dry-run early returns above keep the deploy()-start
-  // reset: their only resolutions ARE the diff phase (+ the no-change
-  // path's output resolution), so nothing double-counts there. Full
-  // semantics in the counter's JSDoc
-  // (`IntrinsicFunctionResolver.getPhysicalIdFallbackCount`).
+  // Reset so fallbacks counted during the diff are not counted again during provisioning.
   engine.resolver.resetPhysicalIdFallbackCount();
 
   clock.lap('plan checks, approval');
   await resolveStackInstanceId();
-  // What an earlier lifetime kept is not announced here: its names differ,
-  // so nothing collides, and the destroy or rollback that kept it listed it.
   if (idArrivesLater) startGeneratedNameGuard();
-  // The one intent write (review P1): past the prompt and the destructive
-  // check, under the lock, before the first create (each awaits it).
+  // Write intents only past the prompt and destructive check, under the lock, before the first
+  // create.
   engine.generatedNameGuard?.recordPlannedIntents();
 }
 
-/**
- * go-to-k/cdkd#7316: whether the `onDestructivePlan` hook asked a question for
- * `stackName` (the deploy CLI's prefix-migration prompt), read off the hook's
- * optional `asked` member (`composeDestructivePlanHooks`).
- */
 function planHookAsked(hook: unknown, stackName: string): boolean {
   if (typeof hook !== 'function') return false;
   const asked = (hook as { asked?: unknown }).asked;
   return typeof asked === 'function' && (asked as (name: string) => unknown)(stackName) === true;
 }
 
-/** What `loadKeptInHistory` reads, from the engine. */
 function keptHistorySources(engine: DeployEngine): KeptInHistorySources {
   const reader = new DeploymentEventsReader(engine.stateBackend);
   return {

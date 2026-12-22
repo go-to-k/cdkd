@@ -74,18 +74,15 @@ const READBACK_KEYS: readonly string[] = [
 
 const RESOURCE_TYPE = 'AWS::GameLift::GameServerGroup';
 
-/** What CloudFormation creates a group with when the template omits the size (go-to-k/cdkd#7549). */
+/** The sizes CloudFormation creates a group with when the template omits them. */
 const DEFAULT_MIN_SIZE = 0;
 const DEFAULT_MAX_SIZE = 1;
 
-/** The `DeleteOption` values `DeleteGameServerGroup` takes (`SAFE_DELETE` is GameLift's default). */
 const DELETE_OPTIONS: ReadonlySet<string> = new Set(['SAFE_DELETE', 'FORCE_DELETE', 'RETAIN']);
 
 /**
- * The write-only properties GameLift applies to the group's Auto Scaling group
- * at create only. CloudFormation's update handler does not apply a change to
- * them either ("will not take effect for the created EC2 Auto Scaling group",
- * the registry schema's descriptions); `update()` warns and leaves them.
+ * Applied to the Auto Scaling group at create only; CloudFormation updates do not apply them
+ * either.
  */
 const CREATE_ONLY_ASG_SETTINGS = [
   'LaunchTemplate',
@@ -95,7 +92,6 @@ const CREATE_ONLY_ASG_SETTINGS = [
   'VpcSubnets',
 ] as const;
 
-/** The properties `UpdateGameServerGroup` takes. */
 const UPDATED_IN_PLACE = [
   'RoleArn',
   'InstanceDefinitions',
@@ -103,24 +99,18 @@ const UPDATED_IN_PLACE = [
   'GameServerProtectionPolicy',
 ] as const;
 
-/**
- * Why a declared `DeleteOption` is unusable, or `undefined` when it is absent
- * or one of the values `DeleteGameServerGroup` takes.
- */
 function deleteOptionProblem(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value === 'string' && DELETE_OPTIONS.has(value)) return undefined;
   return `DeleteOption must be one of ${[...DELETE_OPTIONS].join(', ')}`;
 }
 
-/** The region segment of a game server group ARN, or `undefined` for anything else. */
 function arnRegionOf(physicalId: string): string | undefined {
   if (!physicalId.startsWith('arn:')) return undefined;
   const region = physicalId.split(':')[3];
   return region ? region : undefined;
 }
 
-/** The record's read-only attributes from one `DescribeGameServerGroup` answer. */
 function attributesOf(group: GameServerGroup | undefined): Record<string, unknown> {
   return definedAttributes({
     GameServerGroupArn: group?.GameServerGroupArn,
@@ -128,12 +118,10 @@ function attributesOf(group: GameServerGroup | undefined): Record<string, unknow
   });
 }
 
-/** A failure the status waits keep polling through. */
 function isTransientRead(error: unknown): boolean {
   return isThrottlingError(error) || isTransientServerError(error);
 }
 
-/** A CloudFormation number (a number, or a numeric string from a parameter). */
 function cfnNumber(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   if (typeof value !== 'string' || value.trim() === '') return undefined;
@@ -145,16 +133,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A non-empty string, else `undefined`. */
 function str(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
-/**
- * The template's `InstanceDefinitions` in SDK shape, or the reason it is not
- * one. `WeightedCapacity` is a string in both shapes; a number is stringified
- * (CloudFormation coerces scalars).
- */
 function readInstanceDefinitions(value: unknown): InstanceDefinition[] | string {
   if (!Array.isArray(value) || value.length === 0) {
     return 'InstanceDefinitions must be a non-empty list';
@@ -182,7 +164,6 @@ function readInstanceDefinitions(value: unknown): InstanceDefinition[] | string 
   return out;
 }
 
-/** The template's `LaunchTemplate` in SDK shape, or the reason it is not one. */
 function readLaunchTemplate(value: unknown): LaunchTemplateSpecification | string {
   if (!isPlainObject(value)) return 'LaunchTemplate must be an object';
   const spec: LaunchTemplateSpecification = {};
@@ -199,7 +180,6 @@ function readLaunchTemplate(value: unknown): LaunchTemplateSpecification | strin
   return spec;
 }
 
-/** The template's `AutoScalingPolicy` in SDK shape, or the reason it is not one. */
 function readAutoScalingPolicy(value: unknown): GameServerGroupAutoScalingPolicy | string {
   if (!isPlainObject(value)) return 'AutoScalingPolicy must be an object';
   const tracking = value['TargetTrackingConfiguration'];
@@ -219,7 +199,6 @@ function readAutoScalingPolicy(value: unknown): GameServerGroupAutoScalingPolicy
   return policy;
 }
 
-/** The template's `VpcSubnets` as a string list, or the reason it is not one. */
 function readSubnets(value: unknown): string[] | string {
   if (!Array.isArray(value) || !value.every((s) => str(s) !== undefined)) {
     return 'VpcSubnets must be a list of subnet id strings';
@@ -228,27 +207,8 @@ function readSubnets(value: unknown): string[] | string {
 }
 
 /**
- * SDK Provider for AWS::GameLift::GameServerGroup (go-to-k/cdkd#7549).
- *
- * An SDK provider rather than Cloud Control because the Cloud Control create
- * handler fails: it reads the group (not found) and answers `Resource Handler
- * Internal Failure` without calling `CreateGameServerGroup`, while the same
- * create through CloudFormation, or the GameLift API with the same caller,
- * succeeds (CloudTrail, us-east-1).
- *
- * `CreateGameServerGroup` / `UpdateGameServerGroup` / `TagResource` /
- * `UntagResource` / `DeleteGameServerGroup`. The physical id is the group ARN,
- * as Cloud Control's (`GameServerGroupArn` is the schema's primary
- * identifier); every GameLift call takes it in place of the name.
- * `GameServerGroupArn` and `AutoScalingGroupArn` are the read-only attributes.
- *
- * A create waits for `ACTIVE`, as the CloudFormation handler does: the group
- * reads `NEW`, then `ACTIVATING` while GameLift builds its Auto Scaling group,
- * then `ACTIVE` with `AutoScalingGroupArn` set (about 35 s, measured
- * us-east-1). `ERROR` fails the create, which deletes the group it made.
- * `CDKD_NO_WAIT` skips that wait: the group's ARN is known once the create
- * returns, and a `Fn::GetAtt` of `AutoScalingGroupArn`, which exists only once
- * `ACTIVE`, waits for it through the deploy's deferred readiness.
+ * An SDK provider because Cloud Control's create handler fails without ever calling
+ * CreateGameServerGroup.
  */
 export class GameLiftGameServerGroupProvider implements ResourceProvider {
   private client: GameLiftClient | undefined;
@@ -275,14 +235,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160: every property whose removal `update()` answers for: `Tags`
-   * untags, the Auto Scaling group settings are create-time only (warned),
-   * `DeleteOption` is read by the delete alone, and the name and the required
-   * keys cannot be removed. A removed `BalancingStrategy` or
-   * `GameServerProtectionPolicy` keeps its live value, as CloudFormation does
-   * (A/B in go-to-k/cdkd#7549), so the caller's warning names it.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::GameLift::GameServerGroup',
@@ -297,7 +249,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     ],
   ]);
 
-  /** How long and how often create waits for the group; tests shorten it. */
   groupWait = {
     pollIntervalMs: 5_000,
     timeoutMs: 900_000,
@@ -313,9 +264,8 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
   }
 
   /**
-   * Wrap a caught failure into the thrown error, keeping the caller's
-   * identity out of its message (go-to-k/cdkd#2319): an AWS-authored failure
-   * is named by its CLASS, AWS's text goes to debug through the masker.
+   * AWS error text can quote the caller's identity: throw only its class, log the text masked at
+   * debug.
    */
   private wrapMaskedError(
     mask: MaskerFn,
@@ -341,7 +291,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     );
   }
 
-  /** A declared size as a number, the default when absent; refuses a malformed one. */
   private readSize(value: unknown, key: string, fallback: number, logicalId: string): number {
     if (value === undefined || value === null) return fallback;
     const n = cfnNumber(value);
@@ -349,10 +298,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     return n;
   }
 
-  /**
-   * The `CreateGameServerGroup` request for a template bag; refuses a
-   * malformed one. `create()`'s pre-flight: it makes no call.
-   */
   private createInput(
     properties: Record<string, unknown>,
     logicalId: string
@@ -363,10 +308,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     if (roleArn === undefined) this.refuse('RoleArn is required', logicalId);
     const definitions = readInstanceDefinitions(properties['InstanceDefinitions']);
     if (typeof definitions === 'string') this.refuse(definitions, logicalId);
-    // MinSize, MaxSize and LaunchTemplate are required by the API but not by
-    // the schema. CloudFormation creates a group omitting MinSize / MaxSize
-    // with 0 / 1 (its Auto Scaling group reads them, CloudFormation A/B,
-    // go-to-k/cdkd#7549), and refuses one omitting LaunchTemplate.
     const minSize = this.readSize(properties['MinSize'], 'MinSize', DEFAULT_MIN_SIZE, logicalId);
     const maxSize = this.readSize(properties['MaxSize'], 'MaxSize', DEFAULT_MAX_SIZE, logicalId);
     if (properties['LaunchTemplate'] === undefined || properties['LaunchTemplate'] === null) {
@@ -415,7 +356,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     return input;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     _resourceType: string,
@@ -448,15 +388,13 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
           logicalId
         );
       }
-      reportCreatedResource(logicalId, resourceType, arn); // go-to-k/cdkd#5511
+      reportCreatedResource(logicalId, resourceType, arn);
       const createdArn = arn;
 
       if (process.env['CDKD_NO_WAIT'] === 'true') {
         this.logger.debug(
           mask(`Skipping the ACTIVE wait for game server group ${logicalId} (CDKD_NO_WAIT=true)`)
         );
-        // go-to-k/cdkd#6940: the ACTIVE wait, run later if the deploy needs it
-        // (a Fn::GetAtt of AutoScalingGroupArn, which exists only once ACTIVE).
         deferReadiness(logicalId, resourceType, createdArn, (signal) =>
           this.waitForActive(createdArn, logicalId, this.deadline(), mask, signal)
         );
@@ -492,18 +430,14 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     }
   }
 
-  /** The wall-clock end of one operation's waits, capped by `--resource-timeout`. */
   private deadline(): number {
     const timeoutMs = halfTimeoutWaitCapMs(RESOURCE_TYPE, this.groupWait.timeoutMs);
     return Date.now() + timeoutMs;
   }
 
   /**
-   * A group CreateGameServerGroup made whose create then failed (it reached
-   * `ERROR`, or the wait ran out) is deleted here, so it is not left live
-   * with no state record (go-to-k/cdkd#2169). `FORCE_DELETE`: the group was
-   * made moments ago and hosts no game server of the user's. When that delete
-   * fails too, the error names the survivor for the failed-CREATE journal.
+   * FORCE_DELETE is safe only because the group was just created and hosts no game server of the
+   * user's.
    */
   private async retireFailedCreate(
     thrown: ProvisioningError,
@@ -530,12 +464,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Poll `DescribeGameServerGroup` until the group is `ACTIVE`. `ERROR` fails
-   * the create, with AWS's `StatusReason` behind `--verbose` (it can quote the
-   * caller's identity, go-to-k/cdkd#2319). A throttled or 5xx read keeps
-   * polling. Returns the `ACTIVE` answer.
-   */
   private async waitForActive(
     arn: string,
     logicalId: string,
@@ -544,7 +472,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     signal?: AbortSignal
   ): Promise<GameServerGroup | undefined> {
     const { pollIntervalMs } = this.groupWait;
-    // The deploy's abort of a deferred wait stops the poll at its next sleep.
     const sleep = (ms: number): Promise<void> => abortableSleep(this.groupWait.sleep, ms, signal);
     const watch = startInterruptWatch(`GameLift game server group ${logicalId} ACTIVE wait`);
     let group: GameServerGroup | undefined;
@@ -619,10 +546,8 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     );
     const mask = maskerOrIdentity(context?.maskSecrets);
 
-    // An unknown DeleteOption would make the delete fall back to SAFE_DELETE
-    // (removing an Auto Scaling group the template meant to keep): refused
-    // from a template, since the schema's enum admits only those three; a state
-    // record (a rollback replay, a drift revert) only warns.
+    // An unknown DeleteOption would fall back to SAFE_DELETE, removing an Auto Scaling group meant
+    // to be kept.
     const deleteOptionRefusal = deleteOptionProblem(properties['DeleteOption']);
     if (deleteOptionRefusal !== undefined) {
       if (context?.replayingState === true || context?.desiredFromAwsReadback === true) {
@@ -632,7 +557,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
       }
     }
 
-    // GameLift has no rename: the name is part of the ARN every call takes.
     const name = properties['GameServerGroupName'];
     const previousName = previousProperties['GameServerGroupName'];
     if (name !== previousName && name !== undefined && previousName !== undefined) {
@@ -644,8 +568,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     }
 
     const unsettled = (key: string): boolean => context?.unsettledProperties?.has(key) === true;
-    // A removed enum is no change: CloudFormation keeps its live value
-    // (go-to-k/cdkd#7549), so nothing is sent for it.
+    // CloudFormation keeps a removed enum's live value, so send nothing for it.
     const changed = (key: string): boolean =>
       properties[key] !== undefined &&
       (unsettled(key) ||
@@ -667,7 +590,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
       physicalId
     );
     const recordedPlan = planTagDiff(previousProperties['Tags'], desiredTags);
-    // go-to-k/cdkd#5487: unsettled Tags re-send every template tag.
     const plan = unsettled('Tags')
       ? { ...recordedPlan, set: planTagDiff([], desiredTags).set }
       : recordedPlan;
@@ -682,7 +604,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
         if (typeof definitions === 'string') this.refuse(definitions, logicalId, physicalId);
         for (const key of UPDATED_IN_PLACE) context?.markUnsettled?.(key);
         this.logger.debug(mask(`Updating game server group ${logicalId}: ${physicalId}`));
-        // An undeclared enum is left out, so GameLift keeps its live value.
         const balancing = str(properties['BalancingStrategy']);
         const protection = str(properties['GameServerProtectionPolicy']);
         await this.getClient().send(
@@ -741,12 +662,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * `DeleteGameServerGroup` with the option given, then wait until the group
-   * reads `DELETED` or not found. GameLift keeps the group, and its name, in
-   * `DELETE_SCHEDULED` / `DELETING` while it removes the Auto Scaling group
-   * (minutes); `ERROR` means the delete failed and throws.
-   */
   private async deleteGroup(
     arn: string,
     option: GameServerGroupDeleteOption | undefined,
@@ -775,8 +690,8 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
             })
           );
         } catch (error) {
-          // A delete an earlier run started (then interrupted) is refused
-          // again while the group is DELETE_SCHEDULED / DELETING: wait for it.
+          // A delete from an interrupted run is refused again while DELETE_SCHEDULED / DELETING:
+          // wait for it.
           let current: string | undefined;
           try {
             current = await status();
@@ -791,13 +706,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     });
   }
 
-  /**
-   * `DeleteGameServerGroup` with the recorded `DeleteOption` (a write-only
-   * property Cloud Control's delete never sees, go-to-k/cdkd#7547): `RETAIN`
-   * keeps the Auto Scaling group, `FORCE_DELETE` deletes with game servers
-   * still active, and absent is GameLift's `SAFE_DELETE`. Waits until the
-   * group is gone, since it holds its name while deleting.
-   */
+  /** Must wait until the group is gone: it holds its name while deleting. */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -809,8 +718,8 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     this.logger.debug(
       mask(safeMsg`Deleting GameLift game server group ${logicalId}: ${physicalId}`)
     );
-    // A client in another region than the ARN or the record reads a live
-    // group as not found, which the wait would take for gone.
+    // A client in another region reads a live group as not found, which the wait would take for
+    // gone.
     const clientRegion = await this.getClient().config.region();
     for (const expected of new Set([context?.expectedRegion, arnRegionOf(physicalId)])) {
       if (expected === undefined || expected === '') continue;
@@ -847,11 +756,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * The write-only properties `readCurrentState` cannot read back: GameLift
-   * reports none of them (they live on the Auto Scaling group, or only reach
-   * the delete), so drift never compares them.
-   */
   getDriftUnknownPaths(_resourceType: string): string[] {
     return [...CREATE_ONLY_ASG_SETTINGS, 'DeleteOption'];
   }
@@ -868,17 +772,10 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     return attributesOf(response.GameServerGroup)[attributeName];
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return READBACK_KEYS;
   }
 
-  /**
-   * The group as `DescribeGameServerGroup` and `ListTagsForResource` report
-   * it, in CFn property shape. The write-only properties (`LaunchTemplate`,
-   * `MinSize`, `MaxSize`, `AutoScalingPolicy`, `VpcSubnets`, `DeleteOption`)
-   * are not read back. `Tags` drops AWS-reserved `aws:` keys.
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -919,13 +816,11 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     }
   }
 
-  /** `DescribeGameServerGroup` of a name or ARN, `undefined` when it is not there. */
   private async describeOrUndefined(id: string): Promise<GameServerGroup | undefined> {
     try {
       const group = (
         await this.getClient().send(new DescribeGameServerGroupCommand({ GameServerGroupName: id }))
       ).GameServerGroup;
-      // A group being deleted is going away: nothing to adopt.
       const status = group?.Status;
       return status === 'DELETED' || status === 'DELETE_SCHEDULED' || status === 'DELETING'
         ? undefined
@@ -936,12 +831,6 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Adopt an existing group into cdkd state: the `--resource` override (the
-   * group ARN or name), else the template's `GameServerGroupName` (required
-   * by the schema, unique per account and region), verified by
-   * `DescribeGameServerGroup`. The recorded id is always the ARN.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const explicit = resolveExplicitPhysicalId(input, 'GameServerGroupName');
     if (explicit === undefined) return null;
@@ -950,12 +839,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     return { physicalId: group.GameServerGroupArn, attributes: attributesOf(group) };
   }
 
-  /**
-   * go-to-k/cdkd#7977: whether no group is at the ARN `physicalId`
-   * (`DescribeGameServerGroup` NotFoundException, or status `DELETED`: GameLift
-   * documents it as "successfully deleted", and `delete()` waits for exactly it).
-   * `DELETE_SCHEDULED` / `DELETING` still hold the group and its name: `false`.
-   */
+  /** DELETED means gone; DELETE_SCHEDULED / DELETING still hold the group and its name. */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,

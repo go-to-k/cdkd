@@ -14,13 +14,6 @@ import { subnetGroupCreatePreflight } from './subnet-group.js';
 import { clusterCreatePreflight } from './cluster-create-preflight.js';
 import { instanceCreatePreflight } from './instance-create.js';
 
-// ─── Dispatch ─────────────────────────────────────────────────────
-
-/**
- * `create()`'s pre-flight, run before a destroy-then-create replacement's
- * delete (go-to-k/cdkd#7627): dispatches to the per-type pre-flight the
- * create arm runs. A type this provider does not serve refuses nothing here.
- */
 export function refuseCreate(
   this: RDSProvider,
   logicalId: string,
@@ -152,16 +145,6 @@ export async function deleteImpl(
   }
 }
 
-/**
- * Adopt an existing RDS resource into cdkd state.
- *
- * Supported types: `AWS::RDS::DBInstance`, `AWS::RDS::DBCluster`,
- * `AWS::RDS::DBSubnetGroup`. Resolution is by identifier name property
- * (`DBInstanceIdentifier` / `DBClusterIdentifier` / `DBSubnetGroupName`),
- * which is usually present in CDK templates, verified against the
- * corresponding `Describe*` call. A resource without one needs an
- * explicit `--resource` override (issue #1134).
- */
 export async function importImpl(
   this: RDSProvider,
   input: ResourceImportInput

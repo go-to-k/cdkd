@@ -11,30 +11,11 @@ import type {
   DeleteCompanionRow,
 } from './delete-companions.js';
 
-/**
- * go-to-k/cdkd#8557: the snapshots Redshift copies to another region, which
- * a delete leaves there. Measured on both routes (Cloud Control, which cdkd
- * sends the delete through, and a CloudFormation stack delete):
- *
- * - `AWS::Redshift::Cluster` with cross-region snapshot copy enabled
- *   (`DestinationRegion`): `DeleteCluster` removes the source region's
- *   automated snapshots, and the copies in the destination region stay,
- *   automated and manual alike;
- * - `AWS::RedshiftServerless::Namespace` with `SnapshotCopyConfigurations`:
- *   `DeleteNamespace` removes the copy configuration, and the copied
- *   snapshots stay in the destination region.
- *
- * A copy of a snapshot the user took is data the user may want, so each is
- * named as one the copy MAY have made, to check before deleting it. Only a
- * record that declares the copy pays the reads.
- */
-
 interface Sender {
   send(command: unknown, options?: { abortSignal?: AbortSignal }): Promise<unknown>;
 }
 
 export interface SnapshotCopyDeps {
-  /** The source region (the Cloud Control client's). */
   region: string;
   redshiftIn: (region: string) => Sender;
   redshiftServerlessIn: (region: string) => Sender;
@@ -47,13 +28,11 @@ export interface SnapshotCopySurvivor {
   commands: readonly PasteableAwsCommand[];
 }
 
-/** What the pre-delete read found: where copies went, and the read to run once the delete is done. */
 export interface SnapshotCopyCapture {
   regions: string[];
   /**
-   * Lists the copies once the delete succeeded (copies still in flight are
-   * listed too), under the report's own deadline signal: never the
-   * pre-delete read's, which is aborted when that read ends.
+   * Run `after` under the report's deadline signal, not the pre-delete read's, which is already
+   * aborted.
    */
   after: (signal?: AbortSignal) => Promise<SnapshotCopySurvivor[]>;
 }
@@ -66,14 +45,12 @@ function opts(signal: AbortSignal | undefined): { abortSignal: AbortSignal } | u
   return signal !== undefined ? { abortSignal: signal } : undefined;
 }
 
-/** Whether an `AWS::Redshift::Cluster` record asks for cross-region snapshot copy. */
 export function declaresClusterSnapshotCopy(
   properties: Record<string, unknown> | undefined
 ): boolean {
   return str(properties?.['DestinationRegion']) !== undefined;
 }
 
-/** Whether an `AWS::RedshiftServerless::Namespace` record declares a snapshot copy configuration. */
 export function declaresNamespaceSnapshotCopy(
   properties: Record<string, unknown> | undefined
 ): boolean {
@@ -85,12 +62,8 @@ export const SNAPSHOT_COPY_BILLING =
   'the copied snapshots keep billing for their storage until they are deleted or their copy retention period ends';
 
 /**
- * `AWS::Redshift::Cluster`: the LIVE copy status decides, not the record:
- * CloudFormation's create ignores `DestinationRegion` (its create handler
- * holds no `EnableSnapshotCopy`), so a declared copy may never have run,
- * and one enabled later still copies. A copy in the destination region is
- * this cluster's when it names the cluster, this source region and the
- * cluster's creation time: a later cluster of the same name has another.
+ * Trust live copy status, not the record (CFn create ignores DestinationRegion). Match cluster
+ * creation time: names get reused.
  */
 export async function readClusterSnapshotCopy(
   clusterIdentifier: string,
@@ -149,8 +122,7 @@ export async function readClusterSnapshotCopy(
           const id = str(s.SnapshotIdentifier);
           if (id === undefined || s.SourceRegion !== deps.region) continue;
           if (timeOf(s.ClusterCreateTime) !== created) continue;
-          // Measured: Redshift refuses to delete an automated copy ("only
-          // manual snapshots may be deleted"); it goes when its retention ends.
+          // Redshift refuses to delete automated snapshot copies; they go when retention ends.
           survivors.push(
             s.SnapshotType === 'automated'
               ? {
@@ -178,10 +150,8 @@ export async function readClusterSnapshotCopy(
 }
 
 /**
- * `AWS::RedshiftServerless::Namespace`: the copy configurations name the
- * destination regions, and the namespace id (kept in each copy's
- * `namespaceArn`, whose region is the destination's) tells this namespace's
- * copies from a later namespace of the same name.
+ * Match the namespace id in `namespaceArn` (region = destination): a later namespace can reuse the
+ * name.
  */
 export async function readNamespaceSnapshotCopy(
   namespaceName: string,
@@ -264,10 +234,6 @@ export async function readNamespaceSnapshotCopy(
   };
 }
 
-/**
- * The next page's token, or `undefined` to stop: a token seen before (back to
- * back or in a longer cycle) would page forever.
- */
 function nextToken(seen: Set<string>, next: string | undefined): string | undefined {
   if (next === undefined || seen.has(next)) return undefined;
   seen.add(next);
@@ -280,7 +246,6 @@ function timeOf(value: Date | string | undefined): number | undefined {
   return Number.isNaN(ms) ? undefined : ms;
 }
 
-/** The deps a row's read gets, narrowed to what these readers use. */
 function copyDeps(deps: DeleteCompanionDeps): SnapshotCopyDeps {
   return {
     region: deps.region,
@@ -307,7 +272,6 @@ const RSS_NAMESPACE_EVIDENCE =
   '#8557: Cloud Control and CloudFormation deletes of a namespace with a us-west-2 copy ' +
   'configuration left the copied snapshot in us-west-2';
 
-/** The #8557 rows, spread into `DELETE_COMPANION_ROWS`. */
 export const SNAPSHOT_COPY_ROWS: Readonly<Record<string, DeleteCompanionRow>> = {
   'AWS::Redshift::Cluster': {
     service: 'Redshift',

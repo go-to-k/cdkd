@@ -10,10 +10,8 @@ import {
 } from './substitution-spans.js';
 
 /**
- * The plaintext of every secret the resolution of a node of `source` consumed
- * (go-to-k/cdkd#7050), searched through `source`'s arrays and objects: the
- * resolver stamps the intrinsic objects it dispatched, never the list
- * holding them.
+ * The resolver stamps consumed references on intrinsic objects, never on the lists holding them,
+ * so recurse.
  */
 function consumedPlaintextsUnder(source: unknown, secrets: RecordedSecretValues): string[] {
   const out = new Set<string>();
@@ -34,19 +32,8 @@ function consumedPlaintextsUnder(source: unknown, secrets: RecordedSecretValues)
 }
 
 /**
- * How to persist an element of a list no position paired with an element of
- * the list `source` (an AWS readback, which may be reordered, so it is never
- * descended by index) (go-to-k/cdkd#7050), or `undefined` when no node of
- * `source` consumed a secret and the value scan answers as before.
- *
- * The value scan cannot see a 1-3 character secret, so an unpaired element
- * holding the text of a secret `source` consumed was kept in plaintext in
- * `observedProperties` while `properties` held the same leaf positioned or
- * masked. A string element that one element of `source` RESOLVED TO exactly is
- * placed by that element's recorded substitution spans, as `properties` is
- * (several candidates must agree); every other string leaf still holding such
- * a secret's text outside a reference is masked whole. Fail closed: a refusal
- * masks the leaf.
+ * The value scan cannot see a 1-3 character secret, so unpaired elements are placed by recorded
+ * spans or masked.
  */
 export function placeUnpairedListElements(
   source: unknown[],
@@ -78,8 +65,6 @@ export function placeUnpairedListElements(
   const maskExposed = (value: unknown): unknown => {
     if (typeof value === 'string') return exposes(value) ? SECRET_MASK : value;
     if (Array.isArray(value)) return value.map(maskExposed);
-    // A `Date` (or any non-plain object) the scan returned is kept as is,
-    // never rebuilt into `{}` (go-to-k/cdkd#2869).
     if (isPlainObject(value) && hasPlainPrototype(value)) {
       const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       for (const [k, v] of Object.entries(value)) out[k] = maskExposed(v);

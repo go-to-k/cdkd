@@ -1,31 +1,20 @@
-/**
- * go-to-k/cdkd#6610: the audit's verdict for every child -> parent property
- * pair, the documentation half of `../sibling-owned-members.ts`.
- */
 import { SIBLING_OWNED_ROWS } from './rows.js';
 import { EC2_AUTO_SCALING_WRITERS, SCALABLE_DIMENSION_VERDICTS } from './scaling-owned.js';
 import { REVIEWED_NONE_PAIRS_8593 } from './pairs-reviewed-8593.js';
 import { REVIEWED_NONE_PAIRS_8593_OTHER_A } from './pairs-reviewed-8593-other-a.js';
 import { REVIEWED_NONE_PAIRS_8593_OTHER_B } from './pairs-reviewed-8593-other-b.js';
 
-/** A recorded verdict for one (child, parent, key) pair; see the module comment. */
 export interface SiblingWritePair {
   child: string;
   parent: string;
   key: string;
   verdict: 'table' | 'helper' | 'none' | 'live-owned';
-  /** Where it is handled, or which read shows it does not collide. */
   evidence: string;
 }
 
 /**
- * Every child -> parent property pair the go-to-k/cdkd#6610 audit examined.
- * The `table` entries are derived from {@link SIBLING_OWNED_ROWS}, so the two
- * cannot disagree. A `none` verdict names the evidence on BOTH routes: the
- * parent's SDK provider read, and (after `Cloud Control:`) its registry
- * schema, since a Cloud Control read returns every property the model holds.
- * A pair whose parent schema carries the child's members collides there and
- * needs a row, not a `none` entry.
+ * A `none` verdict needs evidence on both routes: the SDK provider read and the Cloud Control
+ * registry schema.
  */
 export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
   ...SIBLING_OWNED_ROWS.map((row): SiblingWritePair => ({
@@ -35,8 +24,6 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
     verdict: 'table',
     evidence: 'SIBLING_OWNED_ROWS',
   })),
-  // go-to-k/cdkd#7510: every Application Auto Scaling dimension, and the EC2
-  // Auto Scaling writers of a group's sizes (`scaling-owned.ts`).
   ...SCALABLE_DIMENSION_VERDICTS.flatMap((v): SiblingWritePair[] => {
     const child = `AWS::ApplicationAutoScaling::ScalableTarget (${v.dimension})`;
     if (v.targets.length === 0) {
@@ -96,10 +83,6 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
     evidence:
       'undeclaredUncomparedDriftKeys (#8303): a DBCluster joins via GlobalClusterIdentifier',
   })),
-  // go-to-k/cdkd#8234: a sibling sets the parent's key after the parent's
-  // capture; the unset-key comparison (`cc-unset-at-capture.ts`) leaves it,
-  // whether or not the sibling is in this stack. Neither key is otherwise
-  // compared when undeclared.
   {
     child: 'AWS::EC2::SubnetCidrBlock',
     parent: 'AWS::EC2::Subnet',

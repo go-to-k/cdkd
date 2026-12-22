@@ -1,13 +1,6 @@
 /**
- * go-to-k/cdkd#8593: the verdict for every line left in
- * `scripts/sibling-owned-unreviewed-baseline.txt`. Each stays refused on
- * purpose: `writer` — the child does write a refused key on the parent, so a
- * revert could undo it; `unsettled` — neither code, the schema nor documented
- * API behavior establishes that it never does. A line leaves the baseline only
- * with a `none` row in `SIBLING_WRITE_PAIRS` (or a `SIBLING_OWNED_ROWS` row
- * for a writer cdkd can handle); the test pins one entry per baseline line.
- * A record only: nothing reads it at runtime, the refusal comes from the
- * baseline through `unreviewed-sibling-writers.generated.ts`.
+ * A record only, not read at runtime; a test pins one entry per line of
+ * scripts/sibling-owned-unreviewed-baseline.txt.
  */
 export const KEPT_REFUSALS_8593: Readonly<
   Record<string, { readonly verdict: 'writer' | 'unsettled'; readonly why: string }>

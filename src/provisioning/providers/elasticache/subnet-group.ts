@@ -26,19 +26,12 @@ import type {
   ResourceUpdateResult,
 } from '../../../types/resource.js';
 
-/**
- * `createSubnetGroup()`'s pre-flight: every check it makes on the bag before
- * any AWS call. It makes no call, so a destroy-then-create replacement runs
- * it BEFORE deleting the old group (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function subnetGroupCreatePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   _context?: CreateContext
 ): { tags: ReturnType<typeof refuseMalformedDesiredTags> } {
-  // go-to-k/cdkd#3994: `Tags` was declared handled and never sent; a
-  // malformed one is refused before any call.
   return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
 }
 
@@ -60,9 +53,6 @@ export async function createSubnetGroup(
     await this.getCreateClient().send(
       new CreateCacheSubnetGroupCommand({
         CacheSubnetGroupName: cacheSubnetGroupName,
-        // CFn schema spells the description field `Description`; AWS API
-        // expects `CacheSubnetGroupDescription`. Accept both keys from the
-        // template and prefer the CFn-canonical name.
         CacheSubnetGroupDescription:
           (properties['Description'] as string | undefined) ??
           (properties['CacheSubnetGroupDescription'] as string | undefined) ??
@@ -109,20 +99,11 @@ export async function updateSubnetGroup(
   mask?: MaskerFn
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating CacheSubnetGroup ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
   try {
-    // #1160 reset-on-removal — ModifyCacheSubnetGroup has merge semantics
-    // (an absent CacheSubnetGroupDescription means "no change"), so a
-    // description REMOVED from the template must be sent explicitly.
-    // Reset value: the same `Subnet group for ${logicalId}` default that
-    // `createSubnetGroup` synthesizes when the template omits the
-    // description, keeping create/update parity. (CFn marks `Description`
-    // required on AWS::ElastiCache::SubnetGroup, so a removal is
-    // CFn-invalid anyway and could not be A/B-measured in #5004 — but
-    // cdkd's create path tolerates the absence with this default, and
-    // update must not silently keep the old value.)
+    // ModifyCacheSubnetGroup merges, so send a removed description explicitly, with the same
+    // default as createSubnetGroup.
     const modified = await this.getClient().send(
       new ModifyCacheSubnetGroupCommand({
         CacheSubnetGroupName: physicalId,
@@ -137,10 +118,6 @@ export async function updateSubnetGroup(
       })
     );
 
-    // Apply the tag diff (go-to-k/cdkd#3994: `Tags` used to be ignored on
-    // update). A group created before that fix never received its recorded
-    // tags, so the diff is checked against the group's LIVE tag set: see
-    // `applySubnetGroupTagDiff`. ModifyCacheSubnetGroup returns the ARN.
     if (properties['Tags'] != null || previousProperties['Tags'] != null) {
       const subnetGroupArn = modified.CacheSubnetGroup?.ARN;
       if (!subnetGroupArn) {
@@ -174,7 +151,6 @@ export async function updateSubnetGroup(
       },
     };
   } catch (error) {
-    // cdkd's own refusal (the missing-ARN one above) passes through as it is.
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
@@ -232,12 +208,8 @@ export async function deleteSubnetGroup(
 }
 
 /**
- * The subnet group's tag diff (go-to-k/cdkd#3994). REMOVALS come from the
- * record, as everywhere else, so a tag cdkd never recorded (an operator's,
- * a tag policy's) is never untagged; the LIVE set only narrows them to keys
- * AWS actually holds (no `TagNotFoundFault` for a group created before the
- * fix, which never received its recorded tags). ADDS are every desired tag
- * whose live value differs, so such a group gets its tags now.
+ * Removals come from the record (never untag others' tags), narrowed to live keys; adds are
+ * desired tags whose live value differs.
  */
 export async function applySubnetGroupTagDiff(
   this: ElastiCacheProvider,

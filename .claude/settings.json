@@ -87,7 +87,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "printf '{\"hookSpecificOutput\": {\"hookEventName\": \"PreCompact\", \"additionalContext\": \"Before compaction: record current work state, unresolved issues, and next actions into TodoWrite before compacting.\"}}'",
+            "command": "echo 'Keep in the summary: the current work state, unresolved issues, and the next actions.'",
             "timeout": 5,
             "statusMessage": "Preparing for context compaction..."
           }

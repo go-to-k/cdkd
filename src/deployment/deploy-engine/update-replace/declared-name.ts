@@ -6,32 +6,14 @@ import { reverseReplacementNameKeyKind } from '../../replacement-name-holder/hol
 import { CASE_INSENSITIVE_NAME_TYPES } from '../../replacement-name-holder/name-keys.js';
 import type { PropertyChange } from '../../../types/state.js';
 
-/**
- * Where a type's physical name sits: `name` is its path (top level, or nested
- * under a container), `scope` the create-only properties that place it (a
- * Timestream table lives in its database): moving the scope moves the name.
- */
 interface DeclaredName {
   readonly name: readonly string[];
   readonly scope?: readonly string[];
 }
 
 /**
- * go-to-k/cdkd#8122: where a STATEFUL type's physical name sits when a
- * template declares it, for the types `explicitNamePropertyFor` misses. Read
- * ONLY to word the stateful replacement refusals' next step: a wrong row
- * changes a sentence, never what cdkd creates, deletes or proves. It is NOT
- * the name-holder proof's table (`replacement-name-holder/name-keys.ts`, which
- * licenses `--replace`'s delete-first and rollback deletes) nor the adoption
- * table (`explicitNamePropertyFor`), and neither may read it:
- * `stateful-declared-name-8122.test.ts` pins its importers.
- *
- * Rows: the type's registry primary identifier when that is one create-only,
- * settable property (the declared value is then the physical id, unique per
- * account and region), then names AWS keeps unique behind an id or ARN
- * identifier. The test derives the primary-identifier population from the
- * committed schema fixtures and fails on a stateful type it names that no row
- * covers.
+ * Only words refusal messages. Never use it for the name-holder proof, which licenses deletes, or
+ * for adoption.
  */
 const STATEFUL_NAMES: Readonly<Record<string, DeclaredName>> = {
   'AWS::Backup::BackupVault': { name: ['BackupVaultName'] },
@@ -67,7 +49,6 @@ const STATEFUL_NAMES: Readonly<Record<string, DeclaredName>> = {
   'AWS::RedshiftServerless::Snapshot': { name: ['SnapshotName'] },
   'AWS::Rekognition::Collection': { name: ['CollectionId'] },
   'AWS::Timestream::Database': { name: ['DatabaseName'] },
-  // Unique names behind an id or ARN primary identifier.
   'AWS::AmazonMQ::Broker': { name: ['BrokerName'] },
   'AWS::CodeArtifact::Domain': { name: ['DomainName'] },
   'AWS::CodeArtifact::Repository': { name: ['RepositoryName'], scope: ['DomainName'] },
@@ -79,11 +60,6 @@ const STATEFUL_NAMES: Readonly<Record<string, DeclaredName>> = {
   'AWS::Timestream::Table': { name: ['TableName'], scope: ['DatabaseName'] },
 };
 
-/**
- * Names a template may set NESTED, which the CDK constructs emit: the Glue
- * alpha `Database` sets `DatabaseInput.Name`, and a table's name is
- * `TableInput.Name` (the providers read `nested ?? top-level`).
- */
 const NESTED_NAMES: Readonly<Record<string, readonly DeclaredName[]>> = {
   'AWS::Glue::Database': [{ name: ['DatabaseInput', 'Name'] }],
   'AWS::Glue::Table': [
@@ -92,14 +68,9 @@ const NESTED_NAMES: Readonly<Record<string, readonly DeclaredName[]>> = {
   ],
 };
 
-/**
- * Types `explicitNamePropertyFor` names whose name AWS does NOT keep unique: a
- * second user pool under the same `UserPoolName` is created beside the first,
- * so a replacement keeping it does not collide.
- */
+/** AWS does not keep these names unique, so a replacement keeping one does not collide. */
 const NON_UNIQUE_NAME_TYPES: ReadonlySet<string> = new Set(['AWS::Cognito::UserPool']);
 
-/** Every place `resourceType`'s physical name may be declared, nested ones first. */
 export function declaredNamesFor(resourceType: string): readonly DeclaredName[] {
   if (NON_UNIQUE_NAME_TYPES.has(resourceType)) return [];
   const top = explicitNamePropertyFor(resourceType);
@@ -107,12 +78,10 @@ export function declaredNamesFor(resourceType: string): readonly DeclaredName[] 
   return [
     ...(NESTED_NAMES[resourceType] ?? []),
     ...(primary === undefined ? [] : [primary]),
-    // `BucketNamePrefix` fixes a bucket's name as `BucketName` does.
     ...alternateNamePropertiesFor(resourceType).map((p) => ({ name: [p] })),
   ];
 }
 
-/** The top-level declared-name property of `resourceType`, for the test. */
 export function declaredNamePropertyFor(resourceType: string): string | undefined {
   const names = declaredNamesFor(resourceType).filter((n) => n.name.length === 1);
   return names[0]?.name[0];
@@ -130,17 +99,6 @@ function valueAt(bag: unknown, path: readonly string[]): unknown {
 
 const declared = (value: unknown): boolean => value !== undefined && value !== null && value !== '';
 
-/**
- * The name a replacement keeps, rendered as its path (`ReplicationGroupId`,
- * `DatabaseInput.Name`): declared in the template, with neither it nor its
- * scope changed by this deploy. The replacement is created before the old
- * resource is deleted, so it asks AWS for the name the old resource still
- * holds and the create collides, the shape CloudFormation stops at for a
- * custom-named resource. A case-only change on a type whose name space folds
- * case is no change. `undefined` across a Type change (two name spaces), for
- * an undeclared name (cdkd's generated name moves with the replacement's name
- * generation), and for a name or scope this deploy moves.
- */
 export function keptDeclaredName(
   change: {
     desiredProperties?: Record<string, unknown>;
@@ -154,10 +112,6 @@ export function keptDeclaredName(
   const same = (a: unknown, b: unknown): boolean =>
     a === b ||
     (fold && typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase());
-  // A path moves when the property holding it changed and the value at the
-  // path differs (a nested name beside another member's change stays put).
-  // A change to a top-level name moves it unless both sides read as one name
-  // (one carrying no values reads as moved, the plain advice).
   const moved = (path: readonly string[]): boolean =>
     (change.propertyChanges ?? []).some((pc) => {
       if (pc.path !== path[0]) return false;
@@ -168,7 +122,6 @@ export function keptDeclaredName(
         : !same(before, after);
     });
   const names = declaredNamesFor(resourceType);
-  // Any declared name moving gives the replacement a new name.
   if (names.some((n) => moved(n.name))) return undefined;
   const kept = names.find(
     (n) =>
@@ -178,12 +131,6 @@ export function keptDeclaredName(
   return kept?.name.join('.');
 }
 
-/**
- * `--replace` frees a kept name only where the holder proof can show the old
- * resource holds it (`create-first.ts`'s #3979 check, which keys on
- * `nameKeyFor`): elsewhere the delete-first retry is refused too, so the
- * named next step stands under `--replace` as well. Read, never written.
- */
 export function replaceFreesKeptName(resourceType: string): boolean {
   return reverseReplacementNameKeyKind(resourceType) === 'keyed';
 }

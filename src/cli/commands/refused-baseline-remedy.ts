@@ -5,10 +5,6 @@ import {
   type ResourceState,
 } from '../../types/state.js';
 
-/**
- * The user-asserted exit both sticky classes share (issue #3466). Holes, not
- * values: the caller holds no stack name or template path.
- */
 function acceptRefusedRemedy(): string {
   return (
     'Once the deployed template no longer reads a parameter at this resource, ' +
@@ -24,24 +20,7 @@ function acceptRefusedRemedy(): string {
   );
 }
 
-/**
- * The remedy a template-less command names for a resource whose observed
- * baseline a `cdkd import` run refused (`observedBaselineRefused`), issue
- * [#3465](https://github.com/go-to-k/cdkd/issues/3465).
- *
- * "Deploy a change to this resource" is true only for an
- * `'incomplete-resolution'` refusal. An `'unverifiable-parameter'` one survives
- * every in-place UPDATE, and a REASON-LESS one (an older cdkd's) survives it
- * when the deploy-time template names a declared parameter at that resource —
- * which `cdkd state` and `cdkd drift` cannot tell, holding no template. So:
- *
- * - `'unverifiable-parameter'` → the sticky remedy;
- * - reason-less → the hedged one;
- * - anything else → `undefined`: the caller keeps its own "deploy a change"
- *   wording, which is right for that class.
- *
- * The text never echoes the recorded reason: the record is unvalidated input.
- */
+/** Never echo the recorded refusal reason: the record is unvalidated input. */
 export function refusedBaselineRemedy(
   record:
     | Pick<ResourceState, 'observedBaselineRefused' | 'observedBaselineRefusalReason'>

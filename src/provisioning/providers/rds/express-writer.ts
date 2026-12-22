@@ -4,25 +4,11 @@ import type { RDSProvider } from '../rds-provider.js';
 import { httpEndpointFlag } from './cluster-members.js';
 
 /**
- * go-to-k/cdkd#5984: a DBCluster created `WithExpressConfiguration` gets a
- * writer instance RDS creates itself, `<cluster>-instance-1` (`db.serverless`),
- * which no template declares. RDS refuses `DeleteDBCluster` while it exists, so
- * the cluster's delete removes it first, as CloudFormation's delete handler does
- * (`DeleteDBInstance` on that name, `SkipFinalSnapshot: true`, measured via
- * CloudTrail, us-east-1, 2026-11-10). That handler deletes no other member: a
- * cluster still holding one ends `DELETE_FAILED`.
- *
- * The attribute key under which cdkd records that writer's `DbiResourceId`
- * at create, so the delete removes the instance RDS made and not one a user
- * created later under the same name. Not a CloudFormation attribute: no
- * template can `Fn::GetAtt` it, and no CloudFormation name contains `:`.
+ * RDS creates this writer itself; its recorded DbiResourceId keeps delete from removing a user's
+ * same-named instance.
  */
 export const EXPRESS_WRITER_RESOURCE_ID_KEY = 'cdkd:ExpressWriterResourceId';
 
-/**
- * A refusal {@link deleteExpressWriter} raises before any delete; the cluster
- * delete wraps it, not gone and non-retryable.
- */
 export class ExpressWriterRefusal extends Error {
   constructor(message: string) {
     super(message);
@@ -30,28 +16,18 @@ export class ExpressWriterRefusal extends Error {
   }
 }
 
-/**
- * RDS identifiers are case-insensitive and reported lowercase, while a declared
- * `DBClusterIdentifier` is recorded as written.
- */
 export function sameDbIdentifier(a: string | undefined, b: string): boolean {
   return a !== undefined && a.toLowerCase() === b.toLowerCase();
 }
 
-/** The writer RDS creates for an express-configuration cluster. */
 export function expressWriterIdentifier(dbClusterIdentifier: string): string {
   return `${dbClusterIdentifier}-instance-1`;
 }
 
-/**
- * The `WithExpressConfiguration` flag as CloudFormation reads it: a boolean or
- * its string spelling in any case, absent, or `'malformed'`.
- */
 export function expressConfigurationFlag(value: unknown): boolean | undefined | 'malformed' {
   return httpEndpointFlag(value);
 }
 
-/** The recorded writer id, or `undefined` when the record holds none. */
 export function recordedExpressWriterId(
   attributes: Readonly<Record<string, unknown>> | undefined
 ): string | undefined {
@@ -59,12 +35,6 @@ export function recordedExpressWriterId(
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
-/**
- * The express writer's `DbiResourceId`, read right after the create (RDS
- * reports the writer from the `CreateDBCluster` response on), or `undefined`
- * when it cannot be read: the delete then falls back to the name, as
- * CloudFormation's does.
- */
 export async function readExpressWriterId(
   this: RDSProvider,
   dbClusterIdentifier: string,
@@ -85,10 +55,6 @@ export async function readExpressWriterId(
   }
 }
 
-/**
- * Whether `<cluster>-instance-1` is a member of that cluster: a name is no
- * attribution, so the failed create's cleanup deletes it only then.
- */
 export async function isOwnExpressWriter(
   this: RDSProvider,
   dbClusterIdentifier: string
@@ -101,21 +67,7 @@ export async function isOwnExpressWriter(
   }
 }
 
-/**
- * Before `DeleteDBCluster`, delete the writer RDS created for an express
- * cluster. Returns whether a delete was sent. RDS takes the cluster delete
- * once the writer is `deleting` (measured, us-east-1, 2026-11-10), so the
- * caller does not wait for the writer to be gone.
- *
- * Nothing is deleted, and the cluster delete that follows reports AWS's
- * answer, when the cluster is gone, has deletion protection on (the cluster
- * delete would fail anyway, so the writer is kept; unless this run's
- * `--remove-protection` turned it off, which the read can still lag), or no
- * longer has the writer. Refused, before any delete, when another member is not already
- * `deleting` (RDS would then refuse the cluster delete with the writer gone)
- * or when the instance under the writer's name is not the one recorded at
- * create.
- */
+/** RDS accepts the cluster delete once the writer is deleting; do not wait for it to be gone. */
 export async function deleteExpressWriter(
   this: RDSProvider,
   logicalId: string,
@@ -171,7 +123,6 @@ export async function deleteExpressWriter(
       new DeleteDBInstanceCommand({ DBInstanceIdentifier: writerName, SkipFinalSnapshot: true })
     );
   } catch (error) {
-    // Already gone, or already on its way out: the cluster delete goes ahead.
     if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) return false;
     if (error instanceof Error && error.name === 'InvalidDBInstanceStateFault') {
       const state = await this.describeDBInstance(writerName).catch(() => undefined);

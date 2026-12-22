@@ -7,15 +7,6 @@ import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import { cacheClusterAttributes } from './cache-cluster-attributes.js';
 import type { ResourceImportInput, ResourceImportResult } from '../../../types/resource.js';
 
-/**
- * Adopt an existing ElastiCache resource into cdkd state.
- *
- * Supported types (both resolve from an explicit `--resource` override
- * or the template's physical-name property, verified via the matching
- * `Describe*` call):
- *  - `AWS::ElastiCache::CacheCluster` — `Properties.ClusterName`.
- *  - `AWS::ElastiCache::SubnetGroup` — `Properties.CacheSubnetGroupName`.
- */
 export async function importImpl(
   this: ElastiCacheProvider,
   input: ResourceImportInput
@@ -41,7 +32,6 @@ export async function importCacheCluster(
         new DescribeCacheClustersCommand({ CacheClusterId: explicit, ShowCacheNodeInfo: true })
       );
       const c = resp.CacheClusters?.[0];
-      // The same attribute set create / update record (go-to-k/cdkd#6242).
       return c?.CacheClusterId
         ? { physicalId: c.CacheClusterId, attributes: cacheClusterAttributes(c) }
         : null;
@@ -51,11 +41,7 @@ export async function importCacheCluster(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // `DescribeStackResources` or the template's physical-name property; a
-  // cache cluster reaching here needs an explicit `--resource` override.
+  // No `aws:cdk:path` tag walk: AWS rejects `aws:` tag writes, so no real resource has that tag.
   return null;
 }
 
@@ -79,10 +65,5 @@ export async function importSubnetGroup(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // `DescribeStackResources` or the template's physical-name property; a
-  // subnet group reaching here needs an explicit `--resource` override.
   return null;
 }

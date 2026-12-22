@@ -37,6 +37,7 @@ is no `package.json` `scripts` block. Setup and the full task list:
 - **Classify every bug fix, by any route,** per
   [implement.md](.agents/skills/work-issues/references/implement.md): a
   behavioral one also lands a `specs/tla/` counterexample.
+- **Keep code comments minimal**: [rule](.claude/rules/code-comments.md).
 - **A user-visible behavior change writes one changelog entry** under
   `changelog.d/entries/`; [changelog.d/_header.md](changelog.d/_header.md) is
   the contract. Agent instructions, tests, CI, hooks and docs write none.
@@ -48,7 +49,7 @@ AWS or S3 calls. Next, match the AWS CDK CLI and
 [CloudFormation](docs/cloudformation-compatibility.md). Neither goal justifies
 regressions, new plaintext secrets or exposure. Errors name the cause and
 next step. Schema bumps migrate S3 state automatically (nothing puts it
-back). Record which goal gave way and why at the point of conflict.
+back). Name the goal that gave way in the PR.
 
 **Any fix, skill or not, asks if its cause is a class**; a recurrence or a
 review's sibling proves one (work-issues `implement.md` §5-b).
@@ -96,10 +97,10 @@ review's sibling proves one (work-issues `implement.md` §5-b).
 
 ## Verifying and merging
 
-- **Run `/check` before every commit — it opens with a four-axis self-review —
-  `/check-docs` whenever the commit touches `src/**`, `docs/**`, `README.md`,
-  `AGENTS.md` or `.claude/rules/**`, and `/verify-pr` before opening a PR**
-  (each `.agents/skills/<name>/SKILL.md`). Not enforced;
+- **Run `/check` before every commit (it opens with a four-axis self-review).
+  Its full suite, and `/check-docs` when the PR touches `src/**`, `docs/**`,
+  `README.md`, `AGENTS.md` or `.claude/rules/**`, run once, at the final sha.
+  `/verify-pr` before opening a PR.** Not enforced;
   skipping them is how main goes red.
 - **Cost is not a tiebreaker for verification depth** on a `src/**` change:
   tokens, wall-clock or "probably fine" never justify the weaker one; unsure

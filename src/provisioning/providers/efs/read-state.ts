@@ -28,10 +28,6 @@ import {
 } from '../../settle-after-own-write.js';
 import type { ResourceImportInput, ResourceImportResult } from '../../../types/resource.js';
 
-/**
- * One `DescribeFileSystemPolicy`: the policy JSON-parsed, `'absent'` on
- * `PolicyNotFound` (no policy attached). Throws anything else.
- */
 async function readFileSystemPolicy(
   this: EFSProvider,
   physicalId: string
@@ -49,18 +45,10 @@ async function readFileSystemPolicy(
   try {
     return { value: JSON.parse(policy) as unknown };
   } catch {
-    // Non-JSON policy string (should not happen) — surface verbatim.
     return { value: policy };
   }
 }
 
-/**
- * The live file system in CFn shape. On the capture right after cdkd's own
- * write (`context.afterOwnWrite`, go-to-k/cdkd#6609), a declared
- * `FileSystemPolicy` the read does not show yet is re-read alone until it
- * does. Still none after the schedule, the declared policy is recorded;
- * another policy is recorded as read. Every other read takes the first answer.
- */
 export async function readFileSystem(
   this: EFSProvider,
   physicalId: string,
@@ -80,8 +68,6 @@ export async function readFileSystem(
     if (err instanceof FileSystemNotFound) return RESOURCE_NOT_FOUND;
     throw err;
   }
-  // An empty list for the requested id is AWS saying it is gone; an absent
-  // list (empty body) keeps `undefined`.
   if (!fs) return listed?.length === 0 ? RESOURCE_NOT_FOUND : undefined;
 
   const result: Record<string, unknown> = {};
@@ -92,8 +78,6 @@ export async function readFileSystem(
   if (fs.ProvisionedThroughputInMibps !== undefined) {
     result['ProvisionedThroughputInMibps'] = fs.ProvisionedThroughputInMibps;
   }
-  // AvailabilityZoneName (One Zone EFS) and FileSystemProtection ride on the
-  // same DescribeFileSystems response.
   if (fs.AvailabilityZoneName !== undefined) {
     result['AvailabilityZoneName'] = fs.AvailabilityZoneName;
   }
@@ -103,17 +87,11 @@ export async function readFileSystem(
     };
   }
 
-  // LifecyclePolicies — separate call, "not configured" omits the key.
   try {
     const resp = await this.getClient().send(
       new DescribeLifecycleConfigurationCommand({ FileSystemId: physicalId })
     );
     const policies = resp.LifecyclePolicies ?? [];
-    // Emit-when-present: only surface the key when AWS actually reports
-    // lifecycle policies. An always-emitted `[]` placeholder would diverge
-    // from every other backfilled prop's emit-when-present invariant and is
-    // a latent footgun for a future drift --revert that diffs the other
-    // direction (AWS snapshot -> template).
     if (policies.length > 0) {
       result['LifecyclePolicies'] = policies.map((p) => {
         const out: Record<string, unknown> = {};
@@ -128,16 +106,12 @@ export async function readFileSystem(
       });
     }
   } catch (err) {
-    // FileSystemNotFound on this call means the FS itself is gone between the
-    // two calls. `PolicyNotFound` (not in this call's documented errors, but
-    // the code EFS uses for "none set") omits the key. Any other failure
-    // (AccessDenied, a throttle) throws (issue #6759): an omitted key is
-    // never compared, so `cdkd drift` would report no drift for it.
+    // EFS may answer PolicyNotFound for "none set"; other failures must throw, since drift never
+    // compares an omitted key.
     if (err instanceof FileSystemNotFound) return RESOURCE_NOT_FOUND;
     if ((err as { name?: string }).name !== 'PolicyNotFound') throw err;
   }
 
-  // BackupPolicy — separate call, "not configured" omits the key.
   try {
     const resp = await this.getClient().send(
       new DescribeBackupPolicyCommand({ FileSystemId: physicalId })
@@ -147,21 +121,12 @@ export async function readFileSystem(
     }
   } catch (err) {
     if (err instanceof FileSystemNotFound) return RESOURCE_NOT_FOUND;
-    // `PolicyNotFound` (no backup policy, e.g. a One Zone file system) and
-    // `ValidationException` (AWS Backup not available in the Region) are the
-    // "not configured" answers: omit the key. Anything else throws (#6759).
+    // PolicyNotFound (e.g. One Zone) and ValidationException (no AWS Backup in the Region) both
+    // mean "not configured".
     const name = (err as { name?: string }).name;
     if (name !== 'PolicyNotFound' && name !== 'ValidationException') throw err;
   }
 
-  // FileSystemPolicy — separate DescribeFileSystemPolicy call. AWS returns
-  // the policy as a JSON string; the CFn property is a policy object, so
-  // parse it back so the drift comparator compares object-to-object.
-  // "PolicyNotFound" (no policy attached) omits the key.
-  //
-  // A FAILED read (AccessDenied, a throttle) throws (issue #6759). On the
-  // post-write capture a transient failure is re-read first, and the error
-  // throws only when no re-read answered.
   let policy: MemberRead<unknown>;
   let policyError: unknown;
   let policyFailed = false;
@@ -190,7 +155,6 @@ export async function readFileSystem(
   if (policyFailed && (policy === 'failed' || policy === 'refused')) throw policyError;
   if (typeof policy === 'object') result['FileSystemPolicy'] = policy.value;
 
-  // FileSystemTags from the same DescribeFileSystems response.
   const tags = normalizeAwsTagsToCfn(fs.Tags);
   result['FileSystemTags'] = tags;
 
@@ -213,8 +177,6 @@ export async function readAccessPoint(
     if (err instanceof AccessPointNotFound) return RESOURCE_NOT_FOUND;
     throw err;
   }
-  // An empty list for the requested id is AWS saying it is gone; an absent
-  // list (empty body) keeps `undefined`.
   if (!ap) return listed?.length === 0 ? RESOURCE_NOT_FOUND : undefined;
 
   const result: Record<string, unknown> = {};
@@ -246,8 +208,6 @@ export async function readAccessPoint(
     }
     if (Object.keys(root).length > 0) result['RootDirectory'] = root;
   }
-  // go-to-k/cdkd#6696: from the same DescribeAccessPoints response, `aws:*`
-  // auto-tags filtered, as FileSystemTags is read.
   result['AccessPointTags'] = normalizeAwsTagsToCfn(ap.Tags);
   return result;
 }
@@ -268,23 +228,11 @@ export async function readMountTarget(
     if (err instanceof MountTargetNotFound) return RESOURCE_NOT_FOUND;
     throw err;
   }
-  // An empty list for the requested id is AWS saying it is gone; an absent
-  // list (empty body) keeps `undefined`.
   if (!mt) return listed?.length === 0 ? RESOURCE_NOT_FOUND : undefined;
 
   const result: Record<string, unknown> = {};
   if (mt.FileSystemId !== undefined) result['FileSystemId'] = mt.FileSystemId;
   if (mt.SubnetId !== undefined) result['SubnetId'] = mt.SubnetId;
-  // go-to-k/cdkd#2762: the create-only addressing, emitted only when AWS
-  // reports it (immutable on create, so no placeholder). DescribeMountTargets
-  // carries no IpAddressType; it follows from which addresses the mount
-  // target holds (measured us-east-1, 2026-10-27: IPV4_ONLY in a dual-stack
-  // subnet holds only an IPv4 address, IPV6_ONLY only an IPv6 one, and
-  // DUAL_STACK both). The addresses come back as declared, not canonicalised:
-  // `Ipv6Address: 2600:1F18:...:0:0:0:50` reads back in that spelling (the
-  // ENI itself reports `...::50`), and a leading-zero IPv4 is refused at
-  // create (`invalid value for parameter address`), so neither needs a
-  // spelling normaliser (measured us-east-1, 2026-10-27).
   if (mt.IpAddress !== undefined) result['IpAddress'] = mt.IpAddress;
   if (mt.Ipv6Address !== undefined) result['Ipv6Address'] = mt.Ipv6Address;
   if (mt.IpAddress !== undefined || mt.Ipv6Address !== undefined) {
@@ -296,12 +244,7 @@ export async function readMountTarget(
           : 'DUAL_STACK';
   }
 
-  // SecurityGroups via DescribeMountTargetSecurityGroups. Always-emit
-  // `[]` placeholder when AWS reports none so a console-side ADD on a
-  // previously-unconfigured mount target is detectable on the v3
-  // observedProperties baseline. `MountTargetNotFound` keeps that placeholder;
-  // any other failure throws (issue #6759) rather than record `[]` for groups
-  // it could not read.
+  // Emit [] when AWS reports no groups, so an out-of-band add is detectable as drift.
   let securityGroups: string[] = [];
   try {
     const sgResp = await this.getClient().send(
@@ -337,20 +280,10 @@ export async function importFileSystem(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // DescribeStackResources; a file system reaching here needs an explicit
-  // `--resource` override.
+  // No `aws:cdk:path` tag walk: AWS rejects `aws:` tag writes, so no real resource has that tag.
   return null;
 }
 
-/**
- * Override-only. Reads the mount target so `Fn::GetAtt [MountTarget,
- * IpAddress]` resolves on an imported record and on one `create()` wrote
- * before it recorded the attribute (the stale-attribute heal reads through
- * here; go-to-k/cdkd#2762).
- */
 export async function importMountTarget(
   this: EFSProvider,
   input: ResourceImportInput
@@ -386,9 +319,6 @@ export async function importAccessPoint(
         })
       );
       const ap = resp.AccessPoints?.[0];
-      // Issue #3627: the same map `create()` records; the physical id is
-      // `fsap-...`, so without `Arn` the resolver's shape guard refused
-      // `Fn::GetAtt [AccessPoint, Arn]`.
       return ap?.AccessPointId
         ? {
             physicalId: ap.AccessPointId,
@@ -404,8 +334,5 @@ export async function importAccessPoint(
     }
   }
 
-  // No `aws:cdk:path` tag walk (issue #1134): the tag can never exist on a
-  // real resource, so the walk could not match. An access point reaching
-  // here needs an explicit `--resource` override.
   return null;
 }

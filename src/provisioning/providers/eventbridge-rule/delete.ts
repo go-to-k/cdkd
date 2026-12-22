@@ -10,11 +10,6 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { markDeleteStarted } from '../../delete-started.js';
 
-/**
- * Delete an EventBridge rule
- *
- * Before deleting, removes all targets (required by EventBridge API).
- */
 export async function deleteImpl(
   this: EventBridgeRuleProvider,
   logicalId: string,
@@ -25,19 +20,12 @@ export async function deleteImpl(
 ): Promise<void> {
   this.logger.debug(`Deleting EventBridge rule ${logicalId}: ${physicalId}`);
 
-  // Extract rule name from ARN (format: arn:aws:events:region:account:rule/rule-name or rule/bus-name/rule-name)
   const ruleName = this.extractRuleNameFromArn(physicalId);
-  // A custom-bus rule MUST be addressed with its EventBusName — the
-  // Name-only form targets the default bus, so ListTargetsByRule /
-  // DeleteRule would report ResourceNotFound and the delete would
-  // silently no-op, orphaning the rule (issue #955).
+  // Without EventBusName a custom-bus rule reads as not found, and the delete silently orphans it.
   const busParam = this.busParamFromArn(physicalId);
-  // go-to-k/cdkd#4946: set once targets are removed, so a refused
-  // `DeleteRule` is never read as a whole survivor.
   let stripped = false;
 
   try {
-    // List all targets for this rule
     let targetIds: string[] = [];
     try {
       const targetsResponse = await this.eventBridgeClient.send(
@@ -62,7 +50,6 @@ export async function deleteImpl(
       throw error;
     }
 
-    // Remove all targets before deleting the rule
     if (targetIds.length > 0) {
       await this.eventBridgeClient.send(
         new RemoveTargetsCommand({
@@ -75,7 +62,6 @@ export async function deleteImpl(
       this.logger.debug(`Removed ${targetIds.length} targets from rule ${ruleName}`);
     }
 
-    // Delete the rule
     await this.eventBridgeClient.send(new DeleteRuleCommand({ Name: ruleName, ...busParam }));
 
     this.logger.debug(`Successfully deleted EventBridge rule ${logicalId}`);

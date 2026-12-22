@@ -18,15 +18,6 @@ import {
   AWS_CREDENTIAL_ENV_KEYS,
 } from '../../../utils/caller-credentials.js';
 
-/**
- * Materialize an inline Lambda body (`Code.ZipFile`) to a tmpdir and
- * return the directory the container should mount at /var/task.
- * Mirrors `cdkd local invoke`'s implementation; the only divergence is
- * the long-running-server lifecycle: every tmpdir created here is
- * recorded in `tmpDirsOut` so the caller's shutdown path can `rmSync`
- * them. (`cdkd local invoke` runs once and `--rm` is the right model;
- * `cdkd local start-api` lives across requests, so leaks compound.)
- */
 export function materializeInlineCode(
   handler: string,
   source: string,
@@ -46,7 +37,6 @@ export function materializeInlineCode(
   return dir;
 }
 
-/** Pull `Properties.Environment.Variables` (when present). */
 export function getTemplateEnv(resource: {
   Properties?: Record<string, unknown>;
 }): Record<string, unknown> | undefined {
@@ -58,14 +48,12 @@ export function getTemplateEnv(resource: {
   return vars as Record<string, unknown>;
 }
 
-/** Read the SAM-shape `--env-vars` JSON file. */
 export function readEnvOverridesFile(filePath: string | undefined): EnvOverrideFile | undefined {
   if (!filePath) return undefined;
   let raw: string;
   try {
-    // Through cdk-local's reader: a pipe-backed path (`<(jq ...)`,
-    // `/dev/stdin`) is read once, so the mixed-mode "real-aws" scan and this
-    // read see the same text (go-to-k/cdkd#6150).
+    // cdk-local's reader reads a pipe-backed path once, so this and the mixed-mode scan see the
+    // same text.
     raw = readEnvVarsFileText(filePath);
   } catch (err) {
     throw new Error(
@@ -76,9 +64,7 @@ export function readEnvOverridesFile(filePath: string | undefined): EnvOverrideF
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    // V8's `SyntaxError` quotes a window of the file, which holds env values
-    // (often secrets), so the message names only the failure's offset and
-    // size; V8's text goes to `debug` only (issue #5254).
+    // V8's `SyntaxError` quotes the file, which may hold secrets: its text goes to `debug` only.
     getLogger().debug(safeMsg`--env-vars file failed to parse: ${parseFailureDebugDetail(err)}`);
     throw new Error(
       `Failed to parse --env-vars file '${filePath}' as JSON: ${describeJsonParseFailure(err, utf8ByteLength(raw))}`
@@ -90,28 +76,7 @@ export function readEnvOverridesFile(filePath: string | undefined): EnvOverrideF
   return parsed as EnvOverrideFile;
 }
 
-/**
- * Forward the developer's AWS credentials into the container so the
- * handler's AWS SDK calls can authenticate. Used when --assume-role is
- * NOT set for that Lambda — SAM-compatible default.
- *
- * Issue [#1843](https://github.com/go-to-k/cdkd/issues/1843): the two REGION
- * entries are folded through `canonicalizeRegion` on the way in and the
- * credentials are copied verbatim (an access key id is case-sensitive) — the
- * twin of `local-invoke/credentials.ts`'s `forwardAwsEnv`. The value becomes the
- * container's own `AWS_REGION`, and SDK endpoint resolution is case-sensitive.
- * Folded here as well as at the handler entry because this helper is exported
- * and must not depend on its caller having folded `process.env`.
- *
- * Exported for unit-test isolation (`local-container-caller-identity.test.ts`),
- * which drives the `--role-arn` cases without booting the API server.
- */
 export function forwardAwsEnv(env: Record<string, string>): void {
-  // The credential triple comes from `AWS_CREDENTIAL_ENV_KEYS` rather than a
-  // local copy so this site and the fence that watches it cannot disagree about
-  // the population (issue #3250 item 4 — the constant documented that guarantee
-  // while nothing imported it). The two region keys are this command's own
-  // concern and stay here.
   const passThrough = [...AWS_CREDENTIAL_ENV_KEYS, 'AWS_REGION', 'AWS_DEFAULT_REGION'] as const;
   const regionKeys = new Set<string>(['AWS_REGION', 'AWS_DEFAULT_REGION']);
   for (const key of passThrough) {
@@ -119,10 +84,7 @@ export function forwardAwsEnv(env: Record<string, string>): void {
     if (value === undefined) continue;
     env[key] = regionKeys.has(key) ? canonicalizeRegion(value) : value;
   }
-  // Issue #3130: `applyRoleArnIfSet` OVERWRITES the three credential variables
-  // above with a `--role-arn` assumed role's, so the copy that just ran would
-  // hand every emulated handler cdkd's deploy role. Put the caller's own
-  // identity back (or strip the triple when there was none to restore). A no-op
-  // when no role was assumed.
+  // Must follow the copy above: `--role-arn` overwrites the `process.env` credentials with the
+  // deploy role's.
   applyCallerIdentityCredentials(env);
 }

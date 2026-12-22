@@ -3,30 +3,25 @@ import { safeMsg } from '../utils/display-safe.js';
 import { ProvisioningError } from '../utils/error-handler.js';
 import { parseZonedTimestamp } from './providers/rds/zoned-timestamp.js';
 
-/** The types whose create restores from `SourceDBClusterIdentifier`. */
 const RESTORING_TYPES: ReadonlySet<string> = new Set([
   'AWS::DocDB::DBCluster',
   'AWS::Neptune::DBCluster',
   'AWS::RDS::DBCluster',
 ]);
 
-/** Where a call runs, as far as the caller knows. */
 export interface RestoreSourceScope {
   region?: string | undefined;
   account?: string | undefined;
-  /** The replaced record's attributes: its `DBClusterResourceId` (an instance's `DbiResourceId`) names it too. */
   attributes?: Record<string, unknown> | undefined;
 }
 
-/** A cluster's (or DB instance's) name in any spelling AWS takes: an ARN ends in it, and case does not count. */
 function clusterName(identifier: string): string {
   return (identifier.split(':').pop() ?? identifier).toLowerCase();
 }
 
 /**
- * Whether an ARN names another region or account than `scope`: a same-named
- * cluster there is another cluster. Unknown on either side counts as the same,
- * which keeps the refusal: the deletion it guards cannot be undone.
+ * Unknown region or account counts as the same, keeping the refusal: the deletion it guards cannot
+ * be undone.
  */
 function elsewhere(identifier: string, scope: RestoreSourceScope): boolean {
   if (!identifier.startsWith('arn:')) return false;
@@ -37,9 +32,8 @@ function elsewhere(identifier: string, scope: RestoreSourceScope): boolean {
 }
 
 /**
- * Whether `snapshot` is one of the automated snapshots of cluster `name`
- * (`rds:<cluster>-YYYY-MM-DD-HH-MM`, or its ARN): AWS deletes those with the
- * cluster, where a manual snapshot survives it (go-to-k/cdkd#5628).
+ * AWS deletes a cluster's automated snapshots (`rds:<cluster>-YYYY-MM-DD-HH-MM`) with it; manual
+ * ones survive.
  */
 function automatedSnapshotOf(
   snapshot: string,
@@ -51,11 +45,6 @@ function automatedSnapshotOf(
   return match !== null && match[1]!.toLowerCase() === name;
 }
 
-/**
- * Whether a DB instance's bag declares a point-in-time restore, as the
- * handler's `isRestoreToPointInTime` reads it; `providers/rds/instance-pitr.ts`
- * reads it from here.
- */
 export function declaresInstancePointInTime(properties: Record<string, unknown>): boolean {
   const latest = properties['UseLatestRestorableTime'];
   if (latest === true || (typeof latest === 'string' && latest.toLowerCase() === 'true')) {
@@ -66,21 +55,9 @@ export function declaresInstancePointInTime(properties: Record<string, unknown>)
   );
 }
 
-/** Why a point-in-time create names no engine source (the handler's "Cannot fetch the engine"). */
 export const POINT_IN_TIME_NO_SOURCE_REASON =
   'the template names no source to restore to a point in time from (SourceDBInstanceIdentifier, SourceDbiResourceId or SourceDBInstanceAutomatedBackupsArn), so cdkd cannot read its engine; declare Engine or a source, as CloudFormation requires ("Cannot fetch the engine")';
 
-/**
- * The template-only reason a DB instance create with these properties fails
- * before any call, `undefined` when there is none: a `RestoreTime` that
- * `java.time.ZonedDateTime` cannot parse (on any create, as the handler's
- * `validateRequest`; a blank one passes), a `UseLatestRestorableTime` that is
- * no boolean, a source key that is no string, or, for a point-in-time
- * restore, no `Engine` and no source to read it from. The provider's create
- * reads it (`providers/rds/instance-pitr.ts`), and {@link refuseRestoreFromItself}
- * reads it BEFORE a replacement's delete, which would otherwise take the old
- * instance and its backups for a create bound to fail.
- */
 export function pointInTimeTemplateRefusal(
   properties: Record<string, unknown>
 ): string | undefined {
@@ -118,13 +95,6 @@ export function pointInTimeTemplateRefusal(
   return undefined;
 }
 
-/**
- * A DB instance's point-in-time source that is the instance `physicalId`
- * names: by `SourceDBInstanceIdentifier`, or, where the record holds its
- * `DbiResourceId` (`scope.attributes`), by `SourceDbiResourceId`.
- * `deployment/restore-source-identity.ts` reads the live id for a record
- * without one, and the instance an automated backups ARN backs up.
- */
 function refuseInstancePointInTimeFromItself(
   resourceType: string,
   properties: Record<string, unknown>,
@@ -160,15 +130,8 @@ function refuseInstancePointInTimeFromItself(
 }
 
 /**
- * Refuses a restore whose source is the very cluster `physicalId` names
- * (#5638; by name, or by the `DBClusterResourceId` its record holds), or one
- * of that cluster's automated snapshots, which its delete
- * removes too (go-to-k/cdkd#5628). Every delete-first replacement calls this BEFORE its delete: the
- * restore after it would read a source that no longer exists. A final snapshot
- * under `UpdateReplacePolicy: Snapshot` keeps the data, but this restore never
- * reads it. The provider's create calls it too, where a replacement's name may
- * have been generated. `properties` is RESOLVED. A LEAF: the deploy engine must
- * not load a provider to ask.
+ * Delete-first replacements must call this BEFORE the delete. Keep this a leaf: the deploy engine
+ * must not load a provider. `properties` is resolved.
  */
 export function refuseRestoreFromItself(
   resourceType: string,
@@ -177,12 +140,7 @@ export function refuseRestoreFromItself(
   logicalId: string,
   scope: RestoreSourceScope
 ): void {
-  // go-to-k/cdkd#5640: a DB instance restores from a DB snapshot, and its
-  // delete removes its automated ones (`DeleteAutomatedBackups` defaults to
-  // true) as a cluster's does.
   if (resourceType === 'AWS::RDS::DBInstance') {
-    // go-to-k/cdkd#5640: a create bound to fail on its template alone fails
-    // before a replacement's delete, which cannot be undone.
     const refusal = pointInTimeTemplateRefusal(properties);
     if (refusal !== undefined) {
       throw markNonRetryable(
@@ -194,16 +152,13 @@ export function refuseRestoreFromItself(
         )
       );
     }
-    // go-to-k/cdkd#5640: a point-in-time key makes a restore from the
-    // source's automated backups, tested before the replica and the snapshot
-    // (which it then does not read), and the delete removes those backups.
+    // Test point-in-time before replica and snapshot: it reads neither, and the delete removes the
+    // source's automated backups.
     if (declaresInstancePointInTime(properties)) {
       refuseInstancePointInTimeFromItself(resourceType, properties, physicalId, logicalId, scope);
       return;
     }
     const instanceSnapshot = properties['DBSnapshotIdentifier'];
-    // A declared source (an instance's or a Multi-AZ DB cluster's) makes a
-    // read replica, which reads no snapshot.
     const replica = ['SourceDBInstanceIdentifier', 'SourceDBClusterIdentifier'].some(
       (key) => typeof properties[key] === 'string' && properties[key] !== ''
     );
@@ -240,8 +195,6 @@ export function refuseRestoreFromItself(
       )
     );
   }
-  // go-to-k/cdkd#5639: an RDS point-in-time restore may name its source by
-  // resource id, which only the record knows.
   const sourceResourceId = properties['SourceDbClusterResourceId'];
   const ownResourceId = scope.attributes?.['DBClusterResourceId'];
   if (

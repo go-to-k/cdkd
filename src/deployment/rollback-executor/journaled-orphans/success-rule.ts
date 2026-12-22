@@ -1,8 +1,3 @@
-/**
- * The success-path rule of `settleJournaledOrphansOnSuccess`
- * (go-to-k/cdkd#4600, #4606), split out of `journaled-orphans.ts`
- * (go-to-k/cdkd#5835).
- */
 import type { ResourceState } from '../../../types/state.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import type { Logger } from '../../../types/config.js';
@@ -20,14 +15,6 @@ import type { JournaledOrphans } from '../journaled-orphans.js';
 import type { ForeignHolding } from './foreign-holder-scan.js';
 import { withGuardReadRetry } from '../../guard-read-retry.js';
 
-/**
- * The success-path rule (see `settleJournaledOrphansOnSuccess`): demote
- * every proven orphan this deploy's outcome may own, and return those whose
- * ownership could not be read (kept, not acted on), those settled without
- * a delete: a record of this stack tracks them, or AWS reports them gone
- * (go-to-k/cdkd#4655), and those it proved deletable (`proven`, which the
- * replay's delete then does not ask again).
- */
 export async function applySuccessRule(
   orphans: JournaledOrphans,
   stateResources: Record<string, ResourceState>,
@@ -49,17 +36,11 @@ export async function applySuccessRule(
   for (const { ops } of orphans.segments) {
     for (const op of ops) {
       if (op.physicalIdRecoveredFromError !== true || !op.physicalId) continue;
-      // An interrupt stops the scan; what it did not reach is kept untouched.
       if (interrupted || isInterrupted?.()) {
         interrupted = true;
         unreadable.add(op);
         continue;
       }
-      // A record of this stack holding this very resource tracks it (an
-      // idempotent create, an adoption): settled here, silently, without the
-      // classifier, whose same-logical-id check would call a record holding
-      // another resource under that id a mismatch. Under the type's case rule
-      // (go-to-k/cdkd#4692): `mycluster` holds the cluster `MyCluster` names.
       const opId = op.physicalId;
       if (
         Object.values(stateResources).some(
@@ -72,16 +53,10 @@ export async function applySuccessRule(
         tracked.add(op);
         continue;
       }
-      // go-to-k/cdkd#4604: a replacement's new resource shares its logical
-      // id with the resource it was replacing; a record still naming THAT
-      // resource is not one this deploy or a later one put there.
       const hasRecord = Object.prototype.hasOwnProperty.call(stateResources, op.logicalId);
       const record = hasRecord ? stateResources[op.logicalId] : undefined;
       const recordUnderId = hasRecord && !isReplacedRecord(op, record);
       if (recordUnderId || deployLogicalIds.has(op.logicalId)) {
-        // go-to-k/cdkd#4606: the fix-forward. A record under the id may hold
-        // a NEW resource; only the provider's live read can tell, and only
-        // its `'different'` lets the orphan on to the delete below.
         const verdict = recordUnderId
           ? await recordIdentity(op, record, identityCtx, logger)
           : 'unknown';
@@ -97,14 +72,11 @@ export async function applySuccessRule(
       }
       const holding = await askForeignHolder(foreignHolder, { ...op, physicalId: op.physicalId });
       if (holding === undefined) {
-        // go-to-k/cdkd#4655: the last check before the delete. A name-keyed
-        // id may now name a resource made after the orphan was removed.
         const created = await createdResourceStillThere(op, identityCtx);
         if (created === 'proven') proven.add(op);
         else if (created === 'gone') {
-          // Settled without a delete: one sent later, after the other
-          // orphans' reads and deletes, could reach a resource created under
-          // the name in between.
+          // Settle now: a delete sent later could hit a resource since created under the same
+          // name.
           logger.info(
             safeMsg`${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}), which a failed deploy ` +
               safeMsg`of stack ${stack} created, is already gone: nothing to delete.`
@@ -146,14 +118,6 @@ export async function applySuccessRule(
   return { unreadable, tracked, proven };
 }
 
-/**
- * go-to-k/cdkd#4606: whether the proven orphan `op` is the resource `record`
- * (the record under its logical id) holds, by the provider's live read
- * (`ResourceProvider.isSameResource`), asked through the provider the orphan's
- * delete would take. `'unknown'` for a record of another type or without a
- * physical id, a provider without the method, and any error: the caller then
- * keeps today's warn-and-skip.
- */
 async function recordIdentity(
   op: FailedOperation,
   record: ResourceState | undefined,
@@ -178,7 +142,6 @@ async function recordIdentity(
     if (typeof provider.isSameResource !== 'function') return 'unknown';
     const same = provider.isSameResource.bind(provider);
     const journaledId = op.physicalId;
-    // go-to-k/cdkd#7269: a throttle is re-asked, never `'unknown'` at once.
     return await withGuardReadRetry(
       () =>
         same(
@@ -191,13 +154,10 @@ async function recordIdentity(
           { expectedRegion: ctx.region }
         ),
       op.resourceType,
-      // The class-only rule of this site's own line (#3869): no retry line.
       { silent: true }
     );
   } catch (err) {
-    // The error CLASS only: AWS's text may quote the account and role, or a
-    // resource name this line has no masker for (go-to-k/cdkd#3869). The
-    // warn-and-skip that follows names the resource, masked.
+    // Log the error class only: AWS text may quote the account, role or an unmasked resource name.
     logger.debug(
       safeMsg`Could not compare ${logicalIdShown(op.logicalId)}'s journaled resource with its state record (${displaySafe(err instanceof Error ? err.name : typeof err)}).`
     );

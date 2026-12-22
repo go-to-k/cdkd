@@ -22,7 +22,7 @@
      Order          anomaly-band-delete-edges.ts:57, the per-resource kind
                     `anomaly-band-alarm` (implicit-delete-deps.ts:280) that
                     every delete graph reads, a rollback's CREATE deletes
-                    included (plan.ts:281): a band alarm before each
+                    included (plan.ts:217): a band alarm before each
                     detector deleted with it
      DeleteDetector the detector's delete (DeleteAnomalyDetector)
      DeleteAlarm    the alarm's delete (DeleteAlarms)

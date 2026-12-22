@@ -1,35 +1,6 @@
 /**
- * One stack name under two state prefixes of one bucket (go-to-k/cdkd#4705).
- *
- * A stack name is unique per account and region, as in CloudFormation: a
- * cdkd-generated physical name derives from the stack name and logical id
- * only, so two deployments of one stack name in one account and region ask AWS
- * for the same names. Where a create hands back an existing resource (an SQS
- * queue, a log group, ...) both records then claim it, and a failed deploy's
- * rollback, a destroy, or a deploy that deletes or replaces of either one
- * deletes it. That configuration is unsupported; this module detects the share
- * of it cdkd can see -- the SAME bucket holding the stack under another prefix
- * -- so `deploy` (a stack's first deploy under its prefix, and any deploy whose
- * plan deletes or replaces), `destroy` / `state destroy` and `rollback` refuse.
- *
- * What it reads: one `ListObjectsV2` with `Delimiter: '/'` for the bucket's
- * top-level prefixes. Each listed segment `p` stands for two prefixes cdkd can
- * have written under it, `p` and `p/` (a `--state-prefix team-a/` keys records
- * as `team-a//<stack>/...`); both go through ONE pool, the segments first and
- * their twins after them. Each candidate costs one listing of `<p>/<stack>/`;
- * only a hit reads the region-scoped record, the legacy region-less record and
- * the rollback journal, in parallel and strictly
- * (`S3StateBackend.recordUnderPrefix`), through a pool of
- * {@link PROBE_CONCURRENCY} workers that stops taking new candidates once one
- * holds the stack. A hit blocks only if it can own a resource
- * ({@link recordCanOwnResources}); the empty record a failed first deploy
- * leaves is named in a note instead.
- *
- * What it cannot see, and the docs say so: another BUCKET, and a prefix with a
- * `/` before its end (only the first segment is listed).
- *
- * The scan never rejects: every failure is a result, so a caller that started
- * it early and never awaits it leaves no unhandled rejection.
+ * Generated physical names derive only from stack name and logical id, so one stack under two
+ * prefixes can share resources. The scan must never reject.
  */
 
 import { displayIdent, displaySafe, displayStackName } from '../utils/display-safe.js';
@@ -37,42 +8,19 @@ import { cdkdRemedy, pasteableCommand, proseQuoted } from '../utils/pasteable-co
 import { CdkdError } from '../utils/error-handler.js';
 import { recoveryCommandFlags, type LockRecoveryContext } from './lock-contention-message.js';
 
-/** The calls the scan makes, so it can be tested without S3. */
 export interface CrossPrefixScanTarget {
-  /** The prefix this backend reads and writes under. */
   readonly prefix: string;
-  /** The bucket's top-level key segments, without their trailing `/`. */
   listTopLevelPrefixes(): Promise<string[]>;
-  /**
-   * What `prefix` holds for the stack in `region`: `absent` (nothing),
-   * `empty` (a record or journal that can own no AWS resource -- see
-   * {@link recordCanOwnResources}), or `holder`. Throws when it cannot tell.
-   */
   recordUnderPrefix(prefix: string, stackName: string, region: string): Promise<RecordUnderPrefix>;
 }
 
-/** What another prefix holds for the stack: see {@link CrossPrefixScanTarget.recordUnderPrefix}. */
 export type RecordUnderPrefix = 'absent' | 'empty' | 'holder';
 
-/**
- * go-to-k/cdkd#4705: whether a stack with NO record can still own a resource
- * through its rollback journal -- {@link recordCanOwnResources} for an empty
- * record. A failed first deploy releases its registry marker only when not.
- */
 export function journalCanOwnResources(journal: { segments?: unknown } | null): boolean {
   return recordCanOwnResources({ resources: {} }, journal);
 }
 
-/**
- * Can a record, with its rollback journal, own an AWS resource? It can when it
- * lists `resources` or rollback-`orphans`, or when a journal segment holds a
- * completed operation (`operations`, which a rollback reverts) or a failed one
- * carrying a `physicalId` (a failed CREATE's proven orphan, which a destroy, a
- * rollback, or the stack's next successful deploy deletes). A failed FIRST
- * deploy that made nothing leaves none of these -- an empty record and, at
- * most, failed operations with no physical id -- so it blocks nothing.
- * Anything not shaped as cdkd writes it proves nothing and counts as a holder.
- */
+/** Anything not shaped as cdkd writes it counts as a holder. */
 export function recordCanOwnResources(
   record: { resources?: unknown; orphans?: unknown; supersededResources?: unknown },
   journal: { segments?: unknown } | null
@@ -80,12 +28,8 @@ export function recordCanOwnResources(
   const resources = record.resources;
   if (resources === null || typeof resources !== 'object' || Array.isArray(resources)) return true;
   if (Object.keys(resources).length > 0) return true;
-  // Read unvalidated, and every unreadable shape answers `holder` (the
-  // malformed-container guards of `malformed-resources-bag.ts` are for records
-  // a command goes on to act on; this one is only classified).
   const orphans = record.orphans;
   if (orphans !== undefined && (!Array.isArray(orphans) || orphans.length > 0)) return true;
-  // go-to-k/cdkd#5111: a replacement's old resource still to delete.
   const superseded = record.supersededResources;
   if (superseded !== undefined && (!Array.isArray(superseded) || superseded.length > 0))
     return true;
@@ -108,40 +52,19 @@ export function recordCanOwnResources(
   });
 }
 
-/** What the scan found. */
 export type CrossPrefixScanResult =
-  /**
-   * No other prefix holds the stack in this region. `stale` names prefixes
-   * whose record for it can own no resource (a failed first deploy).
-   */
   | { kind: 'clear'; stale?: string[] }
-  /** These other prefixes hold the stack in this region. */
   | { kind: 'found'; prefixes: string[]; stale?: string[] }
-  /**
-   * S3 answered 403: to the bucket LISTING (`stage: 'list'`, e.g. an IAM
-   * policy scoped to one prefix), or to a read under a listed prefix.
-   */
   | {
       kind: 'denied';
       error: unknown;
-      /** `'registry'`: S3 refused the stack's registry marker (`stack-registry.ts`). */
       stage: 'list' | 'probe' | 'registry';
       stale?: string[];
     }
-  /** Any other failure (a {@link CrossPrefixReadError} names the object). */
   | { kind: 'failed'; error: unknown; stale?: string[] }
-  /**
-   * The registry assigns the stack to `prefix`, which records nothing for it
-   * yet but holds its lock: a first deploy there may be running.
-   */
   | { kind: 'in-progress'; prefix: string };
 
-/**
- * A read under another prefix that failed, naming the object it was reading so
- * a refusal can point at it. Its message carries the KEY and the error CLASS
- * only: a parse error's own message quotes a fragment of the body, which is
- * another prefix's record.
- */
+/** Message carries only key and error class: a parse error quotes another prefix's record body. */
 export class CrossPrefixReadError extends Error {
   readonly key: string;
   override readonly cause: unknown;
@@ -155,23 +78,13 @@ export class CrossPrefixReadError extends Error {
   }
 }
 
-/**
- * How many candidate prefixes are probed at once. A probe is one listing, plus
- * three parallel reads only on a hit. The scan runs on its own S3 client
- * (`S3StateBackend.clientForScan`), whose sockets the deploy's own calls never
- * wait behind, so it can use that client's whole 50-socket pool.
- */
+/** Scans use their own S3 client, so this can take its whole 50-socket pool. */
 export const PROBE_CONCURRENCY = 50;
 
-/** The S3 error behind a `CrossPrefixReadError` (the error itself otherwise). */
 function unwrapCause(error: unknown): unknown {
   return error instanceof CrossPrefixReadError ? error.cause : error;
 }
 
-/**
- * An S3-compatible endpoint that does not implement a request feature (a
- * conditional write or delete): 501 / `NotImplemented`.
- */
 export function isNotImplemented(error: unknown): boolean {
   const name = (error as { name?: string } | null)?.name;
   const status = (error as { $metadata?: { httpStatusCode?: number } } | null)?.$metadata
@@ -179,10 +92,6 @@ export function isNotImplemented(error: unknown): boolean {
   return name === 'NotImplemented' || status === 501;
 }
 
-/**
- * A 403 from S3: AccessDenied on a List or a Get, a bare 403 on a Head --
- * also when a state read wrapped it (a bounded walk of `cause`).
- */
 export function isAccessDenied(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < 5 && current !== null && typeof current === 'object'; depth++) {
@@ -198,10 +107,8 @@ export function isAccessDenied(error: unknown): boolean {
 }
 
 /**
- * The prefixes another deployment can have written under the listed segments,
- * minus this backend's own: each segment `p` itself, then its trailing-slash
- * twin `p/` (a `--state-prefix team-a/` keys records as `team-a//<stack>/...`).
- * The scan probes both lists in ONE pass.
+ * Probe each segment `p` and also `p/`: `--state-prefix team-a/` keys records as
+ * `team-a//<stack>/...`.
  */
 export function candidatePrefixPasses(
   segments: readonly string[],
@@ -222,14 +129,6 @@ export function candidatePrefixPasses(
   return [first, second];
 }
 
-/**
- * Look for the stack under every OTHER prefix of the bucket (the registry's
- * fallback, `stack-registry.ts`).
- *
- * The verdict, over every probe: any holder refuses (`found`), whatever else
- * failed; then any failure other than a 403 (`failed`); then any 403
- * (`denied`); else `clear`. A holder stops new probes from starting.
- */
 export async function scanOtherPrefixesForStack(
   target: CrossPrefixScanTarget,
   stackName: string,
@@ -275,42 +174,19 @@ export async function scanOtherPrefixesForStack(
   return { kind: 'clear', ...extra };
 }
 
-/** {@link withSharedListing}'s target, which also prioritizes the scans through it. */
 export interface SharedScanTarget extends CrossPrefixScanTarget {
-  /**
-   * Set the priority of the scan of `stackName` in `region`. `'prestart'`
-   * gives a scan that has none the next place in pre-start order (`destroy
-   * --all` pre-starts its stacks in the order it destroys them); `'now'` puts
-   * it ahead of every pre-started scan, for a caller that is waiting on it
-   * this moment (and promotes a pre-started one).
-   */
   rank(stackName: string, region: string, when: 'prestart' | 'now'): void;
 }
 
-/**
- * The same target with ONE bucket listing shared by every scan through it, and
- * ONE run-wide cap of {@link PROBE_CONCURRENCY} probes in flight across all of
- * them, for a command that scans several stacks at once (`deploy --all`,
- * `destroy --all`). The listing starts on the first scan that needs it.
- *
- * The rank is a PRIORITY, not a barrier: a freed slot goes to the
- * best-ranked WAITING probe (first come among equals), and a probe takes a
- * free slot unless a better-ranked one waits. A scan whose request never
- * settles holds only its own slots; every other scan keeps going.
- */
 export function withSharedListing(target: CrossPrefixScanTarget): SharedScanTarget {
   let listing: Promise<string[]> | undefined;
   let inFlight = 0;
   let seq = 0;
   let prestarted = 0;
   const keyOf = (stackName: string, region: string): string => JSON.stringify([stackName, region]);
-  // Lower is sooner: -1 for a scan a caller waits on now, then pre-start
-  // order. A scan nobody ranked goes last.
   const ranks = new Map<string, number>();
   const rankOf = (stackName: string, region: string): number =>
     ranks.get(keyOf(stackName, region)) ?? Number.MAX_SAFE_INTEGER;
-  // The waiting probes, a binary min-heap on (rank, seq): admitting the best
-  // one, and asking whether a better one waits, cost O(log n) and O(1).
   type Waiter = { key: string; rank: number; seq: number; resolve: () => void };
   const heap: Waiter[] = [];
   const before = (a: Waiter, b: Waiter): boolean =>
@@ -381,7 +257,6 @@ export function withSharedListing(target: CrossPrefixScanTarget): SharedScanTarg
       }
       if (ranks.get(key) === -1) return;
       ranks.set(key, -1);
-      // A promotion is rare: re-rank this scan's waiting probes and re-heapify.
       let moved = false;
       for (const w of heap) {
         if (w.key === key) {
@@ -403,16 +278,6 @@ export function withSharedListing(target: CrossPrefixScanTarget): SharedScanTarg
   };
 }
 
-/**
- * One command run's cross-prefix scans, memoized per stack AND region, through
- * one shared listing and one run-wide probe cap ({@link withSharedListing}).
- * A scan starts the first time {@link full} is asked for it -- lazily, so a
- * deploy that never needs one issues no listing and no probe. A caller that
- * starts scans ahead of need passes `'prestart'`, which queues them in call
- * order behind any scan a caller is waiting on (`'now'`, the default, which
- * also promotes a pre-started scan once someone waits on it). It never
- * rejects.
- */
 export class CrossPrefixScanCache {
   readonly target: SharedScanTarget;
   private readonly scans = new Map<string, Promise<CrossPrefixScanResult>>();
@@ -421,7 +286,6 @@ export class CrossPrefixScanCache {
     this.target = withSharedListing(target);
   }
 
-  /** The scan of every other prefix for `stackName` in `region`. */
   full(
     stackName: string,
     region: string,
@@ -438,25 +302,21 @@ export class CrossPrefixScanCache {
   }
 }
 
-/** The refusal's error code. */
 export const STACK_UNDER_OTHER_PREFIX = 'STACK_UNDER_OTHER_STATE_PREFIX';
 
-/** The sentence every refusal shares. */
 export const UNSUPPORTED_SENTENCE =
   'A stack name is unique per account and region, as in CloudFormation: deploying one stack ' +
   'name under two state prefixes is unsupported, because both deployments use the same ' +
   'cdkd-generated resource names, and a failed deploy, a destroy, or a deploy that deletes ' +
   "or replaces of either one deletes resources the other's record also names.";
 
-/** What a refusal or warning is about. */
 export interface CrossPrefixSubject {
   stackName: string;
   region: string;
   bucket: string;
   /**
-   * The run's `--profile` and resolved bucket, carried onto every command a
-   * message prints (go-to-k/cdkd#3909): a pasted `cdkd state orphan` must reach
-   * the bucket this run read, not the default profile's.
+   * Carried onto printed commands so a pasted `state orphan` reaches this run's bucket, not the
+   * default profile's.
    */
   recovery?: LockRecoveryContext | undefined;
 }
@@ -465,7 +325,6 @@ function subjectText(s: CrossPrefixSubject): string {
   return `${displayStackName(s.stackName)} (${displayIdent(s.region)})`;
 }
 
-/** How many prefixes a message names before "and N more". */
 const LISTED_PREFIXES = 5;
 
 function prefixesText(prefixes: readonly string[]): string {
@@ -477,10 +336,6 @@ function prefixesText(prefixes: readonly string[]): string {
   return more > 0 ? `${shown} and ${more} more` : shown;
 }
 
-/**
- * `cdkd state <verb> <stack> --stack-region <r> --state-prefix <p>`, with the
- * run's `--profile` and resolved `--state-bucket`.
- */
 export function stateCommand(
   verb: 'destroy' | 'orphan',
   s: CrossPrefixSubject,
@@ -501,7 +356,6 @@ export function stateCommand(
   ).command;
 }
 
-/** The remedy that releases the other record(s), honest about several. */
 function releaseRemedy(
   s: CrossPrefixSubject,
   prefixes: readonly string[],
@@ -528,7 +382,6 @@ function releaseRemedy(
   );
 }
 
-/** What each command calls itself, and what it did not do. */
 export type CrossPrefixAction =
   | 'deploy'
   | 'destroy'
@@ -551,7 +404,6 @@ const NOTHING: Record<CrossPrefixAction, string> = {
     'That resource is kept, so the new value is not applied; the rest of the deploy goes on.',
 };
 
-/** The deploy refusal: the stack's first deploy under this prefix. */
 export function deployUnderOtherPrefixMessage(
   s: CrossPrefixSubject,
   prefixes: readonly string[]
@@ -566,10 +418,6 @@ export function deployUnderOtherPrefixMessage(
   );
 }
 
-/**
- * The destroy / rollback refusal: the record being destroyed, or whose journal
- * is being replayed, has a twin under another prefix.
- */
 export function destroyUnderOtherPrefixMessage(
   s: CrossPrefixSubject,
   prefixes: readonly string[],
@@ -584,11 +432,6 @@ export function destroyUnderOtherPrefixMessage(
   );
 }
 
-/**
- * The refusal of a deploy whose plan deletes or replaces, for a stack the
- * bucket also records under another prefix (a pair that predates the
- * first-deploy check).
- */
 export function destructiveDeployUnderOtherPrefixMessage(
   s: CrossPrefixSubject,
   prefixes: readonly string[],
@@ -608,7 +451,6 @@ export function destructiveDeployUnderOtherPrefixMessage(
   );
 }
 
-/** The line for records that block nothing (a failed first deploy's leftover). */
 export function staleRecordNotice(s: CrossPrefixSubject, prefixes: readonly string[]): string {
   return (
     `Note: bucket ${displayIdent(s.bucket)} also holds a record of stack ${subjectText(s)} ` +
@@ -619,7 +461,6 @@ export function staleRecordNotice(s: CrossPrefixSubject, prefixes: readonly stri
   );
 }
 
-/** The error's CLASS; for a {@link CrossPrefixReadError}, its cause's. */
 function errorName(error: unknown, fallback: string): string {
   const subject = error instanceof CrossPrefixReadError ? error.cause : error;
   return subject !== null &&
@@ -635,11 +476,7 @@ function failedKeyText(error: unknown): string {
     : '';
 }
 
-/**
- * The warning for a check S3 refused with 403: on the bucket LISTING (an
- * identity whose policy covers only its own prefix) or on a read under a listed
- * prefix. Worded so no refusal's needle appears in it.
- */
+/** Must not contain any refusal's needle text. */
 export function crossPrefixDeniedWarning(
   s: CrossPrefixSubject,
   error: unknown,
@@ -671,10 +508,6 @@ export function crossPrefixDeniedWarning(
   );
 }
 
-/**
- * The refusal while the prefix the registry names records nothing yet but
- * holds the stack's lock: a deploy there may be in progress.
- */
 export function inProgressUnderOtherPrefixMessage(
   s: CrossPrefixSubject,
   action: CrossPrefixAction,
@@ -702,7 +535,6 @@ export function inProgressUnderOtherPrefixMessage(
   );
 }
 
-/** The refusal for a scan that failed otherwise. */
 export function crossPrefixFailedMessage(
   s: CrossPrefixSubject,
   action: CrossPrefixAction,
@@ -716,11 +548,6 @@ export function crossPrefixFailedMessage(
   );
 }
 
-/**
- * Act on a scan: refuse (`found`, `failed`), warn (a 403 on the listing or a
- * read), or do nothing. Stale records are named
- * through `info`. Throws a {@link CdkdError} with {@link STACK_UNDER_OTHER_PREFIX}.
- */
 export function applyCrossPrefixScan(
   result: CrossPrefixScanResult,
   s: CrossPrefixSubject,
@@ -735,8 +562,7 @@ export function applyCrossPrefixScan(
     case 'clear':
       return;
     case 'denied':
-      // Every run, at the default level, whichever stage S3 refused (a
-      // maintainer decision on go-to-k/cdkd#4705).
+      // Warn on every run at the default level, whichever stage S3 refused.
       warn(crossPrefixDeniedWarning(s, result.error, result.stage));
       return;
     case 'found': {

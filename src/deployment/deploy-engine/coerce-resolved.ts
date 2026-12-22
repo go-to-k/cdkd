@@ -11,12 +11,6 @@ import {
 import { convertScalars, numberParameterText } from '../scalar-coerce.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 
-/**
- * The secrets a deploy-side bag may hold: this resolution's recorded pairs,
- * the run's `NoEcho` values, and a nested child's inherited ones. Every
- * engine-side conversion (resolved bag, record comparison, #2790 refusal) reads
- * the same corpora.
- */
 export function deploySecretCorpora(
   engine: DeployEngine,
   recordedSecretValues: RecordedSecretValues | undefined
@@ -29,26 +23,7 @@ export function deploySecretCorpora(
   ];
 }
 
-/**
- * The ONE place a resource's resolved properties are converted to their
- * schema's scalar types (go-to-k/cdkd#7896), called right after
- * `resolver.resolve` by the CREATE path (`create.ts`) and the UPDATE path
- * (`update/resolve-inputs.ts`), whose bag every replacement route (delete-first,
- * create-first, `--replace`, the update-failure fallback) provisions from.
- * Runs after resolution because a `Ref` to a `Number` parameter, or any
- * intrinsic, yields its value only then.
- *
- * The converted bag is what the provider receives AND what state records, so
- * the record holds what AWS was sent and `cdkd drift` compares like with like;
- * the diff converts both of its sides through the same helper
- * (`analyzer/diff-calculator/calculate-diff.ts`), so a record written before
- * this conversion compares equal to the converted template.
- *
- * A key a secret may have served is left as resolved: the state redaction
- * finds a secret by its TEXT, which a conversion to a number would hide.
- * A value CloudFormation would refuse is refused here, before the provider
- * runs, naming the member and its expected type, never the value.
- */
+/** A key a secret may have served stays unconverted: redaction finds secrets by text. */
 export async function coerceResolvedProperties(
   engine: DeployEngine,
   logicalId: string,

@@ -4,12 +4,6 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 
-/**
- * Delete a budget (`DeleteBudget` also deletes all of its notifications
- * and subscribers). NotFound is idempotent success — after the standard
- * region assertion (see the class doc for why the guard stays uniform
- * even though the Budgets namespace is global).
- */
 export async function deleteImpl(
   this: BudgetsBudgetProvider,
   logicalId: string,

@@ -1,7 +1,3 @@
-/**
- * The `cdkd diff` Outputs preview. The code lives in `./outputs-diff/`;
- * this module re-exports every name it exported before the split.
- */
 export type {
   OutputChangeType,
   OutputChange,

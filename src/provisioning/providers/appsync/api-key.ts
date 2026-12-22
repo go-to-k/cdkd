@@ -42,8 +42,6 @@ import {
 import { apiKeyCreatePreflight } from './create-preflight.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
-// ─── AWS::AppSync::ApiKey ──────────────────────────────────────────
-
 export async function createApiKey(
   this: AppSyncProvider,
   logicalId: string,
@@ -53,8 +51,6 @@ export async function createApiKey(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating ApiKey ${logicalId}`);
 
-  // The check before the first call: shared with `refuseCreate`
-  // (go-to-k/cdkd#7627).
   const { apiId } = apiKeyCreatePreflight(logicalId, resourceType, properties, context);
 
   let apiKeyId: string;
@@ -68,8 +64,6 @@ export async function createApiKey(
       input.expires = properties['Expires'] as number;
     }
 
-    // Issue #2080: after an earlier ambiguous attempt, name the key it may
-    // have made before a second CreateApiKey is sent. Detection only.
     const orphanWindow = createApiKeyLatch.take(logicalId);
     if (orphanWindow !== undefined) {
       await this.reportPossibleOrphanApiKeys(
@@ -90,8 +84,6 @@ export async function createApiKey(
 
     apiKeyId = response.apiKey!.id!;
     apiKeysCreatedByThisProcess.add(injectiveKey(apiId, apiKeyId));
-    // Issue #4687: the SDK replayed this CreateApiKey inside its `send`, so
-    // an earlier attempt may have made one too. Detection only.
     const replayWindow = replayedSendWindow(response, attemptStartMs);
     if (replayWindow !== undefined) {
       await this.reportPossibleOrphanApiKeys(
@@ -118,16 +110,7 @@ export async function createApiKey(
     );
   }
 
-  // One of only two sites in this change where the guard cannot run before
-  // the AWS call: `apiKeyId` is minted by `CreateApiKey`, so there is nothing
-  // to check until the key exists (issue #1672). It sits OUTSIDE the try on
-  // purpose — that `catch` re-wraps anything thrown as
-  // `ProvisioningError('Failed to create ApiKey …')`, so a refusal raised
-  // inside it would be reported as an AWS creation failure for a key AWS had
-  // in fact created. Acceptable here in the first place only because neither
-  // segment is pipe-capable — both are AWS-generated ids — so this is a fence
-  // against a future id-shape change, not a live refusal that could strand a
-  // created key.
+  // Keep outside the try: a refusal here must not be reported as a CreateApiKey failure.
   const physicalId = packCompositeId(
     resourceType,
     logicalId,
@@ -136,11 +119,7 @@ export async function createApiKey(
       { name: 'apiKeyId', value: apiKeyId },
     ],
     {
-      // Issue #2176: the refusal QUOTES the offending segment value, on the
-      // thrown arm (durable) and the warn arm (terminal) alike, so the masker
-      // goes through unconditionally -- it is absent on the paths that have no
-      // context, where it degrades to identity. The key segment is masked on
-      // top: it is the credential itself (go-to-k/cdkd#5860).
+      // The ApiKey id is the credential; mask it in the refusal message.
       maskSecrets: withApiKeyMasked(maskerOrIdentity(context?.maskSecrets), apiKeyId),
       ...(context?.replayingState === true && {
         onRefusal: (message: string) => this.logger.warn(message),
@@ -148,13 +127,9 @@ export async function createApiKey(
     }
   );
 
-  // Always rebuilt — `CreateApiKey` reports no ARN at all — so this is the
-  // arm most exposed to the post-create throw described in `createDataSource`.
   const apiKeyArn = await this.buildAppSyncArnOrWarn(
     `apis/${apiId}/apikeys/${apiKeyId}`,
     logicalId,
-    // The warn this may emit names the id, whose key segment is the
-    // credential (go-to-k/cdkd#5860).
     displayApiKeyPhysicalId(physicalId)
   );
 
@@ -162,35 +137,16 @@ export async function createApiKey(
     physicalId,
     attributes: {
       ApiKey: apiKeyId,
-      // CFn's `Ref` and `Fn::GetAtt Arn` for this type return the API key
-      // ARN with the PLURAL segment, `.../apis/<apiId>/apikeys/<keyId>`
-      // (measured on a live stack, issue #5540). The CFn docs print the
-      // singular `apikey`, which #1681 followed; the measurement wins.
-      // Unlike its DataSource / Resolver siblings, `CreateApiKey` reports no
-      // ARN at all, so this one must be reconstructed.
+      // Ref and GetAtt Arn use the plural `apikeys/` segment, although the CFn docs print
+      // `apikey`.
       ...(apiKeyArn !== undefined && { Arn: apiKeyArn }),
     },
   };
 }
 
 /**
- * After an attempt at `CreateApiKey` ended AMBIGUOUS (a 5xx: AppSync may
- * have made the key and lost the answer), name the keys on the same API that
- * could be its orphan (issue
- * [#2080](https://github.com/go-to-k/cdkd/issues/2080)). Detection only, and
- * undated: an `ApiKey` has no name and no creation date, so the candidates
- * are the keys on `input.apiId` with the same description that this process
- * did not record -- which can include this stack's own key from an earlier
- * process or another stack's key on a shared API. Hence a read command and
- * no delete command (`orphan-report.ts`).
- *
- * `expires` is not used to narrow the set: AWS rounds it down to the hour,
- * so neither an explicit value nor the 7-day default pins one attempt.
- *
- * A key's id IS the credential a client sends as `x-api-key`, so the report
- * never prints one: each candidate is named by its last four characters and
- * its expiry, enough to find it in `list-api-keys` output, which the read
- * command prints.
+ * An ApiKey id is the credential: never print it, and offer no delete command since candidates may
+ * not be orphans.
  */
 export async function reportPossibleOrphanApiKeys(
   this: AppSyncProvider,
@@ -253,8 +209,6 @@ export async function deleteApiKey(
         { skipping: true }
       )
     );
-    // Issue #1752: report the SKIP rather than returning void — a bare
-    // `return` was counted as a successful delete by the destroy summary.
     return compositeIdSkipResult();
   }
 
@@ -272,7 +226,7 @@ export async function deleteApiKey(
     }
     const cause = error instanceof Error ? error : undefined;
     const thrown = this.wrapCaughtError(
-      // AWS's own text, which goes to `debug`, may quote the key back.
+      // AWS's error text may quote the key back.
       withApiKeyMasked(maskerOrIdentity(context?.maskSecrets), apiKeyId),
       error,
       (text) =>
@@ -284,14 +238,11 @@ export async function deleteApiKey(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read "NotFoundException" in a message as already deleted, hence
+    // markNotGone.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
-
-// ─── Helpers ───────────────────────────────────────────────────────
 
 export function isNotFoundError(this: AppSyncProvider, error: unknown): boolean {
   if (!(error instanceof Error)) return false;

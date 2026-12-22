@@ -1,37 +1,6 @@
 /**
- * The REMOVAL arm of the replace-or-update decision (go-to-k/cdkd#8079).
- *
- * A `replace` verdict for a property the registry schema leaves mutable is
- * a verdict on a CHANGED value: a hand `replacementProperties` entry, a
- * spec-replacement path (`spec-replacement-properties.generated.ts`), or a
- * `conditionalReplacements` predicate. A REMOVAL of that property (declared
- * before, absent now) is a different template edit. CloudFormation sends it
- * as an update, and the handler decides what it means: it may keep the value
- * (an `AWS::AppConfig::ConfigurationProfile`'s `Type`, #8079; an RDS
- * instance's `PerformanceInsightsKMSKeyId`, #7713), or CloudFormation may
- * replace (a KeyValueStore's `ImportSource`, #8047).
- *
- * So a removal of a schema-mutable property replaces only when a removal was
- * measured to replace: a row of {@link MEASURED_REMOVAL_REPLACEMENTS}. Every
- * other removal is planned in place, as CloudFormation does. A property the
- * schema makes create-only is not this module's: CloudFormation replaces on
- * any change of it, a removal included, and the schema path decides.
- *
- * A row may also add a replacement no change rule makes: a Classic ELB's
- * `HealthCheck` and an ElastiCache replication group's write-only
- * `AuthToken` (#8116) are updated in place on a change, and replaced on a
- * removal.
- *
- * Only a removal of the WHOLE top-level property is gated. A nested spec
- * member removed while its block stays keeps the replacement: the Cloud
- * Control update would carry that create-only member back from the live
- * model, keeping the value without saying so (unmeasured either way).
- *
- * `tests/unit/analyzer/replacement-removal-arm.test.ts` drives every
- * replace-deciding rule and spec path through the diff × {change, removal}
- * and holds each removal to this rule (in place unless a create-only path or
- * a row here replaces), so a change to the gate fails there. A new rule is
- * planned in place on a removal until a measurement adds its row.
+ * Removing a whole schema-mutable property replaces only with a row in
+ * MEASURED_REMOVAL_REPLACEMENTS.
  */
 
 import {
@@ -41,28 +10,21 @@ import {
 import { coerceCfnBoolean } from '../../provisioning/config-shape.js';
 import { SPEC_REPLACEMENT_PATHS } from './spec-replacement-properties.generated.js';
 
-/** Why a removal of `<Type>#<path>` is measured to replace. */
 export interface RemovalReplacement {
-  /** Issues holding the CloudFormation A/B (or the handler quote). */
   readonly refs: readonly number[];
-  /** What was measured, in one line. */
   readonly measured: string;
-  /** A disabled flag has a different removal verdict. */
   readonly onlyWhenEnabled?: true;
   /**
-   * Only a removal of a set value replaces: a `true` flag (CFn boolean
-   * spelling) or a non-empty list, at the removed value itself (`true`) or at
-   * this member of the removed block. Removing an unset one changes nothing.
+   * Replace only if the removed value (true) or its named member (string) was a true flag or
+   * non-empty list.
    */
   readonly onlyWhenSet?: true | string;
 }
 
-/** `<Type>#<dotted path>` -> the measurement that its removal replaces. */
 export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplacement> = new Map<
   string,
   RemovalReplacement
 >([
-  // --- spec-replacement paths
   [
     'AWS::CloudFront::KeyValueStore#ImportSource',
     {
@@ -70,7 +32,6 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
       measured: 'CloudFormation replaced the store ("a custom-named resource requires replacing")',
     },
   ],
-  // --- removal-only replacements (no change rule)
   [
     'AWS::EC2::NetworkInterface#EnablePrimaryIpv6',
     {
@@ -96,10 +57,6 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation replaced the load balancer (new physical id, default TCP:80 health check); a change is in place',
     },
   ],
-  // Write-only: a change rotates the token in place (#7083), and Cloud
-  // Control keeps the token on a removal, since the read model never holds it.
-  // Stateful: the replacement stays behind --force-stateful-recreation, and a
-  // named group's create-first collides, as CloudFormation's update fails.
   [
     'AWS::ElastiCache::ReplicationGroup#AuthToken',
     {
@@ -108,9 +65,6 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation replaces the group (fails the update on a named one: "a custom-named resource requires replacing"); a change is in place',
     },
   ],
-  // Cloud Control refused each in-place removal (NotUpdatable; "Domain is not
-  // updated to desired config" for VPCOptions). Stateful: the replacement
-  // stays behind --force-stateful-recreation.
   ...(
     [
       ['NodeToNodeEncryptionOptions', 'Enabled', 'node-to-node encryption off'],
@@ -134,7 +88,6 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation replaced the cluster (new physical id, two pairs); Cloud Control refused the in-place update as "Resource is immutable"',
     },
   ],
-  // Both conditional create-only fields were removed independently.
   ...(['ModelCard', 'SourceUri'] as const).map((prop): [string, RemovalReplacement] => [
     ['AWS::SageMaker::ModelPackage', prop].join('#'),
     {
@@ -142,9 +95,6 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
       measured: `CloudFormation created a new package version without ${prop}. Cloud Control rejected the in-place removal as not updatable.`,
     },
   ]),
-  // --- hand replacementProperties whose removal was measured
-  // AWS::AppSync::GraphQLApi ApiType / Visibility are not listed: their removal is planned
-  // in place and the provider's update() refuses it (#8112, #8113).
   [
     'AWS::CertificateManager::Certificate#ValidationMethod',
     {
@@ -161,7 +111,6 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation replaced a rule on a custom bus when EventBusName was removed (new rule on the default bus, old one deleted)',
     },
   ],
-  // --- conditionalReplacements predicates whose removal arm was measured
   [
     'AWS::Lambda::Function#DurableConfig',
     {
@@ -189,9 +138,7 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation replaced the table (new physical id) when a declared list was removed; Cloud Control refused the in-place update',
     },
   ],
-  // The predicate (`thingTypeReplacingMemberChanged`) gates this row: a block
-  // that held only Mqtt5Configuration is removed in place, and CloudFormation
-  // failed that update too ("Must specify thing type properties").
+  // The predicate gates this row: a block holding only Mqtt5Configuration is removed in place.
   // cfn-verdict: iot-thing-type-mqtt5-only-props-removal (dated in scripts/cfn-verdicts.ts, #8006)
   [
     'AWS::IoT::ThingType#ThingTypeProperties',
@@ -251,10 +198,6 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation replaced a single-az memcached cluster when the zone list was removed',
     },
   ],
-  // The schema lists these under `conditionalCreateOnlyProperties`, and the
-  // handler replaces on any change of them under the default
-  // `UpdateMethod: Replace`, a removal included; measured on a `Content`
-  // change (#6568).
   ...(['Attachments', 'DocumentFormat', 'Requires', 'TargetType', 'VersionName'] as const).map(
     (prop): [string, RemovalReplacement] => [
       ['AWS::SSM::Document', prop].join('#'),
@@ -266,19 +209,16 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
   ),
 ]);
 
-/** A property declared before and absent now. */
 export function isRemoval(oldValue: unknown, newValue: unknown): boolean {
   return oldValue !== undefined && oldValue !== null && newValue === undefined;
 }
 
-/** Whether a removal of `path` on `resourceType` was measured to replace. */
 export function removalMeasuredToReplace(
   resourceType: string,
   path: readonly string[],
   oldValue?: unknown
 ): boolean {
   const row = MEASURED_REMOVAL_REPLACEMENTS.get([resourceType, path.join('.')].join('#'));
-  // Without an old value, only unconditional replacements leave the audit.
   if (row === undefined) return false;
   if (row.onlyWhenEnabled && coerceCfnBoolean(oldValue) !== true) return false;
   if (row.onlyWhenSet === undefined) return true;
@@ -288,24 +228,18 @@ export function removalMeasuredToReplace(
   return isSet((block as Record<string, unknown>)[row.onlyWhenSet]);
 }
 
-/** A `true` flag or a non-empty list. */
 function isSet(value: unknown): boolean {
   return Array.isArray(value) ? value.length > 0 : coerceCfnBoolean(value) === true;
 }
 
 type Equal = (a: unknown, b: unknown) => boolean;
 
-/** Whether `path` is one of the type's spec-replacement paths (schema-mutable). */
 function isSpecPath(resourceType: string, path: readonly string[]): boolean {
   return (SPEC_REPLACEMENT_PATHS.get(resourceType) ?? []).some(
     (spec) => spec.length === path.length && spec.every((segment, i) => segment === path[i])
   );
 }
 
-/**
- * Whether the whole top-level property was removed while the value at `path`
- * under it was declared.
- */
 function removedAt(path: readonly string[], oldValue: unknown, newValue: unknown): boolean {
   if (!isRemoval(oldValue, newValue)) return false;
   if (path.length === 1) return true;
@@ -313,12 +247,6 @@ function removedAt(path: readonly string[], oldValue: unknown, newValue: unknown
   return before.resolved && before.value !== undefined && before.value !== null;
 }
 
-/**
- * {@link createOnlyChangeRequiresReplacement} over `paths` (the schema's
- * create-only paths unioned with the spec-replacement paths), except that a
- * spec-replacement path whose value was REMOVED replaces only when that
- * removal was measured to.
- */
 export function createOnlyPathsChangeReplaces(
   resourceType: string,
   paths: ReadonlyArray<readonly string[]>,
@@ -339,12 +267,6 @@ export function createOnlyPathsChangeReplaces(
   );
 }
 
-/**
- * Whether a hand rule's `replace` verdict holds for a REMOVAL of `topLevelKey`
- * (declared as `oldValue`, absent now): when the removal was measured to
- * replace, or when the schema itself makes a path under the key create-only
- * (CloudFormation replaces on any change of it, a removal included).
- */
 export function handVerdictReplacesOnRemoval(
   resourceType: string,
   paths: ReadonlyArray<readonly string[]>,

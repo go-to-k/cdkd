@@ -2,12 +2,8 @@ import type { JsonPatchOp } from './json-patch-generator.js';
 import { isContentRefusalCode } from './cc-named-member-retry.js';
 
 /**
- * AWS's own text of an update REFUSAL: Cloud Control's synchronous
- * `ValidationException`, or the handler's message in the update's `FAILED`
- * event with cdkd's `UPDATE failed for <logicalId>: ` prefix cut, so a logical
- * id never matches. `undefined` for anything else (a timeout, an abandoned or
- * interrupted wait, a missing request token): re-sending while the first
- * operation may still run would bury its error (go-to-k/cdkd#8145 review).
+ * Only a definite refusal qualifies: re-sending while the first operation may still run would bury
+ * its error.
  */
 export function refusalText(error: unknown): string | undefined {
   if (error === null || typeof error !== 'object') return undefined;
@@ -20,24 +16,8 @@ export function refusalText(error: unknown): string | undefined {
 }
 
 /**
- * go-to-k/cdkd#8708 (the #8145 / #8482 class): the undeclared empty members
- * the go-to-k/cdkd#8078 pass removes up front change the request a handler
- * diffs against the read model it was given, and some handlers refuse that
- * change without naming the member: an OpenSearch application's
- * `IamIdentityCenterOptions` ("Invalid update request"), an EC2 instance's
- * blank `Ebs.SnapshotId` (`NotUpdatable`). Without a name, the #8145 loop
- * kept every removal and the deploy failed on every update.
- *
- * So a refusal of the request with up-front removals ({@link refusalText}, a
- * content or `NotUpdatable` code, not an empty-member refusal) that no other
- * retry took (`thrown` is still `error` itself) is re-sent ONCE as the
- * pre-#8078 request (`base`, the patch without them). The patch states end
- * values, so re-sending over a partly applied first attempt converges; a
- * `remove` the first attempt already applied is refused, and that refusal
- * propagates carrying the first one, as any re-send's does. Performance gave
- * way here: a refused update that had up-front removals costs one more send.
- * `CC_UPDATE_REFUSED_PATHS` keeps a measured member out up front, saving the
- * failed first send.
+ * The patch states end values, so re-sending over a partly applied attempt converges, except a
+ * `remove` already applied: its refusal propagates.
  */
 export async function sendWithoutUpFrontRemovals<T>(
   thrown: unknown,

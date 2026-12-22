@@ -45,13 +45,6 @@ import {
 import { kmsKeyArnRegion } from './replication-kms-key.js';
 import { HTTP_ENDPOINT_BUSY_FAULTS, HTTP_ENDPOINT_MAX_ATTEMPTS, awsErrorName } from './shared.js';
 
-// ─── Helpers ──────────────────────────────────────────────────────
-
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via RDS's
- * `AddTagsToResource` / `RemoveTagsFromResource` APIs (keyed by
- * `ResourceName=arn`).
- */
 export async function applyTagDiff(
   this: RDSProvider,
   arn: string,
@@ -60,8 +53,6 @@ export async function applyTagDiff(
   oldTagsRaw: unknown,
   newTagsRaw: unknown
 ): Promise<void> {
-  // go-to-k/cdkd#3994: both sides are read through `planTagDiff`; an
-  // unreadable record untags nothing.
   const plan = planTagDiff(oldTagsRaw, newTagsRaw);
   const tagWarning = tagPlanWarning(plan, resourceType, logicalId);
   if (tagWarning !== undefined) {
@@ -92,24 +83,8 @@ export function isNotFoundError(this: RDSProvider, error: unknown, faultName: st
 }
 
 /**
- * The failure wrap the DBSubnetGroup / DBCluster / DBInstance create, update
- * and delete catches throw.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
- * assumed-role ARN. AWS's own text goes to `debug` through the operation's
- * masker, and the wrap is stamped `markRedactedCause`, so the retry
- * classifiers read the withheld text on the `cause` chain. An "already
- * exists" is restated ({@link relayedNameCollision}), so a create-first
- * replacement still recognises the collision. A cdkd-authored or transport
- * error keeps its text, masked, stamped only when the mask changed it
- * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like
- * an AWS one, unstamped (it has no chain). The delete catches test not-found
- * before they wrap.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
+ * Thrown messages are persisted, so AWS text (ARNs) stays out of them; `build` runs twice and must
+ * thread `error` as `cause`.
  */
 export function wrapCaughtError(
   this: RDSProvider,
@@ -126,11 +101,8 @@ export function wrapCaughtError(
 }
 
 /**
- * {@link wrapCaughtError} for a delete catch. The wrap names an AWS failure
- * by its CLASS, and the delete classifiers read `NotFound` in a message as
- * "already deleted": a class naming ANOTHER object's not-found (this
- * resource's own not-found returned before the wrap) is marked
- * `markNotGone`, so the record is kept (go-to-k/cdkd#2319).
+ * Delete classifiers read `NotFound` as already deleted, so another object's not-found must be
+ * marked `markNotGone`.
  */
 export function wrapDeleteError(
   this: RDSProvider,
@@ -142,14 +114,7 @@ export function wrapDeleteError(
   return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
 }
 
-/**
- * go-to-k/cdkd#5639 / #5640 / #8006: the `EngineLifecycleSupport` an update
- * sends (`engineLifecycleSupportAction`), `undefined` for none, and for a reset
- * to AWS's default a `warn` the caller runs once the ModifyDB* carrying it is
- * accepted: a refusal later in the same update sends nothing, so it must not
- * claim Extended Support was enabled. The physical id can be secret-derived,
- * so the warning is masked against the recorded name too (go-to-k/cdkd#4339).
- */
+/** Call `warn` only after the ModifyDB* is accepted; the physical id may be secret-derived. */
 export function engineLifecycleSupportToSend(
   this: RDSProvider,
   kind: 'DB cluster' | 'DB instance',
@@ -163,7 +128,6 @@ export function engineLifecycleSupportToSend(
   const action = engineLifecycleSupportAction(properties, previousProperties, context, kind);
   const none = (): void => {};
   if (action.kind === 'unchanged') return { value: undefined, warn: none };
-  // A previous value already at the default enables nothing: no warning.
   if (
     action.kind === 'send' ||
     previousProperties['EngineLifecycleSupport'] === ENGINE_LIFECYCLE_SUPPORT_DEFAULT
@@ -190,22 +154,8 @@ export async function describeDBCluster(this: RDSProvider, dbClusterIdentifier: 
 }
 
 /**
- * The security groups a DBCluster (`VpcSecurityGroupIds`) or DBInstance
- * (`VPCSecurityGroups`) update sends as SDK `VpcSecurityGroupIds`, or
- * `undefined` to omit it (ModifyDBCluster / ModifyDBInstance keep the live
- * groups then):
- *
- * - A non-empty declared list is sent as declared.
- * - An EMPTY list is omitted: `[]` would detach every group, and
- *   `readCurrentState` emits `[]` for a cluster with none, which
- *   `drift --revert` hands back as the desired bag.
- * - A list the previous template declared and the desired one omits is a
- *   removal (issue #1160). Real CloudFormation A/Bs showed CloudFormation
- *   then attaches the VPC's `default` security group in place of the
- *   declared ones, for a DB cluster and (#5542) a DB instance alike, so cdkd
- *   looks that group up and sends it. A previous EMPTY list attached
- *   nothing, and a `drift --revert` baseline is a readback rather than a
- *   template, so neither counts as a removal.
+ * Omit `[]` (it detaches every group; readback emits it). A removed list sends the VPC `default`
+ * group, as CloudFormation does.
  */
 export async function securityGroupsToSend(
   this: RDSProvider,
@@ -225,14 +175,10 @@ export async function securityGroupsToSend(
   if (context?.desiredFromAwsReadback === true) return undefined;
   if (!Array.isArray(previous) || previous.length === 0) return undefined;
 
-  // `missing` names what the lookup did not find (terminal); `awsError` is a
-  // failed call (left retryable).
   let groupId: string | undefined;
   let missing: string | undefined;
   let awsError: unknown;
   try {
-    // A DB instance reports its subnet group's VPC inline; a cluster names
-    // only the group, so its VPC takes one more read.
     let subnetGroupName: string | undefined;
     let vpcId: string | undefined;
     if (target === 'DBInstance') {
@@ -267,10 +213,7 @@ export async function securityGroupsToSend(
     awsError = error;
   }
   if (groupId === undefined) {
-    // go-to-k/cdkd#2319: the thrown message is persisted, so an AWS failure
-    // contributes only its summary (an EC2 UnauthorizedOperation names the
-    // caller's ARN). The full text goes to debug, masked, and the retry
-    // classifier reads it on `cause`.
+    // Secrecy: the thrown message is persisted and AWS errors can name the caller's ARN.
     const mask = context?.maskSecrets ?? ((text: string) => text);
     const failure = missing === undefined ? describeAwsFailure(awsError) : undefined;
     if (failure?.redacted === true) {
@@ -287,15 +230,11 @@ export async function securityGroupsToSend(
       awsError instanceof Error ? awsError : undefined
     );
     if (missing !== undefined) throw markNonRetryable(refusal);
-    // Stamped whenever the message lost text the cause still holds: the
-    // AWS-authored summary, or a masker edit (the classifier must not miss
-    // retry wording a secret overlapped).
     const withheld =
       awsError instanceof Error &&
       (failure?.redacted === true || shown !== (failure?.summary ?? ''));
     throw withheld ? markRedactedCause(refusal) : refusal;
   }
-  // A warning, not info: the default group may grant wider access.
   this.logger.warn(
     safeMsg`${logicalId}: ${key} was removed from the template; attaching the VPC's default security group ${groupId}, as CloudFormation does.`
   );
@@ -312,13 +251,8 @@ export async function describeDBInstance(this: RDSProvider, dbInstanceIdentifier
 }
 
 /**
- * go-to-k/cdkd#5639: `EnableHttpEndpoint` / `DisableHttpEndpoint` once the
- * cluster is `available`. Right after a ModifyDBCluster the describe can
- * still read `available` before the change starts, and the call is then
- * refused as busy (`HTTP_ENDPOINT_BUSY_FAULTS`), so a refusal of that kind
- * waits for `available` again and resends, at most
- * `HTTP_ENDPOINT_MAX_ATTEMPTS` times. Any other failure, or the last busy
- * one, propagates.
+ * The describe can read `available` before a modify starts, so a busy refusal waits again and
+ * resends.
  */
 export async function sendHttpEndpointChange(
   this: RDSProvider,
@@ -356,7 +290,6 @@ export async function sendHttpEndpointChange(
   }
 }
 
-/** The not-found faults of the resources {@link attachTags} reads tags for. */
 const TAGGED_RESOURCE_NOT_FOUND_FAULTS: ReadonlySet<string> = new Set([
   'DBInstanceNotFoundFault',
   'DBClusterNotFoundFault',
@@ -364,12 +297,8 @@ const TAGGED_RESOURCE_NOT_FOUND_FAULTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Fetch tags via `ListTagsForResource(ResourceName=arn)` and merge them
- * into the result under `Tags` (CFn shape, `aws:*` filtered out, omitted
- * when empty). Only a resource gone between the calls (its not-found fault,
- * by NAME) leaves the key out; any other failure (AccessDenied, throttling)
- * throws, so `cdkd drift` reports the resource not compared instead of never
- * comparing its Tags (go-to-k/cdkd#6759).
+ * Only a not-found fault omits Tags; other failures must throw so drift reports the resource as
+ * not compared.
  */
 export async function attachTags(
   this: RDSProvider,
@@ -389,7 +318,6 @@ export async function attachTags(
   }
 }
 
-/** One RDS call from a client built for `region` and destroyed after it. */
 async function sendInRegion<T>(
   region: string,
   call: (client: RDSClient) => Promise<T>
@@ -402,14 +330,8 @@ async function sendInRegion<T>(
   }
 }
 
-/** The text of RDS's refusal of a replication without a usable KMS key. */
 const REPLICATION_KMS_KEY_ERROR = 'Encrypted instances require a valid KMS key ID';
 
-/**
- * The faults CloudFormation's handler waits out on a replication start or
- * stop (`MODIFY_DB_INSTANCE_AUTOMATIC_BACKUP_REPLICATION_ERROR_RULE_SET`:
- * IN_PROGRESS): the instance or its automated backup is still changing.
- */
 const REPLICATION_BUSY_FAULTS: ReadonlySet<string> = new Set([
   'InvalidDBInstanceStateFault',
   'InvalidDBInstanceState',
@@ -417,15 +339,8 @@ const REPLICATION_BUSY_FAULTS: ReadonlySet<string> = new Set([
   'InvalidDBInstanceAutomatedBackupState',
 ]);
 
-/** Sends of one replication call, the first included, before a busy refusal propagates. */
 const REPLICATION_MAX_ATTEMPTS = 10;
 
-/**
- * One replication call to `region`, resent after a busy refusal
- * ({@link REPLICATION_BUSY_FAULTS}) once the instance is `available` again, at
- * most {@link REPLICATION_MAX_ATTEMPTS} sends; any other failure, or the last
- * busy one, propagates.
- */
 async function sendReplicationCall<T>(
   this: RDSProvider,
   logicalId: string,
@@ -460,25 +375,8 @@ async function sendReplicationCall<T>(
 }
 
 /**
- * go-to-k/cdkd#5640: carry out a {@link BackupReplicationPlan} on an instance,
- * as CloudFormation's handlers do after the create or the update's other
- * changes (`stopAutomaticBackupReplicationInRegion` /
- * `startAutomaticBackupReplicationInRegion`): both calls go to the
- * DESTINATION region and name the instance by its ARN. RDS takes neither while
- * the instance is busy, so they wait for `available` first, under `--no-wait`
- * too. Every replication the instance lists is stopped first, whichever
- * region it reads (the record's previous region, or one a failed earlier
- * attempt already started), so the start never meets one in place; when a
- * start follows, that waits for the list to empty. CloudFormation then waits
- * for `available` with the desired region listed (with none listed after a
- * stop alone), as does cdkd unless `--no-wait`.
- *
- * `fromReadback` (a `cdkd drift --revert`): the revert sends the key its
- * baseline records, or the live one (go-to-k/cdkd#8510), which belongs to the
- * live replication's region: a key ARN naming another region than the start's
- * is no key there. RDS refuses a storage-encrypted source's start without one,
- * so such a restart is refused before the stop, which would otherwise leave
- * the instance replicating nowhere.
+ * Calls go to the destination region by ARN. Wait for `available` even under --no-wait, and stop
+ * every listed replication before a start.
  */
 export async function applyBackupReplication(
   this: RDSProvider,
@@ -494,15 +392,12 @@ export async function applyBackupReplication(
       plan = { ...plan, start: { ...plan.start, kmsKeyId: undefined } };
     }
   }
-  // Bounded by the resource deadline, as `applyAssociatedRoles` is.
   const waitBudgetMs = Math.min(1_800_000, enclosingDeadlineRemainingMs() - 30_000);
   if (waitBudgetMs <= 0) {
     throw new Error(
       'the resource timeout leaves no more time to change the automated backup replication of the instance; re-run the deploy, or with a longer --resource-timeout'
     );
   }
-  // Before the wait for `available`: whether the source is encrypted needs no
-  // settled instance, and a refusal should not wait out a busy one.
   if (fromReadback && plan.start !== undefined && plan.start.kmsKeyId === undefined) {
     const encrypted = (await this.describeDBInstance(physicalId))?.StorageEncrypted === true;
     if (encrypted) {
@@ -561,7 +456,6 @@ export async function applyBackupReplication(
       )
     );
   } catch (error) {
-    // As CloudFormation's handler appends to this refusal.
     if (error instanceof Error && error.message.includes(REPLICATION_KMS_KEY_ERROR)) {
       error.message = `${error.message} Provide a valid value for the AutomaticBackupReplicationKmsKeyId property.`;
     }
@@ -579,7 +473,6 @@ export async function applyBackupReplication(
   }
 }
 
-/** The faults CloudFormation's read soft-fails (`DESCRIBE_AUTOMATED_BACKUPS_SOFTFAIL_ERROR_RULE_SET`). */
 const RETENTION_READ_SOFT_FAULTS: ReadonlySet<string> = new Set([
   'DBInstanceAutomatedBackupNotFoundFault',
   'DBInstanceAutomatedBackupNotFound',
@@ -587,16 +480,6 @@ const RETENTION_READ_SOFT_FAULTS: ReadonlySet<string> = new Set([
   'AccessDeniedException',
 ]);
 
-/**
- * go-to-k/cdkd#5640: the retention of an instance's replicated automated
- * backup, read in its destination region as CloudFormation's read handler
- * reads it (`describeAutomatedBackupsReplication`); go-to-k/cdkd#8510: and
- * the KMS key that backup is encrypted with, from the same response. Neither
- * member where the handler soft-fails that read
- * ({@link RETENTION_READ_SOFT_FAULTS}: no such backup there, or no permission
- * to read it), with a warning for a denial, since a declared value then reads
- * as drift; any other failure propagates.
- */
 export async function replicatedBackup(
   this: RDSProvider,
   automatedBackupsArn: string
@@ -620,7 +503,6 @@ export async function replicatedBackup(
         backup.KmsKeyId !== '' && { kmsKeyId: backup.KmsKeyId }),
     };
   } catch (error) {
-    // The SDK's class name, or the bare AWS code a non-modeled error keeps.
     const name = awsErrorName(error);
     if (!RETENTION_READ_SOFT_FAULTS.has(name)) throw error;
     if (name.startsWith('AccessDenied')) {

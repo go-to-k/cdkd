@@ -47,30 +47,6 @@ import { revalidateArming } from './instance-volume-identity.js';
 import { armingWithheldReason } from './instance-delete-on-termination.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 
-/**
- * go-to-k/cdkd#5630: plan a `PrivateDnsNameOptions` change. What
- * CloudFormation does, MEASURED (us-east-1, 2026-11-04, a t3.nano):
- *  - adding the block, or changing a member, keeps the instance:
- *    ModifyPrivateDnsNameOptions with the changed members, the
- *    `EnableResourceName*` flags in place, a `HostnameType` change with a
- *    stop and a start (EC2 refuses any HostnameType on a running instance,
- *    "Cannot modify hostname-type for running instances", even an unchanged
- *    one);
- *  - removing the whole block creates a new instance
- *    (`instancePrivateDnsNameOptionsChangeReplaces`), so only
- *    `cdkd drift --revert` or a direct call brings one here, where it is
- *    refused;
- *  - a removed `EnableResourceNameDnsARecord` /
- *    `EnableResourceNameDnsAAAARecord` resets to `false`, EC2's default,
- *    with ModifyPrivateDnsNameOptions on the running instance
- *    (go-to-k/cdkd#8006, measured 2026-12-10). CloudFormation leaves the live
- *    value instead, but the reset is well defined;
- *  - a removed `HostnameType` is refused: resetting it to `ip-name` needs a
- *    stopped instance.
- *
- * A rollback revert keeps the live HostnameType (and a block it cannot read)
- * and warns instead of refusing.
- */
 export function planPrivateDnsNameOptions(
   this: EC2Provider,
   logicalId: string,
@@ -144,11 +120,8 @@ export function planPrivateDnsNameOptions(
       request[member] = want[member];
     }
   }
-  // A removed member. A `cdkd drift --revert` previous side is the readback,
-  // which reports every member, so a member the record omits is no removal
-  // there. A removed record flag resets to `false` (go-to-k/cdkd#8006), sent
-  // only when the previous template had it on; a rollback revert resets it
-  // too, since the record it restores ran with the default.
+  // A `drift --revert` previous side is the readback, which reports every member, so an omitted
+  // member there is no removal.
   const removedMembers =
     context?.desiredFromAwsReadback === true
       ? []
@@ -161,14 +134,8 @@ export function planPrivateDnsNameOptions(
   ] as const) {
     if (removedMembers.includes(member) && had[member] !== false) request[member] = false;
   }
-  // A removed `ip-name` is already the default: nothing to reset.
   if (removedMembers.includes('HostnameType') && had.HostnameType !== 'ip-name') {
     // cfn-verdict: ec2-instance-private-dns-removal (dated in scripts/cfn-verdicts.ts, #8006)
-    // Resetting HostnameType to `ip-name` needs a stop and a start, so the
-    // removal is refused before any call, not applied with an outage the
-    // template did not ask for (EC2 takes a HostnameType only on a stopped
-    // instance, measured 2026-12-10, go-to-k/cdkd#8006). Removing the whole
-    // block replaces the instance.
     if (!replaying) {
       throw refusedBeforeApplying(
         new ProvisioningError(
@@ -186,16 +153,7 @@ export function planPrivateDnsNameOptions(
   if (Object.keys(request).length > 0) plan.privateDnsNameOptions = request;
 }
 
-/**
- * Issue #5446: the reads and refusals that need AWS, before any mutating
- * call of the update. An InstanceType / UserData change needs a stop: an
- * instance-store-backed instance cannot be stopped (CloudFormation replaces
- * it; refused with ResourceUpdateNotSupportedError, so
- * `cdkd deploy --replace` takes it), and an instance in any state but
- * pending / running / stopping / stopped cannot be stopped and started. A
- * removed `SecurityGroupIds` resolves the VPC's `default` group here, so a
- * missing one refuses the update before anything is sent.
- */
+/** Must run before any mutating call of the update. */
 export async function prepareInstanceMemberUpdates(
   this: EC2Provider,
   logicalId: string,
@@ -212,9 +170,8 @@ export async function prepareInstanceMemberUpdates(
     new DescribeInstancesCommand({ InstanceIds: [physicalId] })
   );
   const instance = resp.Reservations?.[0]?.Instances?.[0];
-  // go-to-k/cdkd#5630: EC2 takes a HostnameType only on a stopped instance,
-  // even an unchanged one, so one the instance already has is not sent and
-  // costs no stop (a record that lacked it, or an earlier failed update).
+  // EC2 takes a `HostnameType` only on a stopped instance, even an unchanged one, so never send
+  // the current value.
   const dns = plan.privateDnsNameOptions;
   if (
     dns?.PrivateDnsHostnameType !== undefined &&
@@ -224,12 +181,9 @@ export async function prepareInstanceMemberUpdates(
     if (Object.keys(rest).length > 0) plan.privateDnsNameOptions = rest;
     else delete plan.privateDnsNameOptions;
   }
-  // go-to-k/cdkd#5630: a value the instance already has costs no stop either
-  // (a record an earlier --prefer-sdk-route deploy left without it).
   const placement = plan.placement;
   if (placement !== undefined) {
-    // An instance off a Dedicated Host may report no Affinity: EC2's
-    // default, `default`.
+    // An instance off a Dedicated Host may report no `Affinity`; EC2's default is `default`.
     const liveAffinity = instance?.Placement?.Affinity ?? 'default';
     if (placement.Affinity !== undefined && liveAffinity === placement.Affinity) {
       delete placement.Affinity;
@@ -241,18 +195,12 @@ export async function prepareInstanceMemberUpdates(
   }
   if (plan.kernelId !== undefined && instance?.KernelId === plan.kernelId) delete plan.kernelId;
   if (plan.ramdiskId !== undefined && instance?.RamdiskId === plan.ramdiskId) delete plan.ramdiskId;
-  // go-to-k/cdkd#7023: a type that is EBS-optimized by default (t3, m5, ...)
-  // already reports `true`, so declaring it costs no stop.
   if (plan.ebsOptimized !== undefined && instance?.EbsOptimized === plan.ebsOptimized) {
     delete plan.ebsOptimized;
   }
   const stopMembers = instanceStopMembers(plan);
   const needsStop = stopMembers.length > 0;
   if (tenancy !== undefined) {
-    // go-to-k/cdkd#5630: AWS already holding the declared tenancy means
-    // nothing to do (the record then takes the template's value). Anything
-    // else needs a new instance, which is the user's call: a record without
-    // Tenancy cannot say whether the template just added it.
     const live = instance?.Placement?.Tenancy;
     if (live !== tenancy.value) {
       if (tenancy.replaying) {
@@ -303,23 +251,6 @@ export async function prepareInstanceMemberUpdates(
   }
 }
 
-/**
- * Issue #5446: apply a {@link planInstanceMemberUpdates} plan, after
- * {@link prepareInstanceMemberUpdates}. The calls that need no interruption
- * go first (groups, profile, DeleteOnTermination), then one stop -> modify
- * -> start covers InstanceType and UserData together, as CloudFormation's
- * single launch-time move shows.
- *
- * An instance the user had already stopped is modified and left stopped,
- * unless cdkd itself left it stopped earlier in this process (a failed
- * start, which the rollback then reverts): CloudFormation's rollback starts
- * it again, and so does this. Any failure after cdkd's stop starts the
- * instance again (best effort) and says which changes it already carries;
- * when that is not possible (an interrupt, an expired deadline, a start
- * that itself failed) the warning names the `aws ec2 start-instances`
- * command. `--no-wait` skips only the final wait for `running`: the modify
- * needs `stopped`.
- */
 export async function applyInstanceMemberUpdates(
   this: EC2Provider,
   logicalId: string,
@@ -328,8 +259,6 @@ export async function applyInstanceMemberUpdates(
   plan: InstanceMemberPlan,
   maskSecrets?: MaskerFn
 ): Promise<void> {
-  // What this update has already changed on the instance, for a warning
-  // after a failure to name (never more than was sent).
   const applied: string[] = [];
   if (plan.securityGroups?.kind === 'set') {
     await this.ec2Client.send(
@@ -390,8 +319,6 @@ export async function applyInstanceMemberUpdates(
     applied.push('the new SourceDestCheck');
   }
 
-  // go-to-k/cdkd#5630: the EnableResourceName* flags change on a running
-  // instance; a HostnameType goes out with them in the stopped window below.
   const dns = plan.privateDnsNameOptions;
   if (dns !== undefined && dns.PrivateDnsHostnameType === undefined) {
     await this.ec2Client.send(
@@ -400,8 +327,7 @@ export async function applyInstanceMemberUpdates(
     applied.push('the new PrivateDnsNameOptions');
   }
 
-  // go-to-k/cdkd#5630: detaches first, so a Device change can re-attach
-  // the same volume.
+  // Detach first, so a `Device` change can re-attach the same volume.
   if (plan.volumes !== undefined) {
     for (const volume of plan.volumes.detach) {
       await this.detachInstanceVolume(logicalId, physicalId, resourceType, volume);
@@ -416,9 +342,6 @@ export async function applyInstanceMemberUpdates(
   const stopMembers = instanceStopMembers(plan);
   const stopWhat = stopMembers.join(' / ');
   if (stopMembers.length === 0) {
-    // An instance cdkd stopped and could not start again earlier in this
-    // process (a rollback whose only stop member was skipped) is started,
-    // once it has finished stopping; one already running is left alone.
     if (instancesLeftStoppedByCdkd.has(physicalId)) {
       let state = await this.readInstanceState(physicalId);
       if (state === 'stopping') {
@@ -462,9 +385,8 @@ export async function applyInstanceMemberUpdates(
       await this.waitForInstanceState(logicalId, physicalId, resourceType, 'stopped');
     }
     phase = 'modify';
-    // go-to-k/cdkd#7023: EBS optimization is turned off BEFORE a type change
-    // and on AFTER it, so neither modify meets a type that cannot hold the
-    // attribute's other value.
+    // Turn EBS optimization off before a type change and on after it, so no type meets a value it
+    // cannot hold.
     if (plan.ebsOptimized === false) {
       await this.ec2Client.send(
         new ModifyInstanceAttributeCommand({
@@ -498,7 +420,6 @@ export async function applyInstanceMemberUpdates(
       );
       applied.push('the new PrivateDnsNameOptions');
     }
-    // go-to-k/cdkd#5630: Dedicated Host placement, kernel and RAM disk.
     if (plan.placement !== undefined) {
       await this.ec2Client.send(
         new ModifyInstancePlacementCommand({ InstanceId: physicalId, ...plan.placement })
@@ -540,7 +461,6 @@ export async function applyInstanceMemberUpdates(
       this.logger.debug(
         safeMsg`Instance ${physicalId} started (skipping running-state wait per --no-wait)`
       );
-      // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
       deferReadiness(logicalId, resourceType, physicalId, (signal) =>
         this.waitForInstanceState(logicalId, physicalId, resourceType, 'running', {
           stoppedIsTerminal: true,
@@ -557,11 +477,8 @@ export async function applyInstanceMemberUpdates(
     const carries =
       applied.length === 0 ? 'its previous settings' : `${applied.join(' and ')} already applied`;
     const startCommand = `aws ec2 start-instances --instance-ids ${physicalId}`;
-    // The stop itself failed (stop protection, a one-time Spot request):
-    // nothing was stopped, so there is nothing to start or warn about.
     if (phase === 'stop' && !stopIssued) throw error;
     if (phase === 'wait') {
-      // Started; only a start AWS undid leaves it down.
       if (instanceStoppedAfterStart.has(error as object)) {
         instancesLeftStoppedByCdkd.add(physicalId);
         this.logger.warn(
@@ -603,7 +520,6 @@ export async function applyInstanceMemberUpdates(
   }
 }
 
-/** The instance's `State.Name`, or undefined when DescribeInstances omits it. */
 export async function readInstanceState(
   this: EC2Provider,
   physicalId: string
@@ -614,12 +530,6 @@ export async function readInstanceState(
   return resp.Reservations?.[0]?.Instances?.[0]?.State?.Name;
 }
 
-/**
- * Poll DescribeInstances until the instance reaches `target` (issue #5446).
- * Ctrl-C ends the wait with an `InterruptedWaitError`; the resource
- * deadline ends it non-retryably, and so does a terminal state. Outside a
- * deadline the wait is capped at {@link INSTANCE_STATE_WAIT_CAP_MS}.
- */
 export async function waitForInstanceState(
   this: EC2Provider,
   logicalId: string,
@@ -629,7 +539,6 @@ export async function waitForInstanceState(
   opts: { stoppedIsTerminal?: boolean; signal?: AbortSignal } = {}
 ): Promise<string> {
   const watch = startInterruptWatch(`EC2 Instance ${logicalId} ${target} wait`);
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   const capAt = Date.now() + sdkWaitCapMs('AWS::EC2::Instance', INSTANCE_STATE_WAIT_CAP_MS);
   let last: string | undefined;
   let stoppedReads = 0;
@@ -652,9 +561,8 @@ export async function waitForInstanceState(
       last = await this.readInstanceState(physicalId);
       if (last === target) return last;
       stoppedReads = last === 'stopped' ? stoppedReads + 1 : 0;
-      // After a start: `pending` back to `stopped` is AWS undoing the start
-      // (capacity, a type the AMI cannot run), not progress; so is a
-      // `stopped` that persists, for an undo that fell between two polls.
+      // After a start, `pending` back to `stopped` (or a persisting `stopped`) means AWS undid the
+      // start.
       if (
         opts.stoppedIsTerminal === true &&
         last === 'stopped' &&
@@ -693,14 +601,7 @@ export async function waitForInstanceState(
   }
 }
 
-/**
- * go-to-k/cdkd#8463: the `DeleteOnTermination` flips to send. A `true` a
- * drift revert proved (`plan.deleteOnTerminationProof`) goes out only while
- * `revalidateArming`, read immediately before this write on every attempt,
- * finds the proved volume still at its device on the proved image; any other
- * is dropped, warned and reported withheld. `false` flips and a deploy's
- * flips (no proof) are sent as planned.
- */
+/** `revalidateArming` must be read immediately before the write, on every attempt. */
 async function revalidatedDeleteOnTermination(
   this: EC2Provider,
   logicalId: string,
@@ -727,13 +628,10 @@ async function revalidatedDeleteOnTermination(
     safeMsg`the instance changed after the drift read (${reasons.join('; ')})`
   );
   this.logger.warn(safeMsg`${logicalId} (${resourceType}): ${withheld}`);
-  // A plan with a proof withheld nothing earlier (`withholdUnprovenArming`
-  // proves every `true` or none), so this is the plan's only reason.
   plan.deleteOnTerminationWithheld = withheld;
   return flips.filter((f) => !dropped.includes(f));
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const instanceApplyMethods = {
   planPrivateDnsNameOptions,
   prepareInstanceMemberUpdates,

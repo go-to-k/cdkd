@@ -1,10 +1,4 @@
-/**
- * Top-level removals measured for go-to-k/cdkd#8040, batch 4. The same
- * synthesized template through cdkd and a CloudFormation change set in
- * us-east-1, one property removed at a time, verified via the service API.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-4 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-4 (dated in scripts/cfn-verdicts.ts) */
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -61,7 +55,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
     'AWS::EC2::NetworkInterface',
     {
       Description: RESET,
-      // Removing true is a replacement. Only an in-place update reaches this refusal.
       EnablePrimaryIpv6: refused(
         'EC2 cannot disable primary IPv6 when the explicitly disabled flag is removed',
         'keep EnablePrimaryIpv6 set to false'
@@ -70,18 +63,14 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
         'removing GroupSet leaves EC2 with no security groups to apply ("No attributes specified")',
         'specify the security group IDs to use in GroupSet'
       ),
-      // The read model spells a delegated prefix as both count and list.
-      // Dropping one alone left the prefix assigned. The IPv6 address pair
-      // is asymmetric: removing the count keeps the addresses even under
-      // CloudFormation, whereas removing the list releases them.
+      // Count/list pairs mirror one setting. IPv6 addresses differ: CloudFormation keeps them on
+      // count removal, releases them on list removal.
       Ipv4PrefixCount: { ...RESET, removeReadBack: ['Ipv4Prefixes'] },
       Ipv4Prefixes: { ...RESET, removeReadBack: ['Ipv4PrefixCount'] },
       Ipv6AddressCount: KEPT,
       Ipv6Addresses: { ...RESET, removeReadBack: ['Ipv6AddressCount'] },
       Ipv6PrefixCount: { ...RESET, removeReadBack: ['Ipv6Prefixes'] },
       Ipv6Prefixes: { ...RESET, removeReadBack: ['Ipv6PrefixCount'] },
-      // As with a change to the list, Cloud Control accepts a removal but
-      // leaves the secondaries assigned. The #7099 EC2 reconciliation clears them.
       PrivateIpAddresses: RESET,
       SecondaryPrivateIpAddressCount: KEPT,
       SourceDestCheck: refused(
@@ -114,9 +103,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
   ],
   ['AWS::IoT::BillingGroup', { BillingGroupProperties: KEPT, Tags: RESET }],
   ['AWS::IoT::Thing', { AttributePayload: KEPT }],
-  // Both handlers cleared the attribute payload but kept the group description.
   ['AWS::IoT::ThingGroup', { Tags: RESET, ThingGroupProperties: RESET }],
-  // Batch 7 added the asset properties, hierarchies and interface relationships.
   [
     'AWS::IoTSiteWise::Asset',
     {
@@ -146,7 +133,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
   [
     'AWS::Location::GeofenceCollection',
     {
-      // CloudFormation failed with and without a simultaneous Tags removal.
       Description: refused(
         'Location requires a Description in the collection update, even when tags also change',
         'keep Description or set it to a new value'

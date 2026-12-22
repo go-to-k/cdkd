@@ -116,7 +116,6 @@ import {
 import { readOpenZFSRootVolumeConfiguration } from './fsx-filesystem/root-volume.js';
 export { VARIANT_MUTABLE_SUBPROPS, aliasDelta } from './fsx-filesystem/shared.js';
 
-/** go-to-k/cdkd#8234: the AWS::FSx::FileSystem keys readCurrentState reports whenever set. */
 const FILE_SYSTEM_KEYS: readonly string[] = [
   'FileSystemType',
   'FileSystemTypeVersion',
@@ -128,59 +127,15 @@ const FILE_SYSTEM_KEYS: readonly string[] = [
   'Tags',
 ];
 
-/**
- * SDK Provider for `AWS::FSx::FileSystem`.
- *
- * The type is `ProvisioningType: NON_PROVISIONABLE` in the CFn registry,
- * so cdkd's Cloud Control fallback cannot handle it (issue #1042).
- *
- * Supported variants: **Lustre** (the CDK L2 `aws-fsx.LustreFileSystem`),
- * **Windows** (FSx for Windows File Server), **ONTAP** (FSx for NetApp
- * ONTAP), and **OpenZFS** (FSx for OpenZFS) — each carries its own
- * `<Variant>Configuration` block, mapped per-variant on create and diffed
- * against the `UpdateFileSystem` mutable surface on update (issue #1068).
- *
- * Lifecycle handling — every mutation is async on AWS:
- *  - `create` → `CreateFileSystem` (or `CreateFileSystemFromBackup` when
- *    `BackupId` is set) + poll `DescribeFileSystems` until `AVAILABLE`.
- *  - `update` → `UpdateFileSystem` for the mutable surface (StorageCapacity,
- *    StorageType, FileSystemTypeVersion, NetworkType, and each variant's
- *    mutable sub-properties) + `TagResource`/`UntagResource` for `Tags`;
- *    polls back to `AVAILABLE`. A removal `UpdateFileSystem` cannot express
- *    is warned about and left in place, never sent (issue #1160).
- *  - `delete` → `DeleteFileSystem` + poll until the file system is GONE
- *    (`FileSystemNotFound` / dropped from the Describe response). A timeout
- *    here is a hard error — a lingering FSx file system bills per hour.
- *
- * `getMinResourceTimeoutMs()` lifts the deploy engine's per-resource
- * deadline to the polling ceiling (mirrors `CustomResourceProvider`), so
- * slow FSx creates don't require a manual `--resource-timeout`.
- */
 export class FSxFileSystemProvider implements ResourceProvider {
-  /**
-   * Cloud Control has NO handlers for this type (`ProvisioningType:
-   * NON_PROVISIONABLE` in the CFn registry), so the deploy engine's #614
-   * SDK-unwired auto-route MUST NOT send a Windows/ONTAP/OpenZFS template
-   * to CC — it would fail at provisioning time with an opaque
-   * UnsupportedActionException. With this opt-out the ProviderRegistry
-   * rejects such templates pre-flight with a clear error instead.
-   * (The type is also in `SDK_PROVIDER_NON_PROVISIONABLE_TYPES`, which the
-   * route reads per type (#3871), so this flag is now redundant for it.)
-   */
   readonly disableCcApiFallback = true;
 
   client: FSxClient | undefined;
   readonly providerRegion = ambientRegion();
   logger: ConsoleLogger = getLogger().child('FSxFileSystemProvider');
   /**
-   * When THIS process first sent each ClientRequestToken whose create has not
-   * yet returned (go-to-k/cdkd#4428). FSx answers a repeated token with the
-   * file system already holding it, so a retry is handed the one its earlier
-   * attempt made — or one made under the token outside the stack's
-   * create-token ledger (#4438). `create()` takes -- records, or cleans up on
-   * failure -- only a file system created after the first send (this
-   * process's, else the ledger's, judged on AWS's clock as measured now), and
-   * refuses any other.
+   * First send per ClientRequestToken: FSx may return an older file system, which must never be
+   * recorded or deleted as ours.
    */
   readonly createTokenFirstSentAt = new Map<string, number>();
 
@@ -236,24 +191,13 @@ export class FSxFileSystemProvider implements ResourceProvider {
 
   unhandledByDesign = new Map<string, ReadonlyMap<string, string>>();
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): every property,
-   * each removal handled by `update()` — so the shared caller warns about
-   * none of them.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::FSx::FileSystem',
       new Set([
-        // Required or create-only: a removal is refused or replaces.
         ...TOP_LEVEL_IMMUTABLE_PROPS,
-        // Diffed by TagResource / UntagResource, removal included.
         'Tags',
-        // Left in place and named in update()'s own warning (no reset).
         ...TOP_LEVEL_LEFT_IN_PLACE_PROPS,
-        // Each sub-property removal is refused (immutable), named in
-        // update()'s own warning, or diffed (RouteTableIds; Windows Aliases,
-        // go-to-k/cdkd#5469).
         ...Object.values(VARIANT_CONFIG_KEY),
       ]),
     ],
@@ -263,19 +207,10 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return getClient.call(this);
   }
 
-  /**
-   * Self-reported minimum per-resource timeout: the deploy engine resolves
-   * `max(getMinResourceTimeoutMs(), globalCliDefault)` so FSx's slow
-   * create/delete polling fits inside the resource deadline without the
-   * user passing `--resource-timeout`.
-   */
   getMinResourceTimeoutMs(): number {
     return this.maxWaitMs;
   }
 
-  // ─── CREATE ────────────────────────────────────────────────────────
-
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -324,8 +259,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return toCreateOpenZFSConfiguration.call(this, config);
   }
 
-  // ─── Nested sub-block mappers (shared by create + update) ───────────
-
   toDiskIopsConfiguration(
     config: Record<string, unknown> | undefined
   ): DiskIopsConfiguration | undefined {
@@ -368,8 +301,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return toOpenZFSReadCacheConfiguration.call(this, config);
   }
 
-  // ─── UPDATE ────────────────────────────────────────────────────────
-
   update(
     logicalId: string,
     physicalId: string,
@@ -388,8 +319,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
       context
     );
   }
-
-  // ─── Variant UPDATE diff ────────────────────────────────────────────
 
   detectVariantConfigKey(
     properties: Record<string, unknown>,
@@ -509,8 +438,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return applyTagDiff.call(this, physicalId, resourceType, logicalId, nextTags, prevTags);
   }
 
-  // ─── DELETE ────────────────────────────────────────────────────────
-
   delete(
     logicalId: string,
     physicalId: string,
@@ -527,8 +454,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return toDeleteOpenZFSOptions.call(this, properties);
   }
 
-  // ─── Identity (go-to-k/cdkd#4606) ──────────────────────────────────
-
   isSameResource(
     journaledPhysicalId: string,
     record: { physicalId: string },
@@ -543,8 +468,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
   ): Promise<{ id: string; lifecycle: string | undefined } | undefined> {
     return readFileSystemForIdentity.call(this, fileSystemId);
   }
-
-  // ─── Lifecycle polling ─────────────────────────────────────────────
 
   describeForPoll(
     fileSystemId: string,
@@ -593,8 +516,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return waitForFileSystemDeleted.call(this, fileSystemId, logicalId, resourceType, mask);
   }
 
-  // ─── Attributes / drift / import ───────────────────────────────────
-
   buildAttributes(fs: FileSystem): Record<string, unknown> {
     return buildAttributes.call(this, fs);
   }
@@ -602,16 +523,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
   getAttribute(physicalId: string, _resourceType: string, attributeName: string): Promise<unknown> {
     return getAttribute.call(this, physicalId, _resourceType, attributeName);
   }
-
-  // ─── readCurrentState variant reverse-mappers ──────────────────────
-  //
-  // Each maps a `DescribeFileSystems` variant block back to the flat CFn
-  // `*Configuration` input shape cdkd stores in state. Read-only fields the
-  // template never carries (`Endpoints`, `RootVolumeId`, `EndpointIpAddress`,
-  // `RemoteAdministrationEndpoint`, `PreferredFileServerIp`,
-  // `MaintenanceOperationsInProgress`) are deliberately NOT mapped — surfacing
-  // them would add AWS-only keys the state baseline can never match. Inputs
-  // AWS does not return at all stay in `getDriftUnknownPaths`.
 
   readLustreConfiguration(lustre: LustreFileSystemConfiguration): Record<string, unknown> {
     return readLustreConfiguration.call(this, lustre);
@@ -635,7 +546,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return readDiskIopsConfiguration.call(this, diskIops);
   }
 
-  /** go-to-k/cdkd#8510: the root volume's declared settings (`DescribeVolumes`). */
   readOpenZFSRootVolumeConfiguration(
     rootVolumeId: string,
     declared: Record<string, unknown>
@@ -643,7 +553,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return readOpenZFSRootVolumeConfiguration.call(this, rootVolumeId, declared);
   }
 
-  /** go-to-k/cdkd#8510: a pre-read baseline completed with the declared root volume settings. */
   canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
@@ -681,7 +590,6 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     return resourceType === 'AWS::FSx::FileSystem' ? FILE_SYSTEM_KEYS : [];
   }

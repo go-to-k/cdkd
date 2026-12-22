@@ -1,18 +1,6 @@
 /**
- * The IAM and security-group change classifier behind `broadening`
- * (go-to-k/cdkd#4601): which statements, managed-policy attachments and
- * security-group rules two templates add or remove, whether that broadens
- * permissions, and the table that shows it.
- *
- * It follows the AWS CDK CLI's own classifier (`@aws-cdk/cloudformation-diff`,
- * Apache-2.0: `TemplateDiff.permissionsBroadened`, `IamChanges`,
- * `SecurityGroupChanges`, `formatSecurityChanges`) rule for rule, so a change
- * `cdk deploy --require-approval=broadening` stops for stops cdkd too. It is
- * cdkd's own code: cdkd has no runtime dependency on a CDK library.
- * `tests/unit/analyzer/security-changes-parity.test.ts` runs both over the same
- * templates (the package is a devDependency for that alone) and
- * its last case holds `RESOURCE_SCRUTINY` /
- * `PROPERTY_SCRUTINY` to the service-spec database they were read from.
+ * Mirrors the AWS CDK CLI's security-change classifier rule for rule; cdkd takes no runtime
+ * dependency on a CDK library.
  */
 
 import { propertyScrutinies, resourceScrutiny } from './security-changes/scrutiny.js';
@@ -53,7 +41,6 @@ export {
 export type { SecurityTemplateResource, SecurityTemplate } from './security-changes/model.js';
 export { formatSecurityChanges, stdoutSupportsColor } from './security-changes/format.js';
 
-/** The IAM and security-group changes between two templates. */
 export class SecurityChanges {
   readonly statements = new DiffableCollection<Statement>();
   readonly managedPolicies = new DiffableCollection<ManagedPolicyAttachment>();
@@ -63,7 +50,6 @@ export class SecurityChanges {
   readonly ingress = new DiffableCollection<SecurityGroupRule>();
   readonly egress = new DiffableCollection<SecurityGroupRule>();
 
-  /** Normalizes both templates IN PLACE; pass copies. */
   constructor(oldTemplate: SecurityTemplate, newTemplate: SecurityTemplate) {
     normalize(oldTemplate);
     normalize(newTemplate);
@@ -98,7 +84,6 @@ export class SecurityChanges {
     for (const [logicalId, { oldValue, newValue }] of changed) {
       const oldType = oldValue?.Type;
       const newType = newValue?.Type;
-      // A type change is read as a resource removal plus an addition below.
       if (oldType !== undefined && newType !== undefined && oldType !== newType) continue;
       const resourceType = oldType ?? newType;
       if (!resourceType) continue;
@@ -139,7 +124,6 @@ export class SecurityChanges {
     return ret;
   }
 
-  /** Statements added that allow, removed that deny, or any attachment / rule added. */
   get permissionsBroadened(): boolean {
     return (
       this.statements.additions.some((s) => !s.isNegativeStatement) ||

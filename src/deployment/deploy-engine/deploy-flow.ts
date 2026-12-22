@@ -72,11 +72,6 @@ import {
   type SlashedSsmNameHeal,
 } from '../ssm-slashed-name-heal.js';
 
-/**
- * Connections `warmConnections` opens before the tail (#4837): the state
- * save, then the events flush's two concurrent calls, all on the state
- * backend's client.
- */
 const TAIL_WARM_CONNECTIONS = 3;
 
 export async function doDeployWithPrefetch(
@@ -84,37 +79,21 @@ export async function doDeployWithPrefetch(
   stackName: string,
   synthTemplate: CloudFormationTemplate,
   createOnlyPrefetch: CreateOnlyPrefetch,
-  /** go-to-k/cdkd#6871: `synthTemplate` with the stack tags merged; absent without tags. */
   stackTagged?: Promise<CloudFormationTemplate>
 ): Promise<DeployResult> {
   let template = synthTemplate;
   const startTime = Date.now();
-  // go-to-k/cdkd#5200: inert unless CDKD_PHASE_TIMINGS=1.
   const clock = new PhaseClock(phaseScopeForStack(stackName, engine.stackRegion));
   engine.logger.debug(safeMsg`Starting deployment for stack: ${displayStackName(stackName)}`);
 
-  // Live progress renderer: shows in-flight resources as a multi-line area
-  // at the bottom of the terminal. Self-disables on non-TTY and when
-  // `CDKD_NO_LIVE=1` is set (the CLI sets this in verbose mode so debug
-  // logs do not interleave with the live area). Created (not started)
-  // before the lock acquisition below because the SIGINT handler routes
-  // its notice through it; `printAbove` falls through to a direct write
-  // while the renderer is not yet started.
   const renderer = getLiveRenderer();
 
-  // Register SIGINT handler to save partial state on Ctrl+C. Registered
-  // BEFORE `acquireLockWithRetry` (issue #1348) so a signal landing during
-  // the acquisition's S3 round-trip flips the interrupt flag instead of
-  // hitting the unhandled default (or the #1342 forwarder's exit-143
-  // fallback) and stranding the just-written lock: with the flag set, the
-  // DAG executor dispatches no work and the `finally` below releases the
-  // lock through the normal path.
+  // Register before acquiring the lock: a signal during acquisition must set the flag, not exit
+  // and strand the lock.
   engine.interrupted = false;
   engine.interruptCause = null;
   engine.userInterrupted = false;
   const sigintHandler = () => {
-    // Route the interrupt notice through the live renderer so it does not
-    // collide with the in-flight task display.
     renderer.printAbove(() => {
       process.stderr.write(
         '\nInterrupted — saving partial state after current operations complete...\n'
@@ -122,12 +101,11 @@ export async function doDeployWithPrefetch(
     });
     engine.interrupted = true;
     engine.interruptCause ??= 'user';
-    // Unconditional: a sibling's failure may already hold the cause.
+    // Assign userInterrupted unconditionally: a sibling's failure may already hold interruptCause.
     engine.userInterrupted = true;
   };
   process.on('SIGINT', sigintHandler);
 
-  // Acquire lock with retry (retries up to 3 times with 2s delay for transient lock conflicts)
   try {
     await engine.lockManager.acquireLockWithRetry(
       stackName,
@@ -136,57 +114,31 @@ export async function doDeployWithPrefetch(
       'deploy'
     );
   } catch (error) {
-    // The try/finally that owns the listener removal starts below — clean
-    // up here so an acquire failure does not leak the handler.
     process.removeListener('SIGINT', sigintHandler);
     throw error;
   }
   clock.lap('lock acquire');
 
-  // go-to-k/cdkd#4705 review P4 / G-6: a first deploy's state gate runs
-  // overlapped with the work before the plan is acted on. When that work
-  // throws while the gate is still pending, the gate's refusal (if it
-  // refuses) is the error reported -- it is the more fundamental one.
   let firstDeployStateGate: Promise<void> | undefined;
-  // The exports index read step 1b starts (#4837); awaited before the lock
-  // goes, like the journal purge. Never rejects.
   let exportsPrefetch: Promise<void> | undefined;
-  // The final save's background cleanup (go-to-k/cdkd#5200): on a first
-  // deploy, the write-ahead instance id's sibling. Awaited beside the
-  // post-save writes and again before the lock goes. Never rejects.
   let finalSaveCleanup: Promise<void> | undefined;
-  // go-to-k/cdkd#4705: this run found no record (a first deploy), and it
-  // failed -- the `finally` then checks whether it left one.
   let firstDeploy = false;
   let failed = false;
   try {
-    // Started INSIDE this `try` (issue #2171): `start()` writes to stdout and
-    // can throw (EPIPE on `cdkd deploy | head`), and it sits AFTER the lock
-    // acquisition, so a throw outside would strand the lock for its full TTL.
-    // This is the same move issue #2161 made in `destroy-runner.ts`; the two
-    // commands had the identical shape and only one of them was fixed.
+    // Keep start() inside this try: it writes to stdout and can throw (EPIPE), which outside would
+    // strand the lock.
     renderer.start();
 
-    // 1. Load current state. The rollback journal step 1b reads is read
-    // beside it (go-to-k/cdkd#5200): both are reads under the lock, and
-    // nothing between the two writes the journal. Its failure is 1b's to
-    // handle, so it is caught here and rethrown there.
     const journalRead = Promise.resolve().then(() =>
       engine.stateBackend.loadRollbackJournal(stackName, engine.stackRegion)
     );
     journalRead.catch(() => undefined);
-    // The refactor marker (go-to-k/cdkd#5212) is read beside the state too,
-    // under this stack's lock, so it adds no wait and cannot be older than the
-    // lock: a refactor that started after this run did is seen.
     const [currentStateData, refactorMarker] = await Promise.all([
       engine.stateBackend.getState(stackName, engine.stackRegion, { retainBodyText: true }),
       readRefactorMarker(engine.stateBackend),
     ]);
     clock.lap('state load');
-    // go-to-k/cdkd#6871: diff, provisioning and the record all see the merged template.
     if (stackTagged !== undefined) template = await stackTagged;
-    // The create-token ledger replaces one that outlived its state record
-    // (go-to-k/cdkd#4438).
     noteDeployStateRecord(currentStateData?.state !== undefined);
     const currentState: StackState = currentStateData?.state ?? {
       version: STATE_SCHEMA_VERSION_CURRENT,
@@ -194,39 +146,18 @@ export async function doDeployWithPrefetch(
       stackName,
       resources: {},
       outputs: {},
-      // A record that does not exist yet exports nothing, and that is KNOWN
-      // (issue #2193): a first deploy that fails before its outputs resolve
-      // carries this bag forward, and must not persist it as "not known".
       exportNames: [],
       lastModified: Date.now(),
     };
     const currentEtag = currentStateData?.etag;
-    // go-to-k/cdkd#7687: the record as loaded (its S3 body when there is one, so
-    // a deploy serializes nothing here), so the no-change save persists every
-    // rewrite below without a flag of its own.
     const loadedRecord = snapshotLoadedRecord(currentState, currentStateData?.bodyText);
-    // The raw body may hold a pre-scrub plaintext: kept only in the snapshot.
+    // The raw body may hold pre-scrub plaintext: keep it only in the snapshot.
     if (currentStateData) delete currentStateData.bodyText;
-    // go-to-k/cdkd#5238: the record says what the DEPLOYED stack's
-    // `terminationProtection` is, so `cdkd state destroy` (no CDK app) can
-    // honor it. Set from this synth on the in-memory record, so every save
-    // below writes it (the carrier copies it) and a no-change deploy that
-    // only toggles it still saves. A nested child takes none: the setting is
-    // the root stack's.
     if (!engine.options.parentStackInfo) {
       if (engine.options.terminationProtection === true) currentState.terminationProtection = true;
       else delete currentState.terminationProtection;
     }
-    // go-to-k/cdkd#5064: the scope every generated name of this deploy is
-    // derived in -- the record's stack instance id (`undefined` for a legacy
-    // record, and for a first deploy until `resolveStackInstanceId` below
-    // sets it; a `--dry-run` first deploy never has one). A malformed
-    // recorded id is refused here, before anything acts.
     stackInstanceIdOf(currentState, displayStackName(stackName));
-    // Phase 2: each logical id's name generation as the record holds it at
-    // the load (a replacement binds the next one around its create). A
-    // malformed generation is refused here too. A first deploy's record is
-    // empty, so every create takes generation 0.
     const loadedNameGenerations = nameGenerationsOf(currentState);
     const nameScope = (): StackScope => {
       const stackInstanceId = stackInstanceIdOf(currentState, displayStackName(stackName));
@@ -236,21 +167,13 @@ export async function doDeployWithPrefetch(
         nameGenerations: stackInstanceId === undefined ? undefined : loadedNameGenerations,
       };
     };
-    // A first deploy: its id is resolved once it is going ahead.
     const idArrivesLater =
       (currentStateData === null || currentStateData === undefined) &&
       currentState.stackInstanceId === undefined;
-    // go-to-k/cdkd#5200: the read `resolveStackInstanceId` opens with, started
-    // now so it overlaps the diff; the write-ahead itself still waits for the
-    // approval. Optional for the test doubles.
     if (idArrivesLater && !engine.options.dryRun) {
       engine.stateBackend.prefetchStackInstanceSibling?.(stackName, engine.stackRegion);
     }
-    // go-to-k/cdkd#6274: a pre-#6272 generated SSM parameter name `/<name>`
-    // is re-spelled `<name>` (the same parameter) before anything reads the
-    // records, so the diff updates each dependent holding the old Ref and
-    // every save below records the new spelling. A nested child heals when
-    // its engine runs, i.e. when its parent's row is provisioned.
+    // Heal before anything reads the records, so the diff updates dependents holding the old Ref.
     const ssmNameHeals: SlashedSsmNameHeal[] = [];
     const healSsmNames = (): void => {
       const healed = healSlashedSsmParameterNames(currentState, template, stackName);
@@ -260,11 +183,7 @@ export async function doDeployWithPrefetch(
       ssmNameHeals.push(...healed.heals);
     };
     healSsmNames();
-    // go-to-k/cdkd#7097: the reads it rewrote scope the export guard's relaxation.
     const legacyMaskedReads = maskLegacyTaintedRowOutputs(currentState, template, stackName);
-    // go-to-k/cdkd#6282: ... and once per record, the nested children are read
-    // for such a name, overlapping the work up to the diff. A marked record or
-    // a stack with no nested-stack row reads nothing.
     const nestedSsmCheck = checkNestedSsmNames({
       state: currentState,
       template,
@@ -277,16 +196,8 @@ export async function doDeployWithPrefetch(
     engine.rebaseline(currentState.resources ?? {});
     engine.runProducerRegionEvidence = () =>
       producerRegionEvidence(engine.rollbackDeps(), currentState);
-    // go-to-k/cdkd#6170: a first deploy's identity, settled BEFORE its
-    // conditions, diff and approval table resolve `AWS::StackId`, so each of
-    // them sees the tail the creates are sent with: the one an interrupted
-    // earlier run wrote ahead (with the flag it recorded), else a candidate
-    // id the write-ahead below writes. It shares the sibling read the
-    // write-ahead takes, so a first deploy pays no extra call; an ordinary
-    // deploy (a record exists) never reads it. Optional for the test doubles,
-    // which keep the id the write-ahead returns.
-    // `--dry-run` reads nothing and writes nothing: it previews with a
-    // candidate id the real first deploy will not reuse.
+    // Settle first-deploy identity before conditions, diff and approval resolve AWS::StackId; a
+    // dry run writes nothing.
     const firstDeployIdentityRead =
       idArrivesLater && engine.stateBackend.peekStackInstanceSibling
         ? engine.options.dryRun
@@ -295,8 +206,6 @@ export async function doDeployWithPrefetch(
         : undefined;
     firstDeployIdentityRead?.catch(() => undefined);
     let firstDeployIdentity: StackInstanceIdentity | undefined;
-    // go-to-k/cdkd#6705: a recorded signal receiver answers `AWS::StackId`
-    // from the first resolution on (conditions included).
     engine.signalReceiverStackId = currentState.signalReceiverStackId;
     engine.runStackIdTail = () =>
       stackIdTailOf(
@@ -314,25 +223,14 @@ export async function doDeployWithPrefetch(
       currentStateData,
       refactorMarker,
     });
-    // Set when we loaded a `version: 1` legacy record. The next save
-    // migrates it to the new key.
     const migrationPending = currentStateData?.migrationPending ?? false;
 
     engine.logger.debug(
       safeMsg`Loaded current state: ${Object.keys(currentState.resources).length} resources`
     );
 
-    // 1a-pre. Pre-provisioning gate. Runs before the journal note, the
-    // observed-properties refresh, parsing, the diff and every provider
-    // call — so a caller that declines here has changed nothing. Reuses
-    // the state read just performed instead of making the CLI issue its
-    // own pre-lock GET of the same object.
-    // go-to-k/cdkd#4705 review P4: for a FIRST deploy (no record) the gate's
-    // work -- the cross-prefix registry claim -- overlaps the journal read,
-    // the parse and the diff, which make no provider call and change nothing
-    // for a stack with no record; it is awaited before anything acts on the
-    // plan (`firstDeployStateGate` below). A loaded record keeps the gate
-    // strictly first.
+    // A loaded record's gate runs before anything changes; a first deploy's may overlap, but is
+    // awaited before acting on the plan.
     if (engine.options.onCurrentStateLoaded) {
       const gate = engine.options.onCurrentStateLoaded(stackName, currentStateData?.state);
       if (currentStateData === null || currentStateData === undefined) {
@@ -345,17 +243,9 @@ export async function doDeployWithPrefetch(
     }
     clock.lap('state checks + loaded-state gate');
 
-    // go-to-k/cdkd#4837: reads and a purge the success path would otherwise
-    // make after the last resource, started here beside the deploy instead
-    // (under the stack lock, after `noteDeployStateRecord`). The two that can
-    // write -- the journal-key purge, and the exports index's rebuild of a
-    // missing index -- wait for a first deploy's gate, so a deploy it refuses
-    // has changed nothing. The exports index is read only when the record
-    // publishes no export: then no reader can patch an entry of this stack
-    // into it while this deploy runs, so this copy decides the update as a
-    // fresh read would.
+    // Writes started here wait for a first deploy's gate. Read the exports index early only if the
+    // record publishes no export.
     const gate = firstDeployStateGate;
-    // Never rejects: the result is awaited in the `finally` below.
     const afterGate = (start: () => Promise<void>): Promise<void> =>
       (gate === undefined ? Promise.resolve() : gate)
         .then(start, () => undefined)
@@ -380,42 +270,19 @@ export async function doDeployWithPrefetch(
       afterGate,
     });
 
-    // 1-pre. Issue #3468: read every REASON-LESS baseline refusal before
-    // anything in this deploy can take a readback. See the function's doc.
+    // Stamp reason-less baseline refusals before anything in this deploy can take a readback.
     stampReasonlessParameterRefusals(engine.logger, currentState.resources, template);
-    // 1a. Auto-refresh observedProperties for any state entry that lacks it
-    // (state written by an older binary / direct edit). Fires
-    // `provider.readCurrentState` fire-and-forget through the same
-    // `kickOffObservedCapture` pipeline that successful CREATE / UPDATE
-    // uses, so the in-flight set is drained right before the final
-    // `saveState`. Latest-wins semantics (Map.set keyed by logicalId)
-    // means a CREATE / UPDATE later in the same deploy overwrites
-    // the auto-refresh entry — no double-write to state. CREATEs for
-    // brand-new resources skip this loop because they're not yet in
-    // `currentState.resources`. Closes the upgrade UX gap left by
-    // v3 schema: the manual `cdkd state refresh-observed` command
-    // remains for non-deploy refresh.
     engine.observedCapture.kickOffAutoRefreshObservedProperties(
       currentState.resources,
       currentState
     );
 
-    // 2. Template parsing is handled by DagBuilder (dependency analysis) and
-    // IntrinsicResolver (intrinsic function resolution) in later steps
     engine.logger.debug(
       safeMsg`Template has ${Object.keys(template.Resources || {}).length} resources`
     );
 
-    // Issue #2740: the source the skipped-outputs digests are taken from,
-    // snapshotted HERE — before `resolveParameters`, `evaluateConditions`
-    // and every resolution below. A deep COPY, so that no resolution can be
-    // visible to the digest however those steps are implemented: one that
-    // could see a resolved value would both diverge from `cdkd diff`'s
-    // digest (which snapshots at the same point of its own flow) and
-    // fingerprint a decrypted secret into `state.json`. The invariant, and
-    // why it does not rest on any one resolver's in-place behaviour, is in
-    // `src/analyzer/skipped-outputs.ts`. `Resources` is dropped: the digest
-    // never reads it, and it is the bulk of every template.
+    // Deep-copy before any resolution: a resolved value in the outputs digest would persist a
+    // decrypted secret and diverge from cdkd diff.
     const outputsDigestSource: CloudFormationTemplate = structuredClone({
       ...template,
       Resources: {},
@@ -441,53 +308,21 @@ export async function doDeployWithPrefetch(
       parameterValues,
     });
 
-    // 2.7. Prune resources whose `Condition:` key evaluated false (issue
-    // #840). CFn does not strip condition-gated resources at synth time —
-    // they sit in `Resources` with a `Condition:` key regardless of value,
-    // and the deploy engine excludes them when the condition is false. From
-    // here on the whole pipeline (type/property validation, DAG, diff,
-    // provisioning) operates on this CFn-effective resource set, so a
-    // condition-false resource that exists in prior state but is now absent
-    // from the effective template flows through the diff's existing
-    // "in state but not in desired -> DELETE" path (CFn removes it the same
-    // way), and a condition-false resource is never created in the first
-    // place.
     const effectiveTemplate = engine.templateParser.filterResourcesByCondition(
       template,
       conditions
     );
-    // Every save from here on stamps each record's construct path from it.
     engine.noEchoRun.constructPathTemplate = effectiveTemplate;
-    // go-to-k/cdkd#4043: the positional `NoEcho` arm opens only the `Fn::If`
-    // branch this deploy selected, and reads the previous records' declared
-    // `NoEcho` attributes (go-to-k/cdkd#2449).
     engine.noEchoRun.noEchoConditions = conditions;
     seedPersistedNoEchoAttributes(engine.noEchoRun, currentState.resources);
 
-    // 2b. Re-adopt anything a previous rollback left in AWS (issue #2934).
-    //
-    // Runs HERE — after condition pruning, before the diff — for two reasons
-    // that are each load-bearing. The diff decides CREATE by absence from
-    // state, so splicing a recorded resource back into `currentState`
-    // produces an ordinary UPDATE with no new change type and no branch in
-    // the create path. And it must read the PRUNED template: against the raw
-    // one a resource under a false `Fn::If` reads as declared, gets adopted,
-    // and is then seen by the diff as state-only — re-orphaning it WITHOUT
-    // re-issuing a record, which loses the record permanently and is worse
-    // than never adopting.
-    //
-    // `currentState.orphans` is mutated to the surviving set so every save
-    // below persists it; the carried-forward spreads read this same object.
+    // Adopt after condition pruning (else a pruned resource is re-orphaned and its record lost)
+    // and before the diff.
     const orphanPlan = await adoptRollbackOrphans(
       engine.rollbackDeps(),
       currentState,
       effectiveTemplate
     );
-    // go-to-k/cdkd#3869: the secret-named records as this deploy found them,
-    // adopted ones included, before any replacement re-points one. Printing
-    // only (a nested stack row's registry, provision.ts). Each record is also
-    // judged with what it stored where a `NoEcho` parameter served it, for a
-    // name taken from a value since changed (no AWS call).
     captureStoredNoEchoNamingValues(
       engine.secretsRun,
       engine.maskingDeps(),
@@ -499,20 +334,11 @@ export async function doDeployWithPrefetch(
       currentState.resources,
       stateNamingSecrets(engine.secretsRun)
     );
-    // Issue #3468: an adopted record entered `resources` AFTER the deploy-start
-    // stamp. No writer produces a marked orphan record today; re-reading here
-    // keeps that from becoming load-bearing. Idempotent, and handed the same
-    // `template` object as the first pass.
     if (Object.keys(orphanPlan.adopted).length > 0) {
-      // An adopted record never saw the heal above.
       healSsmNames();
       stampReasonlessParameterRefusals(engine.logger, currentState.resources, template);
-      // The same re-read for go-to-k/cdkd#4451's backfill.
       backfillMaskedPropertyFingerprints(currentState.resources, template, backfillNoEchoValues);
     }
-    // A clean diff still saves the adoption (issue #2934): the no-change path
-    // compares the record with the loaded one (go-to-k/cdkd#7687), by value, so
-    // the fresh-but-equal `plan.remaining` array is no change.
 
     const { dag, executionLevels } = await validateAndBuildGraph(engine, {
       currentState,
@@ -520,9 +346,6 @@ export async function doDeployWithPrefetch(
       graphSource: { declaredResources: template.Resources, conditions },
     });
 
-    // Each row whose child holds such a name updates, so its child's engine
-    // runs. The mark is written by this deploy's successful save only when
-    // every recorded child was read (an adopted nested row's was not).
     const nestedCheck = await nestedSsmCheck;
     for (const row of nestedCheck?.forcedRows ?? []) engine.logger.info(nestedSsmNameRowNote(row));
     for (const row of nestedCheck?.deferredRows ?? [])
@@ -532,9 +355,6 @@ export async function doDeployWithPrefetch(
       !Object.values(orphanPlan.adopted).some(
         (r) => r.resourceType === 'AWS::CloudFormation::Stack'
       );
-    // go-to-k/cdkd#6705: a stack declaring a CreationPolicy signal or cfn-init
-    // metadata has a CloudFormation signal receiver, found or created here,
-    // before the diff, so `AWS::StackId` resolves to its real ARN everywhere.
     await ensureSignalReceiver(engine, stackName, effectiveTemplate, currentState);
     const { diffResolverContext, maskedInputs, changes, expectedChildTags } =
       await calculateDeployDiff(engine, {
@@ -547,18 +367,12 @@ export async function doDeployWithPrefetch(
         forcedNestedChildRuns: nestedCheck?.forcedRows,
       });
     clock.lap('diff');
-    // The diff was the prefetch's only consumer: withdraw what it did not need, so it
-    // stops spending the account's DescribeType quota the deploy's write-only lookups use.
     createOnlyPrefetch.cancel();
-    // The re-baselined records, before anything provisions: an UPDATE row then
-    // compares its provisioning-time inputs with today's, and the no-change
-    // save below persists the rest.
     for (const [logicalId, fingerprints] of maskedInputs?.rebaselined ?? []) {
       const record = currentState.resources[logicalId];
       if (record === undefined) continue;
       currentState.resources[logicalId] = withRebaselinedFingerprints(record, fingerprints);
     }
-    // go-to-k/cdkd#7050 review: and the passed-secret MACs the plan backfilled.
     for (const [logicalId, members] of maskedInputs?.passedSecretBackfills ?? []) {
       const record = currentState.resources[logicalId];
       if (record === undefined) continue;
@@ -577,22 +391,13 @@ export async function doDeployWithPrefetch(
       diffResolverContext,
     });
 
-    // The first deploy's state gate (above), before any branch acts on the plan.
     if (firstDeployStateGate !== undefined) {
       const gate = firstDeployStateGate;
       firstDeployStateGate = undefined;
       await gate;
     }
-    // State schema v13 (go-to-k/cdkd#5064): a stack with no record gets its
-    // stack instance id at its first state write -- the one an earlier,
-    // interrupted run wrote ahead, or a fresh one written ahead -- under the
-    // lock, before the first save and the first create, and only once the
-    // deploy is going ahead (past the gate, the destructive-plan check and
-    // `--require-approval`), so a refused or declined deploy writes nothing.
-    // It rides `currentState`, so every save of this deploy (the partial save
-    // of a failure included) carries it through `stackInstanceIdCarriedFrom`.
-    // A stack WITH a record never reaches here: an ordinary deploy pays
-    // nothing, and a legacy record stays legacy. `--dry-run` writes nothing.
+    // Write the instance id ahead under the lock, before the first save or create, and only once
+    // going ahead; a refused deploy writes nothing.
     const resolveStackInstanceId = async (): Promise<void> => {
       if (currentStateData !== null && currentStateData !== undefined) return;
       if (engine.options.dryRun || currentState.stackInstanceId !== undefined) return;
@@ -601,10 +406,6 @@ export async function doDeployWithPrefetch(
         engine.stackRegion,
         { writeAhead: true, ...(firstDeployIdentity && { candidate: firstDeployIdentity }) }
       );
-      // The plan resolved `AWS::StackId` from `firstDeployIdentity`; a
-      // different id here would send creates a value the plan never showed.
-      // Under the lock only this deploy writes the sibling, so this is a
-      // concurrent writer outside the lock.
       if (firstDeployIdentity !== undefined && id !== firstDeployIdentity.stackInstanceId) {
         throw new StateError(
           `The write-ahead stack instance id of stack ${displayStackName(stackName)} changed ` +
@@ -612,21 +413,14 @@ export async function doDeployWithPrefetch(
         );
       }
       currentState.stackInstanceId = id;
-      // State schema v16 (go-to-k/cdkd#6170): a stack born here takes its
-      // `AWS::StackId` tail from this id, and so does a re-run of one whose
-      // write-ahead recorded the flag; a re-run of an older binary's first
-      // deploy (a version 1 sibling) keeps `cdkd`, the tail its creates used.
+      // A re-run of a version 1 sibling's first deploy keeps the `cdkd` StackId tail its creates
+      // used.
       if (firstDeployIdentity?.stackIdFromInstance ?? true) {
         currentState.stackIdFromInstance = true;
       }
     };
-    // State schema v12 (go-to-k/cdkd#4847 / #4852): the one-time migration
-    // capture of each unchanged record that holds a token and no provenance,
-    // OFF the critical path (drained with the observed captures before a
-    // save). Started once the change map is final (a recreate target is no
-    // longer NO_CHANGE) and, on the change path, past `--require-approval`, so
-    // a refused or declined deploy spends no lookup. A token-free stack never
-    // enters it; `--dry-run` saves nothing.
+    // Start only after the change map is final and past --require-approval, so a declined deploy
+    // spends no lookup.
     const startProvenanceCapture = (): void => {
       if (engine.options.dryRun || isKnownTokenFreeState(currentStateData?.state)) return;
       engine.provenanceCapture.kickOffProvenanceCapture({
@@ -664,8 +458,6 @@ export async function doDeployWithPrefetch(
       });
     }
 
-    // Log changes summary
-    // go-to-k/cdkd#8666: the old copies the cleanup keeps for a consumer outside this run.
     const keptForConsumers = await oldCopiesKeptByThisDeploy(engine, stackName, currentState);
     const planned = plannedChangeCounts(
       changes.values(),
@@ -682,7 +474,6 @@ export async function doDeployWithPrefetch(
         created: planned.create,
         updated: planned.update,
         deleted: planned.delete,
-        // A dry run issues no provider call, so nothing can be skipped.
         deleteSkipped: 0,
         updatePartial: 0,
         unchanged: engine.diffCalculator.filterByType(changes, 'NO_CHANGE').length,
@@ -706,12 +497,9 @@ export async function doDeployWithPrefetch(
       keptForConsumers,
     });
 
-    // Progress counter for tracking overall deployment progress
-    // A kept removal (`planned.orphan`) prints no `[n/N]` row, so it is not counted.
     const totalOperations = planned.create + planned.update + planned.delete;
     const progress = { current: 0, total: totalOperations };
 
-    // go-to-k/cdkd#6705: arm the receiver for this deploy's signalling creates.
     await armSignalReceiver(
       engine,
       stackName,
@@ -723,14 +511,12 @@ export async function doDeployWithPrefetch(
     );
 
     clock.lap('first-deploy instance id, name guard');
-    // 6. Execute deployment (event-driven DAG dispatch with partial state saves)
-    engine.replacementRun.plan = changes; // go-to-k/cdkd#8609: a late replacement's preview.
+    engine.replacementRun.plan = changes;
     const {
       state: newState,
       actualCounts,
       completedOperations,
     } = await withProducerRegions(
-      // go-to-k/cdkd#4174: for the child engine a nested-stack row builds.
       () => producerRegionEvidence(engine.rollbackDeps(), currentState),
       () =>
         withStackScope(nameScope(), () =>
@@ -756,14 +542,6 @@ export async function doDeployWithPrefetch(
     );
     clock.lap('resource DAG');
 
-    // 7a. Drain in-flight readCurrentState promises so each resource's
-    // observedProperties lands in newState before we persist it. By
-    // this point the deploy critical path is over, so awaiting the
-    // remaining captures only adds the longest still-pending read
-    // (typically <300ms in practice for medium stacks; see PR notes).
-    // The state save, the ledger and the events flush below share the state
-    // backend's client; open its connections now, beside the drain (#4837).
-    // A dry run returned before this point.
     try {
       void engine.stateBackend.warmConnections(
         stackName,
@@ -771,11 +549,9 @@ export async function doDeployWithPrefetch(
         TAIL_WARM_CONNECTIONS
       );
     } catch {
-      // Best-effort: never in the way of the save it serves.
+      // Best-effort: never block the save.
     }
-    // go-to-k/cdkd#8255: the loaded records, for what an update's re-read keeps.
     await engine.observedCapture.drainObservedCaptures(newState.resources, currentState.resources);
-    // go-to-k/cdkd#6343: a member a sibling stopped writing leaves the baseline.
     pruneStoppedSiblingMembersBestEffort(
       engine.logger,
       currentState.resources,
@@ -784,8 +560,6 @@ export async function doDeployWithPrefetch(
       effectiveTemplate
     );
     clock.lap('observed-state drain');
-    // A row updated for the check marks this record only once its child's
-    // own check is done too (its record is marked, or it has no nested row).
     if (
       marksNestedCheck &&
       (await forcedChildrenChecked({
@@ -799,37 +573,18 @@ export async function doDeployWithPrefetch(
     ) {
       newState.nestedSsmNamesChecked = true;
     }
-    // go-to-k/cdkd#6871: every nested row's child now holds these tags.
     recordNestedStackTags(newState, expectedChildTags);
-    // go-to-k/cdkd#7524: the segments this root success superseded, in its save.
     stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);
 
-    // A part the drain cap stopped waiting for can record its secret after
-    // the outputs pass redacted `newState.outputs`, and the drain above is
-    // a real wait (issue #2814). The save below needs nothing extra for
-    // it: `withParentInfo` redacts the outputs again, and `redactOutputs`
-    // re-reads the pass map first. The exports index and the deploy
-    // summary read `newState` after the save's own await, so each redacts
-    // it again at that moment, against the recordings available then. That
-    // is not a promise they equal the saved copy: a record arriving during
-    // the save's await reaches them, while the save had already taken its
-    // copy.
+    // A secret recorded late may miss newState.outputs: every consumer after the drain must redact
+    // it again.
 
-    // 7b. Save final state (ETag may have been updated by partial saves).
-    // The legacy migration delete (when migrationPending) was already done by
-    // the first per-resource save inside executeDeployment, so this final
-    // save is unconditionally region-scoped.
-    // go-to-k/cdkd#4705 review H-1/(g): what this deploy kept is recorded in
-    // one write beside it (disjoint objects). A crash leaving either alone is
-    // the documented residual: unrecorded, its re-create is refused with the
-    // `cdkd import` remedy.
     const [newEtag] = await Promise.all([
       engine.stateBackend.saveState(
         stackName,
         engine.stackRegion,
-        // The record joins here, on the save that ends a successful deploy
-        // (go-to-k/cdkd#4479): `executeDeployment` builds its states field by
-        // field, so none of its saves carries it.
+        // Add conditionVerdicts here: `executeDeployment` builds its states field by field, so
+        // none of its saves carries it.
         engine.withParentInfo(conditionVerdicts ? { ...newState, conditionVerdicts } : newState),
         {
           deferCleanup: (cleanup) => {
@@ -843,7 +598,6 @@ export async function doDeployWithPrefetch(
     clock.lap('final state save');
     return await settleSuccessfulDeploy(engine, {
       stackName,
-      // A child's journal must derive the same edges as its successful save.
       template: effectiveTemplate,
       currentState,
       currentEtag,
@@ -857,71 +611,34 @@ export async function doDeployWithPrefetch(
     });
   } catch (error) {
     failed = true;
-    // G-6: the overlapped gate's refusal outranks an error from its window.
     if (firstDeployStateGate !== undefined) await firstDeployStateGate;
     throw error;
   } finally {
-    // Stop live renderer (clears any remaining in-flight task display).
-    //
-    // Guarded for the same reason `start()` moved inside the `try` above
-    // (issue #2171): `stop()` writes to stdout, and it is the FIRST statement
-    // of the `finally` that releases the lock — a throw here would abort the
-    // teardown before `releaseLock` and re-open the strand one line later.
+    // stop() writes to stdout and can throw; unguarded, it would skip releaseLock.
     try {
       renderer.stop();
     } catch {
-      // Deliberately silent: the whole point is that the stdout channel is
-      // failing, so logging the failure through it is another throw on the
-      // same pre-`releaseLock` path.
+      // Silent: logging to a failing stdout could throw before releaseLock.
     }
 
-    // Remove SIGINT handler.
-    //
-    // This unregisters BEFORE the lock release further down, which is the
-    // ordering `destroy-runner.ts` (issues #2053 / #1952) and `rollback.ts`
-    // (issue #2118) were both corrected AWAY from — so the last remaining
-    // instance owes an explanation. It is safe HERE for a reason neither of those had:
-    // `deploy.ts` registers its own top-level SIGINT handler that outlives
-    // this whole method, so the process is never left with zero listeners
-    // while the lock is held. `destroy.ts` / `state.ts` register none, which
-    // is exactly why the same shape was a stranded lock there.
-    //
-    // If that top-level handler is ever removed or made conditional, this
-    // block has to be reordered to release first.
+    // Removing before lock release is safe only because deploy.ts keeps its own SIGINT handler;
+    // otherwise release first.
     process.removeListener('SIGINT', sigintHandler);
 
-    // On a rollback / SIGINT exit we may leave in-flight readCurrentState
-    // promises in the map (the success path drains them above). Clear the
-    // map to drop the references now (the next `deploy()` replaces the whole
-    // capture anyway). The underlying promises already have a `.catch` so
-    // dropping the references will not produce an unhandled rejection.
     engine.observedCapture.observedCaptureTasks.clear();
 
-    // go-to-k/cdkd#4705: under the lock, drop the name-adopting intents whose
-    // create was not sent or came back. Guarded like every step before
-    // `releaseLock`.
     try {
-      // A deploy that failed after keeping something still records it (a
-      // no-op once the success path flushed).
       await flushKeptForReadoption(engine);
       await engine.generatedNameGuard?.settle();
     } catch {
       // Both warn on their own failures.
     }
-    // What step 1b started -- the journal purge and the exports index read --
-    // finishes before the lock goes and before the caller destroys the
-    // client, on every path, not only the success settle that awaits the
-    // purge. Neither rejects.
+    // These must finish before the lock is released and the caller destroys the client, on every
+    // path.
     await Promise.all([engine.absentJournalVersionPurge, exportsPrefetch, finalSaveCleanup]);
 
-    // go-to-k/cdkd#4705: a first deploy that failed and left nothing that can
-    // own a resource -- no record, and no rollback journal holding a completed
-    // operation or a failed one with a physical id (the cross-prefix
-    // classification, `journalCanOwnResources`) -- releases the registry
-    // marker it claimed (or found naming this prefix), under the lock, so "a
-    // marker exists" keeps meaning "this prefix can own the stack's
-    // resources". Anything it did leave keeps the marker; a read that fails
-    // keeps it too (fail closed). Best-effort.
+    // A failed first deploy that can own nothing releases its registry marker, under the lock; a
+    // failed read keeps it (fail closed).
     if (
       firstDeploy &&
       failed &&
@@ -944,7 +661,6 @@ export async function doDeployWithPrefetch(
       }
     }
 
-    // Always release lock
     try {
       await engine.lockManager.releaseLock(stackName, engine.stackRegion);
       engine.logger.debug('Lock released');

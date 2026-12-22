@@ -28,11 +28,6 @@ async function runAfterContainersStopped(
   }
 }
 
-/**
- * Wait for {@link EcsRunState.inFlight}, so what it creates is in the state
- * before the teardown reads it; past {@link IN_FLIGHT_STEP_TIMEOUT_MS}, remove
- * it by name instead.
- */
 async function settleInFlightStep(
   state: EcsRunState,
   logger: ReturnType<typeof getLogger>
@@ -61,17 +56,8 @@ async function settleInFlightStep(
 }
 
 /**
- * Run one docker step that creates something {@link cleanupEcsRun} must
- * remove (issue #4495). It starts nothing once cleanup has begun, and while it
- * runs it is {@link EcsRunState.inFlight}: `record` puts its result in the
- * state before cleanup's wait on it ends. A step that completes under a
- * closing run throws, so the task goes no further.
- *
- * Under a closing run, a step that FAILS still runs `abandon` before it
- * settles: a terminal ^C signals the `docker` CLI too, which can abort
- * `docker run -d` after the container was created, and nothing would record
- * that container. `abandon` removes by a name unique to this run with high
- * probability (24 random bits or more), so it is safe when nothing was created.
+ * `abandon` runs even when the step fails under a closing run (^C can abort the CLI after
+ * creation); must be safe if nothing exists.
  */
 export async function runDockerStep<T>(
   state: EcsRunState,
@@ -83,7 +69,7 @@ export async function runDockerStep<T>(
   if (state.closing) throw interruptedError();
   const run = step();
   const removeByName = (): Promise<void> => abandon().catch(() => undefined);
-  // Registered before the `await` below, so `record` runs first.
+  // Must be registered before the `await` below, so `record` runs first.
   const settled = run.then(
     async (result) => {
       if (entry.abandoned) await removeByName();
@@ -105,20 +91,14 @@ export async function runDockerStep<T>(
   return result;
 }
 
-/**
- * The warning's subject for docker objects removed by name: each name quoted
- * when it is a plain identifier, and each kind's unfiltered listing
- * (`docker ps -a` / `docker volume ls` / `docker network ls`) as the remedy when
- * one is not (a name never reaches a pasteable command unvetted).
- */
 export function namedSubject(
   kinds: readonly { kind: string; name: string; rm: string; list: string }[]
 ): InFlightDockerStep['subject'] {
   const what = kinds
     .map((k) => `${k.kind} ${quotedOrDescribed(k.name, `${k.kind} name`)}`)
     .join(' and ');
-  // A name that is not a plain identifier never reaches a pasteable command:
-  // list that kind instead, unfiltered, since `--cluster` sets the prefix.
+  // Never put a non-plain name in a pasteable command; list unfiltered, since `--cluster` sets the
+  // prefix.
   const remedy = kinds.every((k) => isPasteableIdent(k.name))
     ? kinds.map((k) => `${k.rm} ${k.name}`).join('; ')
     : kinds.map((k) => k.list).join('; ');
@@ -129,23 +109,12 @@ export function interruptedError(): EcsTaskInterruptedError {
   return new EcsTaskInterruptedError();
 }
 
-/**
- * Cleanup the resources tracked in `state`. Idempotent and safe to call
- * from both the outer `finally` AND the SIGINT handler. Errors per-step
- * are logged at debug so cleanup never masks a real handler error.
- */
 export async function cleanupEcsRun(
   state: EcsRunState,
   options: {
     keepRunning: boolean;
-    /** Snapshot the settled resources before teardown consumes them. */
     retainTask?: () => boolean;
-    /**
-     * Runs once the containers no longer need what the caller mounted into
-     * them — after `docker stop` (or, under `keepRunning`, after the followers
-     * stop), BEFORE the bounded log drain — so a second ^C during the drain
-     * cannot strand it (issue #4480). Errors are logged at debug.
-     */
+    /** Must run before the bounded log drain, so a second ^C cannot strand it. */
     afterContainersStopped?: () => Promise<void>;
   }
 ): Promise<void> {
@@ -156,7 +125,6 @@ export async function cleanupEcsRun(
   state.logStreams = [];
 
   if (options.keepRunning && (options.retainTask?.() ?? true)) {
-    // The containers stay up, so their followers would never end on their own.
     for (const { stream } of logStreams) {
       try {
         stream.stop();
@@ -165,20 +133,12 @@ export async function cleanupEcsRun(
       }
     }
     await runAfterContainersStopped(options.afterContainersStopped, logger);
-    // A forwarder whose container never started (a ^C during its readiness
-    // wait) owns a namespace nothing joins: it would only hold the
-    // container's published ports.
     await removeForwarders(
       state.forwarders.filter((f) => !f.joined),
       logger
     );
     state.forwarders = state.forwarders.filter((f) => f.joined);
   } else {
-    // Both callees swallow their own errors today, so these handlers are
-    // defensive. They still pass the REAL argv rather than a plausible-looking
-    // one: the composer's contract is "the argv you redact with is the argv
-    // you spawned", and a fabricated array quietly breaks it the day a callee
-    // starts propagating.
     for (const c of state.startedContainers) {
       const stopArgs = dockerStopArgs(c.id, CLEANUP_STOP_GRACE_SECONDS);
       try {
@@ -188,8 +148,6 @@ export async function cleanupEcsRun(
       }
     }
     await runAfterContainersStopped(options.afterContainersStopped, logger);
-    // Every container is stopped, so each follower ends once it has relayed
-    // its container's last lines; remove the containers only after that.
     await Promise.all(
       logStreams.map(async ({ stream }) => {
         try {
@@ -201,8 +159,6 @@ export async function cleanupEcsRun(
     );
     for (const c of state.startedContainers) {
       try {
-        // Anonymous mounts can only be reclaimed with their container.
-        // This also covers a failed handoff to the local task registry.
         await removeContainer(c.id, { removeAnonymousVolumes: true });
       } catch (err) {
         logger.debug(
@@ -211,19 +167,12 @@ export async function cleanupEcsRun(
       }
     }
     state.startedContainers = [];
-    // After the containers: each joined its forwarder's network namespace, so
-    // removing a forwarder first would cut the container's network while it
-    // stops. `rm -f`, not `stop`: node as PID 1 ignores SIGTERM.
+    // Remove forwarders after containers (they share its network); use `rm -f`, since node as PID
+    // 1 ignores SIGTERM.
     await removeForwarders(state.forwarders, logger);
     state.forwarders = [];
   }
 
-  // Sidecar + network teardown runs unconditionally for runner-owned
-  // networks (the docs spell out that `--keep-running` only spares
-  // user containers — the network + sidecar would otherwise leak
-  // across runs). Caller-owned (shared) networks survive per-task
-  // cleanup — `cdkd local start-service` tears down ONCE at the end
-  // of the run after every replica has been cleaned up.
   if (state.network && !state.network.ownedByCaller) {
     await destroyTaskNetwork(state.network);
   }
@@ -256,10 +205,8 @@ async function removeForwarders(
   }
 }
 
-/** Seconds `cleanupEcsRun` gives a container to stop before `docker rm -f`. */
 const CLEANUP_STOP_GRACE_SECONDS = 10;
 
-/** The exact `docker stop` argv, so callers redact with the argv actually spawned. */
 export function dockerStopArgs(
   containerId: string,
   graceSeconds = CLEANUP_STOP_GRACE_SECONDS

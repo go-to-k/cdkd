@@ -1,43 +1,22 @@
 /**
- * What a failed UPDATE says when this deploy auto-routed an SDK-provisioned
- * resource through Cloud Control (issue
- * [#4904](https://github.com/go-to-k/cdkd/issues/4904)).
- *
- * The update addresses the resource by the physical id its SDK provider
- * recorded, sent verbatim as the Cloud Control `Identifier`. Whether that is
- * the type's Cloud Control identifier is a per-type fact nobody has measured
- * for most types (see `STICKY_CC_MIGRATION_EXEMPT`), so the failure may be that
- * mismatch or anything else Cloud Control rejected. The note therefore says
- * the update was the move, names the possible cause conditionally, and gives
- * the ways through — never asserts the cause.
- *
- * Wording constraint: it is appended to an error message that downstream
- * matchers read (`isNotFoundMessage`, the retryable-error pattern table), so it
- * must not carry a "not found" / "does not exist" / "no such" phrase nor any
- * retryable-pattern substring. Pinned by a unit test.
+ * The note built here joins messages that matchers read: no "not found" / "does not exist" / "no
+ * such" or retryable-pattern text.
  */
 
-// The shapes `src/cli/options.ts` accepts (`RESOURCE_PROPERTY_FORMAT`,
-// `LOGICAL_ID_FORMAT`), so a value shown in a flag is one the flag parses.
+// Keep in sync with the formats in `src/cli/options.ts`.
 const TYPE_FORMAT = /^[A-Z][A-Za-z0-9]+(::[A-Z][A-Za-z0-9]+)+$/;
 const PROPERTY_FORMAT = /^[A-Z][A-Za-z0-9]*$/;
 const LOGICAL_ID_FORMAT = /^[A-Za-z][A-Za-z0-9]{0,254}$/;
 
 /**
- * The note to append to the failed update's message. A value the flags would
- * not parse is replaced by a placeholder, so the flags stay pasteable and a
- * template-chosen string never reaches the line verbatim.
- *
- * `nestedChild`: the resource lives in a nested stack, whose resources
- * `--recreate-via-cc-api` cannot address (it matches the deployed stack's own
- * template only), so that remedy is not offered there.
+ * `--recreate-via-cc-api` cannot address nested-stack resources. Never print an unparseable
+ * template string verbatim.
  */
 export function ccAutoRouteUpdateFailureRemedy(
   logicalId: string,
   resourceType: string,
   autoRoutedProperties: readonly string[],
   nestedChild = false,
-  /** go-to-k/cdkd#6976: the update was sent the Cloud Control identifier built from the record. */
   idTranslated = false
 ): string {
   const id = LOGICAL_ID_FORMAT.test(logicalId) ? logicalId : '<logicalId>';

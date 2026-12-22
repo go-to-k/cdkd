@@ -41,43 +41,16 @@ import { OWN_WRITE_REREAD_DELAYS_MS } from '../settle-after-own-write.js';
 
 export { resetKmsCreateRetryStateForTests } from './kms/shared.js';
 
-/**
- * SDK Provider for AWS KMS resources
- *
- * Supports:
- * - AWS::KMS::Key
- * - AWS::KMS::Alias
- *
- * KMS CreateKey/CreateAlias are synchronous - the CC API adds unnecessary
- * polling overhead for operations that complete immediately.
- */
 export class KMSProvider implements ResourceProvider {
   client: KMSClient | undefined;
   createClient: KMSClient | undefined;
   readonly providerRegion = ambientRegion();
   logger: ConsoleLogger = getLogger().child('KMSProvider');
-  /** Re-read schedule of the post-write baseline capture; tests set it to zeros. */
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
 
   /**
-   * The failure wrap every create / update / delete catch builds.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN (an alias's `AlreadyExistsException` names the
-   * account id in the alias ARN too). AWS's own text goes to `debug` through the
-   * operation's `maskSecrets` (`mask`), and the wrap is stamped
-   * `markRedactedCause`, so the retry classifiers read the withheld text on the
-   * `cause` chain (an IAM grant still propagating to `EnableKeyRotation` stays
-   * retryable). An "already exists" is restated ({@link relayedNameCollision}).
-   * A cdkd-authored or transport error, or a non-`Error` throw, keeps its text;
-   * the deploy engine masks a thrown message. Both deletes check
-   * `NotFoundException` by type before they wrap, so no "already deleted"
-   * reading depends on AWS's wording.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * AWS error text is persisted and names ARNs, so only its class reaches `build`. `build` runs
+   * twice: keep it side-effect free and pass `cause`.
    */
   wrapCaughtError(
     mask: ((text: string) => string) | undefined,
@@ -113,11 +86,8 @@ export class KMSProvider implements ResourceProvider {
   ]);
 
   /**
-   * Issue #1160: CloudFormation resets a removed `RotationPeriodInDays` to
-   * 365 while rotation stays on (A/B, us-east-1, 2026-10-20: 90 -> 365, alone
-   * and beside another change). `EnableKeyRotation` keeps an absent period,
-   * so `updateKey` re-sends the declared 365. A removed `KeyPolicy` resets
-   * too, but to a policy naming the key's account, so `updateKey` builds it.
+   * CloudFormation resets a removed RotationPeriodInDays to 365; EnableKeyRotation alone would
+   * keep the old period.
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     ['AWS::KMS::Key', new Map<string, unknown>([['RotationPeriodInDays', 365]])],
@@ -134,9 +104,8 @@ export class KMSProvider implements ResourceProvider {
   }
 
   /**
-   * The client `CreateKey` goes through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #2080). Separate so every other call
-   * keeps the full SDK retry.
+   * CreateKey has no idempotency token: this client skips SDK retry on 5xx; other calls keep full
+   * retry.
    */
   getCreateClient(): KMSClient {
     if (!this.createClient) {
@@ -150,9 +119,6 @@ export class KMSProvider implements ResourceProvider {
     return this.createClient;
   }
 
-  // ─── Dispatch ─────────────────────────────────────────────────────
-
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -190,11 +156,8 @@ export class KMSProvider implements ResourceProvider {
     _previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // go-to-k/cdkd#2613: an alias's physical id is a NAME and a multi-region
-    // key shares its id across regions, so a client in another region than
-    // the state record would act on a resource cdkd does not manage. Refuse
-    // before any call; the client's region is resolved only when there is one
-    // to compare with.
+    // An alias id is a name and multi-region keys share ids, so a wrong-region client would act on
+    // an unmanaged resource.
     assertRegionMatch(
       context?.expectedRegion ? await this.getClient().config.region() : undefined,
       context?.expectedRegion,
@@ -252,8 +215,6 @@ export class KMSProvider implements ResourceProvider {
         );
     }
   }
-
-  // ─── AWS::KMS::Key ─────────────────────────────────────────────────
 
   createKey(
     logicalId: string,
@@ -348,8 +309,6 @@ export class KMSProvider implements ResourceProvider {
     return applyTagDiff.call(this, keyId, resourceType, logicalId, oldTagsRaw, newTagsRaw);
   }
 
-  // ─── AWS::KMS::Alias ───────────────────────────────────────────────
-
   createAlias(
     logicalId: string,
     resourceType: string,
@@ -378,7 +337,6 @@ export class KMSProvider implements ResourceProvider {
     return deleteAlias.call(this, logicalId, physicalId, resourceType, context);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     switch (resourceType) {
       case 'AWS::KMS::Alias':
@@ -390,30 +348,6 @@ export class KMSProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Read the AWS-current KMS resource configuration in CFn-property shape.
-   *
-   * Dispatches by resource type:
-   *   - `AWS::KMS::Key` → `DescribeKey`. Surfaces `Description`, `KeySpec`,
-   *     `KeyUsage`, `Enabled`, `MultiRegion`, `Origin`. `KeyPolicy` is
-   *     additionally retrieved via `GetKeyPolicy` (URL-decoded JSON-parsed)
-   *     and `EnableKeyRotation` / `RotationPeriodInDays` via
-   *     `GetKeyRotationStatus` (Class 1 discriminator-gated on `KeySpec`
-   *     since asymmetric keys reject the call).
-   *   - `AWS::KMS::Alias` → `ListAliases` filtered to the alias name.
-   *     Surfaces `AliasName`, `TargetKeyId`. `ListAliases` is paginated
-   *     since there's no direct "describe one alias" API.
-   *
-   * `Tags` is surfaced for `AWS::KMS::Key` via a follow-up
-   * `ListResourceTags(KeyId)` call (KMS uses `[{TagKey, TagValue}]` shape).
-   * CDK's `aws:*` auto-tags are filtered out; the result key is omitted
-   * entirely when AWS reports no user tags. `AWS::KMS::Alias` does not
-   * support tags. `BypassPolicyLockoutSafetyCheck` and `PendingWindowInDays`
-   * are not part of the persisted AWS state visible via `DescribeKey`.
-   *
-   * Returns `RESOURCE_NOT_FOUND` when the resource is gone (`NotFoundException`,
-   * or an alias absent from every `ListAliases` page).
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -440,19 +374,6 @@ export class KMSProvider implements ResourceProvider {
     return readCurrentStateKey.call(this, physicalId, properties, context, logicalId);
   }
 
-  /**
-   * Declare state property paths cdkd cannot round-trip from AWS, so the
-   * drift comparator skips them instead of firing guaranteed false-
-   * positive drift on every clean run.
-   *
-   *  - `BypassPolicyLockoutSafetyCheck` / `PendingWindowInDays`: not part
-   *    of the persisted AWS state visible via `DescribeKey` — both are
-   *    create / delete-time-only inputs.
-   *
-   * `KeyPolicy`, `EnableKeyRotation`, and `RotationPeriodInDays` are now
-   * read by `readCurrentState` (`GetKeyPolicy` and `GetKeyRotationStatus`
-   * respectively), so they no longer need to be declared here.
-   */
   getDriftUnknownPaths(resourceType: string): string[] {
     if (resourceType === 'AWS::KMS::Key') {
       return ['BypassPolicyLockoutSafetyCheck', 'PendingWindowInDays'];
@@ -466,11 +387,6 @@ export class KMSProvider implements ResourceProvider {
     return readCurrentStateAlias.call(this, physicalId);
   }
 
-  /**
-   * go-to-k/cdkd#7977: `DescribeKey` on the `alias/<name>` id in the stack's
-   * region, gone on `NotFoundException`. An alias always targets a live key (a
-   * key pending deletion still resolves; its deletion removes its aliases).
-   */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -497,13 +413,11 @@ export class KMSProvider implements ResourceProvider {
   }
 }
 
-/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
 const ALIAS_READBACK_KEYS = ['AliasName', 'TargetKeyId'] as const;
 
 /**
- * `RotationPeriodInDays` is schema write-only, but `GetKeyRotationStatus`
- * returns it exactly while rotation is on, and never on a key with rotation
- * off (go-to-k/cdkd#8448, measured).
+ * GetKeyRotationStatus returns RotationPeriodInDays only while rotation is on, though the schema
+ * marks it write-only.
  */
 const KEY_READBACK_KEYS = [
   'Description',

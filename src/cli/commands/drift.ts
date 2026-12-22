@@ -1,8 +1,3 @@
-/**
- * `cdkd drift [<stack>...]`. The implementation lives in `./drift/*.ts`;
- * this module keeps the command factory and re-exports every name it
- * exported before the split, so importers and tests are unchanged.
- */
 import { Command } from 'commander';
 import { parsePositiveIntegerOption } from '../arg-parser.js';
 import { commonOptions, stateOptions, regionOption } from '../options.js';
@@ -54,14 +49,8 @@ export { printAcceptPlan, printRevertPlan, confirmPrompt } from './drift/plan.js
 export type { HumanTextSink } from './drift/plan.js';
 export { reportPlanValue, writeHumanReport } from './drift/report.js';
 
-// Re-exported so the drift tests keep importing it from the command they pin;
-// the definition lives beside the other malformed-record spellings, because
-// `cdkd diff` reports the same row (go-to-k/cdkd#3018).
 export { UNREADABLE_RESOURCES_MAP_ROW };
 
-/**
- * Create the `drift` command.
- */
 export function createDriftCommand(): Command {
   const cmd = new Command('drift')
     .description(

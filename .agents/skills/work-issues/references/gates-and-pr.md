@@ -9,15 +9,16 @@ tree lists none, #8149).
 
 ```
 /check           # typecheck, lint, build, tests
-/check-docs      # only if the lane touched README / AGENTS.md / docs/ / .claude/rules/**
+/check-docs      # if the lane touched src/ README AGENTS.md docs/ .claude/rules/
 # every ci.yml :check task, which rx's suite never runs (#8774); prints nothing:
 grep -oE 'vp run [a-z0-9:-]+:check' .github/workflows/ci.yml | sort -u | xargs -I{} bash -c '{} >/dev/null 2>&1 || echo "FAIL {}"'
 ```
 
 A touched `.claude/rules/**` or skill file ends no larger than
 `git show "$(git merge-base origin/main HEAD)":<file> | wc -c`; trim in the
-same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
-`grep -oE '#[0-9]+|[A-Za-z0-9_./-]+\.ts'` before and after (#8159).
+same PR: every rule and `*.ts` path survives (diff
+`grep -oE '[A-Za-z0-9_./-]+\.ts'`), at most one issue
+number per decision (Policy 3).
 
 - **Run the SKILL, not a hand-rolled command list** —
   step 1 adds `vp check --fix` and `vp run check`, where Prettier lives. A
@@ -42,8 +43,7 @@ same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
 
 All green, then commit. The PR TITLE is release-please's subject: a
 `fix:` / `feat:` one with no `src/**` change is refused in CI (#2717). Push, open the PR from
-`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (#7417), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A), a `Class-closure-test:` line for a recurrence and NO `--label` (the workflow copies the issue's; #6108,
-#6255), then STOP: the CI wait (`ship.md`'s poll) is
+`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (#7417), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A), a `Class-closure-test:` line for a recurrence and NO `--label` (the workflow copies the issue's; #6108), then STOP: the CI wait (`ship.md`'s poll) is
 the parent's or a probe lane's.
 A `gh pr merge` refused over a PEER's (unattributed or stale) sentinel is never
 routed around: BACKGROUND-poll a LIVE hunt until the files the refusal NAMES

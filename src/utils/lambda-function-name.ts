@@ -1,10 +1,3 @@
-/**
- * How a Lambda `FunctionName` value addresses a function (issue #4118): the
- * function NAME, plus the partition / region / account an ARN spelling pins.
- * A bare name pins none of them; a partial ARN (`<account>:function:<name>`)
- * pins the account. `undefined` for a value that is none of these shapes, such
- * as a QUALIFIED ARN, which keeps its qualifier and is compared verbatim. A LEAF.
- */
 export interface LambdaFunctionAddress {
   name: string;
   partition?: string;
@@ -21,12 +14,7 @@ export function parseLambdaFunctionAddress(value: string): LambdaFunctionAddress
   return undefined;
 }
 
-/**
- * Whether two `FunctionName` spellings can address the same function: the
- * names match and every field BOTH spellings pin matches. A bare name against
- * an ARN leaves the ARN's account and region unconfirmed, which the caller
- * must settle against AWS before it acts on the answer.
- */
+/** A bare name against an ARN leaves account and region unconfirmed: check with AWS before acting. */
 export function sameLambdaFunctionAddress(a: string, b: string): boolean {
   if (a === b) return true;
   const x = parseLambdaFunctionAddress(a);
@@ -40,19 +28,11 @@ export function sameLambdaFunctionAddress(a: string, b: string): boolean {
   );
 }
 
-/** The function NAME a spelling addresses, or the value itself when it is not a recognized shape. */
 export function canonicalLambdaFunctionName(value: string): string {
   return parseLambdaFunctionAddress(value)?.name ?? value;
 }
 
-/**
- * The bare function NAME inside any spelling, a QUALIFIED one included
- * (`arn:...:function:<name>:<qualifier>`, `<account>:function:<name>:<q>`,
- * `<name>:<q>`), or the value itself when it is no recognized shape. For a
- * secret-masking needle only (issue #2177): AWS may quote a function by its
- * bare name, so a provider masking a secret-derived function reference masks
- * this too. Never use it to ADDRESS a function -- it drops the qualifier.
- */
+/** For secret masking only: never address a function with it, since it drops the qualifier. */
 export function lambdaFunctionNameForMask(value: string): string {
   const qualified =
     /^(?:arn:[^:]+:lambda:[^:]+:\d{12}:function:|\d{12}:function:)?([A-Za-z0-9_-]+)(?::[^:]+)?$/.exec(

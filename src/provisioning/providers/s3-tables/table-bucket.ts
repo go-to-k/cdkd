@@ -47,12 +47,6 @@ import {
   TABLE_MAINTENANCE,
 } from './shared.js';
 
-// ─── AWS::S3Tables::TableBucket ───────────────────────────────────
-
-/**
- * `createTableBucket()`'s checks before any AWS call, and the reads it then
- * sends, shared with `refuseCreate` (go-to-k/cdkd#7627).
- */
 export function createTableBucketPreflight(
   this: S3TablesProvider,
   logicalId: string,
@@ -60,7 +54,6 @@ export function createTableBucketPreflight(
   properties: Record<string, unknown>,
   _context?: CreateContext
 ) {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
   const tableBucketName = properties['TableBucketName'] as string | undefined;
@@ -72,13 +65,8 @@ export function createTableBucketPreflight(
     );
   }
 
-  // CFn `Tags: [{ Key, Value }]` → SDK `tags: Record<string, string>`.
-  // CreateTableBucketCommand accepts tags atomically (no separate
-  // TagResource call needed); the SDK rejects an empty map with
-  // InvalidRequestException, so omit the field entirely when no tags.
   const tags = this.tagListToSdkMap(desiredTags);
 
-  // go-to-k/cdkd#2762: refused before any call, like Tags.
   const encryption = desiredObject(properties, 'EncryptionConfiguration', resourceType, logicalId);
   const storageClass = desiredObject(
     properties,
@@ -102,7 +90,6 @@ export function createTableBucketPreflight(
   );
   const logging = desiredObject(properties, 'LoggingConfiguration', resourceType, logicalId);
   if (logging !== undefined) refuseMalformedLogging(logging, resourceType, logicalId);
-  // Converted before any call: a non-integer day count is refused here.
   const unreferencedValue =
     unreferenced &&
     refuseNonIntegers(
@@ -142,8 +129,6 @@ export async function createTableBucket(
     unreferencedValue,
   } = createTableBucketPreflight.call(this, logicalId, resourceType, properties, context);
 
-  // CreateTableBucket returned: the bucket exists under its ARN, whatever a
-  // later configuration call does (go-to-k/cdkd#4583's shape).
   let createdArn: string | undefined;
   try {
     const result = await this.getCreateClient().send(
@@ -161,8 +146,6 @@ export async function createTableBucket(
     createdArn = tableBucketARN;
     reportCreatedResource(logicalId, resourceType, tableBucketARN);
 
-    // The rest have no CreateTableBucket member. Metrics are off on a new
-    // bucket (the schema's default `Disabled`), so only `Enabled` is sent.
     if (metricsOn) {
       await this.getClient().send(
         new PutTableBucketMetricsConfigurationCommand({ tableBucketARN })
@@ -185,8 +168,6 @@ export async function createTableBucket(
         })
       );
     }
-    // Logging is off on a new bucket, so only a declared one is sent
-    // (go-to-k/cdkd#6167).
     if (logging !== undefined) {
       await this.getClient().send(
         new PutTableBucketLoggingCommand({
@@ -226,22 +207,8 @@ export async function createTableBucket(
 }
 
 /**
- * The TableBucket's configuration properties on an update (go-to-k/cdkd#2762),
- * each written by its own call only when it changed.
- *
- * A removal is reset only where the template has no other way to say "off":
- * `MetricsConfiguration` (whose schema default is `Disabled`) and
- * `ReplicationConfiguration` (whose `Rules` are required, so no declared
- * value turns replication off) are deleted, and `LoggingConfiguration` (every
- * member required, likewise) is turned off. `EncryptionConfiguration`,
- * `StorageClassConfiguration` and `UnreferencedFileRemoval` each have a
- * declarable value for their default, and what CloudFormation sets on their
- * removal is unmeasured, so a removal leaves the AWS value in place and says
- * so (docs/provider-rules.md, "Update removal semantics").
- *
- * Each write is preceded by `markUnsettled(key)`: a failure after an
- * earlier write landed leaves the record naming what may differ on AWS
- * (docs/provider-rules.md, #5380).
+ * Removal resets only keys with no declarable "off"; others keep the AWS value. Call
+ * `markUnsettled` before each write.
  */
 export async function applyTableBucketConfigUpdate(
   this: S3TablesProvider,
@@ -288,8 +255,6 @@ export async function applyTableBucketConfigUpdate(
     }
   }
 
-  // Compared on what it switches, not its spelling: `{}` and an absent one
-  // are both the default `Disabled`.
   const metricsOn = metricsEnabled(
     desiredObject(properties, 'MetricsConfiguration', resourceType, logicalId, tableBucketARN),
     resourceType,
@@ -343,9 +308,6 @@ export async function applyTableBucketConfigUpdate(
     }
   }
 
-  // go-to-k/cdkd#6167: a removal sends the empty status, which turns logging
-  // off (the SDK model's documented "disable"): every member of a declared
-  // LoggingConfiguration is required, so no declared value says "off".
   const [logging, loggingChanged] = changed('LoggingConfiguration');
   if (loggingChanged) {
     markUnsettled('LoggingConfiguration');
@@ -358,13 +320,6 @@ export async function applyTableBucketConfigUpdate(
   }
 }
 
-/**
- * The Table's maintenance properties on an update (go-to-k/cdkd#2762), each
- * written by PutTableMaintenanceConfiguration only when it changed. Both
- * have a declarable `disabled`, and what CloudFormation sets on their
- * removal is unmeasured, so a removal leaves the AWS value in place and says
- * so, as for the bucket's (see {@link applyTableBucketConfigUpdate}).
- */
 export async function applyTableMaintenanceUpdate(
   this: S3TablesProvider,
   logicalId: string,
@@ -402,7 +357,6 @@ export async function applyTableMaintenanceUpdate(
   }
 }
 
-/** A removed configuration property left at its AWS value, said once. */
 export function warnRemovalKept(this: S3TablesProvider, logicalId: string, key: string): void {
   this.logger.warn(
     safeMsg`${logicalId}: ${key} was removed from the template; cdkd leaves its current AWS value in ` +
@@ -411,11 +365,8 @@ export function warnRemovalKept(this: S3TablesProvider, logicalId: string, key: 
 }
 
 /**
- * A delete of a bucket configuration that may already be absent. AWS answers
- * `NotFoundException` both for an unset configuration and for a bucket that
- * is gone, so a NotFound is accepted only once `GetTableBucket` shows the
- * bucket still exists: a gone bucket is surfaced, as the Table's
- * maintenance write surfaces a gone table, rather than recorded as applied.
+ * NotFound means unset or bucket gone: accept it only after GetTableBucket shows the bucket
+ * exists.
  */
 export async function deleteBucketConfig(
   this: S3TablesProvider,
@@ -423,12 +374,9 @@ export async function deleteBucketConfig(
   command: DeleteTableBucketMetricsConfigurationCommand | DeleteTableBucketReplicationCommand
 ): Promise<void> {
   try {
-    // The union is two commands with the same client; TypeScript cannot pick
-    // an overload for it.
     await this.getClient().send(command as DeleteTableBucketReplicationCommand);
   } catch (error) {
     if (!(error instanceof NotFoundException)) throw error;
-    // Throws NotFoundException itself when the bucket is gone.
     await this.getClient().send(new GetTableBucketCommand({ tableBucketARN }));
   }
 }
@@ -442,13 +390,8 @@ export async function deleteTableBucket(
 ): Promise<void> {
   this.logger.debug(`Deleting S3 Table Bucket ${logicalId}: ${physicalId}`);
 
-  // go-to-k/cdkd#6749, CloudFormation parity: CFn's delete handler holds only
-  // `s3tables:DeleteTableBucket`, so it never removes what the bucket holds and
-  // a non-empty bucket fails its delete. The stack's own Table / Namespace
-  // resources are deleted before their bucket by the DAG, so what is left here
-  // was created outside the stack. It is emptied only under the deploy
-  // engine's `--force-stateful-recreation` consent on a replacement delete;
-  // the type has no template-borne opt-in (its registry schema declares none).
+  // CloudFormation parity: never empty a bucket unless `forceDataDelete`; its contents were
+  // created outside the stack.
   const allowEmpty = context?.forceDataDelete === true;
 
   if (allowEmpty) {
@@ -458,8 +401,6 @@ export async function deleteTableBucket(
       return failTableBucketDelete.call(this, logicalId, physicalId, resourceType, error, context);
     }
   }
-  // Two attempts at most: the second only after the settle below saw the
-  // bucket empty, i.e. what refused the first was the stack's own children.
   for (let attempt = 1; ; attempt++) {
     try {
       await this.getClient().send(
@@ -480,10 +421,6 @@ export async function deleteTableBucket(
           context
         );
       }
-      // A failed delete of a bucket that still holds something is refused with
-      // what it holds, and not retried: only the user can empty it. Read only
-      // after a failure, so a delete that succeeds costs no extra call; a
-      // listing that fails leaves the original error to its classifiers.
       const held = await settledTableBucketContents.call(this, physicalId).catch((listError) => {
         this.logger.debug(
           safeMsg`Could not list S3 Table Bucket ${logicalId} after its delete failed: ${listError instanceof Error ? listError.name : typeof listError}`
@@ -492,7 +429,6 @@ export async function deleteTableBucket(
       });
       if (held === 'empty') continue;
       if (held !== undefined) {
-        // go-to-k/cdkd#6772: a table the stack retained can be named from a secret.
         const mask = holderRefusalMask(context, context?.maskSecrets ?? ((text: string) => text));
         throw markNonRetryable(
           new ProvisioningError(
@@ -516,7 +452,6 @@ export async function deleteTableBucket(
   }
 }
 
-/** A table bucket delete's failure, as every attempt surfaces it. */
 async function failTableBucketDelete(
   this: S3TablesProvider,
   logicalId: string,
@@ -544,43 +479,27 @@ async function failTableBucketDelete(
         cause
       )
   );
-  // The wrap names an AWS failure by its CLASS, and the delete classifiers
-  // read `NotFoundException` in a message as "already deleted": only the
-  // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+  // Delete classifiers read `NotFound` text as "already deleted"; only the typed not-found above
+  // means gone.
   throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
 }
 
-/** At most this many tables and namespaces are named by a not-empty refusal. */
 const HELD_NAME_LIMIT = 5;
 
 interface TableBucketContents {
   namespaces: string[];
-  /** `<namespace>.<table>` */
   tables: string[];
-  /** More exists than the names listed. */
   truncated: boolean;
 }
 
 /**
- * The not-empty refusal's settle (go-to-k/cdkd#6749): the bucket is listed
- * every {@link HELD_POLL_MS} until what it holds has stayed the same for
- * {@link HELD_STABLE_POLLS} listings in a row, or {@link HELD_MAX_POLLS} have
- * run. The stack's own `DeleteTable` / `DeleteNamespace` return before their
- * deletion shows in a listing, so right after them the bucket can still list
- * them; a set that changes is still draining, and one that empties lets the
- * delete be tried again. Only content that stays put for the whole window
- * (10 s) is refused; the cap (60 s) bounds a bucket whose content keeps
- * changing, which is then refused with what it holds last.
+ * DeleteTable/DeleteNamespace return before listings update, so refuse only once the listing stays
+ * unchanged for the stable window or the poll cap is reached.
  */
 const HELD_POLL_MS = 2000;
 const HELD_STABLE_POLLS = 5;
 const HELD_MAX_POLLS = 30;
 
-/**
- * Up to {@link HELD_NAME_LIMIT} namespaces and tables of a table bucket, for a
- * not-empty refusal: one page of each listing, so a large bucket is never
- * walked in full.
- */
 async function listTableBucketContents(
   this: S3TablesProvider,
   tableBucketARN: string
@@ -589,7 +508,6 @@ async function listTableBucketContents(
   const namespaceNames = (namespaces.namespaces ?? [])
     .map((ns) => ns.namespace?.[0])
     .filter((name): name is string => !!name);
-  // No `namespace`: one listing of the whole bucket.
   const tables = await this.getClient().send(new ListTablesCommand({ tableBucketARN }));
   const tableNames = (tables.tables ?? [])
     .filter((table) => !!table.name)
@@ -605,10 +523,6 @@ async function listTableBucketContents(
   };
 }
 
-/**
- * What the bucket holds once it has settled (see {@link HELD_POLL_MS}), or
- * `'empty'` when a listing shows nothing (with no wait when the first does).
- */
 async function settledTableBucketContents(
   this: S3TablesProvider,
   tableBucketARN: string
@@ -637,18 +551,12 @@ function describeTableBucketContents(held: TableBucketContents): string {
   return `${parts.join('; ')}${held.truncated ? ', and more' : ''}`;
 }
 
-/**
- * Empty a table bucket by deleting all tables in all namespaces,
- * then deleting all namespaces. Called only under
- * `DeleteContext.forceDataDelete` (go-to-k/cdkd#6749).
- */
 export async function emptyTableBucket(
   this: { getClient(): S3TablesClient; readonly logger: { debug(message: string): void } },
   tableBucketARN: string
 ): Promise<void> {
   this.logger.debug(`Emptying table bucket ${tableBucketARN}`);
 
-  // List and process all namespaces
   let namespaceContinuationToken: string | undefined;
   do {
     const namespacesResult = await this.getClient().send(
@@ -662,7 +570,6 @@ export async function emptyTableBucket(
       const namespaceName = ns.namespace?.[0];
       if (!namespaceName) continue;
 
-      // Delete all tables in this namespace
       let tableContinuationToken: string | undefined;
       do {
         const tablesResult = await this.getClient().send(
@@ -696,7 +603,6 @@ export async function emptyTableBucket(
         tableContinuationToken = tablesResult.continuationToken;
       } while (tableContinuationToken);
 
-      // Delete the namespace
       this.logger.debug(`Deleting namespace ${namespaceName} from bucket ${tableBucketARN}`);
       try {
         await this.getClient().send(

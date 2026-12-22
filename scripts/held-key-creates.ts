@@ -179,7 +179,7 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
     'an identical rule is shared: the create meets InvalidPermission.Duplicate and adopts the rule a stack record holds',
     '#4492',
     'ec2/sg-ingress-update.ts',
-    'go-to-k/cdkd#4492: another record of this stack that outlives this',
+    'const holder = this.survivingIngressHolder(',
     'its delete leaves a rule a surviving record of the stack holds'
   ),
   'AWS::EC2::Subnet': refuses('CreateSubnet refuses an overlapping CIDR (InvalidSubnet.Conflict)'),

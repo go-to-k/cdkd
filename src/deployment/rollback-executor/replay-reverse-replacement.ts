@@ -318,8 +318,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     }
     if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);
     getStackRecords()?.ccCreateKeys?.confirmGone(op.logicalId, prev);
-    // go-to-k/cdkd#8842: its entry names nothing now (the re-create's id may differ), and is
-    // saved now: a re-create AWS refuses reaches no save of its own.
+    // Saved now: a re-create AWS refuses reaches no save of its own.
     const state = { ...prev, resourceType: oldType };
     const settled = { logicalId: op.logicalId, supersededAt: 0, state };
     if (s.movedIdCleanups?.onSupersededSettled?.(settled) === true) await s.afterOp?.(op.logicalId);

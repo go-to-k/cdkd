@@ -39,9 +39,8 @@ export async function deleteImpl(
         ),
       false
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Only the typed not-found means gone: delete classifiers read a `NotFoundException` class
+    // name in the wrap as already deleted.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }

@@ -63,8 +63,8 @@
      Revert  (replay-revert.ts:849, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
-       (classify.ts:587); ClassifyGate = TRUE (main) keeps a record naming
-       unsettled properties in the revert (classify.ts:580), whether or not
+       (classify.ts:357); ClassifyGate = TRUE (main) keeps a record naming
+       unsettled properties in the revert (classify.ts:358), whether or not
        the restored record named them too: the forward update re-sent them.
      ManualRollback  `cdkd rollback` after failNoRb: the same Revert over the
        saved record.

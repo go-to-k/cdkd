@@ -1,8 +1,4 @@
-/**
- * The logical ID in a Sub placeholder, before classifying it as a resource,
- * parameter or pseudo parameter. Like resolveSub, check the complete variable
- * first: a binding for X leaves X.Arn as a GetAtt, and vice versa.
- */
+/** Check the complete variable first: a binding for X leaves X.Arn a GetAtt, and vice versa. */
 export function subTarget(
   placeholder: string,
   variables?: ReadonlySet<string>

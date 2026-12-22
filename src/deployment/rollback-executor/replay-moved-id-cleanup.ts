@@ -101,8 +101,7 @@ export function segmentCleanupOptions(
   const hooks = {
     onSuperseded: (entry: SupersededResourceRecord) => addSuperseded(host, entry),
     onSupersededSettled: (entry: SupersededResourceRecord) => {
-      // By the resource, not the entry: a copy found gone was recorded by an
-      // earlier replay of this run, or by an earlier deploy.
+      // By the resource, not the entry: an earlier replay or deploy may have recorded it.
       let removed = false;
       for (const list of base === undefined ? [host] : [host, base]) {
         for (const own of supersededResourcesOf(list)) {

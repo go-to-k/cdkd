@@ -3,12 +3,6 @@ import { ListInstanceGroupsCommand, type InstanceGroup } from '@aws-sdk/client-e
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
-/**
- * `ListInstanceGroups` (paginated) for the cluster, returning the single
- * group whose `Id` matches. Absorbs up to `maxConsecutiveTransient`
- * consecutive transient errors (throttle / 5xx / reset) so a single blip
- * during a 10-minute poll does not spuriously fail the create.
- */
 export async function findGroupForPoll(
   this: EMRInstanceGroupConfigProvider,
   clusterId: string,
@@ -36,9 +30,7 @@ export async function findGroupForPoll(
     return undefined;
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
-    // `.detail`, never `.summary`: the substring test below is what keeps this
-    // degradation alive, and it matches AWS's OWN wording. Byte-identical to
-    // the ternary it replaced, minus that ternary's throw.
+    // Use `.detail`, not `.summary`: the substring test matches AWS's own wording.
     const msg = describeAwsFailure(error).detail;
     const transient =
       name === 'ThrottlingException' ||

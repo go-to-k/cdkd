@@ -32,72 +32,14 @@ import { SECRET_MASK } from './secret-redaction/pairs.js';
 import type { ResourceChange, StackState } from '../types/state.js';
 import type { CloudFormationTemplate, TemplateOutput } from '../types/resource.js';
 
-/**
- * go-to-k/cdkd#6088: which of a stack's published exports a deploy's plan
- * would CHANGE or REMOVE. CloudFormation refuses such an update while another
- * stack imports the export (`Export ... cannot be updated as it is in use`);
- * cdkd refuses it from the consumers its state records (see
- * `refuseInUseExportChanges` in `deploy-engine/deploy-flow/plan-checks.ts`).
- *
- * This half reads no state bucket, so the everyday deploy never pays the
- * O(stacks) consumer scan: a stack that exports nothing returns at once, and
- * the scan runs only when this returns a non-empty list. A stack that does
- * export resolves each exported value against the plan's resolver context,
- * the same reads its outputs pass makes anyway.
- *
- * The verdict leans toward "affected" wherever it cannot decide, since an
- * affected export only triggers the scan and refuses only when a consumer
- * really imports it:
- *
- * - An export the record publishes that no condition-true template output
- *   names any more is REMOVED. An `Export.Name` that does not resolve to a
- *   string proves no name, so it keeps none.
- * - An export whose output references a resource this plan creates, deletes
- *   or replaces CHANGES: the new value is known only after deploy. The
- *   caller's `replaces` decides replacement.
- * - So does one reading an attribute an IN-PLACE update may move, by the
- *   diff calculator's own promotion rule (`in-place-promotion.ts`, arms 1-3):
- *   an attribute named after a changed property, or a derived attribute of
- *   the type (a launch template's version, a nested stack's `Outputs.*`, an
- *   RDS master secret's ARN when `ManageMasterUserPassword` changes). The
- *   diff context still holds the OLD value there, so resolving it would
- *   compare equal.
- * - One reading a CUSTOM RESOURCE this plan updates in place is DEFERRED
- *   (go-to-k/cdkd#6865): only the handler knows what it returns, and
- *   CloudFormation runs the update and refuses only when the export's value
- *   then differs (measured: it updates the custom resource, fails the stack,
- *   and its rollback re-invokes the handler with the old properties). The
- *   deploy re-checks it once the custom resources are updated
- *   (`refuseDeferredExportChanges`). It is `changed` up front instead when
- *   the value cannot be compared later (a published value holding `***`, a
- *   dynamic reference) or already differs at plan time.
- *   The caller (`refuseInUseExportChanges`) also keeps it `changed` when the
- *   plan replaces or deletes anything or updates a nested stack: those act
- *   irreversibly before the post-update check could run.
- * - Otherwise the value is resolved and compared with the published one. A
- *   value that does not resolve counts as changing only when it references a
- *   resource this plan touches. A published `***` (a `NoEcho` source) cannot
- *   be compared and is left alone.
- * - Nothing holding a `{{resolve:...}}` dynamic reference is resolved: this
- *   check must not issue a lookup, let alone read a secret. Such a name proves
- *   no name, and such a value is judged by the resources it references alone.
- *
- * Not seen: a replacement decided only while provisioning (an update AWS
- * refuses, replaced instead), and a change to a dynamic reference's own text.
- */
 export interface AffectedExport {
   exportName: string;
   reason: 'removed' | 'changed' | 'deferred';
-  /** `deferred` only: the output's `Value`, resolved again after provisioning. */
   value?: unknown;
-  /**
-   * `deferred` only (go-to-k/cdkd#7285): the plan-time `[arn, physicalId]`
-   * respellings of the `Ref`s the value reads, so the post-update check passes
-   * a value that moved only its spelling.
-   */
   respelledRefs?: ReadonlyArray<readonly [string, string]>;
 }
 
+// Never resolve a `{{resolve:...}}` here: this check must not issue a lookup or read a secret.
 export async function findAffectedExports({
   template,
   conditions,
@@ -113,23 +55,13 @@ export async function findAffectedExports({
   currentState: Pick<StackState, 'outputs' | 'exportNames'> &
     Partial<Pick<StackState, 'resources'>>;
   resolve: (value: unknown) => Promise<unknown>;
-  /** Whether the plan replaces `logicalId` (a `NO_CHANGE` row included). */
   replaces: (logicalId: string) => boolean;
-  /**
-   * go-to-k/cdkd#7097: the legacy nested-row reads this deploy rewrote from
-   * plaintext to the mask (`maskLegacyTaintedRowOutputs`). Only an export
-   * reading one of them may move from plaintext to the mask unchanged.
-   */
   legacyMaskedReads?: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
 }): Promise<AffectedExport[]> {
   const published = importableOutputKeys(currentState);
   if (published.length === 0) return [];
   const publishedSet = new Set(published);
 
-  // The export names today's template still declares, with their output.
-  // A record written before `exportNames` (schema v9) counts every outputs
-  // key as importable, a plain output's own name included: such a key is
-  // still published while today's template declares that output.
   const declared = new Map<string, TemplateOutput>();
   const legacy = currentState.exportNames === undefined;
   for (const [outputKey, output] of Object.entries(template.Outputs ?? {})) {
@@ -194,26 +126,14 @@ async function valueMayChange(
   respelledRefs: Array<readonly [string, string]>
 ): Promise<'changed' | 'deferred' | 'unchanged'> {
   let touchesChangedResource = false;
-  // A value known only after the update: a custom resource's (#6865), or a
-  // Cloud Control attribute any update MAY move (#7007: whether a tag edit
-  // stamps an update time is the handler's choice, and CloudFormation refuses
-  // only a value that moved).
   let readsUpdatedCustomResource = false;
-  // go-to-k/cdkd#7097: the legacy plaintexts of the row outputs this deploy
-  // masked that the value reads.
   const legacyPlaintexts: string[] = [];
-  // go-to-k/cdkd#7285: `respelledRefs` collects the `Ref` spellings that moved
-  // from a physical id to the ARN recorded beside it, `[arn, physicalId]`.
-  // go-to-k/cdkd#8604: the AnomalyDetectors whose `Ref` / id attribute it
-  // reads, respelled from the descriptor to the AWS id once `desired` resolves.
   const anomalyDetectorReads: string[] = [];
   for (const [logicalId, reads] of extractGetAttRefs(output.Value)) {
     if (reads.has(REF_READ)) {
       const respelled = respelledRefOf(resources?.[logicalId]);
       if (respelled !== undefined) respelledRefs.push(respelled);
     }
-    // go-to-k/cdkd#8625: a TopicPolicy's `Ref` / `Id` moved from the joined
-    // topic ARNs to the one ARN CloudFormation returns.
     if ([REF_READ, 'Id'].some((read) => reads.has(read))) {
       const respelled = topicPolicyRespelling(resources?.[logicalId]);
       if (respelled !== undefined) respelledRefs.push(respelled);
@@ -249,13 +169,9 @@ async function valueMayChange(
     if (verdict === 'changed') return 'changed';
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
   }
-  // A custom resource's new value is known only after its update; a value
-  // that cannot be compared then is judged now, as every in-place custom
-  // resource read was before go-to-k/cdkd#6865.
   if (isMaskLeaf(publishedValue)) return readsUpdatedCustomResource ? 'changed' : 'unchanged';
-  // A value published with a mask inside it (a nested child's inherited
-  // secret) compares the redacted plan-time value; the post-update compare
-  // would see the real one and refuse a value that did not move.
+  // A masked published value would compare unequal to the real one after the update, so judge it
+  // now.
   if (readsUpdatedCustomResource && mentionsMask(publishedValue)) {
     return 'changed';
   }
@@ -267,25 +183,11 @@ async function valueMayChange(
     return touchesChangedResource ? 'changed' : 'unchanged';
   }
   if (desired === undefined) return touchesChangedResource ? 'changed' : 'unchanged';
-  // go-to-k/cdkd#7097: a value published in plaintext by a record from before
-  // cdkd masked it, now resolving to (or composed over) the mask, moves only
-  // its persisted spelling: no import blocks it. Only a value reading an
-  // output this deploy rewrote that way, and only where the rest of the value
-  // still matches what was published around the mask: any other export newly
-  // resolving to the mask (a template edit pointing it at a secret) really
-  // moves. One bound, stated: such a first deploy that ALSO edits the masked
-  // source's live value is judged unchanged, where the published side would
-  // have shown the move; after it the published side holds the mask and the
-  // rule above applies as always.
   if (onlyTheMaskMoved(desired, publishedValue, legacyPlaintexts)) return 'unchanged';
   for (const logicalId of anomalyDetectorReads) {
     const respelled = await anomalyDetectorRespelling(logicalId, resources, resolve);
     if (respelled !== undefined) respelledRefs.push(respelled);
   }
-  // go-to-k/cdkd#7285: a value published by a cdkd whose `Ref` served the
-  // physical id where CloudFormation's is the recorded ARN moves only its
-  // spelling; a consumer still reads the old one until its own deploy, as it
-  // did. A value moving for any other reason is judged below.
   if (onlyTheRefRespelled(desired, publishedValue, respelledRefs)) {
     return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
   }
@@ -293,11 +195,6 @@ async function valueMayChange(
   return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
 }
 
-/**
- * Is `desired` exactly the published value once each legacy plaintext it
- * reads is spelled as the mask? An exact compare: text around the mask that
- * moved, or a sibling that was dropped, is a real move.
- */
 function onlyTheMaskMoved(
   desired: unknown,
   published: unknown,
@@ -318,11 +215,6 @@ function onlyTheMaskMoved(
   return respelled === desiredText;
 }
 
-/**
- * `[arn, physicalId]` when `record` is a {@link REF_ARN_ATTRIBUTE_HEALED} type
- * whose physical id is not the ARN its `Ref` now resolves to, recorded as that
- * attribute (go-to-k/cdkd#6243, #7285); `undefined` otherwise.
- */
 function respelledRefOf(
   record: StackState['resources'][string] | undefined
 ): readonly [string, string] | undefined {
@@ -337,12 +229,6 @@ function respelledRefOf(
   return [arn, record.physicalId];
 }
 
-/**
- * `[ref, physicalId]` for an `AWS::SNS::TopicPolicy` whose `Ref` and `Id` a
- * cdkd before go-to-k/cdkd#8625 served as its `,`-joined physical id, and
- * which now resolve to one topic ARN; `undefined` otherwise (one topic: the
- * value did not move).
- */
 function topicPolicyRespelling(
   record: StackState['resources'][string] | undefined
 ): readonly [string, string] | undefined {
@@ -355,13 +241,6 @@ function topicPolicyRespelling(
   return ref !== record.physicalId ? [ref, record.physicalId] : undefined;
 }
 
-/**
- * `[awsId, physicalId]` for an AnomalyDetector whose `Ref` and id attribute a
- * cdkd before go-to-k/cdkd#8604 served as the descriptor physical id, and
- * which now resolve to the AWS id; `undefined` otherwise. The id is resolved
- * as the export is (`resolve`), so a record written before #8604 is healed by
- * the same memoized read, never a second one.
- */
 async function anomalyDetectorRespelling(
   logicalId: string,
   resources: StackState['resources'] | undefined,
@@ -380,11 +259,6 @@ async function anomalyDetectorRespelling(
     : undefined;
 }
 
-/**
- * Is `desired` exactly the published value once each respelled `Ref` ARN is
- * spelled as the physical id a cdkd before go-to-k/cdkd#6243 / #7285 served?
- * An exact compare, as {@link onlyTheMaskMoved}.
- */
 function onlyTheRefRespelled(
   desired: unknown,
   published: unknown,
@@ -407,13 +281,6 @@ export function isCustomResourceType(type: string): boolean {
   return type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource';
 }
 
-/**
- * go-to-k/cdkd#6865: the `deferred` exports whose value moved, judged once
- * the custom resources they read are updated. `resolve` resolves against the
- * deploy's records as they stand after the create / update phase. A value
- * that does not resolve, or resolves to nothing, counts as changed: the
- * outputs pass will fail on it too, and a consumer must not be left behind.
- */
 export async function findChangedDeferredExports(
   deferred: readonly AffectedExport[],
   currentState: Pick<StackState, 'outputs'>,
@@ -432,8 +299,6 @@ export async function findChangedDeferredExports(
     if (
       value === undefined ||
       (!isDeepStrictEqual(value, publishedValue) &&
-        // go-to-k/cdkd#7285: the plan-time ARN, so a revision the update
-        // minted still counts as a move.
         !onlyTheRefRespelled(value, publishedValue, entry.respelledRefs ?? []))
     ) {
       changed.push({ exportName: entry.exportName, reason: 'changed' });
@@ -442,19 +307,12 @@ export async function findChangedDeferredExports(
   return changed;
 }
 
-/**
- * Whether an in-place `change` of a resource that is not a custom resource
- * may move one of `reads`: the diff's own rule, {@link inPlaceMoveVerdict}
- * (go-to-k/cdkd#8790). Arm 4, any read of a custom resource, is deferred by
- * the caller (go-to-k/cdkd#6865).
- */
 function inPlaceUpdateMayMove(
   change: ResourceChange,
   reads: ReadonlySet<string>,
   changes: ReadonlyMap<string, ResourceChange>,
   replaces: (logicalId: string) => boolean,
   conditions: Readonly<Record<string, boolean>>,
-  // go-to-k/cdkd#7575: the upstream record's attributes, for a move test.
   recordedAttributes?: Readonly<Record<string, unknown>>
 ): 'changed' | 'after-update' | 'unchanged' {
   return inPlaceMoveVerdict(
@@ -470,15 +328,10 @@ function holdsDynamicReference(value: unknown): boolean {
   return valueMentionsDynamicReference(value);
 }
 
-/**
- * The `DeployEngineOptions.inRunStacks` key of a stack (name, region): the
- * record key, over the region canonicalized as the consumer scan compares it.
- */
 export function inRunStackKey(stackName: string, region: string): string {
   return producerRecordKey(stackName, canonicalizeRegion(region));
 }
 
-// As on the no-change path, a pre-v9 record only backfills its export list.
 export function exportNamesChanged(state: StackState, next: ReadonlySet<string>): boolean {
   const previous = state.exportNames;
   if (previous === undefined) return false;
@@ -490,8 +343,6 @@ export function exportNamesChanged(state: StackState, next: ReadonlySet<string>)
   );
 }
 
-/** Even if --allow-change covers the resources, it never covers their
- * Outputs. An old Ref or GetAtt is not evidence that the output stays put. */
 export function outputsDependOnPendingChanges(
   template: CloudFormationTemplate,
   changes: ReadonlyMap<string, ResourceChange>,
@@ -500,8 +351,7 @@ export function outputsDependOnPendingChanges(
   recreateTargets?: ReadonlySet<string>
 ): boolean {
   const { resources } = state;
-  // Also check indirect reads in recordedAndDesiredOf. A forced replacement
-  // can have a NO_CHANGE row and still invalidate a previously resolved Ref.
+  // A forced replacement can have a NO_CHANGE row and still invalidate a previously resolved Ref.
   const replaces = (id: string): boolean => {
     const change = changes.get(id);
     return (

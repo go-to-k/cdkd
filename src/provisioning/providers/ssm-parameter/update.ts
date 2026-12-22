@@ -15,9 +15,6 @@ import {
   ssmPoliciesParameter,
 } from '../ssm-parameter-provider.js';
 
-/**
- * Update an SSM parameter
- */
 export async function update(
   this: SSMParameterProvider,
   logicalId: string,
@@ -27,12 +24,9 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // Issue #2176 -- see `create()` for why this is one sink rather than a mask
-  // per call site.
   const mask = maskerOrIdentity(context?.maskSecrets);
   const debug = (message: string): void => this.logger.debug(mask(message));
   debug(`Updating SSM parameter ${displaySafe(logicalId)}: ${displaySafe(mask(physicalId))}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   SSMParameterProvider.desiredSsmTags(properties['Tags'], resourceType, logicalId, physicalId);
 
   const type = (properties['Type'] as string | undefined) || 'String';
@@ -54,11 +48,8 @@ export async function update(
       Value: value,
       Overwrite: true,
     };
-    // `!== undefined` (not truthy) so empty Description / AllowedPattern
-    // ('') from `readCurrentState`'s placeholders reaches `PutParameterCommand`
-    // on the `cdkd drift --revert` round-trip. A truthy gate would silently
-    // drop the empty string and leave the AWS-side value untouched — drift
-    // would report `✓ reverted` but the next run re-detects the same drift.
+    // `!== undefined`, not truthy: `''` placeholders must reach PutParameter so `drift --revert`
+    // clears the value.
     if (properties['Description'] !== undefined) {
       putParams.Description = properties['Description'] as string;
     }
@@ -76,16 +67,8 @@ export async function update(
       !['[]', undefined].includes(ssmPoliciesParameter(previousProperties['Policies'])) &&
       context.declaredEmptyProperties?.has('Policies') === true
     ) {
-      // go-to-k/cdkd#4884: PutParameter keeps a parameter's policies until it
-      // is sent new ones or an empty one, so omitting `Policies` would leave
-      // an out-of-band policy in place while `cdkd drift --revert` reports
-      // success. The AWS-documented removal is the empty policy `[{}]`. A
-      // deploy keeps omitting it: CloudFormation's update passes an absent
-      // template `Policies` through as none, which keeps the policies.
-      // Only when the TEMPLATE declares no policies too: `readCurrentState`
-      // also writes the `[]` placeholder when DescribeParameters fails, so a
-      // baseline captured that way must not delete a policy the template
-      // declares.
+      // PutParameter keeps omitted policies; `[{}]` removes them. Only revert with it when the
+      // template declares none either.
       putParams.Policies = SSM_CLEAR_POLICIES;
     }
     if (properties['DataType'] !== undefined) {
@@ -94,11 +77,6 @@ export async function update(
 
     await this.ssmClient.send(new PutParameterCommand(putParams));
 
-    // Update Tags if changed. AWS::SSM::Parameter.Tags is a key->value MAP;
-    // both sides are normalized to the CFn list and diffed through
-    // `planTagDiff` (go-to-k/cdkd#3994): only removed keys are untagged and
-    // only new or changed tags are added, and a recorded Tags cdkd cannot
-    // read untags nothing. `aws:` keys are reserved and never sent.
     const plan = planTagDiff(
       tagMapAsList(previousProperties['Tags']),
       tagMapAsList(properties['Tags'])
@@ -135,15 +113,7 @@ export async function update(
 
     debug(`Successfully updated SSM parameter ${displaySafe(logicalId)}`);
 
-    // Re-report `Arn` here even though an in-place update cannot change it
-    // (issue #1824): an update result's `attributes` REPLACE the state
-    // record's rather than merging into it, so returning only Type / Value
-    // would WIPE the ARN recorded at create time and re-break the `Fn::GetAtt`
-    // the create-side fix repairs. Construction is what makes re-reporting it
-    // cost no AWS call — see `buildParameterArn`'s source-decision note, which
-    // also records why the DEGRADED case here still returns the partial map
-    // (dropping `Arn`, a loud failure) rather than no attributes at all
-    // (keeping a superseded `Value`, a silent wrong answer).
+    // An update's `attributes` REPLACE the recorded ones, so `Arn` must be re-reported.
     const arn = await this.buildParameterArn(physicalId, mask);
 
     return {
@@ -157,7 +127,6 @@ export async function update(
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
-    // Issue #2176 / go-to-k/cdkd#2319 -- class-only or masked, as in `create()`.
     throw this.wrapCaughtError(
       mask,
       error,

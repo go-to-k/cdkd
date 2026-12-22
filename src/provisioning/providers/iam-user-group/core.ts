@@ -29,22 +29,8 @@ import {
 } from './user-to-group-addition.js';
 
 /**
- * A failure wrap that never quotes AWS's own text (issue #2319). The thrown
- * message is persisted to `deployments/{runId}.jsonl`, and an IAM
- * `AccessDenied` names the caller's assumed-role ARN, so an AWS-authored
- * failure is named by its class plus the `--verbose` pointer: AWS's text
- * goes to `debug` through the masker, and the wrap is stamped
- * `markRedactedCause` so the retry classifiers read the withheld text on the
- * unmasked `cause` chain. An "already exists" is restated
- * ({@link relayedNameCollision}), except from a post-create wiring step's
- * failure ({@link markAuxiliaryFailure}), where "it" would read as this user
- * or group (#3826). A cdkd-authored or transport error, or a
- * non-`Error` throw, keeps its text masked (issue #2177,
- * `wrapMaskedAwsError`, issue #4244).
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call. A method, so `gen-update-wrap-coverage`
- * sees the catch that throws it as a wrap.
+ * build runs twice: keep it side-effect free and pass error as cause. AWS text can name the
+ * caller's ARN, so it goes only to debug.
  */
 export function wrapMaskedError(
   this: IAMUserGroupProvider,
@@ -60,13 +46,6 @@ export function wrapMaskedError(
   return markRedactedCause(build(`${mask(failure.summary)}${relay}`));
 }
 
-/**
- * The cleanup-failure text a partial-create `warn` quotes after `head`, with
- * its closing period (go-to-k/cdkd#2319). An AWS-authored failure is named by
- * its CLASS at warn, since a denied `Delete*` names the caller's assumed-role
- * ARN; AWS's own text goes to `debug` under the same `head`, through `log`'s
- * masker. A cdkd-authored or transport error keeps its text, masked.
- */
 export function cleanupFailureText(
   this: IAMUserGroupProvider,
   head: string,
@@ -79,11 +58,6 @@ export function cleanupFailureText(
   return log.mask(failure.summary);
 }
 
-/**
- * `create()`'s pre-flight for the type at hand, run before a destroy-then-create
- * replacement's delete (go-to-k/cdkd#7627): the same per-type checks the
- * create arms below run first. `AWS::IAM::Group` refuses nothing before a call.
- */
 export function refuseCreate(
   this: IAMUserGroupProvider,
   logicalId: string,
@@ -97,12 +71,7 @@ export function refuseCreate(
   }
 }
 
-/**
- * go-to-k/cdkd#7632: `create()`'s read-then-refuse checks, awaited by a
- * destroy-then-create replacement before its delete: a user's in-stack
- * groups, a membership's group and users, compared. Reads only; a group's
- * create reads nothing before its first write.
- */
+/** Reads only: this runs before a replacement's delete. */
 export async function refuseCreateAfterReads(
   this: IAMUserGroupProvider,
   logicalId: string,
@@ -113,7 +82,6 @@ export async function refuseCreateAfterReads(
   if (resourceType !== 'AWS::IAM::User' && resourceType !== 'AWS::IAM::UserToGroupAddition') {
     return;
   }
-  // The sink `create()` builds, so a relayed failure is masked the same way.
   const log = withDerivedNameMasks(
     this.logger,
     createMaskedLogSinks(this.logger, context?.maskSecrets),
@@ -133,15 +101,8 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
-  // shape), built here and handed to whichever type's arm runs. Every
-  // bag-derived value is masked RAW as well -- user / group names, attached
-  // ARNs, group memberships and inline policy names all come out of the
-  // resolved `properties` bag. Absent context means identity.
-  //
-  // A User / Group name is REWRITTEN from the template value (stack prefix,
-  // charset folding, truncation), so the masker cannot recognise it by
-  // itself: it is added as a needle when the value it came from is a secret.
+  // A user / group name is rewritten from the template value, so mask it as a needle when that
+  // value is a secret.
   const log = withDerivedNameMasks(
     this.logger,
     createMaskedLogSinks(this.logger, context?.maskSecrets),
@@ -172,8 +133,6 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // Issue #2177 -- see `create()`. The recorded name is also paired with the
-  // PREVIOUS value it was derived from.
   const log = withDerivedNameMasks(
     this.logger,
     createMaskedLogSinks(this.logger, context?.maskSecrets),
@@ -184,7 +143,6 @@ export async function update(
       ),
     ]
   );
-  // go-to-k/cdkd#7538: a rollback revert's restored snapshot, for a removed `Path`.
   const replay =
     context?.replayingState === true
       ? { restoredObservedProperties: context.restoredObservedProperties }

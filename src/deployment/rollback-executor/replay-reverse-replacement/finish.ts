@@ -353,8 +353,6 @@ export async function finishReverseReplacement(
   );
   const supersededPolicy = current.updateReplacePolicy;
   const deletesNew = !retained && !deletedNewFirst && !adoptedLiveNewResource;
-  // go-to-k/cdkd#8842: the generation of a name another owner could take
-  // later (an S3 bucket's), as the deploy's deferral records it (#6668).
   const { verifiable, recorded } = deletesNew
     ? await keptCopyIdentity(ctx, op.resourceType, current.physicalId)
     : { verifiable: false, recorded: {} };
@@ -373,14 +371,10 @@ export async function finishReverseReplacement(
   // Only what a later run can delete with the context this one has
   // (`canRecordSuperseded`); a principal's delete reads no inline-policy
   // claim, so a role qualifies. Anything else keeps the in-memory deferral.
-  // A delete sent right away is recorded too (go-to-k/cdkd#8842): one that
-  // fails, or a run killed before it, leaves the copy for the next deploy.
+  // A delete sent right away is recorded too: it can fail, or the run be killed before it.
   const hooks = deferral ?? s.movedIdCleanups;
   const canKeep =
     deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
-  // A bucket whose generation could not be read is kept in AWS where one that
-  // could is, but never recorded: a later delete by its name could not tell it
-  // from another owner's.
   const recordSuperseded = canKeep && verifiable;
   if (recordSuperseded) hooks?.onSuperseded?.(superseded);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
@@ -621,7 +615,6 @@ export async function finishReverseReplacement(
       ),
     });
   };
-  /** The new copy is gone, or a record holds it: its entry goes, with a save. */
   const settle = async (): Promise<void> => {
     if (!recordSuperseded) return;
     hooks?.onSupersededSettled?.(superseded);

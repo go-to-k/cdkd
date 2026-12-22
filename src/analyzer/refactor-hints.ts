@@ -1,14 +1,3 @@
-/**
- * Which removed resources a `cdkd refactor` would keep (go-to-k/cdkd#5203):
- * the hint `cdkd diff` and `cdkd deploy`'s approval prompt append to a
- * DELETE row, as the AWS CDK CLI appends `(moved to ..., run 'cdk refactor')`.
- *
- * Only the cheap structural pass, on rows a diff already holds: a DELETE
- * pairs with a CREATE of the same type, in any stack of the same environment,
- * whose properties are {@link looselyEqual}, when each is the other's ONLY
- * such candidate. No AWS call. A hint is a suggestion: `cdkd refactor`
- * re-checks every pair with its own diff before writing anything.
- */
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState } from '../types/state.js';
 import type { DestructiveChange } from './destructive-changes.js';
@@ -23,65 +12,42 @@ import {
   type RefactorDeleteSide,
 } from './refactor-pairing.js';
 
-/**
- * A CREATE row, with the resources it references that stay in the stack
- * (go-to-k/cdkd#6797): `looselyEqual` cannot compare a `Ref` to one of them.
- */
 export type HintCreateSide = RefactorCreateSide & {
   stayingReferences?: readonly string[];
-  /** The CREATE rows of the same stack it references: renames, or new resources. */
   createdReferences?: readonly string[];
 };
 
-/** A DELETE row, with the logical ids its record's template referenced. */
 export type HintDeleteSide = RefactorDeleteSide & { recordedDependencies?: readonly string[] };
 
-/** One stack's unpaired rows, and the environment it deploys to. */
 export interface RefactorHintStack {
-  /** Keys the result: unique per entry, since one name can deploy to two regions. */
   id: string;
   stackName: string;
-  /** Rows pair only within one environment (account and region). */
   env: string;
   creates: readonly HintCreateSide[];
   deletes: readonly HintDeleteSide[];
 }
 
-/**
- * Could the record be the CREATE renamed? A CREATE referencing a resource that
- * stays in the stack is the record only when the record referenced it too: a
- * subscription or queue policy now aimed at ANOTHER existing queue is a new
- * resource (go-to-k/cdkd#6797), as the AWS CDK CLI's digest, which covers what
- * a resource references, says. A record with no `dependencies` field, or a
- * reference to a resource the diff creates (itself maybe a rename), stays loose.
- */
 function referencesAgree(
   create: HintCreateSide,
   record: HintDeleteSide,
   sameStack: boolean,
   isNew: (logicalId: string) => boolean
 ): boolean {
-  // A reference to a CREATE no record pairs with is a new resource: the pair
-  // is not a rename either (a subscription to a queue created in its place).
   if ((create.createdReferences ?? []).some(isNew)) return false;
   const staying = create.stayingReferences ?? [];
   if (staying.length === 0) return true;
-  // Logical ids name resources per stack: across stacks they cannot be compared.
   if (!sameStack) return false;
   if (record.recordedDependencies === undefined) return true;
   return staying.every((id) => record.recordedDependencies!.includes(id));
 }
 
-/** Where a removed resource reappears. */
 export interface MovedTo {
   stackName: string;
   logicalId: string;
 }
 
-/** stack entry id -> removed logical id -> where it reappears. */
 export type RefactorHints = Map<string, Map<string, MovedTo>>;
 
-/** The unambiguous pairs across `stacks`, keyed by the DELETE row's stack entry and id. */
 export function findRefactorHints(stacks: readonly RefactorHintStack[]): RefactorHints {
   const hints: RefactorHints = new Map();
   for (const env of new Set(stacks.map((s) => s.env))) {
@@ -96,8 +62,6 @@ export function findRefactorHints(stacks: readonly RefactorHintStack[]): Refacto
 
     type Create = (typeof creates)[number];
     type Delete = (typeof deletes)[number];
-    // One pass pairs every CREATE whose references agree, given which CREATEs
-    // are new.
     const pairUp = (isNewIn: (c: Create, logicalId: string) => boolean): Map<Create, Delete> => {
       const matchesOf = new Map<Create, Delete[]>();
       const claims = new Map<Delete, number>();
@@ -118,12 +82,7 @@ export function findRefactorHints(stacks: readonly RefactorHintStack[]): Refacto
       }
       return pairs;
     };
-    // A CREATE left unpaired is new, and stays new: each pass may unpair a
-    // CREATE referencing one (A -> B -> C, C new), so repeat until the new set
-    // stops growing, at most once per CREATE.
     const isNew = new Set<Create>();
-    // A CREATE no record can pair with (not a candidate: an unpairable type,
-    // or one referencing a change) is new from the start.
     const referencesNew = (c: Create, logicalId: string): boolean => {
       const referenced = creates.find(
         (other) => other.stack === c.stack && other.row.logicalId === logicalId
@@ -149,18 +108,11 @@ export function findRefactorHints(stacks: readonly RefactorHintStack[]): Refacto
   return hints;
 }
 
-/** One stack's rows as pairing sides. */
 export interface RefactorSides {
   creates: HintCreateSide[];
   deletes: HintDeleteSide[];
 }
 
-/**
- * The logical ids a record's rollback-orphan entries name: the next deploy
- * settles them, so `cdkd refactor` pairs neither side of one (as
- * `planStackRefactor`). Takes the field's value as read, of any shape: an
- * entry that is not an object with a string `logicalId` names nothing.
- */
 export function rollbackOrphanIds(orphans: unknown): Set<string> {
   return new Set(
     (Array.isArray(orphans) ? (orphans as unknown[]) : [])
@@ -171,18 +123,6 @@ export function rollbackOrphanIds(orphans: unknown): Set<string> {
   );
 }
 
-/**
- * A stack's CREATE and DELETE rows as pairing sides (a DELETE carries the
- * record's properties), leaving out the ids in `exclude`, and every CREATE
- * of `template` that references, directly or not, a resource this diff
- * UPDATEs, or CREATEs with no DELETE row of its type to be a rename of
- * (go-to-k/cdkd#6097): as a `fn.currentVersion` after a code change, or an
- * API Gateway deployment after an added method, that is a new resource, which
- * `cdkd refactor` refuses to pair. The rows here are the diff BEFORE any
- * rename, so the verdict is a hint either way: a referenced CREATE that may be
- * a rename itself is not counted, and an UPDATE a rename would settle is.
- * `cdkd refactor`'s confirming diff decides.
- */
 export function hintSidesOf(
   changes: Iterable<ResourceChange>,
   template: CloudFormationTemplate,
@@ -202,8 +142,6 @@ export function hintSidesOf(
       )
       .map((c) => c.logicalId)
   );
-  // A resource that stays: an UPDATE or NO_CHANGE row, or a record the diff
-  // does not delete (the approval prompt's rows leave NO_CHANGE out).
   const deleted = new Set(rows.filter((c) => c.changeType === 'DELETE').map((c) => c.logicalId));
   const staying = new Set([
     ...rows
@@ -247,7 +185,6 @@ export function hintSidesOf(
   return { creates, deletes };
 }
 
-/** The hint a DELETE row carries, as the AWS CDK CLI words it. */
 export function movedToHint(movedTo: MovedTo): string {
   return (
     ` (moved to ${displayIdent(movedTo.stackName)}.${displayIdent(movedTo.logicalId)}, ` +
@@ -255,14 +192,12 @@ export function movedToHint(movedTo: MovedTo): string {
   );
 }
 
-/** `changes` with each removal's hint attached; the rest unchanged. */
 export function withMovedTo(
   changes: readonly DestructiveChange[],
   hints: ReadonlyMap<string, MovedTo> | undefined
 ): DestructiveChange[] {
   return changes.map((change) => {
-    // go-to-k/cdkd#7235: an old copy shares its id with the live new copy,
-    // which is no removal a refactor keeps.
+    // An old copy shares its id with the live new copy and is not a removal a refactor keeps.
     const movedTo =
       change.impact === 'WILL_DESTROY' && change.oldCopy !== true
         ? hints?.get(change.logicalId)

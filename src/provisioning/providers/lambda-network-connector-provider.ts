@@ -60,49 +60,12 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure, describeAwsStatusReason } from '../../utils/aws-failure-text.js';
 
-/** One poll a second: the connector settles in minutes, and a quick read costs nothing. */
 const POLL_INTERVAL_MS = 1000;
-/** Twenty minutes: measured creates take about 4. */
 const MAX_POLL_ATTEMPTS = 1200;
 
 /**
- * AWS Lambda Network Connector Provider (go-to-k/cdkd#4928)
- *
- * Implements `AWS::Lambda::NetworkConnector` through the dedicated Lambda Core
- * service SDK (`@aws-sdk/client-lambda-core`). A connector is the VPC egress
- * path Lambda Web Functions and MicroVM images share.
- *
- * **Create waits for `ACTIVE` in every mode.** AWS refuses a web function
- * revision naming a connector still `PENDING`, so returning early would only
- * fail the next resource (docs/cli-deploy-waits.md). Measured: about 254 s
- * from the create call; the direct poll notices `ACTIVE` within a second,
- * where Cloud Control reported it about 3 s later and cdkd's backoff on that
- * report added more. The delete settles in about 3 s, against 12.6 s through
- * Cloud Control.
- *
- * **Physical id is the connector ARN** (`primaryIdentifier` =
- * `/properties/Arn`), the id Cloud Control records too.
- *
- * **The create is idempotent.** `CreateNetworkConnector` takes a
- * `ClientToken`, and a resend with the same token returns the same connector
- * (measured). The token is memoised per logical id for the deploy
- * (`acquireIdempotencyToken`), so neither the SDK's retries nor the engine's
- * re-run of a create whose response was lost makes a second one. A connector
- * `Name` is unique per account and region: a create that collides fails with
- * the service's conflict and nothing is adopted.
- *
- * **Tags go through Lambda's tagging API** (`TagResource` / `UntagResource` /
- * `ListTags` on the connector ARN), which is where the Cloud Control handler
- * sends them; Lambda Core has no tagging calls.
- *
- * **`ElasticIpConfiguration` is sent on create and update (#6567).** Measured:
- * `ServiceManaged` can be set in place, and the update takes about 4 minutes;
- * the operator role needs the EC2 Elastic IP permissions, or AWS refuses the
- * call. An update that OMITS the member keeps the live value, so a template
- * that removes it sends `{ Type: 'None' }` instead (see
- * {@link elasticIpForUpdate}). A connector that never had one reads back
- * without the member. One that was reset reads back `{ Type: 'None' }`, so
- * drift treats that the same as absent.
+ * Create waits for `ACTIVE` in every mode: AWS refuses a web function revision naming a `PENDING`
+ * connector.
  */
 export class LambdaNetworkConnectorProvider implements ResourceProvider {
   private client: LambdaCoreClient;
@@ -135,7 +98,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     return MAX_POLL_ATTEMPTS * POLL_INTERVAL_MS;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -145,18 +107,12 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * Every check `create()` makes on the bag before its first AWS call; returns
-   * the `CreateNetworkConnector` request without its `ClientToken`.
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
   ): Omit<CreateNetworkConnectorRequest, 'ClientToken'> {
-    // The CFn schema makes a tag's Value optional (nestedRequired.Tags is
-    // ["Key"]); an omitted Value is sent as '' like the RDS DBProxy providers.
     const tagList = refuseMalformedDesiredTags(
       properties['Tags'],
       resourceType,
@@ -204,9 +160,8 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
   ): Promise<ResourceCreateResult> {
     this.logger.debug(safeMsg`Creating Lambda network connector ${logicalId}`);
     const request = this.createPreflight(logicalId, resourceType, properties, context);
-    // Memoised per logical id for the deploy, so the engine's own retry of a
-    // create whose response was lost resends the SAME token and gets the same
-    // connector back, instead of a new token that collides on the Name.
+    // Memoise the token per logical id: a re-run create must get the same connector, not collide
+    // on the Name.
     const createToken = acquireIdempotencyToken({ scope: 'CreateNetworkConnector', logicalId });
     const input: CreateNetworkConnectorRequest = { ...request, ClientToken: createToken.value };
 
@@ -221,22 +176,15 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
           logicalId
         );
       }
-      // go-to-k/cdkd#5511: reported before the settle wait.
       reportCreatedResource(logicalId, resourceType, createdArn);
       const settled = await this.waitForSettled(createdArn, logicalId, 'create');
       createToken.release();
       return { physicalId: createdArn, attributes: buildAttributes(settled) };
     } catch (error) {
       const thrown = this.wrapError('create', logicalId, resourceType, undefined, error);
-      // A connector that ended in a terminal state is unusable, and a retry
-      // would resend the same token and be handed it back, so the failure is
-      // final for this deploy. It is NOT deleted here: a FAILED connector was
-      // measured to sit in DELETING for over an hour, so the create would
-      // block that long before failing anyway. It is marked for
-      // --revert-failed below, as a Cloud Control create would leave it.
+      // Non-retryable: a retry gets the same failed connector back. Do not delete it here;
+      // `DELETING` can take over an hour.
       if (error instanceof TerminalConnectorStateError) markNonRetryable(thrown);
-      // The connector exists once CreateNetworkConnector returned its ARN;
-      // name it for --revert-failed (go-to-k/cdkd#4583).
       if (createdArn) markCreatedBeforeFailure(thrown, logicalId, resourceType, createdArn);
       throw thrown;
     }
@@ -250,10 +198,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // `Name` is create-only (the committed create-only snapshot), so a change
-    // is a replacement and never reaches here; UpdateNetworkConnector takes no
-    // name either.
-    // go-to-k/cdkd#2613: refuse a wrong-region client before any write.
     assertRegionMatch(
       context?.expectedRegion ? await this.client.config.region() : undefined,
       context?.expectedRegion,
@@ -271,7 +215,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
       DBPROXY_TAGS_WHAT,
       DBPROXY_TAG_OPTIONS
     );
-    // Refused before any write: the block is the whole connector.
     const vpc = this.readVpcEgress(properties, logicalId, resourceType, physicalId);
     const elasticIp = elasticIpForUpdate(
       this.readElasticIp(properties, logicalId, resourceType, physicalId, context),
@@ -285,10 +228,8 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
       physicalId,
       context
     );
-    // UpdateNetworkConnector has no way to say "no role": an omitted
-    // OperatorRole is simply not sent, so a template that drops it would deploy
-    // "successfully" with the old role still attached. Refused on the template
-    // path; a state-borne bag leaves the live role as it is.
+    // An omitted OperatorRole is not sent, so AWS keeps the old role; refuse its removal on the
+    // template path.
     if (
       typeof previousProperties['OperatorRole'] === 'string' &&
       properties['OperatorRole'] === undefined &&
@@ -309,8 +250,7 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
         JSON.stringify(properties['Configuration']) !==
           JSON.stringify(previousProperties['Configuration']) ||
         properties['OperatorRole'] !== previousProperties['OperatorRole'];
-      // Tags first, before a configuration update puts the connector in
-      // InProgress (the MicroVM image provider's order).
+      // Write tags first: a configuration update puts the connector in InProgress.
       await this.reconcileTags(
         physicalId,
         resourceType,
@@ -388,11 +328,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     return buildAttributes(resp)[attributeName];
   }
 
-  /**
-   * Adopt an existing connector: the `--resource` override (an ARN or a name,
-   * both of which `GetNetworkConnector` takes), else the template's `Name`.
-   * A connector with a generated name is found only by override.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const props = input.properties ?? {};
     const identifier =
@@ -410,7 +345,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     }
   }
 
-  /** go-to-k/cdkd#7977: whether no connector has the ARN `physicalId` (a deleting one is still there). */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -429,12 +363,10 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return NETWORK_CONNECTOR_READBACK_KEYS;
   }
 
-  /** Read the live connector for `cdkd drift`, in the CFn shape. */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -479,7 +411,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     try {
       tags = await this.lambda.send(new ListTagsCommand({ Resource: physicalId }));
     } catch (error) {
-      // The connector vanished between the two reads.
       if (error instanceof LambdaResourceNotFoundException) return RESOURCE_NOT_FOUND;
       throw error;
     }
@@ -487,7 +418,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     return result;
   }
 
-  /** The list members AWS may return in any order. */
   getDriftUnorderedPaths(): string[] {
     return [
       'Configuration.VpcEgressConfiguration.SubnetIds',
@@ -497,12 +427,8 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
   }
 
   /**
-   * A connector reset to `{ Type: 'None' }` reads back with it, while one that
-   * never had the member reads back without it (measured): the two are the
-   * same live state. A `None` is dropped only when the OTHER side lacks the
-   * member, so a declared `None` against a live `ServiceManaged` still drifts
-   * (a dropped baseline `None` would leave nothing for a baseline-key walk to
-   * compare).
+   * A reset connector reads back `{ Type: 'None' }`, a never-set one omits it: drop `None` only
+   * when the other side lacks the member.
    */
   async canonicalizeDriftPair(
     _resourceType: string,
@@ -516,13 +442,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     return { baseline, aws };
   }
 
-  // -- helpers -------------------------------------------------------------
-
-  /**
-   * `Configuration.VpcEgressConfiguration`'s members, validated. The block
-   * is required by the schema, so a missing or malformed block is refused on
-   * every path: it is the whole connector, and no default is safe.
-   */
   private readVpcEgress(
     properties: Record<string, unknown>,
     logicalId: string,
@@ -563,12 +482,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     };
   }
 
-  /**
-   * `Configuration.VpcEgressConfiguration.ElasticIpConfiguration`, or
-   * `undefined` when absent. A declared value that is not an object whose
-   * `Type` is `None` or `ServiceManaged` is refused on a template path, and
-   * omitted with a warning on a state-borne bag, like {@link readOperatorRole}.
-   */
   private readElasticIp(
     properties: Record<string, unknown>,
     logicalId: string,
@@ -578,8 +491,8 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
   ): ElasticIpConfiguration | undefined {
     const eip = declaredElasticIp(properties);
     if (eip === undefined) return undefined;
-    // An unknown Type is refused here too: on an update the tags are written
-    // before the configuration call, so AWS's own refusal would land after them.
+    // Refuse an unknown Type here: update() writes tags before AWS would reject the configuration
+    // call.
     if (
       isPlainRecord(eip) &&
       typeof eip['Type'] === 'string' &&
@@ -602,11 +515,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     throw new ProvisioningError(message, resourceType, logicalId, physicalId);
   }
 
-  /**
-   * `OperatorRole`, or `undefined` when absent. A declared non-string is
-   * refused on a template path (sending none would leave the connector without
-   * the role the template names) and omitted with a warning on a state-borne bag.
-   */
   private readOperatorRole(
     properties: Record<string, unknown>,
     logicalId: string,
@@ -650,10 +558,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Poll until the connector is `ACTIVE` with no update in progress. `FAILED`
-   * (create) or a `Failed` last update is terminal and names AWS's reason.
-   */
   private async waitForSettled(
     arn: string,
     logicalId: string,
@@ -661,9 +565,6 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
   ): Promise<GetNetworkConnectorResponse> {
     for (let attempt = 1; attempt <= MAX_POLL_ATTEMPTS; attempt++) {
       const resp = await this.client.send(new GetNetworkConnectorCommand({ Identifier: arn }));
-      // None of these can turn ACTIVE again: fail now with AWS's reason rather
-      // than at the 20-minute cap. DELETING / DELETE_FAILED mean the connector
-      // was deleted out of band; INACTIVE is not ACTIVE either.
       if (
         resp.State === 'FAILED' ||
         resp.State === 'DELETING' ||
@@ -716,15 +617,7 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * A wait's terminal-state error naming AWS's status reason (issue #2319).
-   * The reason is AWS-worded and the thrown text is persisted to
-   * `deployments/{runId}.jsonl`, so the message carries the reason's machine
-   * code plus the `--verbose` pointer; AWS's text goes to `debug` and rides on
-   * a `cause` stamped `markRedactedCause`, so the retry classifiers still read
-   * it. With no reason text, `describeAwsStatusReason` names the code
-   * (go-to-k/cdkd#8094), or `no reason given`, unredacted.
-   */
+  /** Thrown text is persisted: AWS's reason goes only to debug and the `markRedactedCause` cause. */
   private wrapStatusReasonError(
     prefix: string,
     reason: { code?: string | undefined; message?: string | undefined },
@@ -739,14 +632,8 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
   }
 
   /**
-   * The `ProvisioningError` a failed operation throws (issue #2319). Its
-   * message is persisted to `deployments/{runId}.jsonl`, and an AWS
-   * `AccessDeniedException` names the caller's assumed-role ARN, so an
-   * AWS-authored failure is named by its class plus the `--verbose` pointer:
-   * AWS's own text goes to `debug`, the original error stays the `cause`, and
-   * the wrap is stamped `markRedactedCause` so the retry classifiers read the
-   * withheld text on that chain. An "already exists" is restated
-   * ({@link relayedNameCollision}). cdkd-authored text passes through.
+   * Thrown messages are persisted: AWS text (may name the caller's role ARN) goes to debug and
+   * stays on the redacted `cause`, never in the message.
    */
   private wrapError(
     operation: string,
@@ -774,10 +661,8 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
 
 const ELASTIC_IP_KEY = 'ElasticIpConfiguration';
 
-/** The `Type` values `ElasticIpType` admits; anything else AWS refuses. */
 const ELASTIC_IP_TYPES: ReadonlySet<string> = new Set<ElasticIpType>(['None', 'ServiceManaged']);
 
-/** The declared `ElasticIpConfiguration`, or `undefined` when the template omits it. */
 function declaredElasticIp(properties: Record<string, unknown>): unknown {
   const config = properties['Configuration'];
   const vpc = isPlainRecord(config) ? config['VpcEgressConfiguration'] : undefined;
@@ -788,26 +673,19 @@ function isNoneElasticIp(value: unknown): boolean {
   return isPlainRecord(value) && value['Type'] === 'None';
 }
 
-/** `properties` without `ElasticIpConfiguration`, copied, the input untouched. */
 function withoutElasticIp(properties: Record<string, unknown>): Record<string, unknown> {
   const config = properties['Configuration'] as Record<string, unknown>;
   const vpc = config['VpcEgressConfiguration'] as Record<string, unknown>;
   const { [ELASTIC_IP_KEY]: _dropped, ...rest } = vpc;
-  // Computed keys: a named member in a spread-and-patch literal reads to
-  // gen-nested-key-coverage as a whole-blob hand-off of that path.
+  // Keep the computed keys: a named key in this spread reads to gen-nested-key-coverage as a
+  // whole-blob hand-off.
   const [configKey, vpcKey] = ['Configuration', 'VpcEgressConfiguration'];
   return { ...properties, [configKey]: { ...config, [vpcKey]: rest } };
 }
 
 /**
- * The `ElasticIpConfiguration` an update sends. `fromDesired` is the validated
- * desired value. When the template omits the member but the previous record
- * declared a value other than `None`, the update sends `{ Type: 'None' }`:
- * measured, an `UpdateNetworkConnector` that omits the member keeps the live
- * `ServiceManaged` value ("No configuration changes detected"), so a template
- * removal would otherwise do nothing. A desired value that was declared but
- * omitted as unusable (a state-borne bag) sends nothing, which leaves the live
- * value as it is.
+ * An update omitting ElasticIpConfiguration keeps the live value, so removing it must send `{
+ * Type: 'None' }`.
  */
 function elasticIpForUpdate(
   fromDesired: ElasticIpConfiguration | undefined,
@@ -821,10 +699,8 @@ function elasticIpForUpdate(
   return { Type: 'None' };
 }
 
-/** A wait ended in a state the connector cannot leave for ACTIVE. */
 class TerminalConnectorStateError extends Error {}
 
-/** The validated members of `Configuration.VpcEgressConfiguration`; absent stays `undefined`. */
 interface VpcEgressParts {
   SubnetIds: string[] | undefined;
   SecurityGroupIds: string[] | undefined;
@@ -837,17 +713,14 @@ function buildAttributes(resp: GetNetworkConnectorResponse): Record<string, unkn
     Arn: resp.Arn,
     State: resp.State,
     LatestVersionArn: resp.LatestVersionArn,
-    // Measured: GetNetworkConnector returns LatestVersionArn but no
-    // LatestVersion, so the number is read off the ARN's `:<version>` suffix.
+    // GetNetworkConnector returns LatestVersionArn but no LatestVersion.
     LatestVersion: resp.LatestVersion ?? versionOfArn(resp.LatestVersionArn),
   });
 }
 
-/** The version number a qualified connector ARN ends with, or `undefined`. */
 function versionOfArn(arn: string | undefined): number | undefined {
   const match = arn === undefined ? null : /:network-connector:[^:]+:(\d+)$/.exec(arn);
   return match ? Number(match[1]) : undefined;
 }
 
-/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
 const NETWORK_CONNECTOR_READBACK_KEYS = ['Configuration', 'Name', 'OperatorRole', 'Tags'] as const;

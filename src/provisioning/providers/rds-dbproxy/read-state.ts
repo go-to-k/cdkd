@@ -20,12 +20,6 @@ export async function getAttribute(
   _resourceType: string,
   attributeName: string
 ): Promise<unknown> {
-  // ENCODED, not separated (go-to-k/cdkd#3496). A PRINTABLE separator here,
-  // and both halves are unchecked: `physicalId` comes from a state record
-  // that `parseStateBody` casts, and `attributeName` is template text. The
-  // cache is read BEFORE the attribute switch below, so a hit answers
-  // whatever was asked -- one AWS::RDS::DBProxy's attribute served for
-  // another's `Fn::GetAtt`.
   const cacheKey = injectiveKey(physicalId, attributeName);
   const cached = this.attributeCache.get(cacheKey);
   if (cached !== undefined) return cached;
@@ -66,18 +60,9 @@ export async function importImpl(
     return this.buildImportResult(explicit);
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // `DescribeStackResources` or the template's physical-name property; a
-  // DB proxy reaching here needs an explicit `--resource` override.
   return null;
 }
 
-/**
- * Reads the AWS-current configuration. Drift comparator uses this as the
- * authoritative snapshot for resources written under schema v3+.
- */
 export async function readCurrentState(
   this: RDSDBProxyProvider,
   physicalId: string
@@ -123,12 +108,8 @@ export async function readCurrentState(
     RequireTLS: p.RequireTLS ?? false,
     IdleClientTimeout: p.IdleClientTimeout,
     DebugLogging: p.DebugLogging ?? false,
-    // Each member AWS does not report is OMITTED, never set to `undefined`
-    // (go-to-k/cdkd#5723). The baseline is persisted as JSON, which drops an
-    // `undefined` member, while the drift comparator's array-element walk
-    // counts own keys: a secrets-auth proxy (no `Description` / `UserName`)
-    // reported phantom `Auth` drift on a fresh deploy, and `--accept` could
-    // not converge it.
+    // Omit unreported members, never set undefined: JSON drops them and the array drift comparison
+    // then reports phantom Auth drift.
     Auth: (p.Auth ?? []).map((a) => ({
       ...(a.Description !== undefined && { Description: a.Description }),
       ...(a.UserName !== undefined && { UserName: a.UserName }),
@@ -139,9 +120,6 @@ export async function readCurrentState(
         ClientPasswordAuthType: a.ClientPasswordAuthType,
       }),
     })),
-    // Omitted when AWS reports none: the drift comparator ignores a key
-    // state does not hold, and a proxy created without the property records
-    // none (go-to-k/cdkd#2762).
     ...(p.DefaultAuthScheme !== undefined && { DefaultAuthScheme: p.DefaultAuthScheme }),
     ...(p.EndpointNetworkType !== undefined && { EndpointNetworkType: p.EndpointNetworkType }),
     ...(p.TargetConnectionNetworkType !== undefined && {
@@ -149,9 +127,6 @@ export async function readCurrentState(
     }),
   };
 
-  // Tags via ListTagsForResource. Only a proxy gone between the calls keeps
-  // the `[]`; any other failure throws, so `cdkd drift` reports the proxy not
-  // compared rather than "has no tags" (go-to-k/cdkd#6759).
   if (p.DBProxyArn) {
     try {
       const tagResp = await client.send(
@@ -176,17 +151,11 @@ export async function buildImportResult(
   this: RDSDBProxyProvider,
   physicalId: string
 ): Promise<ResourceImportResult> {
-  // Recover attributes via DescribeDBProxies so the imported resource
-  // gets the same shape a fresh create() would produce.
   try {
     const describe = await this.getClient().send(
       new DescribeDBProxiesCommand({ DBProxyName: physicalId })
     );
     const proxy = describe.DBProxies?.[0];
-    // Only include keys the read-back actually resolved. Persisting `''`
-    // is worse than omitting: the intrinsic resolver treats any
-    // non-undefined flat attribute as a hit, so an empty string shadows
-    // constructAttribute's fallback and Fn::GetAtt resolves to ''.
     return {
       physicalId,
       attributes: {
@@ -196,8 +165,6 @@ export async function buildImportResult(
       },
     };
   } catch {
-    // Describe failed — we know nothing about the attributes. Return an
-    // empty map rather than a set of empty-string placeholders.
     return { physicalId, attributes: {} };
   }
 }

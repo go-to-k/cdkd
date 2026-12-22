@@ -16,36 +16,8 @@ import { STATE_REGION_DIVERGED } from '../../../state/malformed-resources-bag.js
 import { backendErrorText, safe, safeStack } from './render.js';
 
 /**
- * Refuse a rollback over a record whose body `region` disagreed with the key it
- * was read from, while it still lists resources (go-to-k/cdkd#3370) — the
- * rollback half of `refuseDivergentRecordRegionForDestroy` (go-to-k/cdkd#3328).
- *
- * The replay acts in the KEY's region (`RollbackExecutorContext.region`) and
- * reads a `*NotFound` delete as "already gone", exactly as the destroy does: if
- * the record's own region is the honest half, a rolled-back CREATE's delete
- * comes back not-found, the replay drops the row and saves, and the resource is
- * left live in the other region with nothing naming it.
- *
- * ONE refusal for the whole command rather than one per replay arm, because the
- * trigger already partitions the arms exactly. Every arm that calls AWS — the
- * CREATE delete, the in-place `revert`, BOTH reverse-replacement arms (whose
- * re-CREATE writes as well as deletes), and `--revert-failed`'s delete and
- * forced update — requires a CURRENT state row for the op's logical id
- * (`classifyRollbackOp` / `classifyFailedOp`), except the delete of a proven
- * failed-CREATE orphan (go-to-k/cdkd#1710), which has no row, is replayed with
- * or without `--revert-failed` (go-to-k/cdkd#4584), and is counted in
- * `provenOrphans`; a completed DELETE is `unrecoverable-delete` and
- * calls nothing. So a record listing no resources, under a journal with no
- * proven orphan to delete, can replay nothing against AWS, and is let through
- * for the reason the destroy gives: it is the recovery path, not the hazard.
- * Anything else can reach an arm that calls AWS, so every arm is refused.
- *
- * Its own message rather than the destroy's builder, whose opening, consequence
- * and remedy all speak about a DESTROY. This one offers no command at all — the
- * remedy is a repair — so it needs none of that builder's exact-rendering gate,
- * and it names the stack the way every other message in this file does. The
- * body's value is withheld and its KIND printed, the rule `getState`'s warn
- * takes: a region a record supplies is the misdirection channel.
+ * Refuse all arms unless the record lists no resources and no proven orphan exists: NotFound in
+ * the wrong region reads as gone and orphans live resources.
  */
 export function refuseDivergentRecordRegionForRollback(
   state: StackState,
@@ -55,9 +27,6 @@ export function refuseDivergentRecordRegionForRollback(
   provenOrphans: number
 ): void {
   if (divergentBodyRegion === undefined) return;
-  // FAIL CLOSED on a bag this cannot count, as the destroy sibling does.
-  // Unreachable from the call site (`refuseMalformedState` refused such a bag
-  // first), and kept so a reorder cannot read "unknown" as "zero".
   const resourceCount = isReadableBag(state.resources)
     ? Object.keys(state.resources).length
     : undefined;
@@ -71,10 +40,6 @@ export function refuseDivergentRecordRegionForRollback(
           `whose resource the rollback would delete`;
   throw markNonRetryable(
     new CdkdError(
-      // The stack and region are NAMED only when plain, described otherwise:
-      // this block ends in a `--verbose` remedy, and a block that displays an
-      // untrusted value carries no pasteable command (go-to-k/cdkd#3950's S1
-      // rule; under zsh a `$( )` name runs when the sentence is pasted).
       `cdkd will not roll back ${plainOrDescribed(stackName, 'stack name')} ` +
         `(${plainOrDescribed(keyRegion, 'region')}): the state record ` +
         `read from that region's key carries a 'region' of its own ` +
@@ -96,14 +61,6 @@ export function refuseDivergentRecordRegionForRollback(
   );
 }
 
-/**
- * Why the retry SAVE declined to write over a record that was rewritten mid-run
- * with a divergent body region (go-to-k/cdkd#3370) — rendered in that save's
- * warn and again in the run's partial-failure exit. Names no stack — both are
- * about the current run's stack already — and
- * prints the value's KIND only, for the reason
- * {@link refuseDivergentRecordRegionForRollback} gives.
- */
 export function divergedDuringRollbackMessage(divergentBodyRegion: unknown): string {
   return (
     `the state record was rewritten during this rollback, and the rewrite carries a 'region' ` +
@@ -112,14 +69,6 @@ export function divergedDuringRollbackMessage(divergentBodyRegion: unknown): str
   );
 }
 
-/**
- * A `cdkd rollback` save whose retry declined to overwrite the record
- * (go-to-k/cdkd#7523: not this run's own write): warn, and return what the
- * run's partial-failure exit names. A rewrite carrying a divergent body region
- * (go-to-k/cdkd#3370) gets its own text: the generic "re-run to reconcile"
- * would send the operator straight into the start-of-run refusal, which holds
- * until the record's region field is repaired.
- */
 export async function declineRefusedRewrite(
   stateBackend: Pick<S3StateBackend, 'getState'>,
   stackName: string,
@@ -149,22 +98,8 @@ export async function declineRefusedRewrite(
 }
 
 /**
- * Judge a nested child's `nested-pending-parent` records (issue #3754) before
- * anything is shown or written. Returns how many are ORPHANS to discard after
- * the confirmation; THROWS when one may still be needed.
- *
- * - A record whose run the direct parent's journal still holds is LIVE: only a
- *   rollback of the top-level stack may replay it, so the command refuses.
- * - The parent's journal being UNREADABLE (a throttle, a newer journal version,
- *   a malformed body) is not "no journal": the record cannot be judged, so the
- *   command refuses rather than discard one the parent will need.
- * - An in-flight top-level deploy writes its journal only when it fails, so its
- *   run is invisible while it runs; a LIVE lock on the top-level stack refuses
- *   too. (Its child deploys and reverts take this child's lock, which this
- *   command holds, so no new record can land while it runs.)
- * - Everything else — including a record with no run id, which no parent run
- *   can select — is an orphan: its parent run settled without dropping it,
- *   crashed before writing a journal, or the drop failed.
+ * Never discard if the parent journal is unreadable or the top-level lock is live: an in-flight
+ * deploy writes its journal only on failure.
  */
 export async function judgeNestedPendingRecords(
   setup: {

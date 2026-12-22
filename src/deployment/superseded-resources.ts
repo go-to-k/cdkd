@@ -356,13 +356,8 @@ export function removeSuperseded(
 }
 
 /**
- * Forget every entry of `host` a record of `resources` holds again
- * ({@link isSupersededHeldBySameType}). For good (go-to-k/cdkd#8842): the
- * copy is the stack's own from here on, so whatever lets it go next deletes it
- * or leaves it in AWS on purpose. An entry only HIDDEN while the record holds
- * it comes back once the record moves on, and the next deploy deletes whatever
- * took that name since. Every writer that removes a record, or points it at
- * another resource, calls this first.
+ * Every writer that removes a record, or points it at another resource, calls this first: an entry
+ * only hidden while a record holds it comes back, and a deploy then deletes whatever took the name.
  */
 export function dropHeldSuperseded(
   host: Pick<StackState, 'supersededResources'>,
@@ -373,10 +368,6 @@ export function dropHeldSuperseded(
   }
 }
 
-/**
- * The records a rollback replays over, copied from `state`, whose held entries
- * go first ({@link dropHeldSuperseded}): the replay moves those records.
- */
 export function recordsToReplay(
   state: Pick<StackState, 'resources' | 'supersededResources'>
 ): Record<string, ResourceState> {
@@ -397,9 +388,7 @@ export function recordsToReplay(
  * state must leave the old field out (`withoutSuperseded`), or an empty
  * answer keeps what the rollback took back.
  *
- * MUTATES `base` and `pending` (go-to-k/cdkd#8842): such an entry leaves both
- * for good ({@link dropHeldSuperseded}), since every later save of the same run
- * starts from them again.
+ * MUTATES `base` and `pending`: every later save of the same run starts from them again.
  */
 export function supersededAfterRollback(
   base: Pick<StackState, 'supersededResources'>,
@@ -407,8 +396,7 @@ export function supersededAfterRollback(
   resources: Record<string, ResourceState>
 ): Pick<StackState, 'supersededResources'> {
   dropHeldSuperseded(base, resources);
-  // Its own recordings too: an older segment can take back the very name a
-  // newer one's failed delete recorded.
+  // An older segment can take back the very name a newer one's failed delete recorded.
   dropHeldSuperseded(pending, resources);
   const added = Array.isArray(pending.supersededResources) ? pending.supersededResources : [];
   const own = ownNotPending(base, added);

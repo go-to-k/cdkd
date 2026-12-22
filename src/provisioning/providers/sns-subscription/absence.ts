@@ -1,20 +1,14 @@
-/**
- * go-to-k/cdkd#7977: `SNSSubscriptionProvider.readResourceAbsence`, here for
- * the provider file's size cap.
- */
 import { GetSubscriptionAttributesCommand, type SNSClient } from '@aws-sdk/client-sns';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
 import { arnInRegion } from '../orphan-absence-ids.js';
 
 /**
- * A subscription ARN as `Subscribe` mints it: `<topic>:<uuid>`. Neither the
- * `PendingConfirmation` placeholder nor create's `<topicArn>:<logicalId>`
- * fallback (a logical id has no `-`) names a subscription, so neither is read.
+ * Must not match the `PendingConfirmation` placeholder or create's `<topicArn>:<logicalId>`
+ * fallback.
  */
 const SUBSCRIPTION_ARN_REST =
   /^[\w.-]+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Whether no subscription is at the ARN `physicalId` (`GetSubscriptionAttributes` NotFound). */
 export async function readSubscriptionAbsence(
   client: SNSClient,
   physicalId: string,

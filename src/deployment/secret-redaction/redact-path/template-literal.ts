@@ -9,31 +9,8 @@ import { hasPlainPrototype } from './json-equality.js';
 import { isCarriedSubFloorText } from '../nested-stack/parameter-tables.js';
 
 /**
- * Is `bag` the TEMPLATE's own plain literal, byte for byte (go-to-k/cdkd#6303)?
- *
- * Such a leaf took nothing from a resolution: the resolver returns a literal
- * string as it is, so no secret was substituted into it. A recorded plaintext
- * found inside it is a COINCIDENCE — the generated username `postgres` inside
- * `Engine: aurora-postgresql` — and the value scan rewrote it into
- * `aurora-{{resolve:...}}ql`, which the next deploy read as a create-only
- * change and planned to REPLACE the cluster. So is one EQUAL to it
- * (go-to-k/cdkd#7037): `Engine: postgres` beside that username was persisted
- * as the username's reference. Keeping it discloses nothing: the text is in
- * the synthesized template, while the reference told a state reader that the
- * username IS that text.
- *
- * One refusal keeps the scan where it still protects something: **a STATE
- * source** ({@link PathSourceRules.sourceIsTemplate} unset). Its plain leaf may
- * be a plaintext an older cdkd persisted, which the scan repairs in the copy it
- * writes (the derived-needle arm's pinned shapes). A STATE walk therefore still
- * spells such a literal as the reference; the next template walk, and the
- * deploy's comparison (`compare-record.ts`), render it back.
- *
- * `!isDynamicReferenceString(source)` cannot be reached false today: a source
- * holding `{{resolve:` takes `redactByPath`'s reference arms first. It stays as
- * the stated precondition, an equivalent mutant at the one call site. The
- * containment post-pass (`flattenEmbeddedNoEchoLeaves`) still runs over the
- * result, so a literal containing a fresh `NoEcho` value is masked whole.
+ * TEMPLATE sources only: a STATE source's plain leaf may be a plaintext an older cdkd persisted,
+ * which the scan must repair.
  */
 export function isSourcePlainLiteral(
   bag: unknown,
@@ -48,13 +25,6 @@ export function isSourcePlainLiteral(
   );
 }
 
-/**
- * `[expression, plaintext]` for every recorded secret whose expression is a
- * WHOLE `{{resolve:...}}` token: the pairs that turn a leaf the pre-#6303 value
- * scan rewrote back into the text it was written for. A mask-only entry has no
- * expression and is left out, so a leaf holding `***` is never "repaired" (the
- * `SECRET_MASK` test is implied by the token test; it states the reason).
- */
 export function secretRerenderPairs(
   secrets: RecordedSecretValues
 ): Array<readonly [string, string]> {
@@ -68,29 +38,8 @@ export function secretRerenderPairs(
 }
 
 /**
- * The source's plain literal, when `bag` is what the pre-go-to-k/cdkd#6303
- * value scan persisted for it: `bag` embeds a reference the plain `source`
- * does not, and spelling each secret expression back as its plaintext gives
- * `source` exactly. `undefined` on anything else.
- *
- * Returning the source adds no plaintext: a TEMPLATE source's literal is public
- * text, and a STATE source's (scrub's observed walk) is text the same record
- * already holds at this position. The equality is the proof that the reference was the
- * whole difference, so a literal the template has since EDITED (`aurora-mysql`)
- * is left to the walk. It proves the spelling, not the deployed GENERATION: a
- * secret rotated since that deploy, with the template now hard-coding the NEW
- * value, also renders equal — and a pre-fix walk answered that case with no
- * send as well. A literal EQUAL to a recorded plaintext is what the
- * pre-go-to-k/cdkd#7037 walk spelled as one whole token, and takes it too, but
- * only from a TEMPLATE source: a STATE source's plain leaf equal to a recorded
- * plaintext may be a secret an older cdkd persisted in plaintext, and copying
- * it onto this leaf would spread it into a second field.
- *
- * Accepted: whether a record's token becomes the literal says whether the
- * secret equals that template text (one bit, and only for a token the template
- * now spells as that literal). The next deploy persists the literal whatever
- * the secret holds, so the bit lasts until then; a pre-#7037 record's token
- * already said the same thing, since the old walk wrote it only on equality.
+ * A leaf equal to a plaintext is restored from a TEMPLATE source only: from STATE it could copy a
+ * secret into a second field.
  */
 export function rerenderedSourceLiteral(
   bag: unknown,
@@ -108,20 +57,6 @@ export function rerenderedSourceLiteral(
   return rendered === source ? source : undefined;
 }
 
-/**
- * `redacted` with every leaf put back where the RAW leaf is the template's own
- * plain literal (go-to-k/cdkd#6303), for a walk whose source is not the
- * template: `cdkd scrub`'s `observedProperties` walk, sourced from the record
- * it repositioned. `template` is the template, so a leaf EQUAL to a recorded
- * plaintext is put back too, and so is a raw leaf that
- * {@link rerenderedSourceLiteral} renders to the template literal
- * (go-to-k/cdkd#7037); the result is always the template's own text. One the
- * walk masked whole (a containment needle inside it) stays as redacted. The `{{resolve:` test is an equivalent
- * mutant (a template leaf holding one is answered by the reference arms) kept
- * as the stated precondition. Positions pair by key, and by index for an array of equal length;
- * a mismatch keeps the redacted leaf. Returns `redacted` by identity when
- * nothing is kept, and never writes into an input.
- */
 export function keepTemplateLiteralLeaves(
   redacted: unknown,
   raw: unknown,
@@ -131,9 +66,6 @@ export function keepTemplateLiteralLeaves(
   if (typeof raw === 'string') {
     if (redacted === SECRET_MASK) return redacted;
     if (raw === template && !isDynamicReferenceString(raw)) return raw;
-    // The leaf a pre-fix walk wrote for that literal, rendering back to it
-    // exactly (go-to-k/cdkd#7037: the whole-token `{{resolve:...}}` an
-    // `Engine: postgres` beside the username `postgres` was persisted as).
     return rerenderedSourceLiteral(raw, template, secrets, TEMPLATE_SOURCE) ?? redacted;
   }
   if (Array.isArray(raw)) {
@@ -154,7 +86,6 @@ export function keepTemplateLiteralLeaves(
     if (!Object.hasOwn(raw, key) || !Object.hasOwn(template, key)) continue;
     const kept = keepTemplateLiteralLeaves(redacted[key], raw[key], template[key], secrets);
     if (kept === redacted[key]) continue;
-    // A spread copies an own `__proto__` key as DATA.
     out ??= { ...redacted };
     out[key] = kept;
   }
@@ -162,26 +93,8 @@ export function keepTemplateLiteralLeaves(
 }
 
 /**
- * The list half of {@link isSourcePlainLiteral} (go-to-k/cdkd#7291), for a
- * walk that may not pair a list by position (`descendArrays` unset: an AWS
- * readback may reorder it) against a TEMPLATE source. A bag element EQUAL to
- * an element of the source list is that template text, so it is kept as
- * written rather than value-scanned, which spliced a coinciding secret's
- * reference into it (`head-<username>-tail` beside a sibling reading the
- * username).
- *
- * Never an element holding a string EQUAL to a recorded secret (a map key, or
- * a short secret carried down a nested stack): unlike the scalar arm, a list
- * position cannot say which copy was the literal, and `cdkd scrub` walks a
- * STATE record whose equal leaf may be a plaintext an older cdkd stored. Each
- * source element answers ONE bag element, first come, so the record spells no
- * more literal than the template does. What it
- * keeps is the template's own text, so it discloses nothing; the containment
- * post-pass still masks a kept element holding a fresh `NoEcho` value. A
- * source element holding an intrinsic or a reference never equals what a
- * readback holds, and if it did, the kept text would still be the template's.
- * `undefined` when the walk pairs positionally or its source is not the
- * template: nothing to keep.
+ * Never keep an element holding a string equal to a recorded secret (it may be stored plaintext);
+ * each source element answers only one bag element.
  */
 export function templateLiteralElementKeeper(
   source: readonly unknown[],
@@ -209,7 +122,6 @@ export function templateLiteralElementKeeper(
 
 const MAX_CANONICAL_DEPTH = 32;
 
-/** Does `value` hold, at any depth, a string `test` answers? `true` past the depth cap. */
 function holdsString(value: unknown, test: (text: string) => boolean, depth: number): boolean {
   if (depth > MAX_CANONICAL_DEPTH) return true;
   if (typeof value === 'string') return test(value);
@@ -220,11 +132,6 @@ function holdsString(value: unknown, test: (text: string) => boolean, depth: num
   return false;
 }
 
-/**
- * A canonical spelling of a JSON value (strings, finite numbers, booleans,
- * `null`, lists and plain objects of them), keys sorted so a readback's key
- * order does not matter; `undefined` for anything else.
- */
 function canonicalJsonKey(value: unknown, depth: number): string | undefined {
   if (depth > MAX_CANONICAL_DEPTH) return undefined;
   if (typeof value === 'string' || value === null || typeof value === 'boolean') {
@@ -250,7 +157,6 @@ function canonicalJsonKey(value: unknown, depth: number): string | undefined {
   return `{${parts.join(',')}}`;
 }
 
-/** What {@link keepTemplateLiteralLeaves} tells {@link rerenderedSourceLiteral}: its source is the template. */
 const TEMPLATE_SOURCE: PathSourceRules = {
   descendArrays: false,
   trustAnyExpression: false,

@@ -1,10 +1,3 @@
-/**
- * Pieces of the completed-op replay split out of `replay-completed.ts` to keep
- * it under the file-size cap: what a late failed-op re-create reports back
- * (go-to-k/cdkd#7725), the debug marker for a record an earlier replay put back
- * (go-to-k/cdkd#7746), and the settle of a revert AWS refused for good
- * (go-to-k/cdkd#7747).
- */
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
@@ -22,11 +15,8 @@ import { RETRYABLE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/patterns.j
 import { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/dependent-release.js';
 import type { CompletedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
-/** What a {@link replayRollbackUnbound} `lateFailedOps.run` reports back. */
 export interface LateFailedOpsRun {
-  /** Stopped by Ctrl-C: the replay stops too. */
   interrupted: boolean;
-  /** The re-creates that moved an id (noted in the shared moves map). */
   movedUpstreams: readonly string[];
 }
 
@@ -34,12 +24,6 @@ export function stringDependencies(deps: unknown): string[] {
   return Array.isArray(deps) ? deps.filter((d): d is string => typeof d === 'string') : [];
 }
 
-/**
- * go-to-k/cdkd#7746: a debug line when the replay reads a record an earlier
- * replay put back (a newer segment's, or a re-run's) as this op's copy, its
- * new one re-created or its old one with moved ids, where the op as journaled
- * reads a later attempt's.
- */
 export function noteEarlierReplayCopy(
   op: CompletedOperation,
   action: string,
@@ -63,14 +47,8 @@ export function noteEarlierReplayCopy(
 }
 
 /**
- * go-to-k/cdkd#7747: settle an in-place revert AWS refused for good because
- * its old configuration names a copy lost before the deploy. Only after the
- * revert was SENT and refused non-retryably (not found / invalid), and only
- * when the old properties (as the replay sent them, moved ids applied) hold,
- * where the current record holds a dependency's live id, another id that no
- * record holds any more. Every re-run would repeat that refusal, so it is
- * reported once as unrecoverable (a recorded skip, never a failure): the resource stays as the deploy left it, and what it uses
- * is kept for it. `cdkd deploy` re-converges both.
+ * Only after the revert was sent and refused non-retryably; a skip, not a failure, since every
+ * re-run would repeat it.
  */
 export function settleLostCopyRevert(
   op: CompletedOperation,
@@ -79,7 +57,6 @@ export function settleLostCopyRevert(
   replayed: CompletedOperation,
   stateResources: Record<string, ResourceState>,
   scope: { ctx: RollbackExecutorContext; stackName: string; result: RollbackReplayResult },
-  /** The segment's ops: a copy one of them restores is never "lost". */
   operations: readonly CompletedOperation[] = []
 ): boolean {
   if (action !== 'revert') return false;
@@ -88,13 +65,8 @@ export function settleLostCopyRevert(
     : undefined;
   const lost = lostCopyProducers(replayed.previousState, current, stateResources);
   if (!refusedForGood(error, [...lost.values()].flat())) return false;
-  // go-to-k/cdkd#7746: an id a replacement op of this segment deleted (its old
-  // copy), while the producer's record holds exactly that op's new-copy
-  // properties (its new copy, put back by a newer segment), is one this
-  // rollback must restore, never one lost before the deploy (that was
-  // deleted by this deploy's own forward run): a refusal over it is left a
-  // failure for the re-run. A producer the record shows another deploy made
-  // (#7747's CREATE) does not match.
+  // An id this segment's replacement deleted, with its new copy put back, is restorable: leave the
+  // refusal a failure.
   const restoredHere = (dep: string, id: string): boolean => {
     const record = Object.hasOwn(stateResources, dep) ? stateResources[dep] : undefined;
     return operations.some(
@@ -121,12 +93,8 @@ export function settleLostCopyRevert(
 }
 
 /**
- * A refusal no wait or re-run changes: AWS names a missing referent (a
- * not-found error NAME), or rejects the request as invalid (InvalidParameter*,
- * ValidationException, Cloud Control InvalidRequest) in text that names one of
- * `lostIds`. A bare "invalid" is also how AWS reports an IAM role or principal
- * not propagated yet, or a throttle. Never an auth or credential error (an
- * expired token reads "invalid" too), and never one cdkd retries.
+ * A bare "invalid" can be IAM propagation or a throttle, so it counts only when the text names a
+ * lost id.
  */
 export function refusedForGood(error: unknown, lostIds: readonly string[] = []): boolean {
   const links = unretryableChain(error);
@@ -136,14 +104,6 @@ export function refusedForGood(error: unknown, lostIds: readonly string[] = []):
   return refusedAsInvalid(links) && lostIds.some((id) => namesMovableToken(text, id));
 }
 
-/**
- * go-to-k/cdkd#8470: AWS rejected the request itself as invalid (Cloud Control
- * `InvalidRequest`, InvalidParameter*, ValidationException), and nothing in
- * the error is one cdkd retries or an auth failure. Weaker than
- * {@link refusedForGood}: a bare "invalid" can still clear (an IAM principal
- * propagating late), so this only changes what a message advises, never what
- * the rollback does.
- */
 export function refusedAsInvalidRequest(error: unknown): boolean {
   const links = unretryableChain(error);
   return links !== undefined && refusedAsInvalid(links);
@@ -153,13 +113,7 @@ function refusedAsInvalid(links: readonly object[]): boolean {
   return links.some((l) => ccCodeOf(l) === 'InvalidRequest' || INVALID_NAME.test(nameOf(l)));
 }
 
-/**
- * The error's `cause` chain, or `undefined` when a link is an auth error or
- * one the retry classifier still treats as a reason AWS might accept it.
- */
 function unretryableChain(error: unknown): readonly object[] | undefined {
-  // The whole `cause` chain: an SDK provider wraps AWS's error in a
-  // ProvisioningError, and Cloud Control reports its code as `ccErrorCode`.
   const links: object[] = [];
   for (let link: unknown = error; link !== null && typeof link === 'object' && links.length < 8;) {
     if (links.includes(link)) break;
@@ -168,13 +122,8 @@ function unretryableChain(error: unknown): readonly object[] | undefined {
   }
   if (links.length === 0) return undefined;
   for (const link of links) {
-    // Auth by the error's NAME / code only: a message names properties
-    // (`AccessTokenValidity`) as freely as it names tokens.
+    // Auth errors match by name/code only: messages name properties like AccessTokenValidity.
     if (AUTH_ERROR.test(nameOf(link)) || AUTH_ERROR.test(ccCodeOf(link))) return undefined;
-    // The replay's retries are spent: a throttle, a 5xx, a network or an
-    // ambiguous outcome, or a message the retry classifier keeps for IAM
-    // propagation and the like, is still a reason AWS might accept it. Not
-    // 'does not exist': that is AWS's usual not-found text.
     const message = messageOf(link);
     if (
       isThrottlingError(link) ||
@@ -182,7 +131,8 @@ function unretryableChain(error: unknown): readonly object[] | undefined {
       isAmbiguousOutcomeError(link) ||
       isAmbiguousSocketError(link) ||
       STILL_RETRYABLE_TEXT.some((p) => message.includes(p)) ||
-      // go-to-k/cdkd#7874: the retry classifier's regex half, so the two never disagree.
+      // These are the retry classifier's own regex patterns: share them so the two never disagree
+      // on what is retryable.
       DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS.some((p) => p.test(message))
     ) {
       return undefined;
@@ -204,25 +154,16 @@ function ccCodeOf(link: object): string {
   const code = (link as { ccErrorCode?: unknown }).ccErrorCode;
   return typeof code === 'string' ? code : '';
 }
-/** The retry classifier's texts, less AWS's usual not-found wording. */
 const STILL_RETRYABLE_TEXT: readonly string[] = RETRYABLE_ERROR_MESSAGE_PATTERNS.filter(
   (p) => p !== 'does not exist'
 );
-/** A missing referent, by name (SQS's legacy `AWS.SimpleQueueService.NonExistentQueue` too). */
 const NOT_FOUND_NAME =
   /^(ResourceNotFound|NoSuch|NotFound)|NotFound(Exception)?$|DoesNotExist(Exception)?$|NonExistent/;
-/** An invalid request: for good only when its text names the lost copy. */
 const INVALID_NAME = /^(InvalidParameter|InvalidRequest|ValidationException)/;
 const AUTH_ERROR =
   /Token|UnrecognizedClient|AccessDenied|SignatureDoesNotMatch|AuthFailure|Credentials|NotAuthorized|Unauthorized/i;
 
-/**
- * The dependencies whose live id the current record holds where the old
- * properties hold another id that no record holds: walked in parallel, by
- * key and by index. Never under a key either record holds redacted (a mask
- * or a `{{resolve:}}` reference, or one its provenance marks): a marker no
- * record holds as an id is not a lost copy.
- */
+/** Skip keys either record holds masked or as {{resolve:}}: a marker is not a lost id. */
 function lostCopyProducers(
   old: ResourceState | undefined,
   current: ResourceState | undefined,

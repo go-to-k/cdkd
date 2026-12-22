@@ -1,28 +1,10 @@
 import type { StackState, SupersededJournalSegment } from './stack-state.js';
 import type { RollbackJournalSegment } from '../rollback-journal.js';
 
-/**
- * go-to-k/cdkd#7524: which rollback-journal segments a later SUCCESSFUL deploy
- * superseded.
- *
- * A successful deploy deletes the journal after its final save, but a kill
- * between the two, or a delete that keeps failing, leaves it behind; replayed,
- * its segments would delete a resource the success kept and reset the
- * success's updates. So the success save itself names every segment of the
- * journal the deploy read at its start ({@link supersededJournalSegmentsField}),
- * in the same write as the new baseline, and `cdkd rollback` replays nothing
- * of a named segment but its proven failed-CREATE orphans
- * ({@link isSegmentSupersededBySuccess}).
- *
- * A segment is named by `timestamp` and `runId`, the two fields it keeps from
- * its write on (a rewrite of its ops keeps both). Ordering-free on purpose: a
- * comparison of times would trust two machines' clocks.
- */
+/** Segments are matched by identity, not by comparing times: clocks differ across machines. */
 
-/** The segment reason a nested child's success appends for its parent's run (`nested-pending-parent`). */
 const NESTED_PENDING_PARENT = 'nested-pending-parent';
 
-/** The stamp entry naming `segment`. */
 export function journalSegmentIdentity(
   segment: Pick<RollbackJournalSegment, 'timestamp' | 'runId'>
 ): SupersededJournalSegment {
@@ -32,11 +14,6 @@ export function journalSegmentIdentity(
   };
 }
 
-/**
- * The record's stamp, validated: an entry that is not `{ timestamp: finite
- * number, runId?: string }` is dropped, and a non-array field reads as none.
- * A dropped entry only replays its segment as before #7524.
- */
 export function supersededJournalSegmentsOf(
   state: Pick<StackState, 'supersededJournalSegments'> | null | undefined
 ): SupersededJournalSegment[] {
@@ -53,11 +30,6 @@ export function supersededJournalSegmentsOf(
   return out;
 }
 
-/**
- * Whether the record names `segment` as superseded by a later successful
- * deploy. A `nested-pending-parent` segment never is: its parent's revert
- * replays it by `runId`, and the root's success deletes it.
- */
 export function isSegmentSupersededBySuccess(
   stamp: readonly SupersededJournalSegment[],
   segment: Pick<RollbackJournalSegment, 'timestamp' | 'runId' | 'reason'>
@@ -67,13 +39,7 @@ export function isSegmentSupersededBySuccess(
   return stamp.some((s) => s.timestamp === segment.timestamp && s.runId === runId);
 }
 
-/**
- * The `supersededJournalSegments` field a SUCCESS save writes, from the
- * journal segments the deploy read at its start: `undefined` when the read
- * failed (keep what the record carried), `{}` when there were none (the change
- * path's {@link stampSupersededJournalSegments} then drops the field; a
- * spread over a carried stamp keeps it), else every segment's identity.
- */
+/** `undefined` (journal read failed) keeps the carried stamp; `{}` means there were no segments. */
 export function supersededJournalSegmentsField(
   segmentsAtStart: readonly RollbackJournalSegment[] | undefined
 ): Pick<StackState, 'supersededJournalSegments'> | undefined {
@@ -84,11 +50,6 @@ export function supersededJournalSegmentsField(
   return stamped.length > 0 ? { supersededJournalSegments: stamped } : {};
 }
 
-/**
- * Write {@link supersededJournalSegmentsField} onto a success record in place.
- * Returns whether the record's stamp changed (the no-change path saves only
- * then).
- */
 export function stampSupersededJournalSegments(
   state: StackState,
   segmentsAtStart: readonly RollbackJournalSegment[] | undefined
@@ -101,11 +62,6 @@ export function stampSupersededJournalSegments(
   return JSON.stringify(state.supersededJournalSegments ?? []) !== before;
 }
 
-/**
- * Whether a success save must write the stamp: the journal read at start holds
- * a segment the record does not name yet. A record naming segments that are
- * gone is left alone (dropping them buys nothing and costs a write).
- */
 export function supersededJournalStampPending(
   state: Pick<StackState, 'supersededJournalSegments'>,
   segmentsAtStart: readonly RollbackJournalSegment[] | undefined

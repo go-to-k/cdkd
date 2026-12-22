@@ -1,7 +1,3 @@
-/**
- * go-to-k/cdkd#5975: the Cloud Control delete's wait for an IPAM pool CIDR's
- * lingering allocations, split from `delete.ts` (file size, go-to-k/cdkd#8543).
- */
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -17,9 +13,8 @@ import {
 } from '../ipam-pool-cidr-release.js';
 
 /**
- * go-to-k/cdkd#5975: the handler's own refusal of a pool CIDR delete while
- * the CIDR has allocations. Read off the FAILED operation only: the message
- * also carries the logical id, which cannot spell this sentence.
+ * Match only a FAILED DELETE operation. Its message also carries the logical id, but a logical id
+ * cannot spell this sentence.
  */
 export function isCidrHasAllocationsRefusal(error: unknown): boolean {
   return (
@@ -29,13 +24,6 @@ export function isCidrHasAllocationsRefusal(error: unknown): boolean {
   );
 }
 
-/**
- * go-to-k/cdkd#5975: the release wait {@link waitForLingeringIpamAllocations}
- * describes, for a refused `AWS::EC2::IPAMPoolCidr` delete. Anything that
- * keeps it from reading (an identifier of another shape, a region mismatch, an
- * unknown account, a spent budget) answers `'none'`, so the caller fails with
- * the handler's refusal, as before.
- */
 export async function awaitIpamPoolCidrRelease(
   this: CloudControlProvider,
   logicalId: string,

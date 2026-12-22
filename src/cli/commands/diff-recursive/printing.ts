@@ -15,15 +15,6 @@ import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import { credentialAttributeLeavesOfState } from '../../../provisioning/secret-physical-id.js';
 import type { SecretTokensByParameter } from './types.js';
 
-/**
- * A mask-only bag of every credential attribute `state` records
- * (go-to-k/cdkd#7388): an `AWS::IAM::AccessKey`'s `SecretAccessKey`, a
- * custom resource's `ClientSecret`. A consumer's recorded property holds it
- * resolved (the old side), and the new side resolves `Fn::GetAtt` to it, so
- * both print `***`. Log-only needles, so no resolver verdict reads them; the
- * cross-stack preview's `holdsSecret` does, and so masks an output carrying one
- * in a consumer's diff too.
- */
 export function credentialAttributeNeedles(state: unknown): RecordedSecretValues {
   const bag: RecordedSecretValues = new Map();
   for (const leaf of credentialAttributeLeavesOfState(state)) recordLogOnlyValue(bag, leaf);
@@ -31,11 +22,8 @@ export function credentialAttributeNeedles(state: unknown): RecordedSecretValues
 }
 
 /**
- * Every token of a {@link SecretTokensByParameter}, merged BY SPELLING, as a
- * resolver pass reads them: inside the child a named token stays whole in any
- * `Fn::Split`, even one over another parameter that received the same
- * spelling as text. The deploy's `standsForInheritedSecret` reads its
- * inherited bag the same way, keyed by token, not by parameter.
+ * Merged by spelling, not by parameter, as deploy does: a named token stays whole in any
+ * `Fn::Split`.
  */
 export function standInTokensOf(
   byParameter: SecretTokensByParameter | undefined
@@ -47,22 +35,8 @@ export function standInTokensOf(
 }
 
 /**
- * The PRINTING corpus of one `cdkd diff` node (go-to-k/cdkd#4049), as one bag
- * of log-only needles: every needle of the diff resolver's own bag, of the
- * node's `NoEcho` parameter values, and of the bag a nested child inherits
- * from its parent. ONE bag, so `maskSecretsInText` masks all of them in one
- * pass.
- *
- * A needle that IS one whole `{{resolve:...}}` token is left out: this
- * command prints a dynamic reference as its expression (it never resolves a
- * secret), and a `NoEcho` parameter fed one is that expression, not a value.
- * A needle merely CONTAINING one keeps its literal part secret, so it stays.
- *
- * Its map is EMPTY, only log-only needles: the resolver takes it as
- * `inheritedSecrets` for its debug lines, and every resolver reader that
- * DECIDES (the coerced-secret refusal, the parameter associations, the
- * recorded-secret tests) reads the map. It persists nothing: `cdkd diff`
- * writes nothing.
+ * Keep the map empty (log-only needles): resolver decisions read it. Whole `{{resolve:}}` tokens
+ * stay printable.
  */
 export function diffPrintingSecrets(
   bags: ReadonlyArray<RecordedSecretValues | undefined>
@@ -78,20 +52,15 @@ export function diffPrintingSecrets(
 }
 
 /**
- * ONE cached printing masker over a node's bags (go-to-k/cdkd#4049): the
- * {@link diffPrintingSecrets} corpus and its regex are rebuilt only when a bag
- * GREW, so a value walk masks every leaf against one compiled regex while a
- * needle the resolver records mid-walk (an `Fn::Base64` encoding) still lands
- * on the next call. Sound because a pass's bags only grow.
+ * The cached corpus is rebuilt only when a bag grows; this relies on bags never changing
+ * otherwise.
  */
 export function createDiffPrintingMasker(
   bags: ReadonlyArray<RecordedSecretValues | undefined>,
-  /** Masked with, but left out of `corpus()` (go-to-k/cdkd#4049). */
   maskOnly: ReadonlyArray<RecordedSecretValues>
 ): {
   mask: MaskerFn;
   corpus: () => RecordedSecretValues;
-  /** `corpus()` plus the mask-only bags: for this node's own printing only. */
   maskCorpus: () => RecordedSecretValues;
 } {
   const present = bags.filter((bag): bag is RecordedSecretValues => bag !== undefined);
@@ -125,19 +94,10 @@ export function createDiffPrintingMasker(
   };
 }
 
-/**
- * Past this depth a value is tested WHOLE: every string leaf, key and
- * number / boolean leaf below it is visited ITERATIVELY, and the subtree is
- * kept as it is when none holds a needle, replaced by the mask when one does.
- * Never returned unmasked with a needle inside.
- */
 const DIFF_VALUE_MASK_MAX_DEPTH = 32;
 
-/** Does any leaf or key under `value` change under `mask`? No recursion, so no depth limit. */
 function subtreeCarriesNeedle(value: unknown, mask: MaskerFn): boolean {
   const pending: unknown[] = [value];
-  // A shared subtree is walked once: a DAG of references is otherwise walked
-  // once per path, exponential in its depth.
   const visited = new Set<object>();
   while (pending.length > 0) {
     const next = pending.pop();
@@ -161,15 +121,8 @@ function subtreeCarriesNeedle(value: unknown, mask: MaskerFn): boolean {
 }
 
 /**
- * `value` as `cdkd diff` prints it (go-to-k/cdkd#4049): each string leaf and
- * object key through `mask`, and a number or boolean leaf whose printed form
- * `mask` changes replaced by the mask (a `Number` `NoEcho` parameter). Masks
- * the VALUE, not the serialised text, so a needle holding `"` or `\` is still
- * found, and `--json` escapes what is left.
- *
- * Returns `value` ITSELF when nothing changed, so an unmasked record keeps
- * its identity and shape. Never mutates `value`: the old side is the state
- * record's own object.
+ * Never mutate `value`: the old side is the state record's own object. Unchanged input is returned
+ * as is.
  */
 export function maskDiffValue(value: unknown, mask: MaskerFn, depth = 0): unknown {
   if (typeof value === 'string') return mask(value);
@@ -191,8 +144,7 @@ export function maskDiffValue(value: unknown, mask: MaskerFn, depth = 0): unknow
     const shownKey = mask(key);
     const shownLeaf = maskDiffValue(leaf, mask, depth + 1);
     if (shownKey !== key || shownLeaf !== leaf) changed = true;
-    // Two keys masking to one spelling would drop a row: the object is then
-    // withheld whole instead.
+    // Two keys masking to one spelling would drop a row, so withhold the whole object.
     if (Object.prototype.hasOwnProperty.call(masked, shownKey)) return SECRET_MASK;
     masked[shownKey] = shownLeaf;
   }
@@ -200,19 +152,14 @@ export function maskDiffValue(value: unknown, mask: MaskerFn, depth = 0): unknow
 }
 
 /**
- * The OLD side shown beside a new side (go-to-k/cdkd#4049). State keeps a
- * `NoEcho` value in the clear, and only the CURRENT value is a needle, so a
- * rotated value's previous plaintext would print. When the new side carries a
- * needle, the old side is therefore withheld whole: the property served by a
- * secret now is taken to have been served by it before. CloudFormation's
- * change set prints `****` for both sides the same way.
+ * State keeps NoEcho plaintext and only the current value is a needle, so a rotated old value is
+ * withheld whole.
  */
 function maskedOldSide(oldValue: unknown, newCarriesNeedle: boolean, mask: MaskerFn): unknown {
   if (newCarriesNeedle && oldValue !== undefined) return SECRET_MASK;
   return maskDiffValue(oldValue, mask);
 }
 
-/** One resource change as `cdkd diff` prints it; the same object when nothing is masked. */
 export function maskResourceChangeForDisplay(
   change: ResourceChange,
   mask: MaskerFn
@@ -221,8 +168,6 @@ export function maskResourceChangeForDisplay(
   let changed = false;
   const propertyChanges = change.propertyChanges.map((propertyChange): PropertyChange => {
     const newValue = maskDiffValue(propertyChange.newValue, mask);
-    // go-to-k/cdkd#6078: the template value printed in place of a stale
-    // `newValue` is a new side too.
     const hasTemplate = Object.prototype.hasOwnProperty.call(propertyChange, 'newValueTemplate');
     const newValueTemplate = hasTemplate
       ? maskDiffValue(propertyChange.newValueTemplate, mask)
@@ -233,8 +178,6 @@ export function maskResourceChangeForDisplay(
         (hasTemplate && newValueTemplate !== propertyChange.newValueTemplate),
       mask
     );
-    // `path` is a top-level property NAME the template's resource schema
-    // spells, never a value, so it is printed as it is.
     if (
       newValue === propertyChange.newValue &&
       oldValue === propertyChange.oldValue &&
@@ -253,13 +196,6 @@ export function maskResourceChangeForDisplay(
   return changed ? { ...change, propertyChanges } : change;
 }
 
-/**
- * One Outputs change as `cdkd diff` prints it (go-to-k/cdkd#4049): the values
- * as {@link maskResourceChangeForDisplay} masks a property's, and a row NAME
- * holding a needle (an `Export.Name` built from a `NoEcho` value) through
- * `secretSafeKeyDisplay`'s verdict, unless `computeOutputsDiff` already gave
- * it one.
- */
 export function maskOutputChangeForDisplay(
   change: OutputChange,
   mask: MaskerFn,
@@ -287,10 +223,8 @@ export function maskOutputChangeForDisplay(
     change.nameDisplay.kind === 'masked' &&
     secretSafeKeyDisplay(change.name, nameCorpus).kind !== 'safe'
   ) {
-    // `computeOutputsDiff` masked another secret in it, and the RAW name holds
-    // a `NoEcho` value too. Its masked text is a normalised string, so masking
-    // that again would test a different string than the verdict did: the name
-    // is withheld instead, decided on the raw key alone.
+    // Decide on the raw key: the masked text is normalised, so re-masking it tests a different
+    // string.
     shown.nameDisplay = { kind: 'withheld' };
     changed = true;
   }

@@ -12,13 +12,6 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
 import { logger } from './logger.js';
 
-/**
- * go-to-k/cdkd#6274: the deploy re-spells a pre-#6272 generated SSM
- * parameter name `/<name>` as `<name>` before its diff; so does the preview,
- * so each dependent holding the old Ref shows the update the deploy makes.
- * A nested child whose row the deploy leaves alone runs no engine, so it is
- * only named, not healed (moved from `compute-stack-diff.ts`).
- */
 export function previewSsmNameHeal(
   state: StackState,
   template: CloudFormationTemplate,
@@ -34,11 +27,6 @@ export function previewSsmNameHeal(
   return mode === 'apply' ? { ...state, resources: healed.resources } : state;
 }
 
-/**
- * An adopted record never saw the heal above; the deploy heals it after its
- * adoption. Only named here: this preview's resolver reads the records as
- * loaded, before the splice, so no dependent row could show the change.
- */
 export function noteAdoptedSsmNameHeals(
   state: StackState,
   adoptedRecords: Record<string, ResourceState> | undefined,
@@ -52,12 +40,7 @@ export function noteAdoptedSsmNameHeals(
   }
 }
 
-/**
- * go-to-k/cdkd#7057: the deploy's zone heal (`healZonelessDbInstanceRecords`),
- * on a copy of the records this node diffs, before the diff it changes: the
- * loaded state stays as read, and nothing is saved (the deploy persists its
- * own).
- */
+/** Heal a copy: the loaded state stays as read, and nothing is saved. */
 export async function previewZonelessDbInstanceHeal(
   state: StackState,
   template: CloudFormationTemplate,

@@ -7,15 +7,6 @@ import {
   type NoEchoPositionSources,
 } from './noecho-leaves.js';
 
-/**
- * The OUTPUTS twin of {@link noEchoComparison} (go-to-k/cdkd#4043): `cdkd diff`
- * compares an output a `NoEcho` source serves as the persisted `***` on both
- * sides. `templateValues` maps each output name to its template `Value`; an
- * export alias key (not in `templateValues`) is masked when its value is the
- * value of an output masked here. A stored pre-v11 plaintext is the migration
- * witness: equal reads as unchanged, different shows
- * {@link PREVIOUS_NOECHO_VALUE}, never the old value.
- */
 export function noEchoOutputsComparison(
   templateValues: Readonly<Record<string, unknown>>,
   sources: NoEchoPositionSources

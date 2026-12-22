@@ -1,8 +1,3 @@
-/**
- * The security group rule lists of the post-write baseline capture
- * (`ReadCurrentStateContext.afterOwnWrite`, go-to-k/cdkd#6609): when a
- * declared rule reads back, compared on a key both spellings share.
- */
 import { cfnIngressPortValue, sgCidrKey, sgProtocolKey } from './sg-rule-identity.js';
 import { scalarText } from './comparable-scalars.js';
 import { mergeDeclaredEntries, type OwnWriteMember } from './settle-own-write-members.js';
@@ -11,26 +6,13 @@ import type { MemberRead } from './settle-after-own-write.js';
 type SgDirection = 'ingress' | 'egress';
 
 /**
- * A rule's settle key, the same for a declared rule and its read-back:
- *  - the protocol through `sgProtocolKey` (`'6'` and `'tcp'` are one);
- *  - for all-traffic (`-1`) no ports, which AWS drops, and otherwise the
- *    ports as numbers (CFn accepts `'443'`);
- *  - `''` the same as an absent value (a `Description: ''`);
- *  - no peer owner id, which AWS adds to a peer-group ingress rule and CDK
- *    never declares;
- *  - a CIDR through `sgCidrKey` (host bits cleared, IPv6 compressed, as EC2
- *    stores it).
- *
- * `undefined` for a rule declaring its peer by `SourceSecurityGroupName`
- * alone: AWS reads it back as the group id, which the declaration does not
- * carry, so it never counts as missing (the capture never waits on it).
+ * AWS drops ports for `-1` and adds a peer owner id; a name-only `SourceSecurityGroupName` peer
+ * reads back as a group id, so it has no key.
  */
 export function sgSettleRuleKey(
   rule: Record<string, unknown>,
   direction: SgDirection
 ): string | undefined {
-  // go-to-k/cdkd#8038: a number or boolean member as its text, so a record an
-  // older cdkd wrote keys as the converted bag and the live rule do.
   const present = (value: unknown): unknown =>
     value === undefined || value === null || value === '' ? null : scalarText(value);
   const peer =
@@ -49,7 +31,6 @@ export function sgSettleRuleKey(
     p: protocol,
     f: port(rule['FromPort']),
     t: port(rule['ToPort']),
-    // go-to-k/cdkd#6854: a CIDR as EC2 stores it, as every rule identity keys it.
     c4: sgCidrKey(present(rule['CidrIp'])),
     c6: sgCidrKey(present(rule['CidrIpv6'])),
     peer: present(peer),
@@ -60,15 +41,7 @@ export function sgSettleRuleKey(
   });
 }
 
-/**
- * A rule's REMOVAL key (go-to-k/cdkd#6609): {@link sgSettleRuleKey} without
- * the description, because a revoke removes the rule whatever description it
- * carries. The one key a revoke notes (`recordOwnWriteRemoval`, from the rule
- * it revoked) and the capture matches a declared or read rule by, so the
- * spellings `sgSettleRuleKey` folds (string ports, `'6'` / `'tcp'`, an
- * added peer owner id, `''`) can never make a still-read revoked rule pass as
- * gone. `undefined` where the settle key is.
- */
+/** Omits the description because a revoke removes the rule whatever description it carries. */
 export function sgRemovalRuleKey(
   rule: Record<string, unknown>,
   direction: SgDirection
@@ -77,20 +50,8 @@ export function sgRemovalRuleKey(
 }
 
 /**
- * The removal keys a capture waits to see gone: each of `removed` that no
- * declared rule has (a declared rule with the key was put back by the write).
- *
- * A declared ingress rule naming its peer by `SourceSecurityGroupName` alone
- * has no key, so it cannot be told apart from a revoked peer-group rule on the
- * same protocol and ports: the same update may have revoked that peer's rule
- * in another spelling (by id, `'443'` for `443`, with an owner id) and put it
- * back by name, and the read then still shows it. Waiting for it would never
- * settle, and dropping it would leave a declared live grant out of the
- * baseline (phantom drift, and `drift --revert` revoking it). So a revoked
- * PEER-GROUP rule whose protocol and ports (folded as the settle key folds
- * them) are those of a declared name-only rule is not waited on; any other
- * revoked rule still is. With such a rule declared, a key that does not parse
- * is not waited on either.
+ * A revoked peer-group rule matching a declared name-only rule's protocol and ports may be that
+ * rule re-added by name, so it is not waited on.
  */
 export function sgRemovedNotDeclared(
   removed: ReadonlySet<string> | undefined,
@@ -104,7 +65,6 @@ export function sgRemovedNotDeclared(
     const key = sgRemovalRuleKey(rule as Record<string, unknown>, direction);
     keep.add(key);
     if (key !== undefined) continue;
-    // A name-only rule: its protocol and ports, folded through the same key.
     const asPeer = sgRemovalRuleKey(
       {
         ...(rule as Record<string, unknown>),
@@ -131,7 +91,6 @@ export function sgRemovedNotDeclared(
   );
 }
 
-/** A removal key's protocol and ports, as one comparable string. */
 function protocolAndPorts(key: string): string | undefined {
   try {
     const { p, f, t } = JSON.parse(key) as { p?: unknown; f?: unknown; t?: unknown };
@@ -141,7 +100,6 @@ function protocolAndPorts(key: string): string | undefined {
   }
 }
 
-/** Whether `rule`, as read, is one of `gone` (removal keys). */
 export function sgRuleIsRemoved(
   rule: unknown,
   gone: ReadonlySet<string>,
@@ -152,11 +110,6 @@ export function sgRuleIsRemoved(
   return key !== undefined && gone.has(key);
 }
 
-/**
- * Whether every declared rule with a settle key reads back, as a multiset; a
- * read rule the template does not declare (a sibling's, an out-of-band one)
- * is ignored.
- */
 export function declaredSgRulesRead(
   value: unknown,
   declared: readonly unknown[],
@@ -179,12 +132,6 @@ export function declaredSgRulesRead(
   return true;
 }
 
-/**
- * The drift heal's STRICT test (go-to-k/cdkd#6609): the live rules are
- * exactly the declared ones, as a set of settle keys, whatever their order.
- * A superset or a subset is not, nor is any list with a rule declared by
- * `SourceSecurityGroupName` alone (its key cannot be matched).
- */
 export function sgRulesAreDeclared(
   live: unknown,
   declared: unknown,
@@ -213,16 +160,10 @@ export function sgRulesAreDeclared(
   );
 }
 
-/**
- * A declared rule in the shape `DescribeSecurityGroups` reads it back: no
- * ports for all-traffic (`-1`), numeric ports otherwise, and no empty value
- * (a `Description: ''`). `undefined` for a rule the settle key cannot match.
- */
 export function sgRuleReadbackShape(
   rule: Record<string, unknown>,
   direction: SgDirection
 ): Record<string, unknown> | undefined {
-  // A rule without a protocol (CFn requires one) is never recorded.
   if (
     rule['IpProtocol'] === undefined ||
     rule['IpProtocol'] === null ||
@@ -249,11 +190,6 @@ export function sgRuleReadbackShape(
   return out;
 }
 
-/**
- * The read rules plus each declared rule still unread, at its declared
- * position (`mergeDeclaredEntries`, matched on `sgSettleRuleKey`), in the
- * readback shape. A rule the settle key cannot match is never added.
- */
 export function mergeDeclaredSgRules(
   read: unknown,
   declared: readonly unknown[],
@@ -277,13 +213,6 @@ export function mergeDeclaredSgRules(
   );
 }
 
-/**
- * A security group rule list as a post-write member: settled once every
- * declared rule reads back and no rule this write revoked (`revoked`, removal
- * keys) does. Unsettled, the read gains each declared rule still unread and
- * loses each revoked rule still read (`settle-own-write-members.ts`), then
- * `reorder` puts it in the read's own order.
- */
 export function sgRuleListMember(
   key: string,
   direction: SgDirection,

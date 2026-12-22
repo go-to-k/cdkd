@@ -7,24 +7,8 @@ import type {
 } from './delete-companions.js';
 
 /**
- * go-to-k/cdkd#8558: what deleting an `AWS::SecurityLake::DataLake` leaves.
- * The delete handler holds only `securitylake:DeleteDataLake`. Measured in
- * us-east-1 (Cloud Control, the route cdkd deletes it through, and a
- * CloudFormation stack delete, alike): the region's data lake bucket (with
- * its data, and the replication rules to the rollup regions), the Glue
- * database, the metastore manager Lambda function, its two SQS queues and
- * the EventBridge rule all stay, and so do the Lake Formation settings the
- * create changed. While the resources stay, creating a data lake in
- * that region again fails ("An error occurred while creating DataLake").
- *
- * The copies replication made sit in the rollup region's data lake bucket,
- * which another declared `AWS::SecurityLake::DataLake` owns: they are not
- * named here (`DELETE_COPY_VERDICTS`, `user-owned`).
- *
- * Security Lake keeps one data lake per region, and names what it makes for
- * it by the region, so the names below are this data lake's. They are the
- * measured names (the rule's `_1_0_` is Security Lake's version), not read
- * back: a renamed one makes its command fail, never delete something else.
+ * Names are derived, not read back; a wrong one must fail, never delete something else.
+ * Rollup-region copies belong to another DataLake: never name them.
  */
 
 function str(value: unknown): string | undefined {
@@ -54,7 +38,6 @@ async function securityLakeCompanions(
   const cmd = pasteableAwsCommand(deps.mask);
   sink.billing =
     'the bucket keeps billing for the data it stores, and the queues and function stay in the account';
-  // Not an ordering, but the one consequence worth saying below the list.
   sink.order =
     'Security Lake refuses to create a data lake in this region again while these remain.';
   const bucket = str(model['S3BucketArn'])?.match(/^arn:[^:]+:s3:::([^/]+)$/)?.[1];
@@ -92,8 +75,7 @@ async function securityLakeCompanions(
       ],
     });
   }
-  // Measured: the settings stay as the create left them; cdkd cannot know
-  // what they were before, so it prints no command.
+  // cdkd cannot know the prior Lake Formation settings, so print no command.
   sink.survivors.push({
     what:
       `Lake Formation settings in ${region}: Security Lake made its metastore manager role a ` +
@@ -113,7 +95,6 @@ async function securityLakeCompanions(
 
 const hint = pasteableAwsCommand();
 
-/** The #8558 Security Lake row, spread into `DELETE_COMPANION_ROWS`. */
 export const SECURITY_LAKE_ROWS: Readonly<Record<string, DeleteCompanionRow>> = {
   'AWS::SecurityLake::DataLake': {
     service: 'Security Lake',

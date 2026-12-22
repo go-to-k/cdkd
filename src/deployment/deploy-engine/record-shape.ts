@@ -16,15 +16,6 @@ import {
 import { markWrittenFromDeployedTemplate } from '../masked-property-fingerprints.js';
 import type { DeployEngineOptions } from './options.js';
 
-/**
- * Issue #1002 PR 2 — §7 step 3 post-resolution audit (defense in depth).
- * No-op in legacy mode (`options.assetRedirect` unset). In cdkd-assets
- * mode, a resolved property still naming a mapped SOURCE (CDK bootstrap)
- * bucket / repo means a template shape the §7 rewrite missed — fail the
- * resource loudly BEFORE provisioning instead of deploying a split-brain
- * reference (assets live in cdkd storage, the property points at the CDK
- * bootstrap bucket that `cdk gc` may have emptied).
- */
 export function auditResolvedAssetReferences(
   options: Pick<DeployEngineOptions, 'assetRedirect'>,
   logicalId: string,
@@ -35,8 +26,6 @@ export function auditResolvedAssetReferences(
   if (!redirect) return;
   const findings = findUnrewrittenAssetReferences(resolvedProps, redirect);
   if (findings.length === 0) return;
-  // One line per finding, each value flattened (go-to-k/cdkd#2676); the joins
-  // and the list's own newlines are cdkd's.
   const detail = findings
     .map((f) => safeMsg`  - ${f.path}: still references '${f.source}'`)
     .join('\n');
@@ -54,17 +43,6 @@ export function auditResolvedAssetReferences(
   );
 }
 
-/**
- * Create a resource with retry for transient errors
- *
- * Some resources fail immediately after their dependencies are created due to
- * AWS eventual consistency (e.g., Lambda fails if IAM Role hasn't propagated yet).
- * CloudFormation handles this internally; cdkd retries with exponential backoff.
- */
-/**
- * Record the effective template's resource dependencies independently
- * of scheduling optimizations and implicit edges in the deploy DAG.
- */
 export function extractAllDependencies(
   template: CloudFormationTemplate | undefined,
   logicalId: string
@@ -78,32 +56,8 @@ export function extractAllDependencies(
 }
 
 /**
- * go-to-k/cdkd#6308: `resources` with each record the deployed template still
- * declares carrying that template's `dependencies`, or `undefined` when every
- * record already does. Called on a SUCCESSFUL deploy's save (the change path
- * and the no-change path): the diff ignores `DependsOn`, so a record whose
- * only change was its dependencies diffs NO_CHANGE, is never provisioned, and
- * otherwise keeps the list an older template wrote. Destroy orders by these
- * lists, so a reversed explicit dependency left both directions recorded and
- * refused as a cycle. Not on a failed deploy's saves: a NO_CHANGE record
- * moved to the new template beside an updated one a rollback puts back could
- * record that cycle itself.
- *
- * `removalsOnly` (a nested child's engine): a record only DROPS the ids the
- * template no longer lists and gains none. A child's success leaves its
- * completed operations journaled until the ROOT succeeds, and a failed parent
- * puts each updated record back to its previous one, dependencies included:
- * a NO_CHANGE record that gained an edge to such a record (old U -> X, new
- * X -> U, U updated) would then record the cycle after the revert. Dropping an
- * edge can never form one. The rest is journaled with the child's ops
- * (go-to-k/cdkd#6314, `nestedDependencySnapshot`): the ROOT's success writes
- * the ids the child could not add, and a failed parent's revert puts back the
- * ids it dropped.
- *
- * Compared as sets, so a record listing the same ids in another order is
- * left as it is and a no-change deploy writes nothing for it. A changed
- * record is a copy (its bags are the same objects, keeping their marks); the
- * map returned is new, and `resources` is never mutated.
+ * Successful deploys only. removalsOnly (nested child) adds no edges: a parent rollback could turn
+ * one into a cycle.
  */
 export function withTemplateDependencies(
   resources: Readonly<Record<string, ResourceState>>,
@@ -134,16 +88,6 @@ function dependenciesOf(record: ResourceState | undefined): string[] {
   return Array.isArray(record?.dependencies) ? record.dependencies : [];
 }
 
-/**
- * go-to-k/cdkd#6314: what a nested child's success journals beside its ops
- * about the removals-only refresh ({@link withTemplateDependencies}).
- * `previousDependencies`: the pre-deploy list of each record no op touched
- * whose list the refresh trimmed, for a failed parent's revert to put back.
- * `templateDependencies`: the full template list of each saved record lacking
- * part of it, for the root's success to write. `saved` is the record map the
- * child saved, or the pre-deploy one on the no-change path, which is
- * refreshed here exactly as that path's save did.
- */
 export function nestedDependencySnapshot(
   previous: Readonly<Record<string, ResourceState>>,
   saved: Readonly<Record<string, ResourceState>>,
@@ -172,16 +116,9 @@ export function nestedDependencySnapshot(
   };
 }
 
-/**
- * `resources` with each record `lists` names (and `resources` holds) carrying
- * that list, or `undefined` when nothing changes. Also `undefined` when the
- * result would hold a dependency cycle among `resources`' records, which
- * `cdkd destroy` refuses: the caller then keeps the records as they are.
- */
 export function withRecordedDependencies(
   resources: Readonly<Record<string, ResourceState>>,
   lists: Readonly<Record<string, readonly string[]>>,
-  /** Told when a change was held back because it would form a cycle. */
   onCycle?: () => void
 ): Record<string, ResourceState> | undefined {
   let next: Record<string, ResourceState> | undefined;
@@ -198,7 +135,6 @@ export function withRecordedDependencies(
   return undefined;
 }
 
-/** Whether `resources`' recorded dependencies (among its own ids) form a cycle. */
 export function hasDependencyCycle(resources: Readonly<Record<string, ResourceState>>): boolean {
   const state = new Map<string, 'open' | 'done'>();
   const visit = (id: string): boolean => {
@@ -216,54 +152,16 @@ export function hasDependencyCycle(resources: Readonly<Record<string, ResourceSt
 }
 
 /**
- * `rebuilt`, a spread copy of a record's `properties` that only drops elements
- * of the record's own lists (a lost attachment), with the REDACTION marks
- * `original` carries (`carryRedactionMarks`, go-to-k/cdkd#5076): a spread
- * drops every mark, so without them the copy persists under the `unproven`
- * claim, where a 1-3 character embedded secret stays in plaintext. Never
- * mints a mark `original` lacks.
- *
- * NOT the written-from-deployed-template mark: a trimmed holder list no longer
- * equals today's rendering, and the save would stamp today's template
- * fingerprint on it (`withMaskedPropertyFingerprints`), so a masked holder key
- * could read as unchanged and the next deploy skip the re-attach.
+ * Never add the written-from-template mark: the save would fingerprint a trimmed list and skip the
+ * re-attach.
  */
 export function withPropertiesMarksOf<T extends object>(original: unknown, rebuilt: T): T {
   return carryRedactionMarks(original, rebuilt);
 }
 
 /**
- * The properties to RECORD in cdkd state for a just-provisioned resource.
- *
- * Normally the DESIRED (resolved) bag: state is the record of what the user
- * asked for, and the #1160 absent-field removal derivation reads it as the
- * previous side on the next deploy, so it must stay template-shaped.
- *
- * A provider may override it by returning `effectiveProperties` when it
- * deliberately NARROWED what it sent (issue #1591). Recording the desired
- * bag there would describe something AWS does not hold, and since
- * `readCurrentState` can only return what AWS does hold, the difference is
- * PERMANENT phantom drift — reported by every `cdkd drift`, and "repaired"
- * by `drift --revert` into another `update()` that narrows and re-reports.
- * The provider is the only layer that knows what it dropped, so it says so
- * and the engine records that instead.
- *
- * The SECOND narrowing (issue #2750) is the ROUTE's, not a provider's, and
- * the provider cannot report it: an SDK-unwired property is one the SDK
- * Provider has no wiring for at all, so it never sees the key to say it
- * dropped it. `provisionedBy === 'sdk'` is the whole condition — on that
- * route `getProviderFor` has already established that every SDK-unwired property in
- * this bag is allow-listed (an un-allowed one would have auto-routed the
- * resource to Cloud Control, which forwards the full map), so "what the SDK
- * route writes" and "what this deploy's flags permit dropping" are the same
- * set and no flag needs re-reading here.
- *
- * Recording the wider bag is what reopened the silent-drop class through the
- * state file: the record claimed a value AWS did not hold, so the later
- * Cloud Control re-route diffed the property as unchanged and its JSON Patch
- * omitted it. Every other reader of the bag was told the same lie —
- * `cdkd drift` (for a provider with no `readCurrentState`), rollback replay,
- * `cdkd export`, `cdkd state`.
+ * Record only what AWS holds (narrowed bag, SDK-unwired drops), else phantom drift and unsent
+ * later updates.
  */
 export function propertiesToRecord(
   desiredProperties: Record<string, unknown>,
@@ -271,38 +169,9 @@ export function propertiesToRecord(
   resourceType: string,
   provisionedBy: 'sdk' | 'cc-api'
 ): Record<string, unknown> {
-  // Issue #2516: the desired bag is THIS pass's own resolution of today's
-  // template and the provider just succeeded with it, so the object state
-  // will hold is marked same-generation — the one fact the persist choke
-  // point needs to write an embedded 1-3 character secret as its token
-  // rather than leaving it in plaintext below the value scan's needle
-  // floor. An `effectiveProperties` replacement is NOT marked same-generation
-  // HERE: a provider may carry previous-state values into it (the DynamoDB
-  // global-table provider restores the previous GSIs and billing mode), so an
-  // object-level mark on it would vouch for leaves this pass never resolved,
-  // which the v12 reference-provenance rule reads. It takes the narrower
-  // leaf-certified mark below instead (go-to-k/cdkd#5063). A provider that
-  // built its bag from this pass's resolution alone may mark it itself
-  // (`NestedStackProvider`, issue #4453); the narrowing below keeps that mark
-  // only when it removes nothing, so such a provider narrows first.
-  //
-  // The mark goes on AFTER the route's SDK-unwired narrowing (issue #2750),
-  // never before: that helper returns a NEW object whenever it drops a key,
-  // so a mark taken first would sit on an object the record never holds.
-  // Narrowing a bag this pass resolved leaves it this pass's own, so the
-  // mark is still the engine's to make.
-  //
-  // Every branch is also marked as written from this deploy's template
-  // (go-to-k/cdkd#4451), which licenses the save to rebuild the record's
-  // `maskedPropertyFingerprints` from that template. Unlike the
-  // same-generation mark this vouches for no leaf, so an
-  // `effectiveProperties` bag takes it too.
+  // Mark after narrowing (it returns a new object). No same-generation mark on
+  // effectiveProperties: may hold old values.
   if (result.effectiveProperties) {
-    // go-to-k/cdkd#5063: leaf-certified, a REDACTION claim only (see
-    // `markLeafCertifiedBag`): the provider built it from this pass's resolved
-    // bag, so a leaf equal to today's rendering is persisted as today's
-    // reference, a sub-floor secret included. Marked after the narrowing,
-    // which can return a new object.
     return markWrittenFromDeployedTemplate(
       markLeafCertifiedBag(
         provisionedBy === 'sdk'
@@ -318,15 +187,7 @@ export function propertiesToRecord(
   return markWrittenFromDeployedTemplate(markSameGenerationBag(written));
 }
 
-/**
- * Read `DeletionPolicy` / `UpdateReplacePolicy` from the synth template
- * so they can be persisted in `ResourceState` (schema v5+). Always returns
- * both keys (`undefined` when the template does not carry the attribute)
- * so that spreading into an existing `ResourceState` reliably overrides a
- * previously-recorded value back to `undefined` — required when the user
- * removes the attribute from their CDK code. `JSON.stringify` then omits
- * the `undefined` keys when state is serialized to S3.
- */
+/** Always returns both keys, so a spread clears a policy the user removed. */
 export function extractTemplateAttributes(
   template: CloudFormationTemplate | undefined,
   logicalId: string
@@ -342,23 +203,8 @@ export function extractTemplateAttributes(
 }
 
 /**
- * The `acceptedCreateOnlyDrops` field a record writer spreads beside
- * `properties` (issue [#2790](https://github.com/go-to-k/cdkd/issues/2790)) —
- * the EVIDENCE that a create-only key in the record never reached AWS.
- *
- * - `'new-resource'` (an SDK-route CREATE or REPLACEMENT): every create-only
- *   SDK-unwired property `recordedProperties` holds. On the SDK route each one was
- *   allow-listed (an un-allowed drop routes to Cloud Control) and the resource
- *   was built without it.
- * - `'in-place'` (an SDK-route UPDATE of the same physical resource): only the
- *   `previous` record's entries still present. An update cannot set a
- *   create-only key, so it proves nothing new — and asserting one here would
- *   brand a key an imported resource DOES hold. A carried entry the provider
- *   has since started writing stays too, while the record holds it (#5572).
- * - Cloud Control (`provisionedBy: 'cc-api'`): none; it sends the full bag.
- *
- * Always returns the key, `undefined` when empty, so spreading it over a
- * rebuilt record clears a stale value and `JSON.stringify` omits it.
+ * In-place adds no entries (an update cannot set a create-only key). Always returns the key so a
+ * spread clears it.
  */
 export function acceptedCreateOnlyDropsField(
   recordedProperties: Record<string, unknown>,
@@ -367,8 +213,6 @@ export function acceptedCreateOnlyDropsField(
   mode: 'new-resource' | 'in-place',
   previous?: Pick<ResourceState, 'acceptedCreateOnlyDrops'>
 ): { acceptedCreateOnlyDrops: string[] | undefined } {
-  // The rule itself lives in `acceptedCreateOnlyDropsEvidence`, shared with
-  // the rollback replay's re-create (issue #5572).
   const carried = mode === 'in-place' ? acceptedCreateOnlyDropsOf(previous) : undefined;
   return {
     acceptedCreateOnlyDrops: acceptedCreateOnlyDropsEvidence(
@@ -380,15 +224,6 @@ export function acceptedCreateOnlyDropsField(
   };
 }
 
-/**
- * The `secretNamedAttributes` field of a record rebuilt from a provider result
- * (go-to-k/cdkd#3869): the result's `secretNamedAttributeNames` when it
- * reports them (a nested-stack row's create or update, which re-judged the
- * child), else `previous`'s, for an in-place update whose attributes were
- * carried forward. KEYS only. A reported list is kept even empty, as `[]`
- * (go-to-k/cdkd#7409), and so is an empty previous list; a previous list whose
- * every entry is malformed is dropped, and a non-array is absent.
- */
 export function secretNamedAttributesField(
   result: { readonly secretNamedAttributeNames?: readonly string[] | undefined },
   previous?: Pick<ResourceState, 'secretNamedAttributes'>
@@ -397,9 +232,7 @@ export function secretNamedAttributesField(
   const source: unknown = reported !== undefined ? reported : previous?.secretNamedAttributes;
   if (!Array.isArray(source)) return {};
   const names = source.filter((name): name is string => typeof name === 'string' && name !== '');
-  // go-to-k/cdkd#7409: a nested row's create / update records the list even
-  // EMPTY, so a reader can tell a row whose outputs were judged for a child
-  // credential from one an older cdkd wrote (`nested-output-credentials.ts`).
+  // An empty list is recorded on purpose: it tells a judged row from one an older cdkd wrote.
   return names.length > 0 || reported !== undefined || source.length === 0
     ? { secretNamedAttributes: names }
     : {};

@@ -1,15 +1,6 @@
 /**
- * Return the host-bit-cleared form of an IPv4 CIDR (`100.68.0.18/18` ->
- * `100.68.0.0/18`), or `undefined` when the input is not an IPv4 CIDR at all
- * (an IPv6 CIDR, a `pl-…` prefix-list id, or anything malformed).
- *
- * AWS rewrites a non-canonical CIDR on `CreateRoute`, so a route id that
- * spells the template's CIDR can differ from the destination AWS reports
- * (issue #1771): the Cloud Control path records what AWS returned while the
- * template kept what the user wrote. Returning `undefined` for the shapes this
- * does not model is load-bearing — `cdkd export`'s route-id splitter reads it
- * to decide whether a divergence is conclusive or merely unexplained.
- * `EC2Provider`'s import compares through this too (issue #3661).
+ * AWS canonicalizes CIDRs on CreateRoute. `undefined` for non-IPv4 is load-bearing: export treats
+ * that divergence as inconclusive.
  */
 export function canonicalizeIpv4Cidr(value: string): string | undefined {
   const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(value);

@@ -1,8 +1,4 @@
-/**
- * go-to-k/cdkd#7977: `ApiGatewayV2Provider.readResourceAbsence`. Only `Api`
- * (`<apiId>`) is read: the `Authorizer` / `Integration` / `Route` / `Stage`
- * ids omit the ApiId every Get* call requires.
- */
+/** Only Api can be checked: the other ids omit the ApiId that every Get* call requires. */
 import { GetApiCommand, type ApiGatewayV2Client } from '@aws-sdk/client-apigatewayv2';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
 

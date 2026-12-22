@@ -23,15 +23,8 @@ import {
 import { secretNameBagFor, stackSecretNameMasker } from './masking.js';
 
 /**
- * Retry the deletes an EARLIER deploy recorded in
- * `StackState.supersededResources` (go-to-k/cdkd#5111), at this deploy's
- * cleanup: after its creates, updates and deletes, so whatever still used the
- * old resource has been updated. One a record holds (a rollback took it back)
- * is dropped unsent. A deleted or provider-skipped one leaves the record (a
- * skip warns as untracked, as a replacement's own skip does); a failure keeps
- * it, warned. Sequential: the set is small and each is a single call.
- *
- * MUTATES `host.supersededResources`; returns whether it changed.
+ * Run after creates/updates/deletes so users of the old resource have moved off. MUTATES
+ * host.supersededResources.
  */
 export async function retryCarriedSupersededResources(
   engine: DeployEngine,
@@ -43,9 +36,8 @@ export async function retryCarriedSupersededResources(
   let changed = false;
   if (carried.length === 0) return changed;
   const retryOne = carriedSupersededRetrier(engine, host, resources, options);
-  // go-to-k/cdkd#6770: dependents first, so a replaced profile or membership
-  // goes before the replaced role or group it holds, which would otherwise
-  // refuse it as a holder outside the stack.
+  // Dependents first, or a replaced role/group refuses deletion while the old profile or
+  // membership holds it.
   for (const entry of supersededDependentsFirst(carried)) {
     if (engine.interrupted) break;
     if (await retryOne(entry)) changed = true;
@@ -57,19 +49,12 @@ export interface CarriedRetryOptions {
   waitInUse?: boolean;
 }
 
-/**
- * go-to-k/cdkd#7209: one carried entry's retry, as
- * {@link retryCarriedSupersededResources} runs it, for a caller that orders
- * the entries itself (the cleanup pass's `DagExecutor`). Answers whether it
- * changed `host.supersededResources`.
- */
 export function carriedSupersededRetrier(
   engine: DeployEngine,
   host: Pick<StackState, 'supersededResources'>,
   resources: Record<string, ResourceState>,
   options: CarriedRetryOptions = {}
 ): (entry: SupersededResourceRecord) => Promise<boolean> {
-  // Every record survives these deletes: only the superseded copy goes.
   const view = {
     live: () => Object.entries(resources),
     survivors: () => Object.entries(resources),
@@ -78,8 +63,6 @@ export function carriedSupersededRetrier(
     let changed = false;
     const { logicalId } = entry;
     const { physicalId, resourceType } = entry.state;
-    // The id can spell a secret-derived name (go-to-k/cdkd#3869): the OLD
-    // record's own, judged as an orphan's is, beside the row's current one.
     const bag = unionOfSecretBags([
       secretNameBagFor(engine.secretsRun, logicalId),
       orphanRecordsPrintingBag([entry]),
@@ -121,20 +104,14 @@ export function carriedSupersededRetrier(
             region: engine.stackRegion,
             maskSecrets: createSecretMasker(bag),
             secretCorpora: [bag],
-            // go-to-k/cdkd#6772: a refusal naming a sibling the stack retained.
             maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
             stop: () => engine.interrupted,
-            // One attempt unless this deploy released a possible user: an
-            // entry still in use must not slow every deploy.
             once: options.waitInUse !== true,
-            // go-to-k/cdkd#6668: the TYPE's provider reads who holds the name
-            // of an entry carrying `identity`.
             holderProvider: () => engine.providerRegistry.getProvider(resourceType),
             warn: (message) =>
               engine.logger.warn(
                 safeMsg`  ⚠ Old ${logicalId} (${displayPhysicalId(resourceType, physicalId)}): ${message}`
               ),
-            // go-to-k/cdkd#6463: an entry owing its pre-delete snapshot.
             preDeleteSnapshot: {
               clients: engine.options.finalSnapshotClients ?? getAwsClients(),
               logger: {
@@ -147,12 +124,10 @@ export function carriedSupersededRetrier(
           outcome = { kind: 'failed' as const, error };
         }
         if (outcome.kind === 'failed') {
-          // go-to-k/cdkd#6463: its snapshot was taken, so it is not owed again.
           if (outcome.replacement !== undefined) {
             addSuperseded(host, outcome.replacement);
             changed = true;
           }
-          // go-to-k/cdkd#7635: cdkd's own clause, appended after the mask.
           const detail =
             maskSecretsInText(describeAwsFailure(outcome.error).detail, bag) +
             protectionRefusalNote(outcome.error, physicalId);
@@ -163,7 +138,6 @@ export function carriedSupersededRetrier(
         }
         removeSuperseded(host, entry);
         changed = true;
-        // go-to-k/cdkd#6668: nothing was sent; the old resource left the name.
         if (outcome.kind === 'gone') {
           engine.logger.info(
             safeMsg`  ${green('✓')} Old ${logicalId} (${displayPhysicalId(resourceType, physicalId)}) is already gone; no delete was sent`

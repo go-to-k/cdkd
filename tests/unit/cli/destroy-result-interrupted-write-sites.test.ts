@@ -163,13 +163,6 @@ const ALLOWED: Array<{ statement: string; rationale: string }> = [
       'without it, declining the per-stack prompt purged the event history of ' +
       'a stack that still exists.',
   },
-  {
-    statement: 'interrupted: (): boolean => interrupted,',
-    rationale:
-      "A GETTER on the command-level watch's returned handle, exposing the " +
-      'per-RUN flag. A different scope from the per-stack owner and never ' +
-      'assigned through this expression.',
-  },
 ];
 
 /**

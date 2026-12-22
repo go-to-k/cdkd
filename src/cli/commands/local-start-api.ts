@@ -69,9 +69,6 @@ export {
 } from './local-start-api/state.js';
 export { resolveMtlsConfig } from './local-start-api/flags.js';
 
-/**
- * Builder for the `start-api` subcommand. Wired up by `local.ts`.
- */
 export function createLocalStartApiCommand(): Command {
   const startApi = new Command('start-api')
     .description(
@@ -237,8 +234,6 @@ export function createLocalStartApiCommand(): Command {
     startApi.addOption(opt)
   );
   startApi.addOption(regionOption);
-  // `--aws-emulator [url]` / `--ca-bundle <file>` (go-to-k/cdkd#6131, #6132),
-  // the same spelling the cdk-local engine commands register.
   addAwsEndpointOptions(startApi);
 
   return startApi;

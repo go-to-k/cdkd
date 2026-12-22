@@ -51,8 +51,7 @@ issue only if it takes that type to zero, `Refs` otherwise.
 included** — a sibling ISSUE, not a sibling site. A CLOSED hit sharing the root
 cause is a RECURRENCE: the earlier fix closed an instance, not the class. Title
 and body say `recurrence of #N`, and its fix owes `implement.md` §5-b's class
-closure, unasked (#7037 recurred #6303's redaction class; the maintainer
-had to ask).
+closure, unasked (#7037).
 
 ```bash
 # The CONCEPT, not this instance's spelling. `--state all`: a recurrence hides

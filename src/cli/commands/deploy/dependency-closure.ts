@@ -3,7 +3,6 @@ import type { CrossStackScanStack } from '../../../analyzer/cross-stack-deps.js'
 import { stacksForDependency } from '../../stack-matcher.js';
 import type { StackLike } from '../../stack-matcher.js';
 
-/** A stack of the app, as far as the dependency walk reads it. */
 type ClosureStack = CrossStackScanStack &
   StackLike & {
     region?: string | undefined;
@@ -11,19 +10,7 @@ type ClosureStack = CrossStackScanStack &
     dependencyNames: readonly string[];
   };
 
-/**
- * The stacks `cdkd deploy` (without `-e`) deploys for `selected`: each one and,
- * recursively, every stack it depends on (CDK CLI compatible). Moved out of
- * `deploy/command.ts` so `cdkd diff --replace-resource` checks its targets over
- * the deploy's own set (go-to-k/cdkd#7089).
- *
- * STRONG edges only: the CDK manifest dependencies and `Fn::ImportValue`.
- * `Fn::GetStackOutput` is a WEAK reference (read from cdkd state when there),
- * so it never pulls an unselected producer in (issue #751). By stack OBJECT,
- * not name: a dependency name two Stages share resolves to the producer in
- * the dependent's own Stage (#5176). `selected` is returned first, in order,
- * then each added stack in discovery order.
- */
+/** Strong edges only: Fn::GetStackOutput is weak and never pulls an unselected producer in. */
 export function withDependencyStacks<T extends ClosureStack>(
   selected: readonly T[],
   allStacks: readonly T[],

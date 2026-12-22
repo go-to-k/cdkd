@@ -1,17 +1,6 @@
-// A LEAF: `destroy.ts` and `state.ts` throw this, and their tests mock
-// `destroy-runner.js` whole, so it cannot live there.
+// Leaf module: tests of destroy.ts and state.ts mock destroy-runner.js whole.
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
 
-/**
- * The run-level message a `cdkd destroy` / `cdkd state destroy` ending in
- * skips throws (exit 2), from the run's `skippedCount` and
- * `journaledOrphanSkips` totals. Skips a record holds are counted in ENTRIES,
- * not resources: a skipped nested-stack row contributes exactly 1 however
- * many of the child's resources were skipped, and the per-stack summaries
- * above give the exact breakdown. A journaled orphan keeps no record
- * (go-to-k/cdkd#4738), so the "State preserved" clause covers only the
- * others, and a run whose every skip is one says no state was kept.
- */
 export function skippedDestroyMessage(
   totalSkipped: number,
   totalOrphanSkips: number,
@@ -45,15 +34,6 @@ export function skippedDestroyMessage(
   );
 }
 
-/**
- * The run-level message a `cdkd destroy` / `cdkd state destroy` ending in
- * resource errors throws (exit 2). While the run kept resources BLOCKED (a
- * resource whose delete failed, or a re-run retries, depends on them;
- * go-to-k/cdkd#5670, go-to-k/cdkd#8756), the whole-stack `cdkd state orphan`
- * would drop their records too and leave them in AWS untracked, so only the
- * single-record `--resource` form is named then. `totalBlocked` counts the
- * blocked resources plus one per nested child record whose run kept some.
- */
 export function failedDestroyMessage(
   totalErrors: number,
   totalBlocked: number,

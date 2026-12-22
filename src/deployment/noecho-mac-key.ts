@@ -10,27 +10,19 @@ import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
 import { awsEndpointOverrideActive } from '../utils/aws-client-defaults.js';
 
-/**
- * The alias of the HMAC key NoEcho value MACs are made with, one per account
- * and region. Created by the first deploy that needs one (go-to-k/cdkd#7270);
- * `cdkd bootstrap` created it in every region it bootstrapped before that.
- */
 export const NOECHO_MAC_KEY_ALIAS = 'alias/cdkd-noecho-mac';
 
-/** What {@link ensureNoEchoMacKey} reports. */
 export type NoEchoMacKeyStatus = 'created' | 'exists' | 'skipped' | 'failed';
 
-/** An AWS error's `name`, never its message (which can quote account and role). */
+/** Use the error name only: AWS messages can quote account and role. */
 function errorName(error: unknown): string {
   const raw = (error as { name?: unknown } | null)?.name;
   return typeof raw === 'string' && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(raw) ? raw : 'Error';
 }
 
 /**
- * The actions the key policy lets IAM policies of the account grant on the
- * key: administration (no `kms:CreateGrant`, which could hand out any
- * operation) plus `kms:GenerateMac`. Not `kms:VerifyMac` nor anything else a
- * deploy does not call.
+ * Administration actions only: no kms:CreateGrant, which could hand out any operation, and no
+ * kms:VerifyMac, which a deploy never calls.
  */
 export const NOECHO_MAC_KEY_ADMIN_ACTIONS = [
   'kms:DescribeKey',
@@ -51,11 +43,7 @@ export const NOECHO_MAC_KEY_ADMIN_ACTIONS = [
   'kms:CancelKeyDeletion',
 ] as const;
 
-/**
- * The key policy of the MAC key: the account root (so IAM policies decide who
- * may act) for {@link NOECHO_MAC_KEY_ADMIN_ACTIONS} and `kms:GenerateMac`
- * only. `kms:PutKeyPolicy` stays in, so the policy passes KMS's lockout check.
- */
+/** kms:PutKeyPolicy must stay in the policy to pass KMS's lockout check. */
 export function noEchoMacKeyPolicy(partition: string, accountId: string): string {
   const root = { AWS: `arn:${partition}:iam::${accountId}:root` };
   return JSON.stringify({
@@ -79,13 +67,11 @@ export function noEchoMacKeyPolicy(partition: string, accountId: string): string
   });
 }
 
-/** The partition of an ARN (`aws` when unreadable). */
 export function partitionOfArn(arn: string | undefined): string {
   const partition = arn?.split(':')[1];
   return partition !== undefined && /^aws(-[a-z]+)*$/.test(partition) ? partition : 'aws';
 }
 
-/** Whether a `DescribeKey` answer names a key MACs can be made with. */
 export function isUsableNoEchoMacKey(
   meta:
     | { KeySpec?: string | undefined; KeyUsage?: string | undefined; KeyState?: string | undefined }
@@ -98,27 +84,11 @@ export function isUsableNoEchoMacKey(
   );
 }
 
-/** How long a replacement waits before reading the alias it pointed (a racing process's UpdateAlias). */
 export const REPLACEMENT_SETTLE_MS = 3_000;
 
-/** The permissions creating the key takes, named by every failure. */
 const CREATE_PERMISSIONS =
   'kms:DescribeKey, kms:CreateKey, kms:PutKeyPolicy and kms:CreateAlias (kms:UpdateAlias to replace a key pending deletion)';
 
-/**
- * go-to-k/cdkd#6146: the HMAC KMS key whose `GenerateMac` lets a deploy tell
- * whether a `NoEcho` parameter value changed since the last deploy, under
- * {@link NOECHO_MAC_KEY_ALIAS} in `region`.
- *
- * Idempotent: an alias already naming an enabled HMAC key is kept, its policy
- * untouched. A new key takes {@link noEchoMacKeyPolicy} (least privilege: the
- * account's IAM policies may grant `kms:GenerateMac` and administration, never
- * `kms:VerifyMac`). Never throws: without the key a deploy behaves as before
- * (a write-only property a `NoEcho` parameter feeds is re-sent), so a failure
- * is reported with the error name only. Not made against an AWS Emulator
- * target. `keyArn` is the usable key's ARN when the answer is `created` or
- * `exists` and KMS named it.
- */
 export async function ensureNoEchoMacKey(args: {
   kms: Pick<KMSClient, 'send'>;
   region: string;
@@ -151,9 +121,6 @@ export async function ensureNoEchoMacKey(args: {
     status: 'exists',
     ...(typeof meta?.Arn === 'string' && { keyArn: meta.Arn }),
   });
-  // go-to-k/cdkd#7270: an alias naming a key pending deletion (a user retired
-  // it, alias left in place) is pointed at a new key, so the deploy that
-  // needs one is not left without MACs for the deletion window.
   let replacing = false;
   try {
     const meta = (await kms.send(new DescribeKeyCommand({ KeyId: NOECHO_MAC_KEY_ALIAS })))
@@ -202,10 +169,8 @@ export async function ensureNoEchoMacKey(args: {
       await retireOurs();
       return failed('kms:UpdateAlias', error);
     }
-    // A concurrent deploy (another process) may point it at its own key after
-    // ours; UpdateAlias reports no conflict, so read the alias again after a
-    // pause long enough for a racing replacement to land. Whichever key it
-    // names is the one deploys use, and ours is retired if it lost.
+    // UpdateAlias reports no conflict: pause, then re-read the alias, and retire our key if a
+    // concurrent deploy won.
     await new Promise((resolve) => setTimeout(resolve, REPLACEMENT_SETTLE_MS));
     try {
       const now = (await kms.send(new DescribeKeyCommand({ KeyId: NOECHO_MAC_KEY_ALIAS })))
@@ -225,11 +190,9 @@ export async function ensureNoEchoMacKey(args: {
   try {
     await kms.send(new CreateAliasCommand({ AliasName: NOECHO_MAC_KEY_ALIAS, TargetKeyId: keyId }));
   } catch (error) {
-    // A concurrent deploy won the alias: keep its key, retire ours.
     const name = errorName(error);
     await retireOurs();
     if (name !== 'AlreadyExistsException') return failed('kms:CreateAlias', error);
-    // The winner's alias must name a key deploys can use.
     try {
       const won = (await kms.send(new DescribeKeyCommand({ KeyId: NOECHO_MAC_KEY_ALIAS })))
         .KeyMetadata;
@@ -242,15 +205,8 @@ export async function ensureNoEchoMacKey(args: {
   return { status: 'created', ...(typeof keyArn === 'string' && { keyArn }) };
 }
 
-/** One creation per caller identity and region per process (`deploy --all` runs stacks concurrently). */
 const inFlight = new Map<string, Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }>>();
 
-/**
- * go-to-k/cdkd#7270: the deploy's lazy {@link ensureNoEchoMacKey}, called
- * when the first `kms:GenerateMac` of a run finds no key. The caller's
- * account comes from `sts:GetCallerIdentity`; a failure there is `failed`.
- * Never throws.
- */
 export async function ensureNoEchoMacKeyForDeploy(args: {
   region: string;
   report: (message: string) => void;
@@ -276,8 +232,6 @@ export async function ensureNoEchoMacKeyForDeploy(args: {
     sts.destroy();
   }
   if (account === undefined || !/^\d{12}$/.test(account)) return { status: 'failed' };
-  // Per caller: another identity of the same account may hold the
-  // permissions this one was refused.
   const slot = JSON.stringify([caller ?? `${partition}:${account}`, region]);
   let pending = inFlight.get(slot);
   if (pending === undefined) {
@@ -285,27 +239,21 @@ export async function ensureNoEchoMacKeyForDeploy(args: {
     pending = ensureNoEchoMacKey({ kms, region, accountId: account, partition, report }).finally(
       () => kms.destroy()
     );
-    // Kept for the process, a failure too: the other stacks of the run would
-    // only repeat the refusal and its line.
     inFlight.set(slot, pending);
   }
   return pending;
 }
 
-/** Keys this process made a MAC with: in use, whatever a cached check said. */
 const usedThisProcess = new Set<string>();
 
-/** go-to-k/cdkd#7270: records that a MAC was made with `keyArn` in this process. */
 export function noteNoEchoMacKeyUsed(keyArn: string): void {
   usedThisProcess.add(keyArn);
 }
 
-/** Whether this process made a MAC with `keyArn` (the deploy-end notice's guard). */
 export function wasNoEchoMacKeyUsed(keyArn: string): boolean {
   return usedThisProcess.has(keyArn);
 }
 
-/** Test seam: forget the process's creations and uses. */
 export function resetNoEchoMacKeyCreations(): void {
   inFlight.clear();
   usedThisProcess.clear();

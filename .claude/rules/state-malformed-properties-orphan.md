@@ -14,8 +14,8 @@ Here
 `rewriteValue` returns a non-object VERBATIM and it is re-assigned via a bare
 cast, while `refuseMalformedState` answers about the record ROOT only — so the
 container was unguarded on a path that SAVES. **The harm is NOT the laundering
-the other refusals describe**, so neither text may be borrowed;
-`malformedOrphanResourcePropertiesRefusalMessage`'s JSDoc is authoritative.
+the other refusals describe**, so neither text may be borrowed for
+`malformedOrphanResourcePropertiesRefusalMessage`.
 
 **SCOPED to the survivors.** `refuseMalformedResourcePropertiesForOrphan` takes
 the ORPHAN SET and subtracts it, so it never names a record this run deletes.

@@ -1,27 +1,6 @@
 /**
- * go-to-k/cdkd#7072: how each registered SDK type's physical id names its
- * resource, reviewed against its provider's create. The replacement path
- * reads "the new resource has the old one's physical id" as "the create
- * returned the old resource", and the rollback reads "AWS reports a resource
- * under the old id" as "the old resource survived" (#8320). Both hold only
- * where the id names one resource.
- *
- * - `minted`: an id AWS assigns per resource and never hands to another, so
- *   a resource found under it is the one recorded;
- * - `generated`: a per-create id cdkd generates, not AWS's, so it proves
- *   nothing about the AWS object;
- * - `name`: a name AWS keys uniquely in a scope the id fully determines
- *   (derived and checked in `equal-id-population.test.ts`, #7689);
- * - `composite`: every create-only property that selects the object is a
- *   segment of the id;
- * - `no-create-only`: no create-only property, so it never replaces;
- * - `hook`: one id can name two resources, so `equalIdNamesDifferentResources`
- *   decides (#3892, #5137, #7071, #7072).
- *
- * `equal-id-population.test.ts` fails until a new provider type is
- * classified here, and a `hook` row until it is in `EQUAL_ID_HOOK_TYPES`.
- * The review covers what the SDK provider's create records, not a Cloud
- * Control-routed record of the same type.
+ * `minted`: AWS-assigned, never reused. `generated`: made by cdkd, so it proves nothing about the
+ * AWS object.
  */
 export type IdClass = 'minted' | 'generated' | 'name' | 'composite' | 'no-create-only' | 'hook';
 export const SDK_PHYSICAL_ID_CLASSES: ReadonlyArray<readonly [string, IdClass, string]> = [
@@ -360,25 +339,14 @@ const MINTED_SDK_TYPES: ReadonlySet<string> = new Set(
   SDK_PHYSICAL_ID_CLASSES.filter(([, cls]) => cls === 'minted').map(([type]) => type)
 );
 
-/**
- * `minted` types whose provider also takes an id that is NOT the minted one,
- * so a record proves the resource only in this shape.
- */
 const MINTED_ID_SHAPES: Readonly<Record<string, RegExp>> = {
-  // `parseEipPhysicalId` tolerates a bare public IP, which AWS can hand to
-  // another allocation once released; the allocation id is the minted part.
+  // An EIP id may be a bare public IP, which AWS can reassign; only the allocation id counts.
   'AWS::EC2::EIP': /(?:^|\|)eipalloc-[0-9a-f]+$/,
-  // `import()` records an explicit id verbatim after `DescribeKey`, which
-  // also accepts an alias name or alias ARN that can point at another key.
+  // An imported KMS id may be an alias, which can be repointed to another key.
   'AWS::KMS::Key':
     /^(?:arn:aws[\w-]*:kms:[a-z0-9-]+:\d{12}:key\/)?(?:mrk-[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
 };
 
-/**
- * `minted` types whose id does not prove a found resource is the recorded
- * one: the existence read does not look it up by that id, or the id is not
- * known never to be handed out again.
- */
 const MINTED_ID_UNPROVEN: Readonly<Record<string, string>> = {
   'AWS::RDS::DBProxyTargetGroup':
     'read by proxy and target group name from the record, not the ARN',
@@ -388,10 +356,6 @@ const MINTED_ID_UNPROVEN: Readonly<Record<string, string>> = {
     'unmeasured whether a re-created function of the same name reuses a revision id',
 };
 
-/**
- * Whether an SDK-created record's `physicalId` is the AWS-minted id of
- * `resourceType`, and the SDK provider's existence read looks it up by it.
- */
 export function sdkPhysicalIdIsMinted(resourceType: string, physicalId: string): boolean {
   if (physicalId === '' || !MINTED_SDK_TYPES.has(resourceType)) return false;
   if (Object.hasOwn(MINTED_ID_UNPROVEN, resourceType)) return false;

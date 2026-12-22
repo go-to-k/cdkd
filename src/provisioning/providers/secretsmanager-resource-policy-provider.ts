@@ -40,7 +40,6 @@ import { secretGoneOrDeleting, secretSlotSurvivor } from './secretsmanager-secre
 const TYPE = 'AWS::SecretsManager::ResourcePolicy';
 type Bag = Record<string, unknown>;
 
-/** The policy as a JSON value, or `undefined` for text that does not parse. */
 function parsePolicy(text: string | undefined): unknown {
   if (text === undefined) return undefined;
   try {
@@ -50,16 +49,7 @@ function parsePolicy(text: string | undefined): unknown {
   }
 }
 
-/**
- * `AWS::SecretsManager::ResourcePolicy` on AWS Emulator only
- * (go-to-k/cdkd#8351). The emulator's Cloud Control accepts the type and
- * returns an id, but never attaches the policy. This provider does what
- * CloudFormation's handler does: `PutResourcePolicy` with the declared
- * document and `BlockPublicPolicy`, again on an update (`SecretId` is
- * create-only, so a new secret is a replacement), and `DeleteResourcePolicy`
- * on delete. `Ref` is the secret ARN, as on AWS. Real AWS keeps the Cloud
- * Control route.
- */
+/** The AWS Emulator's Cloud Control accepts this type but never attaches the policy. */
 export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
   static isActive(): boolean {
     return awsEndpointOverrideActive();
@@ -97,14 +87,8 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
   }
 
   /**
-   * The declared request. An undeclared `BlockPublicPolicy` is `true`:
-   * CloudFormation blocks broad-access policies by default, where the API
-   * alone does not. A malformed one is refused on the template path; a
-   * state-borne bag (a rollback replay, `drift --revert`) cannot be fixed by
-   * editing the template, so there it is warned about and taken as `true`
-   * (fail closed). A `drift --revert` bag is a readback, which never holds the
-   * write-only key: there an absent one is left out, so the policy the
-   * stack's record held is restored as it was accepted.
+   * Undeclared BlockPublicPolicy is true, as in CloudFormation (not the API); a revert readback
+   * never has it, so leave it out there.
    */
   private read(
     logicalId: string,
@@ -131,7 +115,6 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     this.read(logicalId, p);
   }
 
-  /** Puts the declared policy, or removes the one held when nothing is left to send. */
   private async apply(
     logicalId: string,
     secretId: string,
@@ -206,13 +189,8 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
   }
 
   /**
-   * Removes the policy. A secret already gone, or scheduled for deletion,
-   * holds none. A renamed construct leaves two records on one secret (the new
-   * record's create runs first, then the old one's delete; a rollback deletes
-   * the new one instead): while another record of the secret outlives the
-   * operation, the delete puts THAT record's policy back rather than removing
-   * the secret's only policy (`specs/tla/secret-slot`; `secretSlotSurvivor`
-   * says when it leaves the slot instead).
+   * Another record on the same secret may outlive the delete (renamed construct): restore its
+   * policy instead of removing it.
    */
   async delete(
     logicalId: string,
@@ -252,17 +230,10 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     return ['SecretId', 'ResourcePolicy'];
   }
 
-  /** `BlockPublicPolicy` is write-only: no read returns it. */
   getDriftUnknownPaths(): string[] {
     return ['BlockPublicPolicy'];
   }
 
-  /**
-   * The secret's policy. A live policy equal to what this run sends for the
-   * recorded one reads as the recorded one, and so does no policy where this
-   * run sends none (the emulator's TLS-deny drop, #6636). A policy that does
-   * not parse is returned as its text. `BlockPublicPolicy` is write-only.
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -297,7 +268,6 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     return result;
   }
 
-  /** go-to-k/cdkd#7977: gone with its secret; a live secret reads `false`. */
   async readResourceAbsence(
     physicalId: string,
     type: string,
@@ -319,7 +289,6 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     );
   }
 
-  /** Adopts the secret only while it holds a policy. */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const id = resolveExplicitPhysicalId(input, 'SecretId');
     if (!id) return null;

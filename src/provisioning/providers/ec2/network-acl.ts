@@ -45,20 +45,13 @@ import type { ResourceState } from '../../../types/state.js';
 import { otherSurvivingRecordsOfType, recordSurvivorMovedId } from '../../surviving-holders.js';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
 
-// ─── AWS::EC2::NetworkAcl ────────────────────────────────────────
-
-/**
- * `createNetworkAcl`'s pre-flight: every check it makes on the bag before any
- * AWS call. It makes no call, so a destroy-then-create replacement runs it
- * before deleting the old ACL (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: a destroy-then-create replacement runs it before deleting the old ACL. */
 export function createNetworkAclPreflight(
   this: EC2Provider,
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>
 ): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; vpcId: string } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
   const vpcId = properties['VpcId'] as string;
@@ -86,8 +79,7 @@ export async function createNetworkAcl(
     properties
   );
 
-  // Issue #2039: a replayed create would leave an unstated network ACL
-  // behind. Same release rule as the NAT gateway above.
+  // Release the token only on success, so a retry reuses it and gets the same ACL.
   const networkAclToken = acquireIdempotencyToken({
     scope: 'CreateNetworkAcl',
     logicalId,
@@ -110,7 +102,6 @@ export async function createNetworkAcl(
 
     const networkAclId = response.NetworkAcl!.NetworkAclId!;
 
-    // Apply tags the create did not carry (go-to-k/cdkd#4971)
     if (!tagsApplied)
       await this.applyTags(
         networkAclId,
@@ -180,14 +171,7 @@ export async function deleteNetworkAcl(
   }
 }
 
-// ─── AWS::EC2::NetworkAclEntry ─────────────────────────────────────
-
-/**
- * `createNetworkAclEntry`'s pre-flight: every check it makes on the bag before
- * any AWS call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it before deleting the old entry
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: a destroy-then-create replacement runs it before deleting the old entry. */
 export function createNetworkAclEntryPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -199,8 +183,6 @@ export function createNetworkAclEntryPreflight(
   const ruleNumber = properties['RuleNumber'] as number;
   const protocol = properties['Protocol'] as number;
   const ruleAction = properties['RuleAction'] as string;
-  // go-to-k/cdkd#8016: read as CloudFormation reads it (`'True'` is `true`);
-  // a value that is no boolean is refused, never defaulted to an ingress rule.
   const egressRefusal = configBooleanRefusal(properties, 'Egress', resourceType);
   if (egressRefusal !== undefined) {
     throw markNonRetryable(
@@ -221,10 +203,7 @@ export function createNetworkAclEntryPreflight(
     );
   }
 
-  // No segment here is pipe-capable — an AWS-generated `acl-...`, a number
-  // and a boolean — so this is uniform defense-in-depth (issue #1672).
-  // Computed before the AWS call so a refusal cannot leave an entry AWS has
-  // already created without a state record.
+  // Compute before the AWS call, so a refusal cannot leave a created entry without a state record.
   const physicalId = packCompositeId(
     resourceType,
     logicalId,
@@ -234,10 +213,7 @@ export function createNetworkAclEntryPreflight(
       { name: 'egress', value: egress },
     ],
     {
-      // Issue #2176: the refusal QUOTES the offending segment value, on the
-      // thrown arm (durable) and the warn arm (terminal) alike, so the masker
-      // goes through unconditionally -- it is absent on the paths that have no
-      // context, where it degrades to identity.
+      // Pass the masker unconditionally: the refusal quotes the offending segment value.
       maskSecrets: context?.maskSecrets,
       ...(context?.replayingState === true && {
         onRefusal: (message: string) => this.logger.warn(message),
@@ -306,10 +282,8 @@ export async function deleteNetworkAclEntry(
   this.logger.debug(`Deleting NetworkAclEntry ${logicalId}: ${physicalId}`);
 
   const parts = physicalId.split('|');
-  // go-to-k/cdkd#8016: an older cdkd packed the template's spelling (`True`),
-  // read as CloudFormation reads it; a segment that is no boolean names no
-  // entry, and is skipped rather than guessed (it would delete the INGRESS
-  // rule of that number).
+  // Old records hold `True`; skip a non-boolean egress segment, since guessing could delete the
+  // ingress rule of that number.
   const egress = coerceCfnBoolean(parts[2]);
   if (parts.length < 3 || egress === undefined) {
     this.logger.warn(
@@ -318,8 +292,6 @@ export async function deleteNetworkAclEntry(
         context,
       })
     );
-    // Issue #1752: report the SKIP rather than returning void — a bare
-    // `return` was counted as a successful delete by the destroy summary.
     return compositeIdSkipResult();
   }
   const networkAclId = parts[0]!;
@@ -357,15 +329,6 @@ export async function deleteNetworkAclEntry(
   }
 }
 
-/**
- * Issue #5070: `NetworkAclId`, `RuleNumber` and `Egress` are createOnly and
- * name the entry; every other property (`RuleAction`, `Protocol`,
- * `CidrBlock`, `Ipv6CidrBlock`, `PortRange`, `Icmp`) is "Update requires: No
- * interruption" in CloudFormation, which EC2 serves with the single atomic
- * `ReplaceNetworkAclEntry`. A delete + create (the `--replace` remedy the
- * old refusal pointed at) leaves the rule number absent between the two
- * calls, so traffic falls through to the next rule for the window.
- */
 export async function updateNetworkAclEntry(
   this: EC2Provider,
   logicalId: string,
@@ -375,20 +338,12 @@ export async function updateNetworkAclEntry(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // No-op short-circuit: a `cdkd drift --revert` round-trip can call
-  // update() with new == old when only sibling resources drifted.
   if (JSON.stringify(properties) === JSON.stringify(previousProperties)) {
     return { physicalId, wasReplaced: false };
   }
 
-  // The identity check decides the arm, not the createOnly premise: the
-  // engine replaces on a changed key, so a bag naming a different entry
-  // than the physical id should not reach here, and is refused as before
-  // rather than rewriting some other rule number in place.
   const networkAclId = properties['NetworkAclId'];
   const ruleNumber = properties['RuleNumber'];
-  // go-to-k/cdkd#8016: `'True'` names the same entry as `true`; a value that
-  // is no boolean (`null`, `'yes'`) is refused as the create refuses it.
   const egressRefusal = configBooleanRefusal(properties, 'Egress', resourceType);
   if (egressRefusal !== undefined) {
     throw markNonRetryable(
@@ -433,11 +388,8 @@ export async function updateNetworkAclEntry(
     );
   }
 
-  // `networkAclEntryRuleParams` prefers `Icmp` over the legacy
-  // `IcmpTypeCode`. A `drift --revert` bag carries both (the readback emits
-  // both names) but overlays only the key the state record holds, so for a
-  // pre-#613 record the recorded ICMP is in `IcmpTypeCode` while `Icmp`
-  // still holds the drifted AWS value: send the key that changed.
+  // A drift --revert bag holds both Icmp and IcmpTypeCode but overlays only the recorded one: send
+  // the key that changed.
   const preferLegacyIcmp =
     properties['Icmp'] !== undefined &&
     properties['IcmpTypeCode'] !== undefined &&
@@ -445,11 +397,8 @@ export async function updateNetworkAclEntry(
     JSON.stringify(properties['IcmpTypeCode']) !==
       JSON.stringify(previousProperties['IcmpTypeCode']);
 
-  // The same overlay can leave both CIDR keys set when the entry's address
-  // family changed out-of-band (state recorded `CidrBlock`, AWS now holds
-  // `Ipv6CidrBlock`), and AWS rejects a rule naming both: send the key that
-  // changed and drop the AWS-side one. Only for the readback bag — a
-  // template naming both is the user's to fix, so AWS's refusal stands.
+  // A drift --revert bag can hold both CIDR keys, which AWS rejects: send the changed one. A
+  // template naming both stays refused.
   const ruleParams = networkAclEntryRuleParams(properties, preferLegacyIcmp);
   if (
     context?.desiredFromAwsReadback === true &&
@@ -490,13 +439,9 @@ export async function updateNetworkAclEntry(
   }
 }
 
-// ─── AWS::EC2::SubnetNetworkAclAssociation ─────────────────────────
-
 /**
- * `createSubnetNetworkAclAssociation`'s pre-flight: every check it makes on
- * the bag before any AWS call. It makes no call, so a destroy-then-create
- * replacement runs it before deleting the old association (`refuseCreate`,
- * go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs it before deleting the old
+ * association.
  */
 export function createSubnetNetworkAclAssociationPreflight(
   this: EC2Provider,
@@ -532,9 +477,8 @@ export async function createSubnetNetworkAclAssociation(
     properties
   );
 
-  // go-to-k/cdkd#7433: set once the replace is sent; a failure with no
-  // definite answer may have moved the subnet, so the engine retry takes the
-  // association back instead of refusing it as another owner's.
+  // Set once the replace is sent: an ambiguous failure may have moved the subnet, and the retry
+  // must take it back.
   let replaceSent = false;
   try {
     const currentAssociationId = await refuseForeignSubnetAssociation.call(
@@ -554,7 +498,6 @@ export async function createSubnetNetworkAclAssociation(
       );
     }
 
-    // Replace the association
     replaceSent = true;
     const response = await this.ec2Client.send(
       new ReplaceNetworkAclAssociationCommand({
@@ -582,13 +525,6 @@ export async function createSubnetNetworkAclAssociation(
   }
 }
 
-/**
- * `createSubnetNetworkAclAssociation`'s refusal of a subnet another owner
- * associated, before a destroy-then-create replacement's delete
- * (`refuseCreateAfterReads`, go-to-k/cdkd#7656): the same read and check,
- * with the same message, and no write. The association the replacement is
- * about to delete (`replacedPhysicalId`) is this stack's own.
- */
 export async function refuseSubnetNetworkAclAssociationAfterReads(
   this: EC2Provider,
   logicalId: string,
@@ -609,8 +545,7 @@ export async function refuseSubnetNetworkAclAssociationAfterReads(
       networkAclId,
       subnetId,
       context,
-      // Only a copy of this type: an id a
-      // Type change hands over could name any object.
+      // Pass the replaced id only for the same type: after a Type change it could name any object.
       context?.replacedResourceType === resourceType ? context?.replacedPhysicalId : undefined
     );
   } catch (error) {
@@ -618,15 +553,6 @@ export async function refuseSubnetNetworkAclAssociationAfterReads(
   }
 }
 
-/**
- * The subnet's current association id (`undefined` for none), read before
- * the replace. A subnet on a network ACL other than its VPC's default was
- * associated by someone (go-to-k/cdkd#7433); replacing that association
- * takes the subnet off their ACL, and this stack's destroy would then leave
- * it on the default one. CloudFormation refuses ("... already exists"); so
- * does this, unless the stack itself holds the association, or it is
- * `replaced`, the copy a destroy-then-create replacement deletes next.
- */
 async function refuseForeignSubnetAssociation(
   this: EC2Provider,
   logicalId: string,
@@ -636,7 +562,6 @@ async function refuseForeignSubnetAssociation(
   context: CreateContext | undefined,
   replaced?: string
 ): Promise<string | undefined> {
-  // Find the current NACL association for the subnet
   const describeResponse = await this.ec2Client.send(
     new DescribeNetworkAclsCommand({
       Filters: [{ Name: 'association.subnet-id', Values: [subnetId] }],
@@ -661,8 +586,8 @@ async function refuseForeignSubnetAssociation(
     if (heldAssociation === replaced) return currentAssociationId;
     const sibling = stackRecordHoldingKey(
       context?.replayingState === true,
-      // By the association id alone: a record naming the subnet whose
-      // association someone moved since is not this association's holder.
+      // Match by association id alone: a record naming this subnet may hold an association that
+      // has since moved.
       (write) => write.resourceType === resourceType && write.physicalId === heldAssociation
     );
     const own =
@@ -687,7 +612,6 @@ async function refuseForeignSubnetAssociation(
   return currentAssociationId;
 }
 
-/** The error `createSubnetNetworkAclAssociation` throws for `error`, masked. */
 function wrapAssociationCreateError(
   provider: EC2Provider,
   context: CreateContext | undefined,
@@ -712,17 +636,8 @@ function wrapAssociationCreateError(
 }
 
 /**
- * Delete an association the way CloudFormation does: the subnet goes back to
- * its VPC's default network ACL (go-to-k/cdkd#7293). A no-op here left the
- * subnet on the custom ACL until the subnet itself was deleted, so the ACL's
- * own delete failed with `DependencyViolation` whenever it ran first.
- *
- * Only AWS refusing the replace as not found proves the association gone: a
- * describe is eventually consistent, so an association created moments ago
- * (a rollback, a destroy right after the deploy) can be missing from it. When
- * the describe does not show it, the VPC comes from the recorded
- * `NetworkAclId`; with neither, nothing is left to return the subnet from.
- * An association already on the default ACL is left as it is.
+ * Describe is eventually consistent: only AWS refusing the replace as not found proves the
+ * association gone.
  */
 export async function deleteSubnetNetworkAclAssociation(
   this: EC2Provider,
@@ -745,11 +660,8 @@ export async function deleteSubnetNetworkAclAssociation(
   const subnetId = properties?.['SubnetId'];
   const recordedAclId = properties?.['NetworkAclId'];
   try {
-    // go-to-k/cdkd#7372: `ReplaceNetworkAclAssociation` moves the subnet
-    // whatever association it is on, so a construct renamed (its new logical
-    // id created before this one is deleted) leaves two records of the
-    // subnet's one association. The subnet goes to what a surviving record
-    // declares, never to the default ACL.
+    // A renamed construct leaves two records of one subnet association: restore the survivor's
+    // ACL, never the default one.
     const holder =
       typeof subnetId === 'string' && subnetId !== ''
         ? otherSurvivingRecordsOfType(resourceType, logicalId).find(
@@ -842,7 +754,6 @@ export async function deleteSubnetNetworkAclAssociation(
   }
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const networkAclMethods = {
   createNetworkAclPreflight,
   createNetworkAclEntryPreflight,
@@ -858,22 +769,8 @@ export const networkAclMethods = {
 };
 
 /**
- * go-to-k/cdkd#7372: the delete of an association whose subnet a surviving
- * record also associates. The subnet goes to the ACL the holder declares,
- * never to the default ACL. No call when the holder records this very
- * association, or declares this record's ACL and was created by this deploy
- * (its replace made the live association). Otherwise a replace of this
- * record's association, which AWS refuses as not found when a later replace
- * retired it (the deploy's cleanup of a renamed-away id; the caller's
- * not-found arm), and moves the subnet when it is still live (a rollback
- * deleting the CREATE that replaced the holder's). A describe is not asked:
- * it can miss an association made moments before.
- *
- * go-to-k/cdkd#7395: a replace to another ACL mints a new association id
- * (one to the same ACL answers the same id, measured), and the holder's
- * recorded id was retired by the create this delete reverts, so the holder
- * is pointed at the minted one. It is this record's own association that
- * moved, so the live association is the stack's.
+ * A replace to another ACL mints a new association id (same ACL keeps it), so repoint the holder's
+ * record.
  */
 async function settleHeldSubnetAssociation(
   this: EC2Provider,

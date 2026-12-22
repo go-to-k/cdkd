@@ -15,61 +15,27 @@ import {
 } from '../../../utils/pasteable-command.js';
 import { withGuardReadRetry } from '../../../deployment/guard-read-retry.js';
 
-/** How many custom resources the refusal names before summarizing the rest. */
 const NAMED_MAX = 5;
 
-/** A backstop on the nested-stack walk, far past any real tree. */
 const MAX_NESTED_DEPTH = 32;
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
-/**
- * A Lambda function ARN (optionally qualified): the only `ServiceToken` whose
- * event the local runtime takes. An SNS topic's event goes to the emulator
- * whatever the command read.
- */
 const LAMBDA_FUNCTION_ARN = /^arn:aws[a-z-]*:lambda:[^:]+:(\d{12}):function:[^:]+(?::[^:]+)?$/;
 
-/** A top-level stack the destroy targets, in the region its record is read from. */
 export interface CustomResourceCheckTarget {
   readonly stackName: string;
   readonly region: string;
 }
 
 export interface CustomResourceCheckDeps {
-  /** The state backend's read; `null` for a missing record. */
   getState(stackName: string, region: string): Promise<{ state: StackState } | null>;
-  /** The account the run's credentials resolve to; `undefined` when unreadable. */
   callerAccount(): Promise<string | undefined>;
 }
 
 /**
- * go-to-k/cdkd#6246: refuse, before the first stack is touched, a destroy under
- * `--aws-emulator` that read no CDK app while a target stack, or a nested
- * stack under it, holds custom resources whose events the local runtime would
- * have run.
- *
- * Without the app, the local custom-resource runtime has no function code, so
- * every Delete goes to AWS Emulator's own Lambda runtime, which fails CDK's own
- * providers (`AwsCustomResource`, `autoDeleteObjects`, `BucketDeployment`).
- * The run then went on to delete the handler functions with the rest of the
- * stack, so the advised `cdkd destroy` from the app could no longer run them
- * and whatever they manage stayed live. Refused here, the handlers are still
- * in place when the operator follows the remedy.
- *
- * - Called by `cdkd destroy` and `cdkd state destroy` once, over EVERY target,
- *   before the per-stack loop, so a multi-stack run is refused before its
- *   first stack is destroyed. The refusal names the top-level stacks: a nested
- *   child's record is walked from its parent's `AWS::CloudFormation::Stack`
- *   rows (`<parent>~<logicalId>`, in the parent's region), and its custom
- *   resources are named with the child's name beside them.
- * - Only custom resources whose recorded `ServiceToken` is a Lambda function
- *   ARN in the run's account: an SNS-backed one, or one backed by another
- *   account's function, never reaches the local runtime either way.
- * - Never under `--no-local-custom-resources`, which turns the local runtime
- *   off: the operator accepting the emulator's runtime. Never for any other
- *   command (a rollback that removes a nested stack has its own remedy,
- *   go-to-k/cdkd#6247).
+ * Run over every target before the first delete: a later refusal comes after handler functions are
+ * already gone.
  */
 export async function refuseCustomResourcesWithoutApp(
   targets: readonly CustomResourceCheckTarget[],
@@ -83,8 +49,6 @@ export async function refuseCustomResourcesWithoutApp(
   for (const target of targets) {
     const record = await deps.getState(target.stackName, target.region);
     if (record === null) continue;
-    // A nested child named directly (`cdkd state destroy Parent~Child`) is
-    // named by its top-level stack, the one `cdkd destroy` addresses.
     const root = target.stackName.split('~')[0] || target.stackName;
     const customResources: string[] = [];
     await collect(
@@ -106,10 +70,6 @@ export async function refuseCustomResourcesWithoutApp(
   throw new CdkdError(customResourcesWithoutAppMessage(found), 'EMULATOR_CR_NO_APP');
 }
 
-/**
- * {@link refuseCustomResourcesWithoutApp} over the run's state backend and
- * clients: the one call `cdkd destroy` and `cdkd state destroy` make.
- */
 export function refuseDestroyTargetsWithoutApp(
   targets: readonly CustomResourceCheckTarget[],
   stateBackend: Pick<CustomResourceCheckDeps, 'getState'>,
@@ -121,17 +81,11 @@ export function refuseDestroyTargetsWithoutApp(
   });
 }
 
-/**
- * The account the run's credentials resolve to (STS `GetCallerIdentity`), or
- * `undefined` when it cannot be read: the check then takes every Lambda
- * function ARN. Only called once the check is live (`--aws-emulator`).
- */
 export async function callerAccountOf(
   clients: Pick<AwsClients, 'sts'>
 ): Promise<string | undefined> {
   try {
     const { GetCallerIdentityCommand } = await import('@aws-sdk/client-sts');
-    // go-to-k/cdkd#7269: a throttle is asked again before every ARN counts as local.
     return (
       await withGuardReadRetry(
         () => clients.sts.send(new GetCallerIdentityCommand({})),
@@ -143,7 +97,6 @@ export async function callerAccountOf(
   }
 }
 
-/** Whether the local runtime would have taken this custom resource's event. */
 export function runsInLocalRuntime(serviceToken: unknown, account: string | undefined): boolean {
   if (typeof serviceToken !== 'string') return false;
   const match = LAMBDA_FUNCTION_ARN.exec(serviceToken);
@@ -192,7 +145,6 @@ async function collect(
   }
 }
 
-/** The refusal text, exported for the unit test. */
 export function customResourcesWithoutAppMessage(
   found: ReadonlyArray<{ stackName: string; customResources: readonly string[] }>
 ): string {

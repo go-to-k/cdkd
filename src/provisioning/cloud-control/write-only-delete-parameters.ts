@@ -25,32 +25,6 @@ import {
 } from './write-only-delete-parameters/force-deletes.js';
 import { networkFirewallKeepNatGateways } from './write-only-delete-parameters/network-firewall.js';
 
-/**
- * go-to-k/cdkd#7514 (recurrence of #5875): a WRITE-ONLY property that is a
- * parameter of the service's DELETE call. CloudFormation hands the delete
- * handler the resource model, write-only properties included; Cloud Control's
- * `DeleteResource` sends the identifier alone, so the handler never sees the
- * template's value and deletes with the service default.
- *
- * Every registry type whose committed write-only snapshot
- * (`write-only-snapshot.generated.ts`) holds a path whose last segment looks
- * like a delete option, or whose `@aws-cdk/aws-service-spec` documentation
- * mentions a delete or removal (go-to-k/cdkd#8241), has ONE row here, with its
- * verdict (`tests/unit/provisioning/cc-write-only-delete-parameters-7514.test.ts`
- * derives the candidates and fails on a missing row):
- *
- * - `forwarded`: the Cloud Control delete path sends it, through `forward`.
- * - `sdk-provider`: the type's SDK provider sends it, and every record of the
- *   type reaches that provider's delete (`note` says how). A delete routes
- *   with no template bag, so only a `cc-broken` sticky exemption or a Cloud
- *   Control delete hand-off gets a cc-api record there; an `sdk-coverage`
- *   exemption does not (go-to-k/cdkd#8640,
- *   `tests/unit/provisioning/write-only-delete-sdk-route-8640.test.ts`).
- * - `not-on-delete`: a create / update parameter that the delete does not read.
- * - `not-forwarded`: a value the delete reads that cdkd drops on the Cloud
- *   Control route (for some or all records, `note` says which), tracked in
- *   `issue`.
- */
 export type WriteOnlyDeleteParameterVerdict =
   | { readonly kind: 'forwarded'; readonly forward: DirectDelete }
   | { readonly kind: 'sdk-provider'; readonly note: string }
@@ -58,19 +32,8 @@ export type WriteOnlyDeleteParameterVerdict =
   | { readonly kind: 'not-forwarded'; readonly issue: number; readonly note: string };
 
 /**
- * A delete this path sends to the service itself instead of `DeleteResource`,
- * because the record declares a write-only delete parameter.
- *
- * `applies` is pure (no I/O) and decides from the RECORDED properties (and
- * the delete's own context, go-to-k/cdkd#8667) alone, so a record that does not declare the parameter costs nothing and keeps the
- * Cloud Control delete exactly as before. `run` must resolve only once the
- * resource is gone (an asynchronous delete waits, and a wait that stops early
- * warns, as `waitForGoneAfterDelete` does), answer an already-gone resource
- * as success (the caller pins its client to the region the recorded-region
- * pre-flight vetted), and let every other service error propagate unchanged
- * to the caller's wrap. It answers `use-cloud-control` instead, having
- * deleted nothing, when a live read shows the parameter does not apply to
- * this resource after all (go-to-k/cdkd#7515's RDS replica row).
+ * run resolves only once gone (already gone is success), or returns use-cloud-control having
+ * deleted nothing.
  */
 export interface DirectDelete {
   readonly applies: (
@@ -85,22 +48,12 @@ export interface DirectDelete {
   }) => Promise<void | 'use-cloud-control'>;
 }
 
-/** The logger surface a {@link DirectDelete} writes its wait lines to. */
 export type DirectDeleteLogger = { debug(message: string): void; warn(message: string): void };
 
-/** A CloudFormation boolean the template declared `true` (`"true"` from a parameter). */
 function declaredTrue(value: unknown): boolean {
   return value === true || (typeof value === 'string' && value.trim().toLowerCase() === 'true');
 }
 
-/**
- * `AWS::Athena::WorkGroup` `RecursiveDeleteOption`: without it, Athena refuses
- * to delete a workgroup holding named queries or prepared statements
- * (`WorkGroup ... is not empty`). The Cloud Control identifier is the
- * workgroup name. `DeleteWorkGroup` is synchronous, and answers success for a
- * workgroup that does not exist (measured), which is the already-gone case.
- * The client is loaded on demand: no command but this delete pays for it.
- */
 const athenaWorkGroupRecursiveDelete: DirectDelete = {
   applies: (properties) => declaredTrue(properties?.['RecursiveDeleteOption']),
   run: async ({ region, physicalId }) => {
@@ -116,7 +69,6 @@ const athenaWorkGroupRecursiveDelete: DirectDelete = {
   },
 };
 
-/** go-to-k/cdkd#7547 (follow-up of #7515): the delete parameters still dropped on the Cloud Control route. */
 const NOT_FORWARDED_ISSUE = 7547;
 
 const notForwarded = (type: string, path: string, note?: string): WriteOnlyDeleteParameterRow => ({
@@ -143,7 +95,6 @@ const RDS_CLUSTER_NOTE =
   'by that provider (#3993), and one recording a non-string GlobalClusterIdentifier while ' +
   'declaring false reads its global cluster live and goes there too (#7547, rds-global-member.ts)';
 
-/** One row per (type, write-only path joined with `/`). */
 export interface WriteOnlyDeleteParameterRow {
   readonly type: string;
   readonly path: string;
@@ -165,14 +116,11 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     },
   },
   {
-    // go-to-k/cdkd#8640: the type's 'sdk-coverage' exemption flips only with a
-    // template bag, which no delete has, so a cc-api record is deleted here.
     type: 'AWS::ECR::Repository',
     path: 'EmptyOnDelete',
     verdict: { kind: 'forwarded', forward: ecrRepositoryEmptyOnDelete },
   },
   {
-    // go-to-k/cdkd#8640: as the ECR row.
     type: 'AWS::KMS::Key',
     path: 'PendingWindowInDays',
     verdict: { kind: 'forwarded', forward: kmsKeyPendingWindow },
@@ -183,8 +131,6 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     verdict: { kind: 'sdk-provider', note: RDS_CLUSTER_NOTE },
   },
   {
-    // Every other DBInstance record reaching Cloud Control's delete is a
-    // Delete-policy one RDSProvider takes (#3993), which sends the value.
     type: 'AWS::RDS::DBInstance',
     path: 'DeleteAutomatedBackups',
     verdict: { kind: 'forwarded', forward: rdsDbInstanceKeepAutomatedBackups },
@@ -205,7 +151,6 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     verdict: { kind: 'forwarded', forward: redshiftServerlessNamespaceFinalSnapshot },
   },
   {
-    // Sent by the same delete as the name, which it needs.
     type: 'AWS::RedshiftServerless::Namespace',
     path: 'FinalSnapshotRetentionPeriod',
     verdict: { kind: 'forwarded', forward: redshiftServerlessNamespaceFinalSnapshot },
@@ -255,7 +200,6 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     },
   },
   {
-    // go-to-k/cdkd#8241: reached by the documentation signal (its name says nothing).
     type: 'AWS::FSx::Volume',
     path: 'OpenZFSConfiguration/Options',
     verdict: { kind: 'forwarded', forward: fsxOpenZfsVolumeDeleteOptions },
@@ -319,8 +263,6 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
   notOnDelete('AWS::SageMaker::Endpoint', 'RetainDeploymentConfig'),
   notOnDelete('AWS::Timestream::InfluxDBBackup', 'RetentionDays'),
   notOnDelete('AWS::XRay::ResourcePolicy', 'BypassPolicyLockoutCheck'),
-  // go-to-k/cdkd#8241: reached by the documentation signal alone; each text
-  // describes a create or update, never a parameter of the delete call.
   notOnDelete(
     'AWS::Cognito::ManagedLoginBranding',
     'ClientId',
@@ -422,7 +364,6 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
   ),
 ];
 
-/** The `forwarded` rows' direct deletes, per type: what the delete path consults. */
 const FORWARDED_BY_TYPE: ReadonlyMap<string, readonly DirectDelete[]> = (() => {
   const byType = new Map<string, DirectDelete[]>();
   for (const row of WRITE_ONLY_DELETE_PARAMETERS) {
@@ -432,11 +373,6 @@ const FORWARDED_BY_TYPE: ReadonlyMap<string, readonly DirectDelete[]> = (() => {
   return byType;
 })();
 
-/**
- * The direct delete a Cloud Control-routed record needs because it declares a
- * forwarded write-only delete parameter, else `undefined` (the ordinary
- * `DeleteResource`). Pure: no AWS call either way.
- */
 export function directDeleteForWriteOnlyParameter(
   resourceType: string,
   properties: Record<string, unknown> | undefined,
@@ -447,12 +383,7 @@ export function directDeleteForWriteOnlyParameter(
   );
 }
 
-/**
- * The region a {@link DirectDelete} runs in: the Cloud Control client's, the
- * one the recorded-region pre-flight vetted. An unresolvable one is refused,
- * as `sdkDeleteDelegateInCcRegion` refuses it: a by-name delete elsewhere
- * would remove a same-named resource there, or answer success for nothing.
- */
+/** Use the CC client's vetted region: a by-name delete elsewhere could hit a same-named resource. */
 export async function directDeleteRegion(
   ccClient: { config: { region: () => Promise<string> } },
   resourceType: string,

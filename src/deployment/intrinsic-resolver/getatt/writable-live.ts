@@ -11,18 +11,8 @@ import {
 import { noteAttributeSecrecy } from './secrecy.js';
 
 /**
- * go-to-k/cdkd#8722: `Fn::GetAtt` of a writable property (or a member of
- * one) the specification does not list as an attribute, on an
- * SDK-provisioned record that holds no value for it in `properties` or
- * `observedProperties`: CloudFormation answers the value AWS holds (measured:
- * undeclared `Tenancy` -> `default`, `MetadataOptions.HttpEndpoint` ->
- * `enabled`). Read live, once per record per run, through the healer's
- * `readProperties` (the provider's `readCurrentState`), and served through the
- * attribute secrecy note. `undefined` (the caller goes on to its refusal)
- * when any condition fails: a Cloud Control record (its model is its
- * attributes), a listed attribute (a per-type arm owns it), a write-only or
- * read-only head, a record holding the path (or a stand-in on it), no read,
- * a path the read lacks, or a stand-in in the read.
+ * CloudFormation answers GetAtt of an unlisted writable property with the value AWS holds, even if
+ * undeclared, so read it live.
  */
 export async function liveWritableAttribute(
   resolver: IntrinsicFunctionResolver,

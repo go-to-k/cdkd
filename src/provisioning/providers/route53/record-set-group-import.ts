@@ -17,16 +17,8 @@ import {
 } from './record-set-group-shape.js';
 import { readRecordSetGroup } from './record-set-group.js';
 
-// ─── AWS::Route53::RecordSetGroup import ───────────────────────────
-// Split from record-set-group.ts (src file size cap).
-
 /**
- * Auto-mode adoption of a group (go-to-k/cdkd#6662). A group is no AWS
- * object, only its records, which the template names exactly: the zone
- * resolves from the template (the import loop substitutes a `Ref` to a zone
- * adopted earlier in the run), and the group is adopted only when EVERY
- * record is live, named by its logical id. Anything less
- * declines (`null`), a failed zone lookup included; a failed record read
+ * Adopt only when EVERY record is live; a failed zone lookup declines, a failed record read
  * propagates.
  */
 async function importRecordSetGroupFromTemplate(
@@ -37,7 +29,6 @@ async function importRecordSetGroupFromTemplate(
   if ('refusal' in parsed || parsed.records.length === 0) return null;
   const zoneProps = groupZoneProperties(input.properties, parsed.records);
   if ('refusal' in zoneProps) return null;
-  // An unresolved SetIdentifier cannot pick one record among its siblings.
   if (
     parsed.records.some(
       (r) => r['SetIdentifier'] !== undefined && !isMatchableSetIdentifier(r['SetIdentifier'])
@@ -57,9 +48,8 @@ async function importRecordSetGroupFromTemplate(
   } catch {
     return null;
   }
-  // The logical id names the group: a deploy's generated name needs the
-  // stack's name generations, which an import has not read, and every reader
-  // accepts the logical id (`namesThisGroup`).
+  // Use the logical id: a generated name needs the stack's name generations, which import has not
+  // read.
   const physicalId = recordSetGroupCompositeId(hostedZoneId, input.logicalId);
   const observed = await readRecordSetGroup.call(
     this,
@@ -78,14 +68,6 @@ async function importRecordSetGroupFromTemplate(
   return { physicalId, attributes: {} };
 }
 
-/**
- * Adopt an existing group (`cdkd import --resource <id>=<physicalId>`). The
- * supplied id is CloudFormation's group name (or a cdkd id); the zone and the
- * records come from the template, every record is verified live, and the
- * recorded id is cdkd's composite. Anything cdkd cannot verify keeps the
- * supplied id verbatim, which delete and drift resolve through the recorded
- * properties. With no id, {@link importRecordSetGroupFromTemplate}.
- */
 export async function importRecordSetGroup(
   this: Route53Provider,
   input: ResourceImportInput
@@ -100,9 +82,8 @@ export async function importRecordSetGroup(
     return { physicalId: known, attributes: {} };
   };
 
-  // A cdkd id's zone segment is what delete addresses, so an unverified one is
-  // never adopted: a wrong zone answers `NoSuchHostedZone`, which delete reads
-  // as already gone while the real records stay live.
+  // Never adopt an unverified zone: delete reads NoSuchHostedZone as already gone while the real
+  // records stay live.
   const knownComposite = parseRecordSetGroupCompositeId(known, input.logicalId);
   const decline = (reason: string): null => {
     this.logger.warn(
@@ -147,8 +128,7 @@ export async function importRecordSetGroup(
     const reason = `verification failed: ${this.warnFailureText(head, err, undefined).replace(/\.$/, '')}`;
     return unverified(reason);
   }
-  // A read leaves out a member proven gone (go-to-k/cdkd#6660), so a short
-  // list is a group missing a record, which adoption must not vouch for.
+  // A read omits records proven gone, so a short list must not be adopted.
   if (
     !observed ||
     observed === RESOURCE_NOT_FOUND ||

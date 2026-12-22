@@ -3,12 +3,6 @@ import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 
-/**
- * KMS Key context provider
- *
- * Looks up KMS key by alias name.
- * CDK provider type: "key-provider"
- */
 export class KeyContextProvider implements ContextProvider {
   private logger = getLogger().child('KeyContextProvider');
   private awsConfig: ContextProviderAwsConfig | undefined;
@@ -30,7 +24,6 @@ export class KeyContextProvider implements ContextProvider {
     const client = new KMSClient({ ...ambientClientDefaults(), ...(region && { region }) });
 
     try {
-      // Normalize alias name
       const normalizedAlias = aliasName.startsWith('alias/') ? aliasName : `alias/${aliasName}`;
 
       let nextMarker: string | undefined;

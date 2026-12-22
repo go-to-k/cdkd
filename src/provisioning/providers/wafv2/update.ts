@@ -32,12 +32,6 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
-/**
- * Update a WAFv2 WebACL
- *
- * Name and Scope are immutable - changes to those require replacement.
- * UpdateWebACL requires LockToken obtained from GetWebACL.
- */
 export async function update(
   this: WAFv2WebACLProvider,
   logicalId: string,
@@ -48,14 +42,6 @@ export async function update(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating WAFv2 WebACL ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#2613: the update addresses the web ACL by the name, id and
-  // scope inside the recorded ARN, so a client in another region than the
-  // state record would send `GetWebACL`, `UpdateWebACL` and the tag writes to
-  // a region this record was not written through. A CLOUDFRONT-scope web ACL
-  // goes through the same client (there is no us-east-1 routing here), so it
-  // is compared the same way. Outside the try: a refusal is not an AWS
-  // failure to re-label. Refuse before any call; the client's region is
-  // resolved only when there is one to compare with.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -64,13 +50,11 @@ export async function update(
     physicalId,
     'pre-update'
   );
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
   try {
     const { id, name, scope } = parseWebACLArn(physicalId);
 
-    // Get current WebACL to obtain LockToken
     const getResponse = await this.getClient().send(
       new GetWebACLCommand({
         Name: name,
@@ -110,23 +94,12 @@ export async function update(
           previousProperties['ApplicationConfig']
         ),
         MonetizationConfig: properties['MonetizationConfig'] as MonetizationConfig | undefined,
-        // Sent as declared, and omitted when the template omits it. Unlike
-        // `ApplicationConfig`, an omitted `AnalyticsConfig` is not kept:
-        // measured live on REGIONAL and CLOUDFRONT web ACLs, an `UpdateWebACL`
-        // without it resets a stored `CROSS_REGION` or `DISABLED` to the
-        // scope's default (GetWebACL then reports no member), exactly as the
-        // rest of this full-replace request does. So removing it from the
-        // template returns the web ACL to AWS's default for its scope, as it
-        // does for the other full-replace members; never a silent
-        // keep of a cross-Region transfer the template no longer declares.
-        // A template that must keep request logs in-Region on a CLOUDFRONT
-        // web ACL (default enabled) declares `Mode: DISABLED` explicitly.
+        // Unlike ApplicationConfig, an omitted AnalyticsConfig is not kept: AWS resets it to the
+        // scope's default.
         AnalyticsConfig: properties['AnalyticsConfig'] as AnalyticsConfig | undefined,
       })
     );
 
-    // Apply tag diff. WAFv2 uses TagResource / UntagResource keyed by
-    // ResourceARN (the physicalId is the WebACL ARN).
     await this.applyTagDiff(
       physicalId,
       resourceType,
@@ -137,12 +110,8 @@ export async function update(
 
     this.logger.debug(`Successfully updated WAFv2 WebACL ${logicalId}`);
 
-    // go-to-k/cdkd#6242: `Capacity` is the rules' WCUs as AWS holds them
-    // AFTER `UpdateWebACL`, which replaced the live rules — and those may have
-    // drifted from the record (a console edit), so the pre-update read is not
-    // the answer even when the template's Rules did not change. One read
-    // after the update; a failed one omits `Capacity` (the update itself
-    // succeeded, and the resolver's heal re-reads it on a later deploy).
+    // Read `Capacity` after the update: live rules may have drifted, so the pre-update value can
+    // be stale.
     let webAcl: Pick<WebACL, 'LabelNamespace' | 'Capacity'> | undefined;
     try {
       webAcl = (
@@ -178,12 +147,6 @@ export async function update(
   }
 }
 
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via WAFv2's
- * `TagResource` / `UntagResource` APIs (keyed by `ResourceARN`). Both
- * sides are read through `planTagDiff` (go-to-k/cdkd#3994): an unreadable
- * record untags nothing.
- */
 export async function applyTagDiff(
   this: WAFv2WebACLProvider,
   arn: string,

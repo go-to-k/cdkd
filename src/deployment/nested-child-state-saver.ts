@@ -1,13 +1,3 @@
-/**
- * The state saves of a nested child's journal revert
- * (`revertNestedChildFromJournal`), out of `nested-child-journal.ts`.
- *
- * Best-effort, mirroring `cdkd rollback`: the AWS revert already happened, so
- * a failed save is a warning, not a failed revert. Except a record another
- * process wrote under this one (go-to-k/cdkd#7523): the retry declines to
- * overwrite it, no later save lands on it, and {@link ChildStateSaver.throwIfDeclined}
- * fails the row so the journal re-runs the revert.
- */
 import type { StackState } from '../types/state.js';
 import type { S3StateBackend } from '../state/s3-state-backend.js';
 import {
@@ -19,11 +9,8 @@ import { displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
 import { markNonRetryable } from './retryable-errors.js';
 
 export interface ChildStateSaver {
-  /** Save `nextState()`; never throws. */
   save: () => Promise<void>;
-  /** Whether the latest save landed. */
   persisted: () => boolean;
-  /** Throw when a save declined to overwrite another process's record. */
   throwIfDeclined: () => void;
 }
 
@@ -37,7 +24,6 @@ export function childStateSaver(args: {
   region: string;
   etag: string | undefined;
   nextState: () => StackState;
-  /** The child's display-safe name, and its row in the parent. */
   shownChild: string;
   logicalId: string;
   logger: { warn: (message: string) => void };
@@ -58,7 +44,6 @@ export function childStateSaver(args: {
         persisted = true;
       } catch {
         try {
-          // go-to-k/cdkd#7523: only over this process's own last write.
           currentEtag = await retryStateSaveOverOwnWrite(
             stateBackend,
             childStackName,

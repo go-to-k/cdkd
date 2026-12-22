@@ -1,12 +1,4 @@
-/**
- * #8040 batch 12, us-east-1. Each pair removes one top-level key on an
- * in-place update through Cloud Control and through CloudFormation, with
- * service reads before and after. S3 Tables used
- * `--recreate-via-cc-api` followed by `--pin-cc-api`. Earlier batches import
- * these measurements for types they already list.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-12 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-12 (dated in scripts/cfn-verdicts.ts) */
 import { KEPT_13, RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 

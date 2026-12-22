@@ -152,8 +152,7 @@ export async function rewriteResourceReferences(
   // output resolve — with the output's own digest unmoved and no template
   // resource change for the diff's change map to un-bind on. Carried, the
   // record would preview a key as absent while the next deploy publishes it.
-  // go-to-k/cdkd#8842: a copy a record took back (an import) leaves the stack
-  // with that record, so its entry goes too: the next deploy would delete it.
+  // A copy a record took back leaves the stack with that record: the next deploy must not delete it.
   const carried = { ...state };
   dropHeldSuperseded(carried, state.resources ?? {});
   const { skippedOutputs: _droppedByOrphanRewrite, ...carriedState } = carried;

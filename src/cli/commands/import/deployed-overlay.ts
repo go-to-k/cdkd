@@ -1,8 +1,3 @@
-/**
- * `cdkd import --migrate-from-cloudformation`: the overlay of the properties
- * CloudFormation last DEPLOYED onto the synthesized template (go-to-k/cdkd#6840),
- * split out of `deployed-properties.ts`, which re-exports it.
- */
 import { isDeepStrictEqual } from 'node:util';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
@@ -17,29 +12,8 @@ import {
 } from './deployed-properties.js';
 
 /**
- * The template whose `Properties` an import records: `synthTemplate` with each
- * resource's `Properties` replaced by the ones `deployedTemplate` holds for the
- * same logical id. Pure apart from the log lines; neither input is mutated.
- *
- * An `AWS::CloudFormation::Stack` row records its DEPLOYED properties too
- * (go-to-k/cdkd#7402): its `TemplateURL` names the child template's content,
- * so when the code changed the child after the last deploy the row diffs as an
- * UPDATE and the next deploy runs the child, as the next `cdk deploy` would
- * update the nested stack. Recording the synthesized one made the row
- * `NO_CHANGE`, and the deploy never reached the child's changes.
- *
- * Kept as the synthesized properties, by design:
- *  - a resource the deployed template does not hold (it was added to the code
- *    after the last deploy, so nothing in AWS is CloudFormation's for it);
- *  - a resource whose type changed, or whose deployed properties
- *    {@link deployedPropertiesBlocker} cannot vouch for — both WARNED, naming
- *    the resource, because the record then claims the synthesized
- *    configuration whatever AWS holds.
- *
- * A deployed resource the synthesized template no longer declares is not in
- * the answer: `deployed-only.ts` adopts it (go-to-k/cdkd#7402), and the ids it
- * adopts, `adoptedDeployedOnly`, are references the deployed properties of a
- * resource here may make.
+ * Nested-stack rows record deployed properties too, else a changed child diffs NO_CHANGE and is
+ * never deployed.
  */
 export function overlayDeployedProperties(
   synthTemplate: CloudFormationTemplate,
@@ -47,7 +21,6 @@ export function overlayDeployedProperties(
   logger: Pick<ConsoleLogger, 'info' | 'warn'>,
   stackLabel: string,
   adoptedDeployedOnly: ReadonlySet<string> = new Set(),
-  /** A nested child's parent-fed secret parameters (go-to-k/cdkd#7449). */
   inheritedNoEchoParameters: ReadonlySet<string> = new Set()
 ): DeployedPropertiesOverlay {
   const deployedResources = section(deployedTemplate, 'Resources');
@@ -60,8 +33,7 @@ export function overlayDeployedProperties(
   const pending: string[] = [];
   const unchanged: string[] = [];
   for (const [logicalId, resource] of Object.entries(synthTemplate.Resources)) {
-    // Own-key writes: a logical id is template text, and `__proto__` assigned
-    // with `=` would become the bag's prototype.
+    // A `__proto__` logical id assigned with `=` would set the bag's prototype.
     defineOwnKey(resources, logicalId, resource);
     if (!hasOwn(deployedResources, logicalId)) continue;
     const deployed = deployedResources[logicalId] as Partial<TemplateResource> | null;
@@ -69,10 +41,8 @@ export function overlayDeployedProperties(
     const synthProperties = resource.Properties ?? {};
     const deployedProperties = deployed.Properties ?? {};
     if (isDeepStrictEqual(synthProperties, deployedProperties)) {
-      // The synthesized properties ARE what CloudFormation deployed, unless a
-      // value they read (a mapping, a condition) is defined differently now:
-      // then the resolved record is the template's, which CloudFormation never
-      // applied (go-to-k/cdkd#8212), and it is compared with AWS instead.
+      // Equal properties may still differ from what was deployed if a mapping or condition they
+      // read has changed.
       if (
         deployed.Type === resource.Type &&
         deployedPropertiesBlocker(
@@ -129,10 +99,6 @@ export function overlayDeployedProperties(
   };
 }
 
-/**
- * The `Properties` `deployedTemplate` holds for `logicalId`, or `undefined`
- * when it holds no such row (or no object there).
- */
 export function deployedPropertiesOf(
   deployedTemplate: CloudFormationTemplate | undefined,
   logicalId: string
@@ -148,31 +114,12 @@ export function deployedPropertiesOf(
     : {};
 }
 
-/** {@link overlayDeployedProperties}' answer. */
 export interface DeployedPropertiesOverlay {
-  /** The template whose `Properties` the import records. */
   template: CloudFormationTemplate;
-  /**
-   * The logical ids whose `Properties` are the DEPLOYED ones. The dispatch
-   * hands a provider's `import()` these, since they are what AWS holds (an
-   * `AWS::IAM::Policy` records its deployed `PolicyName`, not a renamed one).
-   */
   overlaid: ReadonlySet<string>;
-  /**
-   * The logical ids whose recorded `Properties` are what CloudFormation
-   * DEPLOYED: the overlaid ones, plus those whose synthesized properties equal
-   * the deployed ones. Every other row records the template's, which
-   * CloudFormation never applied (go-to-k/cdkd#8212).
-   */
   recordsDeployed: ReadonlySet<string>;
 }
 
-/**
- * The dispatch's resource list with each overlaid resource's definition taken
- * from `overlay.template`, the rest unchanged (in cdkd-assets mode the
- * unchanged ones keep the asset-rewritten definition `provider.import()` got
- * before go-to-k/cdkd#6840).
- */
 export function withDeployedDefinitions<
   T extends { logicalId: string; resource: TemplateResource },
 >(resources: readonly T[], overlay: DeployedPropertiesOverlay): T[] {

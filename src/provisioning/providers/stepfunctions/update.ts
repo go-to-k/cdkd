@@ -16,9 +16,6 @@ import type { ResourceUpdateResult, UpdateContext } from '../../../types/resourc
 import { stateMachineRevisionId } from './shared.js';
 import { configToSend, withoutRestored } from './removal-restore.js';
 
-/**
- * Update a Step Functions state machine
- */
 export async function update(
   this: StepFunctionsProvider,
   logicalId: string,
@@ -29,11 +26,6 @@ export async function update(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating Step Functions state machine ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#2613: a client in another region than the state record is not the one this
-  // state machine was written through, so the update would not be addressed to the machine
-  // the record names. Ahead of the definition build, whose `DefinitionS3Location` read goes
-  // through the same region. Refuse before any call; the client's region is resolved only
-  // when there is one to compare with.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -42,24 +34,11 @@ export async function update(
     physicalId,
     'pre-update'
   );
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
   try {
     const definitionString = await this.buildDefinitionString(properties);
 
-    // Translate every CFn-PascalCase nested object to the SDK's camelCase
-    // shape (`shared.ts`). Each mapper folds the Class 2 empty placeholder
-    // `readCurrentState` emits to `undefined`, so `cdkd drift --revert`
-    // round-trips through `update()` as a no-op instead of sending a
-    // structurally incomplete payload AWS rejects (`encryptionConfiguration`
-    // requires `type`) or one that disables logging.
-    //
-    // A config the desired bag does NOT declare sends nothing (#7538):
-    // `UpdateStateMachine` is patch-style, and CloudFormation keeps all three
-    // live values when the template removes one (measured). Only a rollback
-    // revert of a failed deploy that declared one sends the value AWS held
-    // after the restored record's deploy (`removal-restore.ts`).
     const replay =
       context?.replayingState === true
         ? {
@@ -68,10 +47,6 @@ export async function update(
             stateMachineArn: physicalId,
           }
         : undefined;
-    //
-    // A template's logging block that declares other members but no `Level`
-    // sends level OFF, as CloudFormation's update does (#7712); a
-    // `drift --revert` readback keeps the placeholder fold.
     const fromReadback = context?.desiredFromAwsReadback === true;
     const encryptionConfiguration = configToSend(
       'EncryptionConfiguration',
@@ -108,9 +83,8 @@ export async function update(
     try {
       await send(configs);
     } catch (error) {
-      // A restored snapshot can name what the restored record's own deploy
-      // removed (a log group, a key pending deletion): send the revert again
-      // without the restored configs, which then keep the live value.
+      // A restored snapshot can name a since-removed log group or key, so retry without the
+      // restored configs.
       const kept = withoutRestored(configs, properties, error, replay);
       if (kept === undefined) throw error;
       await send(kept);
@@ -118,9 +92,6 @@ export async function update(
 
     this.logger.debug(`Updated Step Functions state machine ${physicalId}`);
 
-    // Apply tag diff. SFN uses lowercase camelCase shape:
-    // TagResource({ resourceArn, tags: [{ key, value }] }),
-    // UntagResource({ resourceArn, tagKeys: [...] }).
     await this.applyTagDiff(
       physicalId,
       resourceType,
@@ -129,7 +100,6 @@ export async function update(
       properties['Tags']
     );
 
-    // Describe to get updated attributes
     const describeResponse = await this.getClient().send(
       new DescribeStateMachineCommand({ stateMachineArn: physicalId })
     );
@@ -141,7 +111,6 @@ export async function update(
         Arn: physicalId,
         Name: describeResponse.name,
         StateMachineRevisionId: stateMachineRevisionId(describeResponse),
-        // go-to-k/cdkd#6665: a record lacking one acquires it here.
         ...definedAttributes({ CreationDate: identityTimestamp(describeResponse.creationDate) }),
       },
     };
@@ -162,12 +131,6 @@ export async function update(
   }
 }
 
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via SFN's
- * `TagResource` / `UntagResource` APIs. SFN uses lowercase camelCase
- * (`{ key, value }`) for tags. Both sides are read through `planTagDiff`
- * (go-to-k/cdkd#3994): an unreadable record untags nothing.
- */
 export async function applyTagDiff(
   this: StepFunctionsProvider,
   stateMachineArn: string,

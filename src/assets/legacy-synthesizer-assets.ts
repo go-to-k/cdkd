@@ -22,35 +22,12 @@ import {
 } from './asset-redirect.js';
 import type { StackInfo } from '../synthesis/assembly-reader.js';
 
-/**
- * Assets of a stack synthesized with `LegacyStackSynthesizer` (issue #6421).
- *
- * That synthesizer writes no `<Stack>.assets.json`. It describes each asset
- * only as an `aws:cdk:asset` metadata entry and adds CloudFormation
- * parameters with no default (`AssetParameters<hash>S3Bucket…` /
- * `…S3VersionKey…` / `…ArtifactHash…` per file asset, `…ImageName…` per
- * image asset of an older aws-cdk-lib) that the deploying tool must supply.
- *
- * The AWS CDK CLI (`toolkit-lib` `api/deployments/assets.ts`,
- * `addMetadataAssetsToManifest`) builds an IN-MEMORY asset manifest from
- * those entries, publishes it through its normal path and passes the asset
- * coordinates as parameter values. This module is that logic, ported: the
- * manifest it builds goes through `AssetPublisher` like any other, and the
- * parameter values are bound into the in-memory template as `Default`s
- * ({@link bindLegacyAssetParameters}), so every command that resolves the
- * template sees them without a new parameter channel.
- */
-
-/** The one destination id of every in-memory legacy asset (an id, never parsed). */
 const LEGACY_DESTINATION_ID = 'legacy-synthesizer';
 
-/** The `aws:cdk:asset` metadata entry type. */
 export const LEGACY_ASSET_METADATA_TYPE = 'aws:cdk:asset';
 
-/** `cxapi.ASSET_PREFIX_SEPARATOR` — splits the S3 key parameter into prefix and name. */
 export const ASSET_PREFIX_SEPARATOR = '||';
 
-/** The `data` of a file / zip `aws:cdk:asset` entry. */
 export interface LegacyFileAssetEntry {
   packaging: 'file' | 'zip';
   id: string;
@@ -61,7 +38,6 @@ export interface LegacyFileAssetEntry {
   artifactHashParameter: string;
 }
 
-/** The `data` of a container-image `aws:cdk:asset` entry. */
 export interface LegacyContainerImageAssetEntry {
   packaging: 'container-image';
   id: string;
@@ -84,26 +60,16 @@ export interface LegacyContainerImageAssetEntry {
   cacheDisabled?: boolean;
 }
 
-/** One `aws:cdk:asset` entry; `packaging` is validated when a plan is built. */
 export type LegacyAssetEntry =
   | LegacyFileAssetEntry
   | LegacyContainerImageAssetEntry
   | ({ packaging: string } & Record<string, unknown>);
 
-/** A stack's legacy assets plus the directory their `path`s resolve against. */
 export interface LegacyStackAssets {
   entries: LegacyAssetEntry[];
-  /** The assembly directory holding the stack's `manifest.json`. */
   assemblyDir: string;
 }
 
-/**
- * Every `aws:cdk:asset` entry in a stack's merged metadata (inline
- * `metadata` plus the `additionalMetadataFile` side file), at any construct
- * path — the CLI reads `CloudFormationStackArtifact.assets`, which is the
- * same whole-stack search. An entry whose `data` is not an object is skipped
- * here and cannot reach a plan.
- */
 export function legacyAssetEntriesFromMetadata(
   metadata: Record<string, MetadataEntry[]>
 ): LegacyAssetEntry[] {
@@ -120,38 +86,23 @@ export function legacyAssetEntriesFromMetadata(
   return entries;
 }
 
-/** Whether any entry is a file / zip asset, i.e. whether a bucket must be resolved. */
 export function legacyEntriesNeedFileBucket(entries: readonly LegacyAssetEntry[]): boolean {
   return entries.some((e) => e.packaging === 'file' || e.packaging === 'zip');
 }
 
-/** What a legacy-asset plan publishes and what it binds. */
 export interface LegacyAssetPlan {
-  /** In-memory asset manifest: destinations are concrete, never placeholders. */
   manifest: AssetManifest;
-  /** Template parameter name → value, as the CDK CLI supplies them. */
   parameters: Record<string, string>;
-  /** Repositories the publish must create when missing (the CLI creates them). */
   repositoriesToEnsure: Set<string>;
-  /**
-   * The image destinations that are the synthesizer's OWN default —
-   * `aws-cdk/assets` with the source hash as tag — keyed by
-   * {@link imageDestinationKey}, and so need no unrecognized-destination
-   * warning. A repository or tag the metadata chose otherwise is warned about
-   * like a manifest-chosen one.
-   */
   recognizedImageDestinations: Set<string>;
 }
 
-/** One (repository, tag) pair, as {@link LegacyAssetPlan.recognizedImageDestinations} keys it. */
 export function imageDestinationKey(repositoryName: string, imageTag: string): string {
   return injectiveKey(repositoryName, imageTag);
 }
 
-/** `LegacyStackSynthesizer`'s default image repository (`ASSETS_ECR_REPOSITORY_NAME`). */
 export const LEGACY_DEFAULT_IMAGE_REPOSITORY = 'aws-cdk/assets';
 
-/** An entry's `id` for a message, when it is a string. */
 function entryLabel(entry: LegacyAssetEntry): string {
   const id = (entry as Record<string, unknown>)['id'];
   return typeof id === 'string' ? id : '<no id>';
@@ -168,37 +119,13 @@ function requireString(entry: LegacyAssetEntry, field: string): string {
   return value;
 }
 
-/**
- * Build the in-memory manifest and the parameter values for a stack's legacy
- * assets — `prepareFileAsset` / `prepareDockerImageAsset` of the CDK CLI.
- *
- * - file / zip: object key `assets/<sourceHash><ext>` (`.zip` for a zip, the
- *   path's own extension otherwise), under `assets/<id>/` when the id is not
- *   the source hash; parameters bucket, `<prefix>||<baseName>`, source hash.
- *   With `rootKeys` (cdkd asset storage) the key is `<sourceHash><ext>` at the
- *   bucket root and the prefix empty: cdkd's own content-addressed layout,
- *   which `cdkd gc`'s content-hash pass recognises wherever a state value
- *   carries it, where a `assets/`-prefixed key is protected only by an exact
- *   match and a key inside an array (a BucketDeployment's
- *   `SourceObjectKeys`) would read as unreferenced. The CDK CLI's layout is
- *   kept in the CDK toolkit bucket, which `cdk gc` owns.
- * - container-image: repository `repositoryName ?? cdk/<id>`, tag
- *   `imageTag ?? sourceHash`; a parameter only when the entry names
- *   `imageNameParameter` (modern aws-cdk-lib bakes the image URI into the
- *   template instead).
- *
- * `fileBucket` is the bucket the objects are published to — already the
- * FINAL one (cdkd asset storage in cdkd-assets mode), so the parameter names
- * the bucket the object actually lands in. Required exactly when
- * {@link legacyEntriesNeedFileBucket} says so.
- */
+/** With `rootKeys`, keys sit at the bucket root so `cdkd gc`'s content-hash pass recognises them. */
 export function buildLegacyAssetPlan(
   entries: readonly LegacyAssetEntry[],
   target: {
     fileBucket: string | undefined;
     accountId: string;
     region: string;
-    /** Content-addressed keys at the bucket root (cdkd asset storage). */
     rootKeys?: boolean;
   }
 ): LegacyAssetPlan {
@@ -310,21 +237,11 @@ export function buildLegacyAssetPlan(
   };
 }
 
-/** True when a plan has nothing to publish (it may still bind parameters). */
 export function legacyPlanAssetCount(plan: LegacyAssetPlan): number {
   return Object.keys(plan.manifest.files).length + Object.keys(plan.manifest.dockerImages).length;
 }
 
-/**
- * Bind a plan's parameter values into the IN-MEMORY template as each
- * parameter's `Default`. The CDK CLI passes them as supplied parameter
- * values; cdkd's top-level commands take no parameter values, so a default
- * is the one binding every resolver caller (deploy, diff, import, the
- * outputs pass) reads the same way, and it never enters cdkd state — state
- * records resolved properties, never parameters. A name the template does
- * not declare is ignored. The template object is the command's own parsed
- * copy, so `cdkd synth` output is unchanged.
- */
+/** Bound as `Default` in the in-memory template only; never enters cdkd state. */
 export function bindLegacyAssetParameters(
   template: CloudFormationTemplate,
   parameters: Record<string, string>
@@ -342,11 +259,6 @@ export function bindLegacyAssetParameters(
   return bound;
 }
 
-/**
- * The mode a `--dry-run` reports for a region whose asset storage the real
- * deploy would auto-create (#1007): the default cdkd names, which is what
- * auto-creation writes.
- */
 export function predictedAutoCreatedAssetMode(accountId: string, region: string): AssetMode {
   return {
     mode: 'cdkd-assets',
@@ -361,36 +273,13 @@ export function predictedAutoCreatedAssetMode(accountId: string, region: string)
 
 const toolkitBucketCache = new Map<string, Promise<string>>();
 
-/** Test seam: the per-process toolkit-bucket memo. */
 export function resetLegacyToolkitBucketCache(): void {
   toolkitBucketCache.clear();
 }
 
-/**
- * Turn a `LegacyStackSynthesizer` stack's `aws:cdk:asset` entries into a
- * publish plan and bind its parameter values into `stack.template` (issue
- * #6421). Returns `undefined` for a stack with no such entries, so every
- * other stack is byte-identical and pays no call.
- *
- * `assetMode` is the stack region's mode, resolved by the caller exactly as
- * for a modern stack, so the bucket a parameter names is the bucket the
- * object goes to: cdkd's asset bucket in cdkd-assets mode, the CDK toolkit
- * stack's bucket otherwise (one `DescribeStacks` per region per run, only
- * for a legacy stack with a file asset). Parameters are bound whether or not
- * the caller publishes, as the CDK CLI computes them under any flag.
- *
- * A stack with BOTH legacy entries and a publishable asset manifest cannot
- * come from a stock aws-cdk-lib synthesizer; it is refused rather than
- * guessed at, since one of the two sets would otherwise be ignored.
- */
 export async function prepareLegacyStackAssets(
   stack: Pick<StackInfo, 'stackName' | 'template' | 'legacyAssets' | 'assetManifestPath'>,
   opts: {
-    /**
-     * The region's mode, or a function resolving it: a stack with only image
-     * assets needs no bucket, so it never reads (or auto-creates) asset
-     * storage for nothing.
-     */
     assetMode: AssetMode | (() => Promise<AssetMode>);
     accountId: string;
     region: string;
@@ -418,7 +307,7 @@ export async function prepareLegacyStackAssets(
       let pending = toolkitBucketCache.get(key);
       if (!pending) {
         pending = lookupCdkToolkitBucket(opts.region, opts.accountId);
-        // A failed lookup is not memoized: the next stack re-asks.
+        // A failed lookup must not stay memoized.
         pending.catch(() => toolkitBucketCache.delete(key));
         toolkitBucketCache.set(key, pending);
       }
@@ -435,24 +324,16 @@ export async function prepareLegacyStackAssets(
   return plan;
 }
 
-/**
- * For the commands that resolve a template without deploying it (`diff`,
- * `import`, `refactor`): bind a legacy stack's asset parameters from the
- * same lazily-resolved account and asset mode their redirect uses, so they
- * see the values `cdkd deploy` binds — a diff shows no false change and an
- * import records what a deploy would. A no-op for every other stack.
- */
-export function createLegacyAssetParameterBinder(context: LazyAssetModeContext): (
+export function createLegacyAssetParameterBinder(
+  context: LazyAssetModeContext
+): (
   stack: Pick<StackInfo, 'stackName' | 'template' | 'legacyAssets' | 'assetManifestPath'>,
   region: string,
-  /** Bind as this mode instead of the region's (import's state snapshot). */
   override?: { assetMode: AssetMode }
 ) => Promise<AssetMode | undefined> {
   return async (stack, region, override) => {
     if (!stack.legacyAssets) return undefined;
     const accountId = await context.accountId();
-    // Resolved only when a file asset needs a bucket; `undefined` back means
-    // no mode was consulted (no bucket is named).
     let resolved: AssetMode | undefined;
     await prepareLegacyStackAssets(stack, {
       assetMode: async () =>
@@ -464,16 +345,9 @@ export function createLegacyAssetParameterBinder(context: LazyAssetModeContext):
   };
 }
 
-/**
- * One-shot {@link createLegacyAssetParameterBinder} for a command that binds a
- * single stack (`cdkd export`, whose changeset parameters must name the
- * objects the adopted resources point at). Builds nothing for a stack
- * without legacy entries.
- */
 export async function bindLegacyStackAssetParameters(
   stack: Pick<StackInfo, 'stackName' | 'template' | 'legacyAssets' | 'assetManifestPath'>,
   region: string,
-  /** `useCdkBootstrapAssets` as the command resolves it (cdk.json included). */
   opts: Omit<LazyAssetModeOptions, 'suppressLegacyNotice'>
 ): Promise<void> {
   if (!stack.legacyAssets) return;

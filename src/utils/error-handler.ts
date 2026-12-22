@@ -1,8 +1,3 @@
-/**
- * cdkd's error hierarchy and top-level error handling. The bodies live in the
- * sibling `error-handler/` directory (go-to-k/cdkd#5835); this module
- * re-exports every symbol it exported before, so importers are unchanged.
- */
 export {
   CdkdError,
   AccountIdUnavailableError,

@@ -1,10 +1,3 @@
-/**
- * go-to-k/cdkd#4705: the stack's retained-resource record (`retained.json`)
- * -- what this stack, under this prefix, let go of while it still exists
- * (`DeletionPolicy: Retain` on a destroy, or on a deploy that removes the
- * resource) and a later create of the same stack here may take back by its
- * generated name. Shared by `cdkd destroy` and the deploy engine.
- */
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import type { RetainedResource, S3StateBackend } from '../state/s3-state-backend.js';
 import { RetainedTimeUnconfirmedError } from '../state/retained-time.js';
@@ -17,11 +10,6 @@ import {
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
 
-/**
- * go-to-k/cdkd#5064: whether a kept resource's record carries no template
- * name (cdkd generated it, or the type has no name property), with a
- * physical id.
- */
 function keptUnderGeneratedName(resource: ResourceState): resource is ResourceState & {
   physicalId: string;
 } {
@@ -33,13 +21,8 @@ function keptUnderGeneratedName(resource: ResourceState): resource is ResourceSt
 }
 
 /**
- * go-to-k/cdkd#5064: whether a destroy records a kept resource in
- * `retained.json`. The next deploy starts a new lifetime whose names differ
- * and creates beside every kept generated-name resource. An entry licenses
- * its holder by type and physical id alone (the generated-name guard reads no
- * route), so a name-adopting type is recorded only when
- * {@link keptForReadoption} would take it back; a type no create adopts by
- * name is listed as kept and licenses nothing.
+ * An entry licenses its holder by type and physical id alone, so record a name-adopting type only
+ * if it can be re-adopted.
  */
 export function keptForRetainedRecord(resource: ResourceState): resource is ResourceState & {
   physicalId: string;
@@ -48,11 +31,6 @@ export function keptForRetainedRecord(resource: ResourceState): resource is Reso
   return adoptableType ? keptForReadoption(resource) : keptUnderGeneratedName(resource);
 }
 
-/**
- * go-to-k/cdkd#4705: whether a kept resource is one a later create of the
- * stack would take back by name -- a name-adopting SDK type whose record
- * carries no template name (its name is cdkd-generated), with a physical id.
- */
 export function keptForReadoption(resource: ResourceState): resource is ResourceState & {
   physicalId: string;
 } {
@@ -63,15 +41,8 @@ export function keptForReadoption(resource: ResourceState): resource is Resource
 }
 
 /**
- * go-to-k/cdkd#4705: merge `kept` into the stack's retained-resource record
- * under this prefix (`S3StateBackend.saveRetainedResources`), replacing an
- * earlier entry of the same logical id. With nothing kept and no record yet,
- * the empty record is written: the tombstone that tells a later deploy this
- * cdkd destroyed the stack here, so an older cdkd's history licenses nothing
- * (review D-1). Best-effort: a failure is warned -- to record a kept
- * resource (the next deploy's create of it is then refused with the
- * `cdkd import` remedy), or to write the tombstone (an older cdkd's history
- * then still licenses).
+ * An empty record is written on purpose: it is a tombstone that stops an older cdkd's history from
+ * licensing adoption.
  */
 export async function recordRetainedForReadoption(
   backend: Pick<
@@ -82,7 +53,6 @@ export async function recordRetainedForReadoption(
   region: string,
   kept: readonly RetainedResource[],
   logger: { warn(message: string): void },
-  /** The record, read already (review H-1/H-2: the read is started early). */
   earlier?: Promise<readonly RetainedResource[] | null>
 ): Promise<void> {
   if (kept.length === 0) {
@@ -99,7 +69,7 @@ export async function recordRetainedForReadoption(
   }
   try {
     const keptIds = new Set(kept.map((k) => k.logicalId));
-    // An unreadable record is not overwritten: what it lists would be lost.
+    // Never overwrite an unreadable record: its entries would be lost.
     const before = (await (earlier ?? backend.loadRetainedRecord(stackName, region))) ?? [];
     await backend.saveRetainedResources(stackName, region, [
       ...before.filter((e) => !keptIds.has(e.logicalId)),
@@ -122,18 +92,9 @@ export async function recordRetainedForReadoption(
   }
 }
 
-/**
- * go-to-k/cdkd#4705 review H-1/H-2: the resources one deploy or destroy keeps,
- * recorded in ONE write when it ends rather than a read-merge-write each.
- * The record's read starts with the first entry (off the critical path), so
- * the flush costs the write and S3's time stamp. A crash before the flush
- * leaves those resources unrecorded: their later re-create is refused with
- * the `cdkd import` remedy, the safe direction.
- */
 export class KeptForReadoption {
   private entries: RetainedResource[] = [];
   private earlier: Promise<readonly RetainedResource[] | null> | undefined;
-  /** A flush in progress, so a later one (the deploy's `finally`) waits for it. */
   private inFlight: Promise<void> | undefined;
 
   private readonly backend: Pick<
@@ -173,10 +134,6 @@ export class KeptForReadoption {
     }
   }
 
-  /**
-   * Record what was added since the last flush, in one write; a flush already
-   * in progress is awaited first. Never throws.
-   */
   async flush(): Promise<void> {
     if (this.inFlight !== undefined) await this.inFlight;
     if (this.entries.length === 0) return;

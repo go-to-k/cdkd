@@ -28,7 +28,6 @@ export function buildAttributes(
   if (fs.OpenZFSConfiguration?.RootVolumeId !== undefined) {
     attributes['RootVolumeId'] = fs.OpenZFSConfiguration.RootVolumeId;
   }
-  // ONTAP-only: the intercluster endpoint's IPv4 addresses (SnapMirror peering).
   const interclusterIps = fs.OntapConfiguration?.Endpoints?.Intercluster?.IpAddresses;
   if (interclusterIps !== undefined) {
     attributes['OntapInterclusterIpAddresses'] = [...interclusterIps];
@@ -59,17 +58,14 @@ export async function getAttribute(
     case 'LustreMountName':
       return fs.LustreConfiguration?.MountName;
     case 'RootVolumeId':
-      // OpenZFS-only attribute; undefined for Lustre file systems.
       return fs.OpenZFSConfiguration?.RootVolumeId;
     case 'OntapInterclusterIpAddresses':
-      // ONTAP-only attribute; undefined for the other file system types.
       return fs.OntapConfiguration?.Endpoints?.Intercluster?.IpAddresses;
     default:
       return undefined;
   }
 }
 
-/** Map the read-side `LustreConfiguration` back to CFn input shape. */
 export function readLustreConfiguration(
   this: FSxFileSystemProvider,
   lustre: LustreFileSystemConfiguration
@@ -104,8 +100,6 @@ export function readLustreConfiguration(
     putIfDefined(log, 'Destination', toLogGroupArn(lustre.LogConfiguration.Destination));
     if (Object.keys(log).length > 0) config['LogConfiguration'] = log;
   }
-  // Data-repository fields live under DataRepositoryConfiguration on the
-  // read side but are flat LustreConfiguration inputs in CFn.
   const dataRepo = lustre.DataRepositoryConfiguration;
   if (dataRepo) {
     putIfDefined(config, 'ImportPath', dataRepo.ImportPath);
@@ -116,7 +110,6 @@ export function readLustreConfiguration(
   return config;
 }
 
-/** Map the read-side `WindowsConfiguration` back to CFn input shape. */
 export function readWindowsConfiguration(
   this: FSxFileSystemProvider,
   windows: WindowsFileSystemConfiguration
@@ -131,13 +124,6 @@ export function readWindowsConfiguration(
   putIfDefined(config, 'AutomaticBackupRetentionDays', windows.AutomaticBackupRetentionDays);
   putIfDefined(config, 'CopyTagsToBackups', windows.CopyTagsToBackups);
 
-  // CFn takes Aliases as a plain name list; the API returns objects
-  // carrying a per-alias lifecycle state. go-to-k/cdkd#6854: an alias that
-  // FAILED to associate (`CREATE_FAILED`) or is being disassociated
-  // (`DELETING`) does not answer for the file system, so it is not read as
-  // one of its names (a declared one then reads as drift, and a revert
-  // re-associates it, as `applyAliasDelta` handles those two lifecycles).
-  // `CREATING` and `DELETE_FAILED` still count as held.
   if (windows.Aliases !== undefined) {
     config['Aliases'] = windows.Aliases.filter(
       (alias) => alias.Lifecycle !== 'CREATE_FAILED' && alias.Lifecycle !== 'DELETING'
@@ -159,7 +145,6 @@ export function readWindowsConfiguration(
     putIfDefined(adConfig, 'UserName', ad.UserName);
     putIfDefined(adConfig, 'DnsIps', ad.DnsIps ? [...ad.DnsIps] : undefined);
     putIfDefined(adConfig, 'DomainJoinServiceAccountSecret', ad.DomainJoinServiceAccountSecret);
-    // `Password` is write-only — never returned (see getDriftUnknownPaths).
     if (Object.keys(adConfig).length > 0) {
       config['SelfManagedActiveDirectoryConfiguration'] = adConfig;
     }
@@ -194,7 +179,6 @@ export function readWindowsConfiguration(
   return config;
 }
 
-/** Map the read-side `OntapConfiguration` back to CFn input shape. */
 export function readOntapConfiguration(
   this: FSxFileSystemProvider,
   ontap: OntapFileSystemConfiguration
@@ -211,8 +195,6 @@ export function readOntapConfiguration(
   putIfDefined(config, 'HAPairs', ontap.HAPairs);
   putIfDefined(config, 'RouteTableIds', ontap.RouteTableIds ? [...ontap.RouteTableIds] : undefined);
   putIfDefined(config, 'EndpointIpv6AddressRange', ontap.EndpointIpv6AddressRange);
-  // `FsxAdminPassword` is write-only — the API never echoes it back (see
-  // getDriftUnknownPaths).
 
   const diskIops = this.readDiskIopsConfiguration(ontap.DiskIopsConfiguration);
   if (diskIops) config['DiskIopsConfiguration'] = diskIops;
@@ -220,7 +202,6 @@ export function readOntapConfiguration(
   return config;
 }
 
-/** Map the read-side `OpenZFSConfiguration` back to CFn input shape. */
 export function readOpenZFSConfiguration(
   this: FSxFileSystemProvider,
   openzfs: OpenZFSFileSystemConfiguration
@@ -241,9 +222,6 @@ export function readOpenZFSConfiguration(
     openzfs.RouteTableIds ? [...openzfs.RouteTableIds] : undefined
   );
   putIfDefined(config, 'EndpointIpv6AddressRange', openzfs.EndpointIpv6AddressRange);
-  // RootVolumeConfiguration lives on the root VOLUME (DescribeFileSystems
-  // returns only its id): `readCurrentState` adds it from DescribeVolumes
-  // where the template declares it (go-to-k/cdkd#8510, `root-volume.ts`).
 
   const diskIops = this.readDiskIopsConfiguration(openzfs.DiskIopsConfiguration);
   if (diskIops) config['DiskIopsConfiguration'] = diskIops;
@@ -258,7 +236,6 @@ export function readOpenZFSConfiguration(
   return config;
 }
 
-/** Shared `DiskIopsConfiguration` reverse-mapper (Windows / ONTAP / OpenZFS). */
 export function readDiskIopsConfiguration(
   this: FSxFileSystemProvider,
   diskIops: DiskIopsConfiguration | undefined
@@ -270,24 +247,7 @@ export function readDiskIopsConfiguration(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/**
- * Drop a logging-off `LustreConfiguration.LogConfiguration` (`Level`
- * `DISABLED`, no `Destination`) from each drift comparison side
- * (go-to-k/cdkd#5430). AWS reports that block on a Lustre file system that
- * never enabled logging, and `readLustreConfiguration` started reading it
- * back in #5430, so an `observedProperties` baseline captured by an earlier
- * binary lacks the key while the readback carries it: `drift.ts` walks the
- * key union on that baseline, and every existing Lustre file system would
- * report `LogConfiguration` as drift until a `drift --accept`. Logging off
- * and the key absent mean the same here, so both sides drop it; logging
- * turned ON or OFF against the baseline still differs and is still reported.
- *
- * Also lowercase each `WindowsConfiguration.Aliases` name on both sides
- * (go-to-k/cdkd#5469): FSx stores an alias lowercased whatever spelling it
- * was given, and `update()` compares names case-insensitively, so a
- * mixed-case template (`Keep.corp.example.com`) against the readback is no
- * difference.
- */
+/** AWS reports a DISABLED LogConfiguration when logging was never set, and FSx lowercases aliases. */
 export function canonicalizeDriftProperties(
   this: FSxFileSystemProvider,
   resourceType: string,
@@ -333,11 +293,6 @@ export function canonicalizeWindowsAliases(
   };
 }
 
-/**
- * `FSxFileSystemProvider.canonicalizeDriftPair`: a baseline captured before
- * the root volume read (go-to-k/cdkd#8510) completed with the declared
- * `RootVolumeConfiguration`; the readback as read.
- */
 export function canonicalizeDriftPair(
   this: FSxFileSystemProvider,
   resourceType: string,
@@ -351,24 +306,6 @@ export function canonicalizeDriftPair(
   });
 }
 
-/**
- * State property paths this provider cannot read back from AWS:
- *  - `SecurityGroupIds` — `DescribeFileSystems` returns network
- *    interface ids, never the original security group list.
- *  - `BackupId` — creation-source input, not surfaced on the deployed
- *    file system.
- *  - `WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.Password`
- *    / `OntapConfiguration.FsxAdminPassword` — write-only credentials; the
- *    API never echoes them back.
- *  - `OpenZFSConfiguration.Options` — a `DeleteFileSystem` option
- *    (go-to-k/cdkd#5431), never stored on the file system.
- *
- * The whole-block `WindowsConfiguration` / `OntapConfiguration` /
- * `OpenZFSConfiguration` entries are gone as of the variant reverse-mappers
- * — only the individually-unreadable leaves above stay unknown.
- * `OpenZFSConfiguration.RootVolumeConfiguration` is read from the root
- * volume (go-to-k/cdkd#8510).
- */
 export function getDriftUnknownPaths(this: FSxFileSystemProvider, resourceType: string): string[] {
   if (resourceType !== 'AWS::FSx::FileSystem') return [];
   return [
@@ -381,39 +318,8 @@ export function getDriftUnknownPaths(this: FSxFileSystemProvider, resourceType: 
 }
 
 /**
- * Plain-string arrays FSx returns as unordered sets.
- *
- *  - `WindowsConfiguration.Aliases` — DNS alias names (`files.example.com`).
- *    Alternate names the file system answers to; the API documents no
- *    ordering semantics and no name is privileged over another, so a
- *    `DescribeFileSystems` reorder carries no meaning.
- *
- * This does not match the shared normalizer's AWS-id / ARN heuristic, so
- * without the declaration a reorder would surface as phantom drift. Declared
- * here rather than sorted in `readWindowsConfiguration` so the sort applies
- * to BOTH comparison sides — see
- * {@link ResourceProvider.getDriftUnorderedPaths}.
- *
- *  - `OpenZFSConfiguration.RootVolumeConfiguration.NfsExports.ClientConfigurations`
- *    (leaf-only: each client's `Options` keep their order) and
- *    `...RootVolumeConfiguration.UserAndGroupQuotas` — `DescribeVolumes`
- *    returns both in an order of its own, which moved between two reads of
- *    one volume (measured on go-to-k/cdkd#8510; each client's options came
- *    back as sent).
- *
- * Deliberately NOT declared:
- *
- *  - `WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.DnsIps` —
- *    the API reference describes it only as "A list of IP addresses of DNS
- *    servers or domain controllers in the self-managed AD directory"
- *    (https://docs.aws.amazon.com/fsx/latest/APIReference/API_SelfManagedActiveDirectoryConfiguration.html),
- *    with no statement that order is insignificant. DNS resolver lists are
- *    conventionally preference-ordered (primary first), and if FSx honors
- *    that when joining the domain, sorting would HIDE a real reorder. A
- *    false positive is visible and correctable; silently hiding drift is
- *    not. Same reasoning excludes ElastiCache `PreferredAvailabilityZones`.
- *  - `OntapConfiguration.RouteTableIds` / `OpenZFSConfiguration.RouteTableIds`
- *    — their `rtb-` elements already match the shared id heuristic.
+ * DnsIps is deliberately not unordered: resolver lists may be preference-ordered, and sorting
+ * would hide drift.
  */
 export function getDriftUnorderedPaths(
   this: FSxFileSystemProvider,
@@ -427,25 +333,6 @@ export function getDriftUnorderedPaths(
   ];
 }
 
-/**
- * Read the AWS-current file system configuration in CFn-property shape
- * via `DescribeFileSystems`. Lustre data-repository fields (`ImportPath`
- * / `ExportPath` / `AutoImportPolicy` / `ImportedFileChunkSize`) are
- * mapped back from the nested `DataRepositoryConfiguration` the API
- * returns. The Windows / ONTAP / OpenZFS variant blocks are reverse-mapped
- * by their respective `read*Configuration` helpers; the few inputs AWS
- * never returns stay listed in {@link getDriftUnknownPaths}. An OpenZFS
- * `RootVolumeConfiguration` the template (`properties`) declares is read
- * from the root volume, its declared members only (go-to-k/cdkd#8510).
- *
- * Emission follows `docs/provider-rules.md#readcurrentstate-for-drift-detection`: every top-level
- * property `update()` can mutate is emitted unconditionally with a
- * placeholder, registry-createOnly properties keep their guard, and the
- * `<Variant>Configuration` blocks take the Class 1 type-discriminator
- * carve-out — exactly the ONE block matching `FileSystemType` is emitted
- * (at most one is ever legal on AWS), never the other three.
- * Returns `RESOURCE_NOT_FOUND` when the file system is gone.
- */
 export async function readCurrentState(
   this: FSxFileSystemProvider,
   physicalId: string,
@@ -467,44 +354,23 @@ export async function readCurrentState(
     if (err instanceof FileSystemNotFound) return RESOURCE_NOT_FOUND;
     throw err;
   }
-  // An empty list for the requested id is AWS saying it is gone; an absent
-  // list (empty body) keeps `undefined`.
   if (!fs) return listed?.length === 0 ? RESOURCE_NOT_FOUND : undefined;
 
   const result: Record<string, unknown> = {};
 
-  // Guarded (conditional) emits — every one is registry-createOnly, so
-  // `update()` rejects any change and a console user cannot ADD the
-  // property post-create. This is §3b's "immutable on create" carve-out:
-  // AWS returning the field as undefined is a wire-layer artifact, and a
-  // placeholder would only risk tripping the TOP_LEVEL_IMMUTABLE_PROPS
-  // guard on a later deploy.
   putIfDefined(result, 'FileSystemType', fs.FileSystemType);
   putIfDefined(result, 'SubnetIds', fs.SubnetIds ? [...fs.SubnetIds] : undefined);
   putIfDefined(result, 'KmsKeyId', fs.KmsKeyId);
-  // `SecurityGroupIds` / `BackupId` are createOnly AND never returned by
-  // DescribeFileSystems — they stay declared in getDriftUnknownPaths().
 
-  // Always-emit placeholders — exactly the top-level properties
-  // `update()` can mutate (StorageCapacity / StorageType /
-  // FileSystemTypeVersion / NetworkType / Tags). Without the placeholder,
-  // a file system deployed WITHOUT the property never carries the key in
-  // `observedProperties`, and the comparator's state-keys-only walk would
-  // skip a console-side ADD forever (§3b).
+  // Always emit mutable properties, else a console-side add is never compared.
   result['StorageCapacity'] = fs.StorageCapacity ?? 0;
-  result['StorageType'] = fs.StorageType ?? 'SSD'; // AWS-documented default
+  result['StorageType'] = fs.StorageType ?? 'SSD';
   result['FileSystemTypeVersion'] = fs.FileSystemTypeVersion ?? '';
-  result['NetworkType'] = fs.NetworkType ?? 'IPV4'; // AWS-documented default
+  result['NetworkType'] = fs.NetworkType ?? 'IPV4';
   result['Tags'] = normalizeAwsTagsToCfn(fs.Tags);
 
-  // Variant block: §3b Class 1 type-discriminator carve-out. At most ONE
-  // of the four `<Variant>Configuration` blocks may legally be present for
-  // a given `FileSystemType`, so emitting all four as `{}` would make
-  // `drift --revert` push an AWS-invalid shape. Emit EXACTLY the block the
-  // discriminator selects — unconditionally, so the always-emit contract
-  // still holds for the one legal block — and never the other three.
-  // Drift detection is not lost: a foreign variant block cannot legally
-  // exist on AWS, so a console-side ADD of one is impossible.
+  // Emit only the block matching FileSystemType: `{}` for the others makes `drift --revert` send
+  // an invalid shape.
   const variantKey = fs.FileSystemType ? VARIANT_CONFIG_KEY[fs.FileSystemType] : undefined;
   switch (variantKey) {
     case 'LustreConfiguration':
@@ -518,9 +384,6 @@ export async function readCurrentState(
       break;
     case 'OpenZFSConfiguration': {
       const openzfs = this.readOpenZFSConfiguration(fs.OpenZFSConfiguration ?? {});
-      // go-to-k/cdkd#8510: one DescribeVolumes, only when the template
-      // declares a member of the root volume's settings. A block declared
-      // with none reads as `{}`, the template's own value, with no call.
       const declared = declaredRootVolumeConfiguration(properties);
       const rootVolumeId = fs.OpenZFSConfiguration?.RootVolumeId;
       if (declared !== undefined && Object.keys(declared).length === 0) {
@@ -533,18 +396,6 @@ export async function readCurrentState(
       break;
     }
     default:
-      // Unknown / absent FileSystemType: emit no variant block rather than
-      // guessing one. cdkd's create() rejects such a type up front, so this
-      // is only reachable for a file system created outside cdkd on a type
-      // cdkd does not support yet (a future 5th variant).
-      //
-      // WARN, not silence: this branch is a real behavior regression risk.
-      // Before the discriminator carve-out, whatever config block AWS
-      // returned was emitted regardless of type, so an unrecognized variant
-      // still produced a (partial) snapshot. Now it produces NONE — which
-      // reads downstream as "no drift" on a resource whose configuration
-      // cdkd never actually looked at. Guessing a block is not better than
-      // omitting one, so the behavior stays; it just must not be quiet.
       this.logger.warn(
         `FSx FileSystem ${physicalId} has FileSystemType '${fs.FileSystemType ?? '(unset)'}', which cdkd does not recognize (expected one of ${Object.keys(
           VARIANT_CONFIG_KEY
@@ -558,11 +409,6 @@ export async function readCurrentState(
   return result;
 }
 
-/**
- * Adopt an existing FSx file system into cdkd state. Explicit physical
- * id is verified via `DescribeFileSystems`; without an override the
- * resource is reported as not-found.
- */
 export async function importImpl(
   this: FSxFileSystemProvider,
   input: ResourceImportInput
@@ -584,10 +430,6 @@ export async function importImpl(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // `DescribeStackResources` or the template's physical-name property; a
-  // file system reaching here needs an explicit `--resource` override.
+  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so the tag never exists.
   return null;
 }

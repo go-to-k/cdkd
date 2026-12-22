@@ -1,14 +1,3 @@
-/**
- * `cdkd state browse` (go-to-k/cdkd#5199): pick a stack from the state bucket
- * with the keyboard, then view its resources or its record, without copying a
- * stack name between commands.
- *
- * Every view is the output of the matching non-interactive command
- * (`cdkd state resources`, `--long`, `cdkd state show`), printed by the same
- * code against the one backend this command set up, so nothing is rendered or
- * redacted differently. The only reads are the ones those commands make: one
- * listing for the picker, and each view's own.
- */
 import type { StackStateRef } from '../../state/s3-state-backend.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { cdkdRemedy, pasteableCommand } from '../../utils/pasteable-command.js';
@@ -19,7 +8,6 @@ import {
   type SelectStreams,
 } from '../interactive-select.js';
 
-/** The views a picked stack offers. */
 export type BrowseView = 'resources' | 'resources-long' | 'show';
 
 const VIEW_ITEMS: SelectItem<BrowseView | 'back'>[] = [
@@ -31,17 +19,12 @@ const VIEW_ITEMS: SelectItem<BrowseView | 'back'>[] = [
 
 export interface BrowseDeps {
   streams: SelectStreams;
-  /** The stacks in the state bucket, sorted as `cdkd state list` sorts them. */
   listStacks: () => Promise<StackStateRef[]>;
-  /** One stack's label in the picker, display-safe. */
   label: (ref: StackStateRef) => string;
-  /** Print `view` for the stack, exactly as its non-interactive command does. */
   printView: (view: BrowseView, ref: StackStateRef) => Promise<void>;
-  /** Report a view that failed, then return to the menu. */
   reportError: (error: unknown) => void;
 }
 
-/** The refusal on a run without a terminal: name the commands that work there. */
 export function nonInteractiveBrowseRefusal(): CdkdError {
   return new CdkdError(
     'cdkd state browse needs an interactive terminal. Without one, use ' +
@@ -50,10 +33,6 @@ export function nonInteractiveBrowseRefusal(): CdkdError {
   );
 }
 
-/**
- * The picker loop: stacks, then a stack's views, until Esc on the stack list
- * or Ctrl+C anywhere.
- */
 export async function runStateBrowse(deps: BrowseDeps): Promise<void> {
   if (!isInteractiveTerminal(deps.streams)) throw nonInteractiveBrowseRefusal();
   const refs = await deps.listStacks();

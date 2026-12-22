@@ -1,41 +1,7 @@
 import { dynamicReferenceOpeners } from '../secret-redaction/recorded-secrecy.js';
 /**
- * The PUBLIC `{{resolve:ssm:...}}` values behind a masked property
- * (go-to-k/cdkd#7050 security review).
- *
- * A key recorded as the mask is read as unchanged when its text and input
- * fingerprints are equal, and both hash a reference's TEXT, never its value.
- * For a secret that is CloudFormation's behavior (a Secrets Manager value
- * change alone is not retrieved; an `ssm-secure` change set compares the
- * literal string). For a plain `ssm` parameter CloudFormation states no such
- * skip, so a masked leaf spelling one (a secret's text beside it masked the
- * whole leaf) must still move when that public value moves.
- *
- * `maskedPropertyReferenceFingerprints` holds, per such key,
- * `refs-sha256:<hex>+<binding>`: a hash of each plain `ssm` token the key
- * spells with its PROVEN public value (`provenPublicValue`, the lookup's own
- * `String` / `StringList` answer), bound to the key's input fingerprint (or,
- * when the record holds none, its text fingerprint). An older cdkd rewrites
- * both and carries this field untouched, so a change in either drops it.
- * A plain `ssm` token that resolved as a secret (`SecureString`) enters as a
- * marker, never its value; `secretsmanager` / `ssm-secure` tokens are left out
- * (CloudFormation parity). A public value equal to a secret of the same pass,
- * or holding one at or above the needle floor, is refused a hash.
- *
- * WHICH TOKENS. The template's complete tokens, and, where an intrinsic
- * assembles a token's NAME (`{"Fn::Sub":"{{resolve:ssm:/p/${Host}}}"}`, or the
- * `Fn::Join` CDK's `valueForStringParameter` emits for a token name), the
- * tokens its input walk's form (each non-secret input resolved, the reference
- * text kept) spells once its `Fn::Join` / `Fn::Sub` / `Fn::Select` are
- * evaluated: the very token the resolver looked up.
- *
- * WHAT CANNOT BE TOLD. A token whose value this pass did not prove (a
- * producer-region guest's read files no proof, a refused hash), or a name that
- * stays assembled (an input kept as written), enters as an `unknown` marker.
- * The first deploy that meets it reads it as moved (fail closed) and stamps
- * it, so the key then settles on the comparison it had before #7050: its text
- * and input fingerprints, which cover a `Ref` / `Fn::Sub` input. A record with
- * no bound entry (an older record) reads as moved once, the same way.
+ * A public `ssm` value change must move a masked key, so it is hashed here;
+ * `secretsmanager`/`ssm-secure` are left out (CloudFormation parity).
  */
 import { createHash } from 'node:crypto';
 import {
@@ -58,13 +24,11 @@ import {
 const REFERENCE_FINGERPRINT_LAYOUT = 2;
 const SECRET_SERVICES = ['secretsmanager:', 'ssm-secure:'];
 
-/** What a pass knows of one plain `ssm` token: its proven public value, a secret, or nothing. */
 export type PublicReferenceOf = (token: string) => { value: string } | 'secret' | undefined;
 
 /**
- * The {@link PublicReferenceOf} of the pass that owns `bag`. A public value
- * equal to a needle of `corpora` (or of `bag`), or holding one at or above the
- * needle floor, is `undefined`: its hash would confirm a secret.
+ * A public value equal to a secret, or containing one at or above the needle floor, yields
+ * `undefined`: its hash would confirm the secret.
  */
 export function publicReferencesOf(
   bag: RecordedSecretValues | undefined,
@@ -76,8 +40,6 @@ export function publicReferencesOf(
     if (value !== undefined) {
       for (const corpus of [bag, ...corpora]) {
         if (corpus === undefined) continue;
-        // ...or to a short secret an ancestor held (go-to-k/cdkd#7288): two
-        // levels below the stack that resolved it, no bag holds it as a key.
         if (isCarriedSubFloorText(value, corpus)) return undefined;
         for (const needle of printingCorpusOf(corpus).keys()) {
           if (needle.length === 0) continue;
@@ -94,13 +56,11 @@ export function publicReferencesOf(
   };
 }
 
-/** The plain `ssm` tokens a value spells, and whether an opener's token stays assembled. */
 interface SpelledTokens {
   tokens: Set<string>;
   assembled: boolean;
 }
 
-/** Adds `text`'s complete plain `ssm` tokens; an opener with no complete token is assembled. */
 function scanText(text: string, into: SpelledTokens): void {
   const ends = new Map(dynamicReferenceSpans(text).map(({ start, end }) => [start, end]));
   for (const { at, rest } of dynamicReferenceOpeners(text)) {
@@ -113,12 +73,7 @@ function scanText(text: string, into: SpelledTokens): void {
   }
 }
 
-/**
- * The string an input walk's form (`inputForm`) of a pure string function
- * evaluates to, or `undefined` when an operand is no string (an input kept as
- * written, an intrinsic this does not evaluate). The form's `Fn::Sub` is
- * `[text, variables, placeholders]`, each placeholder's input in place.
- */
+/** The input form's `Fn::Sub` is `[text, variables, placeholders]`, not CloudFormation's shape. */
 function evaluatedString(node: unknown): string | undefined {
   if (typeof node === 'string') return node;
   if (typeof node === 'number' || typeof node === 'boolean') return String(node);
@@ -163,7 +118,6 @@ function evaluatedString(node: unknown): string | undefined {
   return undefined;
 }
 
-/** {@link SpelledTokens} of `value`, evaluating each pure string function `inputForm` kept. */
 function spelledTokens(value: unknown, evaluate: boolean): SpelledTokens {
   const into: SpelledTokens = { tokens: new Set(), assembled: false };
   const visit = (node: unknown): void => {
@@ -180,11 +134,6 @@ function spelledTokens(value: unknown, evaluate: boolean): SpelledTokens {
   return into;
 }
 
-/**
- * The `refs-sha256:<hex>` half over the plain `ssm` tokens the key spells and
- * what `referenceOf` knows of each; `null` when it spells none. `form` is the
- * key's input-walk form, read only when the template assembles a token.
- */
 async function publicReferenceDigest(
   templateValue: unknown,
   referenceOf: PublicReferenceOf,
@@ -221,17 +170,11 @@ async function publicReferenceDigest(
   return `${REFERENCE_FINGERPRINT_PREFIX}${digest}`;
 }
 
-/** What a key's reference fingerprint reads besides its template value: its input walk. */
 export interface ReferenceInputs {
   (key: string): Promise<string | undefined>;
   form?(key: string): Promise<unknown>;
 }
 
-/**
- * The reference fingerprint of `key`: {@link publicReferenceDigest} bound to
- * the key's input fingerprint (its text fingerprint when there is none);
- * `null` when it spells no plain `ssm` token.
- */
 export async function publicReferenceFingerprint(
   key: string,
   templateValue: unknown,
@@ -253,7 +196,6 @@ export async function publicReferenceFingerprint(
   return `${digest}+${input ?? maskedPropertyFingerprint(templateValue)}`;
 }
 
-/** The reference fingerprints of `keys` a save stamps (a key spelling no `ssm` token is left out). */
 export async function maskedReferenceFingerprintsFor(
   keys: readonly string[],
   templateProps: Record<string, unknown>,
@@ -274,11 +216,6 @@ export async function maskedReferenceFingerprintsFor(
   return Object.fromEntries(entries) as Record<string, string>;
 }
 
-/**
- * The record's `maskedPropertyReferenceFingerprints`, each kept only while
- * bound to the input fingerprint the record holds for the same key (its text
- * fingerprint when it holds none).
- */
 export function maskedPropertyReferenceFingerprintsOf(
   record: unknown
 ): ReadonlyMap<string, string> {
@@ -295,10 +232,8 @@ export function maskedPropertyReferenceFingerprintsOf(
 }
 
 /**
- * Whether a public `ssm` value the key spells moved since `record` was
- * written for `key`: `false` when it spells none, `true` when the record holds
- * no bound entry or its digest differs from today's (an `unknown` marker
- * included: see the module doc). Its text and inputs are compared elsewhere.
+ * When the key spells a public `ssm` reference, a record with no bound entry reads as moved (fail
+ * closed).
  */
 export async function publicReferencesMoved(
   record: unknown,
