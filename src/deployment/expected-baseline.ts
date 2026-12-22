@@ -651,6 +651,18 @@ function topLevelKeyOf(path: string, ...bags: Record<string, unknown>[]): string
   return typeof head === 'string' ? head : undefined;
 }
 
+/** AWS returned the object without the member, so it holds no secret there. */
+function isMemberLacking(read: unknown, leaf: unknown): boolean {
+  if (!Array.isArray(leaf) || leaf.length < 2) return false;
+  let at = read;
+  for (const segment of leaf as unknown[]) {
+    if (typeof segment !== 'string' || !isPlainRecord(at)) return false;
+    if (!hasOwnKey(at, segment)) return true;
+    at = at[segment];
+  }
+  return false;
+}
+
 export function secretBearingKey(
   resource: Pick<ResourceState, 'properties' | 'noEchoLeaves' | 'maskedPropertyFingerprints'> &
     Partial<
@@ -668,7 +680,9 @@ export function secretBearingKey(
   }
   const coordinates = [
     ...(Array.isArray(resource.derivedSecretLeaves) ? resource.derivedSecretLeaves : []),
-    ...(Array.isArray(resource.observedMaskedLeaves) ? resource.observedMaskedLeaves : []),
+    ...(Array.isArray(resource.observedMaskedLeaves) ? resource.observedMaskedLeaves : []).filter(
+      (leaf) => !isMemberLacking(observed, leaf)
+    ),
   ];
   if (coordinates.some((c) => Array.isArray(c) && c[0] === key)) return true;
   const inputs = resource.maskedPropertyInputFingerprints;

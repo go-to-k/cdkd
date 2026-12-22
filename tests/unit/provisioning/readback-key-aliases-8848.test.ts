@@ -654,6 +654,19 @@ describe('a kept secret in a list AWS returns in another order', () => {
     }
   });
 
+  it('masks a removed member AWS keeps, though its list item changed beside it', () => {
+    const item = (Retries: number, extra = {}) => ({ Id: 'a', Arn: 'arn', Retries, ...extra });
+    const next = { Targets: [item(2)] };
+    const read = { Targets: [item(2, { RoleArn: OLD_SECRET })] };
+    const written = withOffTemplateEchoesMasked(
+      record(next, { observedProperties: read }),
+      { readback: read },
+      new Set(),
+      [record({ Targets: [item(1, { RoleArn: REFERENCE })] })]
+    );
+    expect(written.observedProperties).toEqual({ Targets: [item(2, { RoleArn: '***' })] });
+  });
+
   it('leaves a value the new template declares in the place of a secret', () => {
     const next = { L: [{ Kind: 'x', Comment: 'public' }] };
     const written = withOffTemplateEchoesMasked(

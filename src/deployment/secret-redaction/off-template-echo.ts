@@ -493,7 +493,12 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       if (removal === 'dropped-item') {
         // The template no longer orders it, so the earlier one locates what AWS still holds.
         const held = readbackPathOf(readback, priorProperties, coordinate, isSecretReference);
-        const guesses = input.unsent ? unidentified(priorProperties, coordinate) : [];
+        const present = unidentified(priorProperties, coordinate).filter(
+          (place) => valueAtCoordinate(readback, place) !== undefined
+        );
+        const isMember = typeof coordinate.at(-1) === 'string';
+        const isHeldBesides = isMember && present.length > declaredCount(properties, coordinate);
+        const guesses = input.unsent || isHeldBesides ? present : [];
         // A deploy sent the list, so a place known by position only holds what it sent.
         const isSure = input.unsent || isKeyed(readback, priorProperties, coordinate);
         const hits = offTemplateOnly(held && isSure ? [held] : guesses);

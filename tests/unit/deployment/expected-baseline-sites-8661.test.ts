@@ -447,6 +447,22 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     else expect(out.baseline[key]).toEqual(takesAws ? live : declared);
   });
 
+  it.each([
+    ['AWS lacks', { MODE: 'dev' }, { MODE: 'prod' }],
+    ['AWS holds', { MODE: 'dev', OLD: '***' }, { MODE: 'dev', OLD: '***' }],
+  ])('compares the siblings of a removed secret member %s', async (_n, Variables, want) => {
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record(
+        { Environment: { Variables: { MODE: 'prod' } } },
+        { observedMaskedLeaves: [['Environment', 'Variables', 'OLD']] }
+      ),
+      read: { Environment: { Variables } },
+      provider: provider(() => ({ Environment: { Variables } })),
+    });
+    expect(out.baseline).toEqual({ Environment: { Variables: want } });
+  });
+
   it('pairs a long list of bare references', async () => {
     const read = { L: Array.from({ length: 400 }, (_, i) => `g${i}`) };
     const started = performance.now();
