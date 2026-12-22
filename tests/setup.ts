@@ -89,6 +89,17 @@ vi.mock('../src/utils/emulator-default-region.js', async (importOriginal) => {
   holder.cdkdEmulatorDefaultRegion = await importOriginal<EmulatorDefaultRegion>();
   return holder.cdkdEmulatorDefaultRegion;
 });
+// go-to-k/cdkd#8832: the create-only credentials a process has seen are one
+// module-level needle set, fed by every state read and write. A case that
+// loads a key record would otherwise mask a later case's writes. Held the same
+// way, so a file that never loads the module does not pay for it.
+type CreateOnlyCredentialCopies =
+  typeof import('../src/deployment/secret-redaction/create-only-credential-copies.js');
+const credentialNeedles = globalThis as { cdkdCreateOnlyCredentialCopies?: CreateOnlyCredentialCopies };
+vi.mock('../src/deployment/secret-redaction/create-only-credential-copies.js', async (importOriginal) => {
+  credentialNeedles.cdkdCreateOnlyCredentialCopies = await importOriginal<CreateOnlyCredentialCopies>();
+  return credentialNeedles.cdkdCreateOnlyCredentialCopies;
+});
 // go-to-k/cdkd#7270: a deploy ends by checking each region for an unused
 // NoEcho value MAC key with its own KMS client and the user's cache home. Every
 // test running the deploy command gets a no-op; its own tests load the real
@@ -125,6 +136,7 @@ afterEach(({ task }) => {
 afterEach(() => {
   resetInjectedAwsRegionForTests();
   holder.cdkdEmulatorDefaultRegion?.resetEmulatorDefaultRegionForTests();
+  credentialNeedles.cdkdCreateOnlyCredentialCopies?.resetCreateOnlyCredentialNeedles();
 });
 
 /**

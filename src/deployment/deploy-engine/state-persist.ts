@@ -1,4 +1,5 @@
 import type { DeployEngine } from '../deploy-engine.js';
+import { maskCreateOnlyCredentialCopies } from '../secret-redaction/create-only-credential-copies.js';
 import { timePhaseSync } from '../../utils/phase-timings.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import {
@@ -557,7 +558,8 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
   const { outputReferenceProvenance: _incoming, supersededResources: _superseded, ...rest } = state;
   // go-to-k/cdkd#5111: written below from the filtered set only.
   const outputReferenceProvenance = this.outputReferenceProvenanceFor(state.outputs, outputs);
-  return {
+  // go-to-k/cdkd#8832: last, over everything above.
+  return maskCreateOnlyCredentialCopies(state.resources, {
     ...rest,
     // go-to-k/cdkd#5111: `supersededResources` is written below, filtered.
     ...stackInstanceIdCarriedFrom(withoutSuperseded(state)),
@@ -570,7 +572,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       : superseded.length > 0 && { supersededResources: superseded }),
     ...crossStackReads,
     ...(outputReferenceProvenance !== undefined && { outputReferenceProvenance }),
-  };
+  });
 }
 
 /**

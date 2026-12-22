@@ -40,6 +40,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **restore-source-guard.ts** - Refuses restoring from the cluster/DB instance or its auto snapshot/backups pre-delete (#5628); unrecorded ids: `deployment/restore-source-identity.ts`; LEAF.
 
+- **create-only-credential-attributes.ts** - Attributes AWS returns only at create (`AWS::IAM::AccessKey` `SecretAccessKey`, #8832): stored `***` like a `NoEcho` response.
 - **nested-output-credentials.ts** - Which nested `Outputs.<Key>` carry a child credential (#7409): the `secretNamedAttributes` judge (16-char embedded floor) and the read-side heal of an output a row's list omits (no list, or a non-empty one: #3869 lists are indistinguishable from judged ones). `credentialValueJudgeOf` is the same judge over export values, for the exports index's `credential` marker (#7831: `export-index-store.ts`, `import-value.ts`, scrub). Provider-graph free. A LEAF but `secret-physical-id.ts`
 
 - **not-gone.ts** - `markNotGone`: a delete failure not the resource's own not-found; already-deleted classifiers refuse it, retries untouched (#5228). LEAF.

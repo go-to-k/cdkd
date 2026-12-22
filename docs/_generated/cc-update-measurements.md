@@ -12,8 +12,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **348**
-- clean: **256**
+- Types: **351**
+- clean: **259**
 - refuses: **39**
 - no-mutable-property: **43**
 - not-measured: **0**
@@ -24,11 +24,11 @@ Cloud Control-routed types measured against real AWS: one property served by the
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
 - Population: **1864**
-- Measured: **338**
+- Measured: **341**
 - Excluded from measurement (see each row for the missing prerequisite): **10**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
-- Not yet measured (baseline): **1175**
+- Not yet measured (baseline): **1172**
 
 <details><summary>No mutable property, read from the schema</summary>
 
@@ -477,8 +477,10 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::CloudWatch::AlarmMuteRule | clean | Description (PutAlarmMuteRule) |  | #7213 | 2026-11-29 | measured with one alarm: the handler fails the create of a rule with no MuteTargets (NullPointerException) |
 | AWS::CloudWatch::CompositeAlarm | clean | AlarmDescription (PutCompositeAlarm) |  | #6676 | 2026-11-20 |  |
 | AWS::CloudWatch::Dashboard | clean | DashboardBody (PutDashboard) |  | #6676 | 2026-11-20 |  |
+| AWS::CloudWatch::Domain | clean | Name (UpdateDomain): deploy and drift --revert |  | #8855 | 2026-12-22 | The read model carries an empty IdentityProviderConfiguration, which the update accepted. |
 | AWS::CloudWatch::InsightRule | clean | RuleBody, RuleState (PutInsightRule): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::CloudWatch::MetricStream | clean | IncludeFilters, OutputFormat (PutMetricStream): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::CloudWatch::Space | clean | Name (UpdateSpace): deploy and drift --revert |  | #8855 | 2026-12-22 |  |
 | AWS::CodeArtifact::Domain | clean | PermissionsPolicyDocument (PutDomainPermissionsPolicy): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::CodeArtifact::PackageGroup | clean | Description, OriginConfiguration (UpdatePackageGroup): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::CodeArtifact::Repository | clean | Description, Upstreams, ExternalConnections, PermissionsPolicyDocument (UpdateRepository): drift --revert; Description also by deploy |  | #7798 | 2026-12-06 |  |
@@ -649,6 +651,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::Neptune::DBParameterGroup | clean | Parameters.neptune_query_timeout (ModifyDBParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::NeptuneGraph::Graph | clean | PublicConnectivity (UpdateGraph) |  | #6676 | 2026-11-20 |  |
 | AWS::ODB::AutonomousDatabaseBackup | excluded | RetentionPeriodInDays (UpdateAutonomousDatabaseBackup) |  | #8286 |  | Creating the source database requires an Oracle Database@AWS subscription. |
+| AWS::ObservabilityAdmin::DatasetIntegration | clean | RoleArn (UpdateDatasetIntegration): deploy and drift --revert |  | #8855 | 2026-12-22 |  |
 | AWS::OpenSearchService::Domain | refuses | AccessPolicies (UpdateDomainConfig) | `cc-read-back-default-paths` | #6676 | 2026-11-20 | read-back AdvancedOptions.override_main_response_version "false" and AIMLOptions defaults |
 | AWS::RAM::Permission | clean | Status (UpdatePermission) |  | #8318 | 2026-12-15 |  |
 | AWS::RDS::DBCluster | refuses | BackupRetentionPeriod (ModifyDBCluster); GlobalClusterIdentifier removal (RemoveFromGlobalCluster, then ModifyDBCluster) | `cc-read-back-default-paths` | #8719 | 2026-12-20 | A standalone cluster accepted BackupRetentionPeriod (#8310). A global-cluster member reads back EnableGlobalWriteForwarding, which the handler re-sends on every update; removing GlobalClusterIdentifier detached the cluster, then RDS refused the flag (measured twice). |

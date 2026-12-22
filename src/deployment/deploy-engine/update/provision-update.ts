@@ -1,7 +1,7 @@
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
-import { refuseRedactedAttributeReads } from '../masking.js';
+import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
 import {
   findActionableSdkUnwired,
   findHandledUnwrittenCreateOnly,
@@ -215,20 +215,8 @@ export async function provisionUpdate(
     return;
   }
 
-  // Issue #2274: the UPDATE twin of the CREATE arm's refusal — same
-  // reason, and needed on BOTH because an existing dependent whose OTHER
-  // properties changed is the commonest way to reach a redacted read.
-  //
-  // AFTER the no-change skip, not before it (go-to-k/cdkd#3662). The
-  // refusal exists so the literal `***` is never SENT; a skip sends
-  // nothing and leaves the record as it was. Refusing first failed a
-  // deploy over a dependent the diff promoted only speculatively (a
-  // reader of a nested stack's `Outputs.<Key>`, issue #3631) whose
-  // resolved bag, masked read included, equals its record. A redacted
-  // read resolves to the literal mask, so it passes the skip only where
-  // the record holds the mask at that same position and nothing else
-  // moved, which is exactly the case with nothing to send.
-  refuseRedactedAttributeReads(logicalId, resourceType, context);
+  // Issue #2274: never send the mask; AFTER the no-change skip (go-to-k/cdkd#3662).
+  refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
 
   // go-to-k/cdkd#3211: a record with no usable physical id cannot be
   // ADDRESSED, and every arm below hands it to a provider (the in-place

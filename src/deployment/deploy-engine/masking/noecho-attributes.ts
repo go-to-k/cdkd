@@ -1,4 +1,5 @@
 import { DeployEngine } from '../../deploy-engine.js';
+import { isCreateOnlyCredentialAttribute } from '../../../provisioning/create-only-credential-attributes.js';
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -252,10 +253,42 @@ function echoedNoEchoAttributes(
 export function refuseRedactedAttributeReads(
   logicalId: string,
   resourceType: string,
-  context: import('../../intrinsic-function-resolver.js').ResolverContext
+  context: import('../../intrinsic-function-resolver.js').ResolverContext,
+  /**
+   * go-to-k/cdkd#8832: an UPDATE the plan allowed to leave a create-only
+   * credential unread (`create-only-credential-reads.ts` `unsentUpdates`):
+   * the properties it holds, and whether this update leaves each unsent.
+   */
+  unsentCredential?: {
+    keys: ReadonlySet<string>;
+    leavesUnsent: (key: string) => boolean;
+  }
 ): void {
   const reads = context.redactedAttributeReads;
   if (reads === undefined || reads.length === 0) return;
+  const isCredentialRead = (read: (typeof reads)[number]): boolean =>
+    read.kind === 'attribute' &&
+    read.logicalId !== undefined &&
+    read.key !== undefined &&
+    isCreateOnlyCredentialAttribute(
+      Object.hasOwn(context.resources, read.logicalId)
+        ? context.resources[read.logicalId]?.resourceType
+        : undefined,
+      read.key
+    );
+  // The one reader UPDATE the plan proved needs no value: every masked read is
+  // a create-only credential, and each property the plan found it in is left
+  // out of the provider's call (unchanged, on the route that skips it). The
+  // mask is then never sent; any other read, or a property this update does
+  // send after all, refuses below.
+  if (
+    unsentCredential !== undefined &&
+    unsentCredential.keys.size > 0 &&
+    reads.every(isCredentialRead) &&
+    [...unsentCredential.keys].every((key) => unsentCredential.leavesUnsent(key))
+  ) {
+    return;
+  }
   // THREE POPULATIONS REACH THIS REFUSAL, and naming only the first was a
   // measured defect (issue
   // [#2847](https://github.com/go-to-k/cdkd/issues/2847) review): since
@@ -332,6 +365,56 @@ export function refuseRedactedAttributeReads(
   // `NoEcho` (schema v11's `noEchoAttributeNames`), so the cause is known and
   // only its remedy applies. Still a refusal: cdkd never re-runs the producer
   // (maintainer decision on #2449).
+  // go-to-k/cdkd#8832: a credential AWS returns only at create. The plan
+  // refuses these first (`create-only-credential-reads.ts`); this is the
+  // backstop for a read the plan did not see, or an allowed UPDATE that would
+  // send the value after all.
+  if (reads.every(isCredentialRead)) {
+    throw new ProvisioningError(
+      safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
+        `AWS returns this credential only when it is created, and cdkd keeps it out of state, ` +
+        `so it cannot supply it after the deploy that created it. Create a new credential in ` +
+        `the same deploy instead: for an AWS::IAM::AccessKey, change its Serial property (for ` +
+        `example, increment it). The old key is then deleted, so everything that uses it must ` +
+        `switch to the new one.`,
+      resourceType,
+      logicalId
+    );
+  }
+  // go-to-k/cdkd#8832: another stack's output the producer recorded only
+  // masked. The plan refuses these first (`findMaskedCrossStackReads`); the
+  // cause this feature adds leads, with its remedy, before the general list.
+  // A nested stack's output its row holds only masked (the child's access key
+  // secret, or a NoEcho value it outputs): the nested remedy leads.
+  const isNestedOutputRead = (read: (typeof reads)[number]): boolean =>
+    read.kind === 'attribute' &&
+    read.logicalId !== undefined &&
+    read.key?.startsWith('Outputs.') === true &&
+    (Object.hasOwn(context.resources, read.logicalId)
+      ? context.resources[read.logicalId]?.resourceType
+      : undefined) === 'AWS::CloudFormation::Stack';
+  if (reads.every(isNestedOutputRead)) {
+    throw new ProvisioningError(
+      safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
+        `the nested stack's row holds only the redaction mask for this output, and this deploy ` +
+        `does not run the nested stack again, so nothing supplies the value. If it is a ` +
+        `credential AWS returns only when it is created (an AWS::IAM::AccessKey's ` +
+        `SecretAccessKey): change the key's Serial property inside the nested stack, so this ` +
+        `deploy creates a new key and passes it on; the old key is then deleted, so everything ` +
+        `that uses it must switch to the new one. Otherwise change a property of the nested ` +
+        `stack's producer so it supplies the value again in this deploy.`,
+      resourceType,
+      logicalId
+    );
+  }
+  const crossStackLead = reads.every((read) => read.kind === 'cross-stack')
+    ? `The producing stack keeps the value out of state and this run did not produce it ` +
+      `again. If it is a credential AWS returns only when it is created (an ` +
+      `AWS::IAM::AccessKey's SecretAccessKey): change the key's Serial property and deploy ` +
+      `the producing stack and its consumers in one run ` +
+      `(${cdkdRemedy('cdkd deploy', '--all')}); the old key is then deleted, so everything ` +
+      `that uses it must switch to the new one. Otherwise: `
+    : '';
   if (reads.every((read) => read.kind === 'attribute' && read.declaredNoEcho === true)) {
     const producers = [
       ...new Set(reads.map((read) => read.logicalId).filter((id): id is string => !!id)),
@@ -350,7 +433,7 @@ export function refuseRedactedAttributeReads(
   }
   throw new ProvisioningError(
     safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: cdkd's recorded state holds only the ` +
-      `redaction mask there, and the value is not recoverable from state. There are four ways a ` +
+      `redaction mask there, and the value is not recoverable from state. ${crossStackLead}There are four ways a ` +
       `record comes to hold the mask. (1) A custom resource handler declared its response ` +
       `NoEcho: true — the value is generated by the handler, so cdkd has nothing to re-derive ` +
       `it from and must not write the literal mask to AWS. Remedies: force that custom resource ` +

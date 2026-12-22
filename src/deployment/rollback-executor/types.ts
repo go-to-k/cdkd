@@ -430,6 +430,13 @@ export interface RollbackExecutorContext {
    */
   captureObservedState?: boolean | undefined;
   /**
+   * go-to-k/cdkd#8832: set only by a deploy's AUTOMATIC rollback, whose live
+   * records are the in-memory ones the deploy just wrote (a masked leaf there
+   * carries no text fingerprint until the save). `cdkd rollback` reads saved
+   * records, which do.
+   */
+  liveRecordsInMemory?: true | undefined;
+  /**
    * `--remove-protection`: a failed CREATE's resource, and under `cdkd
    * rollback` one a completed CREATE made, is deleted with its deletion /
    * termination protection turned off first (go-to-k/cdkd#4678).

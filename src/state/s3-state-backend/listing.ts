@@ -5,6 +5,7 @@
  * `S3StateBackend` class keeps one `f.call(this, ...)` delegator per moved method.
  */
 import type { S3StateBackend } from '../s3-state-backend.js';
+import { maskCreateOnlyCredentialText } from '../../deployment/secret-redaction/create-only-credential-copies.js';
 import {
   GetObjectCommand,
   PutObjectCommand,
@@ -215,6 +216,9 @@ export async function putRawObject(
   body: string,
   contentType = 'application/json'
 ): Promise<void> {
+  // go-to-k/cdkd#8832: every sidecar write (journal, events) masks the
+  // create-only credentials this process has seen.
+  body = maskCreateOnlyCredentialText(body);
   await this.ensureClientForBucket();
   await this.s3Client.send(
     new PutObjectCommand({
@@ -254,8 +258,9 @@ export async function rewriteRawObjectIfUnchanged(
     throw error;
   }
   if (body === undefined || etag === undefined) return 'unchanged';
-  const next = rewrite(body);
-  if (next === undefined) return 'unchanged';
+  const rewritten = rewrite(body);
+  if (rewritten === undefined) return 'unchanged';
+  const next = maskCreateOnlyCredentialText(rewritten);
   try {
     await this.s3Client.send(
       new PutObjectCommand({

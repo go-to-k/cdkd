@@ -155,6 +155,8 @@ const DIFF_RECURSIVE_ORDER = [
   'replace-resource-preview.ts',
   'allow-change.ts',
   'compute-stack-diff.ts',
+  // go-to-k/cdkd#8832: the refusal preview's producer reads, served from the diff's own.
+  'producer-states-from.ts',
   'trust.ts',
   'child-parameters.ts',
   // go-to-k/cdkd#7068: what a node prints of a passed mixed secret.

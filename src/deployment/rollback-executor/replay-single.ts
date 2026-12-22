@@ -37,7 +37,12 @@ import { replayDelete, replayOrphanFlag, replayOrphanRetain } from './replay-orp
 import { replayReadopt, replayRevert } from './replay-revert.js';
 import { replayReverseReplacement } from './replay-reverse-replacement.js';
 import { refusedAsInvalidRequest } from './replay-completed-settle.js';
-import { noteRevertFailure } from './invalid-refusals.js';
+import { noteRevertFailure, noteUnrestorableCredential } from './invalid-refusals.js';
+import {
+  isUnrestorableCredentialRefusal,
+  unrestorableCredentialProducers,
+  unrestorableCredentialRefusal,
+} from './unrestorable-credential.js';
 
 export async function replaySingle(
   op: CompletedOperation,
@@ -72,7 +77,13 @@ export async function replaySingle(
    * go-to-k/cdkd#7747: told the error an arm threw, before it is counted;
    * `true` when the caller settled it (then nothing is recorded as a failure).
    */
-  onFailure?: (error: unknown) => boolean
+  onFailure?: (error: unknown) => boolean,
+  /**
+   * go-to-k/cdkd#8832: the producers whose minted `NoEcho` value this replay
+   * discards (`discardedNoEchoProducers`). An in-place revert of a reader of
+   * one, over a masked baseline, is refused before anything is sent.
+   */
+  discardedProducers?: ReadonlySet<string>
 ): Promise<void> {
   const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, movedView);
   const { logger } = ctx;
@@ -144,6 +155,15 @@ export async function replaySingle(
     // own, its previous state, and the live one. Inside the `try`, since they
     // are journal- or state-sourced and the shared catch counts a bad one.
     addRecordNames(opMasker, op, stateResources[op.logicalId]);
+    // go-to-k/cdkd#8832: ahead of every in-place arm, the already-reverted
+    // skip included: `***` against `***` proves nothing there.
+    if (
+      discardedProducers !== undefined &&
+      (action === 'revert' || action === 'skip-already-done' || action === 'restore-policies')
+    ) {
+      const producers = unrestorableCredentialProducers(op, stateResources, discardedProducers);
+      if (producers.length > 0) throw unrestorableCredentialRefusal(op.logicalId, producers, ctx);
+    }
     switch (action) {
       case 'unrecoverable-delete': {
         logger.warn(
@@ -256,6 +276,9 @@ export async function replaySingle(
     }
     if (onFailure?.(rollbackError) === true) return;
     refusedAsInvalid = refusedAsInvalidRequest(rollbackError);
+    if (isUnrestorableCredentialRefusal(rollbackError)) {
+      noteUnrestorableCredential(stackName, ctx.region, op.logicalId);
+    }
     // Best-effort: warn and continue with remaining rollbacks.
     //
     // Issue #2031: masked with THIS op's re-resolved bag. `resolveReplayProps`

@@ -19,6 +19,8 @@
      src/deployment/rollback-executor/replay-reverse-replacement.ts
      src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts
      src/cli/commands/rollback/replay.ts
+     src/deployment/rollback-executor/replay-single.ts
+     src/deployment/rollback-executor/unrestorable-credential.ts
 
    Code map:
      Revert(r)   a reader's step (replay-single.ts arms).  Not orphaned: its
@@ -51,47 +53,67 @@
                  plan.ts, passed as `orphanedReaders`), not only the
                  replayed segment's.
 
+     RefuseUnrestorable  (go-to-k/cdkd#8832) a reader whose value the copy
+                 minted (`credential`: a NoEcho attribute such as an access
+                 key's secret, held in state only as `***`) cannot be put back
+                 by its revert: the readback returns the copy's value and the
+                 old one was never stored.  Its revert is refused as a failure
+                 (`unrestorableCredentialProducers`, replay-single.ts), so the
+                 copy's step sees it as a holder.  Without it the revert
+                 reports success (or the classifier reads `***` = `***` as done)
+                 while AWS still holds the copy's value.
+
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);
    `OrphanFromStart = FALSE` counts an orphan only after its step ran (the
    `O-ran-prefix` witness: the order lets the copy's step run first);
    `AllSegments = FALSE` reads only the replayed segment (the `O-seg-prefix`
    witness) and `RefuseUnkeepable = FALSE` deletes an unkeepable copy (the
-   `O-keep-prefix` witness), both found in review. *)
+   `O-keep-prefix` witness), both found in review.  `RefuseUnrestorable =
+   FALSE` is main before #8832 (the `O-cred-prefix` witness). *)
 EXTENDS FiniteSets
 
-CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable
+CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable
 
 Readers == {"R1", "R2"}
 
-VARIABLES orphaned, revertFails, newer, keepable, ran, on, copy
+VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy
 
-vars == <<orphaned, revertFails, newer, keepable, ran, on, copy>>
+vars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy>>
 
 Init ==
   /\ orphaned \in SUBSET Readers
   /\ revertFails \in SUBSET Readers
+  \* Readers holding a value the copy minted, recorded only as the mask.
+  /\ credential \in SUBSET Readers
   \* Readers whose op is in a newer segment, replayed (as orphans) first.
   /\ newer \in SUBSET orphaned
   /\ keepable \in BOOLEAN
   /\ ran = newer
+  \* The reverts the replay recorded as failed.
+  /\ failed = {}
   /\ on = [r \in Readers |-> "copy"]
   /\ copy = "live"
 
 \* A reader's step.  An orphaned reader stays on the copy; a reverted one
-\* moves to its old configuration unless its revert fails.
+\* moves to its old configuration unless its revert fails, or it holds the
+\* copy's minted value, which no revert can take back.
 Revert(r) ==
   /\ r \notin ran
   /\ ran' = ran \cup {r}
   /\ on' = [on EXCEPT ![r] =
-              IF r \in orphaned \/ r \in revertFails THEN "copy" ELSE "old"]
-  /\ UNCHANGED <<orphaned, revertFails, newer, keepable, copy>>
+              IF r \in orphaned \/ r \in revertFails \/ r \in credential
+              THEN "copy" ELSE "old"]
+  /\ failed' = IF r \notin orphaned
+                   /\ (r \in revertFails \/ (RefuseUnrestorable /\ r \in credential))
+                THEN failed \cup {r} ELSE failed
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, copy>>
 
 \* The readers the copy's step sees as still using it.
+\* What the replay knows: a failed revert, or an orphaned reader.
 Holders ==
   {r \in Readers :
-     on[r] = "copy" /\
-     \/ (r \in ran /\ r \notin orphaned)
-     \/ (OrphanHolds /\ r \in orphaned /\ (OrphanFromStart \/ r \in ran)
+     \/ r \in failed
+     \/ (on[r] = "copy" /\ OrphanHolds /\ r \in orphaned /\ (OrphanFromStart \/ r \in ran)
          /\ (AllSegments \/ r \notin newer))}
 
 Remove ==
@@ -103,7 +125,7 @@ Remove ==
              \* An arm that cannot keep the copy deletes it under a failed
              \* reader: outside #8469 (the PR body's "Not changed").
              ELSE "deleted"
-  /\ UNCHANGED <<orphaned, revertFails, newer, keepable, ran, on>>
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on>>
 
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
@@ -113,6 +135,7 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ orphaned \subseteq Readers /\ revertFails \subseteq Readers
+  /\ credential \subseteq Readers /\ failed \subseteq Readers
   /\ newer \subseteq orphaned /\ ran \subseteq Readers
   /\ on \in [Readers -> {"copy", "old"}]
   /\ copy \in {"live", "deleted", "kept", "refused"}

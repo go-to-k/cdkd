@@ -76,6 +76,8 @@ const CLASSIFIED: Record<string, Rendering | 'status-ignored'> = {
     NODE_ENTRYPOINT,
   'custom-resource-handlers/dist/aws-s3-deployment/s3-object-copy-handler/index.js':
     NODE_ENTRYPOINT,
+  'custom-resource-handlers/dist/aws-s3-deployment/bucket-deployment-ts-handler/index.js':
+    NODE_ENTRYPOINT,
   'custom-resources/lib/provider-framework/runtime/cfn-response.js': {
     ...NODE_ENTRYPOINT,
     templateFile: 'custom-resources/lib/provider-framework/runtime/outbound.js',
@@ -102,8 +104,8 @@ describe('aws-cdk-lib response uploaders (go-to-k/cdkd#8065)', () => {
   const found = uploaders();
 
   it('every uploader is classified, and every classified one still exists', () => {
-    // A literal, not read from CLASSIFIED: aws-cdk-lib 2.278.0 ships 11.
-    expect(found).toHaveLength(11);
+    // A literal, not read from CLASSIFIED: aws-cdk-lib 2.279.0 ships 12.
+    expect(found).toHaveLength(12);
     expect(found).toEqual(Object.keys(CLASSIFIED).sort());
   });
 

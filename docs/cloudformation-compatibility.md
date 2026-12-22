@@ -56,6 +56,12 @@ Control handler leaves them in place when given an empty list or no list.
 cdkd refuses that change to avoid reporting success while AWS keeps the tags.
 Keep at least one tag or review the impact of replacing the fleet.
 
+An `AWS::IAM::AccessKey`'s `SecretAccessKey` is not kept in cdkd's state, and
+AWS returns it only when the key is created. CloudFormation can hand it to a
+resource that starts reading it later; cdkd refuses that deploy and asks you to
+rotate the key by changing its `Serial`
+([An access key's secret](state-management-secrets.md#an-access-key-s-secret)).
+
 ### A cdkd success can still fail through CloudFormation
 
 Removing the last mutable setting from an EventBridge archive can leave the
