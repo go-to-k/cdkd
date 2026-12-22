@@ -867,6 +867,10 @@
     },
     {
       "name": "cc-service-tags",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-slow-create-default-timeout",
       "annotated": false,
       "scenarios": []

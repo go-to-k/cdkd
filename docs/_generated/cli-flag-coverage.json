@@ -927,6 +927,7 @@
         "cc-kept-removal-omission",
         "cc-late-apply-rollback",
         "cc-readback-omitted-removal",
+        "cc-service-tags",
         "codedeploy-lambda-deployment-group",
         "created-before-failure-revert",
         "cross-backend-same-stack-migration",
