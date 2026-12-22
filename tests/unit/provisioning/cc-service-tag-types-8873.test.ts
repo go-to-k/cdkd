@@ -13,6 +13,7 @@ const calls: Array<{ client: string; region: unknown; command: string; input: un
 const failing = new Set<string>();
 let status: number | undefined;
 let attempts = 1;
+let thrown: object = {};
 const destroyed: string[] = [];
 let tags: Map<string, string>;
 
@@ -24,7 +25,7 @@ function fake(name: string) {
       calls.push({ client: name, region: this.config.region, command: kind, input: command.input });
       if (failing.has(kind)) {
         const $metadata = { httpStatusCode: status, attempts };
-        return Promise.reject(Object.assign(new Error(`${kind} denied`), { $metadata }));
+        return Promise.reject(Object.assign(new Error(`${kind} denied`), { $metadata, ...thrown }));
       }
       const set = command.input['tags'] ?? command.input['Tags'];
       if (Array.isArray(set))
@@ -103,6 +104,7 @@ afterEach(() => {
   failing.clear();
   status = undefined;
   attempts = 1;
+  thrown = {};
 });
 
 describe('a tags-only update of a type Cloud Control cannot update (#8873)', () => {
@@ -209,6 +211,20 @@ describe('what reaches the service', () => {
     failing.add('TagResourceCommand');
     status = code;
     attempts = tries;
+    const markAttempted = vi.fn();
+    await expect(run(PROVIDER, { context: { markAttempted } })).rejects.toThrow('denied');
+    expect(markAttempted).toHaveBeenCalledTimes(times);
+  });
+
+  it.each([
+    [{ code: 'ENOTFOUND' }, 0],
+    [{ code: 'ECONNREFUSED' }, 0],
+    [{ name: 'CredentialsProviderError' }, 0],
+    [{ code: 'ECONNRESET' }, 1],
+  ])('a tag call that failed with %o records the added keys %s time(s)', async (error, times) => {
+    failing.add('TagResourceCommand');
+    thrown = error;
+    attempts = 3;
     const markAttempted = vi.fn();
     await expect(run(PROVIDER, { context: { markAttempted } })).rejects.toThrow('denied');
     expect(markAttempted).toHaveBeenCalledTimes(times);

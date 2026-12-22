@@ -249,10 +249,16 @@ describe('attribute lists AWS reads back whole (go-to-k/cdkd#8873)', () => {
     });
 
     it('names the list confirmed, and leaves drift to report a dropped key AWS kept', async () => {
-      expect(withConfirmedLists(type, { physicalId: 'r' }, ['Name', 'Tags', name])).toEqual({
+      const names = ['Name', 'Tags', name];
+      const shown = { Name: 'n', Tags: [], [name]: live };
+      expect(withConfirmedLists(type, { physicalId: 'r' }, names, shown)).toEqual({
         physicalId: 'r',
         confirmedLists: [name],
       });
+      // The engine reads again what this read did not show.
+      for (const none of [undefined, { Name: 'n' }]) {
+        expect(withConfirmedLists(type, { physicalId: 'r' }, names, none)).toEqual({ physicalId: 'r' });
+      }
       expect((await confirm(type, name, sent, live)).confirmedLists).toEqual([name]);
       const old = [entry('level', 'info')];
       expect((await confirm(type, name, sent, old)).confirmedLists).toBeUndefined();
@@ -299,7 +305,7 @@ describe('attribute lists AWS reads back whole (go-to-k/cdkd#8873)', () => {
 
   it('confirms no list of another kind', () => {
     const result = { physicalId: 'r' };
-    expect(withConfirmedLists('AWS::T::T', result, ['List', 'Tags'])).toBe(result);
+    expect(withConfirmedLists('AWS::T::T', result, ['List', 'Tags'], { List: [], Tags: [] })).toBe(result);
   });
 
   it('compares any other attribute list as a whole', async () => {

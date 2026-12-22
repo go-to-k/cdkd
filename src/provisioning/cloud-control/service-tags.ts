@@ -7,6 +7,7 @@ import {
   refuseMalformedDesiredTags,
   tagPlanWarning,
 } from '../tag-list.js';
+import { neverReachedAws } from '../never-reached-aws.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
 type Model = Record<string, unknown>;
@@ -41,7 +42,8 @@ export interface ServiceTagsResult {
   unsettled?: boolean;
 }
 
-function refusedByService(error: unknown): boolean {
+function notApplied(error: unknown): boolean {
+  if (neverReachedAws(error)) return true;
   const { httpStatusCode: status, attempts = 1 } =
     (error as { $metadata?: { httpStatusCode?: number; attempts?: number } } | undefined)
       ?.$metadata ?? {};
@@ -86,8 +88,8 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
       try {
         await client.tag(Object.fromEntries(plan.set));
       } catch (error) {
-        // A refused key is not cdkd's to remove later; without a refusal AWS may have set it.
-        if (!refusedByService(error)) attempted();
+        // A key AWS never set is not cdkd's to remove later; any other failure may have set it.
+        if (!notApplied(error)) attempted();
         throw error;
       }
       attempted();

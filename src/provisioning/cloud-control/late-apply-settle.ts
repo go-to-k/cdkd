@@ -189,8 +189,10 @@ export async function confirmLateApplyRevert(
   // write.
   let lastSend = start;
   let off: string[] = names;
+  let lastLive: Record<string, unknown> | undefined;
   for (;;) {
     const live = await input.read();
+    lastLive = live;
     const previous =
       live && serviceTagged
         ? segmentTagBaseline(input.previous ?? {}, live, context)
@@ -219,7 +221,12 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS held the sent ${names.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s after ${resends} re-send(s) (go-to-k/cdkd#8098)`
         );
-        return withConfirmedLists(input.resourceType, withConfirmed(result, names, desired), names);
+        return withConfirmedLists(
+          input.resourceType,
+          withConfirmed(result, names, desired),
+          names,
+          live
+        );
       }
     } else {
       heldSince = undefined;
@@ -275,7 +282,7 @@ export async function confirmLateApplyRevert(
       leftUnsettled: [...new Set([...(result.leftUnsettled ?? []), ...unheld])].sort(),
     };
     const held = names.filter((name) => !unheld.includes(name));
-    return withConfirmedLists(input.resourceType, left, held);
+    return withConfirmedLists(input.resourceType, left, held, lastLive);
   }
   throw markNonRetryable(
     new ProvisioningError(
