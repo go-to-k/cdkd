@@ -1559,6 +1559,7 @@
     "AWS::ResilienceHub::App": ["/properties/AppArn"],
     "AWS::ResilienceHub::ResiliencyPolicy": ["/properties/PolicyArn"],
     "AWS::ResilienceHubV2::Policy": ["/properties/PolicyArn"],
+    "AWS::ResilienceHubV2::ScoringConfiguration": ["/properties/AccountId"],
     "AWS::ResilienceHubV2::Service": ["/properties/ServiceArn"],
     "AWS::ResilienceHubV2::ServiceFunction": ["/properties/ServiceArn","/properties/ServiceFunctionId"],
     "AWS::ResilienceHubV2::System": ["/properties/SystemArn"],

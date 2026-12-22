@@ -2121,6 +2121,13 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::ResilienceHubV2::ScoringConfiguration',
+    probe: 'ScoreThresholds.Good (PutScoringConfiguration)',
+    result: 'clean',
+    issue: 8891,
+    measured: '2026-12-22',
+  },
+  {
     type: 'AWS::ResilienceHubV2::TestTemplate',
     probe: 'none: prerequisite unavailable',
     result: 'excluded',

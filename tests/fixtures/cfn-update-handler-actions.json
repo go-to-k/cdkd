@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-19",
+  "generatedAt": "2026-12-22",
   "updateActions": {
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:TagCertificateAuthority","acm-pca:UntagCertificateAuthority","acm-pca:UpdateCertificateAuthority"],
     "AWS::ACMPCA::CertificateAuthorityActivation": ["acm-pca:ImportCertificateAuthorityCertificate","acm-pca:UpdateCertificateAuthority"],
@@ -1321,6 +1321,7 @@
     "AWS::ResilienceHub::App": ["apigateway:GET","autoscaling:DescribeAutoScalingGroups","cloudformation:DescribeStacks","cloudformation:ListStackResources","dynamodb:Describe*","ec2:Describe*","ecs:DescribeServices","eks:DescribeCluster","elasticfilesystem:DescribeFileSystems","elasticloadbalancing:DescribeLoadBalancers","iam:PassRole","lambda:GetFunction*","rds:Describe*","resiliencehub:AddDraftAppVersionResourceMappings","resiliencehub:DescribeApp","resiliencehub:DescribeAppVersionTemplate","resiliencehub:ListAppVersionResourceMappings","resiliencehub:ListAppVersions","resiliencehub:ListTagsForResource","resiliencehub:PublishAppVersion","resiliencehub:PutDraftAppVersionTemplate","resiliencehub:RemoveDraftAppVersionResourceMappings","resiliencehub:TagResource","resiliencehub:UntagResource","resiliencehub:UpdateApp","route53:List*","s3:GetBucketLocation","s3:GetObject","s3:ListAllMyBuckets","sns:GetTopicAttributes","sqs:GetQueueAttributes"],
     "AWS::ResilienceHub::ResiliencyPolicy": ["resiliencehub:DescribeResiliencyPolicy","resiliencehub:ListTagsForResource","resiliencehub:TagResource","resiliencehub:UntagResource","resiliencehub:UpdateResiliencyPolicy"],
     "AWS::ResilienceHubV2::Policy": ["kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:Encrypt","kms:GenerateDataKey","kms:RetireGrant","resiliencehub:GetPolicy","resiliencehub:ListTagsForResource","resiliencehub:TagResource","resiliencehub:UntagResource","resiliencehub:UpdatePolicy"],
+    "AWS::ResilienceHubV2::ScoringConfiguration": ["resiliencehub:GetScoringConfiguration","resiliencehub:PutScoringConfiguration"],
     "AWS::ResilienceHubV2::Service": ["iam:PassRole","kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:Encrypt","kms:GenerateDataKey","kms:RetireGrant","resiliencehub:CreateAssertion","resiliencehub:CreateInputSource","resiliencehub:DeleteAssertion","resiliencehub:DeleteInputSource","resiliencehub:GetService","resiliencehub:ListAssertions","resiliencehub:ListInputSources","resiliencehub:ListTagsForResource","resiliencehub:TagResource","resiliencehub:UntagResource","resiliencehub:UpdateAssertion","resiliencehub:UpdateService"],
     "AWS::ResilienceHubV2::ServiceFunction": ["resiliencehub:ListServiceFunctions","resiliencehub:UpdateServiceFunction"],
     "AWS::ResilienceHubV2::System": ["kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:Encrypt","kms:GenerateDataKey","kms:RetireGrant","resiliencehub:GetSystem","resiliencehub:ListTagsForResource","resiliencehub:TagResource","resiliencehub:UntagResource","resiliencehub:UpdateSystem"],

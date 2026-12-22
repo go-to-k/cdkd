@@ -73,6 +73,11 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
     'is unmeasured (it needs an ACM Private CA): that it deletes from the identifier alone is ' +
     'inferred only from its delete handler listing the signers itself ' +
     '(ListWorkloadIdentityProviderOutboundSigners), not observed',
+  'AWS::ResilienceHubV2::ScoringConfiguration':
+    'measured 2026-12-22 (CloudTrail, us-east-1, #8891) for Scope ACCOUNT: a bare DeleteResource by ' +
+    'the account id made the handler send PutScoringConfiguration(status DISABLED, scope ACCOUNT), ' +
+    'the call a CloudFormation stack delete sent; neither left a configuration. An ORG_STANDARD ' +
+    'configuration is unmeasured (it applies to every account of an Organization)',
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');

@@ -1546,6 +1546,7 @@ cc-api AWS::Rekognition::StreamProcessor BoundingBoxRegionsOfInterest ConnectedH
 cc-api AWS::ResilienceHub::App AppAssessmentSchedule AppTemplateBody Description EventSubscriptions Name PermissionModel ResiliencyPolicyArn ResourceMappings
 cc-api AWS::ResilienceHub::ResiliencyPolicy DataLocationConstraint Policy PolicyDescription PolicyName Tier
 cc-api AWS::ResilienceHubV2::Policy AvailabilitySlo DataRecovery Description MultiAz MultiRegion Name SharingEnabled
+cc-api AWS::ResilienceHubV2::ScoringConfiguration Scope ScoreThresholds Signals
 cc-api AWS::ResilienceHubV2::Service Assertions AssociatedSystems DependencyDiscovery Description DevOpsAgentConfiguration InputSources Name PermissionModel PolicyArn Regions ReportConfiguration Tags
 cc-api AWS::ResilienceHubV2::ServiceFunction Criticality Description Name ServiceArn
 cc-api AWS::ResilienceHubV2::System Description Name SharingEnabled
