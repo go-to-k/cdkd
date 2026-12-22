@@ -154,9 +154,12 @@ skewed local clock cannot shorten the wait.
   (`ASSET_DELETED_BY_GC`). Running the deploy again uploads the asset.
 - **The marker cannot be read.** The deploy keeps waiting while a run it saw
   is still deleting. Otherwise it reads the marker again a few times, then
-  refuses (`ASSET_STORAGE_GC_MARKER_UNREADABLE`). It never proceeds without
-  an answer. An access denial refuses at once: grant `s3:GetObject` on
-  [`_cdkd-gc/*`](state-management-backup-and-security.md#a-policy-scoped-to-one-state-prefix).
+  refuses (`ASSET_STORAGE_GC_MARKER_UNREADABLE`).
+- **Reading the marker is denied.** The deploy warns once per region and
+  continues without the wait or the check, so it has no protection against a
+  concurrent gc there. Grant `s3:GetObject` on
+  [`_cdkd-gc/*`](state-management-backup-and-security.md#a-policy-scoped-to-one-state-prefix)
+  to turn the check on.
 - **A run died.** A marker left `running` and not renewed for 5 minutes
   counts as ended, and the deploy checks its assets.
 - **Ctrl-C while waiting.** The deploy stops within a second and releases its

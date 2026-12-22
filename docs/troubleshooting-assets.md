@@ -217,7 +217,8 @@ cdkd deploy MyStack
 While a gc is still deleting, the deploy waits for it and prints
 `Waiting for a gc deleting from the asset storage`. It refuses with
 `ASSET_STORAGE_GC_RUNNING` after 30 minutes, and with
-`ASSET_STORAGE_GC_MARKER_UNREADABLE` when it cannot read the marker; see
+`ASSET_STORAGE_GC_MARKER_UNREADABLE` when it cannot read the marker (a denied
+read only warns); see
 [`cdkd gc`](cli-gc.md#deploys-that-use-the-storage).
 
 ## Related

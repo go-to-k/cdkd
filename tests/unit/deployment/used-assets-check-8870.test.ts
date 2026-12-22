@@ -213,16 +213,51 @@ describe('settleUsedAssets', () => {
     expect(exists).not.toHaveBeenCalled();
   });
 
-  it('refuses at once on AccessDenied, naming the permission', async () => {
-    const readMarker = vi.fn();
-    const error = await settleUsedAssets(
+  it.each([
+    ['on the first read', { unreadable: denied() } as Read, [] as (GcMarker | null | Error)[]],
+    [
+      'while waiting on a running window',
+      marker({ state: 'running', lastModifiedMs: START + 60_000, serverNowMs: START + 60_000 }),
+      [denied()],
+    ],
+  ])('on AccessDenied %s, warns once naming the grant and proceeds unchecked', async (_l, first, later) => {
+    logger.warn.mockClear();
+    const l = ledger();
+    l.noteFile('cdkd-assets', 'other.zip', 'us-east-1');
+    exists.mockImplementation(async () => false);
+    await expect(settle(l, first, later)).resolves.toBeDefined();
+    expect(exists).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]![0]).toContain('s3:GetObject');
+    expect(logger.warn.mock.calls[0]![0]).toContain('_cdkd-gc/*');
+    expect(logger.warn.mock.calls[0]![0]).toContain('not protected');
+  });
+
+  it('warns once per region on AccessDenied, and still checks a region it can read', async () => {
+    logger.warn.mockClear();
+    const l = ledger();
+    l.noteFile('cdkd-assets', 'far.zip', 'eu-west-1');
+    await settleUsedAssets(
       engine({}),
-      { ledger: ledger(), markers: new Map([['us-east-1', { unreadable: denied() }]]) } as GcMarkerReads,
-      { now: () => clock, sleep, exists, readMarker }
-    ).catch((e: Error) => e);
-    expect(error).toMatchObject({ code: 'ASSET_STORAGE_GC_MARKER_UNREADABLE' });
-    expect((error as Error).message).toContain('_cdkd-gc/*');
-    expect(readMarker).not.toHaveBeenCalled();
+      {
+        ledger: l,
+        markers: new Map<string, Read>([
+          ['us-east-1', { unreadable: denied() }],
+          ['eu-west-1', marker({ lastModifiedMs: clock })],
+        ]),
+      } as GcMarkerReads,
+      { now: () => clock, sleep, exists, readMarker: vi.fn() }
+    );
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(exists.mock.calls.map((c) => c[0].region)).toEqual(['eu-west-1']);
+  });
+
+  it('refuses, and does not warn, on a failure other than AccessDenied', async () => {
+    logger.warn.mockClear();
+    await expect(settle(ledger(), { unreadable: slow() }, [slow(), slow()])).rejects.toMatchObject({
+      code: 'ASSET_STORAGE_GC_MARKER_UNREADABLE',
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('refuses after waiting the bound out', async () => {

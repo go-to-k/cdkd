@@ -81,10 +81,13 @@ function unreadableRefusal(region: string, error: unknown): CdkdError {
     `Could not read the gc marker ${gcMarkerKey(region)} in the state bucket ` +
       `(${describeAwsFailure(error).summary}). This deploy uses cdkd asset storage in ${region}, ` +
       `and without the marker it cannot tell whether a gc or asset storage teardown deleted an ` +
-      `asset meanwhile. Nothing was provisioned. Allow s3:GetObject on the state bucket's ` +
-      `${GC_MARKER_ROOT}/* keys (a missing key reads as 403 without s3:ListBucket), then re-run the deploy.`,
+      `asset meanwhile. Nothing was provisioned. Re-run the deploy once S3 answers.`,
     'ASSET_STORAGE_GC_MARKER_UNREADABLE'
   );
+}
+
+function accessDeniedWarning(region: string): string {
+  return safeMsg`Access denied reading the gc marker ${gcMarkerKey(region)} in the state bucket: this deploy is not protected against a gc or asset storage teardown deleting its assets in ${region} meanwhile. Allow s3:GetObject on the state bucket's ${GC_MARKER_ROOT}/* keys to restore the check.`;
 }
 
 /**
@@ -118,11 +121,13 @@ export async function settleUsedAssets(
     let announced = false;
     for (;;) {
       if (isUnreadable(marker)) {
+        // Maintainer's choice: a policy without the grant keeps deploying, unprotected, with a warning.
+        if (isAccessDenied(marker.unreadable)) {
+          engine.logger.warn(accessDeniedWarning(region));
+          break;
+        }
         unknownReads++;
-        if (
-          isAccessDenied(marker.unreadable) ||
-          (!windowSeen && unknownReads >= UNKNOWN_READ_ATTEMPTS)
-        ) {
+        if (!windowSeen && unknownReads >= UNKNOWN_READ_ATTEMPTS) {
           throw unreadableRefusal(region, marker.unreadable);
         }
       } else if (isFreshRunning(marker)) {
@@ -151,6 +156,7 @@ export async function settleUsedAssets(
     }
     // The run's start on S3's clock, through the offset this same read measured.
     if (
+      !isUnreadable(marker) &&
       marker !== null &&
       marker.lastModifiedMs > ledger.startedAt + marker.clockOffsetMs - GC_WINDOW_SLACK_MS
     ) {

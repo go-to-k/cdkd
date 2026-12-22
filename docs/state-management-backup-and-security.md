@@ -186,17 +186,17 @@ arn:aws:s3:::cdkd-state-123456789012/_cdkd-registry/*
 Without that grant, cdkd warns and falls back to a check that needs
 `s3:ListBucket` on the whole bucket.
 
-Grant the same three actions on the gc marker too. A deploy that uses cdkd
-asset storage reads it with `s3:GetObject`, and
-[`cdkd gc`](cli-gc.md#deploys-that-use-the-storage) and
-`cdkd bootstrap --destroy` write it with `s3:PutObject`:
+Grant the same three actions on the gc marker too:
 
 ```text
 arn:aws:s3:::cdkd-state-123456789012/_cdkd-gc/*
 ```
 
-Without `s3:GetObject` there, such a deploy refuses with
-`ASSET_STORAGE_GC_MARKER_UNREADABLE` before it provisions anything.
+- [`cdkd gc`](cli-gc.md#deploys-that-use-the-storage) and
+  `cdkd bootstrap --destroy` need `s3:PutObject` there to delete anything.
+- A deploy that uses cdkd asset storage reads the marker with `s3:GetObject`.
+  The grant is recommended, not required: without it the deploy warns and
+  continues, unprotected against a gc that runs at the same time.
 
 ## Earlier versions of deleted objects
 

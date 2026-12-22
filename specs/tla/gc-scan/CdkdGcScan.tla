@@ -172,7 +172,9 @@ NoLiveAssetDeleted == ~deleted
                shrink it, so it is not modelled)
      GClose    `done`, IfMatch on the run's own `running` under `CondWrite`
 
-   ASSUMPTIONS: S3 is strongly consistent for HEAD, PUT and LIST; no run
+   ASSUMPTIONS: the deploy can read the marker; one whose read is denied
+   warns and goes unprotected, by the maintainer's choice, and is not
+   modelled.  S3 is strongly consistent for HEAD, PUT and LIST; no run
    dies (a dead run's `running` ages past gc-marker.ts#GC_MARKER_TTL_MS on
    S3's clock and reads as closed, which re-checks); a live run stops
    deleting before its last renewal is that old (deletion-window.ts's
