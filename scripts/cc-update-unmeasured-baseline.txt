@@ -3,7 +3,7 @@
 # the L2-synthesized types to every Cloud Control-routed one. Regenerating only removes lines
 # (a type measured, derived from its schema, or gone) and lowers the ceiling with them; a type
 # a registry or coverage refresh adds is measured into scripts/cc-update-measurements.ts.
-# Ceiling: 1175
+# Ceiling: 1172
 AWS::ACMPCA::CertificateAuthority
 AWS::ACMPCA::CertificateAuthorityActivation
 AWS::AIOps::InvestigationGroup
@@ -205,7 +205,6 @@ AWS::CloudTrail::EventDataStore
 AWS::CloudTrail::ResourcePolicy
 AWS::CloudWatch::AccessProfile
 AWS::CloudWatch::Alert
-AWS::CloudWatch::Domain
 AWS::CloudWatch::DomainForOrganization
 AWS::CloudWatch::Experiment
 AWS::CloudWatch::Integration
@@ -214,7 +213,6 @@ AWS::CloudWatch::MetricDataQueryDefinition
 AWS::CloudWatch::OTelEnrichment
 AWS::CloudWatch::OmniDashboard
 AWS::CloudWatch::ResourceMetricsConfiguration
-AWS::CloudWatch::Space
 AWS::CloudWatch::View
 AWS::CodeConnections::Host
 AWS::CodeStarConnections::RepositoryLink
@@ -802,7 +800,6 @@ AWS::OSIS::Pipeline
 AWS::Oam::Link
 AWS::Oam::Sink
 AWS::ObservabilityAdmin::Connector
-AWS::ObservabilityAdmin::DatasetIntegration
 AWS::ObservabilityAdmin::OrganizationCentralizationRule
 AWS::ObservabilityAdmin::OrganizationTelemetryRule
 AWS::ObservabilityAdmin::S3TableIntegration
