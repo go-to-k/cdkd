@@ -333,10 +333,59 @@ describe('DeployEngine - a create-only IAM AccessKey secret never reaches state 
     expect(mockProvider.update).not.toHaveBeenCalled();
   });
 
-  it('does not refuse when the producer is rotated by a replacing change (Serial)', async () => {
-    mockStateBackend['getState']!.mockResolvedValue(priorState({ Key: maskedKey() }));
-    mockDagBuilder['getExecutionLevels']!.mockReturnValue([['Key'], ['Param']]);
+  it('rotates the key on a Serial bump: new key, readers get the new secret, old key deleted', async () => {
+    // The documented remedy for a reader that needs the masked secret. The
+    // replacement guard must let it through (an access key holds no data), and
+    // the readers must be updated with the NEW key's secret in the same deploy.
+    const NEW_SECRET = 'rotatedSecretValueEXAMPLEonlyForTests0001';
+    mockStateBackend['getState']!.mockResolvedValue(
+      priorState({
+        Key: maskedKey(),
+        Secret: {
+          physicalId: 'arn:secret',
+          resourceType: 'AWS::SecretsManager::Secret',
+          properties: { Name: 'k', SecretString: SECRET_MASK, Description: SECRET_MASK },
+          dependencies: ['Key'],
+        },
+        Param: {
+          physicalId: '/app/k',
+          resourceType: 'AWS::SSM::Parameter',
+          properties: { Name: '/app/k', Type: 'String', Value: SECRET_MASK },
+          dependencies: ['Key'],
+        },
+      })
+    );
+    mockProvider.create.mockImplementation((logicalId: string) =>
+      Promise.resolve({
+        physicalId: 'AKIANEWEXAMPLE',
+        attributes: { SecretAccessKey: NEW_SECRET, Id: 'AKIANEWEXAMPLE' },
+        noEchoAttributeNames: ['SecretAccessKey'],
+        logicalId,
+      })
+    );
+    mockProvider.update.mockImplementation((_l: string, physicalId: string) =>
+      Promise.resolve({ physicalId, wasReplaced: false, attributes: {} })
+    );
     const rotated = { ...KEY_PROPS, Serial: 2 };
+    const readerUpdate = (
+      id: string,
+      type: string,
+      props: Record<string, unknown>,
+      current: Record<string, unknown>,
+      path: string
+    ): [string, ResourceChange] => [
+      id,
+      {
+        logicalId: id,
+        changeType: 'UPDATE',
+        resourceType: type,
+        desiredProperties: props,
+        currentProperties: current,
+        propertyChanges: [
+          { path, oldValue: SECRET_MASK, newValue: props[path], requiresReplacement: false },
+        ],
+      },
+    ];
     mockDiffCalculator['calculateDiff']!.mockResolvedValue(
       new Map<string, ResourceChange>([
         [
@@ -348,28 +397,61 @@ describe('DeployEngine - a create-only IAM AccessKey secret never reaches state 
             desiredProperties: rotated,
             currentProperties: KEY_PROPS,
             propertyChanges: [
-              {
-                path: 'Serial',
-                oldValue: undefined,
-                newValue: 2,
-                requiresReplacement: true,
-              },
+              { path: 'Serial', oldValue: undefined, newValue: 2, requiresReplacement: true },
             ],
           },
         ],
-        create('Param', 'AWS::SSM::Parameter', PARAM_PROPS),
+        readerUpdate(
+          'Secret',
+          'AWS::SecretsManager::Secret',
+          SECRET_PROPS,
+          { Name: 'k', SecretString: SECRET_MASK, Description: SECRET_MASK },
+          'SecretString'
+        ),
+        readerUpdate(
+          'Param',
+          'AWS::SSM::Parameter',
+          PARAM_PROPS,
+          { Name: '/app/k', Type: 'String', Value: SECRET_MASK },
+          'Value'
+        ),
       ])
     );
 
-    const failure = await failureOf(
-      makeEngine().deploy(STACK, {
-        Resources: {
-          Key: { Type: 'AWS::IAM::AccessKey', Properties: rotated },
-          Param: paramDef,
-        },
-      })
-    );
-    // The deploy may fail or pass for harness reasons; only the plan refusal is excluded.
-    expect(failure?.code).not.toBe('CREATE_ONLY_CREDENTIAL_UNAVAILABLE');
+    await makeEngine().deploy(STACK, {
+      Resources: {
+        Key: { Type: 'AWS::IAM::AccessKey', Properties: rotated },
+        Secret: secretDef,
+        Param: paramDef,
+      },
+    });
+
+    // New key created.
+    expect(mockProvider.create.mock.calls.map((c) => c[0])).toEqual(['Key']);
+    // Readers updated with the NEW secret.
+    const sentTo = (id: string): Record<string, unknown> =>
+      mockProvider.update.mock.calls.find((c) => c[0] === id)![3] as Record<string, unknown>;
+    expect(sentTo('Secret')['SecretString']).toBe(NEW_SECRET);
+    expect(sentTo('Secret')['Description']).toBe(`k=${NEW_SECRET}`);
+    expect(sentTo('Param')['Value']).toBe(NEW_SECRET);
+    // Old key deleted, after the readers moved off it.
+    const deletes = mockProvider.delete.mock.calls.filter((c) => c[0] === 'Key');
+    expect(deletes.map((c) => c[1])).toEqual(['AKIAEXAMPLE']);
+    const deleteOrder = mockProvider.delete.mock.invocationCallOrder[
+      mockProvider.delete.mock.calls.indexOf(deletes[0]!)
+    ]!;
+    for (const order of mockProvider.update.mock.invocationCallOrder) {
+      expect(order).toBeLessThan(deleteOrder);
+    }
+    // State masked throughout, and the record points at the new key.
+    for (const state of allSaves()) {
+      expect(JSON.stringify(state)).not.toContain(NEW_SECRET);
+      expect(JSON.stringify(state)).not.toContain(SECRET);
+    }
+    const key = savedState().resources['Key']!;
+    expect(key.physicalId).toBe('AKIANEWEXAMPLE');
+    expect(key.attributes?.['SecretAccessKey']).toBe(SECRET_MASK);
+    expect(savedState().resources['Secret']!.properties['SecretString']).toBe(SECRET_MASK);
+    expect(savedState().resources['Param']!.properties['Value']).toBe(SECRET_MASK);
   });
 });

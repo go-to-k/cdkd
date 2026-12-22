@@ -618,7 +618,6 @@ AWS::GuardDuty::ThreatEntitySet
 AWS::GuardDuty::ThreatIntelSet
 AWS::GuardDuty::TrustedEntitySet
 AWS::HealthLake::DataTransformationProfile
-AWS::IAM::AccessKey
 AWS::IAM::SAMLProvider
 AWS::IAM::ServerCertificate
 AWS::IAM::ServiceLinkedRole
