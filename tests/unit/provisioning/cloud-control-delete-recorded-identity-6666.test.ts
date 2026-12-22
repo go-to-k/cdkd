@@ -290,6 +290,31 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
     expect(sent()).toEqual([]);
   });
 
+  it.each([
+    ['AWS::Neptune::DBCluster', 'ClusterResourceId', { GlobalClusterIdentifier: 'g' }, 'Delete'],
+    ['AWS::DocDB::DBCluster', 'ClusterResourceId', { GlobalClusterIdentifier: { x: 1 } }, 'Delete'],
+    ['AWS::RDS::DBCluster', 'DBClusterResourceId', { GlobalClusterIdentifier: { x: 1 } }, 'Delete'],
+    ['AWS::RDS::DBInstance', 'DbiResourceId', {}, 'Snapshot'],
+  ] as const)(
+    '%s with --remove-protection that no SDK provider takes is compared by Cloud Control',
+    async (type, key, properties, deletionPolicy) => {
+      mockRdsDelete.mockReset().mockResolvedValue(undefined);
+      wire({ [key]: 'other' });
+      const outcome = provider
+        .delete('MyRes', 'my-db', type, properties, {
+          expectedRegion: REGION,
+          removeProtection: true,
+          recordedAttributes: { [key]: 'mine' },
+          deletionPolicy,
+        })
+        .catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(RECORDED_IDENTITY_REREAD_DELAY_MS);
+      expect(await outcome).toBeInstanceOf(RecordedIdentityError);
+      expect(sent()).toEqual(['GetResourceCommand', 'GetResourceCommand']);
+      expect(mockRdsDelete).not.toHaveBeenCalled();
+    }
+  );
+
   it('an RDS instance goes to the SDK provider with --remove-protection, which compares the id', async () => {
     mockRdsDelete.mockReset().mockResolvedValue(undefined);
     const recordedAttributes = { DbiResourceId: 'db-RECORDED' };
@@ -548,6 +573,9 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
       ['AWS::S3Vectors::VectorBucket', 'CreationTime'],
       ['AWS::RDS::DBProxy', 'DBProxyArn'],
       ['AWS::RDS::DBProxyEndpoint', 'DBProxyEndpointArn'],
+      ['AWS::Lightsail::Alarm', 'AlarmArn'],
+      ['AWS::GameLift::GameServerGroup', 'AutoScalingGroupArn'],
+      ['AWS::Lambda::Url', 'FunctionUrl'],
       ['AWS::Pipes::Pipe', 'CreationTime'],
       ['AWS::Lambda::MicrovmImage', 'CreatedAt'],
       ['AWS::Lambda::WebFunctionEndpoint', 'CreatedAt'],

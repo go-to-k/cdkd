@@ -35,6 +35,10 @@ export const DELETE_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
   'AWS::S3Vectors::VectorBucket': 'CreationTime',
   'AWS::RDS::DBProxy': 'DBProxyArn',
   'AWS::RDS::DBProxyEndpoint': 'DBProxyEndpointArn',
+  // Each holds a part AWS assigns: a UUID, or the host of the URL.
+  'AWS::Lightsail::Alarm': 'AlarmArn',
+  'AWS::GameLift::GameServerGroup': 'AutoScalingGroupArn',
+  'AWS::Lambda::Url': 'FunctionUrl',
   'AWS::Pipes::Pipe': 'CreationTime',
   'AWS::Lambda::MicrovmImage': 'CreatedAt',
   'AWS::Lambda::WebFunctionEndpoint': 'CreatedAt',
@@ -50,7 +54,10 @@ const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2
 export function isSameIdentityValue(recorded: string, live: string): boolean {
   if (recorded === live) return true;
   if (!ISO_INSTANT.test(recorded) || !ISO_INSTANT.test(live)) return false;
-  return Math.abs(Date.parse(recorded) - Date.parse(live)) < 1000;
+  // `.000Z` can be a whole-second time printed with a fraction.
+  const wholeSecond = [recorded, live].some((text) => !/\.\d*[1-9]/.test(text));
+  const apart = Math.abs(Date.parse(recorded) - Date.parse(live));
+  return wholeSecond ? apart < 1000 : apart <= 1;
 }
 
 /**

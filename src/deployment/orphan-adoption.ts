@@ -286,13 +286,18 @@ async function orphanIdentityVerdict(
   const recorded = recordedIdentityId(state.resourceType, {
     recordedAttributes: isReadableBag(state.attributes) ? state.attributes : undefined,
   });
-  if (recorded === undefined || !Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, state.resourceType)) {
-    return { verdict: 'none' };
-  }
+  if (recorded === undefined) return { verdict: 'none' };
   let live: unknown =
     importedAttributes !== undefined && Object.hasOwn(importedAttributes, recorded.key)
       ? importedAttributes[recorded.key]
       : undefined;
+  // No token of these equals the attribute, so only what the import read can be compared.
+  if (
+    !isUsableIdentityValue(live) &&
+    !Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, state.resourceType)
+  ) {
+    return { verdict: 'none' };
+  }
   if (!isUsableIdentityValue(live) && typeof provider.resourceIdentity === 'function') {
     try {
       const read = provider.resourceIdentity.bind(provider);

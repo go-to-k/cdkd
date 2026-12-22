@@ -24,6 +24,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { RecordedIdentityError } from '../../../src/provisioning/recorded-identity.js';
 import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 import { FALSE_NOT_FOUND_RESENDS } from '../../../src/provisioning/cloud-control/delete-false-not-found.js';
 import * as handlerSettle from '../../../src/provisioning/cloud-control/handler-settle.js';
@@ -80,6 +81,34 @@ describe('a Cloud Control delete answered NotFound for a resource still read (#8
   it('a resource that reads gone at once is already deleted (one delete, as before)', async () => {
     wire(0);
     await expect(del()).resolves.toBeUndefined();
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it('another one that took the name before the re-send is refused, not deleted', async () => {
+    wire(0);
+    const respond = mockCloudControlSend.getMockImplementation()!;
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'GetResourceCommand'
+        ? Promise.resolve({
+            ResourceDescription: {
+              Properties: JSON.stringify({ RoleId: deletes().length === 0 ? 'mine' : 'other' }),
+            },
+          })
+        : respond(cmd)
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const outcome = provider
+        .delete('Role', 'r', 'AWS::IAM::Role', {}, {
+          expectedRegion: 'us-east-1',
+          recordedAttributes: { RoleId: 'mine' },
+        })
+        .catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await outcome).toBeInstanceOf(RecordedIdentityError);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(deletes()).toHaveLength(1);
   });
 

@@ -1,3 +1,5 @@
+import { confirmRecordedIdentity } from '../recorded-identity-read.js';
+import { RecordedIdentityError } from '../recorded-identity.js';
 import {
   GameLiftClient,
   CreateGameServerGroupCommand,
@@ -666,7 +668,8 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
   private async deleteGroup(
     arn: string,
     option: GameServerGroupDeleteOption | undefined,
-    mask: MaskerFn
+    mask: MaskerFn,
+    confirm?: () => Promise<unknown>
   ): Promise<void> {
     const status = (): Promise<string | undefined> =>
       statusOrGone(async () => {
@@ -683,6 +686,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
       resourceType: RESOURCE_TYPE,
       logger: this.logger,
       remove: async () => {
+        await confirm?.();
         try {
           await this.getClient().send(
             new DeleteGameServerGroupCommand({
@@ -738,9 +742,23 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
         ? (declared as GameServerGroupDeleteOption)
         : undefined;
     try {
-      await this.deleteGroup(physicalId, option, mask);
+      await this.deleteGroup(physicalId, option, mask, () =>
+        confirmRecordedIdentity({
+          label: 'GameLift game server group',
+          permission: 'gamelift:DescribeGameServerGroup',
+          resourceType,
+          logicalId,
+          physicalId,
+          context,
+          read: () =>
+            this.getClient().send(
+              new DescribeGameServerGroupCommand({ GameServerGroupName: physicalId })
+            ),
+          identityOf: (live) => live.GameServerGroup?.AutoScalingGroupArn,
+        })
+      );
     } catch (error) {
-      if (isInterruptedWaitError(error)) throw error;
+      if (isInterruptedWaitError(error) || error instanceof RecordedIdentityError) throw error;
       const cause = error instanceof Error ? error : undefined;
       throw this.wrapMaskedError(
         mask,

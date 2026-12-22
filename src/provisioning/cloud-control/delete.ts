@@ -238,8 +238,9 @@ export async function deleteInIdLogScope(
     );
   }
 
-  // Must run before any request below.
-  if (!removeProtectionDelegateComparesIdentity(resourceType, context)) {
+  // Every path from here compares the recorded id before its first write.
+  const comparedByDelegate = removeProtectionDelegateComparesIdentity(resourceType, context);
+  if (!comparedByDelegate) {
     await assertRecordedIdentityBeforeCcDelete.call(
       this,
       logicalId,
@@ -334,6 +335,17 @@ export async function deleteInIdLogScope(
     return withIndeterminateGuard(
       await delegate.delete(logicalId, physicalId, resourceType, properties, context),
       indeterminateGuard
+    );
+  }
+
+  // No delegate took it.
+  if (comparedByDelegate) {
+    await assertRecordedIdentityBeforeCcDelete.call(
+      this,
+      logicalId,
+      resourceType,
+      physicalId,
+      context
     );
   }
 
@@ -470,6 +482,16 @@ export async function deleteThroughCloudControl(
     deleteSentThisAttempt = false;
     // Kept outside the try so no catch arm re-handles the deadline error.
     throwIfDeadlineExpired(lastAttemptError);
+    // The wait before a re-send leaves time for another one to take the name.
+    if (unsettledResends + falseNotFoundResends > 0) {
+      await assertRecordedIdentityBeforeCcDelete.call(
+        this,
+        logicalId,
+        resourceType,
+        physicalId,
+        context
+      );
+    }
     try {
       // EBS volumes use EC2 DeleteVolume: the registry handler can snapshot and hang. Keep inside
       // the try so NotFound reaches the arm below.

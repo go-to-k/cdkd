@@ -66,8 +66,9 @@ export function recordedCcDeleteIdentity(
 }
 
 /**
- * Every `--remove-protection` delete of these goes to an SDK provider that compares the id itself.
- * Refusing first would drop its warning that a retried delete left the protection off.
+ * A `--remove-protection` delete of these can go to an SDK provider that compares the id itself.
+ * Refusing first would drop its warning that a retried delete left the protection off, so the
+ * Cloud Control compare runs only after the last hand-off.
  */
 const REMOVE_PROTECTION_DELEGATE_COMPARES_IDENTITY: ReadonlySet<string> = new Set([
   'AWS::DocDB::DBCluster',

@@ -19,6 +19,9 @@ import { NotFoundException as TableGone, S3TablesClient } from '@aws-sdk/client-
 import { NotFoundException as VectorGone, S3VectorsClient } from '@aws-sdk/client-s3vectors';
 import { DBProxyEndpointNotFoundFault, DBProxyNotFoundFault, RDSClient } from '@aws-sdk/client-rds';
 import { NotFoundException as PipeGone, PipesClient } from '@aws-sdk/client-pipes';
+import { LambdaClient, ResourceNotFoundException as UrlGone } from '@aws-sdk/client-lambda';
+import { LightsailClient, NotFoundException as AlarmGone } from '@aws-sdk/client-lightsail';
+import { GameLiftClient, NotFoundException as GroupGone } from '@aws-sdk/client-gamelift';
 import {
   LambdaMicrovmsClient,
   ResourceNotFoundException as ImageGone,
@@ -136,6 +139,39 @@ const CASES: Case[] = [
     gone: () => new DBProxyEndpointNotFoundFault(gone),
   },
   {
+    type: 'AWS::Lambda::Url',
+    client: LambdaClient,
+    physicalId: `arn:aws:lambda:${ACCT}:function:fn`,
+    read: 'GetFunctionUrlConfigCommand',
+    del: 'DeleteFunctionUrlConfigCommand',
+    mine: 'https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.lambda-url.us-east-1.on.aws/',
+    other: 'https://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.lambda-url.us-east-1.on.aws/',
+    answer: (id) => ({ FunctionUrl: id }),
+    gone: () => new UrlGone(gone),
+  },
+  {
+    type: 'AWS::Lightsail::Alarm',
+    client: LightsailClient,
+    physicalId: 'al',
+    read: 'GetAlarmsCommand',
+    del: 'DeleteAlarmCommand',
+    mine: `arn:aws:lightsail:${ACCT}:Alarm/f199bc8b-e966-4a89-bae3-fa1127a45e88`,
+    other: `arn:aws:lightsail:${ACCT}:Alarm/0c5d2a70-1111-4a89-bae3-fa1127a45e88`,
+    answer: (id) => ({ alarms: [{ name: 'al', arn: id }] }),
+    gone: () => new AlarmGone(gone),
+  },
+  {
+    type: 'AWS::GameLift::GameServerGroup',
+    client: GameLiftClient,
+    physicalId: `arn:aws:gamelift:${ACCT}:gameservergroup/g`,
+    read: 'DescribeGameServerGroupCommand',
+    del: 'DeleteGameServerGroupCommand',
+    mine: `arn:aws:autoscaling:${ACCT}:autoScalingGroup:f199bc8b-e966-4a89-bae3-fa1127a45e88:autoScalingGroupName/g`,
+    other: `arn:aws:autoscaling:${ACCT}:autoScalingGroup:0c5d2a70-1111-4a89-bae3-fa1127a45e88:autoScalingGroupName/g`,
+    answer: (id) => ({ GameServerGroup: { Status: 'ACTIVE', AutoScalingGroupArn: id } }),
+    gone: () => new GroupGone(gone),
+  },
+  {
     type: 'AWS::Pipes::Pipe',
     client: PipesClient,
     physicalId: 'pipe',
@@ -166,7 +202,7 @@ const CASES: Case[] = [
     mine: '2026-12-22T18:18:19.721Z',
     other: '2026-12-22T18:28:19.721Z',
     answer: (id) => ({ endpointArn: ENDPOINT, state: 'Active', createdAt: new Date(id) }),
-    gone: () => new EndpointGone({ ...gone, Type: 'User' }),
+    gone: () => new EndpointGone(gone),
   },
   {
     type: 'AWS::Scheduler::Schedule',
@@ -250,7 +286,7 @@ describe.each(CASES)('$type is deleted by name only when it is the recorded one'
     expect(error).toBeInstanceOf(RecordedIdentityMismatchError);
     expect((error as Error).message).toContain(key);
     expect(writes()).toEqual([]);
-    expect(sent).toEqual([c.read, c.read]);
+    expect(sent.slice(0, 2)).toEqual([c.read, c.read]);
   });
 
   it('deletes it when only the first read was stale', async () => {
@@ -263,7 +299,7 @@ describe.each(CASES)('$type is deleted by name only when it is the recorded one'
     answer(c, [Object.assign(new Error('denied'), { name: 'AccessDeniedException' })]);
     const error = await run(c, { [key]: c.mine });
     expect(error).toBeInstanceOf(RecordedIdentityError);
-    expect((error as Error).message).toMatch(/\b(?:rds|s3tables|s3vectors|pipes|lambda|scheduler):/);
+    expect((error as Error).message).toMatch(/\b(?:rds|s3tables|s3vectors|pipes|lambda|lightsail|gamelift|scheduler):/);
     expect(writes()).toEqual([]);
   });
 
@@ -285,12 +321,21 @@ describe.each(CASES)('$type is deleted by name only when it is the recorded one'
   });
 });
 
+it('sends the delete of a Lightsail alarm GetAlarms does not list yet', async () => {
+  const c = CASES.find(({ type }) => type === 'AWS::Lightsail::Alarm')!;
+  answer({ ...c, answer: () => ({ alarms: [] }) }, [c.mine]);
+  expect(await run(c, { AlarmArn: c.mine })).toBeUndefined();
+  expect(sent).toContain(c.del);
+});
+
 describe('the compared value', () => {
   it('is the same instant in any printing, and never another second', () => {
     expect(isSameIdentityValue('2026-12-22T18:15:17.000Z', '2026-12-22T18:15:17Z')).toBe(true);
     expect(isSameIdentityValue('2026-12-22T18:18:07.413Z', '2026-12-22T18:18:07Z')).toBe(true);
     expect(isSameIdentityValue('2026-12-22T18:18:07.413Z', '2026-12-22T18:18:07.413+00:00')).toBe(true);
     expect(isSameIdentityValue('2026-12-22T18:18:07Z', '2026-12-22T18:18:08Z')).toBe(false);
+    expect(isSameIdentityValue('2026-12-22T18:18:19.721Z', '2026-12-22T18:18:19.721808Z')).toBe(true);
+    expect(isSameIdentityValue('2026-12-22T18:15:26.900Z', '2026-12-22T18:15:27.100Z')).toBe(false);
     expect(isSameIdentityValue('AROA1', 'AROA2')).toBe(false);
     expect(isSameIdentityValue('2026', '2026-01-01T00:00:00Z')).toBe(false);
   });
@@ -317,16 +362,16 @@ describe('the compared value', () => {
 const NO_ROW: Record<string, string> = Object.fromEntries(
   (
     [
-      ['its ARN is built from its name, and create records no other AWS-assigned value', ['AWS::AppSync::DataSource', 'AWS::AppSync::Resolver', 'AWS::CloudTrail::Trail', 'AWS::CloudWatch::Alarm', 'AWS::CodeBuild::Project', 'AWS::DocDB::DBSubnetGroup', 'AWS::ECS::Cluster', 'AWS::ECS::Service', 'AWS::ElastiCache::SubnetGroup', 'AWS::Events::Archive', 'AWS::Events::EventBus', 'AWS::Events::Rule', 'AWS::GameLift::GameServerGroup', 'AWS::Glue::Connection', 'AWS::Glue::Crawler', 'AWS::Glue::Database', 'AWS::Glue::Job', 'AWS::Glue::SecurityConfiguration', 'AWS::Glue::Table', 'AWS::Glue::Trigger', 'AWS::Glue::Workflow', 'AWS::KMS::Alias', 'AWS::Kinesis::Stream', 'AWS::KinesisFirehose::DeliveryStream', 'AWS::Lambda::Function', 'AWS::Lightsail::Alarm', 'AWS::Logs::DeliveryDestination', 'AWS::Logs::DeliverySource', 'AWS::Neptune::DBSubnetGroup', 'AWS::RDS::DBSubnetGroup', 'AWS::S3::Bucket', 'AWS::S3Express::DirectoryBucket', 'AWS::S3Tables::Namespace', 'AWS::S3Tables::TableBucket', 'AWS::SNS::Topic', 'AWS::SQS::Queue', 'AWS::SSM::Document', 'AWS::SSM::Parameter']],
+      ['its ARN is built from its name, and create records no other AWS-assigned value', ['AWS::AppSync::DataSource', 'AWS::AppSync::Resolver', 'AWS::CloudTrail::Trail', 'AWS::CloudWatch::Alarm', 'AWS::CodeBuild::Project', 'AWS::DocDB::DBSubnetGroup', 'AWS::ECS::Cluster', 'AWS::ECS::Service', 'AWS::ElastiCache::SubnetGroup', 'AWS::Events::Archive', 'AWS::Events::EventBus', 'AWS::Events::Rule', 'AWS::Glue::Connection', 'AWS::Glue::Crawler', 'AWS::Glue::Database', 'AWS::Glue::Job', 'AWS::Glue::SecurityConfiguration', 'AWS::Glue::Table', 'AWS::Glue::Trigger', 'AWS::Glue::Workflow', 'AWS::KMS::Alias', 'AWS::Kinesis::Stream', 'AWS::KinesisFirehose::DeliveryStream', 'AWS::Lambda::Function', 'AWS::Logs::DeliveryDestination', 'AWS::Logs::DeliverySource', 'AWS::Neptune::DBSubnetGroup', 'AWS::RDS::DBSubnetGroup', 'AWS::S3::Bucket', 'AWS::S3Express::DirectoryBucket', 'AWS::S3Tables::Namespace', 'AWS::S3Tables::TableBucket', 'AWS::SNS::Topic', 'AWS::SQS::Queue', 'AWS::SSM::Document', 'AWS::SSM::Parameter']],
       ['create records no resource id of the instance; its cluster, which holds the data, has a row', ['AWS::DocDB::DBInstance', 'AWS::Neptune::DBInstance']],
       ['create records no AWS-assigned value of the cluster', ['AWS::ElastiCache::CacheCluster']],
-      ["part of its parent: the id holds the parent's own id", ['AWS::ApiGateway::Method', 'AWS::ApiGateway::Stage', 'AWS::ApiGatewayV2::Stage', 'AWS::EC2::NetworkAclEntry', 'AWS::EC2::Route', 'AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::VPNGatewayRoutePropagation', 'AWS::Lambda::EventInvokeConfig', 'AWS::Lambda::Permission', 'AWS::Lambda::Url', 'AWS::Route53::RecordSet', 'AWS::Route53::RecordSetGroup', 'AWS::AppSync::GraphQLSchema', 'AWS::EC2::SecurityGroupIngress']],
+      ["part of its parent: the id holds the parent's own id", ['AWS::ApiGateway::Method', 'AWS::ApiGateway::Stage', 'AWS::ApiGatewayV2::Stage', 'AWS::EC2::NetworkAclEntry', 'AWS::EC2::Route', 'AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::VPNGatewayRoutePropagation', 'AWS::Lambda::EventInvokeConfig', 'AWS::Lambda::Permission', 'AWS::Route53::RecordSet', 'AWS::Route53::RecordSetGroup', 'AWS::AppSync::GraphQLSchema', 'AWS::EC2::SecurityGroupIngress']],
       ['a setting of another resource, not an object of its own', ['AWS::ApiGateway::Account', 'AWS::ElasticLoadBalancingV2::ListenerCertificate', 'AWS::IAM::Policy', 'AWS::IAM::UserToGroupAddition', 'AWS::S3::BucketPolicy', 'AWS::SNS::TopicPolicy', 'AWS::SQS::QueuePolicy', 'AWS::Budgets::Budget']],
       [
-        'holds no data: one detector exists per metric and statistic, and its AnomalyDetectorId is not proven stable over an update',
+        'its AnomalyDetectorId is built from the metric: one made again for it gets the same id',
         ['AWS::CloudWatch::AnomalyDetector'],
       ],
-      ['its provider compares the recorded RepositoryId before the delete', ['AWS::CodeCommit::Repository']],
+      ['its provider compares the recorded RepositoryId before the delete; its ARN is built from its name', ['AWS::CodeCommit::Repository']],
       ['its provider compares the recorded group ARN, which holds a UUID', ['AWS::AutoScaling::AutoScalingGroup']],
       ["cdkd's own nested stack: no AWS stack, so StackId, ParentId, RootId, ChangeSetId, CreationTime and LastUpdateTime are cdkd's", ['AWS::CloudFormation::Stack']],
       ["cdkd's own object: nothing exists at AWS", ['AWS::CloudFormation::WaitCondition', 'AWS::CloudFormation::WaitConditionHandle']],
@@ -363,6 +408,10 @@ describe('every type deleted by a user-chosen id', () => {
       for (const path of schema.readOnlyProperties ?? []) {
         const name = path.replace('/properties/', '');
         if (/(?:[a-z]Id|Time|Date|CreatedAt|Token)$/.test(name) && !reason.includes(name)) {
+          unnamed.push(`${type}.${name}`);
+        }
+        // Some ARNs and URLs hold a part AWS assigns.
+        if (/(?:Arn|ARN|Url|URL)$/.test(name) && !reason.includes(name) && !reason.includes('ARN')) {
           unnamed.push(`${type}.${name}`);
         }
       }

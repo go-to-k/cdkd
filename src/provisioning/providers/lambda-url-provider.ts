@@ -1,3 +1,5 @@
+import { confirmRecordedIdentity } from '../recorded-identity-read.js';
+import { RecordedIdentityError } from '../recorded-identity.js';
 import {
   LambdaClient,
   CreateFunctionUrlConfigCommand,
@@ -383,11 +385,23 @@ export class LambdaUrlProvider implements ResourceProvider {
     log.debug(`Deleting Lambda URL ${logicalId}: ${physicalId}`);
 
     try {
+      await confirmRecordedIdentity({
+        label: 'Lambda URL',
+        permission: 'lambda:GetFunctionUrlConfig',
+        resourceType,
+        logicalId,
+        physicalId,
+        context,
+        read: () =>
+          this.lambdaClient.send(new GetFunctionUrlConfigCommand({ FunctionName: physicalId })),
+        identityOf: (live) => live.FunctionUrl,
+      });
       await this.lambdaClient.send(
         new DeleteFunctionUrlConfigCommand({ FunctionName: physicalId })
       );
       log.debug(`Successfully deleted Lambda URL ${logicalId}`);
     } catch (error) {
+      if (error instanceof RecordedIdentityError) throw error;
       if (error instanceof ResourceNotFoundException) {
         const clientRegion = await this.lambdaClient.config.region();
         assertRegionMatch(
