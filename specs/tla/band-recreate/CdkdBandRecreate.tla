@@ -19,10 +19,10 @@
      src/deployment/rollback-executor/plan.ts
 
    Code map:
-     Order          anomaly-band-delete-edges.ts:40, the per-resource kind
-                    `anomaly-band-alarm` (implicit-delete-deps.ts:149) that
+     Order          anomaly-band-delete-edges.ts#anomalyBandDeleteEdges, the per-resource kind
+                    `anomaly-band-alarm` (implicit-delete-deps.ts#IMPLICIT_DELETE_EDGE_KINDS) that
                     every delete graph reads, a rollback's CREATE deletes
-                    included (plan.ts:216): a band alarm before each
+                    included (plan.ts#sortRollbackCreates): a band alarm before each
                     detector deleted with it
      DeleteDetector the detector's delete (DeleteAnomalyDetector)
      DeleteAlarm    the alarm's delete (DeleteAlarms)

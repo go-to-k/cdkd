@@ -259,12 +259,12 @@ function dagFilter(window: boolean): StepFilter {
       ? {
           'same-turn': SAME_TURN,
           'record-at-once':
-            "CODE ORDER: a create whose call returned (CallOK) is recorded in newResources (Record) in the same turn: no await between the provider's return and the record (create.ts:276-321)",
+            "CODE ORDER: a create whose call returned (CallOK) is recorded in newResources (Record) in the same turn: no await between the provider's return and the record (create.ts#provisionCreate)",
         }
       : {
           'same-turn': SAME_TURN,
           'call-completes-at-once':
-            'MODEL CONFIG (S10, Window = FALSE): a create whose call returned completes in the same turn only when nothing between its record and completedOperations.push awaits I/O; the code does await there (create.ts:347 establishNoEchoEchoFidelity, :357 buildObservedCaptureSiblings), which the Window = TRUE sample (S10w) replays',
+            'MODEL CONFIG (S10, Window = FALSE): a create whose call returned completes in the same turn only when nothing between its record and completedOperations.push awaits I/O; the code does await there (create.ts#provisionCreate: establishNoEchoEchoFidelity, buildObservedCaptureSiblings), which the Window = TRUE sample (S10w) replays',
         },
     step: (auto, label, before, after) => {
       if (sameTurnPending(before) && !['Dispatch', 'SaveStart', 'Skip'].includes(label)) return { reject: 'same-turn' };

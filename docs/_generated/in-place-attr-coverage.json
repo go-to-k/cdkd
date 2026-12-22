@@ -1,27 +1,27 @@
 {
-  "specVersion": "0.1.241",
+  "specVersion": "0.1.242",
   "summary": {
     "sdkTypes": 134,
     "sdkPairs": 398,
     "sdkMoving": 89,
-    "ccTypes": 1623,
-    "ccPairs": 5821,
+    "ccTypes": 1631,
+    "ccPairs": 5875,
     "ccByRule": {
-      "no-in-place-update": 997,
-      "creation-timestamp": 398,
-      "own-identity": 657,
+      "no-in-place-update": 1005,
+      "creation-timestamp": 401,
+      "own-identity": 658,
       "primary-identifier": 586,
       "arn-template": 125,
-      "update-timestamp": 387,
+      "update-timestamp": 390,
       "creator": 26,
-      "owner-account": 30,
-      "identifier-arn-member": 90,
+      "owner-account": 31,
+      "identifier-arn-member": 91,
       "update-marker": 146,
       "parent-fixed": 2,
-      "operational-status": 666
+      "operational-status": 678
     },
-    "ccByHand": 94,
-    "ccBaseline": 1617
+    "ccByHand": 120,
+    "ccBaseline": 1616
   },
   "sdk": [
     {
@@ -2719,6 +2719,102 @@
       "reason": "the CloudFront host for the create-only DomainName"
     },
     {
+      "type": "AWS::BackupExternal::Appliance",
+      "attribute": "ApplianceArn",
+      "verdict": "never",
+      "reason": "the primary identifier, kept by an update; ApplianceIamRoleArn is a field"
+    },
+    {
+      "type": "AWS::BackupExternal::Appliance",
+      "attribute": "ApplianceId",
+      "verdict": "never",
+      "reason": "the id segment of the primary-identifier ApplianceArn"
+    },
+    {
+      "type": "AWS::BackupExternal::Appliance",
+      "attribute": "ApplianceOperationMode",
+      "verdict": "any-update",
+      "reason": "an operational status; the stable value after an update can differ from the recorded one"
+    },
+    {
+      "type": "AWS::BackupExternal::Appliance",
+      "attribute": "PatchedAt",
+      "verdict": "never",
+      "reason": "stamped by a service software patch; an update of the appliance applies none"
+    },
+    {
+      "type": "AWS::BackupExternal::Appliance",
+      "attribute": "SoftwareVersion",
+      "verdict": "never",
+      "reason": "the appliance software level, moved by a service patch"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceProvider",
+      "attribute": "AgentVersionCurrent",
+      "verdict": "never",
+      "reason": "the installed backup agent level, moved by an agent upgrade"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceProvider",
+      "attribute": "AgentVersionLatest",
+      "verdict": "never",
+      "reason": "the newest backup agent AWS offers, a service catalog"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceProvider",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "the primary identifier, kept by an update; SecretConfigurationArn is a field"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceProvider",
+      "attribute": "LastSyncCompletedAt",
+      "verdict": "any-update",
+      "reason": "a discovery sync time; an update may start a sync"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceProvider",
+      "attribute": "LastSyncStartedAt",
+      "verdict": "any-update",
+      "reason": "a discovery sync time; an update may start a sync"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceTarget",
+      "attribute": "ExternalIdentifier",
+      "verdict": "never",
+      "reason": "the id in the external system the provider discovered it from"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceTarget",
+      "attribute": "ExternalName",
+      "verdict": "never",
+      "reason": "the name in the external system; only that system renames it"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceTarget",
+      "attribute": "LastSyncedAt",
+      "verdict": "any-update",
+      "reason": "a provider sync time; an update may re-sync the target"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceTarget",
+      "attribute": "ProviderArn",
+      "verdict": "never",
+      "reason": "the provider that discovered the create-only target"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceTarget",
+      "attribute": "ProviderType",
+      "verdict": "never",
+      "reason": "the type of the provider that discovered the target"
+    },
+    {
+      "type": "AWS::BackupExternal::ResourceTarget",
+      "attribute": "TargetType",
+      "verdict": "never",
+      "reason": "the kind of the discovered target"
+    },
+    {
       "type": "AWS::Batch::JobDefinition",
       "attribute": "JobDefinitionArn",
       "verdict": "any-update",
@@ -2741,6 +2837,12 @@
       "attribute": "VoiceConnectorId",
       "verdict": "never",
       "reason": "measured (cdkd-probe-7007-s4b): Name in place left it dv56tpxjyzqla7zpqp6swq"
+    },
+    {
+      "type": "AWS::CloudFormation::TypePolicy",
+      "attribute": "OrganizationId",
+      "verdict": "never",
+      "reason": "the organization of the type's owner; only PolicyDocument is in place"
     },
     {
       "type": "AWS::CloudFront::StreamingDistribution",
@@ -3144,6 +3246,12 @@
       "reason": "the storage server software level, moved by Oracle maintenance"
     },
     {
+      "type": "AWS::ObservabilityAdmin::Connector",
+      "attribute": "Provider",
+      "verdict": "never",
+      "reason": "the cloud of the create-only ConnectorConfiguration"
+    },
+    {
       "type": "AWS::OpenSearchServerless::Collection",
       "attribute": "CollectionEndpoint",
       "verdict": "never",
@@ -3174,6 +3282,36 @@
       "reason": "built from the create-only identifier; PubliclyAccessible is create-only"
     },
     {
+      "type": "AWS::RDS::Integration",
+      "attribute": "Statistics",
+      "verdict": "any-update",
+      "reason": "replication statistics; an in-place filter change re-scopes them"
+    },
+    {
+      "type": "AWS::RDS::Integration",
+      "attribute": "Statistics.ReplicationLagMilliseconds",
+      "verdict": "any-update",
+      "reason": "replication statistics; an in-place filter change re-scopes them"
+    },
+    {
+      "type": "AWS::RDS::Integration",
+      "attribute": "Statistics.TablesDropped",
+      "verdict": "any-update",
+      "reason": "replication statistics; an in-place filter change re-scopes them"
+    },
+    {
+      "type": "AWS::RDS::Integration",
+      "attribute": "Statistics.TablesErrored",
+      "verdict": "any-update",
+      "reason": "replication statistics; an in-place filter change re-scopes them"
+    },
+    {
+      "type": "AWS::RDS::Integration",
+      "attribute": "Statistics.TablesReplicating",
+      "verdict": "any-update",
+      "reason": "replication statistics; an in-place filter change re-scopes them"
+    },
+    {
       "type": "AWS::Redshift::Snapshot",
       "attribute": "ClusterVersion",
       "verdict": "never",
@@ -3196,6 +3334,33 @@
       "attribute": "Arn",
       "verdict": "never",
       "reason": "`simulation-application/<create-only name>/<creation time>`; CurrentRevisionId selects a revision"
+    },
+    {
+      "type": "AWS::RolesAnywhere::CRL",
+      "attribute": "AliasArn",
+      "verdict": "moved-by",
+      "properties": [
+        "AliasName"
+      ],
+      "reason": "the alias ARN of AliasName"
+    },
+    {
+      "type": "AWS::RolesAnywhere::Profile",
+      "attribute": "AliasArn",
+      "verdict": "moved-by",
+      "properties": [
+        "AliasName"
+      ],
+      "reason": "the alias ARN of AliasName"
+    },
+    {
+      "type": "AWS::RolesAnywhere::TrustAnchor",
+      "attribute": "AliasArn",
+      "verdict": "moved-by",
+      "properties": [
+        "AliasName"
+      ],
+      "reason": "the alias ARN of AliasName"
     },
     {
       "type": "AWS::Route53RecoveryReadiness::ReadinessCheck",
@@ -3475,6 +3640,27 @@
     ],
     "AWS::Backup::TieringConfiguration": [
       "LastUpdatedTime"
+    ],
+    "AWS::BackupExternal::Appliance": [
+      "ApplianceManagementStatus",
+      "HealthStatus"
+    ],
+    "AWS::BackupExternal::ApplianceNode": [
+      "HealthStatus",
+      "NodeManagementStatus"
+    ],
+    "AWS::BackupExternal::ResourceProvider": [
+      "AgentComplianceStatus",
+      "AgentUpgradeStatus",
+      "AgentUpgradeStatusMessage",
+      "Status",
+      "StatusMessage",
+      "UpdatedAt"
+    ],
+    "AWS::BackupExternal::ResourceTarget": [
+      "Status",
+      "StatusMessage",
+      "UpdatedAt"
     ],
     "AWS::Batch::ComputeEnvironment": [
       "EksConfiguration.AccessEntry.Status"
@@ -3763,6 +3949,9 @@
     "AWS::CloudFormation::Publisher": [
       "PublisherStatus"
     ],
+    "AWS::CloudFormation::TypePolicy": [
+      "UpdatedAt"
+    ],
     "AWS::CloudFront::AnycastIpList": [
       "ETag"
     ],
@@ -4001,6 +4190,9 @@
     ],
     "AWS::DSQL::Cluster": [
       "PolicyVersion",
+      "Status"
+    ],
+    "AWS::DSQL::Stream": [
       "Status"
     ],
     "AWS::DataExchange::DataSet": [
@@ -7458,9 +7650,6 @@
     ],
     "AWS::MGN::LaunchConfigurationTemplate": [
       "Ec2LaunchTemplateID"
-    ],
-    "AWS::MGN::ReplicationConfigurationTemplate": [
-      "ReplicationConfigurationTemplateID"
     ],
     "AWS::MGN::Wave": [
       "IsArchived"
