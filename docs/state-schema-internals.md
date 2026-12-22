@@ -283,7 +283,14 @@ bump): a KMS keyed MAC of the new copy's credential, never the value. A failed
 UPDATE records `credentialReads` (additive, no bump): where its template reads
 such a credential. The rollback MACs a failed reader's live value at that
 position and keeps the new copy unless the MACs differ; an absent field (an
-older binary's journal) keeps it for a reader that depends on the producer.
+older binary's journal) keeps it for every failed UPDATE that sent something.
+The MAC's binding (stack name and region) is journaled beside it
+(`newCredentialMacBinding`), so a rollback from another stack name or region
+recomputes the same message. A stack's `Outputs` reading the credential are
+journaled as `newCredentialOutputReads`, which a nested child's revert keeps
+the new copy for. No `journalVersion` bump: a bump makes an older binary refuse
+every journal; that binary instead ignores these fields and keeps its own
+behavior, deleting the new copy as it did before.
 It is deliberately **not** part of the state
 schema (its own `journalVersion` field, no `StackState.version` bump) and
 **not** under the `deployments/` prefix (that layer survives destroy by

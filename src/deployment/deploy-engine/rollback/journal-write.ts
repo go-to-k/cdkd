@@ -36,10 +36,13 @@ export async function writeRollbackJournalSegment(
     return false;
   }
   noteChildProgress(stackName, 'written');
-  await settleRotatedCredentialMacs(completedOperations);
-  const redactedCompleted = redactOperationsForJournal(deps, completedOperations);
-  const redactedFailed = redactOperationsForJournal(deps, failedOperations);
-  try {
+  const write = async (): Promise<void> => {
+    // An interrupted run writes now: a MAC still pending is left out, which keeps the new copy.
+    if (reason !== 'interrupted' && !deps.userInterrupted()) {
+      await settleRotatedCredentialMacs(completedOperations);
+    }
+    const redactedCompleted = redactOperationsForJournal(deps, completedOperations);
+    const redactedFailed = redactOperationsForJournal(deps, failedOperations);
     const segment: RollbackJournalSegment = {
       ...(deps.options.eventRecorder?.runId !== undefined && {
         runId: deps.options.eventRecorder.runId,
@@ -72,8 +75,11 @@ export async function writeRollbackJournalSegment(
         templateDependencies: nestedPending.templateDependencies,
       }),
     };
+    await deps.stateBackend.appendRollbackJournalSegment(stackName, deps.stackRegion, segment);
+  };
+  try {
     await trackJournalWrite(
-      deps.stateBackend.appendRollbackJournalSegment(stackName, deps.stackRegion, segment),
+      write(),
       deps.options.parentStackInfo === undefined ? stackName : undefined
     );
     deps.logger.debug(safeMsg`Rollback journal segment written (${reason})`);

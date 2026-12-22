@@ -160,16 +160,22 @@ export function refuseRemovingOrphanReadersCopy(
   current: ResourceState,
   deletedFirst: boolean
 ): void {
-  const readers = s.orphanLogicalIds.size === 0 ? undefined : s.readersOnNewCopy?.(true);
-  const orphaned = readers?.settledOrphaned ?? [];
-  if (orphaned.length === 0) return;
-  const keepable = readers?.recordSuperseded !== undefined && canRecordSuperseded(current, {});
+  const readers = s.readersOnNewCopy?.(true);
+  const holders = [
+    ...new Set([
+      ...(readers?.settledOrphaned ?? []),
+      ...(readers?.settledLanded ?? []),
+      ...(readers?.settledUnconfirmed ?? []),
+    ]),
+  ].sort();
+  if (readers === undefined || holders.length === 0) return;
+  const keepable = readers.recordSuperseded !== undefined && canRecordSuperseded(current, {});
   if (!deletedFirst && keepable) return;
-  const one = orphaned.length === 1;
+  const one = holders.length === 1;
   throw markNonRetryable(
     new CdkdError(
       safeMsg`Not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +
-        safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, ` +
+        safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...readers, settled: holders })}, ` +
         safeMsg`still ${one ? 'uses' : 'use'} its new resource (${s.mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), ` +
         `which this reversal cannot keep. State and the rollback journal keep the new resource: ` +
         safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`,

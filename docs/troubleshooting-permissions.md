@@ -237,6 +237,12 @@ Both are optional: without them the deploy logs one line naming the error and
 re-sends a property AWS does not report. No other action on the key is
 needed.
 
+A deploy that replaces an `AWS::IAM::AccessKey` whose secret a resource reads
+calls `kms:GenerateMac` on the same key (creating it as above). Its rollback
+calls `kms:GenerateMac` again, and `secretsmanager:GetSecretValue` on a failed
+`AWS::SecretsManager::Secret` reader. Without them the rollback keeps the new
+key ([What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
+
 ### A CDK context lookup
 
 `Vpc.fromLookup`, an AMI lookup and a hosted-zone lookup read from AWS while

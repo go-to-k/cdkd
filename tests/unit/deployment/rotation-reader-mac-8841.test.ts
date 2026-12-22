@@ -9,6 +9,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import { setCredentialRereadDelayMs } from '../../../src/deployment/rollback-executor/landed-credential-readers.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -72,12 +73,17 @@ vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
 const sm = vi.hoisted(() => ({
   calls: [] as Array<Record<string, unknown>>,
   value: undefined as string | undefined,
+  signals: [] as Array<AbortSignal | undefined>,
 }));
 vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => {
   const actual = (await importOriginal()) as object;
   class FakeSecretsManagerClient {
-    async send(command: { input: Record<string, unknown> }): Promise<unknown> {
+    async send(
+      command: { input: Record<string, unknown> },
+      options?: { abortSignal?: AbortSignal }
+    ): Promise<unknown> {
       sm.calls.push(command.input);
+      sm.signals.push(options?.abortSignal);
       if (sm.value === undefined) {
         throw Object.assign(new Error('denied'), { name: 'AccessDeniedException' });
       }
@@ -126,6 +132,13 @@ const READERS: Record<string, ReaderSpec> = {
     desired: { Name: 'k', SecretString: GETATT },
     prior: { Name: 'k', SecretString: SECRET_MASK },
   },
+  Cond: {
+    type: 'AWS::SSM::Parameter',
+    physicalId: '/app/c',
+    leaf: 'Value',
+    desired: { Name: '/app/c', Type: 'String', Value: { 'Fn::If': ['Never', GETATT, 'plain'] } },
+    prior: { Name: '/app/c', Type: 'String', Value: 'plain-old' },
+  },
   Joined: {
     type: 'AWS::SecretsManager::Secret',
     physicalId: 'arn:joined',
@@ -143,8 +156,11 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
   let backend: Record<string, ReturnType<typeof vi.fn>>;
   /** What AWS holds at each reader's leaf after the failed update. */
   let live: Record<string, string | undefined>;
+  let liveType: string;
+  let engineRef: DeployEngine | undefined;
 
   beforeEach(() => {
+    setCredentialRereadDelayMs(0);
     logs.lines.length = 0;
     saves = [];
     segments = [];
@@ -154,12 +170,14 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
     kms.otherKeyFrom = undefined;
     kms.delayMs = 0;
     sm.calls.length = 0;
+    sm.signals.length = 0;
     sm.value = NEW;
     live = { '/app/k': NEW, '/app/cc': NEW };
+    liveType = 'String';
     const read = (physicalId: string): Promise<Record<string, unknown>> =>
       Promise.resolve(
         physicalId.startsWith('/app/')
-          ? { Name: physicalId, Type: 'String', Value: live[physicalId] }
+          ? { Name: physicalId, Type: liveType, Value: live[physicalId] }
           : physicalId.startsWith('AKIA')
             ? { UserName: 'u', Status: 'Active' }
             : { Name: 'k' }
@@ -299,7 +317,7 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
         },
       ]),
     ]);
-    const engine = new DeployEngine(
+    const engine = (engineRef = new DeployEngine(
       backend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
@@ -333,10 +351,15 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
         validateResourceTypes: vi.fn(),
         validateResourceProperties: vi.fn(),
       } as never,
-      { dryRun: false, ...(opts.noRollback === true && { noRollback: true }) },
+      {
+        dryRun: false,
+        ...(opts.noRollback === true && { noRollback: true }),
+        unsettledRevertWait: { timeoutMs: 20, pollMs: 5 },
+      },
       'us-east-1'
-    );
+    ));
     const template = {
+      Conditions: { Never: { 'Fn::Equals': ['a', 'b'] } },
       Resources: {
         Key: { Type: 'AWS::IAM::AccessKey', Properties: rotate ? ROTATED : KEY_PROPS },
         ...Object.fromEntries(
@@ -434,7 +457,10 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       for (const state of saves) expect(JSON.stringify(state)).not.toContain(NEW);
       // The MAC binds the new key's id under its own domain.
       const message = Buffer.from(kms.calls[0]!.Message).toString('utf8');
-      expect(message.startsWith('cdkd-credential-mac/v1\0rotation-stack\0us-east-1\0Key\0AKIANEWEXAMPLE\0')).toBe(true);
+      expect(
+        message.startsWith('cdkd-credential-mac/v1\0["rotation-stack","us-east-1","Key","AKIANEWEXAMPLE"]\0')
+      ).toBe(true);
+      expect(ops[0]!.newCredentialMacBinding).toEqual({ stackName: STACK, region: 'us-east-1' });
     });
   });
 
@@ -604,6 +630,110 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       );
       expect(deletedNewKey()).toBe(false);
       expect(logs.lines.some((l) => l.includes('Secret'))).toBe(true);
+    });
+
+    it('the journaled binding is used: another replay stack name and region still prove a difference', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      live['/app/k'] = OLD;
+      await replayRollback(ops, state, `${STACK}~Other`, replayCtx({ region: 'eu-west-1' }), {
+        failedOperations: failed,
+      });
+      expect(deletedNewKey()).toBe(true);
+    });
+
+    it('the journaled binding is used: landed still matches under another replay stack name', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await replayRollback(ops, state, `${STACK}~Other`, replayCtx(), { failedOperations: failed });
+      expect(deletedNewKey()).toBe(false);
+    });
+
+    it('a MAC without its journaled binding keeps the key', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      live['/app/k'] = OLD;
+      delete ops[0]!.newCredentialMacBinding;
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+      expect(deletedNewKey()).toBe(false);
+    });
+
+    it('a truncated MAC under the same key keeps the key', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      live['/app/k'] = OLD;
+      const mac = ops[0]!.newCredentialMacs!['SecretAccessKey']!;
+      ops[0]!.newCredentialMacs = { SecretAccessKey: `${mac.slice(0, mac.lastIndexOf(':'))}:AQ==` };
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+      expect(deletedNewKey()).toBe(false);
+    });
+
+    it('a SecureString reads back as ciphertext: no difference is proven', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      live['/app/k'] = OLD;
+      liveType = 'SecureString';
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+      expect(deletedNewKey()).toBe(false);
+    });
+
+    it('a reader update still settling proves nothing yet: the key is kept', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      live['/app/k'] = OLD;
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        failedUpdateUnsettled: (id) => id === 'Param',
+      });
+      expect(deletedNewKey()).toBe(false);
+    });
+
+    it('a difference must hold on a second read', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      live['/app/k'] = OLD;
+      let reads = 0;
+      provider.readCurrentState.mockImplementation((id: string) => {
+        reads++;
+        return Promise.resolve({ Name: id, Type: 'String', Value: reads === 1 ? OLD : NEW });
+      });
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+      expect(deletedNewKey()).toBe(false);
+    });
+
+    it('the secret read carries an abort signal', async () => {
+      const { ops, failed, state } = await journaled(['Secret']);
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+      expect(sm.signals.length).toBeGreaterThan(0);
+      expect(sm.signals.every((signal) => signal instanceof AbortSignal)).toBe(true);
+    });
+
+    it("a nested child's revert keeps a key an Output reads (the parent's reader is not visible)", async () => {
+      const { ops, state } = await journaled(['Param']);
+      ops[0]!.newCredentialOutputReads = ['KeySecret'];
+      await replayRollback(ops, state, STACK, replayCtx({ nestedChildRevert: true }), { failedOperations: [] });
+      expect(deletedNewKey()).toBe(false);
+    });
+
+    it('outside a nested revert an Output read alone does not keep the key', async () => {
+      const { ops, state } = await journaled(['Param']);
+      ops[0]!.newCredentialOutputReads = ['KeySecret'];
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: [] });
+      expect(deletedNewKey()).toBe(true);
+    });
+
+    it('a reader update whose call is still running proves nothing: the automatic rollback keeps the key', async () => {
+      live['/app/k'] = OLD;
+      provider.update.mockImplementation((logicalId: string) => {
+        if (logicalId === 'Key') {
+          return Promise.resolve({ physicalId: 'AKIAOLDEXAMPLE', wasReplaced: false, attributes: { SecretAccessKey: NEW } });
+        }
+        engineRef!.inFlightBodies.set(logicalId, new Promise<boolean>(() => undefined));
+        return Promise.reject(new Error('RequestTimeout after apply'));
+      });
+      await deploy(['Param']);
+      expect(deletedNewKey()).toBe(false);
+    });
+
+    it('a read in an Fn::If branch the deploy does not take is not journaled', async () => {
+      await deploy(['Cond'], { noRollback: true });
+      const failed = segments.flatMap((s) => s.failedOperations ?? []) as FailedOperation[];
+      const cond = failed.find((op) => op.logicalId === 'Cond');
+      expect(cond).toBeDefined();
+      expect(cond!.credentialReads ?? []).toEqual([]);
     });
 
     it('an older journal without positions keeps the key for a failed reader of it', async () => {

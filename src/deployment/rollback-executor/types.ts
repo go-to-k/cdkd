@@ -8,6 +8,7 @@ import type {
   SupersededResourceRecord,
 } from '../../types/state.js';
 import type { CredentialRead } from '../credential-reads.js';
+import type { CredentialMacBinding } from '../rotated-credential-macs.js';
 import type { Logger } from '../../types/config.js';
 import type { SurvivorIdentityRead } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
@@ -204,6 +205,10 @@ export interface CompletedOperation {
    * never the value. ADDITIVE, no `journalVersion` bump.
    */
   newCredentialMacs?: Record<string, string> | undefined;
+  /** The stack and region `newCredentialMacs` was bound to. */
+  newCredentialMacBinding?: CredentialMacBinding | undefined;
+  /** Names of this stack's Outputs that read the new copy's credential (a parent stack may hold it). */
+  newCredentialOutputReads?: string[] | undefined;
 }
 
 /**

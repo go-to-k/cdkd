@@ -392,7 +392,7 @@ export function unsentCredentialKeysOf(
 }
 
 /** One credential read in a resource's properties. */
-interface CredentialReadSite {
+export interface CredentialReadSite {
   producer: string;
   attribute: string;
   /**
@@ -400,6 +400,8 @@ interface CredentialReadSite {
    * `path[0]` is the top-level property.
    */
   path: string[];
+  /** The value at `path` is exactly the credential: a `Fn::GetAtt` under plain objects only. */
+  bare: boolean;
 }
 
 /**
@@ -408,7 +410,7 @@ interface CredentialReadSite {
  * attribute name given by a `Ref` to a bound parameter. An attribute name the
  * plan cannot resolve counts as a read of every credential of the producer.
  */
-function credentialReadSites(
+export function credentialReadSites(
   properties: unknown,
   ctx: {
     conditions: Readonly<Record<string, boolean>> | undefined;
@@ -417,7 +419,12 @@ function credentialReadSites(
   }
 ): CredentialReadSite[] {
   const out: CredentialReadSite[] = [];
-  const add = (producer: string, attribute: string | undefined, path: string[]): void => {
+  const add = (
+    producer: string,
+    attribute: string | undefined,
+    path: string[],
+    bare = false
+  ): void => {
     const credentials = ctx.credentialsOf(producer);
     if (credentials.length === 0) return;
     for (const name of attribute === undefined ? credentials : [attribute]) {
@@ -433,7 +440,7 @@ function credentialReadSites(
       ) {
         continue;
       }
-      out.push({ producer, attribute: name, path });
+      out.push({ producer, attribute: name, path, bare: bare && !path.includes('*') });
     }
   };
   const walk = (value: unknown, path: string[], plain: boolean): void => {
@@ -451,7 +458,7 @@ function credentialReadSites(
       }
       if (name === 'Fn::GetAtt') {
         const read = getAttOperand(operand, ctx.parameters);
-        if (read !== undefined) add(read.producer, read.attribute, path);
+        if (read !== undefined) add(read.producer, read.attribute, path, plain);
         return;
       }
       if (name === 'Fn::Sub') {

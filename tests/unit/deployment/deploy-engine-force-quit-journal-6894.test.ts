@@ -599,6 +599,8 @@ describe('inFlightOperationsAsFailed', () => {
         completedOperations: [{ logicalId: 'Done', changeType: 'UPDATE', resourceType: TYPE }],
         failedOperations: [],
         template: { Resources: {} },
+        conditions: undefined,
+        parameterValues: undefined,
       },
       [executor, undefined]
     );
@@ -641,6 +643,8 @@ describe('inFlightOperationsAsFailed', () => {
         newResources: {},
         completedOperations: [],
         failedOperations: [],
+        conditions: undefined,
+        parameterValues: undefined,
         template: {
           Resources: {
             Key: { Type: 'AWS::IAM::AccessKey', Properties: { UserName: 'u' } },

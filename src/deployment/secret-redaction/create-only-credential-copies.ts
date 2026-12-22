@@ -183,6 +183,11 @@ export function noteCreateOnlyCredentials(node: unknown): void {
   }
 }
 
+/** The create-only credentials `node`'s records hold in the clear. */
+export function plaintextCreateOnlyCredentialsIn(node: unknown): ReadonlySet<string> {
+  return mayHoldCreateOnlyCredential(node) ? plaintextCredentialsIn(node) : new Set();
+}
+
 /**
  * Whether `node` holds a create-only credential in the clear in a record's
  * attribute: a state an older cdkd wrote, which a deploy saves once even with

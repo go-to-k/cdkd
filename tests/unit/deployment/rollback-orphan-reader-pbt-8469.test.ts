@@ -20,6 +20,7 @@ import {
   type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
+import { setCredentialRereadDelayMs } from '../../../src/deployment/rollback-executor/landed-credential-readers.js';
 import {
   settleRotatedCredentialMacs,
   startRotatedCredentialMacs,
@@ -73,6 +74,7 @@ type Fate =
   | 'fwd-unreadable';
 const FORWARD_FAILED: ReadonlySet<Fate> = new Set(['fwd-landed', 'fwd-rejected', 'fwd-unreadable']);
 const ACCESS_KEY = 'AWS::IAM::AccessKey';
+const PARAM = 'AWS::SSM::Parameter';
 const NEW_SECRET = 'value-minted-by-the-new-copy-8832';
 const OLD_SECRET = 'value-of-the-old-copy-8841';
 interface Reader {
@@ -131,19 +133,20 @@ async function scenario(target: Target, readers: readonly Reader[]) {
   readers.forEach((r, i) => {
     const arn = `arn:aws:iam::111122223333:policy/R${i}`;
     if (FORWARD_FAILED.has(r.fate)) {
+      const name = `/app/R${i}`;
       const prior = {
-        ...rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [OLD], Description: '***' }, ['Target']),
-        noEchoLeaves: [['Description']],
+        ...rec(name, PARAM, { Name: name, Type: 'String', Value: '***' }, ['Target']),
+        noEchoLeaves: [['Value']],
       } as ResourceState;
       failed.push({
         logicalId: `R${i}`,
         changeType: 'UPDATE',
-        resourceType: MANAGED,
+        resourceType: PARAM,
         provisionedBy: 'sdk',
-        physicalId: arn,
+        physicalId: name,
         previousState: prior,
-        attemptedProperties: { PolicyDocument: DOC, Roles: [NEW], Description: '***' },
-        credentialReads: [{ producer: 'Target', attribute: 'SecretAccessKey', path: ['Description'] }],
+        attemptedProperties: { Name: name, Type: 'String', Value: '***' },
+        credentialReads: [{ producer: 'Target', attribute: 'SecretAccessKey', path: ['Value'] }],
       });
       state[`R${i}`] = prior;
       return;
@@ -172,6 +175,7 @@ async function scenario(target: Target, readers: readonly Reader[]) {
 }
 
 async function run(target: Target, readers: readonly Reader[]) {
+  setCredentialRereadDelayMs(0);
   const failing = new Set(readers.flatMap((r, i) => (r.fate === 'fails' ? [`R${i}`] : [])));
   const live = new Set<string>([NEW]);
   const provider = {
@@ -193,11 +197,10 @@ async function run(target: Target, readers: readonly Reader[]) {
     readCurrentState: vi.fn(async (physicalId: string) => {
       const fate = readers[Number(physicalId.slice(physicalId.lastIndexOf('R') + 1))]?.fate;
       if (fate === 'fwd-unreadable') throw new Error('AccessDenied');
-      return {
-        PolicyDocument: DOC,
-        Roles: [NEW],
-        Description: fate === 'fwd-rejected' ? OLD_SECRET : NEW_SECRET,
-      };
+      if (physicalId.startsWith('/app/')) {
+        return { Type: 'String', Value: fate === 'fwd-rejected' ? OLD_SECRET : NEW_SECRET };
+      }
+      return { PolicyDocument: DOC, Roles: [NEW], Description: NEW_SECRET };
     }),
     delete: vi.fn(async (logicalId: string, physicalId: string) => {
       // A failing reader that is a CREATE is not reverted but deleted:
@@ -268,7 +271,7 @@ const caseArb = fc
             // NoReaderOnDeletedCopy (NoReaderOnDeletedKeepable covers keepable ones).
             fate:
               (target === 'unrecordable' || target === 'delete-first') &&
-              (r.fate === 'fails' || r.fate === 'credential' || FORWARD_FAILED.has(r.fate))
+              (r.fate === 'fails' || r.fate === 'credential')
                 ? 'reverts'
                 : r.fate,
           })),

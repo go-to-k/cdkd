@@ -280,6 +280,21 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       holders,
       op.logicalId
     );
+    const credential = new Set([
+      ...(readers?.settledLanded ?? []),
+      ...(readers?.settledUnconfirmed ?? []),
+    ]);
+    if (readers !== undefined && holders.every((id) => credential.has(id))) {
+      throw markNonRetryable(
+        new CdkdError(
+          safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)}: ` +
+            safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...readers, settled: holders })}, ` +
+            safeMsg`still ${one ? 'uses' : 'use'} its new resource (${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), which the re-adopt would delete. ` +
+            safeMsg`State and the rollback journal keep the new resource; re-run with --orphan for ${shownLogicalId(op.logicalId)} to keep it.`,
+          'ROLLBACK_NEW_COPY_IN_USE'
+        )
+      );
+    }
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +

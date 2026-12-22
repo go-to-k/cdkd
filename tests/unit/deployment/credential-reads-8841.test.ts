@@ -8,6 +8,7 @@ import {
   credentialReadsField,
   credentialReadsOf,
   journaledCredentialReads,
+  outputsReadingCredentialOf,
   templateReadsCredentialOf,
 } from '../../../src/deployment/credential-reads.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -23,11 +24,36 @@ const template = (properties: Record<string, unknown>): CloudFormationTemplate =
   }) as unknown as CloudFormationTemplate;
 
 describe('credentialReadsOf', () => {
-  it('a bare GetAtt has its path, through objects and arrays', () => {
-    expect(credentialReadsOf(template({ Value: SECRET, Tags: [{ Value: SECRET }] }), 'Reader')).toEqual([
+  it('a bare GetAtt has its path through objects; inside a list it has none (an index is no identity)', () => {
+    expect(
+      credentialReadsOf(template({ Value: SECRET, Env: { K: SECRET }, Tags: [{ Value: SECRET }] }), 'Reader')
+    ).toEqual([
       { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'] },
-      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Tags', 0, 'Value'] },
+      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Env', 'K'] },
+      { producer: 'Key', attribute: 'SecretAccessKey' },
     ]);
+  });
+
+  it('an Fn::If branch the conditions do not take reads nothing; an unevaluated one is composite', () => {
+    const value = { 'Fn::If': ['C', 'x', SECRET] };
+    expect(credentialReadsOf(template({ Value: value }), 'Reader', { conditions: { C: true } })).toEqual([]);
+    expect(credentialReadsOf(template({ Value: value }), 'Reader', { conditions: { C: false } })).toEqual([
+      { producer: 'Key', attribute: 'SecretAccessKey' },
+    ]);
+  });
+
+  it('an Fn::Sub placeholder its variable map shadows reads nothing', () => {
+    const value = { 'Fn::Sub': ['${Key.SecretAccessKey}', { 'Key.SecretAccessKey': 'x' }] };
+    expect(credentialReadsOf(template({ Value: value }), 'Reader')).toEqual([]);
+  });
+
+  it('an Output reading the credential is named', () => {
+    const t = {
+      ...template({}),
+      Outputs: { Leak: { Value: SECRET }, Arn: { Value: { 'Fn::GetAtt': ['Key', 'Arn'] } } },
+    } as unknown as CloudFormationTemplate;
+    expect(outputsReadingCredentialOf(t, 'Key')).toEqual(['Leak']);
+    expect(templateReadsCredentialOf(t, 'Key')).toBe(true);
   });
 
   it('the dotted GetAtt form reads the same', () => {
@@ -49,7 +75,7 @@ describe('credentialReadsOf', () => {
     ]);
   });
 
-  it('a computed attribute name counts every credential attribute, composite', () => {
+  it('a computed attribute name counts every credential attribute', () => {
     const value = { 'Fn::GetAtt': ['Key', { Ref: 'AttrName' }] };
     expect(credentialReadsOf(template({ Value: value }), 'Reader')).toEqual([
       { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'] },
@@ -95,7 +121,7 @@ describe('templateReadsCredentialOf / credentialReadsField', () => {
 describe('journaledCredentialReads', () => {
   it('reads a well-formed field', () => {
     const reads = [
-      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value', 0] },
+      { producer: 'Key', attribute: 'SecretAccessKey', path: ['Env', 'K'] },
       { producer: 'Key', attribute: 'SecretAccessKey' },
     ];
     expect(journaledCredentialReads({ credentialReads: reads })).toEqual(reads);
@@ -109,6 +135,7 @@ describe('journaledCredentialReads', () => {
     ['no producer', [{ attribute: 'SecretAccessKey' }]],
     ['a numeric attribute', [{ producer: 'Key', attribute: 1 }]],
     ['a path of objects', [{ producer: 'Key', attribute: 'SecretAccessKey', path: [{}] }]],
+    ['a list index', [{ producer: 'Key', attribute: 'SecretAccessKey', path: ['Tags', 0] }]],
     ['a string path', [{ producer: 'Key', attribute: 'SecretAccessKey', path: 'Value' }]],
   ])('%s is unknown (undefined)', (_label, field) => {
     expect(journaledCredentialReads({ credentialReads: field })).toBeUndefined();

@@ -368,6 +368,10 @@ async function performRollbackBody(
         replayRollback(completedOperations, stateResources, stackName, ctx, {
           inlinePolicyWriters,
           failedOperations,
+          failedUpdateUnsettled: (id) =>
+            unsettledRevert !== undefined &&
+            (unsettledRevert.stillRunning(id) !== undefined ||
+              unsettledRevert.runMarks(id).names.size > 0),
           // Only the user's Ctrl-C (go-to-k/cdkd#5118): the sibling failure
           // that started this rollback holds the engine's other flag. It
           // also ends a name-release wait or a re-create retry here.

@@ -74,6 +74,8 @@
                  copy's create (`landedCredentialReaders`) and counts it a
                  holder when equal, or when the read cannot tell
                  (`unreadable`: no position, no MAC, any AWS or KMS failure).
+                 A copy no record can keep is refused, never deleted, under
+                 such a holder (`refuseRemovingOrphanReadersCopy`).
 
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);
    `OrphanFromStart = FALSE` counts an orphan only after its step ran (the
@@ -145,7 +147,7 @@ Remove ==
   /\ \A r \in Readers \ orphaned : r \in ran
   /\ copy' = IF Holders = {} THEN "deleted"
              ELSE IF keepable THEN "kept"
-             ELSE IF RefuseUnkeepable /\ Holders \cap orphaned # {} THEN "refused"
+             ELSE IF RefuseUnkeepable /\ Holders \cap (orphaned \cup fwdFailed) # {} THEN "refused"
              \* An arm that cannot keep the copy deletes it under a failed
              \* reader: outside #8469 (the PR body's "Not changed").
              ELSE "deleted"
@@ -171,6 +173,10 @@ NoReaderOnDeletedCopy == copy = "deleted" => \A r \in orphaned : on[r] # "copy"
 
 \* Where the copy can be kept, no reader at all (a failed one too, #7736) is
 \* left on it deleted.
+\* A reader whose failed update may hold the copy's credential is never left
+\* on it deleted, keepable or not: the reversal refuses instead.
+NoLandedReaderOnDeletedCopy == copy = "deleted" => \A r \in fwdFailed : on[r] # "copy"
+
 NoReaderOnDeletedKeepable ==
   (copy = "deleted" /\ keepable) => \A r \in Readers : on[r] # "copy"
 

@@ -18,6 +18,7 @@ import {
   readsRegeneratingSecret,
 } from '../../../deployment/rollback-executor/regenerated-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { readsRotatedCredential } from '../../../deployment/rollback-executor/landed-credential-readers.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import {
   movesRecord,
@@ -73,6 +74,13 @@ export function remainingAfterFailedReplay(
     // Keep handled delete-first replacements while completed ops remain (re-run guard), and those
     // whose re-create moved an id (re-point rebuild).
     ...failedToReplay.filter((op) => keptAfterHandled(op, failedResult, completedOps.length > 0)),
+    // The rotation's step reads it to decide whether the new copy is held.
+    ...failedToReplay.filter(
+      (op) =>
+        !failedResult.remainingFailedOps.includes(op) &&
+        !keptAfterHandled(op, failedResult, completedOps.length > 0) &&
+        readsRotatedCredential(op, completedOps)
+    ),
   ];
 }
 

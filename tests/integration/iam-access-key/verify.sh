@@ -1272,6 +1272,9 @@ print_if_keyless "Phase 2f deploy" "${CMD_OUT}"
   { echo "FAIL: Phase 2f: the deploy with a 2049-character secret Description succeeded" >&2; exit 1; }
 grep -iE "CiSecret.*(fail|error)|(fail|error).*CiSecret" "${CMD_SHOWN}" >/dev/null ||
   { echo "FAIL: Phase 2f: no failure line names CiSecret" >&2; exit 1; }
+# The compare ran and proved a difference: its own line names both ids.
+grep -F "Rollback: CiSecret does not hold the new credential of CiKey (checked against its keyed MAC)" "${CMD_SHOWN}" >/dev/null ||
+  { echo "FAIL: Phase 2f: no line shows the rollback compared CiSecret against CiKey's MAC" >&2; exit 1; }
 # Neither keep reason may print: "already holds" is a false MAC match, "may
 # already hold" a read that failed (the GetSecretValue arm did not run).
 if grep -F "already hold" "${CMD_SHOWN}" >/dev/null; then
@@ -1296,7 +1299,11 @@ while IFS= read -r id; do
   (umask 077 && aws s3api get-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" \
     --version-id "${id}" "${NEEDLE_DIR}/journal-2f.json" >/dev/null) ||
     { echo "FAIL: Phase 2f: could not read version ${id} of the rollback journal" >&2; exit 1; }
-  macs=$(jq -r '[.. | objects | select(.logicalId? == "CiKey") | .newCredentialMacs? // empty | .SecretAccessKey? // empty] | .[]' \
+  # Only this phase's segment: CiKey rotated off the key before it, CiSecret's failed op reading it.
+  macs=$(jq -r --arg before "${KEY_ID_2F_BEFORE}" '[(.segments? // [.])[]?
+    | select(any(.failedOperations[]?; .logicalId == "CiSecret" and any(.credentialReads[]?; .producer == "CiKey")))
+    | .operations[]? | select(.logicalId == "CiKey" and .previousState?.physicalId? == $before)
+    | .newCredentialMacs?.SecretAccessKey? // empty] | .[]' \
     "${NEEDLE_DIR}/journal-2f.json") || { rm -f "${NEEDLE_DIR}/journal-2f.json"; exit 1; }
   rm -f "${NEEDLE_DIR}/journal-2f.json"
   [ -n "${macs}" ] || continue

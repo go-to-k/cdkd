@@ -152,13 +152,18 @@ things are outside its reach:
   copy, or leave the resource as it is with `--orphan`.
   A reader whose own update failed may still hold the new secret: AWS can
   apply an update and then report it failed, for example after a timeout. So
-  when the deploy creates the new copy, cdkd records a KMS keyed MAC of its
-  secret in the rollback journal, never the secret itself. The rollback reads
-  each failed reader's live value and compares its MAC. If they are equal,
-  or cdkd cannot tell (the value is read inside a longer string, cannot be
-  read, or KMS fails), it keeps the new copy. Only a proven difference lets
-  the rollback delete it. A Secrets Manager secret is read with
-  `secretsmanager:GetSecretValue`.
+  when the deploy creates the new copy and a template resource or Output reads
+  its secret, cdkd records a KMS keyed MAC of the secret in the rollback
+  journal, never the secret itself. The rollback reads each failed reader's
+  live value and compares its MAC. Only two values are read back verbatim and
+  compared: a Secrets Manager secret's `SecretString` (read with
+  `secretsmanager:GetSecretValue`) and an SSM `String` parameter's `Value`.
+  A difference must show on two reads. If the MACs are equal, or cdkd cannot
+  tell (any other property, the value is read inside a longer string or a
+  list, the reader's update may still be running, it cannot be read, or KMS
+  fails), it keeps the new copy. A nested stack's revert also keeps it when an
+  Output reads the secret, since the parent's reader is outside the child's
+  rollback.
 
 ### Resources with a `DeletionPolicy`
 

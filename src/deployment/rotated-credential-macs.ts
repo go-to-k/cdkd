@@ -1,14 +1,11 @@
 /**
- * A KMS keyed MAC of a rotated create-only credential (an access key's
- * `SecretAccessKey`), taken when the replacement's new copy is created and
- * journaled on its op. A rollback MACs a failed reader's live value to tell
- * whether that reader already holds the new copy's credential. Only the MAC
- * leaves this module: no value, hash or MAC reaches a log line or an error.
+ * A KMS keyed MAC of a rotated create-only credential, journaled on its op so a rollback can tell
+ * whether a failed reader holds the new copy's value. Only the MAC leaves this module.
  */
 import { timingSafeEqual } from 'node:crypto';
 import { createOnlyCredentialAttributesOf } from '../provisioning/create-only-credential-attributes.js';
 import type { ResourceState } from '../types/state.js';
-import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
+import { plaintextCreateOnlyCredentialsIn } from './secret-redaction/create-only-credential-copies.js';
 import {
   formatNoEchoMac,
   NoEchoValueMacs,
@@ -17,6 +14,7 @@ import {
 } from './noecho-value-macs.js';
 
 const CREDENTIAL_MAC_DOMAIN = 'cdkd-credential-mac/v1';
+const HMAC_SHA_256_BYTES = 32;
 
 export interface CredentialMacScope {
   stackName: string;
@@ -25,24 +23,28 @@ export interface CredentialMacScope {
   client?: () => NoEchoMacClient;
 }
 
-/** Binds a MAC to the one credential it was taken of: stack, logical id and the new copy's id. */
-function credentialMacBinding(
-  scope: CredentialMacScope,
-  logicalId: string,
-  physicalId: string
-): string {
-  return `${scope.stackName}\0${scope.region}\0${logicalId}\0${physicalId}`;
+/** The stack and region a MAC was taken under, journaled so the rollback re-binds exactly. */
+export interface CredentialMacBinding {
+  stackName: string;
+  region: string;
 }
 
+type MacOp = {
+  logicalId: string;
+  newCredentialMacs?: Record<string, string> | undefined;
+  newCredentialMacBinding?: CredentialMacBinding | undefined;
+};
+
 function credentialMacs(
-  scope: CredentialMacScope,
+  binding: CredentialMacBinding,
+  scope: Pick<CredentialMacScope, 'logger' | 'client'>,
   logicalId: string,
   physicalId: string,
   values: Record<string, unknown>
 ): NoEchoValueMacs {
   return new NoEchoValueMacs({
-    region: scope.region,
-    binding: () => credentialMacBinding(scope, logicalId, physicalId),
+    region: binding.region,
+    binding: () => JSON.stringify([binding.stackName, binding.region, logicalId, physicalId]),
     values,
     parameters: new Set(Object.keys(values)),
     logger: scope.logger,
@@ -56,10 +58,10 @@ const pending = new WeakMap<object, Promise<void>>();
 
 /**
  * Starts the MAC of `record`'s create-only credentials onto `op.newCredentialMacs`. Never rejects;
- * a failed MAC records nothing, which the rollback reads as unconfirmed (it keeps the new copy).
+ * a failed MAC records nothing, which the rollback reads as unconfirmed.
  */
 export function startRotatedCredentialMacs(
-  op: { logicalId: string; newCredentialMacs?: Record<string, string> | undefined },
+  op: MacOp,
   record: ResourceState | undefined,
   scope: CredentialMacScope
 ): void {
@@ -67,20 +69,23 @@ export function startRotatedCredentialMacs(
   if (record === undefined || attributes === undefined || typeof record.physicalId !== 'string') {
     return;
   }
+  const clear = plaintextCreateOnlyCredentialsIn(record);
   const values: Record<string, unknown> = {};
   for (const name of createOnlyCredentialAttributesOf(record.resourceType)) {
     const value = Object.hasOwn(attributes, name) ? attributes[name] : undefined;
-    if (typeof value === 'string' && value !== '' && !holdsMaskLeaf(value)) values[name] = value;
+    if (typeof value === 'string' && clear.has(value)) values[name] = value;
   }
   if (Object.keys(values).length === 0) return;
-  const physicalId = record.physicalId;
-  const done = credentialMacs(scope, op.logicalId, physicalId, values)
+  const binding: CredentialMacBinding = { stackName: scope.stackName, region: scope.region };
+  const done = credentialMacs(binding, scope, op.logicalId, record.physicalId, values)
     .macs({ createKey: true })
     .then((macs) => {
       if (macs === undefined) return;
       const recorded: Record<string, string> = {};
       for (const [name, mac] of macs) recorded[name] = formatNoEchoMac(mac);
-      if (Object.keys(recorded).length > 0) op.newCredentialMacs = recorded;
+      if (Object.keys(recorded).length === 0) return;
+      op.newCredentialMacs = recorded;
+      op.newCredentialMacBinding = binding;
     })
     .catch(() => undefined);
   pending.set(op, done);
@@ -93,25 +98,44 @@ export async function settleRotatedCredentialMacs(ops: readonly object[]): Promi
 
 export type CredentialMacMatch = 'equal' | 'differs' | 'unknown';
 
+function journaledBinding(value: unknown): CredentialMacBinding | undefined {
+  if (value === null || typeof value !== 'object') return undefined;
+  const { stackName, region } = value as Record<string, unknown>;
+  return typeof stackName === 'string' && typeof region === 'string'
+    ? { stackName, region }
+    : undefined;
+}
+
 /**
- * Whether `value` is the credential `recorded` was taken of. `unknown` for a missing or malformed
- * MAC, one under another KMS key, or any KMS failure.
+ * Whether `value` is the credential the op's journaled MAC was taken of. `unknown` for a missing
+ * or malformed MAC or binding, one under another KMS key, or any KMS failure.
  */
 export async function matchCredentialMac(
-  recorded: unknown,
+  op: {
+    logicalId: string;
+    physicalId: string;
+    newCredentialMacs?: unknown;
+    newCredentialMacBinding?: unknown;
+  },
+  attribute: string,
   value: string,
-  target: { logicalId: string; physicalId: string; attribute: string },
-  scope: CredentialMacScope
+  scope: Pick<CredentialMacScope, 'logger' | 'client'>
 ): Promise<CredentialMacMatch> {
+  const macs = op.newCredentialMacs;
+  const recorded =
+    macs !== null && typeof macs === 'object' && Object.hasOwn(macs, attribute)
+      ? (macs as Record<string, unknown>)[attribute]
+      : undefined;
   const before = parseNoEchoMac(recorded);
-  if (before === undefined) return 'unknown';
+  const binding = journaledBinding(op.newCredentialMacBinding);
+  if (before === undefined || binding === undefined || before.mac.length !== HMAC_SHA_256_BYTES) {
+    return 'unknown';
+  }
   const now = (
-    await credentialMacs(scope, target.logicalId, target.physicalId, {
-      [target.attribute]: value,
-    }).macs()
-  )?.get(target.attribute);
-  if (now === undefined || now.keyArn !== before.keyArn) return 'unknown';
-  return before.mac.length === now.mac.length && timingSafeEqual(before.mac, now.mac)
-    ? 'equal'
-    : 'differs';
+    await credentialMacs(binding, scope, op.logicalId, op.physicalId, { [attribute]: value }).macs()
+  )?.get(attribute);
+  if (now === undefined || now.keyArn !== before.keyArn || now.mac.length !== HMAC_SHA_256_BYTES) {
+    return 'unknown';
+  }
+  return timingSafeEqual(before.mac, now.mac) ? 'equal' : 'differs';
 }

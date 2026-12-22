@@ -53,7 +53,11 @@ import { journaledUpdatePolicy } from '../update-policy.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import { nameTakenCreateFields } from './name-taken-create.js';
 import { createOnlyCredentialAttributesOf } from '../../../provisioning/create-only-credential-attributes.js';
-import { credentialReadsField, templateReadsCredentialOf } from '../../credential-reads.js';
+import {
+  credentialReadsField,
+  outputsReadingCredentialOf,
+  templateReadsCredentialOf,
+} from '../../credential-reads.js';
 import { startRotatedCredentialMacs } from '../../rotated-credential-macs.js';
 
 export async function provisionCreateUpdateNode(
@@ -266,7 +270,9 @@ export async function provisionCreateUpdateNode(
       ...(!refused && {
         attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
       }),
-      ...(change.changeType === 'UPDATE' && !refused && credentialReadsField(template, logicalId)),
+      ...(change.changeType === 'UPDATE' &&
+        !refused &&
+        credentialReadsField(template, logicalId, { conditions, parameters: parameterValues })),
       ...(change.changeType === 'CREATE' &&
         nameTakenCreateFields({
           error: provisionError,
@@ -433,13 +439,16 @@ export async function provisionCreateUpdateNode(
   completedOperations.push(completedOp);
   // Only a rotation some reader of this template reads: its rollback may need to tell whether a
   // failed reader already holds the new credential.
+  const evaluation = { conditions, parameters: parameterValues };
   if (
     change.changeType === 'UPDATE' &&
     previousState !== undefined &&
     completedOp.physicalId !== previousState.physicalId &&
     createOnlyCredentialAttributesOf(change.resourceType).length > 0 &&
-    templateReadsCredentialOf(template, logicalId)
+    templateReadsCredentialOf(template, logicalId, evaluation)
   ) {
+    const outputReads = outputsReadingCredentialOf(template, logicalId, evaluation);
+    if (outputReads.length > 0) completedOp.newCredentialOutputReads = outputReads;
     startRotatedCredentialMacs(completedOp, newResources[logicalId], {
       stackName,
       region: engine.stackRegion,

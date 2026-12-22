@@ -28,6 +28,8 @@ export function inFlightOperationsAsFailed(
     | 'completedOperations'
     | 'failedOperations'
     | 'template'
+    | 'conditions'
+    | 'parameterValues'
   >,
   executors: readonly (DagExecutor<ResourceChange> | undefined)[]
 ): FailedOperation[] {
@@ -65,7 +67,10 @@ export function inFlightOperationsAsFailed(
         ...(attemptedProperties !== undefined && { attemptedProperties }),
         ...(change.changeType === 'UPDATE' &&
           attemptedProperties !== undefined &&
-          credentialReadsField(run.template, logicalId)),
+          credentialReadsField(run.template, logicalId, {
+            conditions: run.conditions,
+            parameters: run.parameterValues,
+          })),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
             oldDeletedBeforeCreate: true,

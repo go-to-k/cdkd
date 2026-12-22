@@ -126,6 +126,8 @@ export async function replayRollbackUnbound(
      * delete-first guard (`markDeleteFirstBlocked`). Absent counts none.
      */
     failedOperations?: readonly FailedOperation[] | undefined;
+    /** A failed UPDATE whose call or keys may still be moving: its live read proves nothing yet. */
+    failedUpdateUnsettled?: ((logicalId: string) => boolean) | undefined;
     /**
      * go-to-k/cdkd#5064: a new resource no record holds until its deferred
      * delete runs ({@link ReplayDeferral}): the caller keeps it in
@@ -274,8 +276,8 @@ export async function replayRollbackUnbound(
   const landedReaders = await landedCredentialReaders(
     operations,
     options.failedOperations,
-    stackName,
-    ctx
+    ctx,
+    options.failedUpdateUnsettled
   );
   // go-to-k/cdkd#6591: logical id -> addresses of each secret whose revert
   // regenerated its value in this replay.
