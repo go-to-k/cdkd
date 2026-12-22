@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import {
   refuseCreateAfterReadsBeforeDelete,
@@ -119,6 +120,7 @@ export async function recreateOldResource(
             recordedNoEchoLeaves: current.noEchoLeaves,
             recordedTypedPayloadLeaves: current.typedPayloadLeaves,
             recordedCustomResourceStackId: current.customResourceStackId,
+            ...owedDeleteContext(current),
             maskSecrets: mask,
           }
         )

@@ -1,3 +1,4 @@
+import { withoutReplicasIn } from './scalable-target-regions.js';
 import {
   DescribeTableCommand,
   DescribeTimeToLiveCommand,
@@ -43,7 +44,7 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
 import type { UpdatePhaseTableResult } from './update-table.js';
-import type { UpdatePhaseReplicasResult } from './update-replicas.js';
+import { sendNewIndexReads, type UpdatePhaseReplicasResult } from './update-replicas.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export async function updatePhaseIndexes(
@@ -72,6 +73,7 @@ export async function updatePhaseIndexes(
       | 'newBilling'
       | 'liveBillingMode'
       | 'liveIndexNames'
+      | 'unlisted'
       | 'liveWarmByIndexName'
       | 'vectorIndexPlan'
     > &
@@ -96,6 +98,7 @@ export async function updatePhaseIndexes(
     liveBillingMode,
     properties,
     liveIndexNames,
+    unlisted,
     warn,
     logicalId,
     physicalId,
@@ -391,10 +394,22 @@ export async function updatePhaseIndexes(
         `the live indexes' scalable targets. Existing targets are left untouched.`
     );
   }
+  const indexesReady =
+    !desiredGsiUnusable &&
+    (await sendNewIndexReads.call(this, {
+      properties,
+      physicalId,
+      logicalId,
+      maskSecrets,
+      currentRegion,
+      newBilling,
+      unlistedRegions: unlisted,
+      created: new Set(gsiDiff.added.flatMap((index) => index.IndexName ?? [])),
+    }));
   if (autoScalingMeaningfulForIndexes) {
     // A new GSI can still be CREATING while the table is ACTIVE; application-autoscaling rejects
     // targets on it.
-    if (gsiDiff.added.length > 0) {
+    if (gsiDiff.added.length > 0 && !indexesReady) {
       await this.waitForIndexesActive(physicalId, logicalId, { maskSecrets });
     }
     await this.reconcileAutoScalingTargets(
@@ -410,7 +425,7 @@ export async function updatePhaseIndexes(
     physicalId,
     logicalId,
     currentRegion,
-    properties,
+    withoutReplicasIn(unlisted, properties),
     previousProperties,
     addedReplicaRegions,
     replicaKeepOnRemoval,

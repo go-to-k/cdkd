@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
   refuseCreateAfterReadsBeforeDelete,
   refuseCreateBeforeDelete,
@@ -133,6 +134,7 @@ export async function replaceDeleteFirstAndRecreate(
           recordedNoEchoLeaves: currentResource.noEchoLeaves,
           recordedTypedPayloadLeaves: currentResource.typedPayloadLeaves,
           recordedCustomResourceStackId: currentResource.customResourceStackId,
+          ...owedDeleteContext(currentResource),
           ...(noEchoDeleteValues !== undefined && { noEchoDeleteValues }),
           maskSecrets: deleteMask,
         }

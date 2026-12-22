@@ -340,6 +340,8 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
       live: record('name-2', { ...NEW_PROPS, Secret: '***' }, {
         noEchoLeaves: leaves,
         typedPayloadLeaves: [['Count']],
+        unsettledProperties: ['Replicas'],
+        unsettledItems: { 'Replicas.ScalableTargets.eu-west-1.All': ['-'] },
       } as Partial<ResourceState>),
     });
     expect(events[0]).toBe('save Res ');
@@ -350,7 +352,11 @@ describe('rollback of a custom resource whose Update moved its id (#6120)', () =
       CR,
       expect.anything(),
       // go-to-k/cdkd#6309: the payload positions travel with them.
-      expect.objectContaining({ recordedNoEchoLeaves: leaves, recordedTypedPayloadLeaves: [['Count']] })
+      expect.objectContaining({
+        recordedNoEchoLeaves: leaves,
+        recordedTypedPayloadLeaves: [['Count']],
+        owedItems: new Map([['Replicas.ScalableTargets.eu-west-1.All', new Set(['-'])]]),
+      })
     );
   });
 

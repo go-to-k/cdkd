@@ -414,8 +414,12 @@ gates:
       - "src/provisioning/providers/dynamodb-globaltable/read.ts"
       - "src/provisioning/providers/dynamodb-globaltable/replica-index-capacity.ts"
       - "src/provisioning/providers/dynamodb-globaltable/gsi-diff.ts"
+      # replica-scaling/CdkdReplicaScaling.tla (#8889).
+      - "src/provisioning/providers/dynamodb-globaltable/scaling-leftovers.ts"
       - "src/provisioning/providers/ec2-vpc-endpoint-provider.ts"
       - "src/provisioning/providers/ec2/lambda-eni-cleanup.ts"
+      - "src/provisioning/cloud-control/sg-default-egress.ts"
+      - "src/provisioning/sg-egress-holders.ts"
       - "src/provisioning/providers/ec2/security-group.ts"
       - "src/provisioning/providers/ec2-vpc-endpoint/private-dns-restore.ts"
       - "src/provisioning/providers/ecs/cluster-rollback-restore.ts"

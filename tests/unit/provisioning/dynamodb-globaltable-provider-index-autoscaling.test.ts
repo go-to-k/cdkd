@@ -964,7 +964,7 @@ describe('DynamoDBGlobalTable per-index auto-scaling (issue #1419)', () => {
       ]);
     });
 
-    it('takes index names from the live DescribeTable, not from the (possibly stale) template', async () => {
+    it('takes index names from the live DescribeTable, and a declared index AWS no longer lists', async () => {
       describeOnceThenGone({
         TableName: TABLE_NAME,
         TableArn: TABLE_ARN,
@@ -977,7 +977,7 @@ describe('DynamoDBGlobalTable per-index auto-scaling (issue #1419)', () => {
 
       const ids = deregistered().map(([resourceId]) => resourceId);
       expect(ids).toContain(`table/${TABLE_NAME}/index/live-only-index`);
-      expect(ids).not.toContain(`table/${TABLE_NAME}/index/gsi1`);
+      expect(ids).toContain(`table/${TABLE_NAME}/index/gsi1`);
     });
   });
 });

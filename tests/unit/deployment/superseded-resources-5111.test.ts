@@ -327,6 +327,8 @@ describe('a replaced resource whose delete is refused in use stays recorded (#51
         ...record(OLD_TG, TG, { Port: 8080 }),
         attributes: { TargetGroupFullName: 'old-tg' },
         acceptedCreateOnlyDrops: ['Protocol'],
+        unsettledProperties: ['Replicas'],
+        unsettledItems: { 'Replicas.ScalableTargets.eu-west-1.All': ['-'] },
         typedPayloadLeaves: [['Port']],
       },
     };
@@ -357,6 +359,7 @@ describe('a replaced resource whose delete is refused in use stays recorded (#51
     expect(vi.mocked(provider.delete).mock.calls[0]![4]).toMatchObject({
       recordedAttributes: { TargetGroupFullName: 'old-tg' },
       recordedCreateOnlyDrops: ['Protocol'],
+      owedItems: new Map([['Replicas.ScalableTargets.eu-west-1.All', new Set(['-'])]]),
       // go-to-k/cdkd#6309.
       recordedTypedPayloadLeaves: [['Port']],
     });
