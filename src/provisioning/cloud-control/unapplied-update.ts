@@ -231,8 +231,11 @@ export function showsDesired(desired: unknown, live: unknown): boolean {
 /** AWS's own `aws:` tags stay on a resource whatever tags the template sends. */
 function withoutSystemTags(desired: unknown, live: unknown): unknown {
   if (!Array.isArray(desired) || !Array.isArray(live)) return live;
+  // Only a key/value pair is a tag: an S3 document entry has a `Key` as well.
   const systemKey = (entry: unknown): boolean =>
-    isObject(entry) && typeof entry['Key'] === 'string' && entry['Key'].startsWith('aws:');
+    isObject(entry) &&
+    ['Value', 'value', 'TagValue'].some((name) => Object.hasOwn(entry, name)) &&
+    ['Key', 'key', 'TagKey'].some((name) => String(entry[name]).startsWith('aws:'));
   return desired.some(systemKey) ? live : live.filter((entry) => !systemKey(entry));
 }
 

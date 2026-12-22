@@ -23,8 +23,8 @@ export interface CcReadModelRow {
   readonly evidence: string;
   readonly apply: (input: RowInput) => JsonPatchOp[];
   readonly namedIn?: (refusal: string) => string[];
-  /** The top-level key whose change the row acts on; absent when any update needs it. */
-  readonly on?: string;
+  /** Whether the row acts on this update, so that it must not go out without the live model. */
+  readonly needsModel: (input: Omit<RowInput, 'live' | 'named'>) => boolean;
 }
 
 const touches = (patch: readonly JsonPatchOp[], key: string): boolean =>
@@ -42,11 +42,13 @@ const isSet = (value: unknown): boolean => value !== undefined && value !== null
 function derivedFrom(driver: string, member: readonly string[]): CcReadModelRow['apply'] {
   return ({ patch, desired, live }) => {
     if (!touches(patch, driver) || reaches(patch, member)) return [...patch];
-    if (isDeepStrictEqual(desired[driver], live[driver])) return [...patch];
     const path = toPointer(member);
     const declared = valueAtIndexed(desired, member);
     const held = valueAtIndexed(live, member);
-    if (!isSet(declared)) return isSet(held) ? [...patch, { op: 'remove', path }] : [...patch];
+    if (!isSet(declared)) {
+      const moves = !isDeepStrictEqual(desired[driver], live[driver]);
+      return moves && isSet(held) ? [...patch, { op: 'remove', path }] : [...patch];
+    }
     if (isDeepStrictEqual(declared, held)) return [...patch];
     const parent = valueAtIndexed(live, member.slice(0, -1));
     return isPlainObject(parent) ? [...patch, { op: 'add', path, value: declared }] : [...patch];
@@ -85,11 +87,13 @@ function wholeAttributeList(key: string): CcReadModelRow['apply'] {
   };
 }
 
+const extended = (bag: Readonly<Json>, via: string): boolean =>
+  Array.isArray(bag[via]) && bag[via].length > 0;
+
 /** The read model mixes definitions inherited through `via` into the type's own maps. */
 function withoutInherited(via: string, maps: readonly string[]): CcReadModelRow['apply'] {
-  const extended = (bag: Readonly<Json>): boolean => Array.isArray(bag[via]) && bag[via].length > 0;
   return ({ patch, desired, live }) => {
-    if (!extended(live) && !extended(desired)) return [...patch];
+    if (!extended(live, via) && !extended(desired, via)) return [...patch];
     let out = [...patch];
     for (const key of maps) {
       const held = live[key];
@@ -127,7 +131,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         'MCP removed: with the read-back hook port the update keeps 8000, without it AWS derives 8080 as CloudFormation does',
-      on: 'ProtocolConfiguration',
+      needsModel: ({ patch }) => touches(patch, 'ProtocolConfiguration'),
       apply: derivedFrom('ProtocolConfiguration', [
         'HooksConfiguration',
         'Build',
@@ -143,7 +147,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         'VPC endpoint to network interface: "The request must contain exactly one of gatewayId, ..."; with the read-back GatewayId removed the route moves',
-      on: 'VpcEndpointId',
+      needsModel: ({ patch }) => touches(patch, 'VpcEndpointId'),
       apply: routeTargetAlias(),
     },
   ],
@@ -152,7 +156,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         'Version changed or removed: "Requested release version 1.35.11-20261216 is not valid for kubernetes version 1.36"; without the read-back ReleaseVersion EKS moves both',
-      on: 'Version',
+      needsModel: ({ patch }) => touches(patch, 'Version'),
       apply: derivedFrom('Version', ['ReleaseVersion']),
     },
   ],
@@ -161,7 +165,7 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         '"Cannot remove proxy attribute(s) [waf.web_acl_arn] because the service does not expose a default value"; the list without only the dropped key resets that key',
-      on: 'Attributes',
+      needsModel: ({ patch }) => touches(patch, 'Attributes'),
       apply: wholeAttributeList('Attributes'),
       namedIn: (refusal) =>
         [...refusal.matchAll(/Cannot remove proxy attribute\(s\) \[([^\]]+)\]/g)].flatMap((m) =>
@@ -174,6 +178,8 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     {
       evidence:
         '"Child component type cannot override parent property definition type", or, with only the property definitions left out, "propertyDefinitions do not contain propertyName" for an inherited group; without any inherited entry the update applies',
+      needsModel: ({ desired, previous }) =>
+        extended(desired, 'ExtendsFrom') || extended(previous, 'ExtendsFrom'),
       apply: withoutInherited('ExtendsFrom', [
         'CompositeComponentTypes',
         'Functions',
@@ -192,9 +198,14 @@ export function namedByCcReadModelRow(resourceType: string, refusal: string): st
   return CC_READ_MODEL_ROWS.get(resourceType)?.namedIn?.(refusal) ?? [];
 }
 
-export function ccReadModelRowActsOn(resourceType: string, patch: readonly JsonPatchOp[]): boolean {
+export function ccReadModelRowNeedsModel(
+  resourceType: string,
+  patch: readonly JsonPatchOp[],
+  desired: Readonly<Json>,
+  previous: Readonly<Json>
+): boolean {
   const row = CC_READ_MODEL_ROWS.get(resourceType);
-  return row !== undefined && (row.on === undefined || touches(patch, row.on));
+  return row !== undefined && row.needsModel({ patch, desired, previous });
 }
 
 export function withCcReadModelRow(

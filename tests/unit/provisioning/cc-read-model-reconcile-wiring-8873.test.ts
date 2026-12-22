@@ -21,6 +21,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearRemovableMembersCache } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import { clearReadModelSchemaCache } from '../../../src/provisioning/cc-read-model-refusals.js';
+import { isRefusedBeforeSend } from '../../../src/provisioning/cloud-control/update-live-read.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
@@ -185,6 +186,25 @@ describe('CloudControlProvider.update corrects the read model after a refusal', 
     const text = `${(error as Error).message} ${((error as Error).cause as Error)?.message}`;
     expect(text).toContain('tag quota exceeded');
     expect(text).toContain(tags);
+  });
+
+  it('an unreadable model stops a node group upgrade before the send, naming the resource', async () => {
+    model = { Id: 'r-1', Version: '1.35' };
+    refusals = [];
+    const answer = mockCloudControlSend.getMockImplementation()!;
+    mockCloudControlSend.mockImplementation((cmd: unknown) =>
+      (cmd as Command).constructor.name === 'GetResourceCommand'
+        ? Promise.reject(new Error('denied'))
+        : (answer(cmd) as Promise<unknown>)
+    );
+    const error = await update(
+      { Version: '1.36' },
+      { Version: '1.35' },
+      'AWS::EKS::Nodegroup'
+    ).catch((e: unknown) => e);
+    expect(patches()).toEqual([]);
+    expect((error as { logicalId?: string }).logicalId).toBe('R');
+    expect(isRefusedBeforeSend(error)).toBe(true);
   });
 
   it('an accepted update costs one patch and no more reads than before', async () => {

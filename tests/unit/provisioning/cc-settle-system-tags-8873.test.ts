@@ -10,4 +10,9 @@ describe('showsDesired and the aws: tags AWS keeps', () => {
     expect(showsDesired([own], [{ ...own, Value: 'old' }, system])).toBe(false);
     expect(showsDesired([own], [own, { Key: 'stale', Value: 'x' }, system])).toBe(false);
   });
+
+  it('does not take an S3 object entry for a tag', () => {
+    const document = (Key: string) => ({ BucketName: 'b', Key });
+    expect(showsDesired([document('a')], [document('a'), document('aws:old')])).toBe(false);
+  });
 });

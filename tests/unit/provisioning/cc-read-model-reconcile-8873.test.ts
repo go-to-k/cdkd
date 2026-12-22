@@ -16,7 +16,10 @@ import {
   readModelSchemaOf,
   unsetMembersNamedIn,
 } from '../../../src/provisioning/cc-read-model-refusals.js';
-import { readModelReconcilingSend } from '../../../src/provisioning/cloud-control/read-model-reconcile.js';
+import {
+  firstRefusalBehind,
+  readModelReconcilingSend,
+} from '../../../src/provisioning/cloud-control/read-model-reconcile.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 
 type Bag = Record<string, unknown>;
@@ -192,12 +195,39 @@ describe('an unset member the read model spells empty', () => {
     expect(sent[1]).toEqual([DESCRIBE, { op: 'remove', path: '/A' }]);
   });
 
+  it('goes with the parent when several refused members were all it held', async () => {
+    const { sent } = await drive({
+      schema: { properties: { A: {} } },
+      live: { A: { B: {}, C: {} } },
+      patch: [DESCRIBE],
+      errors: [
+        validation(
+          'Model validation failed (#/A/B: required key [X] not found\n#/A/C: required key [X] not found)'
+        ),
+      ],
+    });
+    expect(sent[1]).toEqual([DESCRIBE, { op: 'remove', path: '/A' }]);
+  });
+
   it('leaves a lone empty value to its own retry, and a root key to the absent-key one', () => {
     expect(
       unsetMembersNamedIn('Model validation failed (#/A: expected minLength: 1, actual: 0)')
     ).toEqual([]);
     expect(unsetMembersNamedIn('Model validation failed (#: required key [A] not found)')).toEqual([]);
     expect(unsetMembersNamedIn('(#/A/0/B: required key [C] not found)')).toEqual([]);
+  });
+
+  it('keeps the first refusal behind every later error of the same update', async () => {
+    const owner = {};
+    const args = { schema: REVIEW_SCHEMA, live, patch: [DESCRIBE], owner };
+    await drive({ ...args, errors: [validation(INCOMPLETE), validation('ExtraConfig is invalid')] });
+    const third = validation('third');
+    await drive({ ...args, errors: [third] });
+    expect(firstRefusalBehind(third)).toBe(INCOMPLETE);
+    await drive(args);
+    const later = validation('later');
+    await drive({ ...args, errors: [later] });
+    expect(firstRefusalBehind(later)).toBeUndefined();
   });
 
   it('propagates the refusal of the corrected send, and never repeats the same patch', async () => {
@@ -306,48 +336,42 @@ describe('measured rows act on the first send', () => {
     ['beside an unchanged Version', { Version: '1.35' }, [DESCRIBE], nodes],
     ['when AWS already runs the Version', { Version: '1.36' }, [upgrade], { ...nodes, Version: '1.36' }],
     ['when AWS reads none back', { Version: '1.36' }, [upgrade], { Version: '1.35' }],
-    ['when the model cannot be read', { Version: '1.36' }, [upgrade], undefined],
   ])('EKS node group: ReleaseVersion is sent as it is %s', async (_label, desired, patch, live) => {
     const { sent } = await drive({ type: NODES, live, desired, patch: patch as JsonPatchOp[] });
     expect(sent).toEqual([patch]);
   });
 
-  it('EKS node group: a declared release the patch omits is sent as declared', async () => {
-    const desired = { Version: '1.36', ReleaseVersion: '1.36.7-20261216' };
-    const { sent } = await drive({ type: NODES, live: nodes, desired, patch: [upgrade] });
-    expect(sent).toEqual([
-      [upgrade, { op: 'add', path: '/ReleaseVersion', value: '1.36.7-20261216' }],
-    ]);
-  });
+  it.each(['1.35', '1.36'])(
+    'EKS node group at %s: a declared release the patch omits is sent as declared',
+    async (Version) => {
+      const { sent } = await drive({
+        type: NODES,
+        live: { ...nodes, Version },
+        desired: { Version: '1.36', ReleaseVersion: '1.36.7-20261216' },
+        patch: [upgrade],
+      });
+      expect(sent).toEqual([
+        [upgrade, { op: 'add', path: '/ReleaseVersion', value: '1.36.7-20261216' }],
+      ]);
+    }
+  );
 
-  it('warns when AWS accepts the update but the model a row needs could not be read', async () => {
-    await drive({ type: NODES, live: undefined, patch: [DESCRIBE] });
-    expect(getLogger().warn).not.toHaveBeenCalled();
-    await drive({ type: NODES, live: undefined, patch: [upgrade] });
-    expect(getLogger().warn).toHaveBeenCalledTimes(1);
-  });
-
-  it('EKS node group: a model that could not be read is read again after the refusal', async () => {
-    const sent: JsonPatchOp[][] = [];
-    const reads = vi
-      .fn<() => Promise<Bag | undefined>>()
-      .mockResolvedValueOnce(undefined)
-      .mockResolvedValue(nodes);
-    const send = readModelReconcilingSend({
-      resourceType: NODES,
-      desired: { Version: '1.36' },
-      previous: { Version: '1.35' },
-      readLiveModel: reads,
-      owner: {},
-      send: (patch) => {
-        sent.push([...patch]);
-        return sent.length === 1
-          ? Promise.reject(failed('Requested release version is not valid'))
-          : Promise.resolve('done');
-      },
+  it('sends nothing when the model a row needs cannot be read, and the rest as it is', async () => {
+    const blind = await drive({ type: NODES, live: undefined, patch: [upgrade] });
+    expect(blind.sent).toEqual([]);
+    expect((blind.outcome as Error).message).toContain('nothing was sent');
+    const other = await drive({ type: NODES, live: undefined, patch: [DESCRIBE] });
+    expect(other.sent).toEqual([[DESCRIBE]]);
+    const TWIN = 'AWS::IoTTwinMaker::ComponentType';
+    const plain = await drive({ type: TWIN, live: undefined, patch: [DESCRIBE] });
+    expect(plain.sent).toEqual([[DESCRIBE]]);
+    const child = await drive({
+      type: TWIN,
+      live: undefined,
+      previous: { ExtendsFrom: ['parent'] },
+      patch: [DESCRIBE],
     });
-    await expect(send([upgrade])).resolves.toBe('done');
-    expect(sent).toEqual([[upgrade], [upgrade, dropRelease]]);
+    expect(child.sent).toEqual([]);
   });
 
   it('AgentCore runtime: the hook port AWS derived goes with a changed protocol', async () => {

@@ -46,12 +46,18 @@ const SCHEMA: Bag = {
       type: 'object',
       properties: {
         Status: { type: 'string' },
-        Action: { type: 'object', properties: { Block: { type: 'object' } } },
+        Action: {
+          oneOf: [
+            { properties: { Count: { type: 'object', additionalProperties: false } } },
+            { properties: { Block: { type: 'object', additionalProperties: false } } },
+          ],
+        },
       },
     },
   },
   definitions: {
-    Edi: { type: 'object', properties: { X12: { type: 'object', properties: { Common: COMMON } } } },
+    // The registry spells this union without `properties` of its own.
+    Edi: { type: 'object', oneOf: [{ required: ['X12'], properties: { X12: { type: 'object', properties: { Common: COMMON } } } }] },
   },
 };
 const refused = (text = 'componentSeparator is required', ccErrorCode = 'InvalidRequest'): Error =>

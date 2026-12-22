@@ -23,28 +23,32 @@ export interface ReadModelSchema {
   readonly tagKey: string | undefined;
 }
 
-function schemaNodeAt(root: Json, at: readonly string[]): Json | undefined {
+/** Every schema node `at` can resolve to: a union's members sit in its branches. */
+function schemaNodesAt(root: Json, at: readonly string[]): Json[] {
   const definitions = isPlainObject(root['definitions']) ? root['definitions'] : {};
-  const resolved = (node: unknown): Json | undefined => {
-    for (let hops = 0; hops < 32 && isPlainObject(node); hops++) {
-      const ref = node['$ref'];
-      if (typeof ref !== 'string' || !ref.startsWith('#/definitions/')) return node;
-      node = definitions[ref.slice('#/definitions/'.length)];
+  const expand = (node: unknown, hops = 0): Json[] => {
+    if (!isPlainObject(node) || hops > 32) return [];
+    const ref = node['$ref'];
+    if (typeof ref === 'string') {
+      const name = ref.startsWith('#/definitions/') ? ref.slice('#/definitions/'.length) : '';
+      return expand(definitions[name], hops + 1);
     }
-    return undefined;
+    const branches = ['oneOf', 'anyOf', 'allOf'].flatMap((key) =>
+      Array.isArray(node[key]) ? (node[key] as unknown[]) : []
+    );
+    return [node, ...branches.flatMap((branch) => expand(branch, hops + 1))];
   };
-  let node: Json | undefined = root;
+  let nodes = expand(root);
   for (const token of at) {
-    if (node === undefined) return undefined;
-    if (/^\d+$/.test(token) && node['items'] !== undefined) {
-      node = resolved(node['items']);
-      continue;
-    }
-    const properties: unknown = node['properties'];
-    if (!isPlainObject(properties) || !Object.hasOwn(properties, token)) return undefined;
-    node = resolved(properties[token]);
+    nodes = nodes.flatMap((node) => {
+      const properties = node['properties'];
+      if (isPlainObject(properties) && Object.hasOwn(properties, token)) {
+        return expand(properties[token]);
+      }
+      return /^\d+$/.test(token) ? expand(node['items']) : [];
+    });
   }
-  return node;
+  return nodes;
 }
 
 export function readModelSchemaOf(resourceType: string, schema: unknown): ReadModelSchema {
@@ -62,10 +66,10 @@ export function readModelSchemaOf(resourceType: string, schema: unknown): ReadMo
     .concat(immutable.map((path) => [...path]));
   return {
     removable: schemaMemberGuard(schema, immutable),
-    hasMembers: (at) => {
-      const properties = schemaNodeAt(root, at)?.['properties'];
-      return isPlainObject(properties) && Object.keys(properties).length > 0;
-    },
+    hasMembers: (at) =>
+      schemaNodesAt(root, at).some(
+        ({ properties }) => isPlainObject(properties) && Object.keys(properties).length > 0
+      ),
     fixed: (at) => guarded.some((path) => schemaPathOverlaps(path, at)),
     tagKey: named ?? (Object.hasOwn(properties, 'Tags') ? 'Tags' : undefined),
   };
@@ -138,27 +142,30 @@ export function undeclaredUnsetRemovals(
   const sent = appliedModel(live, patch);
   if (sent === undefined) return [];
   const opPaths = patch.map((op) => parsePointer(op.path)!);
-  // Removing a sole member would leave its holder `{}`, itself a value to some services.
-  const outermost = (member: readonly string[]): readonly string[] => {
-    const parent = member.slice(0, -1);
-    if (parent.length === 0 || fixed(parent)) return member;
+  const gone = new Map(
+    members
+      .filter(
+        (at) =>
+          isUnset(valueAtIndexed(sent, at)) &&
+          valueAtIndexed(desired, at) === undefined &&
+          !opPaths.some((op) => isPrefix(op, at) || isPrefix(at, op)) &&
+          !fixed(at)
+      )
+      .map((at) => [toPointer(at), at])
+  );
+  // A holder left with no member would go out as `{}`, itself a value to some services.
+  for (const [path, at] of gone) {
+    const parent = at.slice(0, -1);
     const holder = valueAtIndexed(sent, parent);
-    const sole = isPlainObject(holder) && Object.keys(holder).length === 1;
-    return sole && valueAtIndexed(desired, parent) === undefined ? outermost(parent) : member;
-  };
-  return members
-    .filter(
-      (at) =>
-        isUnset(valueAtIndexed(sent, at)) &&
-        valueAtIndexed(desired, at) === undefined &&
-        !opPaths.some((op) => isPrefix(op, at) || isPrefix(at, op)) &&
-        !fixed(at)
-    )
-    .map((at) => outermost(at))
-    .filter((at) => !opPaths.some((op) => isPrefix(at, op)))
-    .map((at) => toPointer(at))
-    .filter((path, i, all) => all.indexOf(path) === i)
-    .map((path) => ({ op: 'remove', path }));
+    if (parent.length === 0 || !isPlainObject(holder) || fixed(parent)) continue;
+    if (valueAtIndexed(desired, parent) !== undefined) continue;
+    const children = Object.keys(holder).map((key) => toPointer([...parent, key]));
+    if (!children.includes(path) || !children.every((child) => gone.has(child))) continue;
+    if (opPaths.some((op) => isPrefix(parent, op))) continue;
+    children.forEach((child) => gone.delete(child));
+    gone.set(toPointer(parent), parent);
+  }
+  return [...gone.keys()].map((path) => ({ op: 'remove', path }));
 }
 
 /** Cloud Control's answer to a patch whose tag change drops an `aws:` tag the resource holds. */

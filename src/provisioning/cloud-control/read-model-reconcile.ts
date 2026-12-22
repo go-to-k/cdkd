@@ -2,7 +2,7 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import { refusalText } from '../cc-up-front-removal-fallback.js';
 import { isContentRefusalCode } from '../cc-named-member-retry.js';
 import {
-  ccReadModelRowActsOn,
+  ccReadModelRowNeedsModel,
   hasCcReadModelRow,
   namedByCcReadModelRow,
   withCcReadModelRow,
@@ -15,6 +15,7 @@ import {
   withSystemTagsCarried,
   type ReadModelSchema,
 } from '../cc-read-model-refusals.js';
+import { refusedBeforeSend } from './update-live-read.js';
 import { displayIdent, safeMsg } from '../../utils/display-safe.js';
 import { getLogger } from '../../utils/logger.js';
 
@@ -25,6 +26,8 @@ interface Learned {
   systemTags: boolean;
   unset: string[][];
   rowNames: Set<string>;
+  /** The first refusal answered since the last accepted send. */
+  first?: string | undefined;
 }
 
 const learnedBy = new WeakMap<object, Learned>();
@@ -66,8 +69,6 @@ export function readModelReconcilingSend<T>(args: {
   const lookup = args.schema ?? readModelSchema;
   const log = getLogger().child('ReadModelReconcile');
 
-  // A row that had no model to act on gets a second chance once AWS has refused the bare patch.
-  let rowWithoutModel = false;
   const corrected = async (patch: readonly JsonPatchOp[]): Promise<JsonPatchOp[]> => {
     const refused = learned.systemTags || learned.unset.length > 0;
     if (!refused && !hasCcReadModelRow(resourceType)) return [...patch];
@@ -77,8 +78,17 @@ export function readModelReconcilingSend<T>(args: {
     } catch {
       live = undefined;
     }
-    rowWithoutModel = live === undefined && hasCcReadModelRow(resourceType);
-    if (live === undefined) return [...patch];
+    if (live === undefined) {
+      if (!ccReadModelRowNeedsModel(resourceType, patch, desired, previous)) return [...patch];
+      throw refusedBeforeSend(
+        new Error(
+          safeMsg`cdkd could not read the current ${resourceType} from Cloud Control, and this ` +
+            `update needs it to leave out values AWS derived from the old template, so nothing ` +
+            `was sent to Cloud Control. Check the cloudformation:GetResource permission, then ` +
+            `re-run the deploy (go-to-k/cdkd#8873).`
+        )
+      );
+    }
     let out = withCcReadModelRow(resourceType, patch, desired, previous, live, learned.rowNames);
     if (!refused) return out;
     const schema = await lookup(resourceType);
@@ -92,7 +102,7 @@ export function readModelReconcilingSend<T>(args: {
     const text = refusalText(error);
     if (text === undefined) return false;
     if (!isContentRefusalCode((error as { ccErrorCode?: unknown }).ccErrorCode)) return false;
-    let news = rowWithoutModel;
+    let news = false;
     for (const name of namedByCcReadModelRow(resourceType, text)) {
       news ||= !learned.rowNames.has(name);
       learned.rowNames.add(name);
@@ -108,30 +118,23 @@ export function readModelReconcilingSend<T>(args: {
 
   return async (patch) => {
     let out = await corrected(patch);
-    let first: string | undefined;
     const propagate = (error: unknown): never => {
-      if (first !== undefined && typeof error === 'object' && error !== null) {
-        firstRefusals.set(error, first);
+      if (learned.first !== undefined && typeof error === 'object' && error !== null) {
+        firstRefusals.set(error, learned.first);
       }
       throw error;
     };
     for (;;) {
       try {
         const result = await send(out);
-        if (rowWithoutModel && ccReadModelRowActsOn(resourceType, patch)) {
-          log.warn(
-            safeMsg`${resourceType}: cdkd could not read the current resource, so the update kept ` +
-              `values AWS derived from the old template. Check the resource and the ` +
-              `cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8873).`
-          );
-        }
+        learned.first = undefined;
         return result;
       } catch (error) {
         if (!learnFrom(error)) return propagate(error);
-        const next = await corrected(patch);
+        const next = await corrected(patch).catch(() => out);
         if (JSON.stringify(next) === JSON.stringify(out)) return propagate(error);
         out = next;
-        first ??= refusalText(error);
+        learned.first ??= refusalText(error);
         log.debug(
           safeMsg`${resourceType}: the update was refused over what Cloud Control's read model ` +
             `holds beyond the template; re-sending it with corrected ` +

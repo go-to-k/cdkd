@@ -23,7 +23,17 @@ const warnedKeys = new WeakMap<object, Set<string>>();
  * made, not a failed update (the first send applied).
  */
 export function isRefusedBeforeSend(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && refusedBeforeSendErrors.has(error);
+  if (typeof error !== 'object' || error === null) return false;
+  const { cause } = error as { cause?: unknown };
+  return (
+    refusedBeforeSendErrors.has(error) ||
+    (typeof cause === 'object' && cause !== null && refusedBeforeSendErrors.has(cause))
+  );
+}
+
+export function refusedBeforeSend<E extends object>(error: E): E {
+  refusedBeforeSendErrors.add(error);
+  return error;
 }
 
 export interface UpdateLiveModel {
