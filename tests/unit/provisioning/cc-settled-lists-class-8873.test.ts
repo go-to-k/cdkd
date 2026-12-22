@@ -112,6 +112,8 @@ describe('the aws: tags AWS keeps beside the sent ones (go-to-k/cdkd#8873)', () 
       if (!(await settles(type, name, [tag], [tag, system]))) wrong.push(`${type} ${name}`);
       const stale = [tag, entry('stale', 'x'), system];
       if (await settles(type, name, [tag], stale)) wrong.push(`${type} ${name} stale`);
+      const other = [{ ...tag, PropagateAtLaunch: false }, system];
+      if (await settles(type, name, [tag], other)) wrong.push(`${type} ${name} member`);
     }
     expect(wrong).toEqual([]);
     expect(seen).toBeGreaterThan(1000);

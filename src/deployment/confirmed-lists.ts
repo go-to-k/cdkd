@@ -14,7 +14,11 @@ export function namesToConfirm(
   return new Set([...(names ?? [])].filter((name) => !confirmed.includes(name)));
 }
 
-/** For a replay: the unsettled names both records spell the same. Two masks can hide two values. */
+/**
+ * For a replay: the unsettled names whose value both sides share. Pass the resolved bags: the current
+ * record can still hold in memory what the restored one spells as a reference. Two masks can hide two
+ * values.
+ */
 export function unmovedInReplay(
   names: ReadonlySet<string> | undefined,
   from: Bag | undefined,

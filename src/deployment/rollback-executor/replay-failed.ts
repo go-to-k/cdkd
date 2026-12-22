@@ -634,11 +634,7 @@ export async function replayFailedOperationsUnbound(
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
                   ...converge,
-                  ...unmovedInReplay(
-                    converge.unsettledProperties,
-                    attemptedBag ?? current.properties,
-                    prev.properties
-                  ),
+                  ...unmovedInReplay(converge.unsettledProperties, attemptedProps, desiredProps),
                   unsettledRecordedValues: recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined), // prettier-ignore
                   ...(fromRecord && { unsettledForwardValues: op.attemptedProperties }),
                   typedPayloadLeaves: prev.typedPayloadLeaves,

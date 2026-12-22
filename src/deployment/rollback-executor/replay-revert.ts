@@ -556,7 +556,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           // What either record names unsettled is converged against AWS, since the record built
           // below clears it.
           ...converge,
-          ...unmovedInReplay(converge.unsettledProperties, current.properties, restored.properties),
+          ...unmovedInReplay(converge.unsettledProperties, currentProps, desiredProps),
           unsettledRecordedValues: recordedUnsettledValues(current.properties, converge.unsettledProperties, current.awsReadRecordedKeys), // prettier-ignore
           unsettledForwardValues: op.forwardUnsettledValues,
           typedPayloadLeaves: restored.typedPayloadLeaves,
