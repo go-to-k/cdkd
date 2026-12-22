@@ -89,7 +89,6 @@ AWS::Braket::SpendingLimit Tags TimePeriod
 AWS::Budgets::Budget Budget
 AWS::Budgets::BudgetsAction ApprovalModel
 AWS::CertificateManager::AcmeDomainValidation Tags
-AWS::CertificateManager::AcmeEndpoint Contact Tags
 AWS::CertificateManager::Certificate CertificateTransparencyLoggingPreference Tags
 AWS::Chatbot::MicrosoftTeamsChannelConfiguration CustomizationResourceArns GuardrailPolicies LoggingLevel SnsTopicArns Tags TeamsChannelName UserRoleRequired
 AWS::Chatbot::SlackChannelConfiguration CustomizationResourceArns GuardrailPolicies LoggingLevel SnsTopicArns Tags UserRoleRequired
@@ -163,7 +162,6 @@ AWS::ConnectCampaignsV2::Campaign ChannelSubtypeConfig ConnectCampaignFlowArn En
 AWS::ControlTower::EnabledBaseline Parameters Tags
 AWS::ControlTower::EnabledControl Parameters Tags
 AWS::ControlTower::LandingZone RemediationTypes Tags
-AWS::CredentialBroker::CredentialProvider Tags
 AWS::CredentialBroker::CredentialProviderPool IdentityCenterConfiguration
 AWS::CustomerProfiles::DomainObjectType Description EncryptionKey Tags
 AWS::CustomerProfiles::Integration EventTriggerNames ObjectTypeNames Scope
@@ -613,7 +611,6 @@ AWS::S3Outposts::Bucket LifecycleConfiguration Tags
 AWS::S3Outposts::Endpoint FailedReason
 AWS::S3Tables::StorageLens AwsOrg
 AWS::S3Vectors::Index MetadataConfiguration
-AWS::SCN::Dataset Description Tags
 AWS::SCN::Instance Tags
 AWS::SDB::Domain Description
 AWS::SES::ConfigurationSet TrackingOptions

@@ -192,6 +192,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ['AWS::CUR::ReportDefinition', { AdditionalArtifacts: RESET_14, Tags: RESET_14 }],
   ['AWS::Cases::Case', { Tags: RESET_14 }],
   ['AWS::Cases::RelatedItem', { Tags: RESET_14 }],
+  [
+    'AWS::CertificateManager::AcmeEndpoint',
+    { Contact: { ...KEPT_14, evidence: '#8934' }, Tags: { ...RESET_14, evidence: '#8934' } },
+  ],
   ['AWS::CertificateManager::AcmeExternalAccountBinding', { Tags: RESET_14 }],
   ['AWS::Chime::AppInstanceBot', { Metadata: RESET_14, Name: RESET_14, Tags: RESET_14 }],
   ['AWS::Chime::ChannelFlow', { Tags: RESET_14 }],
@@ -271,6 +275,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       ),
     },
   ],
+  ['AWS::CredentialBroker::CredentialProvider', { Tags: { ...RESET_14, evidence: '#8934' } }],
   [
     'AWS::CredentialBroker::CredentialProviderPool',
     { EncryptionConfiguration: KEPT_14, Tags: RESET_14 },

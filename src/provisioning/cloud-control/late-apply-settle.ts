@@ -20,7 +20,8 @@ import {
   unprovenTagKeys,
   unprovenTagsWarning,
 } from './rollback-tag-ownership.js';
-import { ENVIRONMENT_TYPE, environmentShows } from './assurance-environment-update.js';
+import { failedUpdate, serviceHolds } from './service-api-update.js';
+import { SERVICE_UPDATES } from './service-api-update-types.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
@@ -149,7 +150,8 @@ function showsSent(
   if (showsMeasuredRemovedShape(resourceType, name, live[name])) {
     return showsMeasuredRemovedShape(resourceType, name, sent);
   }
-  if (resourceType === ENVIRONMENT_TYPE) return environmentShows(name, sent, live[name]);
+  const update = SERVICE_UPDATES.get(resourceType);
+  if (update?.fields.has(name)) return serviceHolds(update, name, sent, live);
   if (context?.restoredReadModelKeys?.has(name) === true) {
     if (live[name] === undefined && !holdsNothing(sent)) return false;
     const restored = context.restoredObservedProperties?.[name];
@@ -223,6 +225,18 @@ export async function confirmLateApplyRevert(
   let lastSend = start;
   let off: string[] = names;
   let lastLive: Record<string, unknown> | undefined;
+  const service = SERVICE_UPDATES.get(input.resourceType);
+  // The update can have sent others than the marked ones, and left them unsettled.
+  const serviceNames = () =>
+    [...new Set([...names, ...(result.leftUnsettled ?? [])])].filter((name) =>
+      service?.fields.has(name)
+    );
+  const progressOf = (live: Record<string, unknown> | undefined) =>
+    live && service?.progress?.(live);
+  /** Judged at each read: a later send can leave names unsettled that this read says nothing about. */
+  let failing = false;
+  const failed = (live: Record<string, unknown> | undefined) =>
+    serviceNames().length > 0 && progressOf(live) === 'failed';
   // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
   let attachmentsProven = false;
   for (;;) {
@@ -285,6 +299,11 @@ export async function confirmLateApplyRevert(
       }
     }
     const t = now();
+    // Right after the send, a read can still show the failure of an earlier update.
+    failing = failed(live);
+    if (service && failing && t - lastSend >= LATE_APPLY_STABLE_MS) {
+      throw failedUpdate(service, serviceNames(), input);
+    }
     if (off.length === 0) {
       heldSince ??= t;
       if (t - heldSince >= LATE_APPLY_STABLE_MS) {
@@ -301,7 +320,8 @@ export async function confirmLateApplyRevert(
     } else {
       heldSince = undefined;
       const onlyUnread = unread && off.length === 1;
-      if (live !== undefined && !onlyUnread && t - lastSend >= LATE_APPLY_STABLE_MS) {
+      const wait = onlyUnread || progressOf(live) === 'running';
+      if (live !== undefined && !wait && t - lastSend >= LATE_APPLY_STABLE_MS) {
         resends += 1;
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
@@ -334,6 +354,9 @@ export async function confirmLateApplyRevert(
     if (!(await pause(LATE_APPLY_POLL_MS))) {
       throw new InterruptedWaitError('the update confirmation');
     }
+  }
+  if (service && failing) {
+    throw failedUpdate(service, serviceNames(), input);
   }
   const unproven =
     input.attachmentsHeld !== undefined && names.includes('Policies') && !attachmentsProven;
