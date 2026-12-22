@@ -6,7 +6,7 @@ import { rethrowIfDeadlineStopped } from '../../../deployment/resource-deadline.
 
 /**
  * A template removal keeps these attached, as in CloudFormation, unless this deploy deletes the
- * entry's referent. A rollback revert may still detach them.
+ * referent.
  */
 
 export const SERVICE_KEPT_ON_REMOVAL = ['LoadBalancers', 'ServiceRegistries'] as const;
@@ -20,7 +20,7 @@ export type ServiceRemovedReferents = Pick<
 export interface ServiceKeepContext extends ServiceRemovedReferents {
   readonly replayingState: boolean;
   readonly desiredFromAwsReadback: boolean;
-  /** Under CODE_DEPLOY / EXTERNAL controllers, UpdateService cannot change these lists. */
+  /** UpdateService cannot change these lists under CODE_DEPLOY / EXTERNAL controllers. */
   readonly ecsController: boolean;
   readonly restoredObservedProperties?: Readonly<Record<string, unknown>> | undefined;
 }
@@ -193,8 +193,6 @@ export async function detachKeptServiceHolders(
     const { detachStackServices } = await import('./service-referent-detach.js');
     return await detachStackServices(referent, await client.config.region(), log);
   } catch (error) {
-    // go-to-k/cdkd#8837: a deadline stop ends the delete, never a warning
-    // the delete goes on after.
     rethrowIfDeadlineStopped(error);
     log.warn(
       `Could not detach the ECS service still holding the ` +

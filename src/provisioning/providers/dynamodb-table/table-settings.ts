@@ -33,12 +33,6 @@ import { maskLeafValue } from './table-helpers.js';
 import { recordTagWrite } from '../../tags-own-write-baseline.js';
 import { pointInTimeRecoveryWireSpec } from '../../dynamodb-replica-settings.js';
 
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via DynamoDB's
- * `TagResource` / `UntagResource` APIs. Both take the table ARN as
- * `ResourceArn`. Both sides are read through `planTagDiff`
- * (go-to-k/cdkd#3994): an unreadable record untags nothing.
- */
 export async function applyTagDiff(
   this: DynamoDBTableProvider,
   tableArn: string,
@@ -49,8 +43,6 @@ export async function applyTagDiff(
   unsettled: {
     forceUpsert: boolean;
     beforeWrite: () => void;
-    // go-to-k/cdkd#5498: the tag keys an accepted TagResource added that the
-    // record lacked (never before the call; a call that throws added nothing).
     afterAdded?: (keys: string[]) => void;
   } = {
     forceUpsert: false,
@@ -62,8 +54,6 @@ export async function applyTagDiff(
   if (tagWarning !== undefined) {
     this.logger.warn(tagWarning);
   }
-  // go-to-k/cdkd#5487: unsettled Tags re-send every template tag and remove
-  // only the recorded ones the template dropped.
   const toSet = unsettled.forceUpsert ? planTagDiff(undefined, newTagsRaw).set : plan.set;
   const tagsToAdd = [...toSet].map(([k, v]) => ({ Key: k, Value: v }));
   const tagsToRemove = plan.remove;
@@ -77,7 +67,6 @@ export async function applyTagDiff(
         ),
       (message) => this.logger.warn(message)
     );
-    // The post-write capture re-reads only tags this update wrote (#6609).
     recordTagWrite('AWS::DynamoDB::Table', tableArn, [], tagsToRemove);
     this.logger.debug(`Removed ${tagsToRemove.length} tag(s) from DynamoDB table ${tableArn}`);
   }
@@ -95,8 +84,6 @@ export async function applyTagDiff(
       tagsToAdd.map((t) => [t.Key, t.Value] as const),
       []
     );
-    // A malformed recorded tag list cannot say which keys are new: record none
-    // (a missing name only keeps a tag, never removes one).
     let recordedKeys: Set<string> | undefined;
     try {
       recordedKeys = new Set([...planTagDiff(undefined, oldTagsRaw).set.keys()]);
@@ -113,34 +100,14 @@ export async function applyTagDiff(
 }
 
 /**
- * Apply the table's `PointInTimeRecoverySpecification` via the separate
- * `UpdateContinuousBackups` API (PITR does NOT ride on CreateTable).
- *
- * CFn shape is `{ PointInTimeRecoveryEnabled: boolean, RecoveryPeriodInDays?: number }`.
- * Called from both `create()` (after the table is ACTIVE) and `update()`
- * (only when the value changed). On `update()`-side removal — when the
- * template drops the block but it was present before — we explicitly
- * disable PITR (`UpdateContinuousBackups` treats an absent spec as "no
- * change", so a dropped block must be turned into an explicit
- * `PointInTimeRecoveryEnabled: false`).
+ * An absent PITR spec means "no change" to AWS, so a removal must send PointInTimeRecoveryEnabled:
+ * false.
  */
 export async function applyPointInTimeRecovery(
   this: DynamoDBTableProvider,
   tableName: string,
   spec: unknown,
-  // REQUIRED rather than optional (issue
-  // [#3364](https://github.com/go-to-k/cdkd/issues/3364)) — not a decision of
-  // its own, but the consequence of making `maskSecrets` required: a required
-  // parameter cannot follow an optional one. Both call sites already pass it
-  // explicitly (`undefined` on the create path), so nothing changed but the
-  // fence.
   previousSpec: unknown,
-  // Threaded for the ONE warning below (issue #3147). The spec arrives
-  // RESOLVED, so a member of it can be secret plaintext.
-  //
-  // REQUIRED, with no identity default (issue #3364): an omitted argument
-  // would silently degrade BOTH masking layers at once, and the typechecker
-  // is the only fence that catches it at every present and future call site.
   maskSecrets: SecretMasker
 ): Promise<void> {
   let enabled: boolean | undefined;
@@ -148,31 +115,13 @@ export async function applyPointInTimeRecovery(
   if (spec !== undefined && spec !== null) {
     const s = spec as Record<string, unknown>;
     enabled = Boolean(s['PointInTimeRecoveryEnabled']);
-    // RecoveryPeriodInDays only applies when PITR is enabled; AWS rejects it
-    // alongside PointInTimeRecoveryEnabled: false.
+    // AWS rejects RecoveryPeriodInDays alongside PointInTimeRecoveryEnabled: false.
     if (enabled && s['RecoveryPeriodInDays'] !== undefined) {
-      // `coerceCfnInteger`, CloudFormation's MEASURED DynamoDB Integer
-      // grammar (issue #3147), not `Number()`. This is a FORWARDER — the
-      // value rides `UpdateContinuousBackups` — and `Number()` sent a
-      // padded `" 7 "` / `"0x9"` / `"1e1"` as 7 / 9 / 10 on a template
-      // CloudFormation refuses, and a non-numeric one as **NaN**, which the
-      // SDK serializes and AWS rejects with a message naming neither cdkd
-      // nor the property.
-      //
-      // A template-borne value this rejects never gets here: `create()` and
-      // `update()` refuse it before their first call (issue #3255,
-      // `pointInTimeRecoveryRefusal`). What remains is a STATE-borne bag
-      // (the rollback executor's replay arms, `drift --revert`), where a
-      // refusal would leave the table un-rollbackable with no template-side
-      // remedy, so the member is DROPPED and announced instead —
-      // `UpdateContinuousBackups` goes out with no declared period, i.e. PITR
-      // is enabled at DynamoDB's default period, sent explicitly
-      // (`pointInTimeRecoveryWireSpec`, go-to-k/cdkd#7680).
+      // Not Number(): use CloudFormation's Integer grammar. A bad state-borne value is dropped
+      // with a warning, not refused, so rollback still works.
       const rawRecoveryPeriod = s['RecoveryPeriodInDays'];
       recoveryPeriodInDays = coerceCfnInteger(rawRecoveryPeriod);
       if (recoveryPeriodInDays === undefined) {
-        // ONE masked sink (issue #1997), with the raw member masked leaf by
-        // leaf before `JSON.stringify` can escape it past the mask.
         const warn = (message: string): void => this.logger.warn(maskSecrets(message));
         warn(
           `DynamoDB table ${tableName}: PointInTimeRecoverySpecification.RecoveryPeriodInDays ` +
@@ -186,7 +135,6 @@ export async function applyPointInTimeRecovery(
       }
     }
   } else if (previousSpec !== undefined && previousSpec !== null) {
-    // Removed from the template: disable.
     enabled = false;
   }
 
@@ -218,7 +166,6 @@ export async function applyPointInTimeRecovery(
 
 const TRANSIENT_CONTROL_PLANE_RETRY_MS = 2000;
 
-/** The total wait of the old 2s-doubling, 30s-capped schedule for `maxAttempts`. */
 function transientRetryBudgetMs(maxAttempts: number): number {
   let total = 0;
   for (let i = 0; i < maxAttempts - 1; i++) total += Math.min(2000 * 2 ** i, 30000);
@@ -226,21 +173,8 @@ function transientRetryBudgetMs(maxAttempts: number): number {
 }
 
 /**
- * Retry a DynamoDB control-plane call on the transient "settling" errors AWS
- * returns when two table-modifying operations land back-to-back. Enabling
- * PITR (`UpdateContinuousBackups`) puts the table in a transient state, and a
- * subsequent `UpdateTimeToLive` is then rejected with "Backups are being
- * enabled for the table ... Please retry later". `ResourceInUseException`
- * ("table is being updated") and `LimitExceededException` are the same class.
- *
- * Retries every 2 s, for the total wait the old doubling schedule
- * (2s,4s,8s,16s,30s,30s...) gave `maxAttempts` attempts — ~2 min at the
- * default 8. The window varies run to run: usually a few seconds, but
- * measured ap-northeast-1 a fresh table's `UpdateContinuousBackups` was
- * refused with `ContinuousBackupsUnavailableException` for over 30 s, and the
- * doubling schedule's 30 s gap then held a 6 s table create for 68 s. A fixed
- * interval keeps the overshoot past the window under one interval. A
- * `LimitExceededException` (a shared account quota) keeps the doubling.
+ * Retries every 2 s within a total wait derived from maxAttempts, which is not an attempt count.
+ * LimitExceededException (shared account quota) doubles its delay.
  */
 export async function retryOnTransientControlPlane<T>(
   this: DynamoDBTableProvider,
@@ -248,35 +182,23 @@ export async function retryOnTransientControlPlane<T>(
   label: string,
   maxAttempts = 8,
   options: {
-    // One more transient class, for a caller that knows its target was
-    // minted a moment ago (the stream arn of issue #3458).
     alsoTransient?: (error: unknown) => boolean;
-    // Masks the retry line, whose AWS message can quote the target's arn —
-    // and with it the table name, a RESOLVED template value.
     maskSecrets?: SecretMasker;
-    // Send no retry once the enclosing resource deadline has run out: the
-    // resource is already reported failed, and a mutation landing after
-    // that (a TTL enable after the rollback's disable, #5451) leaves AWS
-    // disagreeing with state. The last failure is rethrown instead.
+    // No retry past the resource deadline: a late mutation would disagree with state after
+    // rollback.
     stopAtDeadline?: boolean;
   } = {}
 ): Promise<T> {
   const budgetMs = transientRetryBudgetMs(maxAttempts);
   let waitedMs = 0;
-  // `LimitExceededException` is the account's concurrent control-plane quota,
-  // which every table of the deploy shares: it keeps the doubling backoff,
-  // so a busy account is not polled every 2 s.
   let limitBackoffMs = TRANSIENT_CONTROL_PLANE_RETRY_MS;
   let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
-    // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
     throwIfDeadlineExpired(lastRefusal);
     try {
       return await op();
     } catch (error) {
-      // `.detail`, never `.summary`: the classifier below matches AWS's OWN
-      // wording, which `.summary` replaces with the wire name alone. Same text as
-      // the `instanceof Error ?` ternary it replaced, minus that ternary's throw.
+      // Use .detail: the classifier matches AWS's own wording, which .summary drops.
       const msg = describeAwsFailure(error).detail;
       const name = error instanceof Error ? error.name : '';
       const transient =
@@ -301,22 +223,6 @@ export async function retryOnTransientControlPlane<T>(
   }
 }
 
-/**
- * Pre-emptively reject a TTL `AttributeName` change between two enabled
- * specs with a clear, actionable message.
- *
- * AWS allows TTL on only ONE attribute per table, so enabling TTL on a new
- * attribute while TTL is still active on the old one fails with the opaque
- * `TimeToLive is active on a different AttributeName: <old>`; and because
- * DynamoDB rate-limits `UpdateTimeToLive` to one modification per table per
- * ~1 hour, the user cannot disable-then-re-enable within a single deploy
- * either. CloudFormation hits the same wall (UPDATE_ROLLBACK). Surfacing the
- * two-deploy remediation up front beats letting the raw AWS error bubble.
- *
- * Only fires when BOTH the old and new specs are present and enabled with a
- * DIFFERENT `AttributeName`. Enable-from-disabled, disable, and same-name
- * Enabled toggles all pass through to {@link applyTimeToLive}.
- */
 export function assertNoActiveTtlAttributeNameChange(
   this: DynamoDBTableProvider,
   logicalId: string,
@@ -352,18 +258,8 @@ export function assertNoActiveTtlAttributeNameChange(
 }
 
 /**
- * Send the `UpdateTimeToLive` call {@link planTimeToLive} plans for a
- * `TimeToLiveSpecification` change (issue #5447): `Enabled: false` without
- * an `AttributeName` disables TTL on the recorded attribute, or on the one
- * `DescribeTimeToLive` reports when no enabled spec was recorded; a
- * disabled spec on a new or already-disabled table sends nothing, since AWS
- * refuses to disable a TTL that is not enabled.
- *
- * AWS also refuses a second `UpdateTimeToLive` for a while after the last
- * one; like CloudFormation, the call is re-sent until AWS accepts it, within
- * the resource timeout (#5451). A refusal still standing when that runs out
- * is rethrown as a cdkd-authored error, since the AWS text itself is
- * redacted from the thrown message.
+ * AWS refuses to disable a TTL that is not enabled, and refuses a second UpdateTimeToLive for a
+ * while, so re-send until accepted or the resource times out.
  */
 export async function applyTimeToLive(
   this: DynamoDBTableProvider,
@@ -428,17 +324,12 @@ export async function applyTimeToLive(
       }
     );
   } catch (error) {
-    // A disable whose goal already holds (an earlier attempt that landed
-    // before a later step failed, or an out-of-band disable).
     if (!enabled && isTtlAlreadyDisabled(describeAwsFailure(error).detail)) {
       this.logger.debug(
         ids.maskSecrets(`TimeToLive already disabled on DynamoDB table ${tableName}`)
       );
       return;
     }
-    // go-to-k/cdkd#7743: an enable whose goal already holds (AWS names a
-    // DIFFERENT live attribute in its own refusal), as a record that lost the
-    // enabled name plans the enable again.
     if (enabled && isTtlAlreadyEnabled(describeAwsFailure(error).detail)) {
       this.logger.debug(
         ids.maskSecrets(`TimeToLive already enabled on DynamoDB table ${tableName}`)
@@ -466,12 +357,6 @@ export async function applyTimeToLive(
   );
 }
 
-/**
- * Apply the table's `ResourcePolicy` via the separate `PutResourcePolicy` /
- * `DeleteResourcePolicy` APIs (used by `update()` — `create()` rides the
- * policy on CreateTable directly). On removal — when the template drops the
- * block but it was present before — the existing policy is deleted.
- */
 export async function applyResourcePolicy(
   this: DynamoDBTableProvider,
   tableArn: string,
@@ -480,11 +365,8 @@ export async function applyResourcePolicy(
 ): Promise<void> {
   const policyDoc = this.extractResourcePolicyDocument(spec);
   if (policyDoc !== undefined) {
-    // Wrapped in the transient-control-plane retry like the Kinesis /
-    // ContributorInsights post-ACTIVE ops: update() runs PITR -> TTL ->
-    // ResourcePolicy, and a preceding UpdateContinuousBackups leaves the
-    // table settling, so a back-to-back PutResourcePolicy can hit
-    // ResourceInUseException / "being updated".
+    // A preceding UpdateContinuousBackups leaves the table settling, so this call needs the
+    // transient retry.
     await this.retryOnTransientControlPlane(
       () =>
         this.dynamoDBClient.send(
@@ -496,8 +378,6 @@ export async function applyResourcePolicy(
     return;
   }
 
-  // Removed from the template: delete the existing policy. NotFound is
-  // idempotent success (no policy to remove).
   if (previousSpec !== undefined && previousSpec !== null) {
     try {
       await this.retryOnTransientControlPlane(

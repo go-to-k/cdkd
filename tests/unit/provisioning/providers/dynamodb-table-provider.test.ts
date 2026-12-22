@@ -64,7 +64,6 @@ import {
 import { withResourceDeadline } from '../../../../src/deployment/resource-deadline.js';
 import { isMarkedNonRetryable } from '../../../../src/deployment/retryable-errors.js';
 
-// Helper: a minimal ACTIVE DescribeTable response.
 const activeTable = (overrides: Record<string, unknown> = {}) => ({
   Table: {
     TableStatus: 'ACTIVE',
@@ -80,7 +79,6 @@ const baseCreateProps = {
   BillingMode: 'PAY_PER_REQUEST',
 };
 
-// Pull the input object out of the Nth send() call matching a command class.
 const inputOfCommand = (Command: new (input: never) => unknown): unknown => {
   for (const call of mockSend.mock.calls) {
     if (call[0] instanceof Command) return (call[0] as { input: unknown }).input;
@@ -95,7 +93,6 @@ const countOfCommand = (Command: new (input: never) => unknown): number =>
   mockSend.mock.calls.filter((call) => call[0] instanceof Command).length;
 
 
-/** A readCurrentState result that must be a read (or `undefined`), never the gone sentinel. */
 function bagOf(
   r: Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined
 ): Record<string, unknown> | undefined {
@@ -130,8 +127,8 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
     it('rides on CreateTable as a serialized JSON string', async () => {
       const doc = { Version: '2012-10-17', Statement: [] };
       mockSend
-        .mockResolvedValueOnce({}) // CreateTable
-        .mockResolvedValueOnce(activeTable()); // waitForTableActive
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable());
 
       await provider.create('MyTable', 'AWS::DynamoDB::Table', {
         ...baseCreateProps,
@@ -158,8 +155,8 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
     it('uses PutResourcePolicy on update when the policy changes', async () => {
       const doc = { Version: '2012-10-17', Statement: [{ Effect: 'Allow' }] };
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable
-        .mockResolvedValueOnce({}); // PutResourcePolicy
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({});
 
       await provider.update(
         'MyTable',
@@ -180,8 +177,8 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
     it('uses DeleteResourcePolicy on update when the policy is removed', async () => {
       const doc = { Version: '2012-10-17', Statement: [] };
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable
-        .mockResolvedValueOnce({}); // DeleteResourcePolicy
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({});
 
       await provider.update(
         'MyTable',
@@ -212,7 +209,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('throws (does not silently skip) when a ResourcePolicy change is detected but DescribeTable returns no TableArn', async () => {
       const doc = { Version: '2012-10-17', Statement: [{ Effect: 'Allow' }] };
-      // DescribeTable response missing TableArn (transient/partial response).
       mockSend.mockResolvedValueOnce({ Table: {} });
 
       await expect(
@@ -244,8 +240,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         )
       ).rejects.toThrow(/cannot change the TimeToLive AttributeName from 'oldTtl' to 'newTtl'/);
 
-      // Must NOT have attempted the doomed UpdateTimeToLive call -- nor any
-      // other: go-to-k/cdkd#6560 refuses it pre-flight, before the DescribeTable.
       expect(commandSent(UpdateTimeToLiveCommand)).toBe(false);
       expect(mockSend).not.toHaveBeenCalled();
     });
@@ -267,8 +261,8 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('allows enabling TTL when previously absent (passes through to UpdateTimeToLive)', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable
-        .mockResolvedValueOnce({}); // UpdateTimeToLive
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({});
 
       await provider.update(
         'MyTable',
@@ -286,8 +280,8 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('allows enabling TTL on a new attribute when the previous spec was disabled', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable
-        .mockResolvedValueOnce({}); // UpdateTimeToLive
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({});
 
       await provider.update(
         'MyTable',
@@ -302,12 +296,11 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('treats a stringified Enabled:"false" as disabled (no spurious guard fire on a disable+rename)', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable
-        .mockResolvedValueOnce({}); // UpdateTimeToLive (disable on ttlB)
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({});
 
-      // New spec renames to ttlB but disables via the stringified "false"
-      // (hand-written L1 shape). Since the new spec is DISABLED, the
-      // attribute-name-change guard must NOT fire.
+      // The new spec is disabled via the stringified "false" (hand-written L1 shape), so the
+      // attribute-name-change guard must not fire.
       await provider.update(
         'MyTable',
         'MyTable',
@@ -321,8 +314,8 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('allows disabling TTL (removal) without throwing', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable
-        .mockResolvedValueOnce({}); // UpdateTimeToLive (disable)
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({});
 
       await provider.update(
         'MyTable',
@@ -342,9 +335,9 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
   describe('KinesisStreamSpecification', () => {
     it('enables streaming as a post-ACTIVE control-plane call on create', async () => {
       mockSend
-        .mockResolvedValueOnce({}) // CreateTable
-        .mockResolvedValueOnce(activeTable()) // waitForTableActive
-        .mockResolvedValueOnce({}) // EnableKinesisStreamingDestination
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({})
         .mockResolvedValueOnce({
           KinesisDataStreamDestinations: [
             {
@@ -352,7 +345,7 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
               DestinationStatus: 'ACTIVE',
             },
           ],
-        }); // DescribeKinesisStreamingDestination (the wait after the enable)
+        });
 
       await provider.create('MyTable', 'AWS::DynamoDB::Table', {
         ...baseCreateProps,
@@ -362,7 +355,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         },
       });
 
-      // Kinesis enable must NOT ride on CreateTable.
       const createInput = inputOfCommand(CreateTableCommand) as Record<string, unknown>;
       expect(createInput['KinesisStreamSpecification']).toBeUndefined();
 
@@ -378,13 +370,13 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('disables the previous stream and enables the new one when the ARN changes on update', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable
-        .mockResolvedValueOnce({}) // Disable
-        .mockResolvedValueOnce({}) // Describe (the wait for the disable)
-        .mockResolvedValueOnce({}) // Enable
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({})
         .mockResolvedValueOnce({
           KinesisDataStreamDestinations: [{ StreamArn: 'arn:new', DestinationStatus: 'ACTIVE' }],
-        }); // Describe (the wait after the enable)
+        });
 
       await provider.update(
         'MyTable',
@@ -406,8 +398,8 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('disables streaming on update when the spec is removed', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable
-        .mockResolvedValueOnce({}); // Disable
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({});
 
       await provider.update(
         'MyTable',
@@ -436,8 +428,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
       expect(commandSent(DisableKinesisStreamingDestinationCommand)).toBe(false);
     });
 
-    // go-to-k/cdkd#5385: a same-ARN precision change is sent through
-    // UpdateKinesisStreamingDestination instead of being only warned about.
     describe('same-ARN ApproximateCreationDateTimePrecision change (#5385)', () => {
       const ARN = 'arn:aws:kinesis:us-east-1:123456789012:stream/s1';
       const spec = (precision?: string) => ({
@@ -446,12 +436,11 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
       });
       const destination = (status: string, precision: string) => ({
         KinesisDataStreamDestinations: [
-          // A lingering DISABLED entry for the same stream must not be read.
+          // The lingering DISABLED entry for the same stream is deliberate: it must not be read.
           { StreamArn: ARN, DestinationStatus: 'DISABLED', ApproximateCreationDateTimePrecision: 'MICROSECOND' },
           { StreamArn: ARN, DestinationStatus: status, ApproximateCreationDateTimePrecision: precision },
         ],
       });
-      // Route by command: `describes` answers each DescribeKinesisStreamingDestination in turn.
       const route = (describes: unknown[], update: () => Promise<unknown> = async () => ({})) => {
         let i = 0;
         mockSend.mockImplementation(async (cmd: unknown) => {
@@ -497,8 +486,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
       });
 
       it('resets a removed precision to MILLISECOND, as CloudFormation does (go-to-k/cdkd#7686)', async () => {
-        // Measured: CloudFormation's removal of MICROSECOND reads back
-        // MILLISECOND, while cdkd used to leave MICROSECOND live.
         route([destination('ACTIVE', 'MICROSECOND'), destination('ACTIVE', 'MILLISECOND')]);
 
         await runUpdate('MICROSECOND', undefined);
@@ -512,9 +499,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         expect(commandSent(DisableKinesisStreamingDestinationCommand)).toBe(false);
       });
 
-      // A rollback whose restored template omits the precision puts back what
-      // AWS reported for that record, not the default: a table left on
-      // MICROSECOND before the deploy returns to MICROSECOND.
       const runRollback = (restoredObservedProperties: Record<string, unknown> | undefined) =>
         provider.update(
           'MyTable',
@@ -643,7 +627,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
           expect(err.message).toMatch(
             /settled as ACTIVE with ApproximateCreationDateTimePrecision MILLISECOND, expected ACTIVE \/ MICROSECOND/
           );
-          // 1 pre-wait poll + the grace polls + the failing poll.
           expect(countOfCommand(DescribeKinesisStreamingDestinationCommand)).toBe(1 + 5 + 1);
         } finally {
           vi.useRealTimers();
@@ -723,9 +706,8 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
           );
           expect(err.message).toContain('last status: UPDATING');
           expect(isMarkedNonRetryable(err)).toBe(true);
-          // The last sleep is cut to the deadline (21 s is off the 2 s cadence).
+          // 21 s is off the 2 s cadence because the last sleep is cut to the deadline.
           expect(Date.now() - startedAt).toBe(21_000);
-          // pre-wait read + post-update reads at 0, 2, ..., 20 s.
           expect(countOfCommand(DescribeKinesisStreamingDestinationCommand)).toBe(1 + 11);
         } finally {
           vi.useRealTimers();
@@ -766,15 +748,13 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
       });
     });
 
-    // go-to-k/cdkd#5423: DescribeKinesisStreamingDestination read ACTIVE for
-    // about a second after the disable answered DISABLING, so the drift
-    // baseline captured right after the update kept the destination.
     describe('waits for a disabled destination to read DISABLED (#5423)', () => {
       const OLD = 'arn:aws:kinesis:us-east-1:123456789012:stream/old';
       const NEW = 'arn:aws:kinesis:us-east-1:123456789012:stream/new';
       const read = (...live: Array<[string, string]>) => ({
         KinesisDataStreamDestinations: [
-          // A lingering DISABLED entry for the same stream is not the live one.
+          // The lingering DISABLED entry for the same stream is deliberate: it is not the live
+          // one.
           { StreamArn: OLD, DestinationStatus: 'DISABLED' },
           ...live.map(([StreamArn, DestinationStatus]) => ({ StreamArn, DestinationStatus })),
         ],
@@ -854,7 +834,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
           await vi.advanceTimersByTimeAsync(10_000);
           await done;
 
-          // The last read is the wait after the enable (#7132).
           expect(order).toEqual(['disable', 'describe', 'describe', 'enable', 'describe']);
         } finally {
           vi.useRealTimers();
@@ -910,12 +889,11 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
           const startedAt = Date.now();
           await vi.runAllTimersAsync();
           expect(((await outer) as Error).message).toBe('deadline fired');
-          // The wait itself ends with its warning; the update's next step then
-          // stops at the deadline (#8837) instead of writing behind the timeout.
           const stopped = (await inner) as Error;
           expect(stopped).toBeInstanceOf(Error);
           expect((stopped.cause as Error).name).toBe('ResourceDeadlineStoppedError');
-          // Reads at 0, 0.5, ..., 5 s; the last sleep is cut to the deadline.
+          // 5_250, not a multiple of the 500 ms cadence, because the last sleep is cut to the
+          // deadline.
           expect(Date.now() - startedAt).toBe(5_250);
           expect(countOfCommand(DescribeKinesisStreamingDestinationCommand)).toBe(11);
           expect(warn().mock.calls[0][0]).toContain(
@@ -979,7 +957,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         await runUpdate(undefined, NEW);
         await runUpdate(NEW, NEW);
 
-        // Only the wait after the enable (#7132) reads; nothing waits on a disable.
         expect(order).toEqual(['enable', 'describe']);
         expect(countOfCommand(DescribeKinesisStreamingDestinationCommand)).toBe(1);
       });
@@ -989,8 +966,8 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
   describe('SSESpecification (SSEEnabled -> Enabled mapping)', () => {
     it('maps CFn SSEEnabled to the SDK Enabled field on CreateTable', async () => {
       mockSend
-        .mockResolvedValueOnce({}) // CreateTable
-        .mockResolvedValueOnce(activeTable()); // waitForTableActive
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable());
 
       await provider.create('MyTable', 'AWS::DynamoDB::Table', {
         ...baseCreateProps,
@@ -1000,9 +977,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
       const createInput = inputOfCommand(CreateTableCommand) as {
         SSESpecification?: Record<string, unknown>;
       };
-      // The SDK field is `Enabled`, not `SSEEnabled` — passing the CFn shape
-      // verbatim (the bug) would leave Enabled undefined and silently create an
-      // AWS-owned-encrypted table.
       expect(createInput.SSESpecification).toEqual({ Enabled: true });
       expect(createInput.SSESpecification).not.toHaveProperty('SSEEnabled');
     });
@@ -1020,10 +994,8 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         SSEType: 'KMS',
         KMSMasterKeyId: 'arn:aws:kms:us-east-1:123456789012:key/abc',
       });
-      // Stringified boolean tolerance.
       expect(mapSSESpecification({ SSEEnabled: 'true' })).toEqual({ Enabled: true });
       expect(mapSSESpecification({ SSEEnabled: 'false' })).toEqual({ Enabled: false });
-      // Absent / non-object -> undefined (caller omits the field).
       expect(mapSSESpecification(undefined)).toBeUndefined();
       expect(mapSSESpecification(null)).toBeUndefined();
       expect(mapSSESpecification('nope')).toBeUndefined();
@@ -1031,12 +1003,10 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('applies an SSESpecification change on update via its own UpdateTable (mapped Enabled)', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable (update reads current)
-        .mockResolvedValueOnce({}) // UpdateTable (SSE)
-        .mockResolvedValueOnce(activeTable()); // waitForTableActiveAfterUpdate
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable());
 
-      // Only SSESpecification differs between prev and new, so only the SSE
-      // branch fires (no billing/throughput/GSI UpdateTable).
       await provider.update(
         'MyTable',
         'MyTable',
@@ -1068,7 +1038,7 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
     });
 
     it('does NOT fire an UpdateTable when SSESpecification is unchanged', async () => {
-      mockSend.mockResolvedValueOnce(activeTable()); // DescribeTable only
+      mockSend.mockResolvedValueOnce(activeTable());
 
       await provider.update(
         'MyTable',
@@ -1090,8 +1060,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
   });
 
   describe('StreamSpecification update (silent-drop regression, #977)', () => {
-    // Collect every UpdateTableCommand carrying a StreamSpecification, in send
-    // order, so a test can pin the exact enable / disable / view-type sequence.
     const streamUpdates = () =>
       mockSend.mock.calls
         .map((c) => c[0])
@@ -1104,13 +1072,13 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('enables a stream on update and returns the fresh StreamArn attribute', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable (update reads current)
+        .mockResolvedValueOnce(activeTable())
         .mockResolvedValueOnce({
           TableDescription: {
             LatestStreamArn: 'arn:aws:dynamodb:us-east-1:123456789012:table/MyTable/stream/2024',
           },
-        }) // UpdateTable (enable stream)
-        .mockResolvedValueOnce(activeTable()); // waitForTableActiveAfterUpdate
+        })
+        .mockResolvedValueOnce(activeTable());
 
       const result = await provider.update(
         'MyTable',
@@ -1133,14 +1101,14 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('falls back to DescribeTable for the StreamArn when UpdateTable omits it', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable (update reads current)
-        .mockResolvedValueOnce({}) // UpdateTable (enable stream, no LatestStreamArn echoed)
-        .mockResolvedValueOnce(activeTable()) // waitForTableActiveAfterUpdate
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable())
         .mockResolvedValueOnce(
           activeTable({
             LatestStreamArn: 'arn:aws:dynamodb:us-east-1:123456789012:table/MyTable/stream/fallback',
           })
-        ); // describeLatestStreamArn fallback
+        );
 
       const result = await provider.update(
         'MyTable',
@@ -1161,9 +1129,9 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
           activeTable({
             LatestStreamArn: 'arn:aws:dynamodb:us-east-1:123456789012:table/MyTable/stream/old',
           })
-        ) // DescribeTable (update reads current, stream still present)
-        .mockResolvedValueOnce({}) // UpdateTable (disable stream)
-        .mockResolvedValueOnce(activeTable()); // waitForTableActiveAfterUpdate
+        )
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable());
 
       const result = await provider.update(
         'MyTable',
@@ -1181,15 +1149,15 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('applies a StreamViewType change as disable -> wait -> re-enable', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable (update reads current)
-        .mockResolvedValueOnce({}) // UpdateTable (disable)
-        .mockResolvedValueOnce(activeTable()) // waitForTableActiveAfterUpdate (after disable)
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable())
         .mockResolvedValueOnce({
           TableDescription: {
             LatestStreamArn: 'arn:aws:dynamodb:us-east-1:123456789012:table/MyTable/stream/new',
           },
-        }) // UpdateTable (re-enable with new view type)
-        .mockResolvedValueOnce(activeTable()); // waitForTableActiveAfterUpdate (after re-enable)
+        })
+        .mockResolvedValueOnce(activeTable());
 
       const result = await provider.update(
         'MyTable',
@@ -1201,7 +1169,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
       const updates = streamUpdates();
       expect(updates).toHaveLength(2);
-      // First: disable. Second: re-enable with the new view type.
       expect(updates[0].StreamSpecification).toEqual({ StreamEnabled: false });
       expect(updates[1].StreamSpecification).toEqual({
         StreamEnabled: true,
@@ -1213,7 +1180,7 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
     });
 
     it('does NOT fire a StreamSpecification UpdateTable when unchanged', async () => {
-      mockSend.mockResolvedValueOnce(activeTable()); // DescribeTable only
+      mockSend.mockResolvedValueOnce(activeTable());
 
       await provider.update(
         'MyTable',
@@ -1228,21 +1195,16 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
   });
 
   describe('OnDemand/Warm throughput UpdateTable waits for ACTIVE (follow-up to #989)', () => {
-    // The command class of each send, in order. UpdateTable is async, so a
-    // combined update that changes OnDemandThroughput (or WarmThroughput) AND
-    // a later prop that issues its OWN UpdateTable (SSE / Stream / GSI) must
-    // wait for ACTIVE between the two UpdateTables — otherwise the second call
-    // races a still-UPDATING table and AWS throws ResourceInUseException.
     const sentCommandNames = () =>
       mockSend.mock.calls.map((c) => (c[0] as { constructor: { name: string } }).constructor.name);
 
     it('waits (DescribeTable) between the OnDemandThroughput UpdateTable and a later SSE UpdateTable', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable (update reads current)
-        .mockResolvedValueOnce({}) // UpdateTable (OnDemandThroughput)
-        .mockResolvedValueOnce(activeTable()) // waitForTableActiveAfterUpdate (after OnDemand)
-        .mockResolvedValueOnce({}) // UpdateTable (SSE)
-        .mockResolvedValueOnce(activeTable()); // waitForTableActiveAfterUpdate (after SSE)
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable());
 
       await provider.update(
         'MyTable',
@@ -1260,15 +1222,12 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         }
       );
 
-      // Ordered sequence pins the wait BETWEEN the two UpdateTables: the
-      // OnDemand UpdateTable, then a DescribeTable (the wait), then the SSE
-      // UpdateTable.
       expect(sentCommandNames()).toEqual([
-        'DescribeTableCommand', // update reads current
-        'UpdateTableCommand', // OnDemandThroughput
-        'DescribeTableCommand', // waitForTableActiveAfterUpdate
-        'UpdateTableCommand', // SSESpecification
-        'DescribeTableCommand', // waitForTableActiveAfterUpdate
+        'DescribeTableCommand',
+        'UpdateTableCommand',
+        'DescribeTableCommand',
+        'UpdateTableCommand',
+        'DescribeTableCommand',
       ]);
 
       const updateInputs = mockSend.mock.calls
@@ -1281,11 +1240,11 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 
     it('waits (DescribeTable) between the WarmThroughput UpdateTable and a later SSE UpdateTable', async () => {
       mockSend
-        .mockResolvedValueOnce(activeTable()) // DescribeTable (update reads current)
-        .mockResolvedValueOnce({}) // UpdateTable (WarmThroughput)
-        .mockResolvedValueOnce(activeTable()) // waitForTableActiveAfterUpdate (after Warm)
-        .mockResolvedValueOnce({}) // UpdateTable (SSE)
-        .mockResolvedValueOnce(activeTable()); // waitForTableActiveAfterUpdate (after SSE)
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable());
 
       await provider.update(
         'MyTable',
@@ -1304,11 +1263,11 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
       );
 
       expect(sentCommandNames()).toEqual([
-        'DescribeTableCommand', // update reads current
-        'UpdateTableCommand', // WarmThroughput
-        'DescribeTableCommand', // waitForTableActiveAfterUpdate
-        'UpdateTableCommand', // SSESpecification
-        'DescribeTableCommand', // waitForTableActiveAfterUpdate
+        'DescribeTableCommand',
+        'UpdateTableCommand',
+        'DescribeTableCommand',
+        'UpdateTableCommand',
+        'DescribeTableCommand',
       ]);
 
       const updateInputs = mockSend.mock.calls
@@ -1323,10 +1282,10 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
   describe('ContributorInsightsSpecification', () => {
     it('enables contributor insights with the mode on create', async () => {
       mockSend
-        .mockResolvedValueOnce({}) // CreateTable
-        .mockResolvedValueOnce(activeTable()) // waitForTableActive
-        .mockResolvedValueOnce({}) // UpdateContributorInsights
-        .mockResolvedValueOnce({ ContributorInsightsStatus: 'ENABLED' }); // the wait after it
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(activeTable())
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({ ContributorInsightsStatus: 'ENABLED' });
 
       await provider.create('MyTable', 'AWS::DynamoDB::Table', {
         ...baseCreateProps,
@@ -1346,7 +1305,7 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         .mockResolvedValueOnce({})
         .mockResolvedValueOnce(activeTable())
         .mockResolvedValueOnce({})
-        .mockResolvedValueOnce({ ContributorInsightsStatus: 'DISABLED' }); // the wait after the write
+        .mockResolvedValueOnce({ ContributorInsightsStatus: 'DISABLED' });
 
       await provider.create('MyTable', 'AWS::DynamoDB::Table', {
         ...baseCreateProps,
@@ -1365,7 +1324,7 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
       mockSend
         .mockResolvedValueOnce(activeTable())
         .mockResolvedValueOnce({})
-        .mockResolvedValueOnce({ ContributorInsightsStatus: 'DISABLED' }); // the wait after the write
+        .mockResolvedValueOnce({ ContributorInsightsStatus: 'DISABLED' });
 
       await provider.update(
         'MyTable',
@@ -1405,15 +1364,12 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         ProvisionedThroughput?: unknown;
       };
       expect(input.TableClass).toBe('STANDARD_INFREQUENT_ACCESS');
-      // Class-only change: unchanged BillingMode / throughput must NOT ride
-      // along (AWS rejects an UpdateTable re-asserting the current values).
       expect(input.BillingMode).toBeUndefined();
       expect(input.ProvisionedThroughput).toBeUndefined();
     });
 
     it('reverts to STANDARD when the TableClass property is removed', async () => {
-      // The live table holds the recorded class; a live STANDARD table would
-      // need no call (go-to-k/cdkd#6995).
+      // The live table must hold the recorded class; a live STANDARD table would need no call.
       mockSend.mockImplementation((cmd: unknown) => {
         if (cmd instanceof DescribeTableCommand) {
           return Promise.resolve(
@@ -1436,9 +1392,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         ProvisionedThroughput?: unknown;
       };
       expect(input.TableClass).toBe('STANDARD');
-      // The revert is a class-only change: unchanged BillingMode / throughput
-      // must NOT ride along (AWS rejects an UpdateTable re-asserting current
-      // values). Removing TableClass alone must not reopen the throughput path.
       expect(input.BillingMode).toBeUndefined();
       expect(input.ProvisionedThroughput).toBeUndefined();
     });
@@ -1456,9 +1409,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
     });
 
     it('treats an explicit-STANDARD <-> absent transition as no change (no doomed same-class UpdateTable)', async () => {
-      // Both sides mean the DynamoDB default class; a template edit that
-      // merely adds or removes the explicit STANDARD must not issue an
-      // UpdateTable re-asserting the class AWS already has.
       await provider.update(
         'MyTable',
         'MyTable',
@@ -1479,9 +1429,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
     });
 
     it('does not re-assert unchanged PROVISIONED throughput on a class-only change', async () => {
-      // The PT/billing fields are gated on their own change detection —
-      // AWS rejects an UpdateTable whose requested throughput equals the
-      // table's current value, so a class-only change must not carry them.
       const provisioned = {
         ...baseCreateProps,
         BillingMode: 'PROVISIONED',
@@ -1522,10 +1469,7 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
       const inputs = mockSend.mock.calls
         .filter((call) => call[0] instanceof UpdateTableCommand)
         .map((call) => (call[0] as { input: Record<string, unknown> }).input);
-      // DynamoDB refuses a TableClass change sharing an UpdateTable with
-      // anything else ("TableClass modification must be the only operation in
-      // the request", measured in go-to-k/cdkd#6995), so the class goes in a
-      // second call once the billing switch has settled.
+      // DynamoDB requires a TableClass change to be the only operation in its UpdateTable.
       expect(inputs).toHaveLength(2);
       expect(inputs[0]).toMatchObject({
         BillingMode: 'PROVISIONED',
@@ -1537,10 +1481,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
   });
 
   describe('readCurrentState emit-when-present', () => {
-    // readCurrentState issues: DescribeTable, ListTagsOfResource,
-    // DescribeContinuousBackups, DescribeTimeToLive, GetResourcePolicy,
-    // DescribeKinesisStreamingDestination, DescribeContributorInsights.
-    // We resolve each by command class so ordering changes don't break the test.
     const wireReadbacks = (opts: {
       policy?: string;
       kinesis?: Array<Record<string, unknown>>;
@@ -1641,8 +1581,6 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
       expect(state?.['ContributorInsightsSpecification']).toEqual({ Enabled: false });
     });
 
-    // go-to-k/cdkd#6778: the deploy-time capture reads ENABLING; omitting the
-    // key there left it uncompared for the record's whole life.
     it('reads ContributorInsightsSpecification while ENABLING as enabled, with the reported Mode', async () => {
       wireReadbacks({ ciStatus: 'ENABLING', ciMode: 'ACCESSED_AND_THROTTLED_KEYS' });
       const state = bagOf(await provider.readCurrentState('MyTable', 'MyTable', 'AWS::DynamoDB::Table'));
@@ -1669,8 +1607,7 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
 describe('DynamoDBTableProvider import', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drop once-queued responses leaked by earlier tests - clearAllMocks()
-    // clears calls but NOT unconsumed mockResolvedValueOnce entries.
+    // clearAllMocks() keeps unconsumed mockResolvedValueOnce entries; mockReset() drops them.
     mockSend.mockReset();
   });
 
@@ -1689,8 +1626,6 @@ describe('DynamoDBTableProvider import', () => {
     );
     const provider = new DynamoDBTableProvider();
     const result = await provider.import(importInput({ knownPhysicalId: 'MyTable' }));
-    // Issue #3627: the same map `create()` records, so `StreamArn` resolves
-    // after an import (the resolver's arm returns `undefined` without it).
     expect(result).toStrictEqual({
       physicalId: 'MyTable',
       attributes: {
@@ -1704,7 +1639,6 @@ describe('DynamoDBTableProvider import', () => {
   });
 
   it('records the table NAME when the override is the table ARN', async () => {
-    // DescribeTable accepts an ARN; the recorded `TableName` must still be the name.
     mockSend.mockResolvedValueOnce(activeTable({ TableName: 'MyTable' }));
     const provider = new DynamoDBTableProvider();
     const result = await provider.import(
@@ -1721,10 +1655,6 @@ describe('DynamoDBTableProvider import', () => {
   });
 
   it('returns null without any AWS call when no override is supplied (no aws:cdk:path tag walk)', async () => {
-    // The aws:cdk:path tag walk is gone (issue #1134): AWS rejects
-    // aws:-prefixed tag writes, so the tag never exists on a real resource.
-    // With no explicit override the provider resolves nothing and returns
-    // null immediately — the import flow relies on --resource / CFn lookup.
     const provider = new DynamoDBTableProvider();
     const result = await provider.import(importInput());
     expect(result).toBeNull();

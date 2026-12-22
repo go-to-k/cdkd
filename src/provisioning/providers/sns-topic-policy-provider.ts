@@ -155,8 +155,8 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
         error,
         context?.maskSecrets
       );
-      // Mark only the topics already written, so --revert-failed never clears a topic this create
-      // did not reach.
+      // Mark only topics already written, so --revert-failed never clears a topic this create did
+      // not reach.
       if (applied.length > 0) {
         markCreatedBeforeFailure(thrown, logicalId, resourceType, applied.join(','));
       }
@@ -183,8 +183,8 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
 
     const policyDoc = serializeResourcePolicy(policyDocument, resourceType, logicalId);
 
-    // Reset dropped topics; ones only in previousProperties only if they carry its document. Read
-    // those BEFORE the writes.
+    // Read which topics listed only in previousProperties still carry its document BEFORE the
+    // writes; only those are reset, along with dropped written topics.
     const mask = context?.maskSecrets ?? ((t: string) => t);
     const written = splitTopicArns(physicalId);
     const listedOnly = await this.topicsCarryingDocument(
@@ -234,7 +234,6 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       this.logger.debug(`Successfully updated SNS topic policy ${logicalId}`);
 
       const newPhysicalId = topics.join(',');
-      // `Id` keeps its create-time value, as in CloudFormation.
       return {
         physicalId: newPhysicalId,
         wasReplaced: false,
@@ -247,8 +246,8 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
   }
 
   /**
-   * SNS requires a policy on a topic, so delete writes the default policy; an empty `Policy`
-   * cannot remove one.
+   * SNS requires a policy on a topic (an empty `Policy` cannot remove it), so delete writes the
+   * default policy.
    */
   async delete(
     logicalId: string,
@@ -498,8 +497,8 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
   }
 
   /**
-   * SNS AuthorizationError text names the caller's ARN and messages are persisted: keep it to the
-   * class; retry classifiers read the cause.
+   * SNS AuthorizationError text names the caller's ARN and messages are persisted: throw the class
+   * only; retry classifiers read the cause.
    */
   private wrapOperationError(
     operation: 'create' | 'update' | 'delete',
@@ -733,8 +732,8 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
   }
 
   /**
-   * CloudFormation can give a generated policy NAME as physical id. import() runs before
-   * intrinsics resolve, so `Ref` topics are unresolved here.
+   * CloudFormation can give a generated policy NAME as physical id; import() runs before
+   * intrinsics resolve, so `Ref` topics are unresolved.
    */
   // eslint-disable-next-line @typescript-eslint/require-await -- explicit-override-only intentionally has no AWS calls
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
@@ -752,7 +751,7 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
       }
     }
 
-    // This message carries a `--resource` command: show user values only when plain, or pasting it
+    // The message carries a `--resource` command: show user values only when plain, or pasting it
     // could run them.
     const knownNote = input.knownPhysicalId
       ? ` Got knownPhysicalId=${isPlainImportValue(input.knownPhysicalId) ? `'${input.knownPhysicalId}'` : VALUE_NOT_SHOWN} (not a comma-joined list of SNS topic ARNs, such as a generated policy NAME CloudFormation recorded, which is not the operational identifier).`

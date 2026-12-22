@@ -153,8 +153,8 @@ export async function sendAliasCall(
             .filter((a) => a.Status === 'PENDING' || a.Status === 'IN_PROGRESS')
             .map((a) => a.AdministrativeActionType ?? 'unknown');
         } catch {
-          // The refusal is the error to report, so a failure to read the running action names is
-          // ignored.
+          // The refusal is the error to report, so ignore a failure to read the running action
+          // names.
         }
         throw new ProvisioningError(
           safeMsg`Timed out changing FSx FileSystem ${physicalId} DNS aliases: FSx kept refusing the call while an administrative action (${running.join(', ') || 'unknown'}) is in progress (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min). Re-deploy once it completes.`,

@@ -198,8 +198,8 @@ export async function applyTagDiff(
 }
 
 /**
- * With ABAC on, S3 rejects PutBucketTagging and DeleteBucketTagging, so use S3 Control.
- * TagResource and UntagResource do not accept `aws:` keys.
+ * With ABAC on, S3 rejects Put/DeleteBucketTagging, so use S3 Control. TagResource and
+ * UntagResource do not accept `aws:` keys.
  */
 export async function replaceAbacBucketTags(
   this: S3BucketProvider,
@@ -302,8 +302,8 @@ export async function convergeMetadataConfiguration(
 }
 
 /**
- * A table's encryption cannot change once the table exists. For state-borne callers a difference
- * is not a request, because the readback cannot supply it.
+ * A table's encryption cannot change after creation. For state-borne callers a difference is not a
+ * request: the readback cannot supply it.
  */
 export async function applyMetadataConfigurationDiff(
   this: S3BucketProvider,

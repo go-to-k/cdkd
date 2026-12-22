@@ -78,8 +78,8 @@ export async function deleteImpl(
       );
     }
 
-    // Wait for the detach to finish: DeleteFunction while LastUpdateStatus is InProgress aborts it
-    // and leaves ENIs attached.
+    // Wait for the detach: DeleteFunction while LastUpdateStatus is InProgress aborts it and
+    // leaves ENIs attached.
     await this.waitForLambdaUpdateCompleted(physicalId);
   }
 
@@ -294,8 +294,8 @@ export async function listLambdaEnis(
       if (!ni.NetworkInterfaceId || !desc.startsWith(descriptionPrefix)) {
         continue;
       }
-      // The ENI description token usually omits the name's 8-char suffix; the match is
-      // hyphen-bounded so `fn` never matches `myfn`.
+      // The ENI description usually omits the name's 8-char suffix; the match is hyphen-bounded so
+      // `fn` never matches `myfn`.
       const token = desc.slice(descriptionPrefix.length);
       if (functionName === token || functionName.startsWith(`${token}-`)) {
         enis.push({ id: ni.NetworkInterfaceId, status: ni.Status ?? 'unknown' });

@@ -158,7 +158,7 @@ export async function resolveInstancesTargets(
   };
 }
 
-/** Resize one at a time (EMR refuses concurrent resizes) under one shared wait budget. */
+/** EMR refuses concurrent resizes: resize one at a time under one shared wait budget. */
 export async function applyInstancesResizes(
   this: EMRClusterProvider,
   logicalId: string,
@@ -331,8 +331,8 @@ export async function update(
     }
   }
 
-  // A removed `UnhealthyNodeReplacement` resets to EMR's default, true. Send it even if the record
-  // says true: the live value may differ.
+  // A removed `UnhealthyNodeReplacement` resets to EMR's default, true; send it even if the record
+  // says true (live may differ).
   let unhealthyToSend = toBoolean(nextInstances['UnhealthyNodeReplacement']);
   if (
     instancesPlan.unhealthyNodeReplacement &&
@@ -515,7 +515,6 @@ export async function update(
 
   this.logger.debug(`Updating EMR Cluster ${logicalId}: ${physicalId}`);
 
-  // go-to-k/cdkd#8837: no write past --resource-timeout (a check before each).
   try {
     if (terminationProtectedChanged) {
       // CloudFormation resets a removed `TerminationProtected` to false, in place.
@@ -680,7 +679,7 @@ export async function applyTagDiff(
     );
   }
   if (toSet.length > 0) {
-    throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+    throwIfDeadlineExpired();
     await this.getClient().send(new AddTagsCommand({ ResourceId: physicalId, Tags: toSet }));
   }
 }

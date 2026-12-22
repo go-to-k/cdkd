@@ -1,9 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// go-to-k/cdkd#8837: what each provider still sends, and no longer sends, once
-// the per-resource deadline (`--resource-timeout`) fired, each driven through
-// the real function under a real `withResourceDeadline`.
-
 const { asgSend, budgetsSend, ec2Send, iamSend, s3Send, snsSend, stsSend, providerLogger } =
   vi.hoisted(() => ({
   asgSend: vi.fn(),
@@ -78,7 +74,6 @@ import {
   withResourceDeadline,
 } from '../../../src/deployment/resource-deadline.js';
 
-/** Run `work` under a deadline of `timeoutMs`, advancing fake time to the end. */
 async function underDeadline<T>(
   timeoutMs: number,
   work: () => Promise<T>
@@ -150,7 +145,6 @@ describe('ASG metrics collection under --resource-timeout (#8837)', () => {
       )
     );
     await expect(outer).rejects.toThrow('deadline fired');
-    // The swap finishes, then reports the deadline it ran past (runSwap).
     expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
     expect(sent(asgSend, DisableMetricsCollectionCommand)).toHaveLength(1);
     expect(sent(asgSend, EnableMetricsCollectionCommand).map((c) => c.input)).toEqual([
@@ -165,7 +159,6 @@ describe('ASG metrics collection under --resource-timeout (#8837)', () => {
       await later(2_000, () => undefined);
       await applyMetricsCollectionDiff.call(provider, 'asg', [{ Granularity: '1Minute' }], []);
     });
-    // Would be sent if the keep-going wrapper covered the no-Disable branch too.
     expect(await caught(inner)).toBeInstanceOf(ResourceDeadlineStoppedError);
     expect(asgSend).not.toHaveBeenCalled();
   });
@@ -195,7 +188,6 @@ describe('ASG instance refresh under --resource-timeout (#8837)', () => {
     const { inner } = await underDeadline(5_000, () => refresh(provider));
     expect(await caught(inner)).toBeInstanceOf(ResourceDeadlineStoppedError);
     expect(sent(asgSend, CancelInstanceRefreshCommand)).toHaveLength(1);
-    // The one read is the cancel's own check of which refresh is running.
     expect(sent(asgSend, DescribeInstanceRefreshesCommand).map((c) => c.input)).toEqual([
       { AutoScalingGroupName: 'asg', MaxRecords: 1 },
     ]);
@@ -222,7 +214,6 @@ describe('subnet IPv6 change under --resource-timeout (#8837)', () => {
   const OLD = '2600:1f00:0:100::/64';
   const NEW = '2600:1f00:0:200::/64';
 
-  /** One subnet holding `OLD` with DNS64 on; `slow` names the write answered late. */
   const arm = (slow?: 'dns64-off' | 'disassociate'): void => {
     let dns64 = true;
     let block: string | undefined = OLD;
@@ -274,8 +265,6 @@ describe('subnet IPv6 change under --resource-timeout (#8837)', () => {
       (c) => (c.input['EnableDns64'] as { Value: boolean }).Value
     );
 
-  // runSwap: once the first write went out, the block change runs to its end
-  // past the deadline; the caller turns the cleared attribute back on.
   it('finishes the block change once the attribute clear went out, past the deadline', async () => {
     arm('dns64-off');
     const { inner } = await underDeadline(1_000, change);
@@ -297,8 +286,6 @@ describe('subnet IPv6 change under --resource-timeout (#8837)', () => {
     expect(dns64Writes()).toEqual([false]);
   });
 
-  // go-to-k/cdkd#8837 (S6-1): the recovery runs on Ctrl-C too, so the
-  // attribute the swap cleared is turned back on, with nothing to warn about.
   it('turns the cleared attribute back on when an interrupt stops the swap', async () => {
     arm();
     const answer = ec2Send.getMockImplementation() as (cmd: unknown) => Promise<unknown>;
@@ -315,8 +302,6 @@ describe('subnet IPv6 change under --resource-timeout (#8837)', () => {
   });
 });
 
-// go-to-k/cdkd#8837 (X7-6a/b): the IPv6 block change's own clear is put back
-// first, inside the swap; the template's other enables come after the check.
 describe('subnet update: restore what the block change cleared before other writes', () => {
   const OLD = '2600:1f00:0:100::/64';
   const NEW = '2600:1f00:0:200::/64';
@@ -495,7 +480,6 @@ describe('RDS-family modify retry under --resource-timeout (#8837)', () => {
 });
 
 describe('IAM policy case-only rename under --resource-timeout (#8837)', () => {
-  // runSwap: the removal went out, so the new spelling is put past the deadline.
   const doc = (action: string) => ({
     Version: '2012-10-17',
     Statement: [{ Effect: 'Allow', Action: action, Resource: '*' }],
@@ -553,7 +537,6 @@ describe('Budgets notification reconcile under --resource-timeout (#8837)', () =
 
   const removed = note(50, 'a@example.com');
 
-  // Every case starts with a DeleteNotification that answers past the deadline.
   it.each([
     ['a second notification delete', [removed, note(60, 'a@example.com')], []],
     [
@@ -617,7 +600,6 @@ describe('S3 directory bucket delete under --resource-timeout (#8837)', () => {
     );
     expect(await caught(inner)).toBeInstanceOf(ResourceDeadlineStoppedError);
     expect(listings).toBe(3);
-    // Without the guard after the loop this would be 4.
     expect(sent(s3Send, DeleteBucketCommand)).toHaveLength(3);
   });
 });
@@ -650,7 +632,6 @@ describe('SNS inline subscriptions under --resource-timeout (#8837)', () => {
       })
     );
     expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
-    // The second entry would be subscribed without the check in the loop.
     expect(sent(snsSend, SubscribeCommand).map((c) => c.input['Endpoint'])).toEqual([
       'a@example.com',
     ]);

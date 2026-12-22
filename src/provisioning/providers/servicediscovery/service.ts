@@ -180,7 +180,6 @@ export async function createService(
         );
       }
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         await continueAfterDeadline(async () => {
           await client.send(new DeleteServiceCommand({ Id: serviceId }));
           leftBehindServiceId = undefined;
@@ -246,7 +245,7 @@ export async function createService(
 }
 
 /**
- * UpdateService's ServiceChange replaces: omitted Description/HealthCheckConfig is cleared, and an
+ * UpdateService's ServiceChange replaces: omitted Description/HealthCheckConfig is cleared;
  * omitted DnsConfig is refused on a DNS service.
  */
 export async function updateService(
@@ -444,7 +443,7 @@ export async function updateService(
 
 /**
  * As CloudFormation: a change or removal of Description, HealthCheckConfig or DnsRecords sends the
- * declared model; otherwise no UpdateService.
+ * declared model; else no UpdateService.
  */
 export function planServiceChange(
   this: ServiceDiscoveryProvider,
@@ -559,7 +558,6 @@ export async function deleteService(
     } catch (error) {
       if (detached === 0 || !isRegisteredInstancesRefusal(error)) throw error;
       await waitForInstancesDrained(client, physicalId, logicalId, this.logger);
-      // go-to-k/cdkd#8837: the drain wait may have crossed the deadline.
       throwIfDeadlineExpired(error);
       await client.send(new DeleteServiceCommand({ Id: physicalId }));
     }

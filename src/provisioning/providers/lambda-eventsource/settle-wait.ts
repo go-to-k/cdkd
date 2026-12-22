@@ -94,12 +94,12 @@ export async function waitForMappingSettled(
       } else if (SETTLING_STATES.has((last = mapping.State ?? 'unknown'))) {
         seenSettling = true;
       } else if (settled(last) && !seenSettling && poll <= gracePolls) {
-        // possibly the state from before the call
+        // possibly the pre-call state
       } else if (settled(last) && (expected === undefined || last === expected)) {
         return;
       } else if (settled(last)) {
         if (poll <= gracePolls) {
-          // possibly the state from before the call
+          // possibly the pre-call state
         } else {
           const reason = describeAwsStatusReason({ message: mapping.StateTransitionReason }, '');
           if (reason.redacted) {

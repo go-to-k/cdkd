@@ -141,7 +141,7 @@ export async function create(
   let leftBehindArn: string | undefined;
   let createdPolicyIdentity: string | undefined;
   try {
-    // Compare principals before CreatePolicy so a refusal leaves nothing created.
+    // Check principals before CreatePolicy so a refusal leaves nothing created.
     await this.assertAttachTargets(logicalId, policyName, principals.lists);
     const createParams: {
       PolicyName: string;
@@ -214,7 +214,6 @@ export async function create(
     } catch (innerError) {
       if (!adopted) {
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
             await this.detachAllPrincipals(policyArn);
             await this.deleteAllNonDefaultVersions(policyArn);

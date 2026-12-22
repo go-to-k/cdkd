@@ -1,9 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// go-to-k/cdkd#8837: provider loops that WRITE again after a wait or a refusal
-// send nothing once the per-resource deadline (`--resource-timeout`) fired,
-// each driven through the real function under a real `withResourceDeadline`.
-
 const { cloudWatchSend, ec2Send, iamSend, s3Send, providerLogger } = vi.hoisted(() => ({
   cloudWatchSend: vi.fn(),
   ec2Send: vi.fn(),
@@ -62,7 +58,6 @@ import {
   withResourceDeadline,
 } from '../../../src/deployment/resource-deadline.js';
 
-/** Run `work` under a deadline of `timeoutMs`, advancing fake time to the end. */
 async function underDeadline<T>(
   timeoutMs: number,
   work: () => Promise<T>
@@ -119,7 +114,6 @@ describe('loops that write past --resource-timeout (#8837 round 2)', () => {
     iamSend.mockImplementation(async (cmd: unknown) => {
       if (cmd instanceof GetRoleCommand) {
         const answer = () => ({ Role: { RoleId: 'AROAEXAMPLE' } });
-        // The read before the re-send is what crosses the deadline.
         return ++roleReads === 1 ? answer() : later(5_000, answer);
       }
       if (cmd instanceof ListAttachedRolePoliciesCommand) return { AttachedPolicies: [] };
@@ -167,8 +161,8 @@ describe('loops that write past --resource-timeout (#8837 round 2)', () => {
     s3Send.mockImplementation(async (cmd: unknown) => {
       if (cmd instanceof DeleteBucketCommand) throw awsError('BucketNotEmpty');
       if (cmd instanceof ListObjectVersionsCommand) {
-        // Only the last attempt's emptying crosses the deadline, and it finds
-        // nothing to delete, so only the post-loop send is left to stop.
+        // Only the last attempt's emptying crosses the deadline and finds nothing, leaving only
+        // the post-loop send to stop.
         return ++listings < 3 ? {} : later(5_000, () => ({}));
       }
       return {};
@@ -212,7 +206,6 @@ describe('loops that write past --resource-timeout (#8837 round 2)', () => {
   });
 
   it('EIP: a read that answers past the deadline disassociates nothing', async () => {
-    // Without the check after the read, the disassociate would go out here.
     ec2Send.mockImplementation(async (cmd: unknown) => {
       if (cmd instanceof ReleaseAddressCommand) throw awsError('InvalidIPAddress.InUse');
       if (cmd instanceof DescribeAddressesCommand) {

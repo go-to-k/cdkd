@@ -59,8 +59,8 @@ export async function createHostedZone(
     context
   );
 
-  // Set once the zone is created or adopted. No later failure is this zone's name collision (it is
-  // an auxiliary call's or cdkd's own), so mark every one.
+  // Set once the zone is created or adopted: no later failure is this zone's name collision, so
+  // mark every one.
   let zoneCreated = false;
   let createdZoneId: string | undefined;
   let zoneRolledBack = false;
@@ -140,7 +140,6 @@ export async function createHostedZone(
 
     await this.applyQueryLoggingConfig(zoneId, properties, logicalId, undefined, mask);
 
-    // Roll back the zone on failure, or it is orphaned on AWS and the next deploy collides.
     if (declaresAcceleratedRecovery(properties)) {
       try {
         await this.getClient().send(
@@ -154,7 +153,6 @@ export async function createHostedZone(
           `UpdateHostedZoneFeatures failed for ${zoneId} after CreateHostedZone — rolling back the hosted zone to keep deploy retry idempotent`
         );
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
             // AWS rejects DeleteHostedZone while a query logging config is attached.
             await this.deleteQueryLoggingConfigForZone(zoneId, logicalId);

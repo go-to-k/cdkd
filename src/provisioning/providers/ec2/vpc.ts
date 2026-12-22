@@ -73,10 +73,7 @@ import {
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 
-/**
- * A malformed value is refused on replay too: CreateVpc always rejects it, and dropping it would
- * allocate the CIDR from elsewhere.
- */
+/** Refuse malformed values on replay too: dropping one would allocate the CIDR from elsewhere. */
 export function readVpcIpamAllocation(
   this: EC2Provider,
   properties: Record<string, unknown>,
@@ -84,8 +81,7 @@ export function readVpcIpamAllocation(
   logicalId: string,
   context: CreateContext | undefined
 ): { poolId?: string; netmaskLength?: number } {
-  // A blank pool id counts as a value: dropping it would allocate the CIDR from somewhere the
-  // template never named.
+  // A blank pool id counts as a value: dropping it would allocate the CIDR from elsewhere.
   const refusal =
     configStringRefusal(properties, 'Ipv4IpamPoolId', '', resourceType) ??
     (properties['Ipv4IpamPoolId'] === ''
@@ -110,8 +106,8 @@ export function readVpcIpamAllocation(
 }
 
 /**
- * A malformed block is refused on replay too: dropping it would create the VPC without the
- * declared encryption enforcement.
+ * Refuse a malformed block on replay too: dropping it would create the VPC without the declared
+ * encryption enforcement.
  */
 export function buildVpcEncryptionControl(
   this: EC2Provider,
@@ -160,7 +156,7 @@ function vpcDnsBooleanRefusal(
   );
 }
 
-/** Must make no AWS call: a destroy-then-create replacement runs it before deleting the old VPC. */
+/** Must make no AWS call: replacement runs it before deleting the old VPC. */
 export function createVpcPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -334,7 +330,6 @@ export async function createVpc(
       }
     } catch (innerError) {
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         await continueAfterDeadline(async () => {
           await this.ec2Client.send(new DeleteVpcCommand({ VpcId: vpcId }));
           retractCreatedResource(logicalId, resourceType, vpcId);
@@ -450,8 +445,8 @@ async function updateVpcInPlace(
   }
 
   try {
-    // default to dedicated tenancy needs replacement (ModifyVpcTenancy only goes to default);
-    // absent means default.
+    // Changing InstanceTenancy from default to dedicated needs replacement (ModifyVpcTenancy only
+    // goes to default); absent means default.
     const tenancyOf = (v: unknown): string => (v == null ? 'default' : String(v));
     const newTenancy = tenancyOf(properties['InstanceTenancy']);
     const oldTenancy = tenancyOf(previousProperties['InstanceTenancy']);
@@ -517,7 +512,7 @@ async function updateVpcInPlace(
 
     this.logger.debug(`Successfully updated VPC ${logicalId}`);
 
-    // No attributes: a returned map REPLACES the record and would erase the defaults.
+    // No attributes: a returned map replaces the record and would erase the defaults.
     return { physicalId, wasReplaced: false };
   } catch (error) {
     // Rethrow CdkdError as is: the deploy engine matches the InstanceTenancy refusal by class.
@@ -618,10 +613,7 @@ export interface IpamReleaseWaiter {
   };
 }
 
-/**
- * IPAM allocations outlive DeleteVpc and block deprovisioning the pool CIDR, so wait. A timeout,
- * Ctrl-C or unreadable listing warns and returns.
- */
+/** IPAM allocations outlive DeleteVpc and block deprovisioning the pool CIDR, so wait. */
 export async function waitForVpcIpamRelease(
   this: EC2Provider,
   vpcId: string,

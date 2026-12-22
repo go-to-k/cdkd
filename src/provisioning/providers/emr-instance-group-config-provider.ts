@@ -109,8 +109,8 @@ const MOVING_GROUP_STATES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * No `isSameResource`, deliberately: with no group delete API, `'different'` would drop a
- * journaled group that stays in its cluster.
+ * No `isSameResource` on purpose: with no group delete API, `'different'` would drop a journaled
+ * group that stays in its cluster.
  */
 export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   private client: EMRClient | undefined;
@@ -144,8 +144,8 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     return markRedactedCause(build(m(text.summary), cause));
   }
 
-  // Thrown messages are persisted: withhold AWS text (it can name role ARNs). `build` runs twice
-  // and must pass `error` as `cause`.
+  // Persisted message: withhold AWS text (it can name role ARNs). `build` runs twice and must pass
+  // `error` as `cause`.
   private wrapCaughtError(
     mask: MaskerFn | undefined,
     error: unknown,
@@ -353,7 +353,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
       if (leftBehindGroupId && properties['InstanceRole'] === 'TASK') {
         const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           const leftBehindGroupIdNow = leftBehindGroupId;
           await continueAfterDeadline(async () => {
             await this.getClient().send(
@@ -412,15 +411,14 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   ): Promise<ResourceUpdateResult> {
     const changed = (key: string): boolean => !jsonEqual(properties[key], previousProperties[key]);
 
-    // Replacement handles createOnly changes; a secret-derived `Name` recorded as
-    // `{{resolve:...}}` arrives resolved and is no change.
+    // A secret-derived `Name` recorded as `{{resolve:...}}` arrives resolved and is no change.
     const MUTABLE = new Set(['InstanceCount', 'AutoScalingPolicy']);
     for (const key of Object.keys({ ...properties, ...previousProperties })) {
       if (!changed(key)) continue;
       if (
         !MUTABLE.has(key) &&
-        // `JobFlowId` addresses the calls by desired value, so it is never exempted: a rotated
-        // secret would reach another cluster.
+        // `JobFlowId` addresses the calls by desired value, so never exempt it: a rotated secret
+        // would reach another cluster.
         (key === 'JobFlowId' ||
           !(await unchangedBehindSecretReference({
             resourceType,
@@ -642,7 +640,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   }
 
   /**
-   * A resize's first polls show stale RUNNING or SUSPENDED: ignore failed states until the state
+   * A resize's first polls show stale RUNNING/SUSPENDED: ignore failed states until the state
    * changes; enforce them on create.
    */
   private async waitForGroupReady(
@@ -751,8 +749,8 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   }
 
   /**
-   * Failed or stuck states (SUSPENDED, ARRESTED) are not "in transition": the update must run to
-   * re-send the resize and recover.
+   * SUSPENDED and ARRESTED are not "in transition": the update must run to re-send the resize and
+   * recover.
    */
   async unsettledInTransition(
     physicalId: string,
