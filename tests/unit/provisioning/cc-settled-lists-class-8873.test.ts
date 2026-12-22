@@ -114,6 +114,7 @@ describe('the aws: tags AWS keeps beside the sent ones (go-to-k/cdkd#8873)', () 
   it('compares an aws: tag the template itself sends', async () => {
     const sent = [entry('aws:x', 'new')];
     expect(await settles('AWS::T::T', 'Tags', sent, [entry('aws:x', 'old')])).toBe(false);
+    expect(await settles('AWS::T::T', 'Tags', sent, [entry('aws:x', 'new')])).toBe(true);
   });
 
   it('keeps an aws: entry of a list that is no tag list', async () => {

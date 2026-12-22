@@ -30,7 +30,11 @@ it.each([true, false])(
       dependencies: [],
     };
     const attemptedProperties = { [KEY]: [level, { Key: 'idle', Value: '90' }] };
-    const provider = { update, readCurrentState: vi.fn().mockResolvedValue(attemptedProperties) };
+    // AWS shows the attempted list until the rollback's own update.
+    const readCurrentState = vi.fn(() =>
+      Promise.resolve(update.mock.calls.length > 0 ? previousState.properties : attemptedProperties)
+    );
+    const provider = { update, readCurrentState };
     const op: FailedOperation = {
       logicalId: 'R',
       changeType: 'UPDATE',
