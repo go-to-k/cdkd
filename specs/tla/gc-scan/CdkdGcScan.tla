@@ -184,9 +184,9 @@ NoLiveAssetDeleted == ~deleted
    delete, so no delete starts that could end past the lease.  Time is not
    modelled; that check is what makes the atomic GDelete sound.  A run whose
    call timed out or was aborted writes no `done` (GClose does not happen):
-   S3 may still complete that request, so `running` ages out instead.
-   `bootstrap --destroy`'s DeleteRepository (force) may run on at S3 past
-   that bound, which is acceptable: the whole storage is going away. *)
+   S3 or ECR may still complete that request, so `running` ages out instead.
+   `bootstrap --destroy`'s ECR DeleteRepository (force) may run on at ECR
+   past that bound, which is acceptable: the whole storage is going away. *)
 
 DHead ==
   /\ dpc = "idle"

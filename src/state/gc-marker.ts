@@ -21,6 +21,28 @@ export const GC_HEARTBEAT_INTERVAL_MS = 60 * 1000;
  */
 export const GC_CALL_TIMEOUT_MS = 30 * 1000;
 
+const CUT_SHORT = Symbol.for('cdkd.gcCallCutShort');
+
+/**
+ * Marks an error thrown while or after `signal` aborted, whatever its name: an abort mid-body
+ * surfaces as a plain ECONNRESET. S3 may still complete such a request.
+ */
+export function noteCutShort<E>(error: E, signal: AbortSignal): E {
+  if (signal.aborted && error !== null && typeof error === 'object') {
+    (error as Record<symbol, unknown>)[CUT_SHORT] = true;
+  }
+  return error;
+}
+
+export function wasCutShort(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 10 && current !== null && typeof current === 'object'; depth++) {
+    if ((current as Record<symbol, unknown>)[CUT_SHORT] === true) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 /** A signal that aborts after `GC_CALL_TIMEOUT_MS`, or with `parent`. */
 export function boundedCallSignal(parent?: AbortSignal): AbortSignal {
   const timeout = new AbortController();
@@ -104,11 +126,11 @@ export async function readGcMarker(
     { step: 'deserialize', name: 'cdkdGcMarkerServerDate' }
   );
   let response;
+  const signal = boundedCallSignal(options.abortSignal);
   try {
-    response = await backend.s3Client.send(command, {
-      abortSignal: boundedCallSignal(options.abortSignal),
-    });
-  } catch (error) {
+    response = await backend.s3Client.send(command, { abortSignal: signal });
+  } catch (caught) {
+    const error = noteCutShort(caught, signal);
     const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
     if (isNoSuchKey(error) || (error as { name?: string }).name === 'NotFound' || status === 404) {
       return null;
@@ -138,6 +160,7 @@ export async function writeGcMarker(
 ): Promise<{ etag: string } | 'conflict'> {
   await backend.ensureClientForBucket();
   const body = JSON.stringify(fields);
+  const signal = boundedCallSignal();
   try {
     const response = await backend.s3Client.send(
       new PutObjectCommand({
@@ -153,11 +176,11 @@ export async function writeGcMarker(
         },
         ...(etag === null ? { IfNoneMatch: '*' } : { IfMatch: etag }),
       }),
-      { abortSignal: boundedCallSignal() }
+      { abortSignal: signal }
     );
     return { etag: response.ETag ?? '' };
   } catch (error) {
     if (isConditionFailure(error)) return 'conflict';
-    throw error;
+    throw noteCutShort(error, signal);
   }
 }

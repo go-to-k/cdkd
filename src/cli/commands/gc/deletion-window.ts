@@ -10,6 +10,8 @@ import {
   GC_HEARTBEAT_INTERVAL_MS,
   GC_MARKER_TTL_MS,
   boundedCallSignal,
+  noteCutShort,
+  wasCutShort,
   gcMarkerKey,
   isFreshRunning,
   readGcMarker,
@@ -43,7 +45,12 @@ interface Sender {
 export function boundedClient<T>(client: T): T {
   const inner = client as unknown as Sender;
   return {
-    send: (command: unknown) => inner.send(command, { abortSignal: boundedCallSignal() }),
+    send: (command: unknown) => {
+      const signal = boundedCallSignal();
+      return inner.send(command, { abortSignal: signal }).catch((error: unknown) => {
+        throw noteCutShort(error, signal);
+      });
+    },
   } as unknown as T;
 }
 
@@ -89,8 +96,9 @@ function stoppedRefusal(rerun: string, key: string, why: string): CdkdError {
 /**
  * Brackets the deletion: `running` written conditionally (a second live run is refused), the
  * bucket re-listed against the scan's listing, then `fn`, then `done`, IfMatch on our own write,
- * on every path. The order is load-bearing: `running` lands before the re-list, so a deploy whose
- * lock the re-list does not see reads `running` after taking it.
+ * on every path but a call cut short (that one leaves `running` to age out). The order is
+ * load-bearing: `running` lands before the re-list, so a deploy whose lock the re-list does not
+ * see reads `running` after taking it.
  */
 export async function withDeletionWindow<T>(
   input: DeletionWindowInput,
@@ -142,13 +150,16 @@ export async function withDeletionWindow<T>(
   try {
     assertAlive();
     if (input.scanListing !== undefined) {
-      const { changed, locked } = unsettledDuringScan(
-        input.scanListing,
-        await input.backend.listRawObjects('', {
-          pageSignal: () => boundedCallSignal(),
+      let pageSignal: AbortSignal | undefined;
+      const relisted = await input.backend
+        .listRawObjects('', {
+          pageSignal: () => (pageSignal = boundedCallSignal()),
           afterPage: assertAlive,
         })
-      );
+        .catch((error: unknown) => {
+          throw pageSignal === undefined ? error : noteCutShort(error, pageSignal);
+        });
+      const { changed, locked } = unsettledDuringScan(input.scanListing, relisted);
       if (changed.length > 0 || locked.length > 0) {
         throw changedDuringPromptRefusal(input.rerun, changed, locked);
       }
@@ -173,7 +184,8 @@ export async function withDeletionWindow<T>(
 
 /** A call this process gave up on, which the server may still be running. */
 export function isCallCutShort(error: unknown): boolean {
-  const e = error as { name?: string; code?: string } | null;
+  if (wasCutShort(error)) return true;
+  const e = error as { name?: string } | null;
   return e?.name === 'TimeoutError' || e?.name === 'AbortError';
 }
 

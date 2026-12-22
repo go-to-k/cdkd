@@ -172,6 +172,39 @@ describe('withDeletionWindow', () => {
     );
   });
 
+  it('leaves running after a plain ECONNRESET from a send whose bound fired mid-body', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const inner = {
+        send: vi.fn((_cmd: unknown, opts?: { abortSignal?: AbortSignal }) => {
+          vi.advanceTimersByTime(GC_CALL_TIMEOUT_MS);
+          expect(opts?.abortSignal?.aborted).toBe(true);
+          return Promise.reject(Object.assign(new Error('aborted'), { code: 'ECONNRESET' }));
+        }),
+      };
+      const reset = await run(async () => {
+        await boundedClient(inner).send('DeleteObjects' as never);
+      }).catch((e: Error) => e);
+      expect(reset).toMatchObject({ code: 'ECONNRESET' });
+      expect(calls).toEqual(['head', 'put:running', 'list']);
+      expect(marker?.meta['cdkd-gc-state']).toBe('running');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('CONTROL: the same ECONNRESET before any bound fired closes the window', async () => {
+    const inner = {
+      send: vi.fn(() => Promise.reject(Object.assign(new Error('reset'), { code: 'ECONNRESET' }))),
+    };
+    await expect(
+      run(async () => {
+        await boundedClient(inner).send('DeleteObjects' as never);
+      })
+    ).rejects.toMatchObject({ code: 'ECONNRESET' });
+    expect(calls.slice(-2)).toEqual(['put:done', 'purge:_cdkd-gc/us-east-1.json']);
+  });
+
   it('writes done when the deletion fails, and the deletion error wins', async () => {
     await expect(run(async () => Promise.reject(new Error('boom')))).rejects.toThrow('boom');
     expect(calls.slice(-2)).toEqual(['put:done', 'purge:_cdkd-gc/us-east-1.json']);
