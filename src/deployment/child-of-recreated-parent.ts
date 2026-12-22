@@ -499,23 +499,49 @@ export function childrenLostWith(
     templateResources: Readonly<
       Record<string, { Type: string; Properties?: Record<string, unknown> }>
     >;
-    recordedTypeOf: (logicalId: string) => string | undefined;
+    records: Readonly<
+      Record<
+        string,
+        { resourceType: string; physicalId: string; properties?: Record<string, unknown> }
+      >
+    >;
     conditions?: Readonly<Record<string, boolean>> | undefined;
   }
 ): ReadonlySet<string> {
+  const recordOf = (id: string) =>
+    Object.hasOwn(input.records, id) ? input.records[id] : undefined;
+  // A child may name its parent by a literal, which only the recorded id reveals.
+  const recordedIn = (resourceType: string, properties: Record<string, unknown>): boolean => {
+    if (!Object.hasOwn(CHILD_STORED_IN_PARENT, resourceType)) return false;
+    const entry = CHILD_STORED_IN_PARENT[resourceType]!;
+    if (entry.mode !== undefined) return false;
+    return entry.properties.some((property) =>
+      [...gone].some((id) => {
+        const parent = recordOf(id);
+        return (
+          parent !== undefined &&
+          typesFor(entry, property).includes(parent.resourceType) &&
+          namesPhysicalId(properties[property], parent.physicalId)
+        );
+      })
+    );
+  };
   const gone = new Set([parentId]);
   for (let before = 0; before !== gone.size;) {
     before = gone.size;
     for (const [id, resource] of Object.entries(input.templateResources)) {
-      if (gone.has(id) || input.recordedTypeOf(id) !== resource.Type) continue;
+      const record = recordOf(id);
+      if (gone.has(id) || record?.resourceType !== resource.Type) continue;
       const lost = childLostWithRecreatedParent({
         resourceType: resource.Type,
         templateProperties: resource.Properties,
         recreatedUnderSameId: gone,
-        recordedTypeOf: input.recordedTypeOf,
+        recordedTypeOf: (parent) => recordOf(parent)?.resourceType,
         conditions: input.conditions,
       });
-      if (lost?.mode === 'recreate') gone.add(id);
+      if (lost?.mode === 'recreate' || recordedIn(resource.Type, record.properties ?? {})) {
+        gone.add(id);
+      }
     }
   }
   gone.delete(parentId);

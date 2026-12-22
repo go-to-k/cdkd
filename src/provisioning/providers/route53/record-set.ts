@@ -207,7 +207,13 @@ export async function updateRecordSet(
   const identityChanged =
     context?.desiredFromAwsReadback !== true &&
     recordIdentityChanged(previousProperties, properties);
-  if (identityChanged) await context?.beforeReplace?.();
+  // An export can read only the name; a Type or SetIdentifier change keeps it.
+  if (
+    identityChanged &&
+    normalizeRecordName(String(previousProperties['Name'])) !== normalizeRecordName(recordName)
+  ) {
+    await context?.beforeReplace?.();
+  }
 
   try {
     const resourceRecordSet = stateBorne

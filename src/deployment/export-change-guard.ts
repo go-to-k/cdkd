@@ -168,9 +168,16 @@ async function valueMayChange(
   const legacyPlaintexts: string[] = [];
   const anomalyDetectorReads: string[] = [];
   // A read whose attribute name is not a literal still names its resource.
-  const refs = extractGetAttRefs(output.Value);
-  for (const logicalId of referencedLogicalIds({ Value: output.Value })) {
-    if (!refs.has(logicalId) && replaces(logicalId)) return 'changed';
+  const read = takenFnIfArms(output.Value, conditions);
+  const refs = extractGetAttRefs(read);
+  for (const logicalId of referencedLogicalIds({ Value: read })) {
+    if (refs.has(logicalId)) continue;
+    if (replaces(logicalId)) return 'changed';
+    // Any attribute may be the one read, so compare after the update.
+    if (changes.get(logicalId)?.changeType === 'UPDATE') {
+      touchesChangedResource = true;
+      readsUpdatedCustomResource = true;
+    }
   }
   for (const [logicalId, reads] of refs) {
     if (reads.has(REF_READ)) {

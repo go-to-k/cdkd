@@ -360,7 +360,10 @@ describe('a replacement found during the deploy, of a resource an imported expor
     expect(run.calls).toEqual(['update Q']);
   });
 
-  it('refuses a same-name replacement before it deletes an exported child', async () => {
+  it.each([
+    ['a Ref', { Ref: 'F' }],
+    ['a literal name', 'f'],
+  ])('refuses a same-name replacement before it deletes a child exported through %s', async (_l, parent) => {
     const fn = { FunctionName: 'f', Role: 'arn:aws:iam::123456789012:role/r' };
     const run = await deploy({
       resources: {
@@ -372,7 +375,7 @@ describe('a replacement found during the deploy, of a resource an imported expor
         V: {
           type: 'AWS::Lambda::Version',
           old: { FunctionName: 'f' },
-          next: { FunctionName: { Ref: 'F' } },
+          next: { FunctionName: parent },
         },
       },
       exportValue: { Ref: 'V' },
@@ -395,6 +398,27 @@ describe('a replacement found during the deploy, of a resource an imported expor
     });
     refusedNaming(run.thrown);
     expect(run.calls).toEqual([]);
+  });
+
+  it('compares, after the update, an export whose computed attribute name may read what moved', async () => {
+    const run = await deploy({
+      resources: { P: param('q1', 'q2') },
+      exportValue: { 'Fn::GetAtt': ['P', { 'Fn::Join': ['', ['Val', 'ue']] }] },
+      published: 'q1',
+      levels: [['P']],
+    });
+    refusedNaming(run.thrown);
+    expect(run.calls).toEqual(['update P', 'update P']);
+  });
+
+  it('ignores a planned replacement read only in the arm of Fn::If that is not taken', async () => {
+    const run = await deploy({
+      ...subscription('MessageBody'),
+      conditions: { Off: { 'Fn::Equals': ['a', 'b'] } },
+      exportValue: { 'Fn::If': ['Off', { Ref: 'S' }, 'fixed'] },
+      published: 'fixed',
+    });
+    expect(run.thrown).toBeUndefined();
   });
 
   it('ignores a read in the arm of Fn::If that is not taken', async () => {
@@ -451,9 +475,13 @@ describe('providers that replace inside update()', () => {
   const replacing = readdirSync(root, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.ts'))
     .map((file) => [file, readFileSync(join(root, file), 'utf8')] as const)
-    .filter(([, text]) => /wasReplaced: (true|identityChanged)\b/.test(text));
+    .filter(([, text]) => /\bwasReplaced(: (true|identityChanged)\b|,)/.test(text));
   // Issues a new URL and deletes nothing; the comparison after the updates covers it.
-  const exempt = new Set(['wait-condition-handle-provider.ts']);
+  // A custom resource's handler replaces it; only the update's answer tells.
+  const exempt = new Set([
+    'wait-condition-handle-provider.ts',
+    join('custom-resource', 'create-update.ts'),
+  ]);
 
   it('finds the known ones', () => {
     expect(replacing.length).toBeGreaterThanOrEqual(9);

@@ -45,8 +45,7 @@ export async function clearExportsForReplacement(
       ...(late ? [logicalId] : []),
       ...childrenLostWith(logicalId, {
         templateResources: template?.Resources ?? {},
-        recordedTypeOf: (id) =>
-          Object.hasOwn(stateResources, id) ? stateResources[id]?.resourceType : undefined,
+        records: stateResources,
         conditions,
       }),
     ]);
