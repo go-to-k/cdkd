@@ -37,10 +37,13 @@ const LOCK = 'cdkd/App/us-east-1/lock.json';
 const notFound = () =>
   Object.assign(new Error('NotFound'), { name: 'NotFound', $metadata: { httpStatusCode: 404 } });
 
-async function markerSend(cmd: { constructor: { name: string }; input: Record<string, unknown> }) {
+async function markerSend(
+  cmd: { constructor: { name: string }; input: Record<string, unknown> },
+  fromDeploy = false
+) {
   await w.step();
   if (cmd.constructor.name === 'HeadObjectCommand') {
-    if (w.race !== null && ++w.race.heads >= 2) w.race.release();
+    if (w.race !== null && !fromDeploy && ++w.race.heads >= 2) w.race.release();
     if (w.marker === null) throw notFound();
     return { ETag: w.marker.etag, LastModified: w.marker.at, Metadata: w.marker.meta };
   }
@@ -201,7 +204,10 @@ async function deploy(violations: string[], start: number, gap: number): Promise
     const engine = {
       options: { usedAssets: ledger },
       logger: quiet,
-      stateBackend: markerBackend,
+      stateBackend: {
+        ...markerBackend,
+        s3Client: { send: (cmd: Parameters<typeof markerSend>[0]) => markerSend(cmd, true) },
+      },
       interrupted: false,
       interruptCause: null,
     };
