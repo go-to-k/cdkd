@@ -64,7 +64,7 @@ import {
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { DEFAULT_BILLING_MODE } from './billing-removal.js';
-import { withoutReplicaCapacity } from './undeclared-billing.js';
+import { applyWriteTargetsElsewhere, capacityBeforeSwitch } from './undeclared-billing.js';
 import { updatePhasePlan } from './update-plan.js';
 import { updatePhaseTable } from './update-table.js';
 import { updatePhaseReplicas } from './update-replicas.js';
@@ -490,12 +490,13 @@ export async function updateInScope(
       tableCapacityChange: p0.tableCapacityChange,
       staysReplicated: p0.staysReplicated,
     });
+    const previousCapacity =
+      p0.oldBilling === 'PAY_PER_REQUEST' && p0.newBilling === 'PROVISIONED'
+        ? capacityBeforeSwitch(previousProperties, p0.liveHasCrossRegionReplica)
+        : previousProperties;
     const p2 = await updatePhaseReplicas.call(this, {
       properties,
-      previousProperties:
-        p0.oldBilling === 'PAY_PER_REQUEST' && p0.newBilling === 'PROVISIONED'
-          ? withoutReplicaCapacity(previousProperties, currentRegion)
-          : previousProperties,
+      previousProperties: previousCapacity,
       physicalId,
       logicalId,
       maskSecrets,
@@ -525,7 +526,7 @@ export async function updateInScope(
       warn,
     });
     const result = await updatePhaseIndexes.call(this, {
-      previousProperties,
+      previousProperties: previousCapacity,
       currentRegion,
       oldBilling: p0.oldBilling,
       onUnusablePreviousGsiBlock: p0.onUnusablePreviousGsiBlock,
@@ -554,6 +555,20 @@ export async function updateInScope(
       resourceType,
       effectiveProperties: p1.effectiveProperties,
     });
+    if (p0.newBilling === 'PROVISIONED' && p0.liveHasCrossRegionReplica) {
+      // An unsettled side is a retry, whose previous side reads the deploy region only.
+      const retry = ['BillingMode', 'WriteProvisionedThroughputSettings'].some((key) =>
+        context?.unsettledProperties?.has(key)
+      );
+      await applyWriteTargetsElsewhere(
+        this,
+        physicalId,
+        properties,
+        retry ? undefined : previousCapacity,
+        currentRegion,
+        maskSecrets
+      );
+    }
     return streamDisabled
       ? { ...result, attributes: { ...result.attributes, StreamArn: undefined } }
       : result;

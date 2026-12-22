@@ -29,6 +29,10 @@ REGION="${AWS_REGION:-us-east-1}"
 SCALED="${STACK}-Scaled-${REGION}"
 ONDEMAND="${STACK}-OnDemand-${REGION}"
 BARE="${STACK}-Bare-${REGION}"
+REPLICATED="${STACK}-Replicated-${REGION}"
+REPLICA_REGION="us-west-2"
+[ "${REGION}" != "${REPLICA_REGION}" ] || REPLICA_REGION="us-east-1"
+export CDKD_TEST_REPLICA_REGION="${REPLICA_REGION}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
@@ -36,21 +40,24 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR="$(mktemp -d)"
 
 # DynamoDB refuses to delete a table that is UPDATING, as an exit during a mode switch leaves it.
-delete_table() { # usage: delete_table <table>
-  local out
+delete_table() { # usage: delete_table <table> [region]
+  local out region="${2:-${REGION}}"
   for _ in $(seq 1 40); do
-    out="$(aws dynamodb delete-table --table-name "$1" --region "${REGION}" 2>&1)" && return 0
+    out="$(aws dynamodb delete-table --table-name "$1" --region "${region}" 2>&1)" && return 0
     grep -q ResourceNotFoundException <<<"${out}" && return 0
     grep -q ResourceInUseException <<<"${out}" || break
     sleep 15
   done
-  echo "WARN: cleanup could not delete table $1 in ${REGION}; delete it by hand: ${out}" >&2
+  echo "WARN: cleanup could not delete table $1 in ${region}; delete it by hand: ${out}" >&2
 }
 cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  for t in "${SCALED}" "${ONDEMAND}" "${BARE}"; do
+  # The source region's table cannot go before its replica.
+  delete_table "${REPLICATED}" "${REPLICA_REGION}"
+  aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}" >/dev/null 2>&1
+  for t in "${SCALED}" "${ONDEMAND}" "${BARE}" "${REPLICATED}"; do
     delete_table "${t}"
     aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
       --resource-id "table/${t}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
@@ -68,7 +75,7 @@ trap '(exit 143); cleanup; exit 143' TERM
 
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
-for t in "${SCALED}" "${ONDEMAND}" "${BARE}"; do
+for t in "${SCALED}" "${ONDEMAND}" "${BARE}" "${REPLICATED}"; do
   aws dynamodb wait table-not-exists --table-name "${t}" --region "${REGION}"
 done
 
@@ -80,11 +87,11 @@ capacity_of() { # usage: capacity_of <table> -> "<mode> <read> <write>"
     --output text)" || return 1
   printf '%s' "${out}" | awk '{ m = ($1 == "None" ? "PROVISIONED" : $1); print m, $2, $3 }'
 }
-target_of() { # usage: target_of <table> -> "<min> <max>" of its write scalable target
+target_of() { # usage: target_of <table> [region] [Write|Read] -> "<min> <max>" of its scalable target
   local out
   out="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
-    --resource-ids "table/$1" --scalable-dimension dynamodb:table:WriteCapacityUnits \
-    --region "${REGION}" --query 'ScalableTargets[0].[MinCapacity, MaxCapacity]' --output text)" || return 1
+    --resource-ids "table/$1" --scalable-dimension "dynamodb:table:${3:-Write}CapacityUnits" \
+    --region "${2:-${REGION}}" --query 'ScalableTargets[0].[MinCapacity, MaxCapacity]' --output text)" || return 1
   printf '%s' "${out}" | tr -s '[:space:]' ' '
 }
 # Auto Scaling raises the live write capacity to a new minimum shortly after the call returns.
@@ -98,10 +105,10 @@ assert_capacity() { # usage: assert_capacity <phase> <table> "<mode> <read> <wri
   echo "FAIL: $1: $2 reads '${got}', expected '$3' (mode, read, write)" >&2
   exit 1
 }
-assert_target() { # usage: assert_target <phase> <table> "<min> <max>"
+assert_target() { # usage: assert_target <phase> <table> "<min> <max>" [region] [Write|Read]
   local got
-  got="$(target_of "$2")" || { echo "FAIL: $1: describe-scalable-targets $2 failed" >&2; exit 1; }
-  [ "${got}" = "$3" ] || { echo "FAIL: $1: $2's write target reads '${got}', expected '$3'" >&2; exit 1; }
+  got="$(target_of "$2" "${4:-}" "${5:-}")" || { echo "FAIL: $1: describe-scalable-targets $2 failed" >&2; exit 1; }
+  [ "${got}" = "$3" ] || { echo "FAIL: $1: $2's ${5:-Write} target in ${4:-${REGION}} reads '${got}', expected '$3'" >&2; exit 1; }
 }
 assert_log() { # usage: assert_log <phase> <log> <needle>
   grep -qF -- "$3" "$2" || { tail -40 "$2" >&2; echo "FAIL: $1: the output does not say '$3'" >&2; exit 1; }
@@ -177,9 +184,29 @@ CDKD_TEST_UPDATE=min5,tag,declare,remove-mode node "${LOCAL_DIST}" deploy "${STA
 assert_capacity "Phase 6" "${ONDEMAND}" "PROVISIONED 7 4"
 assert_target "Phase 6" "${ONDEMAND}" "3 6"
 
-echo "==> Phase 7: destroy"
-CDKD_TEST_UPDATE=min5,tag,declare,remove-mode node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-for t in "${SCALED}" "${ONDEMAND}"; do
+echo "==> Phase 7: a replicated switch applies the capacity the record already declares"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_capacity "Phase 7 premise" "${REPLICATED}" "PAY_PER_REQUEST 0 0"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_capacity "Phase 7" "${REPLICATED}" "PROVISIONED 7 4"
+# DynamoDB registers targets up to 40000 of its own when it switches a replicated table.
+for r in "${REGION}" "${REPLICA_REGION}"; do
+  assert_target "Phase 7" "${REPLICATED}" "3 6" "${r}"
+  assert_target "Phase 7" "${REPLICATED}" "None" "${r}" Read
+done
+REPLICA_READ="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}" \
+  --query Table.ProvisionedThroughput.ReadCapacityUnits --output text)"
+[ "${REPLICA_READ}" = "9" ] || { echo "FAIL: Phase 7: ${REPLICA_REGION} reads ${REPLICA_READ}, expected 9" >&2; exit 1; }
+echo "==> Phase 7a: a changed MaxCapacity reaches both regions"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,max8 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+for r in "${REGION}" "${REPLICA_REGION}"; do
+  assert_target "Phase 7a" "${REPLICATED}" "3 8" "${r}"
+done
+
+echo "==> Phase 8: destroy"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,max8 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "replica of ${REPLICATED} remains" aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
+for t in "${SCALED}" "${ONDEMAND}" "${REPLICATED}"; do
   aws dynamodb wait table-not-exists --table-name "${t}" --region "${REGION}"
   assert_gone "table ${t} remains" aws dynamodb describe-table --table-name "${t}" --region "${REGION}"
   TARGETS_LEFT="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \

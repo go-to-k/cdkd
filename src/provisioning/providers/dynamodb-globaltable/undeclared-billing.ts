@@ -1,7 +1,9 @@
-import { asRecord } from './capacity.js';
+import { asRecord, collectAutoScalingTargets } from './capacity.js';
 import { declaresNoWriteSide, type BillingMode } from './billing-removal.js';
 import { declaresReadCapacity } from './capacity-removal.js';
 import { deepEqual } from './gsi-diff.js';
+import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import type { SecretMasker } from '../../../types/resource.js';
 
 const READ = 'ReadProvisionedThroughputSettings';
 const WRITE = 'WriteProvisionedThroughputSettings';
@@ -23,11 +25,13 @@ function lacksRead(block: unknown): boolean {
   return block == null || (asRecord(block) !== undefined && !declaresReadCapacity(block));
 }
 
-function onDemandCeilings(properties: Record<string, unknown>): Map<string, unknown> {
-  const out = new Map<string, unknown>();
+function onDemandCeilings(
+  properties: Record<string, unknown>
+): Array<{ path: string; block: unknown }> {
+  const out: Array<{ path: string; block: unknown }> = [];
   const take = (path: string, owner: Record<string, unknown>): void => {
     for (const key of ['ReadOnDemandThroughputSettings', 'WriteOnDemandThroughputSettings']) {
-      if (owner[key] != null) out.set(`${path}${key}`, owner[key]);
+      if (owner[key] != null) out.push({ path: `${path}${key}`, block: owner[key] });
     }
   };
   take('', properties);
@@ -94,10 +98,10 @@ export function undeclaredBillingCapacityRefusal(
   const missing = missingCapacity(properties, currentRegion).filter(
     (gap) => !knownMissing.includes(gap)
   );
-  const knownCeilings = known === undefined ? undefined : onDemandCeilings(known);
-  const ceilings = [...onDemandCeilings(properties)]
-    .filter(([path, block]) => !deepEqual(block, knownCeilings?.get(path)))
-    .map(([path]) => path);
+  const knownCeilings = known === undefined ? [] : onDemandCeilings(known);
+  const ceilings = onDemandCeilings(properties)
+    .filter((ceiling) => !knownCeilings.some((before) => deepEqual(before, ceiling)))
+    .map(({ path }) => path);
   // cfn-verdict: ddb-gt-undeclared-mode-capacity (dated in scripts/cfn-verdicts.ts, #8006)
   if (missing.length > 0) {
     return (
@@ -161,33 +165,51 @@ export function undeclaredOnDemandCapacity(
 }
 
 /**
- * An on-demand table holds no replica read capacity, so a switch to PROVISIONED sends a replica's
- * even where the record already declares it. The deploy region's goes with the switch itself.
+ * The previous side of a switch to PROVISIONED. An on-demand table holds no capacity and no
+ * scalable target, so what the record already declares is applied too. DynamoDB registers a target
+ * of its own, up to 40000, on every dimension of a `replicated` table it switches; CloudFormation
+ * leaves the declared one, or none for a fixed read (measured, go-to-k/cdkd#8877). The empty
+ * settings stand for those.
  */
-export function withoutReplicaCapacity(
+export function capacityBeforeSwitch(
   properties: Record<string, unknown>,
-  currentRegion: string
+  replicated: boolean
 ): Record<string, unknown> {
-  if (!Array.isArray(properties['Replicas'])) return properties;
-  return {
-    ...properties,
-    Replicas: properties['Replicas'].map((entry: unknown): unknown => {
-      const replica = asRecord(entry);
-      if (replica === undefined || replica['Region'] === currentRegion) return entry;
-      const { [READ]: _read, ...rest } = replica;
-      const indexes: unknown = rest['GlobalSecondaryIndexes'];
-      if (!Array.isArray(indexes)) return rest;
-      return {
-        ...rest,
-        GlobalSecondaryIndexes: indexes.map((index: unknown): unknown => {
-          const record = asRecord(index);
-          if (record === undefined) return index;
-          const { [READ]: _indexRead, ...bare } = record;
-          return bare;
-        }),
-      };
-    }),
+  const held = (key: string): Record<string, unknown> => ({ [key]: {} });
+  const before = (
+    owner: Record<string, unknown>,
+    sides: { read: boolean; write: boolean }
+  ): Record<string, unknown> => {
+    const { [READ]: _read, [WRITE]: _write, ...rest } = owner;
+    if (replicated && sides.read) rest[READ] = held('ReadCapacityAutoScalingSettings');
+    if (replicated && sides.write) rest[WRITE] = held('WriteCapacityAutoScalingSettings');
+    return rest;
   };
+  const each = (list: unknown, map: (entry: Record<string, unknown>) => unknown): unknown =>
+    Array.isArray(list)
+      ? list.map((entry: unknown): unknown => {
+          const record = asRecord(entry);
+          return record === undefined ? entry : map(record);
+        })
+      : list;
+  const out = before(properties, { read: false, write: true });
+  if (out['GlobalSecondaryIndexes'] !== undefined) {
+    out['GlobalSecondaryIndexes'] = each(out['GlobalSecondaryIndexes'], (index) =>
+      before(index, { read: false, write: true })
+    );
+  }
+  if (out['Replicas'] !== undefined) {
+    out['Replicas'] = each(out['Replicas'], (entry) => {
+      const replica = before(entry, { read: true, write: false });
+      if (replica['GlobalSecondaryIndexes'] !== undefined) {
+        replica['GlobalSecondaryIndexes'] = each(replica['GlobalSecondaryIndexes'], (index) =>
+          before(index, { read: true, write: false })
+        );
+      }
+      return replica;
+    });
+  }
+  return out;
 }
 
 /**
@@ -200,4 +222,42 @@ export function provisionedTakesRecord(properties: Record<string, unknown>): boo
   return (regions.length === 0 ? [undefined] : regions).some(
     (region) => undeclaredBillingCapacityRefusal(record, region) === undefined
   );
+}
+
+/**
+ * CloudFormation puts changed write bounds on every region's target (measured, go-to-k/cdkd#8877);
+ * the update's own steps cover the deploy region's. `previousProperties` undefined applies them all.
+ */
+export async function applyWriteTargetsElsewhere(
+  provider: DynamoDBGlobalTableProvider,
+  physicalId: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown> | undefined,
+  currentRegion: string,
+  maskSecrets: SecretMasker
+): Promise<void> {
+  const before = collectAutoScalingTargets(previousProperties ?? {}, currentRegion);
+  const writes = collectAutoScalingTargets(properties, currentRegion).filter(
+    (target) =>
+      target.dimension.endsWith('WriteCapacityUnits') &&
+      !before.some((known) => deepEqual(known, target))
+  );
+  if (writes.length === 0) return;
+  for (const replica of entries(properties['Replicas'])) {
+    const region = replica['Region'];
+    if (typeof region !== 'string' || region === currentRegion) continue;
+    const client = await provider.autoScalingClientForRegion(region, currentRegion);
+    for (const target of writes) {
+      await provider.applyAutoScalingDiff(
+        physicalId,
+        target.dimension,
+        undefined,
+        target.settings,
+        client,
+        target.indexName,
+        undefined,
+        maskSecrets
+      );
+    }
+  }
 }

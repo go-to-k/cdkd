@@ -18,7 +18,8 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
     const table = (
       logicalId: string,
       tableName: string,
-      opts: { billingMode?: string; minCapacity?: number; seedCapacity?: number; tag?: string }
+      opts: { billingMode?: string; minCapacity?: number;
+        maxCapacity?: number; seedCapacity?: number; tag?: string; replica?: string }
     ): void => {
       const cfn = new dynamodb.CfnGlobalTable(this, logicalId, {
         tableName,
@@ -29,7 +30,7 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
           writeProvisionedThroughputSettings: {
             writeCapacityAutoScalingSettings: {
               minCapacity: opts.minCapacity,
-              maxCapacity: 6,
+              maxCapacity: opts.maxCapacity ?? 6,
               ...(opts.seedCapacity !== undefined && { seedCapacity: opts.seedCapacity }),
               targetTrackingScalingPolicyConfiguration: { targetValue: 70 },
             },
@@ -43,6 +44,9 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
             }),
             ...(opts.tag !== undefined && { tags: [{ key: 'cdkd-8877', value: opts.tag }] }),
           },
+          ...(opts.replica !== undefined
+            ? [{ region: opts.replica, readProvisionedThroughputSettings: { readCapacityUnits: 9 } }]
+            : []),
         ],
       });
       cfn.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
@@ -59,6 +63,16 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
       // CloudFormation refuses this switch without a seed.
       on('remove-mode') ? { minCapacity: 3, seedCapacity: 4 } : { billingMode: 'PAY_PER_REQUEST' }
     );
+    // allow-mode-gated-drop: only the last phase adds this table, and destroy runs with its mode.
+    if (on('replicated')) {
+      table('ReplicatedTable', nameOf('Replicated'), {
+        billingMode: on('switch') ? 'PROVISIONED' : 'PAY_PER_REQUEST',
+        minCapacity: 3,
+        seedCapacity: 4,
+        ...(on('max8') && { maxCapacity: 8 }),
+        replica: process.env.CDKD_TEST_REPLICA_REGION ?? 'us-west-2',
+      });
+    }
     // allow-mode-gated-drop: this table is refused before CreateTable, so it never exists.
     if (on('bare')) table('BareTable', nameOf('Bare'), {});
   }

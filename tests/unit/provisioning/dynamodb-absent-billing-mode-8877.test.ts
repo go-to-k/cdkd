@@ -67,7 +67,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
 import { replayingStateCreateContext } from '../../../src/deployment/rollback-executor/messages.js';
-import { withoutReplicaCapacity } from '../../../src/provisioning/providers/dynamodb-globaltable/undeclared-billing.js';
+import { capacityBeforeSwitch } from '../../../src/provisioning/providers/dynamodb-globaltable/undeclared-billing.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import type { CreateContext, UpdateContext } from '../../../src/types/resource.js';
 
@@ -571,6 +571,51 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       ]);
     });
 
+    it.each<[string, number, string | undefined, number[]]>([
+      ['an unchanged update', 6, undefined, []],
+      ['a changed bound', 8, undefined, [8, 8]],
+      ['the retry of a switch', 6, 'BillingMode', [6]],
+      ['the retry of a bounds change', 6, WRITE, [6]],
+    ])('write targets registered across two regions by %s', async (_label, max, unsettled, expected) => {
+      live = {
+        ...liveTable('PROVISIONED'),
+        Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }],
+      };
+      const scaled = capacity(3, {
+        BillingMode: 'PROVISIONED',
+        Replicas: ['us-east-1', 'us-west-2'].map((Region) => ({
+          Region,
+          [READ]: { ReadCapacityUnits: 7 },
+        })),
+      });
+      const aws = [
+        {
+          ResourceId: `table/${TABLE}`,
+          ScalableDimension: 'dynamodb:table:WriteCapacityUnits',
+          PolicyName: `DynamoDBWriteCapacityUtilization:table/${TABLE}`,
+          PolicyType: 'TargetTrackingScaling',
+        },
+      ];
+      mockAutoScalingSend.mockResolvedValue({ ScalableTargets: aws, ScalingPolicies: aws });
+      const desired = {
+        ...scaled,
+        [WRITE]: {
+          WriteCapacityAutoScalingSettings: {
+            ...(scaling(3)['WriteCapacityAutoScalingSettings'] as Rec),
+            MaxCapacity: max,
+          },
+        },
+      };
+      await update(desired, scaled, {
+        ...(unsettled !== undefined && { unsettledProperties: new Set([unsettled]) }),
+      });
+      expect(
+        mockAutoScalingSend.mock.calls
+          .filter((c) => c[0].constructor.name === 'RegisterScalableTargetCommand')
+          .map((c) => c[0].input.MaxCapacity)
+      ).toEqual(expected);
+    });
+
     it("a failure right after the switch leaves another region's read to retry", async () => {
       live = {
         ...liveTable('PAY_PER_REQUEST'),
@@ -633,25 +678,89 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       expect(inputs(UpdateTableCommand)).toEqual([]);
     });
 
-    it("drops another region's table and index read from the previous side of a switch, and nothing else", () => {
-      const replica = (Region: string): Rec => ({
-        Region,
-        Tags: [{ Key: 'k', Value: 'v' }],
-        [READ]: { ReadCapacityUnits: 7 },
-        GlobalSecondaryIndexes: [{ IndexName: 'gsi', [READ]: { ReadCapacityUnits: 4 } }],
+    it.each([false, true])('the previous side of a switch holds no capacity (replicated: %s)', (replicated) => {
+      const aws = (side: 'Read' | 'Write'): Rec =>
+        replicated ? { [`${side}CapacityAutoScalingSettings`]: {} } : {};
+      const read = { [READ]: { ReadCapacityUnits: 7 } };
+      const heldRead = replicated ? { [READ]: aws('Read') } : {};
+      const heldWrite = replicated ? { [WRITE]: aws('Write') } : {};
+      const own = { Region: 'us-west-2', Tags: [{ Key: 'k', Value: 'v' }] };
+      expect(
+        capacityBeforeSwitch(
+          capacity(3, {
+            ...read,
+            GlobalSecondaryIndexes: [{ ...INDEX, [WRITE]: scaling(3), ...read }],
+            Replicas: [
+              { ...own, ...read, GlobalSecondaryIndexes: [{ IndexName: 'gsi', ...read }] },
+            ],
+          }),
+          replicated
+        )
+      ).toEqual(
+        bare({
+          ...heldWrite,
+          GlobalSecondaryIndexes: [{ ...INDEX, ...heldWrite }],
+          Replicas: [
+            { ...own, ...heldRead, GlobalSecondaryIndexes: [{ IndexName: 'gsi', ...heldRead }] },
+          ],
+        })
+      );
+    });
+
+    it("a replicated switch removes DynamoDB's own read target in each region with a fixed read", async () => {
+      live = {
+        ...liveTable('PAY_PER_REQUEST'),
+        Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }],
+      };
+      const scaled = capacity(3, {
+        Replicas: ['us-east-1', 'us-west-2'].map((Region) => ({
+          Region,
+          [READ]: { ReadCapacityUnits: 7 },
+        })),
       });
-      const bag = bare({ Replicas: [replica('us-east-1'), replica('us-west-2')] });
-      expect(withoutReplicaCapacity(bag, 'us-east-1')).toEqual({
-        ...bag,
-        Replicas: [
-          replica('us-east-1'),
-          {
-            Region: 'us-west-2',
-            Tags: [{ Key: 'k', Value: 'v' }],
-            GlobalSecondaryIndexes: [{ IndexName: 'gsi' }],
-          },
-        ],
-      });
+      await update({ ...scaled, BillingMode: 'PROVISIONED' }, scaled);
+      const calls = (name: string): unknown[] =>
+        mockAutoScalingSend.mock.calls
+          .filter((c) => c[0].constructor.name === name)
+          .map((c) => c[0].input.ScalableDimension);
+      // The deploy region's and the replica's.
+      expect(calls('RegisterScalableTargetCommand')).toEqual([
+        'dynamodb:table:WriteCapacityUnits',
+        'dynamodb:table:WriteCapacityUnits',
+      ]);
+      expect(calls('DeregisterScalableTargetCommand')).toEqual([
+        'dynamodb:table:ReadCapacityUnits',
+        'dynamodb:table:ReadCapacityUnits',
+      ]);
+    });
+
+    it("the switch registers the declared bounds over DynamoDB's own targets, though the record holds them", async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      const read = {
+        ReadCapacityAutoScalingSettings: {
+          MinCapacity: 2,
+          MaxCapacity: 9,
+          TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
+        },
+      };
+      const scaled = capacity(3, { Replicas: [{ Region: 'us-east-1', [READ]: read }] });
+      const aws = ['Read', 'Write'].map((side) => ({
+        ResourceId: `table/${TABLE}`,
+        ScalableDimension: `dynamodb:table:${side}CapacityUnits`,
+        PolicyName: `DynamoDB${side}CapacityUtilization:table/${TABLE}`,
+        PolicyType: 'TargetTrackingScaling',
+        MinCapacity: 3,
+        MaxCapacity: 40000,
+      }));
+      mockAutoScalingSend.mockResolvedValue({ ScalableTargets: aws, ScalingPolicies: aws });
+      await update({ ...scaled, BillingMode: 'PROVISIONED' }, scaled);
+      const registered = mockAutoScalingSend.mock.calls
+        .filter((c) => c[0].constructor.name === 'RegisterScalableTargetCommand')
+        .map((c) => [c[0].input.ScalableDimension, c[0].input.MinCapacity, c[0].input.MaxCapacity]);
+      expect(registered).toEqual([
+        ['dynamodb:table:WriteCapacityUnits', 3, 6],
+        ['dynamodb:table:ReadCapacityUnits', 2, 9],
+      ]);
     });
 
     it('the switch refuses a literal write capacity beside a cross-region replica', async () => {

@@ -39,6 +39,9 @@ const scalingTarget: CommandRoot = (input) => {
   return `${resource}-${kind}-${units.startsWith('Write') ? 'write' : 'read'}`;
 };
 
+const PER_REGION =
+  'one call per replica region through that region\'s client, after a switch to PROVISIONED, each sending the same declared write bounds (go-to-k/cdkd#8877)';
+
 const PER_ITEM = (list: string, key: string): string =>
   `one call per ${list} item, each naming its own ${key}: the items are told apart inside the input, not by the root, so a value sent with another item is a bound of the trace`;
 
@@ -82,11 +85,17 @@ export const CALL_ROOTS: Record<string, CallRoots> = {
       PutResourcePolicyCommand: tableOrStream,
       RegisterScalableTargetCommand: scalingTarget,
       PutScalingPolicyCommand: scalingTarget,
+      DeregisterScalableTargetCommand: scalingTarget,
+      DeleteScalingPolicyCommand: scalingTarget,
       UpdateContributorInsightsCommand: tableOrIndex,
     },
     repeated: {
       UpdateTableCommand:
         'one call per update step (an index create, a replica update, a settings change), each carrying its own update member, which the chain names',
+      'RegisterScalableTargetCommand:table-table-write': PER_REGION,
+      'RegisterScalableTargetCommand:index-index-write': PER_REGION,
+      'PutScalingPolicyCommand:table-table-write': PER_REGION,
+      'PutScalingPolicyCommand:index-index-write': PER_REGION,
     },
   },
   'AWS::DocDB::DBCluster': {
