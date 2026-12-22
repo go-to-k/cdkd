@@ -18,6 +18,8 @@ interface StackAccessKeys {
   readonly held: Set<string>;
   /** Keys this operation let go (Retain, `--orphan`): no longer the stack's. */
   readonly letGo: Set<string>;
+  /** Held keys a successful rotation replaced: no template reader uses them any longer. */
+  readonly released: Set<string>;
 }
 
 const scope = new AsyncLocalStorage<StackAccessKeys>();
@@ -30,7 +32,14 @@ const ACCESS_KEY = 'AWS::IAM::AccessKey';
  */
 export function withStackAccessKeys<T>(explicitDestroy: boolean, fn: () => T): T {
   return scope.run(
-    { explicitDestroy, sources: [], created: new Set(), held: new Set(), letGo: new Set() },
+    {
+      explicitDestroy,
+      sources: [],
+      created: new Set(),
+      held: new Set(),
+      letGo: new Set(),
+      released: new Set(),
+    },
     fn
   );
 }
@@ -54,6 +63,13 @@ export function noteHeldAccessKey(keyId: string): void {
 export function noteAccessKeyLetGo(resourceType: unknown, keyId: unknown): void {
   if (resourceType === ACCESS_KEY && typeof keyId === 'string' && keyId !== '') {
     scope.getStore()?.letGo.add(keyId);
+  }
+}
+
+/** Call only once the deploy that rotated `keyId` away succeeded. */
+export function noteAccessKeyReleased(resourceType: unknown, keyId: unknown): void {
+  if (resourceType === ACCESS_KEY && typeof keyId === 'string' && keyId !== '') {
+    scope.getStore()?.released.add(keyId);
   }
 }
 
@@ -128,7 +144,7 @@ function verdictOf(keys: StackAccessKeys, keyId: string): Verdict {
     }
   }
   if (!own) return 'foreign';
-  return held ? 'held' : 'own';
+  return held && !keys.released.has(keyId) ? 'held' : 'own';
 }
 
 /** Whether the operating stack records `keyId` at all: never an orphan of a failed create. */

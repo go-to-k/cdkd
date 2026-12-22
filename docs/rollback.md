@@ -204,6 +204,13 @@ things are outside its reach:
   A key left by `cdkd rollback --orphan` while a reader may hold it is marked
   in state and kept the same way.
 
+  Rotating such a key yourself (a `Serial` change) releases it once the deploy
+  succeeds: every reader in the template then reads the new key, so the old
+  one is deleted like any rotated key's old copy, and a copy of its secret
+  kept outside the template is yours to replace, as for any rotation. Until
+  the deploy succeeds the old key is not deleted, and if the deploy fails it
+  stays kept under the rule above.
+
 ### Resources with a `DeletionPolicy`
 
 A `DeletionPolicy` on a resource the failed deploy created changes how the

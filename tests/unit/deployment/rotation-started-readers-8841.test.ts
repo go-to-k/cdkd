@@ -12,6 +12,7 @@ import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { stateSchemaVersionFor } from '../../../src/types/state.js';
 import {
   ACCESS_KEY_HELD_REASON,
+  accessKeyDeleteRefusal,
   noteOwnAccessKey,
   recordStackAccessKeys,
   stackRecordsAccessKey,
@@ -686,13 +687,48 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(saves.at(-1)?.resources['Key']?.heldForCredentialReaders?.holders).toEqual([{ logicalId: 'Param' }]);
     });
 
-    it('a rotation of a current key marked held records the refused old key with its mark', async () => {
-      // The real key provider refuses a held key's delete (stack-access-keys-8841.test.ts).
-      provider.delete.mockResolvedValue({ outcome: 'skipped', reason: ACCESS_KEY_HELD_REASON });
-      await deploy([], { keyMarked: true });
+    // The real key provider asks the scope before deleting (stack-access-keys-8841.test.ts).
+    const keyDeleteAsksScope = (): void => {
+      provider.delete.mockImplementation((_l: string, id: string) =>
+        Promise.resolve(
+          accessKeyDeleteRefusal(id, 'u') === undefined
+            ? undefined
+            : { outcome: 'skipped', reason: ACCESS_KEY_HELD_REASON }
+        )
+      );
+    };
+    const oldKeyRow = () =>
+      saves.at(-1)?.supersededResources?.find((e) => e.state.physicalId === 'AKIAOLDEXAMPLE');
+
+    it('a successful rotation of a current key marked held releases it: the old copy is deleted', async () => {
+      keyDeleteAsksScope();
+      expect(await deploy([], { keyMarked: true })).toBeUndefined();
       expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAOLDEXAMPLE')).toBe(true);
-      const row = saves.at(-1)?.supersededResources?.find((e) => e.state.physicalId === 'AKIAOLDEXAMPLE');
-      expect(row?.heldForCredentialReaders?.holders).toEqual([{ logicalId: 'Param' }]);
+      await expect(provider.delete.mock.results.at(-1)?.value).resolves.toBeUndefined();
+      expect(oldKeyRow()).toBeUndefined();
+      expect(JSON.stringify(saves.at(-1))).not.toContain('heldForCredentialReaders');
+    });
+
+    it('a successful rotation whose old-copy delete fails leaves an ordinary old copy', async () => {
+      provider.delete.mockRejectedValue(new Error('Throttling: Rate exceeded'));
+      expect(await deploy([], { keyMarked: true })).toBeUndefined();
+      expect(oldKeyRow()).toBeDefined();
+      expect(oldKeyRow()?.heldForCredentialReaders).toBeUndefined();
+      expect(oldKeyRow()?.state.heldForCredentialReaders).toBeUndefined();
+    });
+
+    it('a failed rotation of a current key marked held keeps the old copy held', async () => {
+      keyDeleteAsksScope();
+      const update = provider.update.getMockImplementation()!;
+      let strippableDuringDeploy: boolean | undefined;
+      provider.update.mockImplementation((...args: Parameters<typeof update>) => {
+        if (args[0] === 'Param') strippableDuringDeploy = strippableAccessKey('AKIAOLDEXAMPLE');
+        return update(...args);
+      });
+      expect(await deploy(['Param'], { keyMarked: true, noRollback: true })).toBeDefined();
+      expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAOLDEXAMPLE')).toBe(false);
+      expect(oldKeyRow()?.heldForCredentialReaders?.holders).toEqual([{ logicalId: 'Param' }]);
+      expect(strippableDuringDeploy).toBe(false);
     });
 
     it('warns nothing without a kept key', async () => {
