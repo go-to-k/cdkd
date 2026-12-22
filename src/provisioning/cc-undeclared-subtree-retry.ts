@@ -17,23 +17,27 @@ import { withoutParentEmptyingRemovals } from './cc-emptied-parent-removals.js';
 import { refusalText } from './cc-up-front-removal-fallback.js';
 import { readModelSchema, type ReadModelSchema } from './cc-read-model-refusals.js';
 
-function holdsEmptyObject(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(holdsEmptyObject);
+type Schema = Pick<ReadModelSchema, 'removable' | 'hasMembers'>;
+
+function holdsUnset(value: unknown, at: readonly string[], schema: Schema): boolean {
+  if (Array.isArray(value)) return value.some((v, i) => holdsUnset(v, [...at, String(i)], schema));
   if (!isPlainObject(value)) return false;
-  const members = Object.values(value);
-  return members.length === 0 || members.some(holdsEmptyObject);
+  const members = Object.entries(value);
+  if (members.length === 0) return schema.hasMembers(at);
+  return members.some(([key, member]) => holdsUnset(member, [...at, key], schema));
 }
 
 /**
- * The outermost undeclared members that hold a `{}`: AWS filled them in, and a service can refuse
- * the settings it reads back unset. A bare `{}` counts below the top level only.
+ * The outermost undeclared members that hold an unset `{}`: AWS filled them in, and a service can
+ * refuse the settings it reads back unset. A `{}` whose schema has no members is a choice
+ * (Shield's `Action: {Block: {}}`), not an unset object.
  */
 export function undeclaredSubtreeRemovals(
   resourceType: string,
   patch: readonly JsonPatchOp[],
   desired: Json,
   live: Json | undefined,
-  removable: ReadModelSchema['removable']
+  schema: Schema
 ): JsonPatchOp[] {
   if (live === undefined) return [];
   const sent = appliedModel(live, patch);
@@ -48,10 +52,10 @@ export function undeclaredSubtreeRemovals(
         tokens.length > 0 || (isNonEmpty(child) && topLevelLiftable(resourceType, key, desired));
       if (
         liftable &&
-        holdsEmptyObject(child) &&
+        holdsUnset(child, at, schema) &&
         !declaredAnywhere(desired, at) &&
         !opPaths.some((op) => isPrefix(at, op)) &&
-        removable(at)
+        schema.removable(at)
       ) {
         removals.push({ op: 'remove', path: toPointer(at) });
         continue;
@@ -95,18 +99,13 @@ export async function sendWithoutUndeclaredSubtrees<T>(
   } catch {
     throw last;
   }
-  if (undeclaredSubtreeRemovals(resourceType, patch, args.desired, live, () => true).length === 0) {
+  const any: Schema = { removable: () => true, hasMembers: () => true };
+  if (undeclaredSubtreeRemovals(resourceType, patch, args.desired, live, any).length === 0) {
     throw last;
   }
   const schema = await (args.readModelSchema ?? readModelSchema)(resourceType);
   if (schema === undefined) throw last;
-  const removals = undeclaredSubtreeRemovals(
-    resourceType,
-    patch,
-    args.desired,
-    live,
-    schema.removable
-  );
+  const removals = undeclaredSubtreeRemovals(resourceType, patch, args.desired, live, schema);
   if (removals.length === 0) throw last;
   const paths = removals.map((op) => op.path);
   args.onUndeclaredSubtreesRemoved?.(paths);

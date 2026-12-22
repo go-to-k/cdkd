@@ -128,7 +128,8 @@ describe('an unset member the read model spells empty', () => {
   });
 
   it('is left out where a map key leads to it, with several refused at once', async () => {
-    const functions = { pf: { RequiredProperties: [] }, f1: { RequiredProperties: [] } };
+    const unset = { Scope: 'ENTITY', RequiredProperties: [] };
+    const functions = { pf: unset, f1: unset };
     const { sent, outcome } = await drive({
       schema: { properties: { Functions: { type: 'object' } } },
       live: { Functions: functions },
@@ -179,6 +180,16 @@ describe('an unset member the read model spells empty', () => {
     });
     expect(outcome).toBe(error);
     expect(sent).toHaveLength(1);
+  });
+
+  it('goes with the parent it would leave empty', async () => {
+    const { sent } = await drive({
+      schema: { properties: { A: {} } },
+      live: { A: { B: {} } },
+      patch: [DESCRIBE],
+      errors: [validation('Model validation failed (#/A/B: required key [C] not found)')],
+    });
+    expect(sent[1]).toEqual([DESCRIBE, { op: 'remove', path: '/A' }]);
   });
 
   it('leaves a lone empty value to its own retry, and a root key to the absent-key one', () => {
@@ -286,7 +297,6 @@ describe('measured rows act on the first send', () => {
   });
 
   it.each([
-    ['declared', { Version: '1.36', ReleaseVersion: '1.36.7-20261216' }, [upgrade], nodes],
     [
       'written by the patch',
       { Version: '1.36' },
@@ -300,6 +310,21 @@ describe('measured rows act on the first send', () => {
   ])('EKS node group: ReleaseVersion is sent as it is %s', async (_label, desired, patch, live) => {
     const { sent } = await drive({ type: NODES, live, desired, patch: patch as JsonPatchOp[] });
     expect(sent).toEqual([patch]);
+  });
+
+  it('EKS node group: a declared release the patch omits is sent as declared', async () => {
+    const desired = { Version: '1.36', ReleaseVersion: '1.36.7-20261216' };
+    const { sent } = await drive({ type: NODES, live: nodes, desired, patch: [upgrade] });
+    expect(sent).toEqual([
+      [upgrade, { op: 'add', path: '/ReleaseVersion', value: '1.36.7-20261216' }],
+    ]);
+  });
+
+  it('warns when AWS accepts the update but the model a row needs could not be read', async () => {
+    await drive({ type: NODES, live: undefined, patch: [DESCRIBE] });
+    expect(getLogger().warn).not.toHaveBeenCalled();
+    await drive({ type: NODES, live: undefined, patch: [upgrade] });
+    expect(getLogger().warn).toHaveBeenCalledTimes(1);
   });
 
   it('EKS node group: a model that could not be read is read again after the refusal', async () => {
@@ -384,6 +409,24 @@ describe('measured rows act on the first send', () => {
       ]);
     });
 
+    it.each([
+      ['dropped by the template', { previous: { Attributes: [{ ...waf, Value: 'arn:x' }] } }],
+      ['in a record that is AWS\'s own full list', { previous: undefined }],
+    ])('refuses to keep a set attribute %s', async (_label, over) => {
+      const held = { Attributes: [{ ...waf, Value: 'arn:x' }, level('error')] };
+      const error = failed('Cannot remove proxy attribute(s) [waf.web_acl_arn] because ...');
+      const { sent, outcome } = await drive({
+        type,
+        live: held,
+        desired: {},
+        previous: over.previous ?? held,
+        patch: [{ op: 'remove', path: '/Attributes' }],
+        errors: [error],
+      });
+      expect(outcome).toBe(error);
+      expect(sent).toHaveLength(1);
+    });
+
     it('a tag change sends no attributes', async () => {
       const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Tags' }];
       const { sent } = await drive({ type, live, desired: previous, previous, patch });
@@ -420,6 +463,16 @@ describe('measured rows act on the first send', () => {
       expect(dropped.sent).toEqual([[drop, ...cleaned]]);
     });
 
+    it('keep a map the template declares empty, and act when ExtendsFrom is new', async () => {
+      const { sent } = await drive({
+        type,
+        live: { PropertyDefinitions: { inherited: {} } },
+        desired: { PropertyDefinitions: {}, ExtendsFrom: ['parent'] },
+        patch: [DESCRIBE],
+      });
+      expect(sent).toEqual([[DESCRIBE, { op: 'remove', path: '/PropertyDefinitions/inherited' }]]);
+    });
+
     it('stay when the type extends nothing', async () => {
       const { sent } = await drive({
         type,
@@ -448,12 +501,7 @@ describe('measured rows act on the first send', () => {
     ];
     const gateway = await drive({ type, live, desired: { GatewayId: 'igw-1' }, patch: toGateway });
     expect(gateway.sent).toEqual([toGateway]);
-    const plain = await drive({
-      type,
-      live: { NetworkInterfaceId: 'eni-0' },
-      desired,
-      patch: [moved[1]!],
-    });
-    expect(plain.sent).toEqual([[moved[1]]]);
+    const other = await drive({ type, live, desired: { VpcEndpointId: 'vpce-1' }, patch: [DESCRIBE] });
+    expect(other.sent).toEqual([[DESCRIBE]]);
   });
 });

@@ -33,7 +33,11 @@ const SCHEMA = {
   properties: {
     Id: {},
     Name: {},
-    Settings: { type: 'object', properties: { On: {} }, required: ['On'] },
+    Settings: {
+      type: 'object',
+      properties: { On: { type: 'object', properties: { Inner: {} } } },
+      required: ['On'],
+    },
     Tags: { type: 'array' },
   },
   readOnlyProperties: ['/properties/Id'],
@@ -94,8 +98,8 @@ beforeEach(() => {
   });
 });
 
-const update = (desired: Bag, previous: Bag): Promise<unknown> =>
-  new CloudControlProvider().update('R', 'r-1', 'AWS::Test::Thing', desired, previous);
+const update = (desired: Bag, previous: Bag, type = 'AWS::Test::Thing'): Promise<unknown> =>
+  new CloudControlProvider().update('R', 'r-1', type, desired, previous);
 
 describe('CloudControlProvider.update corrects the read model after a refusal', () => {
   it('a tag removal keeps the aws: tags of a resource CloudFormation created', async () => {
@@ -126,11 +130,61 @@ describe('CloudControlProvider.update corrects the read model after a refusal', 
   });
 
   it('a refusal that names nothing re-sends without the undeclared settings, with a warning', async () => {
-    model = { Id: 'r-1', Name: 'n', Settings: { On: { Inner: {} } } };
+    model = { Id: 'r-1', Name: 'n', Settings: { On: {} } };
     refusals = [{ failed: 'inner is required' }];
     await update({ Name: 'n2' }, { Name: 'n' });
     expect(patches()[1]).toContainEqual({ op: 'remove', path: '/Settings' });
     expect(warn.mock.calls.filter(([line]) => String(line).includes('/Settings'))).toHaveLength(1);
+  });
+
+  it('a node group upgrade drops the read-back release, and a declared one is sent', async () => {
+    const type = 'AWS::EKS::Nodegroup';
+    const release = '1.35.11-20261216';
+    model = { Id: 'r-1', Version: '1.35', ReleaseVersion: release };
+    refusals = [];
+    await update({ Version: '1.36' }, { Version: '1.35' }, type);
+    expect(patches()[0]).toContainEqual({ op: 'remove', path: '/ReleaseVersion' });
+    expect(commands('GetResourceCommand')).toHaveLength(2);
+
+    vi.clearAllMocks();
+    model = { Id: 'r-1', Version: '1.35', ReleaseVersion: release };
+    const declared = { ReleaseVersion: '1.36.7-20261216' };
+    await update({ Version: '1.36', ...declared }, { Version: '1.35', ...declared }, type);
+    expect(patches()[0]).toContainEqual({
+      op: 'add',
+      path: '/ReleaseVersion',
+      value: '1.36.7-20261216',
+    });
+  });
+
+  it('a proxy attribute change drops only what the previous template declared', async () => {
+    const level = (Value: string) => ({ Key: 'envoy.log_level', Value });
+    const waf = { Key: 'waf.web_acl_arn', Value: '' };
+    const idle = { Key: 'dropped', Value: 'x' };
+    model = { Id: 'r-1', Attributes: [waf, level('error'), idle] };
+    refusals = [];
+    await update(
+      { Attributes: [level('info')] },
+      { Attributes: [level('error'), idle] },
+      'AWS::ElasticLoadBalancingProxy::Proxy'
+    );
+    expect(patches()[0]).toContainEqual({
+      op: 'add',
+      path: '/Attributes',
+      value: [waf, level('info')],
+    });
+  });
+
+  it('a corrected re-send that fails another way reports both refusals', async () => {
+    model = { Id: 'r-1', Name: 'n', Tags: [{ Key: 'a', Value: 'b' }, SYSTEM] };
+    const tags = 'aws: prefixed tag key names are not allowed for external use.';
+    refusals = [{ failed: tags }, { failed: 'tag quota exceeded' }];
+    const error = await update({ Name: 'n' }, { Name: 'n', Tags: [{ Key: 'a', Value: 'b' }] }).catch(
+      (e: unknown) => e
+    );
+    const text = `${(error as Error).message} ${((error as Error).cause as Error)?.message}`;
+    expect(text).toContain('tag quota exceeded');
+    expect(text).toContain(tags);
   });
 
   it('an accepted update costs one patch and no more reads than before', async () => {
@@ -138,6 +192,6 @@ describe('CloudControlProvider.update corrects the read model after a refusal', 
     refusals = [];
     await update({ Name: 'n2' }, { Name: 'n' });
     expect(patches()).toHaveLength(1);
-    expect(commands('GetResourceCommand').length).toBeLessThanOrEqual(2);
+    expect(commands('GetResourceCommand').length).toBe(2);
   });
 });

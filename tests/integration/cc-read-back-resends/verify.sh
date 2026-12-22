@@ -50,7 +50,7 @@ assert_no_state() {
 }
 # Each line: a list command's jq filter over the per-run name, then the delete it feeds.
 sweep_read_model_resends() {
-  local id
+  local id kind
   for id in $(aws securityagent list-agent-spaces --region "${REGION}" --output json |
     jq -r --arg n "${NAME}" '.agentSpaceSummaries[]? | select(.name == $n) | .agentSpaceId'); do
     aws securityagent delete-agent-space --agent-space-id "${id}" --region "${REGION}" >/dev/null
@@ -62,6 +62,12 @@ sweep_read_model_resends() {
   for id in $(aws b2bi list-partnerships --region "${REGION}" --output json |
     jq -r --arg n "${NAME}" '.partnerships[]? | select(.name == $n) | .partnershipId'); do
     aws b2bi delete-partnership --partnership-id "${id}" --region "${REGION}"
+  done
+  for kind in capability:capabilities profile:profiles transformer:transformers; do
+    for id in $(aws b2bi "list-${kind#*:}" --region "${REGION}" --output json |
+      jq -r --arg n "${NAME}" --arg k "${kind#*:}" --arg i "${kind%:*}Id" '.[$k][]? | select(.name == $n) | .[$i]'); do
+      aws b2bi "delete-${kind%:*}" "--${kind%:*}-id" "${id}" --region "${REGION}"
+    done
   done
 }
 STARTED=false
@@ -160,6 +166,9 @@ assert_model() { # logical id, jq condition, [jq args...]
   jq -e "$@" "${condition}" <<<"${model}" >/dev/null || fail "${id}: expected ${condition}, got ${model}"
 }
 assert_read_model_resends() { # phase
+  # The premises: without these values in the read models nothing here is refused.
+  [ "$1" = before ] || assert_model AgentSpace '.CodeReviewSettings == {}'
+  assert_model Partnership '.CapabilityOptions.OutboundEdi.X12.Common.Delimiters == {}'
   local tag='[.Tags[]? | select(.Key == "Probe") | .Value]' want='[$phase]'
   [ "$1" != untagged ] || want='[]'
   assert_model AgentSpace ".Description == \$phase and ${tag} == ${want}" --arg phase "$1"

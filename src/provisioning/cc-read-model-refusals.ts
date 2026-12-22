@@ -18,7 +18,33 @@ export interface ReadModelSchema {
   readonly removable: (tokens: readonly string[]) => boolean;
   /** True at, above or below a create-only or read-only path; it says nothing about `required`. */
   readonly fixed: (tokens: readonly string[]) => boolean;
+  /** False for an object whose schema has no members of its own: there `{}` is a value. */
+  readonly hasMembers: (tokens: readonly string[]) => boolean;
   readonly tagKey: string | undefined;
+}
+
+function schemaNodeAt(root: Json, at: readonly string[]): Json | undefined {
+  const definitions = isPlainObject(root['definitions']) ? root['definitions'] : {};
+  const resolved = (node: unknown): Json | undefined => {
+    for (let hops = 0; hops < 32 && isPlainObject(node); hops++) {
+      const ref = node['$ref'];
+      if (typeof ref !== 'string' || !ref.startsWith('#/definitions/')) return node;
+      node = definitions[ref.slice('#/definitions/'.length)];
+    }
+    return undefined;
+  };
+  let node: Json | undefined = root;
+  for (const token of at) {
+    if (node === undefined) return undefined;
+    if (/^\d+$/.test(token) && node['items'] !== undefined) {
+      node = resolved(node['items']);
+      continue;
+    }
+    const properties: unknown = node['properties'];
+    if (!isPlainObject(properties) || !Object.hasOwn(properties, token)) return undefined;
+    node = resolved(properties[token]);
+  }
+  return node;
 }
 
 export function readModelSchemaOf(resourceType: string, schema: unknown): ReadModelSchema {
@@ -36,6 +62,10 @@ export function readModelSchemaOf(resourceType: string, schema: unknown): ReadMo
     .concat(immutable.map((path) => [...path]));
   return {
     removable: schemaMemberGuard(schema, immutable),
+    hasMembers: (at) => {
+      const properties = schemaNodeAt(root, at)?.['properties'];
+      return isPlainObject(properties) && Object.keys(properties).length > 0;
+    },
     fixed: (at) => guarded.some((path) => schemaPathOverlaps(path, at)),
     tagKey: named ?? (Object.hasOwn(properties, 'Tags') ? 'Tags' : undefined),
   };
@@ -108,6 +138,14 @@ export function undeclaredUnsetRemovals(
   const sent = appliedModel(live, patch);
   if (sent === undefined) return [];
   const opPaths = patch.map((op) => parsePointer(op.path)!);
+  // Removing a sole member would leave its holder `{}`, itself a value to some services.
+  const outermost = (member: readonly string[]): readonly string[] => {
+    const parent = member.slice(0, -1);
+    if (parent.length === 0 || fixed(parent)) return member;
+    const holder = valueAtIndexed(sent, parent);
+    const sole = isPlainObject(holder) && Object.keys(holder).length === 1;
+    return sole && valueAtIndexed(desired, parent) === undefined ? outermost(parent) : member;
+  };
   return members
     .filter(
       (at) =>
@@ -116,7 +154,11 @@ export function undeclaredUnsetRemovals(
         !opPaths.some((op) => isPrefix(op, at) || isPrefix(at, op)) &&
         !fixed(at)
     )
-    .map((at) => ({ op: 'remove', path: toPointer(at) }));
+    .map((at) => outermost(at))
+    .filter((at) => !opPaths.some((op) => isPrefix(at, op)))
+    .map((at) => toPointer(at))
+    .filter((path, i, all) => all.indexOf(path) === i)
+    .map((path) => ({ op: 'remove', path }));
 }
 
 /** Cloud Control's answer to a patch whose tag change drops an `aws:` tag the resource holds. */

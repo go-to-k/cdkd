@@ -3,6 +3,7 @@ import { displayIdent } from '../utils/display-safe.js';
 import { isContentRefusalCode, plainKeptRemoval as eligible } from './cc-named-member-retry.js';
 import { isPlainObject, isPrefix, parsePointer } from './cc-patch-model.js';
 import { refusalText, sendWithoutUpFrontRemovals } from './cc-up-front-removal-fallback.js';
+import { firstRefusalBehind } from './cloud-control/read-model-reconcile.js';
 import {
   sendWithoutUndeclaredSubtrees,
   type UndeclaredSubtreeHooks,
@@ -169,8 +170,21 @@ export function unnamedRefusalFallbacks<T>(
       }
     );
   return (thrown) =>
-    earlier(thrown).catch((last: unknown) => {
-      if (thrown !== error || emptyMemberRefusal) throw last;
-      return sendWithoutUndeclaredSubtrees(error, last, patch, args);
-    });
+    earlier(thrown)
+      .catch((last: unknown) => {
+        if (thrown !== error || emptyMemberRefusal) throw last;
+        return sendWithoutUndeclaredSubtrees(error, last, patch, args);
+      })
+      .catch((last: unknown) => {
+        const first = firstRefusalBehind(last);
+        if (first === undefined || (last as Error).message.includes(first)) throw last;
+        try {
+          (last as Error).message +=
+            `\ncdkd: this was a corrected re-send (go-to-k/cdkd#8873); before it, the update was ` +
+            `refused: ${first}`;
+        } catch {
+          // A frozen error: propagate it as AWS sent it.
+        }
+        throw last;
+      });
 }

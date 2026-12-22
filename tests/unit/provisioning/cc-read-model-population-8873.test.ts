@@ -84,7 +84,10 @@ describe('read-model corrections over the registry population (go-to-k/cdkd#8873
         const at = path.split('.');
         const live: Record<string, unknown> = {};
         let node = live;
-        for (const token of at) node = (node[token] = {}) as Record<string, unknown>;
+        for (const token of at) {
+          node['Cdkd8873Set'] = 'v'; // so the member is never its holder's only one
+          node = (node[token] = {}) as Record<string, unknown>;
+        }
         const pointer = `/${at.join('/')}`;
         const sent = await drive(
           type,

@@ -29,14 +29,29 @@ const LIVE: Bag = {
 const DESIRED: Bag = { Name: 'n', CapabilityOptions: { InboundEdi: INBOUND } };
 const PATCH: JsonPatchOp[] = [{ op: 'remove', path: '/Tags' }];
 const REMOVAL: JsonPatchOp = { op: 'remove', path: '/CapabilityOptions/OutboundEdi' };
+const COMMON = {
+  type: 'object',
+  properties: { Delimiters: { type: 'object', properties: { ComponentSeparator: {} } } },
+};
 const SCHEMA: Bag = {
   properties: {
     Name: { type: 'string' },
-    Options: { type: 'object' },
+    Options: { type: 'object', properties: { Inner: { type: 'object', properties: { On: {} } } } },
     CapabilityOptions: {
       type: 'object',
-      properties: { InboundEdi: { type: 'object' }, OutboundEdi: { type: 'object' } },
+      properties: { InboundEdi: { type: 'object' }, OutboundEdi: { $ref: '#/definitions/Edi' } },
     },
+    Tags: { type: 'array' },
+    Response: {
+      type: 'object',
+      properties: {
+        Status: { type: 'string' },
+        Action: { type: 'object', properties: { Block: { type: 'object' } } },
+      },
+    },
+  },
+  definitions: {
+    Edi: { type: 'object', properties: { X12: { type: 'object', properties: { Common: COMMON } } } },
   },
 };
 const refused = (text = 'componentSeparator is required', ccErrorCode = 'InvalidRequest'): Error =>
@@ -113,6 +128,23 @@ describe('the last re-send leaves out undeclared settings AWS reads back unset',
     expect(outcome).toBe(error);
     expect(sent).toHaveLength(1);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps an empty object that is a choice, as Shield spells Block', async () => {
+    const live = { Response: { Status: 'ENABLED', Action: { Block: {} } } };
+    const { sent, warn } = await drive({ live, desired: {} });
+    expect(sent).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('sends once when the schema or the model cannot be read', async () => {
+    const error = refused();
+    const schemaless = await drive({ readModelSchema: () => Promise.resolve(undefined) }, [error]);
+    expect(schemaless.outcome).toBe(error);
+    expect(schemaless.sent).toHaveLength(1);
+    const blind = await drive({ readLiveModel: () => Promise.reject(new Error('denied')) }, [error]);
+    expect(blind.outcome).toBe(error);
+    expect(blind.sent).toHaveLength(1);
   });
 
   it('sends once after a denial', async () => {

@@ -2,6 +2,7 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import { refusalText } from '../cc-up-front-removal-fallback.js';
 import { isContentRefusalCode } from '../cc-named-member-retry.js';
 import {
+  ccReadModelRowActsOn,
   hasCcReadModelRow,
   namedByCcReadModelRow,
   withCcReadModelRow,
@@ -27,6 +28,15 @@ interface Learned {
 }
 
 const learnedBy = new WeakMap<object, Learned>();
+const firstRefusals = new WeakMap<object, string>();
+
+/**
+ * The refusal a corrected send answered, when that send failed another way. Append it only after
+ * the outer retries, which parse the whole message.
+ */
+export function firstRefusalBehind(error: unknown): string | undefined {
+  return typeof error === 'object' && error !== null ? firstRefusals.get(error) : undefined;
+}
 
 function learnedOf(owner: object): Learned {
   let learned = learnedBy.get(owner);
@@ -98,14 +108,30 @@ export function readModelReconcilingSend<T>(args: {
 
   return async (patch) => {
     let out = await corrected(patch);
+    let first: string | undefined;
+    const propagate = (error: unknown): never => {
+      if (first !== undefined && typeof error === 'object' && error !== null) {
+        firstRefusals.set(error, first);
+      }
+      throw error;
+    };
     for (;;) {
       try {
-        return await send(out);
+        const result = await send(out);
+        if (rowWithoutModel && ccReadModelRowActsOn(resourceType, patch)) {
+          log.warn(
+            safeMsg`${resourceType}: cdkd could not read the current resource, so the update kept ` +
+              `values AWS derived from the old template. Check the resource and the ` +
+              `cloudformation:GetResource permission, then redeploy (go-to-k/cdkd#8873).`
+          );
+        }
+        return result;
       } catch (error) {
-        if (!learnFrom(error)) throw error;
+        if (!learnFrom(error)) return propagate(error);
         const next = await corrected(patch);
-        if (JSON.stringify(next) === JSON.stringify(out)) throw error;
+        if (JSON.stringify(next) === JSON.stringify(out)) return propagate(error);
         out = next;
+        first ??= refusalText(error);
         log.debug(
           safeMsg`${resourceType}: the update was refused over what Cloud Control's read model ` +
             `holds beyond the template; re-sending it with corrected ` +
