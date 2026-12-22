@@ -64,7 +64,7 @@ import {
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { DEFAULT_BILLING_MODE } from './billing-removal.js';
-import { applyWriteTargetsElsewhere, capacityBeforeSwitch } from './undeclared-billing.js';
+import { settleRegionalTargets, withoutReplicaReads } from './scalable-target-regions.js';
 import { updatePhasePlan } from './update-plan.js';
 import { updatePhaseTable } from './update-table.js';
 import { updatePhaseReplicas } from './update-replicas.js';
@@ -490,13 +490,10 @@ export async function updateInScope(
       tableCapacityChange: p0.tableCapacityChange,
       staysReplicated: p0.staysReplicated,
     });
-    const previousCapacity =
-      p0.oldBilling === 'PAY_PER_REQUEST' && p0.newBilling === 'PROVISIONED'
-        ? capacityBeforeSwitch(previousProperties, p0.liveHasCrossRegionReplica)
-        : previousProperties;
+    const switched = p0.oldBilling === 'PAY_PER_REQUEST' && p0.newBilling === 'PROVISIONED';
     const p2 = await updatePhaseReplicas.call(this, {
       properties,
-      previousProperties: previousCapacity,
+      previousProperties: switched ? withoutReplicaReads(previousProperties) : previousProperties,
       physicalId,
       logicalId,
       maskSecrets,
@@ -526,7 +523,7 @@ export async function updateInScope(
       warn,
     });
     const result = await updatePhaseIndexes.call(this, {
-      previousProperties: previousCapacity,
+      previousProperties,
       currentRegion,
       oldBilling: p0.oldBilling,
       onUnusablePreviousGsiBlock: p0.onUnusablePreviousGsiBlock,
@@ -555,23 +552,31 @@ export async function updateInScope(
       resourceType,
       effectiveProperties: p1.effectiveProperties,
     });
-    if (p0.newBilling === 'PROVISIONED' && p0.liveHasCrossRegionReplica) {
-      // An unsettled side is a retry, whose previous side reads the deploy region only.
-      const retry = ['BillingMode', 'WriteProvisionedThroughputSettings'].some((key) =>
-        context?.unsettledProperties?.has(key)
-      );
-      await applyWriteTargetsElsewhere(
-        this,
-        physicalId,
-        properties,
-        retry ? undefined : previousCapacity,
-        currentRegion,
-        maskSecrets
-      );
-    }
-    return streamDisabled
-      ? { ...result, attributes: { ...result.attributes, StreamArn: undefined } }
-      : result;
+    const unsettled = (key: string): boolean => context?.unsettledProperties?.has(key) === true;
+    const targetMode =
+      p0.newBilling === 'PAY_PER_REQUEST'
+        ? (p0.oldBilling === 'PROVISIONED' || unsettled('BillingMode')) && 'on-demand'
+        : switched || unsettled('BillingMode')
+          ? 'switched'
+          : // The previous side of a retry reads the deploy region only.
+            unsettled('WriteProvisionedThroughputSettings') || unsettled('GlobalSecondaryIndexes')
+            ? 'resend'
+            : 'changed';
+    const leftUnsettled =
+      p0.liveHasCrossRegionReplica && targetMode
+        ? await settleRegionalTargets(this, targetMode, {
+            physicalId,
+            properties,
+            previousProperties,
+            currentRegion,
+            maskSecrets,
+          })
+        : [];
+    return {
+      ...result,
+      ...(streamDisabled && { attributes: { ...result.attributes, StreamArn: undefined } }),
+      ...(leftUnsettled.length > 0 && { leftUnsettled }),
+    };
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;

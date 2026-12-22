@@ -21,20 +21,40 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
       opts: { billingMode?: string; minCapacity?: number;
         maxCapacity?: number; seedCapacity?: number; tag?: string; replica?: string }
     ): void => {
+      const write = opts.minCapacity !== undefined && {
+        writeProvisionedThroughputSettings: {
+          writeCapacityAutoScalingSettings: {
+            minCapacity: opts.minCapacity,
+            maxCapacity: opts.maxCapacity ?? 6,
+            ...(opts.seedCapacity !== undefined && { seedCapacity: opts.seedCapacity }),
+            targetTrackingScalingPolicyConfiguration: { targetValue: 70 },
+          },
+        },
+      };
+      // Only the table with a second region carries an index.
+      const indexRead = opts.replica !== undefined && {
+        globalSecondaryIndexes: [
+          { indexName: 'gsi', readProvisionedThroughputSettings: { readCapacityUnits: 5 } },
+        ],
+      };
       const cfn = new dynamodb.CfnGlobalTable(this, logicalId, {
         tableName,
-        attributeDefinitions: [{ attributeName: 'pk', attributeType: 'S' }],
+        attributeDefinitions: [
+          { attributeName: 'pk', attributeType: 'S' },
+          ...(indexRead ? [{ attributeName: 'gpk', attributeType: 'S' }] : []),
+        ],
         keySchema: [{ attributeName: 'pk', keyType: 'HASH' }],
         ...(opts.billingMode !== undefined && { billingMode: opts.billingMode }),
-        ...(opts.minCapacity !== undefined && {
-          writeProvisionedThroughputSettings: {
-            writeCapacityAutoScalingSettings: {
-              minCapacity: opts.minCapacity,
-              maxCapacity: opts.maxCapacity ?? 6,
-              ...(opts.seedCapacity !== undefined && { seedCapacity: opts.seedCapacity }),
-              targetTrackingScalingPolicyConfiguration: { targetValue: 70 },
+        ...write,
+        ...(indexRead && {
+          globalSecondaryIndexes: [
+            {
+              indexName: 'gsi',
+              keySchema: [{ attributeName: 'gpk', keyType: 'HASH' }],
+              projection: { projectionType: 'ALL' },
+              ...write,
             },
-          },
+          ],
         }),
         replicas: [
           {
@@ -42,10 +62,17 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
             ...(opts.minCapacity !== undefined && {
               readProvisionedThroughputSettings: { readCapacityUnits: 7 },
             }),
+            ...indexRead,
             ...(opts.tag !== undefined && { tags: [{ key: 'cdkd-8877', value: opts.tag }] }),
           },
           ...(opts.replica !== undefined
-            ? [{ region: opts.replica, readProvisionedThroughputSettings: { readCapacityUnits: 9 } }]
+            ? [
+                {
+                  region: opts.replica,
+                  readProvisionedThroughputSettings: { readCapacityUnits: 9 },
+                  ...indexRead,
+                },
+              ]
             : []),
         ],
       });

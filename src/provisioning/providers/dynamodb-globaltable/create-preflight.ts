@@ -18,7 +18,7 @@ import {
 } from './replica-shape.js';
 import { DEFAULT_BILLING_MODE, observedBillingMode } from './billing-removal.js';
 import { unusableGlobalSecondaryIndexes } from './gsi.js';
-import { provisionedTakesRecord, undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
+import { modeOfUnreadRecord, undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 export function wrapReplicaSettingsError(
@@ -44,6 +44,8 @@ export interface GlobalTableCreatePreflight {
   attributeDefinitions: AttributeDefinition[];
   billingMode: string;
   billingModeSubstituted: boolean;
+  /** A replay whose record holds neither a usable mode nor a reading of it. */
+  billingModeUnread: boolean;
   stream: { viewType: string; substituted: boolean } | undefined;
 }
 
@@ -93,14 +95,12 @@ export function createPreflight(
 
   let billingMode: string;
   let billingModeSubstituted = false;
+  let billingModeUnread: boolean;
   try {
     const billingReplayWarn = replayWarn(log, context).onUnusable;
     const observed = observedBillingMode(context?.restoredObservedProperties);
-    // A create refuses a template PROVISIONED cannot take, so such a record is an older cdkd's, and
-    // it created the table on demand.
-    const unobserved = provisionedTakesRecord(properties)
-      ? DEFAULT_BILLING_MODE
-      : 'PAY_PER_REQUEST';
+    // An estimate: `createRequestPlan` knows the region and settles it.
+    const unobserved = modeOfUnreadRecord(properties);
     billingMode = requireConfigString(
       properties['BillingMode'],
       billingReplayWarn ? (observed ?? unobserved) : DEFAULT_BILLING_MODE,
@@ -114,14 +114,10 @@ export function createPreflight(
           }
         : {}
     );
-    if (billingReplayWarn && properties['BillingMode'] === undefined && observed === undefined) {
-      warn(
-        `AWS::DynamoDB::GlobalTable ${logicalId}: the state record declares no BillingMode and ` +
-          `holds no reading of the table's mode, so this replay creates the table ` +
-          `${billingMode}. If that is not the mode it had, set the mode in the template and ` +
-          `redeploy.`
-      );
-    }
+    billingModeUnread =
+      billingReplayWarn !== undefined &&
+      observed === undefined &&
+      (billingModeSubstituted || properties['BillingMode'] === undefined);
   } catch (error) {
     throw new ProvisioningError(
       log.mask(describeAwsFailure(error).detail),
@@ -240,6 +236,7 @@ export function createPreflight(
     attributeDefinitions,
     billingMode,
     billingModeSubstituted,
+    billingModeUnread,
     stream,
   };
 }

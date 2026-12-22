@@ -50,6 +50,21 @@ delete_table() { # usage: delete_table <table> [region]
   done
   echo "WARN: cleanup could not delete table $1 in ${region}; delete it by hand: ${out}" >&2
 }
+# A target outlives its table, and a table of the same name inherits it.
+targets_of() { # usage: targets_of <table> <region> -> "<resource-id> <dimension>" lines
+  aws application-autoscaling describe-scalable-targets --service-namespace dynamodb --region "$2" \
+    --resource-ids "table/$1" "table/$1/index/gsi" \
+    --query 'ScalableTargets[].[ResourceId, ScalableDimension]' --output text
+}
+drop_targets() { # usage: drop_targets <table> <region>
+  local id dimension
+  targets_of "$1" "$2" 2>/dev/null | while read -r id dimension; do
+    [ -n "${dimension}" ] || continue
+    aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
+      --resource-id "${id}" --scalable-dimension "${dimension}" --region "$2" >/dev/null 2>&1 ||
+      echo "WARN: cleanup could not deregister ${id} ${dimension} in $2" >&2
+  done
+}
 cleanup() {
   echo "==> Cleanup"
   set +eu
@@ -59,10 +74,9 @@ cleanup() {
   aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}" >/dev/null 2>&1
   for t in "${SCALED}" "${ONDEMAND}" "${BARE}" "${REPLICATED}"; do
     delete_table "${t}"
-    aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
-      --resource-id "table/${t}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
-      --region "${REGION}" >/dev/null 2>&1 || true
+    drop_targets "${t}" "${REGION}"
   done
+  drop_targets "${REPLICATED}" "${REPLICA_REGION}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -87,10 +101,11 @@ capacity_of() { # usage: capacity_of <table> -> "<mode> <read> <write>"
     --output text)" || return 1
   printf '%s' "${out}" | awk '{ m = ($1 == "None" ? "PROVISIONED" : $1); print m, $2, $3 }'
 }
-target_of() { # usage: target_of <table> [region] [Write|Read] -> "<min> <max>" of its scalable target
-  local out
+target_of() { # usage: target_of <table>[/index/<index>] [region] [Write|Read] -> "<min> <max>" of its scalable target
+  local out scope=table
+  [[ "$1" != */index/* ]] || scope=index
   out="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
-    --resource-ids "table/$1" --scalable-dimension "dynamodb:table:${3:-Write}CapacityUnits" \
+    --resource-ids "table/$1" --scalable-dimension "dynamodb:${scope}:${3:-Write}CapacityUnits" \
     --region "${2:-${REGION}}" --query 'ScalableTargets[0].[MinCapacity, MaxCapacity]' --output text)" || return 1
   printf '%s' "${out}" | tr -s '[:space:]' ' '
 }
@@ -191,8 +206,10 @@ CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch node "${LOCAL_DI
 assert_capacity "Phase 7" "${REPLICATED}" "PROVISIONED 7 4"
 # DynamoDB registers targets up to 40000 of its own when it switches a replicated table.
 for r in "${REGION}" "${REPLICA_REGION}"; do
-  assert_target "Phase 7" "${REPLICATED}" "3 6" "${r}"
-  assert_target "Phase 7" "${REPLICATED}" "None" "${r}" Read
+  for resource in "${REPLICATED}" "${REPLICATED}/index/gsi"; do
+    assert_target "Phase 7" "${resource}" "3 6" "${r}"
+    assert_target "Phase 7" "${resource}" "None" "${r}" Read
+  done
 done
 REPLICA_READ="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}" \
   --query Table.ProvisionedThroughput.ReadCapacityUnits --output text)"
@@ -201,17 +218,27 @@ echo "==> Phase 7a: a changed MaxCapacity reaches both regions"
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,max8 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 for r in "${REGION}" "${REPLICA_REGION}"; do
   assert_target "Phase 7a" "${REPLICATED}" "3 8" "${r}"
+  assert_target "Phase 7a" "${REPLICATED}/index/gsi" "3 8" "${r}"
+done
+echo "==> Phase 7b: a switch back to on demand leaves no target in either region"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,max8 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_capacity "Phase 7b" "${REPLICATED}" "PAY_PER_REQUEST 0 0"
+for r in "${REGION}" "${REPLICA_REGION}"; do
+  TARGETS_LEFT="$(targets_of "${REPLICATED}" "${r}")" || { echo "FAIL: Phase 7b: describe-scalable-targets in ${r} failed" >&2; exit 1; }
+  [ -z "${TARGETS_LEFT}" ] || { echo "FAIL: Phase 7b: targets remain in ${r}: ${TARGETS_LEFT}" >&2; exit 1; }
 done
 
 echo "==> Phase 8: destroy"
-CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,switch,max8 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,max8 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+aws dynamodb wait table-not-exists --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 assert_gone "replica of ${REPLICATED} remains" aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}"
 for t in "${SCALED}" "${ONDEMAND}" "${REPLICATED}"; do
   aws dynamodb wait table-not-exists --table-name "${t}" --region "${REGION}"
   assert_gone "table ${t} remains" aws dynamodb describe-table --table-name "${t}" --region "${REGION}"
-  TARGETS_LEFT="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
-    --resource-ids "table/${t}" --region "${REGION}" --query 'length(ScalableTargets)' --output text)"
-  [ "${TARGETS_LEFT}" = "0" ] || { echo "FAIL: ${t} still has ${TARGETS_LEFT} scalable target(s) after destroy" >&2; exit 1; }
+  for r in "${REGION}" "${REPLICA_REGION}"; do
+    TARGETS_LEFT="$(targets_of "${t}" "${r}")" || { echo "FAIL: Phase 8: describe-scalable-targets in ${r} failed" >&2; exit 1; }
+    [ -z "${TARGETS_LEFT}" ] || { echo "FAIL: ${t} still has scalable targets in ${r} after destroy: ${TARGETS_LEFT}" >&2; exit 1; }
+  done
 done
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 trap - EXIT INT TERM

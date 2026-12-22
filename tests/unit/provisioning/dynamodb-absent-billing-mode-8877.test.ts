@@ -39,7 +39,9 @@ vi.mock('@aws-sdk/client-application-auto-scaling', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@aws-sdk/client-application-auto-scaling')>();
   return {
     ...actual,
-    ApplicationAutoScalingClient: vi.fn(() => ({ send: mockAutoScalingSend })),
+    ApplicationAutoScalingClient: vi.fn((cfg: { region?: string } | undefined) => ({
+      send: (command: unknown) => mockAutoScalingSend(command, cfg?.region ?? 'us-east-1'),
+    })),
   };
 });
 
@@ -67,7 +69,10 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
 import { replayingStateCreateContext } from '../../../src/deployment/rollback-executor/messages.js';
-import { capacityBeforeSwitch } from '../../../src/provisioning/providers/dynamodb-globaltable/undeclared-billing.js';
+import {
+  settleRegionalTargets,
+  withoutReplicaReads,
+} from '../../../src/provisioning/providers/dynamodb-globaltable/scalable-target-regions.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import type { CreateContext, UpdateContext } from '../../../src/types/resource.js';
 
@@ -571,51 +576,6 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       ]);
     });
 
-    it.each<[string, number, string | undefined, number[]]>([
-      ['an unchanged update', 6, undefined, []],
-      ['a changed bound', 8, undefined, [8, 8]],
-      ['the retry of a switch', 6, 'BillingMode', [6]],
-      ['the retry of a bounds change', 6, WRITE, [6]],
-    ])('write targets registered across two regions by %s', async (_label, max, unsettled, expected) => {
-      live = {
-        ...liveTable('PROVISIONED'),
-        Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }],
-      };
-      const scaled = capacity(3, {
-        BillingMode: 'PROVISIONED',
-        Replicas: ['us-east-1', 'us-west-2'].map((Region) => ({
-          Region,
-          [READ]: { ReadCapacityUnits: 7 },
-        })),
-      });
-      const aws = [
-        {
-          ResourceId: `table/${TABLE}`,
-          ScalableDimension: 'dynamodb:table:WriteCapacityUnits',
-          PolicyName: `DynamoDBWriteCapacityUtilization:table/${TABLE}`,
-          PolicyType: 'TargetTrackingScaling',
-        },
-      ];
-      mockAutoScalingSend.mockResolvedValue({ ScalableTargets: aws, ScalingPolicies: aws });
-      const desired = {
-        ...scaled,
-        [WRITE]: {
-          WriteCapacityAutoScalingSettings: {
-            ...(scaling(3)['WriteCapacityAutoScalingSettings'] as Rec),
-            MaxCapacity: max,
-          },
-        },
-      };
-      await update(desired, scaled, {
-        ...(unsettled !== undefined && { unsettledProperties: new Set([unsettled]) }),
-      });
-      expect(
-        mockAutoScalingSend.mock.calls
-          .filter((c) => c[0].constructor.name === 'RegisterScalableTargetCommand')
-          .map((c) => c[0].input.MaxCapacity)
-      ).toEqual(expected);
-    });
-
     it("a failure right after the switch leaves another region's read to retry", async () => {
       live = {
         ...liveTable('PAY_PER_REQUEST'),
@@ -678,89 +638,291 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       expect(inputs(UpdateTableCommand)).toEqual([]);
     });
 
-    it.each([false, true])('the previous side of a switch holds no capacity (replicated: %s)', (replicated) => {
-      const aws = (side: 'Read' | 'Write'): Rec =>
-        replicated ? { [`${side}CapacityAutoScalingSettings`]: {} } : {};
+    it("drops every region's reads from the previous side of a switch, and nothing else", () => {
       const read = { [READ]: { ReadCapacityUnits: 7 } };
-      const heldRead = replicated ? { [READ]: aws('Read') } : {};
-      const heldWrite = replicated ? { [WRITE]: aws('Write') } : {};
       const own = { Region: 'us-west-2', Tags: [{ Key: 'k', Value: 'v' }] };
       expect(
-        capacityBeforeSwitch(
+        withoutReplicaReads(
           capacity(3, {
-            ...read,
-            GlobalSecondaryIndexes: [{ ...INDEX, [WRITE]: scaling(3), ...read }],
-            Replicas: [
-              { ...own, ...read, GlobalSecondaryIndexes: [{ IndexName: 'gsi', ...read }] },
-            ],
-          }),
-          replicated
+            Replicas: [{ ...own, ...read, GlobalSecondaryIndexes: [{ IndexName: 'gsi', ...read }] }],
+          })
         )
-      ).toEqual(
-        bare({
-          ...heldWrite,
-          GlobalSecondaryIndexes: [{ ...INDEX, ...heldWrite }],
-          Replicas: [
-            { ...own, ...heldRead, GlobalSecondaryIndexes: [{ IndexName: 'gsi', ...heldRead }] },
-          ],
-        })
-      );
+      ).toEqual(capacity(3, { Replicas: [{ ...own, GlobalSecondaryIndexes: [{ IndexName: 'gsi' }] }] }));
     });
 
-    it("a replicated switch removes DynamoDB's own read target in each region with a fixed read", async () => {
-      live = {
-        ...liveTable('PAY_PER_REQUEST'),
-        Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }],
-      };
-      const scaled = capacity(3, {
-        Replicas: ['us-east-1', 'us-west-2'].map((Region) => ({
+    /** `<verb> <region> <dimension>[ gsi][ <min>-<max>]`, sorted. */
+    const targetCalls = (): string[] =>
+      mockAutoScalingSend.mock.calls
+        .filter(([c]) => /^(Der|R)egisterScalableTarget/.test(c.constructor.name))
+        .map(([c, region]) =>
+          [
+            c.constructor.name.startsWith('Der') ? 'drop' : 'put',
+            region,
+            c.input.ScalableDimension.replace('dynamodb:', '').replace('CapacityUnits', ''),
+            ...(c.input.ResourceId.includes('/index/') ? ['gsi'] : []),
+            ...(c.input.MinCapacity === undefined
+              ? []
+              : [`${c.input.MinCapacity}-${c.input.MaxCapacity}`]),
+          ].join(' ')
+        )
+        .filter((call, at, all) => all.indexOf(call) === at)
+        .sort();
+    const REGIONS = ['us-east-1', 'us-west-2'];
+    const scalingTo = (max: number): Rec => ({
+      WriteCapacityAutoScalingSettings: {
+        ...(scaling(3)['WriteCapacityAutoScalingSettings'] as Rec),
+        MaxCapacity: max,
+      },
+    });
+    const replicated = (tableMax: number, indexMax: number, extra: Rec = {}): Rec =>
+      capacity(3, {
+        AttributeDefinitions: [
+          { AttributeName: 'pk', AttributeType: 'S' },
+          { AttributeName: 'gpk', AttributeType: 'S' },
+        ],
+        [WRITE]: scalingTo(tableMax),
+        GlobalSecondaryIndexes: [{ ...INDEX, [WRITE]: scalingTo(indexMax) }],
+        Replicas: REGIONS.map((Region) => ({
           Region,
           [READ]: { ReadCapacityUnits: 7 },
+          GlobalSecondaryIndexes: [{ IndexName: 'gsi', [READ]: { ReadCapacityUnits: 7 } }],
+        })),
+        ...extra,
+      });
+    /** Both regions, each index at the capacity the template wants, and DynamoDB's own targets. */
+    const liveReplicated = (mode: string): void => {
+      live = {
+        ...liveTable(mode),
+        Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }],
+        GlobalSecondaryIndexes: [
+          {
+            IndexName: 'gsi',
+            IndexStatus: 'ACTIVE',
+            KeySchema: INDEX.KeySchema,
+            Projection: INDEX.Projection,
+            ProvisionedThroughput: { ReadCapacityUnits: 7, WriteCapacityUnits: 3 },
+          },
+        ],
+      };
+      const own = ['table', 'index'].flatMap((scope) =>
+        ['Read', 'Write'].map((side) => {
+          const id = `table/${TABLE}${scope === 'index' ? '/index/gsi' : ''}`;
+          return {
+            ResourceId: id,
+            ScalableDimension: `dynamodb:${scope}:${side}CapacityUnits`,
+            PolicyName: `DynamoDB${side}CapacityUtilization:${id}`,
+            PolicyType: 'TargetTrackingScaling',
+            MinCapacity: 3,
+            MaxCapacity: 40000,
+          };
+        })
+      );
+      mockAutoScalingSend.mockResolvedValue({ ScalableTargets: own, ScalingPolicies: own });
+    };
+    const SETTLED = REGIONS.flatMap((region) => [
+      `drop ${region} index:Read gsi`,
+      `drop ${region} table:Read`,
+      `put ${region} index:Write gsi 3-6`,
+      `put ${region} table:Write 3-6`,
+    ]).sort();
+
+    it.each<[string, Rec]>([
+      ['holds the same capacity', replicated(6, 6)],
+      [
+        'lists no index entry for its replicas',
+        replicated(6, 6, { Replicas: REGIONS.map((Region) => ({ Region })) }),
+      ],
+    ])("a switch replaces DynamoDB's own targets in both regions when the record %s", async (_l, record) => {
+      liveReplicated('PAY_PER_REQUEST');
+      await update(replicated(6, 6, { BillingMode: 'PROVISIONED' }), record);
+      expect(targetCalls()).toEqual(SETTLED);
+    });
+
+    it('so does the retry of a switch that failed right after it', async () => {
+      liveReplicated('PROVISIONED');
+      const desired = replicated(6, 6, { BillingMode: 'PROVISIONED' });
+      await update(desired, desired, { unsettledProperties: new Set(['BillingMode']) });
+      expect(targetCalls()).toEqual(SETTLED);
+    });
+
+    it('a switch keeps a declared read scaling in each region', async () => {
+      liveReplicated('PAY_PER_REQUEST');
+      const read = (max: number): Rec => ({
+        ReadCapacityAutoScalingSettings: {
+          MinCapacity: 2,
+          MaxCapacity: max,
+          TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
+        },
+      });
+      const desired = replicated(6, 6, {
+        Replicas: REGIONS.map((Region, at) => ({
+          Region,
+          [READ]: read(8 + at),
+          GlobalSecondaryIndexes: [{ IndexName: 'gsi', [READ]: { ReadCapacityUnits: 7 } }],
         })),
       });
-      await update({ ...scaled, BillingMode: 'PROVISIONED' }, scaled);
-      const calls = (name: string): unknown[] =>
-        mockAutoScalingSend.mock.calls
-          .filter((c) => c[0].constructor.name === name)
-          .map((c) => c[0].input.ScalableDimension);
-      // The deploy region's and the replica's.
-      expect(calls('RegisterScalableTargetCommand')).toEqual([
-        'dynamodb:table:WriteCapacityUnits',
-        'dynamodb:table:WriteCapacityUnits',
-      ]);
-      expect(calls('DeregisterScalableTargetCommand')).toEqual([
-        'dynamodb:table:ReadCapacityUnits',
-        'dynamodb:table:ReadCapacityUnits',
+      await update({ ...desired, BillingMode: 'PROVISIONED' }, desired);
+      expect(targetCalls().filter((call) => call.includes('table:Read'))).toEqual([
+        'put us-east-1 table:Read 2-8',
+        'put us-west-2 table:Read 2-9',
       ]);
     });
 
-    it("the switch registers the declared bounds over DynamoDB's own targets, though the record holds them", async () => {
-      live = liveTable('PAY_PER_REQUEST');
-      const read = {
-        ReadCapacityAutoScalingSettings: {
-          MinCapacity: 2,
-          MaxCapacity: 9,
-          TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
-        },
-      };
-      const scaled = capacity(3, { Replicas: [{ Region: 'us-east-1', [READ]: read }] });
-      const aws = ['Read', 'Write'].map((side) => ({
-        ResourceId: `table/${TABLE}`,
-        ScalableDimension: `dynamodb:table:${side}CapacityUnits`,
-        PolicyName: `DynamoDB${side}CapacityUtilization:table/${TABLE}`,
-        PolicyType: 'TargetTrackingScaling',
-        MinCapacity: 3,
-        MaxCapacity: 40000,
-      }));
-      mockAutoScalingSend.mockResolvedValue({ ScalableTargets: aws, ScalingPolicies: aws });
-      await update({ ...scaled, BillingMode: 'PROVISIONED' }, scaled);
-      const registered = mockAutoScalingSend.mock.calls
-        .filter((c) => c[0].constructor.name === 'RegisterScalableTargetCommand')
-        .map((c) => [c[0].input.ScalableDimension, c[0].input.MinCapacity, c[0].input.MaxCapacity]);
-      expect(registered).toEqual([
-        ['dynamodb:table:WriteCapacityUnits', 3, 6],
-        ['dynamodb:table:ReadCapacityUnits', 2, 9],
+    it.each<[string, Rec, string[], string[]]>([
+      ['an unchanged update', replicated(6, 6), [], []],
+      [
+        'a changed table bound',
+        replicated(8, 6),
+        [],
+        ['put us-east-1 table:Write 3-8', 'put us-west-2 table:Write 3-8'],
+      ],
+      [
+        'a changed index bound',
+        replicated(6, 8),
+        [],
+        ['put us-east-1 index:Write gsi 3-8', 'put us-west-2 index:Write gsi 3-8'],
+      ],
+      [
+        "the retry of a table bound the deploy region took",
+        replicated(6, 6),
+        [WRITE],
+        ['put us-west-2 index:Write gsi 3-6', 'put us-west-2 table:Write 3-6'],
+      ],
+      [
+        'the retry of an index bound the deploy region took',
+        replicated(6, 6),
+        ['GlobalSecondaryIndexes'],
+        ['put us-west-2 index:Write gsi 3-6', 'put us-west-2 table:Write 3-6'],
+      ],
+    ])('targets on a PROVISIONED table after %s', async (_l, desired, unsettled, expected) => {
+      liveReplicated('PROVISIONED');
+      const mode = { BillingMode: 'PROVISIONED' };
+      await update({ ...desired, ...mode }, { ...replicated(6, 6), ...mode }, {
+        ...(unsettled.length > 0 && { unsettledProperties: new Set(unsettled) }),
+      });
+      expect(targetCalls()).toEqual(expected);
+    });
+
+    it.each<[string, string, UpdateContext]>([
+      ['a switch to on demand', 'PROVISIONED', {}],
+      [
+        'the retry of one that failed right after it',
+        'PAY_PER_REQUEST',
+        { unsettledProperties: new Set(['BillingMode']) },
+      ],
+    ])('%s leaves no target in another region', async (_l, liveMode, context) => {
+      liveReplicated(liveMode);
+      await update(
+        replicated(6, 6, { BillingMode: 'PAY_PER_REQUEST' }),
+        // The engine reads a retry's previous side from AWS.
+        replicated(6, 6, { BillingMode: liveMode }),
+        context
+      );
+      expect(targetCalls().filter((call) => call.includes('us-west-2'))).toEqual([
+        'drop us-west-2 index:Read gsi',
+        'drop us-west-2 index:Write gsi',
+        'drop us-west-2 table:Read',
+        'drop us-west-2 table:Write',
       ]);
+      expect(targetCalls().filter((call) => call.startsWith('put'))).toEqual([]);
+    });
+
+    it('a single-region switch to on demand leaves no replica read to retry', async () => {
+      live = liveTable('PROVISIONED');
+      mockAutoScalingSend.mockResolvedValue({ ScalableTargets: [], ScalingPolicies: [] });
+      const marked: string[] = [];
+      await update(
+        capacity(3, { BillingMode: 'PAY_PER_REQUEST' }),
+        capacity(3, { BillingMode: 'PROVISIONED' }),
+        { markUnsettled: (key) => void marked.push(key) }
+      );
+      expect(marked).toContain('BillingMode');
+      expect(marked).not.toContain('Replicas');
+    });
+
+    it('a single-region switch registers the index target the record already declares', async () => {
+      liveReplicated('PAY_PER_REQUEST');
+      delete live['Replicas'];
+      mockAutoScalingSend.mockResolvedValue({ ScalableTargets: [], ScalingPolicies: [] });
+      const own = replicated(6, 6);
+      const desired = { ...own, Replicas: (own['Replicas'] as Rec[]).slice(0, 1) };
+      await update({ ...desired, BillingMode: 'PROVISIONED' }, desired);
+      expect(targetCalls()).toEqual([
+        'put us-east-1 index:Write gsi 3-6',
+        'put us-east-1 table:Write 3-6',
+      ]);
+    });
+
+    it('an on-demand update and a single-region switch touch no other region', async () => {
+      liveReplicated('PAY_PER_REQUEST');
+      const onDemand = replicated(6, 6, { BillingMode: 'PAY_PER_REQUEST' });
+      await update({ ...onDemand, TableClass: 'STANDARD_INFREQUENT_ACCESS' }, onDemand);
+      expect(targetCalls()).toEqual([]);
+      live = liveTable('PAY_PER_REQUEST');
+      mockAutoScalingSend.mockResolvedValue({ ScalableTargets: [], ScalingPolicies: [] });
+      await update(capacity(3, { BillingMode: 'PROVISIONED' }), capacity());
+      expect(targetCalls()).toEqual(['put us-east-1 table:Write 3-6']);
+    });
+
+    it('a bound another region did not take is left to the next deploy, with the name masked', async () => {
+      liveReplicated('PROVISIONED');
+      const taken = mockAutoScalingSend.getMockImplementation()!;
+      mockAutoScalingSend.mockImplementation(async (command: unknown, region: string) => {
+        if (
+          region === 'us-west-2' &&
+          (command as object).constructor.name === 'RegisterScalableTargetCommand'
+        ) {
+          throw new Error(`refused for ${TABLE}`);
+        }
+        return taken(command, region);
+      });
+      const mode = { BillingMode: 'PROVISIONED' };
+      const result = await update({ ...replicated(8, 8), ...mode }, { ...replicated(6, 6), ...mode }, {
+        maskSecrets: (text) => text.replaceAll(TABLE, '***'),
+      });
+      expect([...(result.leftUnsettled ?? [])].sort()).toEqual(['GlobalSecondaryIndexes', WRITE]);
+      expect(warned(/Could not register auto-scaling target/)).toBe(true);
+      expect(warned(new RegExp(TABLE))).toBe(false);
+    });
+
+    it('names the write side a region refused, and treats each index on its own', async () => {
+      const read = { ReadCapacityAutoScalingSettings: { MinCapacity: 2, MaxCapacity: 9 } };
+      const desired = {
+        [WRITE]: scaling(3),
+        GlobalSecondaryIndexes: [{ IndexName: 'a' }, { IndexName: 'b' }],
+        Replicas: [
+          { Region: 'us-east-1' },
+          {
+            Region: 'us-west-2',
+            GlobalSecondaryIndexes: [{ IndexName: 'b', [READ]: read }],
+          },
+        ],
+      };
+      const calls: string[] = [];
+      const fake = {
+        autoScalingClientForRegion: async (region: string) => region,
+        applyAutoScalingDiff: async (...args: unknown[]) => {
+          calls.push(`${args[4]} ${args[1]} ${args[5]} ${args[3] === undefined ? 'drop' : 'put'}`);
+        },
+      } as unknown as DynamoDBGlobalTableProvider;
+      const settle = (mode: 'switched' | 'on-demand', previousProperties: Rec) =>
+        settleRegionalTargets(fake, mode, {
+          physicalId: TABLE,
+          properties: desired,
+          previousProperties,
+          currentRegion: 'us-east-1',
+          maskSecrets: (text) => text,
+        });
+      expect(await settle('switched', {})).toEqual([WRITE]);
+      expect(calls.filter((call) => call.startsWith('us-west-2 dynamodb:index:Read'))).toEqual([
+        'us-west-2 dynamodb:index:ReadCapacityUnits a drop',
+        'us-west-2 dynamodb:index:ReadCapacityUnits b put',
+      ]);
+      calls.length = 0;
+      expect(await settle('on-demand', { GlobalSecondaryIndexes: [{ IndexName: 'gone' }] })).toEqual(
+        []
+      );
+      expect(calls).toContain('us-west-2 dynamodb:index:WriteCapacityUnits gone drop');
     });
 
     it('the switch refuses a literal write capacity beside a cross-region replica', async () => {
@@ -852,12 +1014,41 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
         }),
         'PAY_PER_REQUEST',
       ],
+      [
+        'an index read that reaches only the deploy region is PAY_PER_REQUEST',
+        capacity(3, {
+          [READ]: { ReadCapacityUnits: 7 },
+          GlobalSecondaryIndexes: [
+            { ...INDEX, [WRITE]: scaling(3), [READ]: { ReadCapacityUnits: 4 } },
+          ],
+          Replicas: [
+            {
+              Region: 'us-east-1',
+              [READ]: { ReadCapacityUnits: 7 },
+              GlobalSecondaryIndexes: [{ IndexName: 'gsi', [READ]: { ReadCapacityUnits: 4 } }],
+            },
+            { Region: 'us-west-2', [READ]: { ReadCapacityUnits: 7 } },
+          ],
+        }),
+        'PAY_PER_REQUEST',
+      ],
     ])('with no reading, %s, with a warning and a whole record', async (_label, record, mode) => {
       live = { ...live, Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }] };
       const result = await create(record, replayingStateCreateContext(new Map()));
       expect(inputs(CreateTableCommand)[0]?.['BillingMode']).toBe(mode);
       expect(result.effectiveProperties ?? record).toMatchObject(record);
       expect(warned(new RegExp(`this replay creates the table ${mode}`))).toBe(true);
+      if (mode === 'PAY_PER_REQUEST') {
+        const registered = mockAutoScalingSend.mock.calls.filter(
+          ([c]) => c.constructor.name === 'RegisterScalableTargetCommand'
+        );
+        expect(registered).toEqual([]);
+      }
+    });
+
+    it('a blank recorded mode says which mode the replay chose', async () => {
+      await create(bare({ BillingMode: '' }), replayingStateCreateContext(new Map()));
+      expect(warned(/this replay creates the table PAY_PER_REQUEST/)).toBe(true);
     });
 
     it('a blank recorded mode over a full capacity records PROVISIONED and keeps the capacity', async () => {

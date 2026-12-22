@@ -40,11 +40,12 @@ import {
 } from './gsi-diff.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { wrapReplicaSettingsError, type GlobalTableCreatePreflight } from './create-preflight.js';
-import { undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
+import { modeOfUnreadRecord, undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 export interface CreateRequestPlan {
   currentRegion: string;
+  billingMode: string;
   replicas: Array<Record<string, unknown>>;
   createParams: CreateTableCommandInput;
   effectiveProperties: Record<string, unknown> | undefined;
@@ -69,8 +70,8 @@ export async function createRequestPlan(
     tableName,
     keySchema,
     attributeDefinitions,
-    billingMode,
     billingModeSubstituted,
+    billingModeUnread,
     stream,
     desiredReplicaTags,
   } = preflight;
@@ -80,6 +81,16 @@ export async function createRequestPlan(
     if (refusal !== undefined) {
       throw wrapReplicaSettingsError(log.mask, logicalId, resourceType, refusal);
     }
+  }
+  const billingMode = billingModeUnread
+    ? modeOfUnreadRecord(properties, currentRegion)
+    : preflight.billingMode;
+  if (billingModeUnread) {
+    warn(
+      `AWS::DynamoDB::GlobalTable ${logicalId}: the state record declares no usable BillingMode ` +
+        `and holds no reading of the table's mode, so this replay creates the table ` +
+        `${billingMode}. If that is not the mode it had, set the mode in the template and redeploy.`
+    );
   }
   const replicas = (properties['Replicas'] as Array<Record<string, unknown>> | undefined) ?? [];
 
@@ -311,6 +322,7 @@ export async function createRequestPlan(
   }
   this.reportThroughputDiagnostics(diagnostics, logicalId, tableName, maskSecrets);
   return {
+    billingMode,
     currentRegion,
     replicas,
     createParams,
