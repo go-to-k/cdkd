@@ -59,14 +59,16 @@ describe('a DynamoDB policy read back with the Version AWS adds', () => {
 
   it('is not drift on a snapshot an earlier version recorded without that Version', () => {
     const declared = stream({ Statement: [statement] });
-    const heals = (live: unknown) =>
+    const heals = (live: unknown, recorded: Record<string, unknown> = declared) =>
       preFixBaselineUncomparedDriftKeys(
         'AWS::DynamoDB::Table',
-        declared,
+        recorded,
         declared,
         stream(live)
       ).includes('StreamSpecification.ResourcePolicy');
     expect(heals({ Version: '2008-10-17', Statement: [statement] })).toBe(true);
     expect(heals({ Version: '2008-10-17', Statement: [{ ...statement, Condition: {} }] })).toBe(false);
+    const other = stream({ Statement: [{ ...statement, Principal: { AWS: '999999999999' } }] });
+    expect(heals({ Version: '2008-10-17', Statement: [statement] }, other)).toBe(false);
   });
 });

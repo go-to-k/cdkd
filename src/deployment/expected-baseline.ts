@@ -117,13 +117,7 @@ async function seedExpected(
       const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
       if (outcome !== 'wrote') continue;
-      const { differs, standsIn } = keepReadAtIntrinsics(
-        baseline,
-        read,
-        declared,
-        key,
-        record.resourceType
-      );
+      const { differs, standsIn } = keepReadAtIntrinsics(baseline, read, declared, key, record);
       if (standsIn) unseeded.push({ key, reason: 'unresolved' });
       if (!differs) continue;
     }
@@ -146,11 +140,11 @@ function keepReadAtIntrinsics(
   answer: Record<string, unknown>,
   declared: Record<string, unknown>,
   key: string,
-  resourceType: string
+  { resourceType, physicalId }: Pick<ResourceState, 'resourceType' | 'physicalId'>
 ): { differs: boolean; standsIn: boolean } {
   const paths = key === TAGS ? [] : collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
   let standsIn = false;
-  const read = withoutEfsAddedResource(resourceType, declared, answer);
+  const read = withoutEfsAddedResource(resourceType, declared, answer, physicalId);
   const policyKeys = verbatimEchoDriftKeys(resourceType);
   const isPolicyKey = policyKeys.includes(key);
   if (

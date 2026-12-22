@@ -127,7 +127,7 @@ function preFixBaselineKeys(
     const bag = properties as Record<string, unknown>;
     return [
       ...(staleTablePolicyBaseline(observed, bag, aws) ? ['ResourcePolicy'] : []),
-      ...(staleTablePolicyBaseline(
+      ...(streamPolicyOnlyRespelled(
         observed['StreamSpecification'],
         bag['StreamSpecification'],
         aws['StreamSpecification']
@@ -384,7 +384,22 @@ const OWN_WRITE_MEMBERS: ReadonlyMap<string, readonly OwnWriteHeal[]> = new Map(
   })
 );
 
-function staleTablePolicyBaseline(observed: unknown, properties: unknown, aws: unknown): boolean {
+/**
+ * A revert sends the recorded block whole when a sibling drifted, so a recorded policy that is not
+ * the declared one must stay reported.
+ */
+function streamPolicyOnlyRespelled(recorded: unknown, declared: unknown, live: unknown): boolean {
+  return [recorded, live].every((block) => {
+    const policy = readStreamPolicy(block);
+    return policy.kind === 'usable' && streamPolicyMatchesDeclared(policy.document, declared);
+  });
+}
+
+function staleTablePolicyBaseline(
+  observed: Record<string, unknown>,
+  properties: Record<string, unknown>,
+  aws: Record<string, unknown>
+): boolean {
   const recorded = readStreamPolicy(observed);
   const declared = readStreamPolicy(properties);
   const live = readStreamPolicy(aws);

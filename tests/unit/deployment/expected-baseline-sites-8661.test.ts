@@ -567,6 +567,9 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     };
     const first = await baselineHoldingExpected({ logicalId: ID, record: unresolved, read, provider: provider(() => read) });
     expect(await driftPaths({ ...unresolved, observedProperties: first.baseline }, read)).toEqual([]);
+    const elsewhere = { ...unresolved, physicalId: 'fs-0b' };
+    const foreign = await baselineHoldingExpected({ logicalId: ID, record: elsewhere, read, provider: provider(() => read) });
+    expect(foreign.seeded).toEqual(['FileSystemPolicy']);
   });
 
   it('leaves a key it never seeds: unsettled, an accepted create-only drop, a read-model omission', async () => {
