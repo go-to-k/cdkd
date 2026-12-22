@@ -43,6 +43,14 @@ export interface ServiceStepResult {
   readonly sent: boolean;
   readonly unsettled?: boolean;
   readonly written?: readonly string[];
+  /**
+   * What Cloud Control applies first, and the step that follows it. The step answers undefined when
+   * it had nothing to send.
+   */
+  readonly rest?: {
+    readonly patch: JsonPatchOp[];
+    readonly finish: () => Promise<ServiceStepResult | undefined>;
+  };
 }
 
 export function planOmicsWorkflowUpdate(

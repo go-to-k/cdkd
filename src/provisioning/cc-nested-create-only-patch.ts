@@ -3,7 +3,11 @@
  * create-only/read-only members and is refused; carry them.
  */
 
+import { isDeepStrictEqual } from 'node:util';
+import type { UpdateContext } from '../types/resource.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
+import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
+import { parsePointer } from './cc-patch-model.js';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -17,7 +21,73 @@ function topLevelKeyOf(op: JsonPatchOp): string | undefined {
 }
 
 export function writesTopLevelObject(patch: readonly JsonPatchOp[]): boolean {
-  return patch.some((op) => topLevelKeyOf(op) !== undefined && isPlainObject(op.value));
+  return patch.some(
+    (op) => REMOVED_HOLDERS.has(op) || (topLevelKeyOf(op) !== undefined && isPlainObject(op.value))
+  );
+}
+
+/**
+ * Removals of an object that holds create-only members the template never declared. Keyed by the op
+ * object: a copy of the op carries no mark.
+ */
+const REMOVED_HOLDERS = new WeakMap<object, readonly string[]>();
+
+function isUnder(path: readonly string[], parent: readonly string[]): boolean {
+  return path.length > parent.length && parent.every((segment, i) => path[i] === segment);
+}
+
+type RecordedValues = Pick<UpdateContext, 'unsettledRecordedValues' | 'unsettledForwardValues'>;
+
+/** What AWS leaves beside the create-only members after the removal, measured on real AWS. */
+const REMOVED_HOLDER_DEFAULTS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  'AWS::MSK::Cluster': { EncryptionInfo: { EncryptionInTransit: { ClientBroker: 'TLS' } } },
+};
+
+/** Whether `live` holds only create-only members and measured defaults: the removal took effect. */
+export function showsRemovedHolder(resourceType: string, name: string, live: unknown): boolean {
+  const under = (CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).filter(
+    (path) => path.length > 1 && path[0] === name && !path.includes('*')
+  );
+  if (under.length === 0 || !isPlainObject(live)) return false;
+  const defaults = Object.hasOwn(REMOVED_HOLDER_DEFAULTS, resourceType)
+    ? REMOVED_HOLDER_DEFAULTS[resourceType]![name]
+    : undefined;
+  const settled = (value: unknown, path: readonly string[], fallback: unknown): boolean => {
+    if (under.some((entry) => isDeepStrictEqual(entry.slice(1), path))) return true;
+    if (!isPlainObject(value)) return value === undefined || isDeepStrictEqual(value, fallback);
+    return Object.entries(value).every(([key, member]) =>
+      settled(member, [...path, key], isPlainObject(fallback) ? fallback[key] : undefined)
+    );
+  };
+  return settled(live, [], defaults);
+}
+
+/**
+ * AWS fills create-only members in, so Cloud Control refuses the plain removal; CloudFormation's
+ * request never holds them. A declared one is left alone: removing it replaces the resource.
+ */
+function markRemovedHolder(
+  op: JsonPatchOp,
+  previous: Record<string, unknown>,
+  resourceType: string,
+  context: RecordedValues | undefined
+): JsonPatchOp {
+  const tokens = parsePointer(op.path);
+  if (tokens === undefined || tokens.length === 0) return op;
+  const under = (CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).filter((path) =>
+    isUnder(path, tokens)
+  );
+  if (under.length === 0) return op;
+  // After a failed update the previous side holds what AWS answers, which nobody declared.
+  const key = tokens[0]!;
+  const declared = [context?.unsettledForwardValues, context?.unsettledRecordedValues].find(
+    (bag) => bag !== undefined && Object.hasOwn(bag, key)
+  );
+  if (under.some((path) => path.includes('*') || valueAt(declared ?? previous, path) !== undefined))
+    return op;
+  const marked = { ...op };
+  REMOVED_HOLDERS.set(marked, tokens);
+  return marked;
 }
 
 function omitsThroughObjects(root: Record<string, unknown>, path: readonly string[]): boolean {
@@ -46,6 +116,11 @@ export function nestedCreateOnlyGaps(
 ): string[][] {
   const gaps: string[][] = [];
   for (const op of patch) {
+    const holder = REMOVED_HOLDERS.get(op);
+    if (holder !== undefined) {
+      gaps.push(...createOnlyPaths.filter((path) => isUnder(path, holder)).map((p) => [...p]));
+      continue;
+    }
     const key = topLevelKeyOf(op);
     if (key === undefined || !isPlainObject(op.value)) continue;
     for (const path of createOnlyPaths) {
@@ -98,17 +173,18 @@ export function removedObjectEntries(
 export function withMeasuredRemovedObjects(
   patch: readonly JsonPatchOp[],
   previous: Record<string, unknown>,
-  resourceType: string
+  resourceType: string,
+  context?: RecordedValues
 ): JsonPatchOp[] {
   const entries = Object.entries(removedObjectEntries(resourceType));
-  if (entries.length === 0) return [...patch];
   return patch.map((op) => {
     if (op.op === 'remove') {
       const entry = entries.find(([object]) => !object.includes('.') && op.path === `/${object}`);
       return entry === undefined
-        ? op
+        ? markRemovedHolder(op, previous, resourceType, context)
         : { op: 'replace', path: op.path, value: structuredClone(entry[1]) };
     }
+    if (entries.length === 0) return op;
     const key = topLevelKeyOf(op);
     if (key === undefined || !isPlainObject(op.value)) return op;
     let value: Record<string, unknown> | undefined;
@@ -187,6 +263,8 @@ export function withCarriedCreateOnlyMembers(
   liveModel: Record<string, unknown>
 ): JsonPatchOp[] {
   return patch.map((op) => {
+    const holder = REMOVED_HOLDERS.get(op);
+    if (holder !== undefined) return withLiveCreateOnlyKept(op, holder, gaps, liveModel);
     const key = topLevelKeyOf(op);
     if (key === undefined || !isPlainObject(op.value)) return op;
     let value: Record<string, unknown> | undefined;
@@ -209,4 +287,29 @@ export function withCarriedCreateOnlyMembers(
       ? op
       : markCarriedFromLive({ ...op, value }, [...carriedLivePaths(op), ...carried]);
   });
+}
+
+/** A holder whose create-only members AWS does not hold stays a plain removal. */
+function withLiveCreateOnlyKept(
+  op: JsonPatchOp,
+  holder: readonly string[],
+  gaps: ReadonlyArray<readonly string[]>,
+  liveModel: Record<string, unknown>
+): JsonPatchOp {
+  const value: Record<string, unknown> = {};
+  const carried: string[][] = [];
+  for (const path of gaps) {
+    if (!isUnder(path, holder)) continue;
+    const live = valueAt(liveModel, path);
+    if (live === undefined) continue;
+    let parent = value;
+    for (const segment of path.slice(holder.length, -1)) {
+      if (!isPlainObject(parent[segment])) parent[segment] = {};
+      parent = parent[segment] as Record<string, unknown>;
+    }
+    parent[path[path.length - 1]!] = live;
+    carried.push([...path]);
+  }
+  if (carried.length === 0) return op;
+  return markCarriedFromLive({ op: 'replace', path: op.path, value }, carried);
 }

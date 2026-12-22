@@ -7,6 +7,7 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { planTagDiff, readTagList } from '../tag-list.js';
 import { applyServiceTags, serviceTagClient, type ServiceTagsResult } from './service-tags.js';
+import { holdsStandIn } from './unapplied-update.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
 export const SEGMENT_TYPE = 'AWS::CustomerProfiles::SegmentDefinition';
@@ -32,10 +33,30 @@ function dimensionsMatch(model: Model, matches: (dimension: object) => boolean):
  */
 export function segmentTagBaseline(previous: Model, live: Model, context?: UpdateContext): Model {
   const attempted = context?.unsettledItems?.get('Tags');
-  if (!attempted?.size) return previous;
   const recorded = readTagList(previous['Tags'], 'recorded');
   const held = readTagList(live['Tags'], 'recorded');
   if (recorded.kind !== 'tags' || held.kind !== 'tags') return previous;
+  if (context?.replayingState === true && context.unsettledProperties?.has('Tags')) {
+    // The previous side of a failed update holds what it meant to send. A key AWS shows with
+    // another value was never set by it, so it is another owner's to keep.
+    const values = new Map(held.tags.map((t) => [t.Key, t.Value]));
+    const foreign = new Set(
+      recorded.tags
+        .filter(
+          ({ Key, Value }) =>
+            !attempted?.has(Key) &&
+            values.has(Key) &&
+            !holdsStandIn(Value) &&
+            values.get(Key) !== Value
+        )
+        .map(({ Key }) => Key)
+    );
+    if (foreign.size > 0) {
+      const Tags = (previous['Tags'] as Array<{ Key: string }>).filter((t) => !foreign.has(t.Key));
+      previous = { ...previous, Tags };
+    }
+  }
+  if (!attempted?.size) return previous;
   const additions = held.tags.filter(
     ({ Key }) =>
       attempted.has(Key) && isUsableAttemptedName(Key) && !recorded.tags.some((t) => t.Key === Key)

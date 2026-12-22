@@ -88,6 +88,7 @@
     "@aws-sdk/client-firehose": "^3.1189.0",
     "@aws-sdk/client-fsx": "^3.1189.0",
     "@aws-sdk/client-gamelift": "^3.1189.0",
+    "@aws-sdk/client-global-accelerator": "^3.1189.0",
     "@aws-sdk/client-glue": "^3.1189.0",
     "@aws-sdk/client-iam": "^3.1189.0",
     "@aws-sdk/client-imagebuilder": "^3.1189.0",

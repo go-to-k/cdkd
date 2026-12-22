@@ -309,9 +309,14 @@ export function keptRemovalWarning(
         `AWS call while the record holds AWS's read-back of it, else by Cloud Control`
       : !row?.onlyViaCloudControl
         ? `a deploy of a template without ${safe(property)} is refused`
-        : row.onlyWhileUndeclared !== undefined
-          ? 'Cloud Control deploys are refused if the template omits all mutable settings'
-          : `a Cloud Control deploy of a template without ${safe(property)} is refused${besideText(row)}`;
+        : row.onlyWhileRecordedMember !== undefined
+          ? `a Cloud Control deploy of a template without ${safe(property)} is refused` +
+            (row.onlyWhileUndeclared
+              ? ` while it omits ${row.onlyWhileUndeclared.map(safe).join(' and ')} too`
+              : '')
+          : row.onlyWhileUndeclared !== undefined
+            ? 'Cloud Control deploys are refused if the template omits all mutable settings'
+            : `a Cloud Control deploy of a template without ${safe(property)} is refused${besideText(row)}`;
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): ${safe(property)} is kept, not removed: ` +
     `${t.cause}. ${holds}, ` +

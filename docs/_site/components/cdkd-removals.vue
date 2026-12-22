@@ -107,6 +107,8 @@ onMounted(async () => {
             >The refusal applies only if the template omits all of the following — {{ row.measurement.onlyWhileUndeclared.join(', ') }}.</div>
             <div v-if="row.measurement.onlyWhileMemberDeclared"
             >The refusal applies only while {{ row.measurement.onlyWhileMemberDeclared.property }} declares {{ row.measurement.onlyWhileMemberDeclared.member }}.</div>
+            <div v-if="row.measurement.onlyWhileRecordedMember"
+            >The refusal applies only while the recorded {{ row.measurement.onlyWhileRecordedMember.property }} has {{ row.measurement.onlyWhileRecordedMember.member }} {{ row.measurement.onlyWhileRecordedMember.value }}.</div>
             <div v-if="row.measurement.onlyWhileSetUnchanged"
             >Also requires unchanged membership in {{ row.measurement.onlyWhileSetUnchanged }}. Reordering does not change membership.</div>
             <div v-if="row.measurement.refusedWhenEmptied"

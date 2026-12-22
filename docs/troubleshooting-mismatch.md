@@ -11,6 +11,7 @@ On this page:
 
 - [A property you set in the template never reaches AWS](#a-property-you-set-in-the-template-never-reaches-aws)
 - [`cdkd diff` shows `[returning to SDK provider]`](#cdkd-diff-shows-returning-to-sdk-provider)
+- [the deploy warns that a removed property still shows its previous value](#the-deploy-warns-that-a-removed-property-still-shows-its-previous-value)
 - [deleting a Cognito `Policies` sub-key changes nothing on the pool](#deleting-a-cognito-policies-sub-key-changes-nothing-on-the-pool)
 - [deleting a Cognito `AccountRecoverySetting`, `SmsConfiguration`, `UserPoolTier`, `DeletionProtection` or `IssuerConfiguration` changes nothing on the pool](#deleting-a-cognito-accountrecoverysetting-smsconfiguration-userpooltier-deletionprotection-or-issuerconfiguration-changes-nothing-on-the-pool)
 
@@ -112,6 +113,26 @@ The flag applies to that deploy only.
 One exception: a resource of a type Cloud Control cannot manage correctly
 moves back whatever you pass. cdkd logs a different line for it and ignores
 `--pin-cc-api`. See [Provisioning Layers](provisioning-layers.md).
+
+## the deploy warns that a removed property still shows its previous value
+
+You remove a property from a resource cdkd updates through Cloud Control. The
+deploy succeeds and warns, naming the property or the tag keys:
+
+```text
+MyUser (AWS::Connect::User): the template no longer declares PhoneConfig, and
+the update reported success, but the read right after it still shows the
+previous value.
+```
+
+Either the previous value is also the default of that property, and nothing is
+left to do, or AWS reported success without applying the removal. Check the
+resource. To change what AWS holds, declare the property with the value you
+want and deploy.
+
+The warning covers top-level properties and tags. It is not printed with
+`--no-wait`, when drift capture is off, or for a removed member inside a
+property you still declare.
 
 ## deleting a Cognito `Policies` sub-key changes nothing on the pool
 

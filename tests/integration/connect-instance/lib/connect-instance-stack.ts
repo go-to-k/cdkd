@@ -9,6 +9,11 @@ import type { Construct } from 'constructs';
  * covers: AWS::Connect::InstanceStorageConfig
  * covers: AWS::Connect::ContactFlow
  * covers: AWS::Connect::IntegrationAssociation
+ * covers: AWS::Connect::HoursOfOperation
+ * covers: AWS::Connect::Queue
+ * covers: AWS::Connect::RoutingProfile
+ * covers: AWS::Connect::SecurityProfile
+ * covers: AWS::Connect::User
  */
 export class ConnectInstanceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -71,7 +76,56 @@ export class ConnectInstanceStack extends cdk.Stack {
       integrationArn: fn.functionArn,
     });
 
+    if (process.env.CDKD_TEST_USER === 'true') this.addUser(instance.attrArn, attrsRemoved);
+
     new cdk.CfnOutput(this, 'InstanceId', { value: instance.attrId });
     new cdk.CfnOutput(this, 'ServiceRole', { value: instance.attrServiceRole });
+  }
+
+  /** Agent settings the update removes: Cloud Control restored them (go-to-k/cdkd#8876). */
+  private addUser(instanceArn: string, phoneRemoved: boolean): void {
+    const hours = new connect.CfnHoursOfOperation(this, 'Hours', {
+      instanceArn,
+      name: 'cdkd-integ-hours',
+      timeZone: 'UTC',
+      config: [
+        {
+          day: 'MONDAY',
+          startTime: { hours: 9, minutes: 0 },
+          endTime: { hours: 17, minutes: 0 },
+        },
+      ],
+    });
+    const queue = new connect.CfnQueue(this, 'Queue', {
+      instanceArn,
+      name: 'cdkd-integ-queue',
+      hoursOfOperationArn: hours.attrHoursOfOperationArn,
+    });
+    const routing = new connect.CfnRoutingProfile(this, 'Routing', {
+      instanceArn,
+      name: 'cdkd-integ-routing',
+      description: 'cdkd integ',
+      defaultOutboundQueueArn: queue.attrQueueArn,
+      mediaConcurrencies: [{ channel: 'VOICE', concurrency: 1 }],
+    });
+    const security = new connect.CfnSecurityProfile(this, 'Security', {
+      instanceArn,
+      securityProfileName: 'cdkd-integ-security',
+    });
+    new cdk.CfnResource(this, 'Agent', {
+      type: 'AWS::Connect::User',
+      properties: {
+        InstanceArn: instanceArn,
+        Username: 'cdkdintegagent',
+        IdentityInfo: { FirstName: 'Cdkd', LastName: 'Integ' },
+        // verify.sh makes a new one per run; the instance is deleted at the end of it.
+        Password: process.env.CDKD_TEST_PASSWORD,
+        RoutingProfileArn: routing.attrRoutingProfileArn,
+        SecurityProfileArns: [security.attrSecurityProfileArn],
+        PhoneConfig: phoneRemoved
+          ? undefined
+          : { PhoneType: 'SOFT_PHONE', AutoAccept: true, AfterContactWorkTimeLimit: 30 },
+      },
+    });
   }
 }

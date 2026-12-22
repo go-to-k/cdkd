@@ -1,5 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts) */
-import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
+import { KEPT_14, RESET_14, RESET_8876, refused14 } from './cc-top-level-removals-batch-14.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_13 = { measuredOn: '2026-12-21', evidence: '#8040' } as const;
@@ -249,6 +249,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
         'keep IdentityInfo in the template'
       ),
       PersistentConnectionConfigs: KEPT_13,
+      PhoneConfig: RESET_8876,
       PhoneNumberConfigs: KEPT_13,
       Tags: RESET_13,
       UserProficiencies: RESET_13,

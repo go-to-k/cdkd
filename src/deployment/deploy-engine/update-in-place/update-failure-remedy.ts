@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
-import { createOnlyLookupFellBack } from '../../../provisioning/create-only-properties.js';
+import {
+  createOnlyChangeRequiresReplacement,
+  createOnlyLookupFellBack,
+} from '../../../provisioning/create-only-properties.js';
 import { refusedPatchTouchedKeys } from '../../../provisioning/cloud-control/failed-update-marks.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../provisioning/write-only-snapshot.generated.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
@@ -102,6 +105,21 @@ function resentRefusalIssueUrl(
   return `${NEW_ISSUE_URL}?${params.toString()}`;
 }
 
+function createOnlyHolderIssueUrl(
+  resourceType: string,
+  properties: readonly string[]
+): string | undefined {
+  if (!/^(AWS|Alexa)::/.test(resourceType)) return undefined;
+  const shown = properties.join(', ');
+  const params = new URLSearchParams({
+    title: `Cloud Control refuses an in-place update: ${resourceType} ${shown}`,
+    body:
+      `Cloud Control refused an update that changes no create-only member in the template.\n\n` +
+      `Resource type: ${resourceType}\nProperty: ${shown}\nError code: ${CC_NOT_UPDATABLE_CODE}\n`,
+  });
+  return `${NEW_ISSUE_URL}?${params.toString()}`;
+}
+
 export function refusedKeysOr(
   error: unknown,
   marked: ReadonlySet<string> | undefined
@@ -138,6 +156,31 @@ function inPlaceByRule(
   );
 }
 
+/**
+ * The changed properties that hold a create-only member the template leaves as it was. Cloud Control
+ * refuses such a change when the patch drops a value AWS filled in; CloudFormation compares
+ * templates, so it has no reason to replace the resource. Empty once a create-only value changes.
+ */
+export function unchangedCreateOnlyHolders(
+  properties: readonly string[],
+  recorded: Readonly<Record<string, unknown>>,
+  desired: Readonly<Record<string, unknown>> | undefined,
+  createOnlyPaths: ReadonlyArray<readonly string[]> | undefined
+): string[] {
+  if (desired === undefined || createOnlyPaths === undefined) return [];
+  const changed = (path: readonly string[]): boolean =>
+    createOnlyChangeRequiresReplacement(
+      [path],
+      path[0]!,
+      recorded[path[0]!],
+      desired[path[0]!],
+      isDeepStrictEqual
+    );
+  const under = createOnlyPaths.filter((path) => properties.includes(path[0]!));
+  if (under.some(changed)) return [];
+  return [...new Set(under.map((path) => path[0]!))].sort();
+}
+
 function isExplicitFalse(value: unknown): boolean {
   return value === false || value === 'false';
 }
@@ -152,6 +195,7 @@ export function notUpdatableRemedy(input: {
   updatePolicy?: unknown;
   touchedKeys?: ReadonlySet<string> | undefined;
   providerChanged?: ReadonlySet<string> | undefined;
+  createOnlyPaths?: ReadonlyArray<readonly string[]> | undefined;
   updateReplacePolicy: string | undefined;
   nestedChild: boolean;
 }): string {
@@ -237,6 +281,26 @@ export function notUpdatableRemedy(input: {
       how.replace(
         ' To replace it in this deploy, as CloudFormation does: ',
         ' If CloudFormation replaces the resource for this change, replace it in this deploy: '
+      ) +
+      (url === undefined
+        ? ''
+        : `\nReport it so cdkd sends the change in a shape Cloud Control applies: ${url}`) +
+      (lookupFailed ? lookupHint : '')
+    );
+  }
+  const holders = unchangedCreateOnlyHolders(
+    properties,
+    input.record.properties,
+    input.desiredProperties,
+    input.createOnlyPaths
+  );
+  if (holders.length > 0) {
+    const url = createOnlyHolderIssueUrl(input.resourceType, properties);
+    return (
+      safeMsg`\n${input.logicalId} (${input.resourceType}): Cloud Control refused this update in place (${CC_NOT_UPDATABLE_CODE})${changes}. The template changes no create-only member of ${holders.join(', ')}, so CloudFormation may apply this change in place: Cloud Control also counts the create-only values AWS filled in.` +
+      how.replace(
+        ' To replace it in this deploy, as CloudFormation does: ',
+        ' To replace the resource in this deploy instead: '
       ) +
       (url === undefined
         ? ''

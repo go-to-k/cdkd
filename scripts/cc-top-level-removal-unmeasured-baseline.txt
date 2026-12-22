@@ -157,9 +157,9 @@ AWS::Connect::Rule PreEvaluationFilters Tags
 AWS::Connect::SecurityProfile AllowedFlowModules Applications
 AWS::Connect::TaskTemplate ClientToken ContactFlowArn Defaults SelfAssignContactFlowArn
 AWS::Connect::TrafficDistributionGroup Tags
-AWS::Connect::User DirectoryUserId PhoneConfig
+AWS::Connect::User DirectoryUserId
 AWS::Connect::ViewVersion VersionDescription
-AWS::ConnectCampaignsV2::Campaign ChannelSubtypeConfig CommunicationTimeConfig ConnectCampaignFlowArn EntryLimitsConfig Source Type
+AWS::ConnectCampaignsV2::Campaign ChannelSubtypeConfig ConnectCampaignFlowArn EntryLimitsConfig Source Type
 AWS::ControlTower::EnabledBaseline Parameters Tags
 AWS::ControlTower::EnabledControl Parameters Tags
 AWS::ControlTower::LandingZone RemediationTypes Tags
@@ -254,7 +254,7 @@ AWS::EKS::PodIdentityAssociation WorkloadIdentityConfig
 AWS::EMR::Cluster VisibleToAllUsers
 AWS::EMR::InstanceFleetConfig ResizeSpecifications TargetOnDemandCapacity TargetSpotCapacity
 AWS::EMRContainers::Endpoint Tags
-AWS::EMRServerless::Application IdentityCenterConfiguration ImageConfiguration
+AWS::EMRServerless::Application IdentityCenterConfiguration
 AWS::EVS::Environment Tags
 AWS::ElastiCache::CacheCluster AZMode PreferredAvailabilityZones
 AWS::ElastiCache::GlobalReplicationGroup Engine
@@ -297,7 +297,7 @@ AWS::GameLift::MatchmakingConfiguration CreationTime
 AWS::GameLiftStreams::Application ApplicationLogOutputUri ApplicationLogPaths Description Tags
 AWS::GameLiftStreams::StreamGroup DefaultApplication Description LocationConfigurations Tags
 AWS::GlobalAccelerator::Accelerator FlowLogsS3Bucket FlowLogsS3Prefix IpAddresses
-AWS::GlobalAccelerator::CrossAccountAttachment Principals Tags
+AWS::GlobalAccelerator::CrossAccountAttachment Principals
 AWS::Glue::Catalog TargetRedshiftCatalog
 AWS::Glue::IdentityCenterConfiguration Scopes UserBackgroundSessionsEnabled
 AWS::Glue::Integration DataFilter Description Tags
@@ -392,7 +392,7 @@ AWS::Kendra::QuerySuggestionsBlockList Description Tags
 AWS::Kendra::Thesaurus Description Tags
 AWS::KendraRanking::ExecutionPlan CapacityUnits Description Tags
 AWS::Kinesis::Channel S3DestinationConfiguration S3TablesDestinationConfiguration
-AWS::Kinesis::Stream ShardCount StreamModeDetails
+AWS::Kinesis::Stream ShardCount
 AWS::KinesisAnalyticsV2::Snapshot Tags
 AWS::KinesisVideo::SignalingChannel Type
 AWS::LakeFormation::DataLakeSettings Admins AllowExternalDataFiltering AllowFullTableExternalDataAccess AuthorizedSessionTagValueList CreateDatabaseDefaultPermissions CreateTableDefaultPermissions ExternalDataFilteringAllowList Parameters ReadOnlyAdmins TrustedResourceOwners
@@ -433,7 +433,7 @@ AWS::MGN::Wave Description Tags
 AWS::MPA::ApprovalTeam Tags
 AWS::MPA::IdentitySource Tags
 AWS::MSK::Channel IcebergDestinationConfiguration S3DestinationConfiguration
-AWS::MSK::Cluster ClientAuthentication EncryptionInfo StorageMode
+AWS::MSK::Cluster ClientAuthentication StorageMode
 AWS::MSK::Configuration LatestRevision
 AWS::MWAA::Environment IdentityCenterConfiguration LoggingConfiguration Teams
 AWS::Macie::AllowList Description Tags
@@ -637,7 +637,7 @@ AWS::SNS::Subscription SubscriptionRoleArn
 AWS::SNS::Topic DataProtectionPolicy
 AWS::SSM::CloudConnector Description Tags
 AWS::SSM::DefaultHostManagementConfiguration CustomerManagedRoleArn
-AWS::SSM::Document DocumentFormat Requires TargetType VersionName
+AWS::SSM::Document DocumentFormat Requires TargetType
 AWS::SSM::PatchBaseline DefaultBaseline
 AWS::SSMContacts::Contact Tags
 AWS::SSMContacts::ContactChannel ChannelAddress ChannelName

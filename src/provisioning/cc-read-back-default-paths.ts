@@ -8,6 +8,8 @@ export interface CcReadBackDefault {
   /** `*` matches every element of the array at that point. */
   readonly path: readonly string[];
   readonly undeclaredOnly?: true;
+  /** Applies only to a patch that writes or removes this top-level key or a member of it. */
+  readonly onlyWhenPatched?: string;
   readonly onlyWhen?: {
     readonly path: readonly string[];
     readonly value: unknown;
@@ -71,7 +73,26 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
   'AWS::Cognito::UserPool': [
     { path: ['AcrConfiguration'], value: COGNITO_DEFAULT_ACR_CONFIGURATION, undeclaredOnly: true },
   ],
-  'AWS::Connect::User': [{ path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] }],
+  // An omitted removal leaves the old name in the model, and AWS refuses a second version of the
+  // same name (go-to-k/cdkd#8876).
+  'AWS::SSM::Document': [
+    { path: ['VersionName'], anyValueWhenUndeclared: true, onlyWhenPatched: 'Content' },
+  ],
+  'AWS::Connect::User': [
+    { path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] },
+    // Per-channel copies of PhoneConfig: the handler sends them after PhoneConfig, which puts the
+    // old values back over a removal (go-to-k/cdkd#8876).
+    ...[
+      'AfterContactWorkConfigs',
+      'AutoAcceptConfigs',
+      'PersistentConnectionConfigs',
+      'PhoneNumberConfigs',
+    ].map((key) => ({
+      path: [key],
+      anyValueWhenUndeclared: true as const,
+      onlyWhenPatched: 'PhoneConfig',
+    })),
+  ],
   'AWS::DynamoDB::GlobalTable': [
     {
       path: ['Replicas', '*', 'GlobalTableSettingsReplicationMode'],
@@ -179,8 +200,39 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
   ],
 };
 
-export function hasCcReadBackDefaultPaths(resourceType: string): boolean {
-  return Object.prototype.hasOwnProperty.call(CC_READ_BACK_DEFAULT_PATHS, resourceType);
+/** With a patch, false also where no entry applies to it, so the update needs no live read. */
+export function hasCcReadBackDefaultPaths(
+  resourceType: string,
+  patch?: readonly JsonPatchOp[]
+): boolean {
+  if (!Object.prototype.hasOwnProperty.call(CC_READ_BACK_DEFAULT_PATHS, resourceType)) return false;
+  return (
+    patch === undefined ||
+    CC_READ_BACK_DEFAULT_PATHS[resourceType]!.some((entry) => appliesToPatch(entry, patch))
+  );
+}
+
+function appliesToPatch(entry: CcReadBackDefault, patch: readonly JsonPatchOp[]): boolean {
+  const key = entry.onlyWhenPatched;
+  return (
+    key === undefined || patch.some((op) => op.path === `/${key}` || op.path.startsWith(`/${key}/`))
+  );
+}
+
+/**
+ * For an entry a patch triggers, why the update needs the read model: without it the stale members
+ * stay, and AWS can report success and put the old values back.
+ */
+export function staleCopiesPurpose(
+  resourceType: string,
+  patch: readonly JsonPatchOp[]
+): string | undefined {
+  const entries = (CC_READ_BACK_DEFAULT_PATHS[resourceType] ?? []).filter(
+    (entry) => entry.onlyWhenPatched !== undefined && appliesToPatch(entry, patch)
+  );
+  if (entries.length === 0) return undefined;
+  const members = entries.map((entry) => entry.path.join('.')).join(', ');
+  return `leave out ${members}, which it reads back beside ${entries[0]!.onlyWhenPatched}`;
 }
 
 const ABSENT = Symbol('absent');
@@ -242,6 +294,7 @@ export function withCcReadBackDefaultRemovals(
   let requestModel: Record<string, unknown> | undefined;
   const extra: JsonPatchOp[] = [];
   for (const listed of defaults) {
+    if (!appliesToPatch(listed, patch)) continue;
     const condition = listed.onlyWhen;
     if (condition) {
       requestModel ??= appliedModel(liveModel, patch);

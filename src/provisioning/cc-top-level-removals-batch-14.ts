@@ -3,11 +3,23 @@ import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 type Condition = Pick<
   CcRemovalMeasurement,
-  'onlyWhileDeclared' | 'onlyWhileUndeclared' | 'onlyWhileSetUnchanged'
+  'onlyWhileDeclared' | 'onlyWhileUndeclared' | 'onlyWhileSetUnchanged' | 'onlyWhileRecordedMember'
 >;
 const BATCH_14 = { measuredOn: '2026-12-22', evidence: '#8040' } as const;
 export const RESET_14: CcRemovalMeasurement = { ...BATCH_14, verdict: 'reset' };
 export const KEPT_14: CcRemovalMeasurement = { ...BATCH_14, verdict: 'kept-cfn-parity' };
+const MEASURED_8876 = { measuredOn: '2026-12-22', evidence: '#8876' } as const;
+export const RESET_8876: CcRemovalMeasurement = { ...MEASURED_8876, verdict: 'reset' };
+export function kept8876(omitRemoval: string): CcRemovalMeasurement {
+  return { ...MEASURED_8876, verdict: 'kept-cfn-parity', omitRemoval };
+}
+export function refusedViaCc8876(
+  cause: string,
+  nextStep: string,
+  when?: Condition
+): CcRemovalMeasurement {
+  return { ...refusedViaCc14(cause, nextStep, when), ...MEASURED_8876 };
+}
 export function refused14(cause: string, nextStep: string, when?: Condition): CcRemovalMeasurement {
   return { ...BATCH_14, verdict: 'refuse-cfn-fails', cause, nextStep, ...when };
 }
@@ -231,6 +243,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     'AWS::ConnectCampaignsV2::Campaign',
     {
       CommunicationLimitsOverride: RESET_14,
+      CommunicationTimeConfig: RESET_8876,
       Schedule: refused14(
         'the campaign service rejects an update that removes the schedule',
         'keep Schedule in the template'
@@ -529,7 +542,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ],
   [
     'AWS::GlobalAccelerator::CrossAccountAttachment',
-    { Name: refused14('CloudFormation requires Name on update', 'keep Name in the template') },
+    {
+      Name: refused14('CloudFormation requires Name on update', 'keep Name in the template'),
+      Tags: RESET_8876,
+    },
   ],
   [
     'AWS::Grafana::Workspace',

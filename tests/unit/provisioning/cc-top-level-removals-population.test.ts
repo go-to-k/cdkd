@@ -221,10 +221,12 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       return declarable;
     };
     const conditioned = rows.filter(
-      ({ measurement }) =>
+      ({ property, measurement }) =>
         measurement.onlyWhileDeclared !== undefined ||
         measurement.onlyWhileUndeclared !== undefined ||
         measurement.onlyWhileMemberDeclared !== undefined ||
+        (measurement.onlyWhileRecordedMember !== undefined &&
+          measurement.onlyWhileRecordedMember.property !== property) ||
         measurement.onlyWhileSetUnchanged !== undefined
     );
     // Batch 1's four sibling-conditioned rows, the Lattice row (#8037),
@@ -234,7 +236,9 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     const unknown = conditioned.flatMap(({ type, property, measurement }) =>
       [...(measurement.onlyWhileDeclared ?? []), ...(measurement.onlyWhileUndeclared ?? []),
         ...(measurement.onlyWhileSetUnchanged ? [measurement.onlyWhileSetUnchanged] : []),
-        ...(measurement.onlyWhileMemberDeclared ? [measurement.onlyWhileMemberDeclared.property] : [])]
+        ...(measurement.onlyWhileMemberDeclared ? [measurement.onlyWhileMemberDeclared.property] : []),
+        ...(measurement.onlyWhileRecordedMember && measurement.onlyWhileRecordedMember.property !== property
+          ? [measurement.onlyWhileRecordedMember.property] : [])]
         .filter((sibling) => sibling === property || !known(type).has(sibling))
         .map((sibling) => `${type} ${property}: ${sibling}`)
     );
@@ -278,6 +282,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     ['AWS::RDS::DBInstance.DBClusterSnapshotIdentifier', undefined],
     ['AWS::RDS::DBInstance.MasterUserSecret', undefined],
     ['AWS::S3::Bucket.ObjectLockEnabled', undefined],
+    ['AWS::SSM::Document.VersionName', undefined],
   ]);
 
   it('limits SDK-backed types to observations, route-specific refusals and the measured omissions (#8040)', () => {
@@ -699,9 +704,11 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
   it('refuses each row on a removal, and not on a change, an empty record, a replacement or a recreate target', () => {
     const wrong: string[] = [];
     for (const { type, property } of refusedRows) {
+      const byValue = CC_TOP_LEVEL_REMOVALS.get(type)![property]!.onlyWhileRecordedMember;
+      const held = byValue ? { [byValue.member]: byValue.value } : ['x'];
       const find = (
         changes: ReadonlyMap<string, ResourceChange>,
-        recorded: { value: unknown } = { value: ['x'] },
+        recorded: { value: unknown } = { value: held },
         recreate?: ReadonlySet<string>
       ) =>
         findCcTopLevelRemovalRefusals({
@@ -720,7 +727,7 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
       if (measurement.onlyViaCloudControl) {
         const sdk = findCcTopLevelRemovalRefusals({
           changes: change(type, property, undefined),
-          stateResources: record(type, property, ['x']),
+          stateResources: record(type, property, held),
           routesToCloudControl: () => false,
         });
         if (sdk.length) wrong.push(`${type} ${property}: refused on SDK route`);
@@ -751,7 +758,7 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
           routesToCloudControl: () => true,
           changes: change(type, property, undefined),
           stateResources: {
-            R: { ...record(type, property, ['x'])['R']!, properties: { [property]: ['x'], [sibling]: true } },
+            R: { ...record(type, property, ['x'])['R']!, properties: { [property]: held, [sibling]: true } },
           },
         });
         if (beside.length !== 0) wrong.push(`${type} ${property}: refused beside ${sibling}`);
@@ -769,7 +776,7 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
         ],
       });
       if (find(replaced).length !== 0) wrong.push(`${type} ${property}: replacement refused`);
-      if (find(change(type, property, undefined), { value: ['x'] }, new Set(['R'])).length !== 0) {
+      if (find(change(type, property, undefined), { value: held }, new Set(['R'])).length !== 0) {
         wrong.push(`${type} ${property}: recreate target refused`);
       }
       if (find(change(type, property, undefined, { changeType: 'CREATE' })).length !== 0) {

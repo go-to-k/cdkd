@@ -1710,7 +1710,9 @@ refuses only while a sibling is unchanged, where a change to it gives the
 handler something to send (an OpenSearch Serverless policy's `Description`
 beside an unchanged `Policy`). `onlyWhileMemberDeclared`
 refuses only while a sibling object declares a member (Lambda `Runtime`
-beside `Code.ZipFile`, #8673); any other row whose outcome depends on a
+beside `Code.ZipFile`, #8673), and `onlyWhileRecordedMember` only while the
+recorded value holds a member value (an on-demand Kinesis stream's
+`StreamModeDetails`, #8876); any other row whose outcome depends on a
 sibling's VALUE (a policy type, a destination kind) is not recorded and
 stays in the baseline.
 A `refuse-cc-cannot` row is refused the same way where CloudFormation applies

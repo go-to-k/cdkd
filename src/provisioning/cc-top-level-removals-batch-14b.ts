@@ -1,6 +1,6 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14b (dated in scripts/cfn-verdicts.ts) */
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
-import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
+import { KEPT_14, RESET_14, RESET_8876, refused14 } from './cc-top-level-removals-batch-14.js';
 
 export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
@@ -95,6 +95,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     'AWS::MSK::Cluster',
     {
       ConfigurationInfo: KEPT_14,
+      EncryptionInfo: RESET_8876,
       EnhancedMonitoring: RESET_14,
       LoggingInfo: RESET_14,
       OpenMonitoring: RESET_14,

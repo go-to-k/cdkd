@@ -14,13 +14,14 @@ import { waitUnlessInterrupted } from './handler-settle.js';
 import { isRefusedBeforeSend } from './update-live-read.js';
 import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
-import { SERVICE_TAG_TYPES } from './service-tag-types.js';
+import { SERVICE_TAG_TYPES, withListedTags } from './service-tag-types.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
+import { showsRemovedHolder } from '../cc-nested-create-only-patch.js';
 import { showsMeasuredRemovedShape } from '../cc-read-only-removal-proof.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import {
@@ -114,6 +115,7 @@ export function showsRemoved(
 ): boolean {
   if (holdsNothing(live)) return true;
   if (showsMeasuredRemovedShape(resourceType, name, live)) return true;
+  if (showsRemovedHolder(resourceType, name, live)) return true;
   const defaults = TOP_LEVEL_DEFAULTS.get(resourceType);
   if (defaults !== undefined && Object.hasOwn(defaults, name)) {
     if (sameUncutValue(defaults[name], live)) return true;
@@ -432,7 +434,12 @@ export async function confirmedUpdate(
     const result = await confirmLateApplyRevert({
       ...ids,
       first: await tracked(),
-      read: () => provider.readCcResourceModel(ids.resourceType, current, ids.log),
+      read: async () => {
+        const model = await provider.readCcResourceModel(ids.resourceType, current, ids.log);
+        return ids.context?.unsettledProperties?.has('Tags')
+          ? withListedTags(ids.resourceType, current, model)
+          : model;
+      },
       resend: tracked,
       sleep: (ms) => provider.sleep(ms),
       debug: (message) => ids.log.debug(message),

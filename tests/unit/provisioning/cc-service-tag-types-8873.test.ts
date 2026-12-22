@@ -43,6 +43,9 @@ function fake(name: string) {
         return Promise.reject(Object.assign(new Error(`${kind} denied`), { $metadata }));
       }
       const set = command.input['tags'] ?? command.input['Tags'];
+      if (kind === 'ListTagsForResourceCommand') {
+        return Promise.resolve({ Tags: list(Object.fromEntries(tags)) });
+      }
       if (Array.isArray(set))
         for (const t of set) tags.set(t.key ?? t.Key, t.value ?? t.Value);
       else for (const [k, v] of Object.entries((set as object) ?? {})) tags.set(k, v as string);
@@ -72,6 +75,10 @@ vi.mock('@aws-sdk/client-credentialbroker-control', async (original) => ({
   ...(await original<object>()),
   CredentialBrokerControlClient: fake('credentialbroker'),
 }));
+vi.mock('@aws-sdk/client-global-accelerator', async (original) => ({
+  ...(await original<object>()),
+  GlobalAcceleratorClient: fake('globalaccelerator'),
+}));
 vi.mock('@aws-sdk/client-supplychain', async (original) => ({
   ...(await original<object>()),
   SupplyChainClient: fake('supplychain'),
@@ -95,7 +102,8 @@ function run(
     region?: string | undefined;
   } = {}
 ) {
-  const read = () => Promise.resolve({ Tags: list(Object.fromEntries(tags)) });
+  const shown = type === 'AWS::GlobalAccelerator::CrossAccountAttachment' ? {} : undefined;
+  const read = () => Promise.resolve({ Tags: list(shown ?? Object.fromEntries(tags)) });
   return applyTypeTags(type, {
     logicalId: 'R',
     physicalId: args.id ?? ARN,
@@ -129,6 +137,7 @@ describe('a tags-only update of a type Cloud Control cannot update (#8873)', () 
       'AWS::CertificateManager::AcmeEndpoint',
       'AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation',
       'AWS::CredentialBroker::CredentialProvider',
+      'AWS::GlobalAccelerator::CrossAccountAttachment',
       'AWS::SCN::Dataset',
     ]);
   });
@@ -160,16 +169,27 @@ describe('a tags-only update of a type Cloud Control cannot update (#8873)', () 
       lower,
       { resourceArn: ARN, tagKeys: ['drop'] },
     ],
+    [
+      'AWS::GlobalAccelerator::CrossAccountAttachment',
+      'globalaccelerator',
+      { ResourceArn: ARN, Tags: list(set) },
+      { ResourceArn: ARN, TagKeys: ['drop'] },
+    ],
     ['AWS::SCN::Dataset', 'supplychain', lower, { resourceArn: ARN, tagKeys: ['drop'] }],
-  ])('%s: sends only the difference, in the stack region', async (type, client, tag, untag) => {
+  ])('%s: sends only the difference, in the region the service answers in', async (type, client, tag, untag) => {
     const result = await run(type);
     expect(result).toMatchObject({ sent: true });
-    expect(calls).toEqual([
-      { client, region: 'eu-west-1', command: 'TagResourceCommand', input: tag },
-      { client, region: 'eu-west-1', command: 'UntagResourceCommand', input: untag },
+    expect(result).not.toHaveProperty('rest');
+    // Global Accelerator's control plane is in us-west-2 for every stack region.
+    const region = client === 'globalaccelerator' ? 'us-west-2' : 'eu-west-1';
+    expect(calls.every((call) => call.region === region)).toBe(true);
+    expect(calls.filter((call) => !call.command.startsWith('List'))).toEqual([
+      { client, region, command: 'TagResourceCommand', input: tag },
+      { client, region, command: 'UntagResourceCommand', input: untag },
     ]);
     expect(Object.fromEntries(tags)).toEqual({ keep: '1', ...set, other: 'o', [SYSTEM]: 'S' });
-    expect(destroyed).toEqual([client]);
+    expect(new Set(destroyed)).toEqual(new Set([client]));
+    expect(destroyed).toHaveLength(client === 'globalaccelerator' ? 3 : 1);
   });
 });
 
@@ -381,6 +401,42 @@ describe('what reaches the service', () => {
       ...{ keep: '1', change: 'old', drop: 'x', other: 'o', [SYSTEM]: 'S' },
     });
   });
+});
+
+describe('a type whose other properties Cloud Control updates (#8876)', () => {
+  const TYPE = 'AWS::GlobalAccelerator::CrossAccountAttachment';
+  const name: JsonPatchOp = { op: 'add', path: '/Name', value: 'new' };
+  const bags = {
+    previous: { Name: 'old', Tags: list({ change: 'old', drop: 'x' }) },
+    desired: { Name: 'new', Tags: list({ change: 'new' }) },
+  };
+
+  const writes = () => calls.map((c) => c.command).filter((c) => !c.startsWith('List'));
+
+  it('hands back the patch without the tags, and changes them only after it', async () => {
+    const result = await run(TYPE, { ...bags, patch: [TAGS, name] });
+    expect(result).toMatchObject({ sent: false, rest: { patch: [name] } });
+    expect(calls).toEqual([]);
+    expect(await result?.rest?.finish()).toMatchObject({ sent: true });
+    expect(writes()).toEqual(['TagResourceCommand', 'UntagResourceCommand']);
+  });
+
+  it('removes a tag an earlier failed update added, though Cloud Control does not show it', async () => {
+    tags.set('attempted', 'y');
+    const context = {
+      unsettledProperties: new Set(['Tags']),
+      unsettledItems: new Map([['Tags', new Set(['attempted'])]]),
+    };
+    await run(TYPE, { ...bags, patch: [TAGS], context });
+    expect([...tags.keys()].sort()).toEqual([SYSTEM, 'change', 'keep', 'other']);
+  });
+
+  it('leaves an update without a tag change to Cloud Control', async () => {
+    const same = { ...bags, desired: { ...bags.desired, Tags: bags.previous.Tags } };
+    expect(await run(TYPE, { ...same, patch: [name] })).toBeUndefined();
+    expect(calls).toEqual([]);
+  });
+
 });
 
 describe('a refused update', () => {

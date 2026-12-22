@@ -480,6 +480,9 @@ export async function updateInPlace(
             changedProperties,
             touchedKeys: refusedKeysOr(updateError, engine.unsettledMarks.get(logicalId)),
             providerChanged: changedForProvider,
+            createOnlyPaths: await cachedCreateOnlyPropertyPaths(resourceType)?.catch(
+              () => undefined
+            ),
             record: currentResource,
             desiredProperties: resolvedProps,
             updatePolicy: template?.Resources[logicalId]?.UpdatePolicy,
