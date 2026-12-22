@@ -81,8 +81,9 @@ import { stringifyJsonProperties, stripNullValues } from './shared.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './update-steps.js';
-import { applySegmentTags, SEGMENT_TYPE } from './segment-tags.js';
-import { applyOmicsWorkflowUpdate, OMICS_WORKFLOW_FIELDS, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
+import { serviceStepOf } from './service-steps.js';
+import { explainRefusedUpdate } from './service-tag-types.js';
+import { applyOmicsWorkflowUpdate, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { confirmNatClear } from './nat-clear.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
@@ -583,8 +584,8 @@ export async function applyUpdateInIdLogScope(
       },
       async () => {
         if (reimported && patch.length === 0) return undefined;
-        if (resourceType === SEGMENT_TYPE || OMICS_WORKFLOW_FIELDS.has(resourceType)) {
-          const step = resourceType === SEGMENT_TYPE ? applySegmentTags : applyOmicsWorkflowUpdate.bind(null, resourceType); // prettier-ignore
+        const step = serviceStepOf(resourceType);
+        if (step) {
           // prettier-ignore
           segment = await step({
             logicalId, physicalId, live, context, patch, unapplied: stepUnapplied,
@@ -634,6 +635,8 @@ export async function applyUpdateInIdLogScope(
             },
           }),
           ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog)),
+        }).catch((error: unknown) => {
+          throw explainRefusedUpdate(resourceType, error);
         });
       }
     );
