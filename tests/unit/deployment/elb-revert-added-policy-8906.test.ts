@@ -11,13 +11,18 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import {
+  holdsDesiredAttachments,
   planClassicElbDetaches,
   prepareClassicElbUpdate,
   stickinessPoliciesToDelete,
   type ClassicElbAttachments,
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
-import { ownedForwardSide } from '../../../src/provisioning/cloud-control/elb-classic-ownership.js';
+import {
+  attachedOnlyNames,
+  attachmentSide,
+  ownedForwardSide,
+} from '../../../src/provisioning/cloud-control/elb-classic-ownership.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
 
@@ -232,6 +237,41 @@ describe('ownedForwardSide', () => {
   });
 });
 
+/** A failed update attaching an existing, unattached out-of-band st9 through `LoadBalancerPorts`. */
+const ATTACHES_ST9 = { Listeners: [LISTENER], Policies: [PP, ST, { ...ST9, LoadBalancerPorts: ['80'] }] };
+
+describe('attachment ownership apart from policy ownership', () => {
+  const attached: ClassicElbAttachments = {
+    ...live(['st', 'st9']),
+    listener: new Map([['80', ['st', 'st9']]]),
+  };
+
+  it('names an attachment the failed update made to a policy it did not create', () => {
+    expect(attachedOnlyNames(ATTACHES_ST9, V1, OBSERVED_ST9)).toEqual(new Set(['st9']));
+    expect(ownedForwardSide(ATTACHES_ST9, V1, OBSERVED_ST9)['Policies']).toEqual([PP, ST]);
+  });
+
+  it('names none it cannot prove: created by the update, attached before, or no pre-deploy read', () => {
+    expect(attachedOnlyNames(ATTACHES_ST9, V1, OBSERVED)).toEqual(new Set());
+    const attachedBefore = {
+      ...OBSERVED_ST9,
+      Listeners: [{ ...LISTENER, InstanceProtocol: 'HTTP', PolicyNames: ['st', 'st9'] }],
+    };
+    expect(attachedOnlyNames(ATTACHES_ST9, V1, attachedBefore)).toEqual(new Set());
+    expect(attachedOnlyNames(ATTACHES_ST9, V1, undefined)).toEqual(new Set());
+  });
+
+  it('detaches it and fails the leftover attachment, but never deletes the policy', () => {
+    const sides = [ownedForwardSide(ATTACHES_ST9, V1, OBSERVED_ST9), ...attachmentSide(new Set(['st9']))];
+    expect(planClassicElbDetaches(V1, V1, attached, { previousPoliciesReadBack: sides })).toContainEqual(
+      expect.objectContaining({ kind: 'listener', port: '80', drop: ['st9'] })
+    );
+    expect(stickinessPoliciesToDelete(V1, V1, attached, { previousPoliciesReadBack: sides })).toEqual([]);
+    expect(holdsDesiredAttachments(V1, attached, [V1, ...sides])).toBe(false);
+    expect(holdsDesiredAttachments(V1, attached, [V1, sides[0]!])).toBe(true);
+  });
+});
+
 describe('the automatic rollback hands the failed update values to the revert (go-to-k/cdkd#8906)', () => {
   async function replay(
     attemptedProperties: Record<string, unknown> | undefined,
@@ -330,6 +370,15 @@ describe('the automatic rollback hands the failed update values to the revert (g
   it('passes none when the op carries no attempted bag', async () => {
     const context = await replay(undefined);
     expect(context).not.toHaveProperty('unsettledForwardValues');
+  });
+
+  it('passes the attachments the failed update made to a policy it did not create', async () => {
+    const auto = await replay(ATTACHES_ST9, { observed: OBSERVED_ST9 });
+    expect(auto.classicElbAttachedNames).toEqual(new Set(['st9']));
+    const manual = await replay(ATTACHES_ST9, { manual: true, observed: OBSERVED_ST9 });
+    expect(manual.classicElbAttachedNames).toEqual(new Set(['st9']));
+    const other = await replay(ATTACHES_ST9, { manual: true, observed: OBSERVED_ST9, type: 'AWS::OpenSearchService::Domain' });
+    expect(other).not.toHaveProperty('classicElbAttachedNames');
   });
 
   it('--revert-failed sends only the policies the failed update owned as its recorded side', async () => {

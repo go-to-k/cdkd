@@ -29,7 +29,7 @@ import {
   previouslyManagedNames,
   type ClassicElbPolicyClient,
 } from './elb-classic-policy-detach.js';
-import { classicElbListenersShown } from './elb-classic-ownership.js';
+import { attachmentSide, classicElbListenersShown } from './elb-classic-ownership.js';
 
 export const LATE_APPLY_STABLE_MS = 60_000;
 export const LATE_APPLY_BOUND_MS = 300_000;
@@ -233,7 +233,11 @@ export async function confirmLateApplyRevert(
                     previouslyManaged
                   )
                 : elbListeners(name)
-                  ? !classicElbListenersShown({ ...desired }, live[name], previouslyManaged)
+                  ? !classicElbListenersShown(
+                      { ...desired },
+                      live[name],
+                      new Set([...previouslyManaged, ...(context?.classicElbAttachedNames ?? [])])
+                    )
                   : removals.has(name)
                     ? !showsRemoved(input.resourceType, name, live[name], context)
                     : !showsSent(input.resourceType, name, desired[name], live, context)
@@ -385,11 +389,10 @@ export async function confirmedUpdate(
             const live = await (await elb).describe(current);
             return (
               live !== undefined &&
-              holdsDesiredAttachments(
-                { ...ids.desired },
-                live,
-                classicElbPreviousSides(ids.previous, ids.context)
-              )
+              holdsDesiredAttachments({ ...ids.desired }, live, [
+                ...classicElbPreviousSides(ids.previous, ids.context),
+                ...attachmentSide(ids.context?.classicElbAttachedNames),
+              ])
             );
           } catch (error) {
             ids.log.debug(
@@ -434,11 +437,14 @@ export async function confirmedUpdate(
       provider.noteClassicElbAttachmentsHeld?.(current, confirmed ? { ...ids.desired } : undefined);
       provider.noteClassicElbManagedNames?.(
         current,
-        previouslyManagedNames(
-          classicElbPreviousSides(ids.previous, ids.context),
-          { ...ids.desired },
-          false
-        )
+        new Set([
+          ...previouslyManagedNames(
+            classicElbPreviousSides(ids.previous, ids.context),
+            { ...ids.desired },
+            false
+          ),
+          ...(ids.context?.classicElbAttachedNames ?? []),
+        ])
       );
     }
     if (elb !== undefined) await elb.then((client) => client.destroy()).catch(() => undefined);

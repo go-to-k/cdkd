@@ -14,7 +14,10 @@ import {
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
-import { ownedForwardSide } from '../../provisioning/cloud-control/elb-classic-ownership.js';
+import {
+  attachedOnlyNames,
+  ownedForwardSide,
+} from '../../provisioning/cloud-control/elb-classic-ownership.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
@@ -639,6 +642,9 @@ export async function replayFailedOperationsUnbound(
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
                   ...converge,
                   unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
+                  ...(op.resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
+                    attemptedBag !== undefined &&
+                    classicElbAttached(prev, attemptedBag)),
                   typedPayloadLeaves: prev.typedPayloadLeaves,
                   recordedCustomResourceStackId: current.customResourceStackId,
                   restoredObservedProperties: prev.observedProperties,
@@ -807,7 +813,7 @@ export async function replayFailedOperationsUnbound(
 function classicElbForwardValues(
   op: FailedOperation,
   own: OwnUnsettled
-): { unsettledForwardValues?: Record<string, unknown> } {
+): { unsettledForwardValues?: Record<string, unknown>; classicElbAttachedNames?: Set<string> } {
   if (op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return {};
   // A key an earlier failed deploy left unsettled stays as AWS holds it.
   const earlier = own.lateSuccess ? unsettledPropertiesOf(op.previousState) : new Set<string>();
@@ -823,7 +829,16 @@ function classicElbForwardValues(
       previous?.properties ?? {},
       previous?.observedProperties
     ),
+    ...classicElbAttached(previous, sent),
   };
+}
+
+function classicElbAttached(
+  previous: ResourceState | undefined,
+  sent: Record<string, unknown>
+): { classicElbAttachedNames?: Set<string> } {
+  const names = attachedOnlyNames(sent, previous?.properties ?? {}, previous?.observedProperties);
+  return names.size > 0 ? { classicElbAttachedNames: names } : {};
 }
 
 /** `--revert-failed` sends the attempted bag as a recorded side: keep only what that update owned. */

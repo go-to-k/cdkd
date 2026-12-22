@@ -86,6 +86,7 @@ import { applyOmicsWorkflowUpdate, OMICS_WORKFLOW_FIELDS, serviceStepWholeKeys a
 import { confirmNatClear } from './nat-clear.js';
 import { classicElbPoliciesHeld, confirmedUpdate } from './late-apply-settle.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from './elb-classic-policy-detach.js';
+import { attachmentSide } from './elb-classic-ownership.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
@@ -852,7 +853,8 @@ function classicElbRecordedPolicySides(
   if (context?.unsettledProperties?.has('Policies') === true) {
     return [context.unsettledRecordedValues, context.unsettledForwardValues]
       .filter((side) => side !== undefined)
-      .map((side) => ({ ...side }));
+      .map((side) => ({ ...side }))
+      .concat(attachmentSide(context.classicElbAttachedNames));
   }
   return context?.desiredFromAwsReadback === true ? [] : undefined;
 }

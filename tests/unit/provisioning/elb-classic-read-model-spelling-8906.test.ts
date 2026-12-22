@@ -245,6 +245,41 @@ describe('CloudControlProvider.update reverting an unsettled Policies over its r
     expect(silentNoop()).toHaveLength(1);
   });
 
+  it('detaches an attachment the failed update made to an existing policy before the revert', async () => {
+    const detached = async (attached?: Set<string>) => {
+      const sent: unknown[] = [];
+      vi.spyOn(ElasticLoadBalancingClient.prototype, 'send').mockImplementation(
+        async (command: { constructor: { name: string }; input?: unknown }) => {
+          if (command.constructor.name !== 'DescribeLoadBalancersCommand') {
+            if (command.constructor.name === 'SetLoadBalancerPoliciesOfListenerCommand')
+              sent.push(command.input);
+            return {};
+          }
+          return {
+            LoadBalancerDescriptions: [
+              {
+                BackendServerDescriptions: [{ InstancePort: 80, PolicyNames: ['pp'] }],
+                ListenerDescriptions: [{ Listener: { LoadBalancerPort: 80 }, PolicyNames: ['st', 'x'] }],
+                Policies: { LBCookieStickinessPolicies: [{ PolicyName: 'st' }], OtherPolicies: ['pp', 'x'] },
+              },
+            ],
+          };
+        }
+      );
+      await provider()
+        .update('Lb', LB, T, V1, previous, {
+          ...context,
+          ...(attached !== undefined && { classicElbAttachedNames: attached }),
+        })
+        .catch(() => undefined);
+      return sent;
+    };
+    expect(await detached(new Set(['x']))).toContainEqual(
+      expect.objectContaining({ LoadBalancerPort: 80, PolicyNames: ['st'] })
+    );
+    expect(await detached()).toEqual([]);
+  });
+
   it('still reports it when the read model lacks a template policy', async () => {
     readModel = { ...READ_MODEL, LBCookieStickinessPolicy: [] };
     await expect(provider().update('Lb', LB, T, V1, previous, context)).rejects.toThrow();
@@ -274,7 +309,7 @@ describe('the late-apply settle confirms Listeners in the read model spelling', 
       },
     ],
   });
-  function run(names: string[], forward?: Record<string, unknown>) {
+  function run(names: string[], forward?: Record<string, unknown>, attached?: Set<string>) {
     let clock = 0;
     return {
       logicalId: 'Lb',
@@ -285,6 +320,7 @@ describe('the late-apply settle confirms Listeners in the read model spelling', 
         replayingState: true,
         unsettledProperties: new Set(['Listeners']),
         ...(forward !== undefined && { unsettledForwardValues: forward }),
+        ...(attached !== undefined && { classicElbAttachedNames: attached }),
       },
       first: { physicalId: LB, wasReplaced: false },
       read: async () => structuredClone(model(names)),
@@ -308,6 +344,11 @@ describe('the late-apply settle confirms Listeners in the read model spelling', 
 
   it('a listener still holding a policy the failed update attached fails the revert', async () => {
     const r = run([DEFAULT_SSL, 'st9'], { Listeners: [{ ...https, PolicyNames: ['st9'] }] });
+    await expect(confirmLateApplyRevert(r)).rejects.toThrow(/Failed to restore Lb/);
+  });
+
+  it('a listener still holding an attachment the failed update made to an existing policy fails', async () => {
+    const r = run([DEFAULT_SSL, 'oob'], undefined, new Set(['oob']));
     await expect(confirmLateApplyRevert(r)).rejects.toThrow(/Failed to restore Lb/);
   });
 

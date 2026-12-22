@@ -533,6 +533,20 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
     expect(p.destroy).toHaveBeenCalledTimes(1);
   });
 
+  it('an attachment the failed update made to a policy it did not create must be gone (go-to-k/cdkd#8906)', async () => {
+    const left = (): ClassicElbAttachments => ({ ...restored(), listener: new Map([['80', ['st', 'x']]]) });
+    const p = provider(async () => left());
+    const run = vi.fn(async () => ({ physicalId: 'lb-1', wasReplaced: false }));
+    const attached = {
+      ...ids(),
+      context: { ...ids().context, classicElbAttachedNames: new Set(['x']) },
+    };
+    await expect(confirmedUpdate(p.value, attached, run)).rejects.toThrow(/Failed to restore Lb/);
+    expect(p.value.noteClassicElbManagedNames).toHaveBeenLastCalledWith('lb-1', new Set(['x']));
+    const plain = provider(async () => left());
+    await expect(confirmedUpdate(plain.value, ids(), run)).resolves.toMatchObject({ physicalId: 'lb-1' });
+  });
+
   it('a failed DescribeLoadBalancers is never read as attached, and re-sends nothing', async () => {
     const p = provider(async () => {
       throw new Error('Throttling');

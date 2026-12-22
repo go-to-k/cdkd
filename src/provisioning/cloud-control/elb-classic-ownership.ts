@@ -91,3 +91,37 @@ export function ownedForwardSide(
   }
   return out;
 }
+
+/**
+ * Policies a failed update did not create but attached through `LoadBalancerPorts` / `InstancePorts`
+ * where the pre-deploy read showed them on no listener: ownership of those attachments only.
+ */
+export function attachedOnlyNames(
+  forward: Bag,
+  recorded: Bag,
+  observedBefore: Bag | undefined
+): Set<string> {
+  const out = new Set<string>();
+  if (observedBefore === undefined) return out;
+  const before = managedNames(recorded);
+  const held = managedNames(observedBefore);
+  const attached = new Set(
+    [...listenerPolicyNames(observedBefore).values()].flatMap((names) => [...names])
+  );
+  for (const policy of arrayOf(forward['Policies'])) {
+    const name = policyName(policy);
+    if (name === undefined || before.has(name) || !held.has(name) || attached.has(name)) continue;
+    const ports = ['LoadBalancerPorts', 'InstancePorts'].flatMap((key) =>
+      isObject(policy) ? arrayOf(policy[key]) : []
+    );
+    if (ports.length > 0) out.add(name);
+  }
+  return out;
+}
+
+/** A side naming only attachments, for the readers that take managed names from every side. */
+export function attachmentSide(names: ReadonlySet<string> | undefined): Bag[] {
+  return names === undefined || names.size === 0
+    ? []
+    : [{ Listeners: [{ PolicyNames: [...names] }] }];
+}
