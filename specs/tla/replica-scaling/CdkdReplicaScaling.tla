@@ -21,7 +21,7 @@
      AWS refuses at most Refusals times.
    Not modeled: the listing of a removed replica's targets, whose failure is
    recorded the same way; an update that fails after a refusal, which hands
-   over the same names (update.ts#update). *)
+   over the same names. *)
 EXTENDS Naturals
 CONSTANTS HoldBack, RecordRefusal, Refusals
 VARIABLES phase, index, read, failed, target, named, refusals
