@@ -41,6 +41,13 @@ import { refuseRevertRevokingSiblingRules, sgRuleDiffKey } from './sg-revert-gua
 import type { EC2Provider } from '../ec2-provider.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
+import {
+  DEFAULT_EGRESS_FAMILIES,
+  defaultEgressRule,
+  noteInlineEgressWrite,
+  stackEgressRuleHolder,
+  unreadableDefaultHolder,
+} from '../../sg-egress-holders.js';
 import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
 import {
   continueAfterDeadline,
@@ -303,7 +310,29 @@ export async function updateSecurityGroup(
       declaresEgressRules(properties['SecurityGroupEgress']) &&
       !declaresEgressRules(previousProperties['SecurityGroupEgress'])
     ) {
-      await this.revokeDefaultEgressFirstDeclared(physicalId);
+      for (const family of DEFAULT_EGRESS_FAMILIES) {
+        const holder = stackEgressRuleHolder(
+          getStackRecords()?.survivors(),
+          logicalId,
+          physicalId,
+          defaultEgressRule(family)
+        );
+        if (holder !== undefined) continue;
+        const unreadable = unreadableDefaultHolder(
+          getStackRecords()?.survivors(),
+          logicalId,
+          physicalId,
+          family
+        );
+        if (unreadable !== undefined) {
+          this.logger.warn(
+            safeMsg`SecurityGroup ${logicalId}: may still hold AWS's default allow-all ${family === 'ipv4' ? 'IPv4' : 'IPv6'} egress rule. cdkd left it, because ${unreadable} declares its address through a secret or a NoEcho value and may be that rule.`
+          );
+          continue;
+        }
+        throwIfDeadlineExpired();
+        await this.revokeDefaultEgress(physicalId, family);
+      }
     }
 
     await this.applySecurityGroupRuleDiff(
@@ -630,6 +659,13 @@ export async function applySecurityGroupRuleDiff(
   logicalId?: string
 ): Promise<void> {
   const ruleKey = (rule: Record<string, unknown>): string => sgRuleDiffKey(rule, direction);
+  const ruleHolder = (self: string, rule: Record<string, unknown>): string | undefined =>
+    (direction === 'ingress' ? stackIngressRuleHolder : stackEgressRuleHolder)(
+      getStackRecords()?.survivors(),
+      self,
+      groupId,
+      rule
+    );
 
   const prevByKey = new Map<string, Record<string, unknown>>();
   for (const rule of previousRules) prevByKey.set(ruleKey(rule), rule);
@@ -652,17 +688,32 @@ export async function applySecurityGroupRuleDiff(
 
   for (const rule of toRevoke) {
     throwIfDeadlineExpired();
-    if (direction === 'ingress' && logicalId !== undefined) {
-      const holder = stackIngressRuleHolder(
-        getStackRecords()?.survivors(),
-        logicalId,
-        groupId,
-        rule
-      );
+    if (logicalId !== undefined) {
+      const holder = ruleHolder(logicalId, rule);
       if (holder !== undefined) {
         this.logger.info(
-          safeMsg`SecurityGroup ${logicalId}: an ingress rule dropped from it is also held by ${holder} of this stack, so it was left in place`
+          safeMsg`SecurityGroup ${logicalId}: an ${direction} rule dropped from it is also held by ${holder} of this stack, so it was left in place`
         );
+        // A rolled-back move inline left the group's description on the holder's rule.
+        const held = [...(getStackRecords()?.survivors() ?? [])].find(([id]) => id === holder)?.[1];
+        const description = held?.properties?.['Description'];
+        if (
+          held?.resourceType !== SECURITY_GROUP_TYPE &&
+          !isRedactedRecordedValue(description) &&
+          (description ?? '') !== (rule['Description'] ?? '')
+        ) {
+          throwIfDeadlineExpired();
+          await updateSgRuleDescription(
+            this.ec2Client,
+            groupId,
+            direction,
+            this.buildIpPermission(
+              { ...rule, Description: description },
+              direction,
+              direction === 'ingress'
+            )
+          );
+        }
         continue;
       }
     }
@@ -693,20 +744,16 @@ export async function applySecurityGroupRuleDiff(
   // removed.
   for (const rule of toDescribe) {
     if (isRedactedRecordedValue(rule['Description'])) continue;
-    if (direction === 'ingress' && logicalId !== undefined) {
-      const holder = stackIngressRuleHolder(
-        getStackRecords()?.survivors(),
-        logicalId,
-        groupId,
-        rule
-      );
+    if (logicalId !== undefined) {
+      const holder = ruleHolder(logicalId, rule);
       if (holder !== undefined) {
         this.logger.info(
-          safeMsg`SecurityGroup ${logicalId}: an ingress rule whose description changed is also held by ${holder} of this stack, so its description was left as it is`
+          safeMsg`SecurityGroup ${logicalId}: an ${direction} rule whose description changed is also held by ${holder} of this stack, so its description was left as it is`
         );
         continue;
       }
     }
+    throwIfDeadlineExpired();
     const outcome = await updateSgRuleDescription(
       this.ec2Client,
       groupId,
@@ -717,6 +764,7 @@ export async function applySecurityGroupRuleDiff(
   }
 
   for (const rule of toAuthorize) {
+    if (direction === 'egress') noteInlineEgressWrite(getStackRecords(), groupId, rule);
     throwIfDeadlineExpired();
     try {
       if (direction === 'egress') {
@@ -739,6 +787,21 @@ export async function applySecurityGroupRuleDiff(
       if (!(error instanceof Error && error.message.includes('already exists'))) {
         throw error;
       }
+      // The rule may be a separate resource's this deploy is removing: take over its description.
+      if (
+        logicalId === undefined ||
+        isRedactedRecordedValue(rule['Description']) ||
+        ruleHolder(logicalId, rule) !== undefined
+      ) {
+        continue;
+      }
+      throwIfDeadlineExpired();
+      await updateSgRuleDescription(
+        this.ec2Client,
+        groupId,
+        direction,
+        this.buildIpPermission(rule, direction, direction === 'ingress')
+      );
     }
   }
 }

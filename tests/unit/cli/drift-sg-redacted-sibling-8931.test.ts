@@ -578,7 +578,14 @@ describe('the shapes EC2 returns, beside an ingress and an egress rule that hold
     Ipv6Ranges: [],
     PrefixListIds: [],
   });
-  const run = async (declares: boolean, added: boolean) => {
+  const run = async (
+    declares: boolean,
+    added: boolean,
+    egress: { live?: boolean; recorded?: boolean; id?: string | undefined; other?: boolean } = {},
+    ...flags: string[]
+  ) => {
+    const { live: defaultLive = false, recorded = false, other = false } = egress;
+    const egressId = 'id' in egress ? egress.id : EGRESS_ID;
     const extra = added ? [ADDED_CIDR] : [];
     mockEc2Send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
       cmd.constructor.name === 'DescribeSecurityGroupRulesCommand'
@@ -587,7 +594,8 @@ describe('the shapes EC2 returns, beside an ingress and an egress rule that hold
               ...(declares ? [listed('sgr-0a', false, 22, own.CidrIp)] : []),
               ...extra.map((cidr) => listed('sgr-0b', false, 6443, cidr)),
               listed(EGRESS_ID, true, 7443, SECRET),
-              listed('sgr-0c', true, -1, '0.0.0.0/0'),
+              ...(defaultLive ? [listed('sgr-0c', true, -1, '0.0.0.0/0')] : []),
+              ...(other ? [listed('sgr-0e', true, 7443, ADDED_CIDR)] : []),
               listed(RULE_ID, false, 6443, SECRET),
             ],
           }
@@ -604,7 +612,10 @@ describe('the shapes EC2 returns, beside an ingress and an egress rule that hold
                   ...(declares ? [permission(22, own.CidrIp)] : []),
                   permission(6443, SECRET, ...extra),
                 ],
-                IpPermissionsEgress: [permission(-1, '0.0.0.0/0'), permission(7443, SECRET)],
+                IpPermissionsEgress: [
+                  ...(defaultLive ? [permission(-1, '0.0.0.0/0')] : []),
+                  permission(7443, SECRET, ...(other ? [ADDED_CIDR] : [])),
+                ],
               },
             ],
           }
@@ -631,23 +642,24 @@ describe('the shapes EC2 returns, beside an ingress and an egress rule that hold
     group.observedProperties = {
       ...group.observedProperties,
       SecurityGroupIngress: inline,
-      SecurityGroupEgress: [allOut],
+      SecurityGroupEgress: recorded ? [allOut] : [],
     };
-    const separate = (kind: string, port: number, Id: string) =>
+    const separate = (kind: string, port: number, Id: string | undefined) =>
       ({
         physicalId: `${GROUP}|tcp|${port}|${port}`,
         resourceType: `AWS::EC2::SecurityGroup${kind}`,
         properties: { GroupId: GROUP, IpProtocol: 'tcp', FromPort: port, ToPort: port, CidrIp: REFERENCE },
-        attributes: { Id },
+        ...(Id && { attributes: { Id } }),
       }) as unknown as ResourceState;
     state.resources = {
       Group: group,
       SecretIngress: separate('Ingress', 6443, RULE_ID),
-      SecretEgress: separate('Egress', 7443, EGRESS_ID),
+      SecretEgress: separate('Egress', 7443, egressId),
     };
     mockGetState.mockImplementation(async () => ({ state, etag: '"e"' }));
-    const result = await drift();
+    const result = await drift(...flags);
     expect(result.text).not.toContain(SECRET);
+    expect(JSON.stringify(saveState.mock.calls)).not.toContain(SECRET);
     return result;
   };
   const LIMITED = 'SecurityGroupIngress is compared only in part';
@@ -669,5 +681,28 @@ describe('the shapes EC2 returns, beside an ingress and an egress rule that hold
     expect(code).toBe(0);
     expect(text).toContain(LIMITED);
     expect(text).toMatch(/compared only in part — SecretIngress/);
+  });
+
+  it.each([true, false])(
+    'reports the default egress rule the separate one replaced (recorded: %s)',
+    async (recorded) => {
+      const { code, text } = await run(true, false, { live: true, recorded });
+      expect(code).toBe(1);
+      expect(text).toContain('0.0.0.0/0');
+    }
+  );
+
+  it('reports an egress rule added beside the secret one, and stores neither on --accept', async () => {
+    const { code, text } = await run(true, false, { other: true });
+    expect(code).toBe(1);
+    expect(text).toContain(ADDED_CIDR);
+    await run(true, false, { other: true }, '--accept', '--yes');
+  });
+
+  it('names the secret egress rule when no rule id tells an added one apart', async () => {
+    const { code, text } = await run(true, false, { other: true, id: undefined });
+    expect(code).toBe(0);
+    expect(text).toMatch(/SecurityGroupEgress is compared only in part — SecretEgress/);
+    expect(text).not.toContain(ADDED_CIDR);
   });
 });

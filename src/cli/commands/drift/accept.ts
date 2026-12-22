@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
+import { withoutReplacedDefaultEgress } from '../../../provisioning/sg-egress-holders.js';
 import { acceptRawReadValue } from '../../../provisioning/providers/ec2/instance-drift-ebs.js';
 import { listAcceptedRemovals } from '../../../provisioning/cc-unset-at-capture.js';
 import {
@@ -336,7 +337,7 @@ export async function runAccept(
           );
         }
         if (recordedChanges > 0) acceptedResourceCount++;
-        for (const path of await stillReportedAfterAccept(
+        const stillReported = await stillReportedAfterAccept(
           regionScope(report.region).registry.getProviderFor({
             resourceType: outcome.resourceType,
             provisionedBy: existing.provisionedBy,
@@ -346,7 +347,24 @@ export async function runAccept(
           outcome.awsProperties,
           existing.properties ?? {},
           accepted.map((change) => change.path)
-        )) {
+        );
+        if (
+          accepted.some((change) => change.path.startsWith('SecurityGroupEgress')) &&
+          withoutReplacedDefaultEgress(
+            outcome.resourceType,
+            existing.physicalId,
+            newBaseline,
+            existing.properties,
+            buildReadCurrentStateContext(
+              report.state,
+              outcome.logicalId,
+              report.crossStackWriters?.siblings
+            )
+          ) !== newBaseline
+        ) {
+          stillReported.push('SecurityGroupEgress');
+        }
+        for (const path of new Set(stillReported)) {
           logger.warn(
             safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
               safeMsg`'${displayDriftPath(outcome, path)}' was recorded, but cdkd drift will keep reporting it: ` +

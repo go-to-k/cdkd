@@ -1,4 +1,5 @@
 import type { ReadCurrentStateContext } from '../types/resource.js';
+import { withoutReplacedDefaultEgress } from './sg-egress-holders.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { injectiveKey } from '../state/record-keys.js';
 import {
@@ -224,7 +225,7 @@ export function stripSiblingOwnedParentMembers(
   let out = stripSiblingOwnedSgRules(
     resourceType,
     physicalId,
-    members.baseline,
+    withoutReplacedDefaultEgress(resourceType, physicalId, members.baseline, properties, context),
     members.aws,
     properties,
     context
@@ -311,6 +312,7 @@ export function siblingOwnedRevertDesired(
     properties,
     context
   ).baseline;
+  out = withoutReplacedDefaultEgress(resourceType, physicalId, out, properties, context);
   out = stripSiblingOwnedSgRules(resourceType, physicalId, out, aws, properties, context).baseline;
   out = withLiveHelperOwnedMembers(resourceType, physicalId, out, aws, properties, context);
   for (const [row, owned] of ownedByRow(resourceType, physicalId, context)) {
