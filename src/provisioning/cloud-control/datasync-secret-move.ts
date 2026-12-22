@@ -10,7 +10,6 @@ import { waitUnlessInterrupted } from './handler-settle.js';
 
 const MEASURED_LOCATIONS: ReadonlySet<string> = new Set([
   'AWS::DataSync::LocationAzureBlob',
-  'AWS::DataSync::LocationFSxWindows',
   'AWS::DataSync::LocationObjectStorage',
 ]);
 
