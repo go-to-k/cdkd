@@ -576,6 +576,7 @@ export async function applyUpdateInIdLogScope(
         properties: cleanProperties,
         previousProperties: cleanPreviousProperties,
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
+        previousPoliciesReadBack: classicElbRecordedPolicySides(context),
         log: idLog,
         patch,
         live,
@@ -835,4 +836,16 @@ async function writeOnlyPropertiesOrRefuse(
       )
     );
   }
+}
+
+/** Set when the previous `Policies` is AWS's read-back: the template-sourced sides naming what cdkd sent. */
+function classicElbRecordedPolicySides(
+  context: UpdateContext | undefined
+): Record<string, unknown>[] | undefined {
+  if (context?.unsettledProperties?.has('Policies') === true) {
+    return [context.unsettledRecordedValues, context.unsettledForwardValues]
+      .filter((side) => side !== undefined)
+      .map((side) => ({ ...side }));
+  }
+  return context?.desiredFromAwsReadback === true ? [] : undefined;
 }
