@@ -81,8 +81,9 @@
 #     rotation (without the queue) succeeds and leaves exactly the keys state
 #     records on both users.
 #   Phase 2f (go-to-k/cdkd#8841, CDKD_TEST_ROTATE=4 + CDKD_TEST_SECRET_REJECTED):
-#     a rotation whose secret update Secrets Manager rejects. The journal
-#     records the new key's KMS keyed MAC (never the key); the rollback reads
+#     a --no-rollback rotation whose secret update Secrets Manager rejects.
+#     The journal records the new key's KMS keyed MAC (never the key); a later
+#     `cdkd rollback` (a fresh process) reads
 #     the secret, its value MACs unequal (the old key's), so the rotation is
 #     reversed: state and IAM hold the Phase 2e key alone and the secret's
 #     version is unchanged. The landed case (an update AWS applied, then
@@ -1265,32 +1266,15 @@ VERSION_2F_BEFORE=$(secret_current_version) || exit 1
 [ -n "${VERSION_2F_BEFORE}" ] || { echo "FAIL: Phase 2f premise: the secret has no AWSCURRENT version" >&2; exit 1; }
 DEPLOY_2F_RC=0
 "${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ROTATE=4 CDKD_TEST_SECRET_REJECTED=true \
-  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback \
   >"${CMD_OUT}" 2>&1 || DEPLOY_2F_RC=$?
 print_if_keyless "Phase 2f deploy" "${CMD_OUT}"
 [ "${DEPLOY_2F_RC}" -ne 0 ] ||
   { echo "FAIL: Phase 2f: the deploy with a 2049-character secret Description succeeded" >&2; exit 1; }
 grep -iE "CiSecret.*(fail|error)|(fail|error).*CiSecret" "${CMD_SHOWN}" >/dev/null ||
   { echo "FAIL: Phase 2f: no failure line names CiSecret" >&2; exit 1; }
-# The compare ran and proved a difference: its own line names both ids.
-grep -F "Rollback: CiSecret does not hold the new credential of CiKey (checked against its keyed MAC)" "${CMD_SHOWN}" >/dev/null ||
-  { echo "FAIL: Phase 2f: no line shows the rollback compared CiSecret against CiKey's MAC" >&2; exit 1; }
-# Neither keep reason may print: "already holds" is a false MAC match, "may
-# already hold" a read that failed (the GetSecretValue arm did not run).
-if grep -F "already hold" "${CMD_SHOWN}" >/dev/null; then
-  echo "FAIL: Phase 2f: the rollback kept the new key for the rejected secret (expected an unequal MAC)" >&2
-  exit 1
-fi
-KEY_ID_2F=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""') || exit 1
-[ "${KEY_ID_2F}" = "${KEY_ID_2F_BEFORE}" ] ||
-  { echo "FAIL: Phase 2f: state records CiKey as '${KEY_ID_2F}' after the rollback, expected '${KEY_ID_2F_BEFORE}'" >&2; exit 1; }
-keys_match_state "${USER_NAME}" "${STATE_KEY}" CiKey ||
-  { echo "FAIL: Phase 2f: could not read ${USER_NAME}'s keys or the parent state" >&2; exit 1; }
-NOW_2F=$(secret_current_version) || exit 1
-[ "${NOW_2F}" = "${VERSION_2F_BEFORE}" ] ||
-  { echo "FAIL: Phase 2f: the secret's AWSCURRENT version moved (${VERSION_2F_BEFORE} -> ${NOW_2F:-none}) though its update was rejected" >&2; exit 1; }
-assert_state_keyless "Phase 2f (after the rollback)" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
-assert_journal_keyless "Phase 2f (the rollback journal)"
+# The rollback runs in a fresh process: only the persisted journal can carry the MAC.
+assert_journal_keyless "Phase 2f (the rollback journal, before the rollback)"
 # The journal recorded the rotated key's MAC: some version carries one, in
 # the KMS keyed MAC format and nothing else. Only its shape is checked.
 mac_versions_2f=0
@@ -1316,7 +1300,31 @@ done < <(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${J
   jq -r --arg k "${JOURNAL_KEY}" '.Versions[]? | select(.Key == $k) | .VersionId')
 [ "${mac_versions_2f}" -gt 0 ] ||
   { echo "FAIL: Phase 2f: no rollback journal version records the rotated key's newCredentialMacs" >&2; exit 1; }
-echo "    OK: the rejected secret MACs unequal; the rotation was reversed, the journal holds the MAC and no key"
+"${NO_MODES[@]}" node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
+  >"${CMD_OUT}" 2>&1 || ROLLBACK_2F_RC=$?
+print_if_keyless "Phase 2f rollback" "${CMD_OUT}"
+# A non-zero exit is allowed: the rejected secret's failed update stays for --revert-failed.
+echo "    Phase 2f rollback exit code: ${ROLLBACK_2F_RC:-0}"
+# The compare ran and proved a difference: its own line names both ids.
+grep -F "Rollback: CiSecret does not hold the new credential of CiKey (checked against its keyed MAC)" "${CMD_SHOWN}" >/dev/null ||
+  { echo "FAIL: Phase 2f: no line shows the rollback compared CiSecret against CiKey's MAC" >&2; exit 1; }
+# Neither keep reason may print: "already holds" is a false MAC match, "may
+# already hold" a read that failed (the GetSecretValue arm did not run).
+if grep -F "already hold" "${CMD_SHOWN}" >/dev/null; then
+  echo "FAIL: Phase 2f: the rollback kept the new key for the rejected secret (expected an unequal MAC)" >&2
+  exit 1
+fi
+KEY_ID_2F=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""') || exit 1
+[ "${KEY_ID_2F}" = "${KEY_ID_2F_BEFORE}" ] ||
+  { echo "FAIL: Phase 2f: state records CiKey as '${KEY_ID_2F}' after the rollback, expected '${KEY_ID_2F_BEFORE}'" >&2; exit 1; }
+keys_match_state "${USER_NAME}" "${STATE_KEY}" CiKey ||
+  { echo "FAIL: Phase 2f: could not read ${USER_NAME}'s keys or the parent state" >&2; exit 1; }
+NOW_2F=$(secret_current_version) || exit 1
+[ "${NOW_2F}" = "${VERSION_2F_BEFORE}" ] ||
+  { echo "FAIL: Phase 2f: the secret's AWSCURRENT version moved (${VERSION_2F_BEFORE} -> ${NOW_2F:-none}) though its update was rejected" >&2; exit 1; }
+assert_state_keyless "Phase 2f (after the rollback)" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
+assert_journal_keyless "Phase 2f (the rollback journal, after the rollback)" none-ok
+echo "    OK: the journal held the MAC and no key; a fresh rollback MACed the rejected secret unequal and reversed the rotation"
 
 # --- Phase 2b: an out-of-stack member refuses the destroy (#6750) ---------
 # CloudFormation's delete handler holds no iam:RemoveUserFromGroup, so

@@ -552,6 +552,27 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(deletedNewKey()).toBe(true);
     });
 
+    it('the automatic rollback persists the MAC and the reader position before it runs', async () => {
+      sm.value = OLD;
+      kms.delayMs = 30;
+      expect(await deploy(['Secret'])).toBeDefined();
+      expect(deletedNewKey()).toBe(true);
+      const persisted = JSON.parse(JSON.stringify(segments)) as RollbackJournalSegment[];
+      const withMac = persisted.filter(
+        (seg) =>
+          (seg.failedOperations ?? []).some(
+            (f) => f.logicalId === 'Secret' && (f as FailedOperation).credentialReads?.some((r) => r.producer === 'Key')
+          ) &&
+          seg.operations.some(
+            (op) =>
+              op.logicalId === 'Key' &&
+              op.previousState?.physicalId === 'AKIAOLDEXAMPLE' &&
+              /^kms-hmac-sha256:arn:aws:kms:/.test((op as CompletedOperation).newCredentialMacs?.['SecretAccessKey'] ?? '')
+          )
+      );
+      expect(withMac.length, JSON.stringify(persisted.map((s) => s.reason))).toBeGreaterThan(0);
+    });
+
     it.each([
       ['the mask', SECRET_MASK],
       ['an empty value', ''],
