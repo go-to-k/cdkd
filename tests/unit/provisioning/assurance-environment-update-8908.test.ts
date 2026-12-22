@@ -318,6 +318,11 @@ describe('an update the call cannot carry (#8908)', () => {
     await update({ ...extra, Tags: [...masked, ...tag('2')] }, { Tags: [...masked, ...tag('1')] });
     expect(sent().at(-1)).toEqual(['TagResource', { resourceArn: ARN, tags: [{ key: 'P', value: '2' }] }]);
     // Unsettled tags are all sent again, the unchanged ones too.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    provider.sleep = (ms) => {
+      vi.setSystemTime(Date.now() + ms);
+      return Promise.resolve();
+    };
     assurance.mockClear();
     const unsettledProperties = new Set(['Tags']);
     const failed = update({ ...extra, Tags: masked }, { Tags: masked }, { unsettledProperties });
@@ -431,6 +436,17 @@ describe('a failed update of both, and its rollback on the same environment (#89
     stale = { ...model, [name]: shows };
     const result = await update({ [name]: after }, { [name]: before });
     expect(result.leftUnsettled).toEqual([name]);
+  });
+
+  it.each<[string, unknown, unknown]>([
+    ['Regions', ['a', 'b'], ['b', 'a']],
+    ['IdentityStore', { ...STORE, ApplicationArn: 'recorded', Region: 'eu-west-1' }, { ...STORE, ApplicationArn: 'new' }],
+  ])('takes %s for the one a revert sent, in what AWS alone decides', async (name, sentValue, shows) => {
+    stale = { ...model, [name]: shows };
+    const context = { desiredFromAwsReadback: true } as Context;
+    const result = await update({ [name]: sentValue }, { [name]: undefined }, context);
+    expect(kinds()).toEqual(['UpdateEnvironment']);
+    expect(result.leftUnsettled).toBeUndefined();
   });
 
   it.each([
