@@ -1471,11 +1471,6 @@
       "scenarios": []
     },
     {
-      "name": "drift-nested-unset-members",
-      "annotated": false,
-      "scenarios": []
-    },
-    {
       "name": "drift-revert",
       "annotated": true,
       "scenarios": [
@@ -5318,7 +5313,6 @@
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",
     "drift-json-string-content",
-    "drift-nested-unset-members",
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
     "drift-revert-cloudfront-dependents",

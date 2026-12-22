@@ -283,7 +283,6 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`drift-ecs-capacity-association`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-ecs-capacity-association/)
 - [`drift-firewall-rule-group`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-firewall-rule-group/)
 - [`drift-json-string-content`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-json-string-content/)
-- [`drift-nested-unset-members`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-nested-unset-members/)
 - [`drift-revert-autoscaling`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-autoscaling/)
 - [`drift-revert-batch-fargate`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-batch-fargate/)
 - [`drift-revert-cloudfront-dependents`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-cloudfront-dependents/)
