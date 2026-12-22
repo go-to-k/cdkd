@@ -83,7 +83,7 @@ cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49
 cc-rds-instance-updates	2026-12-20T16:24:00Z	PASS	1873	verify.sh	c0f0e3f91: replica tag + SQL volume removal in place, no credential reset (Sql, Src); destroy 0 errors, 0 orphans
 cc-rds-omissions	2026-12-20T15:24:50Z	PASS	1167	verify.sh	rc ok, orph clean (batch11 #8741 re-run)
 cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
-cc-read-back-resends	2026-12-22T10:47:57Z	PASS	511	verify.sh	us-east-1: rc 0, clean destroy, orph clean
+cc-read-back-resends	2026-12-22T11:39:50Z	PASS	516	verify.sh	us-east-1: rc 0, clean destroy, orph clean; 1st run failed on S3 socket timeout, hand-destroyed
 cc-read-masked-members	2026-12-20T08:36:08Z	PASS	185	verify.sh	rc ok, orph clean; Phase 3c SSE step (#8729) passed
 cc-read-only-block-removals	2026-12-21T14:03:31Z	PASS	831	verify.sh	rc ok, orph clean; #8822 phases 4-5 rollback keep + plan refusal (integ VM)
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
