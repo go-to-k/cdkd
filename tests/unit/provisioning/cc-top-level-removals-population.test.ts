@@ -45,6 +45,8 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_11 } from '../../../src/provisioning/cc-top
 import { CC_TOP_LEVEL_REMOVALS_BATCH_11B } from '../../../src/provisioning/cc-top-level-removals-batch-11b.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_12 } from '../../../src/provisioning/cc-top-level-removals-batch-12.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_13 } from '../../../src/provisioning/cc-top-level-removals-batch-13.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_14 } from '../../../src/provisioning/cc-top-level-removals-batch-14.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_14B } from '../../../src/provisioning/cc-top-level-removals-batch-14b.js';
 import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
@@ -222,7 +224,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       ({ measurement }) =>
         measurement.onlyWhileDeclared !== undefined ||
         measurement.onlyWhileUndeclared !== undefined ||
-        measurement.onlyWhileMemberDeclared !== undefined
+        measurement.onlyWhileMemberDeclared !== undefined ||
+        measurement.onlyWhileSetUnchanged !== undefined
     );
     // Batch 1's four sibling-conditioned rows, the Lattice row (#8037),
     // batch 2's and batch 3's (#8040): a floor, so a batch whose conditions
@@ -492,6 +495,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     { number: '11b', entries: CC_TOP_LEVEL_REMOVALS_BATCH_11B, minTypes: 45, minRefused: 36 },
     { number: 12, entries: CC_TOP_LEVEL_REMOVALS_BATCH_12, minTypes: 63, minRefused: 11 },
     { number: 13, entries: CC_TOP_LEVEL_REMOVALS_BATCH_13, minTypes: 120, minRefused: 35 },
+    { number: '14', entries: CC_TOP_LEVEL_REMOVALS_BATCH_14, minTypes: 115, minRefused: 15 },
+    { number: '14b', entries: CC_TOP_LEVEL_REMOVALS_BATCH_14B, minTypes: 100, minRefused: 5 },
   ];
   const laterBatches = batches.flatMap(({ entries }) => entries);
 

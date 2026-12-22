@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-11b (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_14, RESET_14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 import {
@@ -17,6 +18,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::ElastiCache::CacheCluster',
     {
+      IpDiscovery: KEPT_14,
+      LogDeliveryConfigurations: RESET_14,
       NotificationTopicArn: KEPT_13,
       AutoMinorVersionUpgrade: KEPT_11,
       CacheParameterGroupName: KEPT_11,
@@ -32,6 +35,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::ElastiCache::ReplicationGroup',
     {
+      Durability: KEPT_14,
+      IpDiscovery: KEPT_14,
+      LogDeliveryConfigurations: KEPT_14,
       ReplicasPerNodeGroup: KEPT_13,
       AutoMinorVersionUpgrade: KEPT_11,
       AutomaticFailoverEnabled: KEPT_11,
@@ -73,11 +79,18 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   ['AWS::Lambda::Version', { FunctionScalingConfig: RESET_11 }],
   [
     'AWS::Lambda::WebFunctionEndpoint',
-    { RevisionWeights: KEPT_11, ScalingConfig: RESET_11, ThrottleConfig: RESET_11 },
+    {
+      Description: KEPT_14,
+      RevisionWeights: KEPT_11,
+      ScalingConfig: RESET_11,
+      ThrottleConfig: RESET_11,
+    },
   ],
   [
     'AWS::MemoryDB::Cluster',
     {
+      IpDiscovery: KEPT_14,
+      SnsTopicStatus: KEPT_14,
       AutoMinorVersionUpgrade: KEPT_11,
       Description: KEPT_11,
       Engine: KEPT_11,
@@ -202,6 +215,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::OpenSearchService::Domain',
     {
+      DomainEndpointOptions: KEPT_14,
       AIMLOptions: KEPT_11,
       AccessPolicies: KEPT_11,
       AdvancedOptions: KEPT_11,
@@ -223,6 +237,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::RDS::DBCluster',
     {
+      EnableGlobalWriteForwarding: KEPT_14,
+      GlobalClusterIdentifier: RESET_14,
+      NetworkType: KEPT_14,
       BacktrackWindow: KEPT_13,
       AllocatedStorage: refusedViaCc11(
         'RDS needs AllocatedStorage and Iops together to modify Provisioned IOPS storage',
@@ -372,6 +389,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::Redshift::ScheduledAction',
     {
+      Schedule: KEPT_14,
+      TargetAction: KEPT_14,
       Enable: KEPT_11,
       EndTime: KEPT_11,
       IamRole: KEPT_11,
@@ -395,6 +414,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::RedshiftServerless::Namespace',
     {
+      NamespaceResourcePolicy: KEPT_14,
       AdminPasswordSecretKmsKeyId: RESET_11,
       AdminUsername: refused11(
         'Redshift Serverless needs the admin user name and password together ("Specify both the user name and password, or neither")',
@@ -436,6 +456,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::Route53::HostedZone',
     {
+      QueryLoggingConfig: RESET_14,
       HostedZoneConfig: RESET_11,
       HostedZoneFeatures: RESET_11,
       HostedZoneTags: RESET_11,
@@ -445,6 +466,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::Route53::RecordSet',
     {
+      HealthCheckId: RESET_14,
+      SetIdentifier: refusedViaCc14(
+        'Route 53 requires SetIdentifier on a record with a routing policy',
+        'remove the routing policy together with SetIdentifier, or keep it',
+        { onlyWhileDeclared: ['CidrRoutingConfig', 'Failover', 'GeoLocation', 'Region', 'Weight'] }
+      ),
       AZAffinity: recordSetRouting11('AZAffinity'),
       AliasTarget: refusedViaCc11(
         'Route 53 needs AliasTarget, or TTL and ResourceRecords, on a record',
@@ -484,6 +511,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::Transfer::Connector',
     {
+      EgressConfig: KEPT_14,
+      EgressType: KEPT_14,
       As2Config: KEPT_11,
       IpAddressType: KEPT_11,
       LoggingRole: KEPT_11,
@@ -493,10 +522,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
       Url: KEPT_11,
     },
   ],
-  ['AWS::Transfer::HostKey', { Description: KEPT_11, Tags: RESET_11 }],
+  ['AWS::Transfer::HostKey', { StorageType: KEPT_14, Description: KEPT_11, Tags: RESET_11 }],
   [
     'AWS::Transfer::Server',
     {
+      Certificate: KEPT_14,
+      Protocols: RESET_14,
       EndpointDetails: refused11(
         'the Transfer Family handler fails on a missing EndpointDetails',
         'keep EndpointDetails in the template'
@@ -526,6 +557,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::Transfer::User',
     {
+      PosixProfile: KEPT_14,
       HomeDirectory: KEPT_11,
       HomeDirectoryMappings: KEPT_11,
       HomeDirectoryType: RESET_11,

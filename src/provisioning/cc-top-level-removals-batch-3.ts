@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-3 (dated in scripts/cfn-verdicts.ts, #8006) */
+import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { IN_BATCH_3 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_11 } from './cc-top-level-removals-batch-11.js';
 import {
@@ -48,6 +49,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::Amplify::App',
     {
+      Repository: KEPT_14,
       BuildSpec: KEPT,
       CacheConfig: KEPT,
       ComputeRoleArn: KEPT,
@@ -65,6 +67,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::Amplify::Branch',
     {
+      Backend: KEPT_14,
       BuildSpec: KEPT,
       ComputeRoleArn: KEPT,
       Description: KEPT,
@@ -96,6 +99,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::ApiGateway::DomainName',
     {
+      EndpointAccessMode: refused14(
+        'an enhanced security policy needs an endpoint access mode',
+        'keep EndpointAccessMode, or remove SecurityPolicy with it',
+        { onlyWhileDeclared: ['SecurityPolicy'], onlyWhileSetUnchanged: 'SecurityPolicy' }
+      ),
       RegionalCertificateArn: refused(
         'a REGIONAL domain name needs a regional certificate ("A certificate was not provided for the endpoint type REGIONAL"); Cloud Control and CloudFormation both fail this update',
         'keep RegionalCertificateArn in the template'
@@ -112,6 +120,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::ApiGateway::DomainNameV2',
     {
+      Policy: RESET_14,
       CertificateArn: refused(
         'a PRIVATE domain name needs a certificate ("A certificate was not provided for the endpoint type PRIVATE"); Cloud Control and CloudFormation both fail this update',
         'keep CertificateArn in the template'
@@ -157,11 +166,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::AppConfig::ExperimentRun', { Description: KEPT, Tags: RESET }],
+  [
+    'AWS::AppConfig::ExperimentRun',
+    { TreatmentOverrides: KEPT_14, Description: KEPT, Tags: RESET },
+  ],
   ['AWS::AppSync::ApiCache', { HealthMetricsConfig: RESET }],
   ['AWS::Backup::BackupAccessPoint', { Tags: RESET }],
   ['AWS::Backup::LegalHold', { Tags: RESET }],
-  ['AWS::Backup::LogicallyAirGappedBackupVault', { Notifications: RESET }],
+  [
+    'AWS::Backup::LogicallyAirGappedBackupVault',
+    { AccessPolicy: RESET_14, BackupVaultTags: RESET_14, Notifications: RESET },
+  ],
   ['AWS::Backup::ReportPlan', { ReportPlanDescription: KEPT, ReportPlanTags: RESET }],
   [
     'AWS::Backup::RestoreTestingPlan',
@@ -174,6 +189,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::Backup::RestoreTestingSelection',
     {
+      RestoreMetadataOverrides: KEPT_14,
       ProtectedResourceArns: KEPT,
       ProtectedResourceConditions: KEPT,
       ValidationWindowHours: KEPT,
@@ -183,6 +199,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::BedrockAgentCore::Gateway',
     {
+      WafConfiguration: RESET_14,
       ...IN_BATCH_3.gateway,
       Description: RESET,
       ExceptionLevel: RESET,
@@ -444,7 +461,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     },
   ],
   ['AWS::DocDB::GlobalCluster', { DeletionProtection: KEPT, Tags: RESET }],
-  ['AWS::ECR::PublicRepository', { RepositoryCatalogData: KEPT, Tags: RESET }],
+  [
+    'AWS::ECR::PublicRepository',
+    { RepositoryPolicyText: RESET_14, RepositoryCatalogData: KEPT, Tags: RESET },
+  ],
   [
     'AWS::ECR::RepositoryCreationTemplate',
     {
@@ -487,6 +507,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::EKS::Cluster',
     {
+      ControlPlaneScalingConfig: KEPT_14,
+      KubeControllerManagerConfig: KEPT_14,
+      KubeSchedulerConfig: KEPT_14,
       // cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
       ComputeConfig: refused(
         'the EKS handler requires every property of the previous template to stay declared ("property ComputeConfig missing"); Cloud Control and CloudFormation both fail this update',
@@ -520,6 +543,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::EKS::Nodegroup',
     {
+      Labels: RESET_14,
+      Tags: RESET_14,
       LaunchTemplate: refused(
         'EKS cannot remove a launch template from an existing nodegroup; Cloud Control and CloudFormation both fail this update',
         'replace the nodegroup (a new NodegroupName) without the launch template'
@@ -552,7 +577,22 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     },
   ],
   ['AWS::FSx::Backup', { Tags: RESET }],
-  ['AWS::FSx::DataRepositoryAssociation', { Tags: RESET }],
+  [
+    'AWS::FSx::DataRepositoryAssociation',
+    {
+      ImportedFileChunkSize: refused14(
+        'FSx rejects an association update with nothing to modify ("Missing required parameters")',
+        'keep ImportedFileChunkSize, or change S3 in the same deploy',
+        { onlyWhileSetUnchanged: 'S3' }
+      ),
+      S3: refused14(
+        'FSx rejects an association update with nothing to modify ("Missing required parameters")',
+        'keep S3, or change ImportedFileChunkSize in the same deploy',
+        { onlyWhileSetUnchanged: 'ImportedFileChunkSize' }
+      ),
+      Tags: RESET,
+    },
+  ],
   ['AWS::FSx::FileCache', { Tags: RESET }],
   [
     'AWS::FSx::SnapmirrorPolicy',

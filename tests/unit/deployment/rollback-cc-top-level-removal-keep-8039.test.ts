@@ -85,6 +85,8 @@ const NOT_KEY_MATERIAL = new Set([
   'AWS::RDS::DBInstance ManageMasterUserPassword',
   // The S3 object key of a trust store's CA certificate bundle.
   'AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3Key',
+  // The ARNs of the associated secrets, not their values.
+  'AWS::MSK::BatchScramSecret SecretArnList',
 ]);
 
 function makeLogger() {
@@ -342,6 +344,16 @@ it('judges CIDR additions and removals in the rollback direction (#8040)', () =>
   expect(classify([a, b], [b, a])).toEqual([property]);
 });
 
+it.each([
+  ['AWS::FSx::DataRepositoryAssociation', 'ImportedFileChunkSize', 'S3'],
+  ['AWS::OpenSearchServerless::SecurityConfig', 'Description', 'SamlOptions'],
+])('%s %s: an equal %s from a separately parsed record is unchanged (#8040)', (type, property, sibling) => {
+  const classify = (restored: unknown) =>
+    classifyCcRemovals(type, { [sibling]: restored }, { [property]: 'v', [sibling]: { a: ['x'] } }).keep;
+  expect(classify({ a: ['x'] })).toEqual([property]);
+  expect(classify({ a: ['y'] })).toEqual([]);
+});
+
 it('keeps the last archive setting only on a Cloud Control revert (#8040)', () => {
   const type = 'AWS::Events::Archive';
   for (const property of ['Description', 'EventPattern', 'RetentionDays']) {
@@ -412,7 +424,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       restored.physicalId,
       restored,
       {
-        removedFrom: { [property]: [SG_FORWARD] },
+        removedFrom: { ...base, [property]: [SG_FORWARD] },
         mask: (text) => text.replaceAll(SG_LIVE, '***'),
         warn: (m) => warns.push(m),
       }
@@ -431,7 +443,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       { logicalId: 'Assoc', resourceType: type, revertVia: 'cc-api' },
       restored.physicalId,
       restored,
-      { removedFrom: { [property]: [SG_FORWARD] }, warn: (m) => warns.push(m), held }
+      { removedFrom: { ...base, [property]: [SG_FORWARD] }, warn: (m) => warns.push(m), held }
     );
     expect(out).toBe(restored);
     expect(held).toEqual([]);
@@ -446,7 +458,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       { logicalId: 'Assoc', resourceType: type, revertVia: 'cc-api' },
       restored.physicalId,
       restored,
-      { removedFrom: { [property]: [SG_FORWARD] }, mask: (t) => t, warn: () => undefined, held }
+      { removedFrom: { ...base, [property]: [SG_FORWARD] }, mask: (t) => t, warn: () => undefined, held }
     );
     expect(held).toEqual([property]);
     const full = (text: string) => text.replaceAll(SG_LIVE, '***');

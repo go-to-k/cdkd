@@ -3,6 +3,8 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as smsvoice from 'aws-cdk-lib/aws-smsvoice';
+import * as eventschemas from 'aws-cdk-lib/aws-eventschemas';
+import * as mediapackagev2 from 'aws-cdk-lib/aws-mediapackagev2';
 import * as bedrock from 'aws-cdk-lib/aws-bedrock';
 import * as wisdom from 'aws-cdk-lib/aws-wisdom';
 import type { Construct } from 'constructs';
@@ -15,6 +17,11 @@ import type { Construct } from 'constructs';
  * covers: AWS::Bedrock::Flow
  * covers: AWS::Wisdom::Assistant
  * covers: AWS::Wisdom::AIGuardrail
+ * covers: AWS::EventSchemas::Registry
+ * covers: AWS::EventSchemas::Schema
+ * covers: AWS::MediaPackageV2::ChannelGroup
+ * covers: AWS::MediaPackageV2::Channel
+ * covers: AWS::MediaPackageV2::OriginEndpoint
  */
 export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -125,5 +132,44 @@ export class CcRemovalLiftedRefusalsStack extends cdk.Stack {
             },
           }),
     });
+
+    const registry = new eventschemas.CfnRegistry(this, 'Registry', {
+      registryName: `cdkd-clr-${suffix}`,
+    });
+    // The Description removal is refused alone; the Content change lifts it, and AWS keeps the text.
+    const schema = new eventschemas.CfnSchema(this, 'Schema', {
+      registryName: `cdkd-clr-${suffix}`,
+      schemaName: `cdkd-clr-${suffix}`,
+      type: 'OpenApi3',
+      content: JSON.stringify({
+        openapi: '3.0.0',
+        info: { version: removal ? '2.0.0' : media ? '1.1.0' : '1.0.0', title: 'Event' },
+        paths: {},
+        components: {
+          schemas: { Event: { type: 'object', properties: { id: { type: 'string' } } } },
+        },
+      }),
+      ...(removal ? {} : { description: media ? 'cdkd integ schema new' : 'cdkd integ schema' }),
+    });
+    schema.addDependency(registry);
+
+    const channelGroup = new mediapackagev2.CfnChannelGroup(this, 'ChannelGroup', {
+      channelGroupName: `cdkd-clr-${suffix}`,
+    });
+    const channel = new mediapackagev2.CfnChannel(this, 'Channel', {
+      channelGroupName: `cdkd-clr-${suffix}`,
+      channelName: `cdkd-clr-${suffix}`,
+    });
+    channel.addDependency(channelGroup);
+    // The DashManifests removal is refused as the last manifest; HlsManifests lifts it.
+    const endpoint = new mediapackagev2.CfnOriginEndpoint(this, 'Endpoint', {
+      channelGroupName: `cdkd-clr-${suffix}`,
+      channelName: `cdkd-clr-${suffix}`,
+      originEndpointName: `cdkd-clr-${suffix}`,
+      containerType: 'CMAF',
+      hlsManifests: [{ manifestName: 'hls' }],
+      ...(removal ? {} : { dashManifests: [{ manifestName: 'dash' }] }),
+    });
+    endpoint.addDependency(channel);
   }
 }
