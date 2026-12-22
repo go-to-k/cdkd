@@ -68,6 +68,11 @@ import {
   warnImmutablesKeptOnRevert,
   type ImmutableProperty,
 } from '../immutable-property-guard.js';
+import {
+  continueAfterDeadline,
+  deadlineSleep,
+  deadlineRetrySleep,
+} from '../../deployment/resource-deadline.js';
 
 const RESOURCE_TYPE = 'AWS::SSM::Document';
 
@@ -145,7 +150,7 @@ export class SSMDocumentProvider implements ResourceProvider {
   statusWait = {
     pollIntervalMs: 1_000,
     timeoutMs: 300_000,
-    sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
 
   private readonly credentialConfig: CredentialConfig;
@@ -310,7 +315,9 @@ export class SSMDocumentProvider implements ResourceProvider {
                 )
             );
       if (created) {
-        thrown = await this.retireFailedCreate(thrown, logicalId, resourceType, name, mask);
+        thrown = await continueAfterDeadline(() =>
+          this.retireFailedCreate(thrown, logicalId, resourceType, name, mask)
+        );
       }
       throw thrown;
     }
@@ -373,7 +380,7 @@ export class SSMDocumentProvider implements ResourceProvider {
           if (Date.now() >= deadline) throw error;
           this.logger.debug(mask(`SSM document ${name}: status read failed transiently`));
           if (watch.isInterrupted()) throw watch.onInterrupted();
-          await sleep(pollIntervalMs);
+          await deadlineRetrySleep(pollIntervalMs, error, (ms) => sleep(ms));
           continue;
         }
         const status = document?.Status;

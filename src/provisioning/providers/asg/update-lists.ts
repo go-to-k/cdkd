@@ -36,6 +36,7 @@ import {
   type FoldedMetrics,
   foldMetricsCollection,
 } from './shared.js';
+import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Read every list property of both sides, refusing a malformed one before
@@ -266,6 +267,209 @@ export async function applyTagsDiff(
 }
 
 /**
+ * One attachment list's delta (go-to-k/cdkd#8837): the members to take off and
+ * put on, and the calls that do each.
+ */
+interface ListSwap<T> {
+  toDetach: T[];
+  toAttach: T[];
+  detach: (batch: T[]) => Promise<unknown>;
+  attach: (members: T[]) => Promise<unknown>;
+}
+
+/**
+ * One list's delta as a swap (go-to-k/cdkd#8837): a template swapping every
+ * member leaves the group behind none between the detach and the attach. The
+ * detaches go first, each batch AWS took recorded; a later refusal (another
+ * batch, or the attach) or Ctrl-C puts those back, so the group never ends up
+ * behind neither side's members. A list with nothing to detach stays
+ * deadline-bound: its attach is ordinary forward work.
+ *
+ * A member the template moves from this list to `TrafficSources` is attached
+ * there in this swap's second half, right after its detach, rather than at the
+ * later `TrafficSources` step: a stop between the two steps would otherwise
+ * leave it attached to neither. The reverse move needs nothing: the other list
+ * attaches it before `TrafficSources` detaches it.
+ */
+async function runListSwap<T>(
+  provider: ASGProvider,
+  what: string,
+  swap: ListSwap<T> | undefined,
+  // Members this list hands to `TrafficSources`, attached there in the same
+  // swap (go-to-k/cdkd#8837).
+  attachMovedIn?: () => Promise<unknown>,
+  maskSecrets: SecretMasker = (text) => text
+): Promise<void> {
+  if (swap === undefined) return;
+  const taken: T[] = [];
+  await runSwap({
+    what,
+    first: (accepted) =>
+      removeMembers(swap.toDetach, async (batch) => {
+        await swap.detach(batch);
+        taken.push(...batch);
+        accepted();
+      }),
+    // Each forward write checks the deadline first; once a detach was
+    // accepted the check reads not expired (the swap runs on).
+    second: async () => {
+      if (swap.toAttach.length > 0) {
+        throwIfDeadlineExpired();
+        await swap.attach(swap.toAttach);
+      }
+      if (attachMovedIn !== undefined) {
+        throwIfDeadlineExpired();
+        await attachMovedIn();
+      }
+    },
+    recover: async () => {
+      if (taken.length === 0) return;
+      try {
+        await swap.attach(taken);
+      } catch {
+        provider.logger.warn(
+          maskSecrets(
+            safeMsg`${what} did not complete and putting back what it detached failed too; re-run the deploy to attach them again`
+          )
+        );
+      }
+    },
+  });
+}
+
+function loadBalancerNamesSwap(
+  this: ASGProvider,
+  physicalId: string,
+  nextNames: string[],
+  prevNames: string[]
+): ListSwap<string> | undefined {
+  if (JSON.stringify(nextNames) === JSON.stringify(prevNames)) return undefined;
+  const nextSet = new Set(nextNames);
+  const prevSet = new Set(prevNames);
+  return {
+    toAttach: nextNames.filter((n) => !prevSet.has(n)),
+    toDetach: prevNames.filter((n) => !nextSet.has(n)),
+    detach: (batch) =>
+      this.getClient().send(
+        new DetachLoadBalancersCommand({
+          AutoScalingGroupName: physicalId,
+          LoadBalancerNames: batch,
+        })
+      ),
+    attach: (members) =>
+      this.getClient().send(
+        new AttachLoadBalancersCommand({
+          AutoScalingGroupName: physicalId,
+          LoadBalancerNames: members,
+        })
+      ),
+  };
+}
+
+function targetGroupArnsSwap(
+  this: ASGProvider,
+  physicalId: string,
+  nextArns: string[],
+  prevArns: string[]
+): ListSwap<string> | undefined {
+  if (JSON.stringify(nextArns) === JSON.stringify(prevArns)) return undefined;
+  const nextSet = new Set(nextArns);
+  const prevSet = new Set(prevArns);
+  const toAttach = nextArns.filter((a) => !prevSet.has(a));
+  const toDetach = prevArns.filter((a) => !nextSet.has(a));
+  if (toAttach.length === 0 && toDetach.length === 0) return undefined;
+  return {
+    toAttach,
+    toDetach,
+    detach: (batch) =>
+      this.getClient().send(
+        new DetachLoadBalancerTargetGroupsCommand({
+          AutoScalingGroupName: physicalId,
+          TargetGroupARNs: batch,
+        })
+      ),
+    attach: (members) =>
+      this.getClient().send(
+        new AttachLoadBalancerTargetGroupsCommand({
+          AutoScalingGroupName: physicalId,
+          TargetGroupARNs: members,
+        })
+      ),
+  };
+}
+
+export type TrafficSourceEntry = { Identifier?: string; Type?: string };
+
+function trafficSourceIdentifiers(entries: TrafficSourceEntry[]) {
+  return entries.map((e) => ({
+    Identifier: e.Identifier as string,
+    ...(e.Type !== undefined && { Type: e.Type }),
+  }));
+}
+
+/**
+ * The `TrafficSources` entries of `next` that move in from another list: their
+ * identifier left that list (`movedFrom`) and was not a traffic source before.
+ */
+export function trafficSourcesMovedIn(
+  movedFrom: readonly string[],
+  next: unknown[],
+  prev: unknown[]
+): TrafficSourceEntry[] {
+  const left = new Set(movedFrom);
+  const before = new Set((prev as TrafficSourceEntry[]).map((e) => e.Identifier));
+  return (next as TrafficSourceEntry[]).filter(
+    (e) => e.Identifier !== undefined && left.has(e.Identifier) && !before.has(e.Identifier)
+  );
+}
+
+function attachMovedIn(
+  this: ASGProvider,
+  physicalId: string,
+  movedIn: TrafficSourceEntry[]
+): (() => Promise<unknown>) | undefined {
+  if (movedIn.length === 0) return undefined;
+  return () =>
+    this.getClient().send(
+      new AttachTrafficSourcesCommand({
+        AutoScalingGroupName: physicalId,
+        TrafficSources: trafficSourceIdentifiers(movedIn),
+      })
+    );
+}
+
+function trafficSourcesSwap(
+  this: ASGProvider,
+  physicalId: string,
+  next: unknown[],
+  prev: unknown[]
+): ListSwap<TrafficSourceEntry> | undefined {
+  if (JSON.stringify(next) === JSON.stringify(prev)) return undefined;
+  const nextEntries = next as TrafficSourceEntry[];
+  const prevEntries = prev as TrafficSourceEntry[];
+  const nextIds = new Set(nextEntries.map((e) => e.Identifier).filter((i): i is string => !!i));
+  const prevIds = new Set(prevEntries.map((e) => e.Identifier).filter((i): i is string => !!i));
+  return {
+    toDetach: prevEntries.filter((e) => e.Identifier && !nextIds.has(e.Identifier)),
+    toAttach: nextEntries.filter((e) => e.Identifier && !prevIds.has(e.Identifier)),
+    detach: (batch) =>
+      this.getClient().send(
+        new DetachTrafficSourcesCommand({
+          AutoScalingGroupName: physicalId,
+          TrafficSources: trafficSourceIdentifiers(batch),
+        })
+      ),
+    attach: (members) =>
+      this.getClient().send(
+        new AttachTrafficSourcesCommand({
+          AutoScalingGroupName: physicalId,
+          TrafficSources: trafficSourceIdentifiers(members),
+        })
+      ),
+  };
+}
+
+/**
  * Diff `LoadBalancerNames` (Classic Load Balancers) and issue
  * `AttachLoadBalancers` / `DetachLoadBalancers` for the delta (#476).
  * Names are opaque strings; AWS allows N attached LBs per ASG so this
@@ -276,29 +480,18 @@ export async function applyLoadBalancerNamesDiff(
   this: ASGProvider,
   physicalId: string,
   nextNames: string[],
-  prevNames: string[]
+  prevNames: string[],
+  // `TrafficSources` entries moving in from this list (trafficSourcesMovedIn).
+  movedIn: TrafficSourceEntry[] = [],
+  maskSecrets?: SecretMasker
 ): Promise<void> {
-  if (JSON.stringify(nextNames) === JSON.stringify(prevNames)) return;
-  const nextSet = new Set(nextNames);
-  const prevSet = new Set(prevNames);
-  const toAttach = nextNames.filter((n) => !prevSet.has(n));
-  const toDetach = prevNames.filter((n) => !nextSet.has(n));
-  await removeMembers(toDetach, (batch) =>
-    this.getClient().send(
-      new DetachLoadBalancersCommand({
-        AutoScalingGroupName: physicalId,
-        LoadBalancerNames: batch,
-      })
-    )
+  await runListSwap(
+    this,
+    `AutoScalingGroup ${physicalId} load balancer change`,
+    loadBalancerNamesSwap.call(this, physicalId, nextNames, prevNames),
+    attachMovedIn.call(this, physicalId, movedIn),
+    maskSecrets
   );
-  if (toAttach.length > 0) {
-    await this.getClient().send(
-      new AttachLoadBalancersCommand({
-        AutoScalingGroupName: physicalId,
-        LoadBalancerNames: toAttach,
-      })
-    );
-  }
 }
 
 /**
@@ -317,29 +510,21 @@ export async function applyTargetGroupArnsDiff(
   maskSecrets?: SecretMasker,
   // Live target groups a secret-derived record hid, which this update leaves
   // attached: the convergence poll must expect them too (go-to-k/cdkd#3948).
-  retainedArns: string[] = []
+  retainedArns: string[] = [],
+  // `TrafficSources` entries moving in from this list (trafficSourcesMovedIn).
+  movedIn: TrafficSourceEntry[] = [],
+  // Target groups the TrafficSources step attaches or detaches after this
+  // poll: listed or not, both converge (a retry after a partial update).
+  eitherArns: string[] = []
 ): Promise<void> {
-  if (JSON.stringify(nextArns) === JSON.stringify(prevArns)) return;
-  const nextSet = new Set(nextArns);
-  const prevSet = new Set(prevArns);
-  const toAttach = nextArns.filter((a) => !prevSet.has(a));
-  const toDetach = prevArns.filter((a) => !nextSet.has(a));
-  await removeMembers(toDetach, (batch) =>
-    this.getClient().send(
-      new DetachLoadBalancerTargetGroupsCommand({
-        AutoScalingGroupName: physicalId,
-        TargetGroupARNs: batch,
-      })
-    )
+  const swap = targetGroupArnsSwap.call(this, physicalId, nextArns, prevArns);
+  await runListSwap(
+    this,
+    `AutoScalingGroup ${physicalId} target group change`,
+    swap,
+    attachMovedIn.call(this, physicalId, movedIn),
+    maskSecrets
   );
-  if (toAttach.length > 0) {
-    await this.getClient().send(
-      new AttachLoadBalancerTargetGroupsCommand({
-        AutoScalingGroupName: physicalId,
-        TargetGroupARNs: toAttach,
-      })
-    );
-  }
   // AttachLoadBalancerTargetGroups is async — the target group starts in
   // 'Adding' state and only becomes visible in
   // DescribeAutoScalingGroups.TargetGroupARNs after AWS internal
@@ -348,12 +533,17 @@ export async function applyTargetGroupArnsDiff(
   // against the AWS-side empty list (surfaced by tests/integration/
   // drift-revert-vpc's step-6 "drift again" check). Bounded poll to
   // confirm the post-state matches the intent before returning so the
-  // caller's next read is consistent.
-  if (toDetach.length > 0 || toAttach.length > 0) {
+  // caller's next read is consistent. It confirms the swap's last write,
+  // so it runs after the swap, under the deadline and Ctrl-C.
+  if (swap !== undefined) {
+    // A target group moved to `TrafficSources` is attached again in this
+    // swap, and AWS lists it under `TargetGroupARNs` too.
+    const movedTargetGroups = elbv2TrafficSourceIds(movedIn);
     await this.waitForTargetGroupArnsConvergence(
       physicalId,
-      new Set([...nextArns, ...retainedArns]),
-      maskSecrets
+      new Set([...nextArns, ...retainedArns, ...movedTargetGroups]),
+      maskSecrets,
+      new Set(eitherArns)
     );
   }
 }
@@ -431,10 +621,28 @@ export async function applyMetricsCollectionDiff(
       }
     }
   }
-  for (const metrics of disables) await disable(metrics);
-  for (const [granularity, metrics] of nextBy) {
-    if (disables.length > 0 || changed.has(granularity)) await enable(granularity, metrics);
+  if (disables.length === 0) {
+    for (const [granularity, metrics] of nextBy) {
+      throwIfDeadlineExpired();
+      if (changed.has(granularity)) await enable(granularity, metrics);
+    }
+    return;
   }
+  // go-to-k/cdkd#8837: once a Disable has gone out, every desired granularity
+  // is enabled again past the --resource-timeout too, or the deadline leaves
+  // metrics off that both the template and the group had on.
+  await runSwap({
+    what: `AutoScalingGroup ${physicalId} metrics collection change`,
+    first: async (accepted) => {
+      for (const metrics of disables) {
+        await disable(metrics);
+        accepted();
+      }
+    },
+    second: async () => {
+      for (const [granularity, metrics] of nextBy) await enable(granularity, metrics);
+    },
+  });
 }
 
 export async function applyLifecycleHooksDiff(
@@ -462,6 +670,7 @@ export async function applyLifecycleHooksDiff(
   // Delete hooks no longer in `next`.
   for (const e of prevEntries) {
     if (e.LifecycleHookName && !nextNames.has(e.LifecycleHookName)) {
+      throwIfDeadlineExpired();
       await removeMembers([e.LifecycleHookName], ([name]) =>
         this.getClient().send(
           new DeleteLifecycleHookCommand({
@@ -479,6 +688,7 @@ export async function applyLifecycleHooksDiff(
     if (e.LifecycleHookName) prevByName.set(e.LifecycleHookName, e);
   }
   for (const e of nextEntries) {
+    throwIfDeadlineExpired();
     if (!e.LifecycleHookName) continue;
     const prevHook = prevByName.get(e.LifecycleHookName);
     if (JSON.stringify(prevHook) === JSON.stringify(e)) continue;
@@ -507,43 +717,30 @@ export async function applyTrafficSourcesDiff(
   this: ASGProvider,
   physicalId: string,
   next: unknown[],
-  prev: unknown[]
+  prev: unknown[],
+  maskSecrets?: SecretMasker
 ): Promise<void> {
-  if (JSON.stringify(next) === JSON.stringify(prev)) return;
-  const nextEntries = next as Array<{
-    Identifier?: string;
-    Type?: string;
-  }>;
-  const prevEntries = prev as Array<{
-    Identifier?: string;
-    Type?: string;
-  }>;
-  const nextIds = new Set(nextEntries.map((e) => e.Identifier).filter((i): i is string => !!i));
-  const prevIds = new Set(prevEntries.map((e) => e.Identifier).filter((i): i is string => !!i));
-  const toDetach = prevEntries.filter((e) => e.Identifier && !nextIds.has(e.Identifier));
-  const toAttach = nextEntries.filter((e) => e.Identifier && !prevIds.has(e.Identifier));
-  await removeMembers(toDetach, (batch) =>
-    this.getClient().send(
-      new DetachTrafficSourcesCommand({
-        AutoScalingGroupName: physicalId,
-        TrafficSources: batch.map((e) => ({
-          Identifier: e.Identifier as string,
-          ...(e.Type !== undefined && { Type: e.Type }),
-        })),
-      })
-    )
+  await runListSwap(
+    this,
+    `AutoScalingGroup ${physicalId} traffic source change`,
+    trafficSourcesSwap.call(this, physicalId, next, prev),
+    undefined,
+    maskSecrets
   );
-  if (toAttach.length > 0) {
-    await this.getClient().send(
-      new AttachTrafficSourcesCommand({
-        AutoScalingGroupName: physicalId,
-        TrafficSources: toAttach.map((e) => ({
-          Identifier: e.Identifier as string,
-          ...(e.Type !== undefined && { Type: e.Type }),
-        })),
-      })
-    );
-  }
+}
+
+/**
+ * The ELBv2 target groups among `TrafficSources` entries: AWS lists them under
+ * `TargetGroupARNs` too, so the target group convergence poll expects them.
+ */
+export function elbv2TrafficSourceIds(entries: readonly unknown[]): string[] {
+  return (entries as TrafficSourceEntry[])
+    .filter(
+      (e) =>
+        typeof e.Identifier === 'string' &&
+        (e.Type === 'elbv2' || (e.Type === undefined && e.Identifier.includes(':targetgroup/')))
+    )
+    .map((e) => e.Identifier as string);
 }
 
 export async function applyNotificationConfigurationsDiff(
@@ -577,6 +774,7 @@ export async function applyNotificationConfigurationsDiff(
   }
   for (const topic of prevByTopic.keys()) {
     if (!nextByTopic.has(topic)) {
+      throwIfDeadlineExpired();
       await removeMembers([topic], ([arn]) =>
         this.getClient().send(
           new DeleteNotificationConfigurationCommand({
@@ -588,6 +786,7 @@ export async function applyNotificationConfigurationsDiff(
     }
   }
   for (const [topic, types] of nextByTopic) {
+    throwIfDeadlineExpired();
     const before = prevByTopic.get(topic);
     if (JSON.stringify(before ?? null) === JSON.stringify(types ?? null)) continue;
     await this.getClient().send(

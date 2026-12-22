@@ -69,6 +69,7 @@ import {
   settleDeclaredMember,
   warnUnsettledMember,
 } from '../settle-after-own-write.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 function policyDocument(value: unknown): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
@@ -534,7 +535,7 @@ export class EventBridgeBusProvider implements ResourceProvider {
 
   managedRuleWait: ManagedRuleWait = {
     ...MANAGED_RULE_WAIT,
-    sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
 
   readResourceAbsence(id: string, type: string, ctx: { expectedRegion: string }) {

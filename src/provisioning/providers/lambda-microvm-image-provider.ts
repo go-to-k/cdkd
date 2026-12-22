@@ -54,6 +54,7 @@ import {
 import { coerceCfnBoolean } from '../config-shape.js';
 import { readUnlessReported } from '../reported-mode.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /** `CDKD_NO_WAIT` returns before the build ends; a later `CREATE_FAILED` goes unobserved. */
 export class LambdaMicrovmImageProvider implements ResourceProvider {
@@ -582,7 +583,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       this.logger.debug(
         `MicroVM image ${imageArn} state: ${state} (attempt ${attempt}/${this.maxPollAttempts})`
       );
-      await abortableSleep(sleep, this.pollIntervalMs, signal);
+      await abortableSleep(deadlineSleep, this.pollIntervalMs, signal);
     }
 
     throw new Error(
@@ -612,7 +613,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       this.logger.debug(
         `MicroVM image ${imageArn} state: ${resp.state} (delete attempt ${attempt}/${this.maxPollAttempts})`
       );
-      await sleep(this.pollIntervalMs);
+      await deadlineSleep(this.pollIntervalMs);
     }
 
     throw new Error(
@@ -704,10 +705,6 @@ interface GetImageResult {
   latestFailedImageVersion?: string | undefined;
   createdAt?: Date | undefined;
   updatedAt?: Date | undefined;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function buildCommonImageInput(

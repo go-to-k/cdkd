@@ -33,6 +33,10 @@ import {
   RESPONSE_UPLOAD_TIMEOUT_POINTER,
   tailCarriesResponseUploadRefusal,
 } from './response-upload-refusal.js';
+import {
+  ResourceDeadlineStoppedError,
+  continueAfterDeadline,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Get custom resource response from either Lambda payload or S3
@@ -410,6 +414,13 @@ export async function pollS3Response(
         // leave it invisible to cdkd.
         `\n${uploadRefused ? RESPONSE_UPLOAD_REFUSAL_HINT : RESPONSE_UPLOAD_TIMEOUT_POINTER}`
     );
+  } catch (error) {
+    // go-to-k/cdkd#8837: a poll the deadline stopped still removes the
+    // response object (the other exits remove it themselves).
+    if (error instanceof ResourceDeadlineStoppedError) {
+      await this.cleanupResponseObject(responseKey);
+    }
+    throw error;
   } finally {
     process.removeListener('SIGINT', sigintHandler);
   }
@@ -443,6 +454,15 @@ export function getResponseKey(this: CustomResourceProvider, requestId: string):
  * `IsLatest`, and why it never throws.
  */
 export async function cleanupResponseObject(
+  this: CustomResourceProvider,
+  responseKey: string
+): Promise<void> {
+  // go-to-k/cdkd#8837: the cleanup runs on past the --resource-timeout, or
+  // the response object stays behind in the state bucket.
+  await continueAfterDeadline(() => cleanupResponseObjectNow.call(this, responseKey));
+}
+
+async function cleanupResponseObjectNow(
   this: CustomResourceProvider,
   responseKey: string
 ): Promise<void> {

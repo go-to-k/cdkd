@@ -3,7 +3,10 @@ import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { markNonRetryable, markRedactedCause } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
+} from '../../../deployment/resource-deadline.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 
 const ATTACHING_STATES: ReadonlySet<string> = new Set(['PENDING', 'ATTACHING']);
@@ -92,9 +95,7 @@ export async function waitForAutoScalingPolicySettled(
       }
       this.logger.debug(m(`Waiting for ${what} (state: ${last})`));
       if (poll === maxPolls) break;
-      await new Promise((resolve) =>
-        setTimeout(resolve, Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())))
-      );
+      await sleepWithinDeadline(Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())));
     }
   } finally {
     watch.dispose();

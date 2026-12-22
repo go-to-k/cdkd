@@ -51,6 +51,11 @@ import {
   unappliedDnsConfigMembers,
   markNotGoneOnNotFoundClass,
 } from './shared.js';
+import {
+  continueAfterDeadline,
+  deadlineSleep,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 export function serviceCreatePreflight(
   logicalId: string,
@@ -108,6 +113,7 @@ export async function createService(
           ),
         logicalId,
         {
+          stopAtResourceDeadline: true,
           maxRetries: CREATE_SERVICE_NAMESPACE_LAG_MAX_RETRIES,
           initialDelayMs: CREATE_SERVICE_NAMESPACE_LAG_INITIAL_DELAY_MS,
           maxDelayMs: CREATE_SERVICE_NAMESPACE_LAG_MAX_DELAY_MS,
@@ -145,6 +151,7 @@ export async function createService(
               ),
             logicalId,
             {
+              stopAtResourceDeadline: true,
               logger: this.maskedRetryLogger(maskSecrets),
               isInterrupted: watch.isInterrupted,
               onInterrupted: watch.onInterrupted,
@@ -173,12 +180,15 @@ export async function createService(
         );
       }
       try {
-        await client.send(new DeleteServiceCommand({ Id: serviceId }));
-        leftBehindServiceId = undefined;
-        retractCreatedResource(logicalId, resourceType, serviceId);
-        this.logger.debug(
-          `Cleaned up partially-created ServiceDiscovery Service ${logicalId} (${serviceId}) after ServiceAttributes wiring failure`
-        );
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        await continueAfterDeadline(async () => {
+          await client.send(new DeleteServiceCommand({ Id: serviceId }));
+          leftBehindServiceId = undefined;
+          retractCreatedResource(logicalId, resourceType, serviceId);
+          this.logger.debug(
+            `Cleaned up partially-created ServiceDiscovery Service ${logicalId} (${serviceId}) after ServiceAttributes wiring failure`
+          );
+        });
       } catch (cleanupError) {
         const cleanupFailure = describeAwsFailure(cleanupError);
         const cleanupHead =
@@ -337,6 +347,7 @@ export async function updateService(
               ),
             logicalId,
             {
+              stopAtResourceDeadline: true,
               logger: this.maskedRetryLogger(maskSecrets),
               isInterrupted: attrWatch.isInterrupted,
               onInterrupted: attrWatch.onInterrupted,
@@ -359,6 +370,7 @@ export async function updateService(
             logicalId,
             // Mask: an attribute key can itself be a resolved secret.
             {
+              stopAtResourceDeadline: true,
               logger: this.maskedRetryLogger(maskSecrets),
               isInterrupted: attrWatch.isInterrupted,
               onInterrupted: attrWatch.onInterrupted,
@@ -547,6 +559,8 @@ export async function deleteService(
     } catch (error) {
       if (detached === 0 || !isRegisteredInstancesRefusal(error)) throw error;
       await waitForInstancesDrained(client, physicalId, logicalId, this.logger);
+      // go-to-k/cdkd#8837: the drain wait may have crossed the deadline.
+      throwIfDeadlineExpired(error);
       await client.send(new DeleteServiceCommand({ Id: physicalId }));
     }
     this.logger.debug(`Successfully deleted service discovery service ${logicalId}`);
@@ -608,7 +622,7 @@ export async function waitForInstancesDrained(
       if ((Instances ?? []).length === 0 || Date.now() >= deadline) return;
       for (let waited = 0; waited < INSTANCE_DRAIN_POLL_MS; waited += 1000) {
         if (watch.isInterrupted()) throw watch.onInterrupted();
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await deadlineSleep(1000);
       }
     }
   } finally {

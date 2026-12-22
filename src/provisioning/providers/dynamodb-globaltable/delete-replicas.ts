@@ -4,6 +4,12 @@ import {
   type TableDescription,
 } from '@aws-sdk/client-dynamodb';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import {
+  continueAfterDeadline,
+  enclosingDeadlineExpired,
+  rethrowIfDeadlineStopped,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { isInterruptedWaitError } from '../../interrupt-watch.js';
 import type { DeleteProgress } from '../../delete-started.js';
 import type { ElapsedBudget } from '../../../utils/elapsed-budget.js';
@@ -90,23 +96,25 @@ export async function dropReplicasForDelete(
   const flipped: string[] = [];
   const restoreFlipped = async (reason: string): Promise<void> => {
     for (const region of flipped) {
-      await this.restoreReplicaDeletionProtection(
-        tableName,
-        region,
-        logicalId,
-        maskSecrets,
-        reason
+      // go-to-k/cdkd#8837: a guard restore must finish even past the
+      // per-resource deadline, or the replica is left unprotected.
+      await continueAfterDeadline(() =>
+        this.restoreReplicaDeletionProtection(tableName, region, logicalId, maskSecrets, reason)
       );
     }
   };
   if (removeProtection) {
     for (const region of regions) {
       let flippedOff = false;
+      let flipSent = false;
       try {
         const before = await this.getRegionalClient(region).send(
           new DescribeTableCommand({ TableName: tableName })
         );
         if (before.Table?.DeletionProtectionEnabled === true) {
+          // go-to-k/cdkd#8837: the catch below puts back the earlier regions' flips.
+          throwIfDeadlineExpired();
+          flipSent = true;
           await this.sendReplicaDeletionProtection(
             tableName,
             region,
@@ -120,6 +128,14 @@ export async function dropReplicasForDelete(
           flippedOff = true;
         }
       } catch (flipError) {
+        // go-to-k/cdkd#8837: the deadline stops the destroy here, never the
+        // best-effort path to the drop below: what this call turned off (this
+        // region's flip included, which may have landed) is put back first.
+        if (enclosingDeadlineExpired()) {
+          if (flipSent) flipped.push(region);
+          await restoreFlipped('the --resource-timeout passed');
+          rethrowIfDeadlineStopped(flipError);
+        }
         // A Ctrl-C in the wait before the write stops the destroy; what this
         // call already turned off is put back.
         if (isInterruptedWaitError(flipError)) {
@@ -160,6 +176,12 @@ export async function dropReplicasForDelete(
         throw waitError;
       }
     }
+  }
+  // go-to-k/cdkd#8837: no drop once the deadline has fired (a flip wait may
+  // have crossed it); the guards this call turned off are put back.
+  if (enclosingDeadlineExpired()) {
+    await restoreFlipped('the --resource-timeout passed');
+    throwIfDeadlineExpired();
   }
   try {
     await this.dynamoDBClient.send(

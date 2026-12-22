@@ -62,6 +62,10 @@ import {
   recordSetGroupCreatePreflight,
   refuseCfnGroupZoneShape,
 } from './create-preflight.js';
+import {
+  isResourceDeadlineStop,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 // physicalId is `<hostedZoneId>|<groupName>`, so update/delete/drift never re-resolve a
 // HostedZoneName.
@@ -571,7 +575,14 @@ export async function deleteRecordSetGroup(
         this.logger.info(
           safeMsg`Hosted zone ${hostedZoneId} is mid AcceleratedRecovery transition (marked disabled for mutation); waiting for it to settle before retrying delete of record set group ${logicalId}`
         );
-        await this.waitForAcceleratedRecoveryMutable(hostedZoneId, logicalId, resourceType);
+        try {
+          await this.waitForAcceleratedRecoveryMutable(hostedZoneId, logicalId, resourceType);
+        } catch (waitError) {
+          // go-to-k/cdkd#8837: the refusal waited out is what a stop reports.
+          if (isResourceDeadlineStop(waitError)) throwIfDeadlineExpired(error);
+          throw waitError;
+        }
+        throwIfDeadlineExpired(error);
         changeIds.push(changeIdOf(await send(sets)));
       }
     };
@@ -585,6 +596,7 @@ export async function deleteRecordSetGroup(
       );
       for (const { set } of deletes) {
         try {
+          throwIfDeadlineExpired();
           await sendSettled([set]);
         } catch (perRecordError) {
           if (!isRecordNotFoundRefusal(perRecordError)) throw perRecordError;

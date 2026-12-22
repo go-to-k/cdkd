@@ -55,6 +55,11 @@ import {
   RETAIN_REMOVED_ATTRIBUTE,
   targetGroupAttributes,
 } from './shared.js';
+import {
+  continueAfterDeadline,
+  runSwap,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Must make no AWS call: a destroy-then-create replacement runs it before deleting the old target
@@ -192,7 +197,10 @@ export async function createTargetGroup(
       if (targets.length > 0) {
         await this.waitForLambdaTargetsActive(logicalId, properties['TargetType'], targets);
         await this.getClient().send(
-          new RegisterTargetsCommand({ TargetGroupArn: tgArn, Targets: targets })
+          new RegisterTargetsCommand({
+            TargetGroupArn: tgArn,
+            Targets: targets,
+          })
         );
         this.logger.debug(`Registered ${targets.length} target(s) for ${logicalId}`);
       }
@@ -221,11 +229,14 @@ export async function createTargetGroup(
           );
         }
         try {
-          await this.getClient().send(new DeleteTargetGroupCommand({ TargetGroupArn: tgArn }));
-          retractCreatedResource(logicalId, resourceType, tgArn);
-          this.logger.debug(
-            `Cleaned up partially-created TargetGroup ${logicalId} (${tgArn}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.getClient().send(new DeleteTargetGroupCommand({ TargetGroupArn: tgArn }));
+            retractCreatedResource(logicalId, resourceType, tgArn);
+            this.logger.debug(
+              `Cleaned up partially-created TargetGroup ${logicalId} (${tgArn}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           leftBehindArn = tgArn;
           const tgCleanupHead = `Failed to clean up partially-created TargetGroup ${logicalId} (${tgArn}): `;
@@ -414,7 +425,10 @@ export async function updateTargetGroup(
     const sendDeregister = async (targets: TargetDescription[]): Promise<void> => {
       if (targets.length === 0) return;
       await this.getClient().send(
-        new DeregisterTargetsCommand({ TargetGroupArn: physicalId, Targets: targets })
+        new DeregisterTargetsCommand({
+          TargetGroupArn: physicalId,
+          Targets: targets,
+        })
       );
       this.logger.debug(`Deregistered ${targets.length} target(s) for ${logicalId}`);
     };
@@ -422,28 +436,51 @@ export async function updateTargetGroup(
     if (targetsToRegister.length > 0) {
       await this.waitForLambdaTargetsActive(logicalId, properties['TargetType'], targetsToRegister);
     }
-    await sendDeregister(deregisterFirst);
-    if (targetsToRegister.length > 0) {
-      try {
-        await this.getClient().send(
-          new RegisterTargetsCommand({ TargetGroupArn: physicalId, Targets: targetsToRegister })
-        );
-      } catch (registerError) {
-        if (deregisterFirst.length === 0) throw registerError;
-        try {
-          await this.getClient().send(
-            new RegisterTargetsCommand({ TargetGroupArn: physicalId, Targets: deregisterFirst })
-          );
-        } catch (reRegisterError) {
-          throw new Error(
-            `${deregisterFirst.length} target(s) were deregistered to change their QuicServerId and ` +
-              `could not be registered again; register them with their previous QuicServerId`,
-            { cause: new AggregateError([registerError, reRegisterError]) }
-          );
-        }
-        throw registerError;
-      }
-      this.logger.debug(`Registered ${targetsToRegister.length} target(s) for ${logicalId}`);
+    const register = async (targets: TargetDescription[]): Promise<void> => {
+      if (targets.length === 0) return;
+      await this.getClient().send(
+        new RegisterTargetsCommand({
+          TargetGroupArn: physicalId,
+          Targets: targets,
+        })
+      );
+      this.logger.debug(`Registered ${targets.length} target(s) for ${logicalId}`);
+    };
+    if (deregisterFirst.length === 0) {
+      throwIfDeadlineExpired();
+      await register(targetsToRegister);
+    } else {
+      // go-to-k/cdkd#8837: the early deregister and the register of the same
+      // targets under their new QuicServerId run as one swap; a failed
+      // register puts the targets back. The other new targets are ordinary
+      // forward work after it.
+      const swappedBaseKeys = new Set(deregisterFirst.map(baseKey));
+      const reRegistered = targetsToRegister.filter((t) => swappedBaseKeys.has(baseKey(t)));
+      await runSwap({
+        what: `TargetGroup ${logicalId} QuicServerId change`,
+        first: async (accepted) => {
+          await sendDeregister(deregisterFirst);
+          accepted();
+        },
+        second: () => register(reRegistered),
+        recover: async (registerError) => {
+          try {
+            await this.getClient().send(
+              new RegisterTargetsCommand({
+                TargetGroupArn: physicalId,
+                Targets: deregisterFirst,
+              })
+            );
+          } catch (reRegisterError) {
+            throw new Error(
+              `${deregisterFirst.length} target(s) were deregistered to change their QuicServerId and ` +
+                `could not be registered again; register them with their previous QuicServerId`,
+              { cause: new AggregateError([registerError, reRegisterError]) }
+            );
+          }
+        },
+      });
+      await register(targetsToRegister.filter((t) => !swappedBaseKeys.has(baseKey(t))));
     }
     await sendDeregister(deregisterAfter);
 

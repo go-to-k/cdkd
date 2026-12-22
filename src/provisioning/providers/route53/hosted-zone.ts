@@ -35,6 +35,10 @@ import {
 } from './shared.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import { hostedZoneCreatePreflight, wrapHostedZoneCreateError } from './create-preflight.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 export async function createHostedZone(
   this: Route53Provider,
@@ -118,6 +122,7 @@ export async function createHostedZone(
         this.logger.debug(
           `Associating additional VPC ${String(additionalVpc['VPCId'])} with hosted zone ${zoneId}`
         );
+        throwIfDeadlineExpired();
         const associated = await this.getClient().send(
           new AssociateVPCWithHostedZoneCommand({
             HostedZoneId: zoneId,
@@ -149,14 +154,17 @@ export async function createHostedZone(
           `UpdateHostedZoneFeatures failed for ${zoneId} after CreateHostedZone — rolling back the hosted zone to keep deploy retry idempotent`
         );
         try {
-          // AWS rejects DeleteHostedZone while a query logging config is attached.
-          await this.deleteQueryLoggingConfigForZone(zoneId, logicalId);
-          await this.getClient().send(new DeleteHostedZoneCommand({ Id: zoneId }));
-          zoneRolledBack = true;
-          retractCreatedResource(logicalId, resourceType, zoneId);
-          // Release only after the delete succeeds: a retry without the caller reference would
-          // create a second zone beside the orphan.
-          callerReferenceToken.release();
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            // AWS rejects DeleteHostedZone while a query logging config is attached.
+            await this.deleteQueryLoggingConfigForZone(zoneId, logicalId);
+            await this.getClient().send(new DeleteHostedZoneCommand({ Id: zoneId }));
+            zoneRolledBack = true;
+            retractCreatedResource(logicalId, resourceType, zoneId);
+            // Release only after the delete succeeds: a retry without the caller reference would
+            // create a second zone beside the orphan.
+            callerReferenceToken.release();
+          });
         } catch (deleteError) {
           const head = `Best-effort rollback DeleteHostedZone for ${zoneId} also failed: `;
           const m = maskerOrIdentity(mask);

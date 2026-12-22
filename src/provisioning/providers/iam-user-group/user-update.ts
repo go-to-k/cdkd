@@ -1,3 +1,4 @@
+import { putRespelledInlinePolicy, type PreparedRespell } from '../iam-policy/respell.js';
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
 import {
   GetUserCommand,
@@ -5,6 +6,7 @@ import {
   DetachUserPolicyCommand,
   PutUserPolicyCommand,
   DeleteUserPolicyCommand,
+  GetUserPolicyCommand,
   CreateLoginProfileCommand,
   UpdateLoginProfileCommand,
   AddUserToGroupCommand,
@@ -37,9 +39,8 @@ import {
   compareMembershipWrites,
   verifyOwnIdentityBeforeUpdate,
 } from '../iam-policy/principal-identity.js';
-import { planInlinePolicyNames, sameInlinePolicyName } from '../iam-role/update.js';
-import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
+import { planInlinePolicyNames, prepareInlineRespells } from '../iam-role/update.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 const USER_TYPE = 'AWS::IAM::User';
 
@@ -111,6 +112,20 @@ export async function updateUser(
       read: () => this.iamClient.send(new GetUserCommand({ UserName: physicalId })),
       idOf: (response) => response.User?.UserId,
     });
+    // go-to-k/cdkd#8837: a refused read of a document to put back stops the
+    // update before the first write to this user.
+    const newInline = properties['Policies'] as
+      | Array<{ PolicyName: string; PolicyDocument: unknown }>
+      | undefined;
+    const oldInline = previousProperties['Policies'] as
+      | Array<{ PolicyName: string; PolicyDocument: unknown }>
+      | undefined;
+    const preparedRespells = await prepareInlineRespells(
+      newInline,
+      oldInline,
+      readUserPolicy.call(this, physicalId),
+      v
+    );
     const groupDiff = diffPrincipalNames(groups.next.Groups, groups.prev.Groups);
     const skipRemoval = await compareMembershipWrites({
       client: this.iamClient,
@@ -204,7 +219,9 @@ export async function updateUser(
         new UpdateLoginProfileCommand({
           UserName: physicalId,
           ...(passwordChanged && { Password: newLoginProfile.Password }),
-          ...(resetFlag.value !== undefined && { PasswordResetRequired: resetFlag.value }),
+          ...(resetFlag.value !== undefined && {
+            PasswordResetRequired: resetFlag.value,
+          }),
           ...duration.members,
         })
       );
@@ -241,12 +258,11 @@ export async function updateUser(
 
     await this.updateUserInlinePolicies(
       physicalId,
-      properties['Policies'] as Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
-      previousProperties['Policies'] as
-        | Array<{ PolicyName: string; PolicyDocument: unknown }>
-        | undefined,
+      newInline,
+      oldInline,
       log,
-      claimed
+      claimed,
+      preparedRespells
     );
 
     const getUserResponse =
@@ -258,7 +274,9 @@ export async function updateUser(
       wasReplaced: false,
       attributes: {
         Arn: getUserResponse.User?.Arn,
-        ...definedAttributes({ UserId: userOrGroupIdentityToken(getUserResponse.User?.UserId) }),
+        ...definedAttributes({
+          UserId: userOrGroupIdentityToken(getUserResponse.User?.UserId),
+        }),
       },
     };
   } catch (error) {
@@ -321,6 +339,7 @@ export async function updateUserManagedPolicies(
 
   for (const policyArn of newSet) {
     if (!oldSet.has(policyArn)) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new AttachUserPolicyCommand({
           UserName: userName,
@@ -332,6 +351,7 @@ export async function updateUserManagedPolicies(
   }
 
   for (const policyArn of oldSet) {
+    throwIfDeadlineExpired();
     if (!newSet.has(policyArn)) {
       try {
         await this.iamClient.send(
@@ -362,6 +382,7 @@ export async function updateUserGroups(
   const { added, removed } = diffPrincipalNames(newGroups, oldGroups);
 
   for (const groupName of added) {
+    throwIfDeadlineExpired();
     await this.iamClient.send(
       new AddUserToGroupCommand({
         UserName: userName,
@@ -372,6 +393,7 @@ export async function updateUserGroups(
   }
 
   for (const groupName of removed) {
+    throwIfDeadlineExpired();
     try {
       await this.iamClient.send(
         new RemoveUserFromGroupCommand({
@@ -395,67 +417,46 @@ export async function updateUserInlinePolicies(
   newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   log: MaskedLogSinks,
-  claimed: InlinePolicyClaimed | undefined
+  claimed: InlinePolicyClaimed | undefined,
+  preparedRespells?: Map<string, PreparedRespell>
 ): Promise<void> {
   const { value: v } = log;
   const newMap = new Map((newPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const oldMap = new Map((oldPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const plan = planInlinePolicyNames(newMap.keys(), oldMap.keys());
 
+  // listed (`putRespelledInlinePolicy`).
+  // go-to-k/cdkd#8837: `update()` prepares them before its first write.
+  const prepared =
+    preparedRespells ??
+    (await prepareInlineRespells(newPolicies, oldPolicies, readUserPolicy.call(this, userName), v));
   for (const [policyName, policyDoc] of newMap) {
+    throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
-    const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
-    for (const old of respelled) {
-      try {
-        await this.iamClient.send(
-          new DeleteUserPolicyCommand({ UserName: userName, PolicyName: old })
-        );
-      } catch (error) {
-        if (!(error instanceof NoSuchEntityException)) throw error;
-      }
-      log.debug(`Deleted inline policy ${v(old)} before putting it as ${v(policyName)}`);
-    }
-    try {
-      await this.iamClient.send(
-        new PutUserPolicyCommand({
-          UserName: userName,
-          PolicyName: policyName,
-          PolicyDocument: policyDocument,
-        })
-      );
-    } catch (error) {
-      // Restore only a document AWS actually held, never a recorded `{{resolve:` reference or
-      // mask.
-      const restoreName = respelled[0];
-      if (restoreName !== undefined) {
-        const oldDoc = oldMap.get(restoreName);
-        let restored = false;
-        if (oldDoc !== undefined && oldDoc !== null && !holdsSecretDerivedEntry(oldDoc)) {
-          try {
-            await this.iamClient.send(
-              new PutUserPolicyCommand({
-                UserName: userName,
-                PolicyName: restoreName,
-                PolicyDocument: typeof oldDoc === 'string' ? oldDoc : JSON.stringify(oldDoc),
-              })
-            );
-            restored = true;
-          } catch {
-            // warned below
-          }
-        }
-        if (!restored) {
-          log.warn(
-            `Could not put inline policy ${v(restoreName)} back after its re-put as ${v(policyName)} failed; it is absent until the next deploy or ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}`
-          );
-        }
-      }
-      throw error;
-    }
+    await putRespelledInlinePolicy({
+      what: `IAM user ${userName} inline policy ${policyName} respell`,
+      newName: policyName,
+      newDocument: policyDocument,
+      prepared: prepared.get(policyName)!,
+      remove: (name) =>
+        this.iamClient.send(new DeleteUserPolicyCommand({ UserName: userName, PolicyName: name })),
+      put: (name, document) =>
+        this.iamClient.send(
+          new PutUserPolicyCommand({
+            UserName: userName,
+            PolicyName: name,
+            PolicyDocument: document,
+          })
+        ),
+      debug: (message) => log.debug(message),
+      warn: (message) => log.warn(message),
+      v,
+    });
     log.debug(`Updated inline policy ${v(policyName)} on user ${v(userName)}`);
   }
 
   for (const policyName of plan.removed) {
+    throwIfDeadlineExpired();
     if (claimed?.('user', userName, policyName) === true) {
       log.debug(
         `Kept inline policy ${v(policyName)} on user ${v(userName)}: another resource of this deploy or rollback wrote it`
@@ -463,6 +464,7 @@ export async function updateUserInlinePolicies(
       continue;
     }
     try {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new DeleteUserPolicyCommand({
           UserName: userName,
@@ -525,4 +527,14 @@ function refuseLoginProfileWithoutPassword(
       physicalId
     )
   );
+}
+
+/** The live inline policy document of a user (`prepareInlineRespells`). */
+export function readUserPolicy(
+  this: IAMUserGroupProvider,
+  userName: string
+): (policyName: string) => Promise<string | undefined> {
+  return async (name) =>
+    (await this.iamClient.send(new GetUserPolicyCommand({ UserName: userName, PolicyName: name })))
+      .PolicyDocument;
 }

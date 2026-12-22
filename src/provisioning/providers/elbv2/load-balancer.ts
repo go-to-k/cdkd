@@ -49,6 +49,10 @@ import {
   loadBalancerProtectionSite,
 } from './shared.js';
 import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
+import {
+  continueAfterDeadline,
+  deadlineWaiterConfig,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Must make no AWS call: a destroy-then-create replacement runs it before deleting the old load
@@ -136,7 +140,7 @@ export async function createLoadBalancer(
       if (waitForActive) {
         this.logger.debug(`Waiting for LoadBalancer ${logicalId} to reach active state...`);
         await waitUntilLoadBalancerAvailable(
-          {
+          deadlineWaiterConfig({
             client: this.getClient(),
             maxWaitTime: sdkWaiterSeconds(
               'AWS::ElasticLoadBalancingV2::LoadBalancer',
@@ -145,7 +149,7 @@ export async function createLoadBalancer(
             ),
             minDelay: 5,
             maxDelay: 10,
-          },
+          }),
           { LoadBalancerArns: [lbArn] }
         );
         this.logger.debug(`LoadBalancer ${logicalId} is active`);
@@ -155,17 +159,19 @@ export async function createLoadBalancer(
         );
         deferReadiness(logicalId, resourceType, lbArn, (signal) =>
           waitUntilLoadBalancerAvailable(
-            {
-              client: this.getClient(),
-              maxWaitTime: sdkWaiterSeconds(
-                'AWS::ElasticLoadBalancingV2::LoadBalancer',
-                600 * 1000,
-                5
-              ),
-              minDelay: 5,
-              maxDelay: 10,
-              abortSignal: signal,
-            },
+            deadlineWaiterConfig(
+              {
+                client: this.getClient(),
+                maxWaitTime: sdkWaiterSeconds(
+                  'AWS::ElasticLoadBalancingV2::LoadBalancer',
+                  600 * 1000,
+                  5
+                ),
+                minDelay: 5,
+                maxDelay: 10,
+              },
+              signal
+            ),
             { LoadBalancerArns: [lbArn] }
           )
         );
@@ -234,11 +240,14 @@ export async function createLoadBalancer(
         );
       } else {
         try {
-          await this.getClient().send(new DeleteLoadBalancerCommand({ LoadBalancerArn: lbArn }));
-          retractCreatedResource(logicalId, resourceType, lbArn);
-          this.logger.debug(
-            `Cleaned up partially-created LoadBalancer ${logicalId} (${lbArn}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.getClient().send(new DeleteLoadBalancerCommand({ LoadBalancerArn: lbArn }));
+            retractCreatedResource(logicalId, resourceType, lbArn);
+            this.logger.debug(
+              `Cleaned up partially-created LoadBalancer ${logicalId} (${lbArn}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           leftBehindArn = lbArn;
           const lbCleanupHead = `Failed to clean up partially-created LoadBalancer ${logicalId} (${lbArn}): `;

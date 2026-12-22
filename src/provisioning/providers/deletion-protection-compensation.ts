@@ -54,6 +54,7 @@ import {
   isTerminalDeleteFailure,
   type ProtectionFlipRecord,
 } from './deletion-protection-compensation/flip-record.js';
+import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
 
 export type { ProtectionFlipRecord } from './deletion-protection-compensation/flip-record.js';
 export {
@@ -389,7 +390,9 @@ export async function compensateProtectionFlip(
 
   const { site } = opts;
   try {
-    const result = await opts.reEnable();
+    // go-to-k/cdkd#8837: the restore must finish even once the per-resource
+    // deadline fired (its own waits included), or the guard stays down.
+    const result = await continueAfterDeadline(() => opts.reEnable());
     if (result === 'read-on-write-failed') {
       opts.logger.warn(
         safeMsg`${site.subject} ${opts.logicalId}: the delete failed after ` +

@@ -70,6 +70,7 @@ import {
   LAMBDA_WEB_POLL_INTERVAL_MS,
   LAMBDA_WEB_MAX_POLL_ATTEMPTS,
 } from './lambda-web-function-arns.js';
+import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
 
 /**
  * CreateWebFunctionRevision has no idempotency token: a replay adds a second revision.
@@ -188,12 +189,15 @@ export class LambdaWebFunctionRevisionProvider implements ResourceProvider {
       let leftBehindArn = createdArn;
       if (leftBehindArn) {
         try {
-          await this.delete(
-            logicalId,
-            leftBehindArn,
-            resourceType,
-            undefined,
-            context?.maskSecrets ? { maskSecrets: context.maskSecrets } : undefined
+          const revisionArn = leftBehindArn;
+          await continueAfterDeadline(() =>
+            this.delete(
+              logicalId,
+              revisionArn,
+              resourceType,
+              undefined,
+              context?.maskSecrets ? { maskSecrets: context.maskSecrets } : undefined
+            )
           );
           retractCreatedResource(logicalId, resourceType, leftBehindArn);
           leftBehindArn = undefined;

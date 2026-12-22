@@ -1,4 +1,7 @@
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
@@ -22,7 +25,7 @@ export async function pauseBeforeNextPoll(
   let remaining = Math.min(POLL_INTERVAL_MS, left);
   while (remaining > 0) {
     const step = Math.min(1_000, remaining);
-    await new Promise((resolve) => setTimeout(resolve, step));
+    await deadlineSleep(step);
     remaining -= step;
     if (watch.isInterrupted()) throw watch.onInterrupted();
   }

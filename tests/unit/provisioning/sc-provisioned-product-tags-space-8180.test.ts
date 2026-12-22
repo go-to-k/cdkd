@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vite-plus/test';
 import { ServiceCatalogClient } from '@aws-sdk/client-service-catalog';
-import { runUpdateSteps } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { runUpdateSteps } from '../../../src/provisioning/cloud-control/update-steps.js';
 import { SC_PROVISIONED_PRODUCT_TYPE } from '../../../src/provisioning/cloud-control/sc-provisioned-product-tags.js';
 import type { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 

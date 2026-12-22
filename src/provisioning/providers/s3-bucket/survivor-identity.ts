@@ -7,6 +7,7 @@ import {
 import type { SurvivorIdentityRead } from '../../../types/resource.js';
 import type { S3BucketProvider } from '../s3-bucket-provider.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 const UNKNOWN: SurvivorIdentityRead = { kind: 'unknown' };
 
@@ -30,7 +31,7 @@ export async function replacedSurvivorIdentity(
     for (let attempt = 0; attempt < BUCKET_LIST_IDENTITY_ATTEMPTS; attempt++) {
       if (attempt > 0) {
         if (Date.now() - started > BUCKET_LIST_IDENTITY_BUDGET_MS) break;
-        await new Promise((r) => setTimeout(r, BUCKET_LIST_IDENTITY_DELAY_MS));
+        await deadlineSleep(BUCKET_LIST_IDENTITY_DELAY_MS);
       }
       const listed = await this.listOwnedBucket(physicalId);
       if ('unknown' in listed) return UNKNOWN;

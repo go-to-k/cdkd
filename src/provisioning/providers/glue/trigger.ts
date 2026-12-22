@@ -52,6 +52,11 @@ import {
   withoutReadbackPlaceholders,
 } from './shared.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
+import {
+  rethrowIfDeadlineStopped,
+  runSwap,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { triggerReadResourceAbsence } from './absence.js';
 import { TRIGGER_KEYS } from './readback-keys.js';
 
@@ -214,16 +219,13 @@ export async function triggerUpdate(
   const markUnsettled = (key: string): void => context?.markUnsettled?.(key);
   try {
     // Glue requires a trigger to be deactivated before UpdateTrigger.
-    let restart = false;
+    let active = false;
     try {
       const cur = await this.getClient().send(new GetTriggerCommand({ Name: physicalId }));
-      if (cur.Trigger?.State === 'ACTIVATED') {
-        restart = true;
-        await this.getClient().send(new StopTriggerCommand({ Name: physicalId }));
-        // StopTrigger is async; UpdateTrigger fails until the trigger leaves ACTIVATED.
-        await this.waitForTriggerDeactivated(physicalId);
-      }
+      active = cur.Trigger?.State === 'ACTIVATED';
     } catch (err) {
+      // Nothing stopped yet: a deadline stop ends the update here.
+      rethrowIfDeadlineStopped(err);
       if (!(err instanceof EntityNotFoundException)) {
         log.debug(
           `GetTrigger pre-check failed for ${v(physicalId)}; continuing anyway: ${
@@ -257,37 +259,68 @@ export async function triggerUpdate(
         EventBatchingCondition: sent['EventBatchingCondition'] as EventBatchingCondition,
       }),
     };
-    // Not a `finally`: the update error must win over a re-activation error.
-    let updateError: unknown;
     for (const key of TRIGGER_UPDATE_KEYS) {
       if (JSON.stringify(properties[key]) !== JSON.stringify(previousProperties[key])) {
         markUnsettled(key);
       }
     }
-    try {
-      await this.getClient().send(
-        new UpdateTriggerCommand({ Name: physicalId, TriggerUpdate: update })
-      );
-    } catch (err) {
-      updateError = err;
+    const sendUpdate = (): Promise<unknown> =>
+      this.getClient().send(new UpdateTriggerCommand({ Name: physicalId, TriggerUpdate: update }));
+    if (!active) {
+      throwIfDeadlineExpired();
+      await sendUpdate();
+    } else {
+      // Glue requires the trigger be DEACTIVATED before UpdateTrigger, and a
+      // stopped trigger is started again whatever the update did
+      // (go-to-k/cdkd#8837: past the deadline too). StopTrigger is async:
+      // UpdateTrigger fails until it leaves ACTIVATED, and so does the
+      // StartTrigger restoring it, so both wait for that first. The update's
+      // own error wins over a failed re-activation, which is warned; a
+      // re-activation failing after a successful update surfaces (the trigger
+      // really is stuck deactivated then).
+      let restartSent = false;
+      // Seen DEACTIVATED: a failed UpdateTrigger leaves it so, with no re-read.
+      let settled = false;
+      await runSwap({
+        what: `Glue Trigger ${physicalId} update`,
+        first: async (accepted) => {
+          await this.getClient().send(new StopTriggerCommand({ Name: physicalId }));
+          accepted();
+        },
+        second: async () => {
+          if (!(await this.waitForTriggerDeactivated(physicalId))) {
+            throw new Error(
+              `the trigger did not settle to DEACTIVATED after StopTrigger, which UpdateTrigger needs`
+            );
+          }
+          settled = true;
+          await sendUpdate();
+          restartSent = true;
+          await this.getClient().send(new StartTriggerCommand({ Name: physicalId }));
+        },
+        recover: async () => {
+          if (restartSent) return;
+          try {
+            if (!settled && !(await this.waitForTriggerDeactivated(physicalId))) {
+              throw new Error('the trigger did not settle to DEACTIVATED');
+            }
+            await this.getClient().send(new StartTriggerCommand({ Name: physicalId }));
+          } catch (restartError) {
+            // Gone: nothing to re-activate; the update's own error says so.
+            if (restartError instanceof EntityNotFoundException) return;
+            const restartFailure = describeAwsFailure(restartError);
+            log.warn(
+              `Failed to re-activate Glue Trigger ${v(physicalId)} after a failed update: ${restartFailure.summary}`
+            );
+            if (restartFailure.redacted) {
+              log.debug(
+                `Failed to re-activate Glue Trigger ${v(physicalId)} after a failed update: ${restartFailure.detail}`
+              );
+            }
+          }
+        },
+      });
     }
-    if (restart) {
-      try {
-        await this.getClient().send(new StartTriggerCommand({ Name: physicalId }));
-      } catch (restartError) {
-        if (updateError === undefined) throw restartError;
-        const restartFailure = describeAwsFailure(restartError);
-        log.warn(
-          `Failed to re-activate Glue Trigger ${v(physicalId)} after a failed update: ${restartFailure.summary}`
-        );
-        if (restartFailure.redacted) {
-          log.debug(
-            `Failed to re-activate Glue Trigger ${v(physicalId)} after a failed update: ${restartFailure.detail}`
-          );
-        }
-      }
-    }
-    if (updateError !== undefined) throw updateError;
 
     await applyGlueTagDiff(
       this.getClient(),
@@ -354,20 +387,30 @@ export const TRIGGER_READBACK_PLACEHOLDERS: Readonly<Record<string, unknown>> = 
   EventBatchingCondition: {},
 };
 
+/**
+ * Poll GetTrigger until the trigger has settled out of the ACTIVATED state
+ * (StopTrigger is async): DEACTIVATED or CREATED (`true`). A trigger still
+ * ACTIVATING, DEACTIVATING or UPDATING keeps it polling, since both
+ * UpdateTrigger and StartTrigger fail on one (go-to-k/cdkd#8837). `false` once
+ * the attempt budget is exhausted: the delete then proceeds anyway, the update
+ * refuses. A trigger gone throws AWS's `EntityNotFoundException`, so a caller
+ * reports it as not found.
+ */
 export async function waitForTriggerDeactivated(
   this: GlueTriggerProvider,
   physicalId: string
-): Promise<void> {
+): Promise<boolean> {
   for (let attempt = 0; attempt < TRIGGER_DEACTIVATE_MAX_ATTEMPTS; attempt++) {
     try {
       const cur = await this.getClient().send(new GetTriggerCommand({ Name: physicalId }));
       const state = cur.Trigger?.State;
-      if (state !== 'ACTIVATED' && state !== 'ACTIVATING') return;
+      if (state === 'DEACTIVATED' || state === 'CREATED') return true;
     } catch (err) {
-      if (err instanceof EntityNotFoundException) return;
+      if (err instanceof EntityNotFoundException) throw err;
     }
     await sleep(TRIGGER_DEACTIVATE_POLL_INTERVAL_MS);
   }
+  return false;
 }
 
 export async function triggerDelete(

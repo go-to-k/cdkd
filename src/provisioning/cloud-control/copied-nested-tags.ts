@@ -15,6 +15,7 @@ import {
 } from '../providers/agentcore-runtime/create-tags.js';
 import { desiredRuntimeTags } from '../providers/agentcore-runtime/shared.js';
 import { maskCallerIdentity } from './caller-identity.js';
+import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
 
 /**
  * The Cloud Control-routed types whose CREATE leaves on the resource a tag
@@ -154,7 +155,9 @@ export async function failCopiedTagReconcile(
       `for it: cdkd left ${physicalId} in place. If this deploy created it, delete it with: ${deleteCommand}`;
   } else {
     try {
-      await this.delete(logicalId, physicalId, resourceType, undefined, { maskSecrets: mask });
+      await continueAfterDeadline(() =>
+        this.delete(logicalId, physicalId, resourceType, undefined, { maskSecrets: mask })
+      );
       this.logger.debug(safeMsg`Deleted ${physicalId} left by the failed create of ${logicalId}`);
       survivor = '';
     } catch (cleanupError) {

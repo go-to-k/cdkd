@@ -23,6 +23,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { readConfigString } from '../../config-shape.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
+import { runSwap } from '../../../deployment/resource-deadline.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { streamAttributes } from './attributes.js';
@@ -237,24 +238,58 @@ export async function update(
     const newKeyId = newIsKms ? (newEncryption!['KeyId'] as string | undefined) : undefined;
     if (oldIsKms !== newIsKms || (oldIsKms && newIsKms && oldKeyId !== newKeyId)) {
       markUnsettled('StreamEncryption');
-      if (oldIsKms) {
-        await this.getClient().send(
+      const stop = (): Promise<unknown> =>
+        this.getClient().send(
           new StopStreamEncryptionCommand({
             StreamName: physicalId,
             EncryptionType: 'KMS' as EncryptionType,
             KeyId: oldKeyId,
           })
         );
-        await this.waitForStreamActive(physicalId);
-      }
-      if (newIsKms) {
-        await this.getClient().send(
+      const start = (keyId: string | undefined): Promise<unknown> =>
+        this.getClient().send(
           new StartStreamEncryptionCommand({
             StreamName: physicalId,
             EncryptionType: 'KMS' as EncryptionType,
-            KeyId: newKeyId,
+            KeyId: keyId,
           })
         );
+      if (oldIsKms && newIsKms) {
+        // go-to-k/cdkd#8837: a key change stops the old key's encryption and
+        // starts the new one's; the stream is unencrypted in between, so the
+        // start always follows a stop that went out, and a new key Kinesis
+        // refuses gives the stream its old key back. The wait confirming the
+        // start is the swap's caller's.
+        await runSwap({
+          what: `Kinesis stream ${physicalId} encryption key change`,
+          first: async (accepted) => {
+            await stop();
+            accepted();
+          },
+          second: async () => {
+            await this.waitForStreamActive(physicalId);
+            await start(newKeyId);
+          },
+          recover: async () => {
+            try {
+              await this.waitForStreamActive(physicalId);
+              await start(oldKeyId);
+              warn(
+                `Kinesis stream ${physicalId}: the key change did not complete (starting encryption with the new key failed, or the deploy was interrupted before it); cdkd started it again with the old key`
+              );
+            } catch {
+              warn(
+                `Kinesis stream ${physicalId} is left UNENCRYPTED: the key change did not complete (starting encryption with the new key failed, or the deploy was interrupted before it), and starting it with the old key failed too; re-run the deploy`
+              );
+            }
+          },
+        });
+        await this.waitForStreamActive(physicalId);
+      } else if (oldIsKms) {
+        await stop();
+        await this.waitForStreamActive(physicalId);
+      } else {
+        await start(newKeyId);
         await this.waitForStreamActive(physicalId);
       }
     }

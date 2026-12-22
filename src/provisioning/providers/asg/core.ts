@@ -18,6 +18,7 @@ import {
   wrapMaskedAwsError,
 } from '../../../deployment/retryable-errors.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export function getClient(this: ASGProvider): AutoScalingClient {
   if (!this.asgClient) {
@@ -302,5 +303,5 @@ export function isNotFoundError(this: ASGProvider, error: unknown): boolean {
 }
 
 export function sleep(this: ASGProvider, ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }
