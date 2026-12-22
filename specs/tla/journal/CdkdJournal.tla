@@ -40,12 +40,12 @@
      Fail          execute.ts:497      a provider op fails
      FailSave      execute.ts:525-562  pre-rollback save of newResources
      FailJournal   execute/rollback-after-failure.ts:124-131 (--no-rollback) appends a segment
-                   (s3-state-backend/rollback-journal.ts:61-79)
+                   (s3-state-backend/rollback-journal.ts:68-86)
      FinalSave     deploy-flow.ts:582  success save; deploy-flow.ts:577 stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
-     Settle        deploy-flow/success-settle.ts:105 -> rollback/settle.ts:147
-                   deleteRollbackJournalBestEffort -> rollback-journal.ts:448
-                   + forgetRecordedCreateTokens (success-settle.ts:56)
+     Settle        deploy-flow/success-settle.ts:106 -> rollback/settle.ts:147
+                   deleteRollbackJournalBestEffort -> rollback-journal.ts:455
+                   + forgetRecordedCreateTokens (success-settle.ts:57)
      SettleDelFail rollback/settle.ts:214-231: DeleteObject failed -> markRollbackJournalSuperseded
                    (ids only read by prior-attempt-scope.ts:88 and plan/failed-ops.ts:298,
                     NOT by completed-op replay)                 -> constant DeleteMayFail
@@ -54,16 +54,16 @@
      RbAct         rollback-executor/plan/classify.ts:287-293 (CREATE: delete iff state record
                    has the op's physical id), :349-358 (in-place UPDATE: revert iff same id)
      RbSave        replay.ts:455-477 per-op state save
-     RbPop         replay.ts:676 -> deferred-readers.ts:209 popCarryingMoves -> rollback-journal.ts:264 popRollbackJournalSegment;
+     RbPop         replay.ts:676 -> deferred-readers.ts:209 popCarryingMoves -> rollback-journal.ts:271 popRollbackJournalSegment;
                    the last pop of a first deploy's journal: replay.ts:696 -> ledger-hold.ts:60 deleteState
-                   (ledger first, state-record.ts:612), guarded by constant LedgerGuard (#7704)
+                   (ledger first, state-record.ts:623), guarded by constant LedgerGuard (#7704)
      Crash         kill -9 / power loss: process memory lost, lock left (taken over later)
      Ds*           `cdkd destroy` (#7710), only under NextD (configs P5 / P5-prefix):
                    DsDel deletes a resource the record or the journal names (with its
                    incremental save); DsToken finds a create only the ledger names by its
                    token and deletes it (ledger-only-creates.ts:278, :306), guarded by
                    DestroyGuard; DsDeleteState is deleteState (ledger first,
-                   state-record.ts:612) once ledger-only-creates.ts:172 settled every such
+                   state-record.ts:623) once ledger-only-creates.ts:172 settled every such
                    create; DsKeep ends a destroy that keeps the record.
 
    Abstractions: a token change -- a replacement re-created under a new create token
@@ -88,7 +88,7 @@
         (two independent failures on one run).
      J2 Nested stacks: a child's success never stamps (journal-at-start.ts:104).
      J3 A no-change success, which stamps through its refresh save only when a
-        journal holds an unnamed segment (deploy-flow/no-change.ts:458): every
+        journal holds an unnamed segment (deploy-flow/no-change.ts:463): every
         modelled deploy changes at least one resource. *)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -220,7 +220,7 @@ FailSave ==       \* execute.ts:525-562
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FailJournal ==    \* rollback-after-failure.ts:127 -> rollback-journal.ts:61
+FailJournal ==    \* rollback-after-failure.ts:127 -> rollback-journal.ts:68
   /\ pc = "failJournal"
   /\ jr' = Append(jr, [ep |-> ep, ops |-> done, initial |-> isInit]) /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ledger, ep, todo, mem, done, unsaved, nextPid,
@@ -235,7 +235,7 @@ FinalSave ==      \* deploy-flow.ts:582; stamp: deploy-flow.ts:577
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend,
                  staleAct, popped, dupPop, atStart>>
 
-Settle ==         \* success-settle.ts:56 forgets only recorded ids; :74 -> settle.ts:147
+Settle ==         \* success-settle.ts:57 forgets only recorded ids; :74 -> settle.ts:147
   /\ pc = "settle"
   /\ jr' = <<>> /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
@@ -281,7 +281,7 @@ RbSave ==         \* replay.ts:455-477
   /\ UNCHANGED <<dsNamed, rec, isInit, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, Ghost, sup, atStart>>
 
-RbPop ==          \* replay.ts:676 -> deferred-readers.ts:209 -> rollback-journal.ts:264
+RbPop ==          \* replay.ts:676 -> deferred-readers.ts:209 -> rollback-journal.ts:271
   /\ pc = "rb" /\ rbPend = NoOp /\ rbLetGo = {} /\ rbOps = {}
   /\ LET seg == jr[Len(jr)] IN
      /\ dupPop' = (dupPop \/ seg.ep \in popped)
@@ -291,7 +291,7 @@ RbPop ==          \* replay.ts:676 -> deferred-readers.ts:209 -> rollback-journa
      THEN /\ pc' = "idle" /\ rbSeg' = 0 /\ rbOps' = {}
           \* replay.ts:696 -> ledger-hold.ts:60: the last segment was a first deploy's and no record
           \* is left -> deleteState, which deletes the ledger first
-          \* (state-record.ts:612); with LedgerGuard, not while the ledger names a
+          \* (state-record.ts:623); with LedgerGuard, not while the ledger names a
           \* create at all (the replay let go of every one it took back). One step: the record and ledger
           \* deletes are the replay's last writes.
           /\ IF /\ jr[1].initial
@@ -346,7 +346,7 @@ DsToken(r) ==     \* ledger-only-creates.ts:278 find by token, :306 delete
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, props, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-DsDeleteState ==  \* state-record.ts:612, the ledger first; one step with the record and journal
+DsDeleteState ==  \* state-record.ts:623, the ledger first; one step with the record and journal
   /\ pc = "ds"
   /\ \A p \in aws : ~RecOrJournal(p)
   /\ DestroyGuard => \A r \in Res : LedgerOnly(r) = {}   \* ledger-only-creates.ts:172

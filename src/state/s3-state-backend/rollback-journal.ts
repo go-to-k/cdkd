@@ -6,6 +6,10 @@
  */
 import { withSnapshotUnderDeclaredKeys } from '../../provisioning/readback-key-aliases.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
+import {
+  mayCarryCreateOnlyCredentialText,
+  noteCreateOnlyCredentials,
+} from '../../deployment/secret-redaction/create-only-credential-copies.js';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import {
   ROLLBACK_JOURNAL_VERSION,
@@ -44,6 +48,9 @@ export async function loadRollbackJournal(
     return null;
   }
   const journal = parseRollbackJournal(body, stackName);
+  // go-to-k/cdkd#8832: a legacy segment's plaintext credential is a needle
+  // for every later write of this run.
+  if (mayCarryCreateOnlyCredentialText(body)) noteCreateOnlyCredentials(journal);
   for (const segment of journal.segments) {
     for (const op of [...segment.operations, ...(segment.failedOperations ?? [])]) {
       if (op.previousState) op.previousState = withSnapshotUnderDeclaredKeys(op.previousState);

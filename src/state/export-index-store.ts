@@ -48,6 +48,7 @@ import {
   S3ServiceException,
 } from '@aws-sdk/client-s3';
 import { getLogger } from '../utils/logger.js';
+import { maskCreateOnlyCredentialText } from '../deployment/secret-redaction/create-only-credential-copies.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
 import { displayIdent, displayStackName } from '../utils/display-safe.js';
@@ -628,7 +629,8 @@ export class ExportIndexStore {
     expectedEtag: string | undefined
   ): Promise<string | undefined> {
     await this.ensureClientForBucket();
-    const body = JSON.stringify(next, null, 2);
+    // go-to-k/cdkd#8832: an index entry copied from a legacy plaintext output.
+    const body = maskCreateOnlyCredentialText(JSON.stringify(next, null, 2));
     const response = await this.s3Client.send(
       new PutObjectCommand({
         Bucket: this.bucket,

@@ -40,6 +40,14 @@ import {
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import type { CcRouteUnavailableReason } from './types.js';
 import { findStatefulTemplateReplacementRefusals } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
+import {
+  findCreateOnlyCredentialReads,
+  findMaskedCrossStackReads,
+  renderCreateOnlyCredentialReads,
+  renderCredentialIdentityReads,
+  renderMaskedCrossStackReads,
+} from '../../../deployment/create-only-credential-reads.js';
+import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
 
 /**
  * The reason a repaired `properties` map puts on the node's `blocking`
@@ -555,6 +563,15 @@ export async function deployRefusalWarnings(
     stackRegion: string;
     /** The `--replace-resource` targets, whose stateful refusal is previewed with their plan. */
     replaceResources?: ReadonlySet<string>;
+    /** The conditions this diff settled (go-to-k/cdkd#8832: an `Fn::If` follows its branch). */
+    knownConditions?: Readonly<Record<string, boolean>> | undefined;
+    /** The bound parameter values (an `Fn::GetAtt` attribute name given by a `Ref`). */
+    parameters?: Readonly<Record<string, unknown>> | undefined;
+    /**
+     * Resolves `node` through this diff's resolver with `reads` as its
+     * redacted-read bag, for the cross-stack preview (go-to-k/cdkd#8832).
+     */
+    resolveForRedactedReads?: (node: unknown, reads: RedactedAttributeRead[]) => Promise<unknown>;
   }
 ): Promise<string[]> {
   const reasons = await findUnwrittenCreateOnlyRefusals(
@@ -576,6 +593,55 @@ export async function deployRefusalWarnings(
     ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
   })) {
     reasons.push(`${STATEFUL_REFUSAL_LEAD_IN}\n${refusal}`);
+  }
+  // go-to-k/cdkd#8832: the deploy refuses this plan before any AWS write. The
+  // route is the record's and the template's, as the routing annotation reads
+  // it (`routes.ts`): `cdkd diff` takes no `--pin-cc-api`.
+  const credentialFindings = await findCreateOnlyCredentialReads({
+    changes,
+    resources: stateResources,
+    template: options.template,
+    conditions: options.knownConditions,
+    parameters: options.parameters,
+    routesToSdk: (logicalId) => {
+      const record = Object.hasOwn(stateResources, logicalId)
+        ? stateResources[logicalId]
+        : undefined;
+      const change = changes.get(logicalId);
+      return (
+        record !== undefined &&
+        change !== undefined &&
+        record.provisionedBy !== 'cc-api' &&
+        findActionableSdkUnwired(
+          change.resourceType,
+          change.desiredProperties ?? {},
+          EMPTY_ALLOW_SET,
+          record.properties
+        ).length === 0
+      );
+    },
+  });
+  if (credentialFindings.identity.length > 0) {
+    reasons.push(renderCredentialIdentityReads(credentialFindings.identity));
+  }
+  if (credentialFindings.unavailable.length > 0) {
+    reasons.push(renderCreateOnlyCredentialReads(credentialFindings.unavailable));
+  }
+  // Its cross-stack twin. A warning too: a producer this same `cdkd deploy`
+  // run deploys again supplies the value, which this preview cannot tell.
+  if (options.resolveForRedactedReads !== undefined) {
+    const crossStackReads = await findMaskedCrossStackReads({
+      changes,
+      template: options.template,
+      conditions: options.knownConditions,
+      resolve: options.resolveForRedactedReads,
+    });
+    if (crossStackReads.length > 0) {
+      reasons.push(
+        `cdkd deploy refuses this unless the same run creates the value again:\n` +
+          renderMaskedCrossStackReads(crossStackReads)
+      );
+    }
   }
   if (options.ccRouteUnavailableReason !== undefined) {
     reasons.push(

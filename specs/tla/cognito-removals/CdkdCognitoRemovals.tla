@@ -40,7 +40,7 @@
                   adding the factor, or the explicitly written value
                   (cc-cognito-removals.ts:38). A factor added by the
                   update remains an addition if replay copied it into
-                  the restored bag (replay-revert.ts:839, replay-failed.ts:809).
+                  the restored bag (replay-revert.ts:840, replay-failed.ts:808).
 
    ASSUMPTIONS: model an accepted patch and its immediate read-back. The
    single-update cases and the retained-verification sequence are separate

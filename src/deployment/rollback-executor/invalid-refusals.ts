@@ -23,6 +23,12 @@ interface StackRecord {
 const refused = new Map<string, StackRecord>();
 /** Per stack and region: the created resources kept only for those ops. */
 const keptForRefused = new Map<string, StackRecord>();
+/**
+ * go-to-k/cdkd#8832: per stack and region, the reverts refused because the
+ * reader may hold a credential the rollback discards (`unrestorable-credential.ts`):
+ * every re-run refuses the same way, as for an invalid request.
+ */
+const unrestorable = new Map<string, StackRecord>();
 interface CountRecord {
   readonly stackName: string;
   readonly region: string;
@@ -84,6 +90,23 @@ export function noteRevertError(
   error: unknown
 ): void {
   noteRevertFailure(stackName, region, logicalId, refusedAsInvalidRequest(error));
+}
+
+/** Record that `logicalId`'s revert was refused as an unrestorable credential (#8832). */
+export function noteUnrestorableCredential(
+  stackName: string,
+  region: string,
+  logicalId: string
+): void {
+  const ids = entry(unrestorable, stackName, region);
+  if (ids.has(logicalId)) return;
+  ids.add(logicalId);
+  countOf(stackName, region).noted++;
+}
+
+/** The ops of the stack whose revert was refused as an unrestorable credential. */
+export function revertsRefusedAsUnrestorable(stackName: string, region: string): readonly string[] {
+  return idsOf(unrestorable, stackName, region);
 }
 
 /** The ops of the stack whose revert AWS refused as invalid, in order. */
@@ -152,6 +175,7 @@ export function nestedRowsRefusedForGood(stackName: string, region: string): rea
 export function permanentRevertFailures(stackName: string, region: string): number {
   return (
     revertsRefusedAsInvalid(stackName, region).length +
+    revertsRefusedAsUnrestorable(stackName, region).length +
     keptForRefusedReaders(stackName, region).length +
     directChildren(stackName, region)
       .filter((r) => !r.clearable)
@@ -187,7 +211,7 @@ export function trackNestedRevert(
 
 /** Forget the stack's records, its nested children's too: each rollback run starts clean. */
 export function forgetRevertRefusals(stackName: string, region: string): void {
-  for (const map of [refused, keptForRefused, counts] as Array<
+  for (const map of [refused, keptForRefused, unrestorable, counts] as Array<
     Map<string, { readonly stackName: string; readonly region: string }>
   >) {
     for (const [key, r] of [...map]) {
@@ -216,14 +240,19 @@ export function refusedHolders(
   readonly refused: readonly string[];
   readonly nestedRows: readonly string[];
   readonly onlyRefused: boolean;
+  /** go-to-k/cdkd#8832: those refused as an unrestorable credential. */
+  readonly unrestorable: readonly string[];
 } {
   const refusedIds = new Set(revertsRefusedAsInvalid(stackName, region));
+  const unrestorableIds = new Set(revertsRefusedAsUnrestorable(stackName, region));
   const nestedIds = new Set(nestedRowsRefusedForGood(stackName, region));
   const ids = holders.filter((id) => refusedIds.has(id));
+  const credential = holders.filter((id) => unrestorableIds.has(id) && !refusedIds.has(id));
   const nestedRows = holders.filter((id) => nestedIds.has(id));
-  const onlyRefused = holders.length > 0 && ids.length + nestedRows.length === holders.length;
+  const onlyRefused =
+    holders.length > 0 && ids.length + credential.length + nestedRows.length === holders.length;
   if (onlyRefused) noteKeptForRefusedReaders(stackName, region, keptLogicalId);
-  return { refused: ids, nestedRows, onlyRefused };
+  return { refused: ids, nestedRows, onlyRefused, unrestorable: credential };
 }
 
 /**
@@ -239,15 +268,17 @@ export function refusedReadersWayOut(
   ctx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack'>,
   refusedIds: readonly string[],
   onlyRefused: boolean,
-  nestedRows: readonly string[] = []
+  nestedRows: readonly string[] = [],
+  unrestorableIds: readonly string[] = []
 ): string {
-  if (refusedIds.length === 0) return nestedRowsWayOut(nestedRows, onlyRefused);
+  const credential = unrestorableWayOut(unrestorableIds);
+  if (refusedIds.length === 0) return credential + nestedRowsWayOut(nestedRows, onlyRefused);
   const them = refusedIds.length === 1 ? 'it' : 'them';
   const head =
     safeMsg` AWS refused the revert of ${refusedIds.map(shownLogicalId).join(', ')} as an invalid request, ` +
     `which a re-run sends again${onlyRefused ? ', so re-running the rollback cannot delete it' : ''}: ` +
     safeMsg`fix forward with ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')}`;
-  const nested = nestedRowsWayOut(nestedRows, false);
+  const nested = credential + nestedRowsWayOut(nestedRows, false);
   if (ctx.nestedChildRevert === true) return `${head} of the top-level stack.${nested}`;
   return (
     `${head}, or leave ${them} as the deploy made ${them} with --orphan on ` +
@@ -267,4 +298,14 @@ function nestedRowsWayOut(nestedRows: readonly string[], onlyRefused: boolean): 
     `which a re-run sends again${onlyRefused ? ', so re-running the rollback cannot delete it' : ''}: ` +
     safeMsg`fix forward with ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} of the top-level stack.`
   );
+}
+
+/**
+ * go-to-k/cdkd#8832: the way out for readers refused as an unrestorable
+ * credential: their own refusal names the deploy forward, so this only says
+ * why a re-run cannot delete the copy they use.
+ */
+function unrestorableWayOut(ids: readonly string[]): string {
+  if (ids.length === 0) return '';
+  return safeMsg` ${ids.map(shownLogicalId).join(', ')} may hold a secret this copy minted and cdkd cannot restore the previous one, so a re-run keeps it too: fix forward with ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')}, which finishes the rotation.`;
 }

@@ -281,7 +281,7 @@ EngineFinish ==
   /\ exitKind' = "engine"
 
 
-\* SuccessTail: the success path past the DAG (execute.ts:713-756, the outputs resolved).
+\* SuccessTail: the success path past the DAG (execute.ts:714-757, the outputs resolved).
 \* GuardStateBehind (#7700's fix): with a record the last save left out, one
 \* more save of the live records runs while the flush is still registered;
 \* without it (main before #7700), takeOver unregisters the flush at once.

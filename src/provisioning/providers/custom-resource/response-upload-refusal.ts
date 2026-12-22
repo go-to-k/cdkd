@@ -13,7 +13,8 @@ export const RESPONSE_UPLOAD_REFUSAL_SIGNATURES: readonly ResponseUploadRefusalS
     channel: 'thrown',
     handlers:
       'aws-cdk-lib nodejs-entrypoint (CustomResourceProvider: Custom::VpcRestrictDefaultSG, ' +
-      'S3/ECR/Synthetics auto-delete, S3 object copy) and the custom-resources Provider framework',
+      'S3/ECR/Synthetics auto-delete, S3 object copy, S3 BucketDeployment TS handler) and the ' +
+      'custom-resources Provider framework',
   },
   {
     text: 'Server returned error 403:',

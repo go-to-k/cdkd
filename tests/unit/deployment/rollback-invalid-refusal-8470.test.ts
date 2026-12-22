@@ -324,7 +324,7 @@ describe('a created resource kept for a reader AWS refused as invalid (#8470)', 
     expect(refusedHolders('S', 'us-east-1', ['Tbl', 'Nested'], 'Key').onlyRefused).toBe(false);
     childRevert('S~Nested', 1, 'X');
     const h = refusedHolders('S', 'us-east-1', ['Tbl', 'Nested'], 'Key');
-    expect(h).toEqual({ refused: ['Tbl'], nestedRows: ['Nested'], onlyRefused: true });
+    expect(h).toEqual({ refused: ['Tbl'], nestedRows: ['Nested'], onlyRefused: true, unrestorable: [] });
     const text = refusedReadersWayOut({}, h.refused, h.onlyRefused, h.nestedRows);
     expect(text).toMatch(/AWS refused the revert of Tbl as an invalid request, which a re-run sends again, so re-running/);
     expect(text).toMatch(/ Inside nested stack Nested, AWS refused a revert as an invalid request, which a re-run sends again: fix forward/);

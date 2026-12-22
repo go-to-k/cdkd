@@ -13,7 +13,7 @@ changes into the run's `CrossStackPreview`, which every resolver reads before
 state (#6796).
 `diff-recursive.ts` re-exports the recursive helpers, which live in
 `diff-recursive/*.ts` (`computeStackDiff` in `compute-stack-diff.ts`,
-`buildDiffTree` in `build-tree.ts`, `loadStateOrEmpty` in `load-state.ts`).
+`buildDiffTree` in `build-tree.ts`, `loadStateOrEmpty` in `load-state.ts`, `producerStatesFrom` in `producer-states-from.ts`).
 `withReadOnceStateReads` (`read-once-backend.ts`, #7409) copies each read
 before repairs. `kept-old-copies.ts`: copies a deploy keeps (#8666). `preflight-refusals.ts`: the deploy's template pre-flight (`TEMPLATE_PREFLIGHT_STEPS`, one ordered list), a diff verdict per check id, run by `node-refusals.ts` only where the deploy runs that node's engine (#8796). `ownNameHolders`: a replacement asking for a name its state holds, a WARNING (#8751), never `blocking`: only the deploy reads whether the holder exists.
 `destructive` and `broadening` (`src/analyzer/security-diff.ts`) walk nested stacks. `src/cli/commands/allow-change.ts` loads rules,

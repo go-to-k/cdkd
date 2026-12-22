@@ -3,7 +3,9 @@
  * `NoReaderOnDeletedKeepable`, `NoNeedlessKeep`, go-to-k/cdkd#8469): a completed-op replay removes a copy
  * the failed deploy made (a created resource, a renamed replacement's new
  * copy, a re-adopt's new copy) that up to three readers were moved onto.
- * Each reader is reverted, fails its revert, or is named with `--orphan`.
+ * Each reader is reverted, fails its revert, or is named with `--orphan`;
+ * or (go-to-k/cdkd#8832, `RefuseUnrestorable`) holds a secret the copy
+ * minted, recorded only as `***`, which no revert can take back.
  * Whatever the mix, the copy is deleted exactly when no reader is left on
  * it: never under a reader `--orphan` left in place or one whose revert
  * failed, and never kept when every reader moved off.
@@ -38,7 +40,7 @@ const NEW = 'App-Target-gen2-0a1b2c3d4e5f';
 const DOC = { Version: '2012-10-17', Statement: [] };
 
 type Target = 'created' | 'reversal' | 'readopt' | 'unrecordable' | 'delete-first';
-type Fate = 'reverts' | 'fails' | 'orphan';
+type Fate = 'reverts' | 'fails' | 'orphan' | 'credential';
 interface Reader {
   readonly kind: 'update' | 'create';
   readonly fate: Fate;
@@ -67,6 +69,15 @@ function scenario(target: Target, readers: readonly Reader[]) {
         } as CompletedOperation),
   ];
   const state: Record<string, ResourceState> = { Target: rec(NEW, ROLE, { AssumeRolePolicyDocument: DOC }) };
+  // #8832: the copy is a create-only credential producer (an access key)
+  // whose secret a credential reader holds; only that type counts.
+  if (readers.some((r) => r.fate === 'credential')) {
+    state['Target'] = {
+      ...state['Target']!,
+      resourceType: 'AWS::IAM::AccessKey',
+      noEchoAttributeNames: ['SecretAccessKey'],
+    } as ResourceState;
+  }
   // `keepable = FALSE`: a NoEcho mask no superseded record can hold.
   if (target === 'unrecordable') state['Target'] = { ...state['Target']!, noEchoLeaves: [['Secret']] } as ResourceState;
   readers.forEach((r, i) => {
@@ -80,7 +91,13 @@ function scenario(target: Target, readers: readonly Reader[]) {
             resourceType: MANAGED,
             provisionedBy: 'sdk',
             physicalId: arn,
-            previousState: rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [OLD] }, ['Target']),
+            previousState:
+              r.fate === 'credential'
+                ? ({
+                    ...rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [OLD], Description: '***' }, ['Target']),
+                    noEchoLeaves: [['Description']],
+                  } as ResourceState)
+                : rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [OLD] }, ['Target']),
           } as CompletedOperation)
     );
     state[`R${i}`] = rec(arn, MANAGED, { PolicyDocument: DOC, Roles: [NEW] }, ['Target']);
@@ -105,6 +122,13 @@ async function run(target: Target, readers: readonly Reader[]) {
       }
       return { physicalId, wasReplaced: false };
     }),
+    // #8832: AWS answers a credential reader with the value the copy minted,
+    // which a revert would re-send as if it were the old one.
+    readCurrentState: vi.fn(async () => ({
+      PolicyDocument: DOC,
+      Roles: [NEW],
+      Description: 'value-minted-by-the-new-copy-8832',
+    })),
     delete: vi.fn(async (logicalId: string, physicalId: string) => {
       // A failing reader that is a CREATE is not reverted but deleted:
       // its delete fails, so it stays.
@@ -138,7 +162,7 @@ async function run(target: Target, readers: readonly Reader[]) {
 
 const readerArb = fc.record({
   kind: fc.constantFrom<'update' | 'create'>('update', 'create'),
-  fate: fc.constantFrom<Fate>('reverts', 'fails', 'orphan'),
+  fate: fc.constantFrom<Fate>('reverts', 'fails', 'orphan', 'credential'),
 });
 const caseArb = fc
   .record({
@@ -149,14 +173,18 @@ const caseArb = fc
   // read by updated resources (the shape a deploy produces).
   .map(({ target, readers }) =>
     target === 'created'
-      ? { target, readers }
+      ? { target, readers: readers.map((r) => (r.kind === 'create' && r.fate === 'credential' ? { ...r, fate: 'reverts' as const } : r)) }
       : {
           target,
           readers: readers.map((r) => ({
             kind: 'update' as const,
             // An unkeepable copy under a FAILED reader is outside the model's
             // NoReaderOnDeletedCopy (NoReaderOnDeletedKeepable covers keepable ones).
-            fate: (target === 'unrecordable' || target === 'delete-first') && r.fate === 'fails' ? 'reverts' : r.fate,
+            fate:
+              (target === 'unrecordable' || target === 'delete-first') &&
+              (r.fate === 'fails' || r.fate === 'credential')
+                ? 'reverts'
+                : r.fate,
           })),
         }
   );
