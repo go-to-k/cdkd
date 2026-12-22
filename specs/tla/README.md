@@ -2,7 +2,7 @@
 
 Models of the parts of cdkd where concurrency, crashes, interleavings or
 an operation order decide correctness, checked with TLC. Each model's header carries its code
-map (every action cites the `file:line` it models), its "Cited files" list and
+map (what each action models; code is cited as `file.ts#symbol`), its "Cited files" list and
 its modelling assumptions; this page is the index. How to work on the property
 tests, MBT and trace validation (files, harnesses, adding a test, running
 locally) is in [VERIFICATION.md](VERIFICATION.md).
@@ -92,7 +92,7 @@ the model changed so that an invariant that held on main no longer does.
 | `dag/S9` | `FlushRechecks = TRUE` (main: once its segment is written, the flush checks again and adds what settled meanwhile) | NoLostLearnedResource | holds (CI) — #7528 fixed |
 | `dag/S9-prefix` | as S9 with `FlushRechecks = FALSE` (main before #7539) | NoLostLearnedResource | **violated: #7528**, pre-fix witness |
 | `dag/S10` | `SuccessTail = TRUE` (the success path's end step by step: a re-save, the flush's takeOver, a final save that may fail, a force-quit between any two), `GuardStateBehind = TRUE` (main) | NoLostLearnedResource, SaveMonotone | holds (CI) — #7700 fixed |
-| `dag/S10w` | as S10 with `Window = TRUE` (awaits between a create's record and `completedOperations.push`, create.ts:347, :357): the MBT dag sample's second config | NoLostLearnedResource, SaveMonotone | holds (CI) |
+| `dag/S10w` | as S10 with `Window = TRUE` (awaits between a create's record and `completedOperations.push`, create.ts#provisionCreate): the MBT dag sample's second config | NoLostLearnedResource, SaveMonotone | holds (CI) |
 | `dag/S10-prefix` | as S10 with `GuardStateBehind = FALSE` (main before #7700: takeOver at once, so a failed final save or a force-quit after it left a record a failed per-resource save dropped recorded nowhere) | NoLostLearnedResource | **violated: #7700**, pre-fix witness |
 | `dag/S7` | `Reports = FALSE` (a provider that breaks the sink contract) | NoLostResource | violated: assumption config — shows the provider contract (A3) is load-bearing |
 | `traits/R` | every trait combination; `RepointReaders = TRUE` (main: the replay re-points readers, #7723); `RbDelBudget = 3` (main: `deleteWithRollbackRetry`); `PreFlight = TRUE` (main: `refuseCreateBeforeDelete` before every destroy-then-create delete); `PreFlightReads = TRUE` (main: `refuseCreateAfterReadsBeforeDelete` after it); `RetryConflict = TRUE` (main: the provider re-sends a delete refused for a sibling's in-flight delete); a call-free refusal only (`RefuseRead = FALSE`) | P1, P2, P3rb, P3destroy, P4, RefusedReplacementKeepsOld, ReaderOnLiveCopy | holds (CI) — #7532, #7619 / #7627, #7653, #7723 fixed |
@@ -376,7 +376,7 @@ tests and the check in `tla-models`, adding about 10 s.
 The first run corrected the model, not the code. CdkdJournal's `SaveState`
 wrote every op's record in one step (`st' = mem`). The per-resource save
 snapshots the records when it starts and lands later (`saveChain`,
-execute.ts:244-264), so an op that completed after the snapshot waits for the
+execute.ts#saveStateAfterResource), so an op that completed after the snapshot waits for the
 next save. `SaveState` now writes the ops completed up to some op `k` (each
 op carries its completion index `n`). The configs' verdicts are unchanged.
 
@@ -535,14 +535,14 @@ AWS tick, and a pre-flight that passes.
     refusal.
   - The sample is drawn from `dag/S10` (`Window = FALSE`) and `dag/S10w`
     (`Window = TRUE`). In S10w, every create's post-create window is the
-    harness's held `establishNoEchoEchoFidelity` (create.ts:347). A step that
+    harness's held `establishNoEchoEchoFidelity` (create.ts#provisionCreate). A step that
     completes the create releases that window, and a failure after its record
     rejects it.
   - Filters:
     - `same-turn` (code order): a dispatch or save start the code makes in the
       turn that enabled it.
     - `record-at-once` (code order, S10w): a returned create is recorded in
-      the same turn (create.ts:274-343).
+      the same turn (create.ts#provisionCreate).
     - `call-completes-at-once` (MODEL CONFIG, S10 only): completing in the
       call's turn is S10's `Window = FALSE`. The code's awaits there are
       S10w's.
@@ -613,4 +613,5 @@ any model cites (or a model) cannot merge until the `tla-sync` skill
 (`.claude/skills/tla-sync/SKILL.md`) reviews the change against the models and
 sets the marker. `.claude/hooks/tla-sync-gate.sh` enforces it;
 `tests/unit/scripts/tla-sync-scope.test.ts` keeps the gate's scope covering
-every cited file.
+every cited file, and each cited symbol present in a file its model lists. The
+models in that test's `LINE_CITED` still cite `file.ts:line`.

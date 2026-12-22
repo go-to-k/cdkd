@@ -18,21 +18,21 @@
      src/deployment/deploy-engine/execute/fallback-replaced-readers.ts
 
    Code map:
-     Lose        lost-children.ts:24: the fallback turns the child's
+     Lose        lost-children.ts#enqueueLostChildren: the fallback turns the child's
                  unchanged row into an UPDATE
-     ReChild     update-replace.ts:337: a child lost with its parent and not
+     ReChild     update-replace.ts#updateByReplacement: a child lost with its parent and not
                  planned as replaced, back under another id, is marked
-                 (`Mark`); provision-node.ts:440 then promotes its unchanged
+                 (`Mark`); provision-node.ts#provisionCreateUpdateNode then promotes its unchanged
                  readers, transitively, before any of them dispatches
-                 (fallback-replaced-readers.ts:29 skips a row already
+                 (fallback-replaced-readers.ts#enqueueReadersOfInPlaceReplacement skips a row already
                  updating, so no reader is promoted twice)
      Read(r)     a reader's own node: an UPDATE row re-resolves and writes
                  what it reads; an unchanged row writes nothing
 
    ASSUMPTIONS: one parent, one child, a chain of two readers (R2 reads R1);
    R2 reads the attribute of R1 that moves with R1's update, the only kind
-   of chained reader ReChild promotes (fallback-replaced-readers.ts:159);
-   the promotion runs before any reader dispatches (provision-node.ts:440
+   of chained reader ReChild promotes (fallback-replaced-readers.ts#promoteReadersOf);
+   the promotion runs before any reader dispatches (provision-node.ts#provisionCreateUpdateNode
    awaits it before the child's node completes); a reader's own template
    change makes its row an UPDATE from the plan. *)
 EXTENDS Naturals

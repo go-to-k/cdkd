@@ -166,7 +166,7 @@ AWS errors also gets an integ fixture on real AWS.
   entry says why it has none. The mapper and the fixture test fail on an
   unknown label: map it, never skip it.
 - **Filters**, in three kinds, each with its reason in `targets.rules`:
-  - **code order**: the code cannot take the behavior. Cite the file:line
+  - **code order**: the code cannot take the behavior. Cite `file.ts#symbol`
     (e.g. `same-turn`: the executor dispatches in the turn it frees a slot).
   - **harness limitation**: the real code can take it, the harness cannot. Allowed
     only with an issue that tracks lifting it (#7759 lifted the journal's).
@@ -235,7 +235,7 @@ To add a model (the journal is the worked example):
 | src area | Verification files |
 |---|---|
 | `src/deployment/deploy-engine/execute*`, `deploy-flow*`, `src/state/**` (journal, ledger, record) | `journal-crash-consistency-pbt`, `journal-mbt`, `journal-trace`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
-| `src/deployment/dag-executor.ts`, `src/deployment/deploy-engine/create.ts` and `execute/provision-node.ts` (`dag-mbt`'s S10w replays the post-create window, create.ts:347, :357) | `dag-executor-pbt`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
+| `src/deployment/dag-executor.ts`, `src/deployment/deploy-engine/create.ts` and `execute/provision-node.ts` (`dag-mbt`'s S10w replays the post-create window, create.ts#provisionCreate) | `dag-executor-pbt`, `deploy-engine-save-chain-pbt`, `dag-mbt` |
 | `src/deployment/rollback-executor/**`, `src/cli/commands/rollback/**` | `deploy-traits-pbt`, `traits-mbt`, `segments-mbt`, `rollback-replay-order-pbt`, `journal-mbt` |
 | `src/state/lock-manager*` | `lock-trace` (then `run.sh trace`) |
 | a provider's create / delete retry or refusal | `deploy-traits-pbt`, `traits-mbt` |
