@@ -543,6 +543,8 @@ export async function deregisterRemovedReplicaScalableTargets(
         }
         nextToken = res?.NextToken;
       } while (nextToken);
+      // The calls below take a Ctrl-C from before them for one of an earlier wait.
+      if (watch.isInterrupted()) throw watch.onInterrupted();
     } catch (err) {
       if (isInterruptedWaitError(err)) throw err;
       rethrowIfDeadlineStopped(err);

@@ -1201,6 +1201,20 @@ describe('a stop between the two writes of one target', () => {
     expect(attempted.get('Replicas.ScalableTargets.us-west-2.All')).toEqual(['-']);
   });
 
+  it('Ctrl-C during the last page of a listing removes nothing', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Write`, '3-6');
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    process.on('SIGINT', keep);
+    refuse = (call) => {
+      if (call === `DescribeScalableTargets ${WEST}`) process.emit('SIGINT');
+      return undefined;
+    };
+    await expect(update(template(), template(fixed(9)))).rejects.toThrow();
+    expect(sent.filter((call) => /^(Delete|Deregister)Scal/.test(call))).toEqual([]);
+    expect(aws.targets.has(`${WEST} table Write`)).toBe(true);
+  });
+
   it('a Ctrl-C from before the target keeps its two writes together', async () => {
     interruptWatchTestSeam.commandOwnsInterrupts = () => true;
     process.on('SIGINT', keep);

@@ -374,6 +374,10 @@ DENY_ROLE_CREATED=""
 for r in "${REGION}" "${REPLICA_REGION}"; do
   assert_target "Phase 7i: the refused deploy" "${REPLICATED}/index/gsi" "3 6" "${r}"
 done
+# A destroy finds the targets of an index the table still has without the record.
+INDEXES="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REGION}" \
+  --query 'length(Table.GlobalSecondaryIndexes || `[]`)' --output text)"
+[ "${INDEXES}" = "0" ] || { echo "FAIL: Phase 7i premise: ${REPLICATED} still has ${INDEXES} index(es)" >&2; exit 1; }
 
 echo "==> Phase 8: destroy"
 CDKD_TEST_UPDATE="${BASE_MODES},no-index" node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
