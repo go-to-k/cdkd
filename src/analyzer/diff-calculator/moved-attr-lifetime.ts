@@ -128,6 +128,7 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
   'AWS::EC2::GatewayRouteTableAssociation': {
     AssociationId: takenAway('ReplaceRouteTableAssociation ends the old association'),
   },
+  'AWS::EC2::TransitGatewayMeteringPolicy': { UpdateEffectiveAt: UPDATE_TIME },
   'AWS::EC2::VPCEndpoint': {
     NetworkInterfaceIds: takenAway('a removed subnet deletes its interface'),
     DnsEntries: takenAway('a removed subnet or DNS option drops its DNS names'),

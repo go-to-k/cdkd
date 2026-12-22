@@ -57,6 +57,7 @@
     "AWS::EC2::Subnet",
     "AWS::EC2::SubnetNetworkAclAssociation",
     "AWS::EC2::SubnetRouteTableAssociation",
+    "AWS::EC2::TransitGatewayMeteringPolicy",
     "AWS::EC2::VPC",
     "AWS::EC2::VPCEndpoint",
     "AWS::EC2::VPCGatewayAttachment",
@@ -4858,6 +4859,7 @@
         "ec2-instance-volume-attachment-drift",
         "ec2-route-targets",
         "ec2-subnet-dns64",
+        "ec2-transit-gateway-metering-policy",
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ec2-vpc-ipam",
@@ -5126,6 +5128,9 @@
         "ec2-subnet-dns64": [
           "l1",
           "literal"
+        ],
+        "ec2-transit-gateway-metering-policy": [
+          "l1"
         ],
         "ec2-vpc": [
           "l1",
@@ -5958,6 +5963,17 @@
       }
     },
     {
+      "resourceType": "AWS::EC2::TransitGatewayMeteringPolicy",
+      "integs": [
+        "ec2-transit-gateway-metering-policy"
+      ],
+      "signals": {
+        "ec2-transit-gateway-metering-policy": [
+          "l1"
+        ]
+      }
+    },
+    {
       "resourceType": "AWS::EC2::VPC",
       "integs": [
         "alb",
@@ -6023,6 +6039,7 @@
         "ec2-route-targets",
         "ec2-sg-ipv6-default-egress",
         "ec2-subnet-dns64",
+        "ec2-transit-gateway-metering-policy",
         "ec2-vpc",
         "ec2-vpc-endpoint",
         "ec2-vpc-ipam",
@@ -6325,6 +6342,9 @@
           "literal"
         ],
         "ec2-subnet-dns64": [
+          "l1"
+        ],
+        "ec2-transit-gateway-metering-policy": [
           "l1"
         ],
         "ec2-vpc": [
@@ -14247,6 +14267,7 @@
         "shared-stackname-multi-region",
         "sns-subscription-update",
         "ssm-generated-name-grant",
+        "ssm-typed-parameter-not-found",
         "stack-id-uuid",
         "stale-attribute-heal",
         "state-bucket-kms",
@@ -14757,6 +14778,10 @@
           "l1"
         ],
         "ssm-generated-name-grant": [
+          "l2",
+          "literal"
+        ],
+        "ssm-typed-parameter-not-found": [
           "l2",
           "literal"
         ],
@@ -15356,6 +15381,8 @@
     "AWS::EC2::SubnetCidrReservation",
     "AWS::EC2::TransitGateway",
     "AWS::EC2::TransitGatewayAttachment",
+    "AWS::EC2::TransitGatewayMeteringPolicyEntry",
+    "AWS::EC2::TransitGatewayVpcAttachment",
     "AWS::EC2::VPCCidrBlock",
     "AWS::EC2::VPCDHCPOptionsAssociation",
     "AWS::EC2::VPCPeeringConnection",

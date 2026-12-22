@@ -168,6 +168,10 @@ export const PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<string, stri
     '{"BlockPublicAccessStates":"object","Ipv6CidrBlocks":"array","PrivateDnsNameOptionsOnLaunch":"object","Tags":"array","Tags[]":"object"}',
   ],
   [
+    'AWS::EC2::TransitGatewayMeteringPolicy',
+    '{"MiddleboxAttachmentIds":"array","Tags":"array","Tags[]":"object"}',
+  ],
+  [
     'AWS::EC2::VPC',
     '{"CidrBlockAssociations":"array","Ipv6CidrBlocks":"array","Tags":"array","Tags[]":"object","VpcEncryptionControl":"object","VpcEncryptionControl.ResourceExclusions":"object","VpcEncryptionControl.ResourceExclusions.EgressOnlyInternetGateway":"object","VpcEncryptionControl.ResourceExclusions.ElasticFileSystem":"object","VpcEncryptionControl.ResourceExclusions.InternetGateway":"object","VpcEncryptionControl.ResourceExclusions.Lambda":"object","VpcEncryptionControl.ResourceExclusions.NatGateway":"object","VpcEncryptionControl.ResourceExclusions.VirtualPrivateGateway":"object","VpcEncryptionControl.ResourceExclusions.VpcLattice":"object","VpcEncryptionControl.ResourceExclusions.VpcPeering":"object"}',
   ],
@@ -2152,10 +2156,6 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   [
     'AWS::EC2::TransitGatewayConnectPeer',
     '{"ConnectPeerConfiguration":{"$":"object","BgpConfigurations":{"$":"array","[]":{"$":"object"}},"InsideCidrBlocks":{"$":"array"}},"Tags":{"$":"array","[]":{"$":"object"}}}',
-  ],
-  [
-    'AWS::EC2::TransitGatewayMeteringPolicy',
-    '{"MiddleboxAttachmentIds":{"$":"array"},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   [
     'AWS::EC2::TransitGatewayMulticastDomain',

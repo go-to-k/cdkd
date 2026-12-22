@@ -85,6 +85,15 @@ assert_refused() { # usage: assert_refused <phase> <mode> <expected line> <senti
     exit 1
   fi
   echo "    ${phase}: refused (rc=${rc}): ${expected}"
+  rc=0
+  CDKD_TEST_RULE="${mode}" node "${LOCAL_DIST}" diff "${STACK}" --recursive \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${LOG}" 2>&1 || rc=$?
+  if [ "${rc}" -ne 3 ] || ! grep -qF "${expected}" "${LOG}"; then
+    cat "${LOG}" >&2
+    echo "FAIL: ${phase}: cdkd diff exited ${rc}, not 3 saying '${expected}' (#8903)" >&2
+    exit 1
+  fi
+  echo "    ${phase}: cdkd diff exits 3 with the same reason"
 }
 
 echo "==> Phase 1: a failing top-level rule refuses a fresh deploy"
@@ -108,6 +117,9 @@ CHILD2="$(param_value "${CHILD}")"
 [ "${TOP2}" = "dev" ] || { echo "FAIL: Phase 2: expected ${TOP}=dev, got '${TOP2}'" >&2; exit 1; }
 [ "${CHILD2}" = "ok" ] || { echo "FAIL: Phase 2: expected ${CHILD}=ok, got '${CHILD2}'" >&2; exit 1; }
 echo "    ${TOP}=${TOP2} ${CHILD}=${CHILD2}"
+
+node "${LOCAL_DIST}" diff "${STACK}" --recursive --fail --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    cdkd diff is clean while every rule holds"
 
 echo "==> Phase 3: a failing rule in the nested child refuses the update"
 assert_refused "Phase 3" nested 'Rule ChildGuard: assertion error: Child stage must not be blocked' "${RULE_SENTINEL}"

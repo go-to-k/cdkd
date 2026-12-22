@@ -698,7 +698,7 @@ cc-api AWS::EC2::TransitGatewayAttachment Options SubnetIds TransitGatewayId Vpc
 cc-api AWS::EC2::TransitGatewayAttachmentNatConfiguration NatGatewayRules NatGatewaySupport NatSystemRouteSupport TransitGatewayAttachmentId
 cc-api AWS::EC2::TransitGatewayConnect Options TransportTransitGatewayAttachmentId
 cc-api AWS::EC2::TransitGatewayConnectPeer ConnectPeerConfiguration TransitGatewayAttachmentId
-cc-api AWS::EC2::TransitGatewayMeteringPolicy MiddleboxAttachmentIds Tags TransitGatewayId
+cc-api AWS::EC2::TransitGatewayMeteringPolicy MiddleboxAttachmentIds TransitGatewayId
 cc-api AWS::EC2::TransitGatewayMeteringPolicyEntry DestinationCidrBlock DestinationPortRange DestinationTransitGatewayAttachmentId DestinationTransitGatewayAttachmentType MeteredAccount PolicyRuleNumber Protocol SourceCidrBlock SourcePortRange SourceTransitGatewayAttachmentId SourceTransitGatewayAttachmentType TransitGatewayMeteringPolicyId
 cc-api AWS::EC2::TransitGatewayMulticastDomain Options TransitGatewayId
 cc-api AWS::EC2::TransitGatewayMulticastDomainAssociation SubnetId TransitGatewayAttachmentId TransitGatewayMulticastDomainId

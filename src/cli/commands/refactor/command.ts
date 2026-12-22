@@ -1,3 +1,4 @@
+import { otherStacksMayWriteSsm } from '../diff-recursive/run-written-ssm.js';
 import { readFileSync } from 'node:fs';
 import type { NoEchoMacCache } from '../diff-recursive/noecho-macs.js';
 import type { MacWriteOnlyLookups } from '../../../deployment/deploy-engine/update/noecho-macs.js';
@@ -292,6 +293,7 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
     const plans: StackRefactorPlan[] = [];
     const planStacks = new Map<StackRefactorPlan, StackInfo>();
     const noEchoMacCache: NoEchoMacCache = new Map();
+    const mayWriteSsmBefore = otherStacksMayWriteSsm(targetStacks, allStacks);
     const macWriteOnlyLookups: MacWriteOnlyLookups = new Map();
     for (const stackInfo of targetStacks) {
       const stackRegion = await regionForStack(stackInfo.stackName, stackInfo.region);
@@ -334,6 +336,7 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
             producerLookup,
             ...(stackInfo.account && { consumerAccount: stackInfo.account }),
             noEchoMacCache,
+            mayWriteSsm: mayWriteSsmBefore(stackInfo),
             macWriteOnlyLookups,
             readLiveDbInstanceZone: (id) => readDbInstanceAvailabilityZone(id, stackRegion),
             refusalRecovery: recovery,

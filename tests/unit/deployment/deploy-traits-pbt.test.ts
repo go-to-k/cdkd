@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import { ConflictException } from '@aws-sdk/client-bedrock-agentcore-control';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { isInterruptWatchSigintListener } from '../../../src/provisioning/interrupt-watch.js';
 import {
   isRetryableTransientError,
   retryClassificationText,
@@ -304,7 +305,9 @@ describe('cdkd under AWS timing traits (specs/tla/traits/CdkdTraits.tla)', () =>
     world.aws.onUpdate = () => {
       world.aws.onUpdate = undefined;
       // `cdkd rollback`'s own SIGINT handler is the last one registered.
-      (process.listeners('SIGINT').at(-1) as () => void)();
+      (
+            process.listeners('SIGINT').filter((l) => !isInterruptWatchSigintListener(l)).at(-1) as () => void
+          )();
     };
     try {
       await runCommands(world, { ...sc, cmds: [{ kind: 'rollback' }] }, immediate);
@@ -668,7 +671,9 @@ describe('traits property: minimised shapes', () => {
       world.aws.onUpdate = () => {
         if (++n === k) {
           world.aws.onUpdate = undefined;
-          (process.listeners('SIGINT').at(-1) as () => void)();
+          (
+            process.listeners('SIGINT').filter((l) => !isInterruptWatchSigintListener(l)).at(-1) as () => void
+          )();
         }
       };
       try {

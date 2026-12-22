@@ -24,13 +24,19 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 
 cd "$(dirname "$0")"
+. ../s3-versions.sh
 
 STACK="CdkdSsmTypedParameterNotFoundExample"
 REGION="${AWS_REGION:-us-east-1}"
+WRITER="CdkdSsmTypedParameterNotFoundWriter"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+WRITER_STATE_KEY="cdkd/${WRITER}/${REGION}/state.json"
+WRITER_STATE_PREFIX="$(s3_stack_prefix "${WRITER}" "${REGION}")"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 # Must match PARAMETER_PATH in lib/ssm-typed-parameter-not-found-stack.ts.
 PARAM_PATH="/cdkd-integ-6380/topic-display-name"
 PARAM_VALUE="cdkd-6380-display-name"
+DYNAMIC_PATH="/cdkd-integ-8904/missing"
 DEPLOY_LOG=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -45,7 +51,9 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -x "${LOCAL_DIST}" ]; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+    for s in "${STACK}" "${WRITER}"; do
+      node "${LOCAL_DIST}" state destroy "${s}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+    done
   fi
   case "${STACK}" in
     CdkdSsmTypedParameterNotFound?*)
@@ -59,6 +67,10 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/${WRITER_STATE_KEY}" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${WRITER}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX:-}" noncurrent || true
   fi
   if [ -n "${DEPLOY_LOG:-}" ]; then
     rm -f "${DEPLOY_LOG}"
@@ -126,6 +138,41 @@ if [ -n "${TOPICS}" ]; then
 fi
 echo "    OK: nothing was created and no state was written"
 
+assert_diff_blocks() { # usage: assert_diff_blocks <phase>
+  local rc=0 out
+  out="$(node "${LOCAL_DIST}" diff "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || rc=$?
+  if [ "${rc}" -ne 3 ] || ! grep -qF "SSM parameter ${PARAM_PATH} (the value of template parameter " <<<"${out}"; then
+    echo "${out}" >&2
+    echo "FAIL: $1: cdkd diff exited ${rc}, not 3 naming ${PARAM_PATH}, although cdkd deploy refuses (#8903)" >&2
+    exit 1
+  fi
+  echo "    OK: $1: cdkd diff exits 3 naming ${PARAM_PATH}"
+}
+
+echo "==> Phase 1b: cdkd diff blocks on what the deploy just refused"
+assert_diff_blocks "Phase 1b (never deployed)"
+
+echo "==> Phase 1c: a stack the same run deploys first writes ${PARAM_PATH}: diff warns, deploy succeeds"
+RC=0
+CDKD_TEST_WRITER=true node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DEPLOY_LOG}" 2>&1 || RC=$?
+if [ "${RC}" -ne 0 ] || ! grep -qF "writes it first: SSM parameter ${PARAM_PATH} " "${DEPLOY_LOG}"; then
+  cat "${DEPLOY_LOG}" >&2
+  echo "FAIL: Phase 1c: cdkd diff exited ${RC}, not 0 with a warning naming ${PARAM_PATH} (#8903)" >&2
+  exit 1
+fi
+CDKD_TEST_WRITER=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+echo "    OK: cdkd diff exits 0 with a warning, and the deploy it previews succeeds"
+for s in "${STACK}" "${WRITER}"; do
+  CDKD_TEST_WRITER=true node "${LOCAL_DIST}" destroy "${s}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+done
+assert_gone "Phase 1c: ${WRITER_STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${WRITER_STATE_KEY}"
+assert_gone "Phase 1c: ${STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+assert_gone "Phase 1c: ${PARAM_PATH} still exists" aws ssm get-parameter --name "${PARAM_PATH}" --region "${REGION}"
+
 echo "==> Phase 2: create ${PARAM_PATH} and deploy"
 aws ssm put-parameter --name "${PARAM_PATH}" --value "${PARAM_VALUE}" --type String \
   --region "${REGION}" >/dev/null
@@ -144,6 +191,33 @@ if [ "${DISPLAY_NAME}" != "${PARAM_VALUE}" ]; then
 fi
 echo "    OK: the topic's DisplayName is ${PARAM_VALUE}"
 
+echo "==> Phase 2b: cdkd diff is clean while ${PARAM_PATH} exists, and blocks once it is gone"
+node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
+aws ssm delete-parameter --name "${PARAM_PATH}" --region "${REGION}" >/dev/null
+assert_gone "Phase 2b: ${PARAM_PATH} still exists" aws ssm get-parameter --name "${PARAM_PATH}" --region "${REGION}"
+assert_diff_blocks "Phase 2b (deployed)"
+aws ssm put-parameter --name "${PARAM_PATH}" --value "${PARAM_VALUE}" --type String \
+  --region "${REGION}" >/dev/null
+
+echo "==> Phase 2c: a missing {{resolve:...}} reference fails the deploy, naming itself (#8904)"
+for MODE in ssm secretsmanager; do
+  RC=0
+  CDKD_TEST_REFERENCE="${MODE}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_LOG}" 2>&1 || RC=$?
+  if [ "${RC}" -eq 0 ]; then
+    cat "${DEPLOY_LOG}" >&2
+    echo "FAIL: ${MODE}: the deploy succeeded with ${DYNAMIC_PATH} absent" >&2
+    exit 1
+  fi
+  if ! grep -qF "'${DYNAMIC_PATH}'" "${DEPLOY_LOG}" || ! grep -qF "missing in region ${REGION}" "${DEPLOY_LOG}" ||
+    grep -q 'UnknownError' "${DEPLOY_LOG}"; then
+    cat "${DEPLOY_LOG}" >&2
+    echo "FAIL: ${MODE}: the failure does not name ${DYNAMIC_PATH} and ${REGION} (#8904)" >&2
+    exit 1
+  fi
+  echo "    OK: ${MODE}: the failure names ${DYNAMIC_PATH} and ${REGION}"
+done
+
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -157,4 +231,9 @@ aws ssm delete-parameter --name "${PARAM_PATH}" --region "${REGION}" >/dev/null
 assert_gone "${PARAM_PATH} still exists after the run" aws ssm get-parameter --name "${PARAM_PATH}" --region "${REGION}"
 echo "    OK: ${PARAM_PATH} deleted"
 
-echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380), all phases passed"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "ssm-typed-parameter-not-found state teardown"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" "ssm-typed-parameter-not-found writer state teardown"
+
+echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903); a missing dynamic reference names itself (#8904), all phases passed"

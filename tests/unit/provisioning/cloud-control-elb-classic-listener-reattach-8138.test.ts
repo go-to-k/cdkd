@@ -66,6 +66,7 @@ const ST_ATTR = { ...V1, Policies: [ssl('A'), stl('90')] };
 let order: string[];
 let patchSent: unknown;
 let updated: boolean;
+let listener443: string[];
 
 function serve(): void {
   mockCcSend.mockImplementation(async (command: { constructor: { name: string }; input: { PatchDocument?: string } }) => {
@@ -111,7 +112,7 @@ function serve(): void {
               BackendServerDescriptions: [],
               ListenerDescriptions: [
                 { Listener: { LoadBalancerPort: 80 }, PolicyNames: updated ? [] : ['stl'] },
-                { Listener: { LoadBalancerPort: 443 }, PolicyNames: ['ssl'] },
+                { Listener: { LoadBalancerPort: 443 }, PolicyNames: listener443 },
               ],
               Policies: { LBCookieStickinessPolicies: [{ PolicyName: 'stl' }], OtherPolicies: ['ssl', DEFAULT_RM.PolicyName] },
             },
@@ -134,6 +135,7 @@ describe('CloudControlProvider.update on a Classic ELB listing its policies (go-
     order = [];
     patchSent = undefined;
     updated = false;
+    listener443 = ['ssl'];
     mockCcSend.mockReset();
     mockCfnSend.mockReset();
     clearCreateOnlyPropertiesCache();
@@ -161,6 +163,43 @@ describe('CloudControlProvider.update on a Classic ELB listing its policies (go-
     expect(ST_ATTR.Policies).toHaveLength(2);
   });
 
+  it('keeps the default SSL policy in the patch only when the previous Policies is the read-back', async () => {
+    const readBack = {
+      ...V1,
+      Policies: [{ ...ssl('A'), LoadBalancerPorts: [], InstancePorts: [] }, DEFAULT_RM],
+    };
+    const sentPolicies = (): string[] =>
+      (
+        (patchSent as { path: string; value?: { PolicyName: string }[] }[]).find(
+          (op) => op.path === '/Policies'
+        )?.value ?? []
+      ).map((entry) => entry.PolicyName);
+    await provider().update('Lb', LB, T, ST_ATTR, readBack);
+    expect(sentPolicies()).not.toContain(DEFAULT_RM.PolicyName);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const p = provider();
+      vi.spyOn(p, 'sleep').mockImplementation(async (ms: number) => {
+        vi.setSystemTime(Date.now() + ms);
+      });
+      await p
+        .update('Lb', LB, T, ST_ATTR, readBack, {
+          unsettledProperties: new Set(['Policies']),
+        } as never)
+        .catch(() => undefined);
+      expect(sentPolicies()).toContain(DEFAULT_RM.PolicyName);
+      await p
+        .update('Lb', LB, T, ST_ATTR, readBack, {
+          unsettledProperties: new Set(['Policies']),
+          unsettledRecordedValues: { Policies: [ssl('A'), DEFAULT_RM] },
+        } as never)
+        .catch(() => undefined);
+      expect(sentPolicies()).not.toContain(DEFAULT_RM.PolicyName);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a failed update re-attaches nothing', async () => {
     mockCcSend.mockImplementation(async (command: { constructor: { name: string } }) => {
       const name = command.constructor.name;
@@ -180,5 +219,39 @@ describe('CloudControlProvider.update on a Classic ELB listing its policies (go-
     const send = order.indexOf('cc:UpdateResourceCommand');
     expect(send).toBeGreaterThan(-1);
     expect(order.slice(send).filter((c) => c.startsWith('elb:Set'))).toEqual([]);
+  });
+});
+
+describe('CloudControlProvider.update on a drift revert of a Classic ELB', () => {
+  beforeEach(() => {
+    order = [];
+    patchSent = undefined;
+    updated = false;
+    listener443 = ['ssl', DEFAULT_RM.PolicyName];
+    mockCcSend.mockReset();
+    mockCfnSend.mockReset();
+    clearCreateOnlyPropertiesCache();
+    serve();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('never detaches the default SSL policy its read-back previous side lists', async () => {
+    const readBack = {
+      ...V1,
+      Policies: [{ ...ssl('A'), LoadBalancerPorts: [], InstancePorts: [] }, DEFAULT_RM],
+    };
+    await provider()
+      .update('Lb', LB, T, ST_ATTR, readBack, { desiredFromAwsReadback: true } as never)
+      .catch(() => undefined);
+    const detached443 = order.filter(
+      (c) =>
+        c.startsWith('elb:SetLoadBalancerPoliciesOfListenerCommand') &&
+        c.includes('"LoadBalancerPort":443') &&
+        !c.includes(DEFAULT_RM.PolicyName)
+    );
+    expect(order.some((c) => c.startsWith('elb:DescribeLoadBalancersCommand'))).toBe(true);
+    expect(detached443).toEqual([]);
   });
 });

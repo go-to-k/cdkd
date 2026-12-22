@@ -131,6 +131,7 @@ import { createDestroyCommand } from '../../../src/cli/commands/destroy.js';
 import { resolveApp } from '../../../src/cli/config-loader.js';
 import { stageLoadError } from '../../../src/synthesis/failed-stages.js';
 import { TemplateNoEchoReresolver } from '../../../src/deployment/noecho-delete-reresolution.js';
+import { isInterruptWatchSigintListener } from '../../../src/provisioning/interrupt-watch.js';
 
 function makeStackState(stackName: string, region = 'us-east-1'): StackState {
   return {
@@ -925,7 +926,8 @@ describe('cdkd destroy: terminationProtection guard', () => {
   /** What of the command's teardown had already run when a deferred release ran (go-to-k/cdkd#4705 Y-1). */
   async function trackTeardown() {
     const { AwsClients } = await import('../../../src/utils/aws-clients.ts');
-    const sigint0 = process.listenerCount('SIGINT');
+    const ownSigint = () => process.listeners('SIGINT').filter((l) => !isInterruptWatchSigintListener(l)).length;
+    const sigint0 = ownSigint();
     const sigterm0 = process.listenerCount('SIGTERM');
     const snaps: Array<{ destroyClient: number; awsDestroy: number; sigintArmed: boolean; sigtermArmed: boolean }> = [];
     return Object.assign(snaps, {
@@ -938,7 +940,7 @@ describe('cdkd destroy: terminationProtection guard', () => {
         snaps.push({
           destroyClient: backend.destroyClient.mock.calls.length,
           awsDestroy,
-          sigintArmed: process.listenerCount('SIGINT') > sigint0,
+          sigintArmed: ownSigint() > sigint0,
           sigtermArmed: process.listenerCount('SIGTERM') > sigterm0,
         });
       },
