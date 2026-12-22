@@ -1,0 +1,119 @@
+/**
+ * The per-region record of a `cdkd gc` / `cdkd bootstrap --destroy` deletion window in the state
+ * bucket. A deploy that reused an asset it did not upload reads it after taking its stack lock.
+ */
+import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { canonicalizeRegion } from '../utils/aws-partition.js';
+import type { S3StateBackend } from './s3-state-backend.js';
+import { isConditionFailure, isNoSuchKey } from './s3-state-backend/shared.js';
+
+/** Outside every state prefix; `listTopLevelPrefixes` skips it. */
+export const GC_MARKER_ROOT = '_cdkd-gc';
+
+/** A `running` marker whose heartbeat is older than this belongs to a run that died. */
+export const GC_MARKER_TTL_MS = 5 * 60 * 1000;
+
+/** Well under the TTL, so a live run never looks dead to a reader with a skewed clock. */
+export const GC_HEARTBEAT_INTERVAL_MS = 60 * 1000;
+
+export type GcMarkerState = 'running' | 'done';
+
+export interface GcMarkerFields {
+  state: GcMarkerState;
+  runId: string;
+  /** Epoch ms on the writer's clock. */
+  heartbeatMs: number;
+}
+
+export interface GcMarker extends GcMarkerFields {
+  etag: string;
+  /** Epoch ms on S3's clock. */
+  lastModifiedMs: number;
+}
+
+export type GcMarkerBackend = Pick<
+  S3StateBackend,
+  'ensureClientForBucket' | 'ownerParam' | 's3Client' | 'config'
+>;
+
+const META_STATE = 'cdkd-gc-state';
+const META_RUN_ID = 'cdkd-gc-run-id';
+const META_HEARTBEAT = 'cdkd-gc-heartbeat';
+
+export function gcMarkerKey(region: string): string {
+  return `${GC_MARKER_ROOT}/${canonicalizeRegion(region)}.json`;
+}
+
+export function isFreshRunning(marker: GcMarker | null, nowMs: number): boolean {
+  return marker?.state === 'running' && nowMs - marker.heartbeatMs < GC_MARKER_TTL_MS;
+}
+
+/**
+ * HEAD only: the fields live in metadata. A marker whose metadata is not a well-formed `running`
+ * reads as `done`, which every reader treats as "a window may have closed at LastModified".
+ */
+export async function readGcMarker(
+  backend: GcMarkerBackend,
+  region: string
+): Promise<GcMarker | null> {
+  await backend.ensureClientForBucket();
+  let response;
+  try {
+    response = await backend.s3Client.send(
+      new HeadObjectCommand({
+        Bucket: backend.config.bucket,
+        ...(await backend.ownerParam()),
+        Key: gcMarkerKey(region),
+      })
+    );
+  } catch (error) {
+    const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    if (isNoSuchKey(error) || (error as { name?: string }).name === 'NotFound' || status === 404) {
+      return null;
+    }
+    throw error;
+  }
+  const meta = response.Metadata ?? {};
+  const heartbeatMs = Number(meta[META_HEARTBEAT]);
+  const lastModifiedMs = response.LastModified?.getTime() ?? Date.now();
+  const running = meta[META_STATE] === 'running' && Number.isFinite(heartbeatMs);
+  return {
+    state: running ? 'running' : 'done',
+    runId: meta[META_RUN_ID] ?? '',
+    heartbeatMs: Number.isFinite(heartbeatMs) ? heartbeatMs : lastModifiedMs,
+    etag: response.ETag ?? '',
+    lastModifiedMs,
+  };
+}
+
+/** `'conflict'` when the condition failed: another run wrote the marker since `etag` was read. */
+export async function writeGcMarker(
+  backend: GcMarkerBackend,
+  region: string,
+  fields: GcMarkerFields,
+  etag: string | null
+): Promise<{ etag: string } | 'conflict'> {
+  await backend.ensureClientForBucket();
+  const body = JSON.stringify(fields);
+  try {
+    const response = await backend.s3Client.send(
+      new PutObjectCommand({
+        Bucket: backend.config.bucket,
+        ...(await backend.ownerParam()),
+        Key: gcMarkerKey(region),
+        Body: body,
+        ContentType: 'application/json',
+        Metadata: {
+          [META_STATE]: fields.state,
+          [META_RUN_ID]: fields.runId,
+          [META_HEARTBEAT]: String(fields.heartbeatMs),
+        },
+        ...(etag === null ? { IfNoneMatch: '*' } : { IfMatch: etag }),
+      })
+    );
+    return { etag: response.ETag ?? '' };
+  } catch (error) {
+    if (isConditionFailure(error)) return 'conflict';
+    throw error;
+  }
+}

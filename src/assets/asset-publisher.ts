@@ -19,6 +19,10 @@ import { AssetError } from '../utils/error-handler.js';
 import { imageDestinationKey } from './legacy-synthesizer-assets.js';
 import { stringifyValue } from '../utils/stringify.js';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
+import type { ReusedAssetLedger } from './reused-assets.js';
+
+type ReusedFile = { bucket: string; key: string; region: string };
+type ReusedImage = { repositoryName: string; imageTag: string; region: string };
 
 export interface FileAssetNodeData {
   kind: 'file';
@@ -28,6 +32,7 @@ export interface FileAssetNodeData {
   assetOutdir: string;
   accountId: string;
   region: string;
+  reuse?: ReusedAssetLedger;
 }
 
 export interface DockerBuildNodeData {
@@ -46,6 +51,7 @@ export interface DockerPublishNodeData {
   region: string;
   localTag: string;
   ensureRepository?: true;
+  reuse?: ReusedAssetLedger;
 }
 
 export type AssetNodeData = FileAssetNodeData | DockerBuildNodeData | DockerPublishNodeData;
@@ -79,6 +85,7 @@ export class AssetPublisher {
       nodePrefix?: string;
       redirect?: AssetRedirectMap;
       assetOutdir?: string;
+      reuse?: ReusedAssetLedger;
     }
   ): string[] {
     const content = readFileSync(manifestPath, 'utf-8');
@@ -102,6 +109,7 @@ export class AssetPublisher {
       bucketsChosenByCdkd?: boolean;
       recognizedImageDestinations?: ReadonlySet<string>;
       repositoriesToEnsure?: ReadonlySet<string>;
+      reuse?: ReusedAssetLedger;
     }
   ): string[] {
     const cdkOutputDir = options.cdkOutputDir;
@@ -144,6 +152,7 @@ export class AssetPublisher {
           assetOutdir,
           accountId: options.accountId,
           region: options.region,
+          ...(options.reuse && { reuse: options.reuse }),
         } satisfies FileAssetNodeData,
       });
       nodeIds.push(nodeId);
@@ -200,6 +209,7 @@ export class AssetPublisher {
           ...(Object.values(asset.destinations).some((d) =>
             options.repositoriesToEnsure?.has(d.repositoryName)
           ) && { ensureRepository: true as const }),
+          ...(options.reuse && { reuse: options.reuse }),
         } satisfies DockerPublishNodeData,
       });
 
@@ -217,13 +227,15 @@ export class AssetPublisher {
     const data = node.data as AssetNodeData;
 
     if (data.kind === 'file') {
+      const reuse = data.reuse;
       await this.filePublisher.publish(
         data.hash,
         data.asset,
         data.cdkOutputDir,
         data.accountId,
         data.region,
-        data.assetOutdir
+        data.assetOutdir,
+        ...(reuse ? [(r: ReusedFile) => reuse.noteFile(r.bucket, r.key, r.region)] : [])
       );
     } else if (data.kind === 'docker-build') {
       await this.dockerPublisher.build(
@@ -233,12 +245,16 @@ export class AssetPublisher {
         data.assetOutdir
       );
     } else if (data.kind === 'docker-publish') {
+      const reuse = data.reuse;
       await this.dockerPublisher.push(
         data.asset,
         data.accountId,
         data.region,
         data.localTag,
-        data.ensureRepository === true
+        data.ensureRepository === true,
+        ...(reuse
+          ? [(r: ReusedImage) => reuse.noteImage(r.repositoryName, r.imageTag, r.region)]
+          : [])
       );
     }
 

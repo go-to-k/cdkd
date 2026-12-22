@@ -55,7 +55,8 @@ export class FileAssetPublisher {
     cdkOutputDir: string,
     accountId: string,
     region: string,
-    assetOutdir: string
+    assetOutdir: string,
+    onReused?: (found: { bucket: string; key: string; region: string }) => void
   ): Promise<void> {
     // Containment check must precede any S3 call and the already-exists skip: the manifest chooses
     // the bucket.
@@ -94,6 +95,7 @@ export class FileAssetPublisher {
       try {
         if (await this.objectExists(client, bucketName, objectKey)) {
           this.logger.debug(`Asset already exists, skipping: s3://${bucketName}/${objectKey}`);
+          onReused?.({ bucket: bucketName, key: objectKey, region: destRegion });
           continue;
         }
 

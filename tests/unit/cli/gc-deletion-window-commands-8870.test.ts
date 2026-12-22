@@ -1,0 +1,211 @@
+/**
+ * go-to-k/cdkd#8870: `cdkd gc` and `cdkd bootstrap --destroy` open the deletion window after the
+ * confirmation and before deleting: the gc marker goes `running`, the bucket is re-listed against
+ * the scan's own listing, and a deploy that finished or started meanwhile refuses the run.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+
+const h = vi.hoisted(() => ({
+  objects: new Map<string, { body: string; ver: number }>(),
+  calls: [] as string[],
+  onMarkerRead: undefined as (() => void) | undefined,
+}));
+
+vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/state/gc-marker.js')>()),
+  readGcMarker: vi.fn(async () => {
+    h.calls.push('marker:read');
+    h.onMarkerRead?.();
+    return null;
+  }),
+  writeGcMarker: vi.fn(async (_b: unknown, _r: string, fields: { state: string }, etag: string | null) => {
+    h.calls.push(`marker:${fields.state}:${etag ?? 'absent'}`);
+    return { etag: `"${fields.state}"` };
+  }),
+}));
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const quiet = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  return { getLogger: () => ({ ...quiet, child: () => quiet }) };
+});
+vi.mock('../../../src/utils/role-arn.js', () => ({ applyRoleArnIfSet: vi.fn(async () => undefined) }));
+vi.mock('../../../src/utils/bucket-region-client.js', () => ({
+  rebuildClientForBucketRegion: vi.fn(async () => undefined),
+}));
+
+const s3Send = vi.fn(async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+  const name = cmd.constructor.name;
+  h.calls.push(`s3:${name}`);
+  if (name === 'ListObjectsV2Command') {
+    return { Contents: [{ Key: 'garbage.bin', Size: 1, LastModified: new Date(0) }] };
+  }
+  if (name === 'ListObjectVersionsCommand') {
+    return { Versions: [{ Key: 'garbage.bin', VersionId: 'v1' }] };
+  }
+  return {};
+});
+
+vi.mock('../../../src/utils/aws-clients.ts', () => ({
+  AwsClients: vi.fn(() => ({
+    get s3() {
+      return { send: s3Send, destroy: vi.fn() };
+    },
+    get sts() {
+      return { send: async () => ({ Account: '123456789012' }), destroy: vi.fn() };
+    },
+    destroy: vi.fn(),
+  })),
+  setAwsClients: vi.fn(),
+  getAwsClients: vi.fn(),
+}));
+
+vi.mock('@aws-sdk/client-ecr', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-ecr')>();
+  return {
+    ...actual,
+    ECRClient: vi.fn(() => ({
+      send: async (cmd: { constructor: { name: string } }) => {
+        h.calls.push(`ecr:${cmd.constructor.name}`);
+        return { imageDetails: [] };
+      },
+      destroy: vi.fn(),
+    })),
+  };
+});
+
+vi.mock('@aws-sdk/client-s3', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-s3')>();
+  return { ...actual, S3Client: vi.fn(() => ({ send: s3Send, destroy: vi.fn() })) };
+});
+
+vi.mock('../../../src/state/s3-state-backend.js', () => ({
+  S3StateBackend: vi.fn(() => ({
+    destroyClient: vi.fn(),
+    getRawObject: async (key: string) => h.objects.get(key)?.body ?? null,
+    listRawKeys: async (prefix: string) => [...h.objects.keys()].filter((k) => k.startsWith(prefix)),
+    listRawObjects: async (prefix: string) => {
+      h.calls.push(`state:list:${prefix}`);
+      return [...h.objects.entries()]
+        .filter(([k]) => k.startsWith(prefix))
+        .map(([key, o]) => ({ key, lastModified: new Date(0), size: 1, etag: `"${o.ver}"` }));
+    },
+    deleteRawObjects: async (keys: string[]) => {
+      h.calls.push('state:delete');
+      for (const k of keys) h.objects.delete(k);
+    },
+    purgeNoncurrentVersions: async () => undefined,
+  })),
+}));
+
+vi.mock('../../../src/utils/error-handler.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/utils/error-handler.js')>();
+  return { ...actual, withErrorHandling: <A extends unknown[]>(fn: (...a: A) => unknown) => fn };
+});
+
+import { gcCommand } from '../../../src/cli/commands/gc/command.js';
+import { bootstrapDestroyCommand } from '../../../src/cli/commands/bootstrap-destroy.js';
+
+const STATE = 'cdkd/App/us-east-1/state.json';
+const LOCK = 'cdkd/App/us-east-1/lock.json';
+const MARKER_BODY = JSON.stringify({
+  assetBucket: 'my-assets',
+  containerRepo: 'my-repo',
+  assetSupportVersion: 1,
+  createdAt: '2026-01-01T00:00:00.000Z',
+});
+
+const deployFinished = () => {
+  const state = h.objects.get(STATE)!;
+  h.objects.set(STATE, { body: state.body, ver: state.ver + 1 });
+};
+const deployStarted = () => h.objects.set(LOCK, { body: '{}', ver: 1 });
+
+const runGc = () =>
+  gcCommand({
+    stateBucket: 'cdkd-state',
+    region: 'us-east-1',
+    olderThan: 30 * 24 * 60 * 60 * 1000,
+    dryRun: false,
+    yes: true,
+    verbose: false,
+  });
+const runTeardown = (force = false) =>
+  bootstrapDestroyCommand({
+    stateBucket: 'cdkd-state',
+    region: 'us-east-1',
+    force,
+    includeStateBucket: false,
+    yes: true,
+    verbose: false,
+  });
+
+beforeEach(() => {
+  h.objects.clear();
+  h.calls.length = 0;
+  h.onMarkerRead = undefined;
+  h.objects.set('cdkd-bootstrap/us-east-1.json', { body: MARKER_BODY, ver: 1 });
+  h.objects.set(STATE, { body: JSON.stringify({ resources: {}, lastModified: 1 }), ver: 1 });
+});
+
+const deletes = () => h.calls.filter((c) => /DeleteObjects|DeleteBucket|DeleteRepository|BatchDeleteImage/.test(c));
+
+describe('cdkd gc re-lists after the confirmation (go-to-k/cdkd#8870)', () => {
+  it.each([
+    ['a deploy that finished during the prompt', deployFinished, 'GC_STATE_CHANGED'],
+    ['a deploy that took its lock during the prompt', deployStarted, 'GC_LOCKED'],
+  ])('refuses %s, deleting nothing, and closes the window', async (_label, mutate, code) => {
+    h.onMarkerRead = mutate;
+    await expect(runGc()).rejects.toMatchObject({ code });
+    expect(deletes()).toEqual([]);
+    expect(h.calls.filter((c) => c.startsWith('marker:'))).toEqual([
+      'marker:read',
+      'marker:running:absent',
+      'marker:done:"running"',
+    ]);
+  });
+
+  it('flags running before the re-list, deletes, then writes done', async () => {
+    await runGc();
+    const at = (c: string) => h.calls.indexOf(c);
+    const relist = h.calls.lastIndexOf('state:list:');
+    expect(at('marker:running:absent')).toBeGreaterThan(-1);
+    expect(at('marker:running:absent')).toBeLessThan(relist);
+    expect(relist).toBeLessThan(at('s3:DeleteObjectsCommand'));
+    expect(at('s3:DeleteObjectsCommand')).toBeLessThan(at('marker:done:"running"'));
+  });
+});
+
+describe('cdkd bootstrap --destroy re-lists after the confirmation (go-to-k/cdkd#8870)', () => {
+  it.each([
+    ['a deploy that finished during the prompt', deployFinished, 'GC_STATE_CHANGED'],
+    ['a deploy that took its lock during the prompt', deployStarted, 'GC_LOCKED'],
+  ])('refuses %s, deleting nothing, and closes the window', async (_label, mutate, code) => {
+    h.onMarkerRead = mutate;
+    await expect(runTeardown()).rejects.toMatchObject({ code });
+    expect(deletes()).toEqual([]);
+    expect(h.calls).not.toContain('state:delete');
+    expect(h.objects.has('cdkd-bootstrap/us-east-1.json')).toBe(true);
+    expect(h.calls.at(-1)).toBe('marker:done:"running"');
+  });
+
+  it('brackets the bucket, repository and marker deletion with running and done', async () => {
+    await runTeardown();
+    const at = (c: string) => h.calls.indexOf(c);
+    expect(at('marker:running:absent')).toBeLessThan(h.calls.lastIndexOf('state:list:'));
+    expect(h.calls.lastIndexOf('state:list:')).toBeLessThan(at('s3:DeleteObjectsCommand'));
+    expect(at('ecr:DeleteRepositoryCommand')).toBeLessThan(at('state:delete'));
+    expect(at('state:delete')).toBeLessThan(at('marker:done:"running"'));
+  });
+
+  it('--force skips the scan and so the re-list, but still brackets the deletion', async () => {
+    h.onMarkerRead = deployFinished;
+    await runTeardown(true);
+    expect(h.calls).not.toContain('state:list:');
+    expect(h.calls.filter((c) => c.startsWith('marker:'))).toEqual([
+      'marker:read',
+      'marker:running:absent',
+      'marker:done:"running"',
+    ]);
+    expect(deletes().length).toBeGreaterThan(0);
+  });
+});

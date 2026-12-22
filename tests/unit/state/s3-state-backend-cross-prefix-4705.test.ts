@@ -237,6 +237,11 @@ describe('listTopLevelPrefixes', () => {
     expect(lists[0]!.input.Prefix).toBeUndefined();
   });
 
+  it('skips the registry and gc marker roots, which hold no state (go-to-k/cdkd#8870)', async () => {
+    pages = [['_cdkd-gc/', 'cdkd/', '_cdkd-registry/']];
+    await expect(backend.listTopLevelPrefixes()).resolves.toEqual(['cdkd']);
+  });
+
   it('skips a prefix that is not valid URL encoding instead of failing the scan', async () => {
     pages = [['bad%zz/', 'team-b/']];
     await expect(backend.listTopLevelPrefixes()).resolves.toEqual(['team-b']);

@@ -214,10 +214,12 @@ export async function deleteS3Candidates(
   s3Client: Pick<S3Client, 'send'>,
   bucket: string,
   accountId: string,
-  candidates: S3Candidate[]
+  candidates: S3Candidate[],
+  beforeChunk?: () => Promise<void>
 ): Promise<void> {
   const failures: string[] = [];
   for (let i = 0; i < candidates.length; i += S3_DELETE_BATCH_SIZE) {
+    await beforeChunk?.();
     const chunk = candidates.slice(i, i + S3_DELETE_BATCH_SIZE);
     const response = await s3Client.send(
       new DeleteObjectsCommand({
@@ -242,10 +244,12 @@ export async function deleteS3Candidates(
 export async function deleteEcrCandidates(
   ecrClient: Pick<ECRClient, 'send'>,
   repositoryName: string,
-  candidates: EcrCandidate[]
+  candidates: EcrCandidate[],
+  beforeChunk?: () => Promise<void>
 ): Promise<void> {
   const failures: string[] = [];
   for (let i = 0; i < candidates.length; i += ECR_DELETE_BATCH_SIZE) {
+    await beforeChunk?.();
     const chunk = candidates.slice(i, i + ECR_DELETE_BATCH_SIZE);
     const response = await ecrClient.send(
       new BatchDeleteImageCommand({

@@ -37,6 +37,12 @@ const {
   };
 });
 
+vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/state/gc-marker.js')>()),
+  readGcMarker: vi.fn(async () => null),
+  writeGcMarker: vi.fn(async () => ({ etag: '"gc-marker"' })),
+}));
+
 vi.mock('../../../src/utils/bucket-region-client.js', () => ({
   rebuildClientForBucketRegion: mockRebuildClient,
 }));
