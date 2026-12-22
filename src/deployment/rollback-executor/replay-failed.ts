@@ -10,8 +10,10 @@ import {
   ownRecord,
   protectionRemovalProven,
   withKeysFrom,
+  type OwnUnsettled,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
+import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
@@ -508,8 +510,7 @@ export async function replayFailedOperationsUnbound(
               : {
                   unsettledProperties: own.names,
                   ...(own.items.size > 0 && { unsettledItems: own.items }),
-                  // What the failed update sent: the revert must also undo what it added.
-                  ...forwardUnsettledValuesFor(op.attemptedProperties, own.names),
+                  ...classicElbForwardValues(op, own),
                 }
             : unsettledContextOf(current, prev);
           logger.info(
@@ -799,4 +800,18 @@ export async function replayFailedOperationsUnbound(
   result.remainingFailedOps = failedOps.filter((op) => pending.has(op));
   result.newCopyOf = (op) => newCopies.of(op);
   return result;
+}
+
+/** What a failed Classic ELB update sent, so the revert also deletes the policies it added. */
+function classicElbForwardValues(
+  op: FailedOperation,
+  own: OwnUnsettled
+): { unsettledForwardValues?: Record<string, unknown> } {
+  if (op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return {};
+  // A key an earlier failed deploy left unsettled stays as AWS holds it.
+  const earlier = own.lateSuccess ? unsettledPropertiesOf(op.previousState) : new Set<string>();
+  return forwardUnsettledValuesFor(
+    op.attemptedProperties,
+    [...own.names].filter((name) => !earlier.has(name))
+  );
 }

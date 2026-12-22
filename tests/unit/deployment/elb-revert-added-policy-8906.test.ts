@@ -12,8 +12,10 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import {
   planClassicElbDetaches,
+  prepareClassicElbUpdate,
   stickinessPoliciesToDelete,
   type ClassicElbAttachments,
+  type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
@@ -64,14 +66,36 @@ function live(stickiness: string[]): ClassicElbAttachments {
   };
 }
 
+/** The pre-deploy read model: no st9. */
+const OBSERVED = {
+  Listeners: [{ ...LISTENER, InstanceProtocol: 'HTTP', PolicyNames: ['st'] }],
+  Policies: [{ ...PP, InstancePorts: [], LoadBalancerPorts: [] }],
+  LBCookieStickinessPolicy: [{ PolicyName: 'st', CookieExpirationPeriod: '60' }],
+};
+
 describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#8906)', () => {
-  it('deletes a stickiness policy only the failed update declared, which the revert drops', () => {
-    // The revert's previous side is the record, which kept the pre-deploy Policies.
+  const sides = { previousPoliciesReadBack: [ATTEMPTED], observedBefore: OBSERVED };
+
+  it('deletes a stickiness policy only the failed update declared, absent before the deploy', () => {
+    expect(stickinessPoliciesToDelete(V1, V1, live(['st', 'st9']), sides)).toEqual(['st9']);
+  });
+
+  it('keeps it when the pre-deploy read listed it, or there is no pre-deploy read', () => {
+    const held = {
+      ...OBSERVED,
+      LBCookieStickinessPolicy: [
+        ...OBSERVED.LBCookieStickinessPolicy,
+        { PolicyName: 'st9', CookieExpirationPeriod: '120' },
+      ],
+    };
+    expect(
+      stickinessPoliciesToDelete(V1, V1, live(['st', 'st9']), { ...sides, observedBefore: held })
+    ).toEqual([]);
     expect(
       stickinessPoliciesToDelete(V1, V1, live(['st', 'st9']), {
         previousPoliciesReadBack: [ATTEMPTED],
       })
-    ).toEqual(['st9']);
+    ).toEqual([]);
   });
 
   it('without the failed update side, the added policy is not seen', () => {
@@ -79,21 +103,29 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
   });
 
   it('deletes nothing the live load balancer does not hold, nor a policy desired keeps', () => {
+    expect(stickinessPoliciesToDelete(V1, V1, live(['st']), sides)).toEqual([]);
+    expect(stickinessPoliciesToDelete(V1, ATTEMPTED, live(['st', 'st9']), sides)).toEqual([]);
+  });
+
+  it('re-creates a kept stickiness policy the failed update redefined', () => {
+    const redefined = { Policies: [PP, { ...ST, Attributes: [{ Name: 'CookieExpirationPeriod', Value: '120' }] }] };
     expect(
-      stickinessPoliciesToDelete(V1, V1, live(['st']), { previousPoliciesReadBack: [ATTEMPTED] })
-    ).toEqual([]);
-    expect(
-      stickinessPoliciesToDelete(V1, ATTEMPTED, live(['st', 'st9']), {
-        previousPoliciesReadBack: [ATTEMPTED],
+      stickinessPoliciesToDelete(V1, V1, live(['st']), {
+        previousPoliciesReadBack: [redefined],
+        observedBefore: OBSERVED,
       })
+    ).toEqual(['st']);
+    // The same definition is left alone.
+    expect(
+      stickinessPoliciesToDelete(V1, V1, live(['st']), { previousPoliciesReadBack: [V1] })
     ).toEqual([]);
   });
 
   it('a drift revert still deletes nothing', () => {
     expect(
       stickinessPoliciesToDelete(V1, V1, live(['st', 'st9']), {
+        ...sides,
         desiredFromAwsReadback: true,
-        previousPoliciesReadBack: [ATTEMPTED],
       })
     ).toEqual([]);
   });
@@ -103,14 +135,52 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
       ...live(['st', 'st9']),
       listener: new Map([['80', ['st9']]]),
     };
-    expect(
-      planClassicElbDetaches(V1, V1, attached, { previousPoliciesReadBack: [ATTEMPTED] })
-    ).toContainEqual(expect.objectContaining({ kind: 'listener', port: '80', drop: ['st9'] }));
+    expect(planClassicElbDetaches(V1, V1, attached, sides)).toContainEqual(
+      expect.objectContaining({ kind: 'listener', port: '80', drop: ['st9'] })
+    );
+  });
+
+  it('runs the step when only the failed update side differs from the revert', async () => {
+    const calls: string[] = [];
+    const client: ClassicElbPolicyClient = {
+      describe: vi.fn(async () => live(['st', 'st9'])),
+      setBackend: vi.fn(async () => undefined),
+      setListener: vi.fn(async () => undefined),
+      deletePolicy: vi.fn(async (_name: string, policy: string) => {
+        calls.push(`delete ${policy}`);
+      }),
+      referencePolicyAttributes: vi.fn(async () => undefined),
+      destroy: vi.fn(),
+    };
+    const run = async (previousPoliciesReadBack: Record<string, unknown>[]) => {
+      calls.length = 0;
+      const finish = await prepareClassicElbUpdate(
+        { cloudControlClient: { config: { region: async () => 'us-east-1' } } } as never,
+        {
+          logicalId: 'Lb',
+          physicalId: PID,
+          resourceType: TYPE,
+          properties: V1,
+          previousProperties: V1,
+          previousPoliciesReadBack,
+          observedBefore: OBSERVED,
+          log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+        },
+        async () => client
+      );
+      finish?.destroy();
+      return [...calls];
+    };
+    expect(await run([ATTEMPTED])).toEqual(['delete st9']);
+    expect(await run([])).toEqual([]);
   });
 });
 
 describe('the automatic rollback hands the failed update values to the revert (go-to-k/cdkd#8906)', () => {
-  async function replay(attemptedProperties: Record<string, unknown> | undefined) {
+  async function replay(
+    attemptedProperties: Record<string, unknown> | undefined,
+    c: { type?: string; lateSuccess?: boolean; earlier?: string[] } = {}
+  ) {
     const update = vi.fn().mockResolvedValue({ physicalId: PID, attributes: {} });
     const provider = { update, readCurrentState: vi.fn().mockResolvedValue({ ...V1 }) };
     const logger = {
@@ -131,11 +201,12 @@ describe('the automatic rollback hands the failed update values to the revert (g
     };
     const previousState: ResourceState = {
       physicalId: PID,
-      resourceType: TYPE,
+      resourceType: c.type ?? TYPE,
       provisionedBy: 'cc-api',
       properties: { ...V1 },
       attributes: {},
       dependencies: [],
+      ...(c.earlier !== undefined && { unsettledProperties: c.earlier }),
     };
     const current: ResourceState = {
       ...previousState,
@@ -144,7 +215,7 @@ describe('the automatic rollback hands the failed update values to the revert (g
     const op: FailedOperation = {
       logicalId: 'Lb',
       changeType: 'UPDATE',
-      resourceType: TYPE,
+      resourceType: c.type ?? TYPE,
       provisionedBy: 'cc-api',
       physicalId: PID,
       previousState,
@@ -153,7 +224,11 @@ describe('the automatic rollback hands the failed update values to the revert (g
     const own = new Map<string, OwnUnsettled>([
       [
         'Lb',
-        { names: new Set(['Listeners', 'Policies']), items: new Map(), lateSuccess: false },
+        {
+          names: new Set(['Listeners', 'Policies']),
+          items: new Map(),
+          lateSuccess: c.lateSuccess ?? false,
+        },
       ],
     ]);
     await replayFailedOperations([op], { Lb: current }, 'S', ctx, { previousFromRecord: own });
@@ -164,6 +239,16 @@ describe('the automatic rollback hands the failed update values to the revert (g
   it('passes what the failed update sent for its unsettled names', async () => {
     const context = await replay({ ...ATTEMPTED, Scheme: 'internet-facing' });
     expect(context.unsettledForwardValues).toEqual(ATTEMPTED);
+  });
+
+  it('passes none for another type: only the Classic ELB revert reads them', async () => {
+    const context = await replay(ATTEMPTED, { type: 'AWS::OpenSearchService::Domain' });
+    expect(context).not.toHaveProperty('unsettledForwardValues');
+  });
+
+  it('leaves out a key an earlier failed deploy left unsettled, on a late success', async () => {
+    const context = await replay(ATTEMPTED, { lateSuccess: true, earlier: ['Listeners'] });
+    expect(context.unsettledForwardValues).toEqual({ Policies: ATTEMPTED.Policies });
   });
 
   it('passes none when the op carries no attempted bag', async () => {

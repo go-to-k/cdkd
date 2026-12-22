@@ -25,6 +25,7 @@ import {
   CLASSIC_ELB_RESOURCE_TYPE,
   buildClassicElbPolicyClient,
   holdsDesiredAttachments,
+  classicElbListenersShown,
   classicElbPoliciesShown,
   previouslyManagedNames,
   type ClassicElbPolicyClient,
@@ -182,6 +183,8 @@ export async function confirmLateApplyRevert(
   const replaying = context?.replayingState === true;
   const elbPolicies = (name: string) =>
     name === 'Policies' && input.resourceType === CLASSIC_ELB_RESOURCE_TYPE;
+  const elbListeners = (name: string) =>
+    name === 'Listeners' && input.resourceType === CLASSIC_ELB_RESOURCE_TYPE;
   // A live policy the previous sides never named is kept by the update too (out-of-band).
   const previouslyManaged = previouslyManagedNames(
     classicElbPreviousSides(input.previous, context),
@@ -229,9 +232,11 @@ export async function confirmLateApplyRevert(
                     (n) => !previouslyManaged.has(n),
                     previouslyManaged
                   )
-                : removals.has(name)
-                  ? !showsRemoved(input.resourceType, name, live[name], context)
-                  : !showsSent(input.resourceType, name, desired[name], live, context)
+                : elbListeners(name)
+                  ? !classicElbListenersShown({ ...desired }, live[name], live)
+                  : removals.has(name)
+                    ? !showsRemoved(input.resourceType, name, live[name], context)
+                    : !showsSent(input.resourceType, name, desired[name], live, context)
           );
     // An unread attachment is not held, but no reason to re-send (each re-send detaches again).
     let unread = false;

@@ -577,6 +577,8 @@ export async function applyUpdateInIdLogScope(
         previousProperties: cleanPreviousProperties,
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
         previousPoliciesReadBack: classicElbRecordedPolicySides(context),
+        observedBefore:
+          context?.replayingState === true ? context.restoredObservedProperties : undefined,
         log: idLog,
         patch,
         live,
@@ -691,9 +693,10 @@ export async function applyUpdateInIdLogScope(
         live: withoutMaskedPlaceholders(resourceType, result.attributes),
         writeOnly: writeOnlyProperties,
       });
-      // The read model spells Classic ELB policies apart from the template: judge them in that spelling.
+      // The read model spells Classic ELB policies apart from the template; the settle confirms their ports with ELB.
       if (
         resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
+        context?.unsettledProperties?.has('Policies') === true &&
         unapplied.some((path) => path[0] === 'Policies') &&
         classicElbPoliciesHeld(cleanProperties, result.attributes, cleanPreviousProperties, context)
       ) {

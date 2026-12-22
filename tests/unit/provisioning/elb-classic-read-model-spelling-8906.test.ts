@@ -6,6 +6,7 @@ import { ElasticLoadBalancingClient } from '@aws-sdk/client-elastic-load-balanci
 
 const mockCcSend = vi.fn();
 const mockCfnSend = vi.fn();
+const warns: string[] = [];
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
@@ -13,6 +14,17 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
     cloudFormation: { send: mockCfnSend },
   }),
 }));
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const sink = {
+    debug: () => undefined,
+    info: () => undefined,
+    warn: (m: string) => warns.push(m),
+    error: () => undefined,
+    child: () => sink,
+  };
+  return { getLogger: () => sink };
+});
 
 vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
   getAccountInfo: () =>
@@ -22,7 +34,10 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { classicElbListenersShown } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
-import { classicElbPoliciesHeld } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
+import {
+  classicElbPoliciesHeld,
+  confirmLateApplyRevert,
+} from '../../../src/provisioning/cloud-control/late-apply-settle.js';
 import { unsettledAfterUpdateWithItems } from '../../../src/deployment/unsettled-convergence.js';
 
 const T = 'AWS::ElasticLoadBalancing::LoadBalancer';
@@ -66,9 +81,25 @@ describe('classicElbListenersShown', () => {
     expect(classicElbListenersShown(V1, live)).toBe(false);
   });
 
-  it('an unmanaged name on the port (ELB default SSL policy, out of band) is tolerated', () => {
-    const live = [{ ...READ_MODEL.Listeners[0], PolicyNames: ['st', 'ELBSecurityPolicy-2016-08'] }];
-    expect(classicElbListenersShown(V1, live)).toBe(true);
+  it('tolerates only ELB default SSL policy on a port, not another name', () => {
+    const DEFAULT_SSL = 'ELBSecurityPolicy-2016-08';
+    const live = [{ ...READ_MODEL.Listeners[0], PolicyNames: ['st', DEFAULT_SSL] }];
+    const model = {
+      Policies: [
+        {
+          PolicyName: DEFAULT_SSL,
+          PolicyType: 'SSLNegotiationPolicyType',
+          Attributes: [{ Name: 'Reference-Security-Policy', Value: DEFAULT_SSL }],
+          InstancePorts: [],
+          LoadBalancerPorts: [],
+        },
+      ],
+    };
+    expect(classicElbListenersShown(V1, live, model)).toBe(true);
+    expect(classicElbListenersShown(V1, live)).toBe(false);
+    // A policy a failed update attached and the revert dropped.
+    const left = [{ ...READ_MODEL.Listeners[0], PolicyNames: ['st', 'st9'] }];
+    expect(classicElbListenersShown(V1, left, model)).toBe(false);
   });
 
   it('a declared member differs, a listener is missing or extra', () => {
@@ -148,10 +179,12 @@ describe('classicElbPoliciesHeld', () => {
   });
 });
 
-describe('CloudControlProvider.update over a read-back previous Policies', () => {
+describe('CloudControlProvider.update reverting an unsettled Policies over its read-back', () => {
   let readModel: Record<string, unknown>;
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    warns.length = 0;
     readModel = READ_MODEL;
     mockCcSend.mockReset();
     mockCfnSend.mockReset();
@@ -196,25 +229,93 @@ describe('CloudControlProvider.update over a read-back previous Policies', () =>
     );
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
   const provider = (): CloudControlProvider => {
     const p = new CloudControlProvider();
     (p as unknown as { INITIAL_POLL_INTERVAL_MS: number }).INITIAL_POLL_INTERVAL_MS = 1;
+    (p as unknown as { sleep: (ms: number) => Promise<void> }).sleep = async (ms) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
     return p;
   };
+  const context = { replayingState: true, unsettledProperties: new Set(['Policies']) };
+  const silentNoop = () => warns.filter((m) => m.includes('[cc-silent-noop]'));
   // A previous side spelled like the read model: Policies lists only pp, as AWS reads it back.
   const previous = { Listeners: [LISTENER], Policies: [{ ...PP, InstancePorts: [] }] };
 
   it('does not report Policies unapplied when the read model shows the template', async () => {
-    const result = await provider().update('Lb', LB, T, V1, previous);
+    const result = await provider().update('Lb', LB, T, V1, previous, context);
+    expect(silentNoop()).toEqual([]);
     expect(result.leftUnsettled ?? []).not.toContain('Policies');
+  });
+
+  it('an ordinary update, whose ports the settle does not confirm, keeps the generic verdict', async () => {
+    await provider().update('Lb', LB, T, V1, previous);
+    expect(silentNoop()).toHaveLength(1);
   });
 
   it('still reports it when the read model lacks a template policy', async () => {
     readModel = { ...READ_MODEL, LBCookieStickinessPolicy: [] };
-    const result = await provider().update('Lb', LB, T, V1, previous);
-    expect(result.leftUnsettled ?? []).toContain('Policies');
+    await expect(provider().update('Lb', LB, T, V1, previous, context)).rejects.toThrow();
+    expect(silentNoop().length).toBeGreaterThan(0);
+  });
+});
+
+describe('the late-apply settle confirms Listeners in the read model spelling', () => {
+  const DEFAULT_SSL = 'ELBSecurityPolicy-2016-08';
+  const https = {
+    LoadBalancerPort: '443',
+    InstancePort: '80',
+    Protocol: 'HTTPS',
+    SSLCertificateId: 'cert',
+    PolicyNames: [],
+  };
+  const desired = { Listeners: [https], Policies: [] };
+  const model = (names: string[]) => ({
+    Listeners: [{ ...https, InstanceProtocol: 'HTTP', PolicyNames: names }],
+    Policies: [
+      {
+        PolicyName: DEFAULT_SSL,
+        PolicyType: 'SSLNegotiationPolicyType',
+        Attributes: [{ Name: 'Reference-Security-Policy', Value: DEFAULT_SSL }],
+        InstancePorts: [],
+        LoadBalancerPorts: [],
+      },
+    ],
+  });
+  function run(names: string[]) {
+    let clock = 0;
+    return {
+      logicalId: 'Lb',
+      resourceType: T,
+      physicalId: LB,
+      desired,
+      context: { replayingState: true, unsettledProperties: new Set(['Listeners']) },
+      first: { physicalId: LB, wasReplaced: false },
+      read: async () => structuredClone(model(names)),
+      resend: vi.fn(async () => ({ physicalId: LB, wasReplaced: false })),
+      sleep: async () => undefined,
+      pause: async (ms: number) => {
+        clock += ms;
+        return true;
+      },
+      now: () => clock,
+      debug: vi.fn(),
+      warn: vi.fn(),
+    } as Parameters<typeof confirmLateApplyRevert>[0];
+  }
+
+  it('an HTTPS listener showing only ELB default SSL policy is restored, with no re-send', async () => {
+    const r = run([DEFAULT_SSL]);
+    await expect(confirmLateApplyRevert(r)).resolves.toMatchObject({ physicalId: LB });
+    expect(r.resend).not.toHaveBeenCalled();
+  });
+
+  it('a listener still holding another policy fails the revert', async () => {
+    const r = run([DEFAULT_SSL, 'st9']);
+    await expect(confirmLateApplyRevert(r)).rejects.toThrow(/Failed to restore Lb/);
   });
 });

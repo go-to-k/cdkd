@@ -625,7 +625,7 @@ export class CloudControlProvider implements ResourceProvider {
     physicalId?: string
   ): boolean | undefined {
     if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return undefined;
-    if (name === 'Listeners') return classicElbListenersShown(desired, live);
+    if (name === 'Listeners') return classicElbListenersShown(desired, live, liveProperties);
     if (name !== 'Policies') return undefined;
     if (physicalId === undefined) return undefined;
     const confirmed = this.classicElbAttachmentsHeld.get(physicalId);

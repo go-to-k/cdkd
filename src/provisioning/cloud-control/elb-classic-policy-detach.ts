@@ -226,9 +226,14 @@ function spelled(value: unknown): string {
 
 /**
  * Whether the read model shows the template's `Listeners`: it fills `InstanceProtocol` and lists
- * under `PolicyNames` every policy attached to the port, the `LoadBalancerPorts` ones included.
+ * under `PolicyNames` every policy attached to the port, the `LoadBalancerPorts` ones and ELB's
+ * default SSL policy included.
  */
-export function classicElbListenersShown(desired: Bag, live: unknown): boolean {
+export function classicElbListenersShown(
+  desired: Bag,
+  live: unknown,
+  liveModel: Bag = {}
+): boolean {
   const byPort = (list: unknown): Map<string, Bag> | undefined => {
     const out = new Map<string, Bag>();
     for (const entry of arrayOf(list)) {
@@ -242,7 +247,12 @@ export function classicElbListenersShown(desired: Bag, live: unknown): boolean {
   const held = byPort(live);
   if (want === undefined || held === undefined || want.size !== held.size) return false;
   const expected = desiredAttachments(desired).listener;
-  const managed = managedNames(desired);
+  const declared = declaredPolicies(desired);
+  const defaults = new Set(
+    [...declaredPolicies(liveModel)]
+      .filter(([name, entry]) => !declared.has(name) && isDefaultSslPolicy(entry))
+      .map(([name]) => name)
+  );
   for (const [port, entry] of want) {
     const shown = held.get(port);
     if (shown === undefined) return false;
@@ -253,7 +263,7 @@ export function classicElbListenersShown(desired: Bag, live: unknown): boolean {
     const names = new Set(arrayOf(shown['PolicyNames']).filter((n) => typeof n === 'string'));
     for (const name of expected.get(port) ?? []) if (!names.has(name)) return false;
     for (const name of names) {
-      if (managed.has(name) && !(expected.get(port)?.has(name) ?? false)) return false;
+      if (!defaults.has(name) && !(expected.get(port)?.has(name) ?? false)) return false;
     }
   }
   return true;
@@ -353,8 +363,8 @@ function changedPolicies(before: Map<string, Bag>, after: Map<string, Bag>): Set
 }
 
 /**
- * Never matches on a drift revert: the read model lists no stickiness policies under `Policies`, so a
- * read-back previous side takes them from the template-sourced sides.
+ * Never matches on a drift revert: the read model lists no stickiness policies under `Policies`. A
+ * name only a failed update's side declared is deleted only where the pre-deploy read lacked it.
  */
 export function stickinessPoliciesToDelete(
   previous: Bag,
@@ -363,16 +373,29 @@ export function stickinessPoliciesToDelete(
   options: {
     desiredFromAwsReadback?: boolean | undefined;
     previousPoliciesReadBack?: readonly Bag[] | undefined;
+    observedBefore?: Bag | undefined;
   } = {}
 ): string[] {
   if (options.desiredFromAwsReadback === true) return [];
   const before = declaredPolicies(previous);
-  for (const side of options.previousPoliciesReadBack ?? []) {
-    for (const [name, policy] of declaredPolicies(side))
-      if (!before.has(name)) before.set(name, policy);
-  }
   const after = declaredPolicies(desired);
   const changed = changedPolicies(before, after);
+  const heldBefore =
+    options.observedBefore === undefined ? undefined : managedNames(options.observedBefore);
+  for (const side of options.previousPoliciesReadBack ?? []) {
+    for (const [name, policy] of declaredPolicies(side)) {
+      const kept = after.get(name);
+      if (kept !== undefined) {
+        // A failed update may have applied its own definition of a kept name: re-create it.
+        if (definitionOf(kept) === definitionOf(policy)) continue;
+        changed.add(name);
+        if (!before.has(name)) before.set(name, kept);
+        continue;
+      }
+      if (before.has(name) || heldBefore === undefined || heldBefore.has(name)) continue;
+      before.set(name, policy);
+    }
+  }
   const stillNamed = managedNames(desired);
   const out: string[] = [];
   for (const [name, policy] of before) {
@@ -417,6 +440,7 @@ export function planClassicElbDetaches(
   options: {
     desiredFromAwsReadback?: boolean | undefined;
     previousPoliciesReadBack?: readonly Bag[] | undefined;
+    observedBefore?: Bag | undefined;
   } = {}
 ): ClassicElbDetach[] {
   const readback = options.desiredFromAwsReadback === true;
@@ -783,6 +807,8 @@ export interface ClassicElbDetachInput {
   desiredFromAwsReadback?: boolean | undefined;
   /** Set when the previous `Policies` is AWS's read-back: the template-sourced sides that name what cdkd sent. */
   previousPoliciesReadBack?: readonly Bag[] | undefined;
+  /** A rollback's pre-deploy read of the load balancer. */
+  observedBefore?: Bag | undefined;
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
@@ -840,7 +866,11 @@ export async function prepareClassicElbUpdate(
   if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
     await liveModel.readRequired(purpose);
   }
-  if (!touchesPolicies(previousProperties, properties)) {
+  const sides = (input.previousPoliciesReadBack ?? []).map((side) => ({
+    ...previousProperties,
+    ...side,
+  }));
+  if (![previousProperties, ...sides].some((side) => touchesPolicies(side, properties))) {
     await keepLive(false);
     return undefined;
   }
@@ -888,6 +918,7 @@ export async function prepareClassicElbUpdate(
     const options = {
       desiredFromAwsReadback: input.desiredFromAwsReadback,
       previousPoliciesReadBack: input.previousPoliciesReadBack,
+      observedBefore: input.observedBefore,
     };
     finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
     const deleted = stickinessPoliciesToDelete(previousProperties, properties, live, options);
