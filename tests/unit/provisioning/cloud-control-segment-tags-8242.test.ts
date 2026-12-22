@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { fakeAttempts } from './fake-attempts.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 
@@ -20,7 +21,9 @@ vi.mock('@aws-sdk/client-customer-profiles', async (original) => ({
     constructor(config: { region: string }) {
       regions(config.region);
     }
-    send = native;
+    private readonly attempts = fakeAttempts();
+    middlewareStack = this.attempts.middlewareStack;
+    send = (command: unknown) => this.attempts.attempt(async () => native(command));
     destroy = dispose;
   },
 }));

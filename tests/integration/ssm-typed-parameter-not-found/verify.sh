@@ -25,6 +25,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 
 cd "$(dirname "$0")"
 . ../s3-versions.sh
+. ../cr-log-groups.sh
 
 STACK="CdkdSsmTypedParameterNotFoundExample"
 REGION="${AWS_REGION:-us-east-1}"
@@ -54,6 +55,11 @@ cleanup() {
     for s in "${STACK}" "${WRITER}"; do
       node "${LOCAL_DIST}" state destroy "${s}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     done
+    # The writer's Lambda and role are known only to its state: keep that when its destroy failed.
+    if [ -n "${STATE_BUCKET:-}" ] &&
+      aws s3api head-object --bucket "${STATE_BUCKET}" --key "${WRITER_STATE_KEY}" >/dev/null 2>&1; then
+      echo "    WARN: ${WRITER} was not destroyed; its state is kept at ${WRITER_STATE_KEY}, maybe with a lock.json that expires in 30 minutes" >&2
+    fi
   fi
   case "${STACK}" in
     CdkdSsmTypedParameterNotFound?*)
@@ -64,11 +70,10 @@ cleanup() {
     *) echo "    WARN: teardown sweep refused a stack scope outside CdkdSsmTypedParameterNotFound*: '${STACK:-<empty>}'" >&2 ;;
   esac
   aws ssm delete-parameter --name "${PARAM_PATH}" --region "${REGION}" >/dev/null 2>&1 || true
+  sweep_stack_lambda_log_groups "${WRITER}" "${REGION}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
-    aws s3 rm "s3://${STATE_BUCKET}/${WRITER_STATE_KEY}" >/dev/null 2>&1 || true
-    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${WRITER}/${REGION}/lock.json" >/dev/null 2>&1 || true
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
     s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX:-}" noncurrent || true
   fi
@@ -153,25 +158,41 @@ assert_diff_blocks() { # usage: assert_diff_blocks <phase>
 echo "==> Phase 1b: cdkd diff blocks on what the deploy just refused"
 assert_diff_blocks "Phase 1b (never deployed)"
 
-echo "==> Phase 1c: a stack the same run deploys first writes ${PARAM_PATH}: diff warns, deploy succeeds"
-RC=0
-CDKD_TEST_WRITER=true node "${LOCAL_DIST}" diff "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DEPLOY_LOG}" 2>&1 || RC=$?
-if [ "${RC}" -ne 0 ] || ! grep -qF "writes it first: SSM parameter ${PARAM_PATH} " "${DEPLOY_LOG}"; then
-  cat "${DEPLOY_LOG}" >&2
-  echo "FAIL: Phase 1c: cdkd diff exited ${RC}, not 0 with a warning naming ${PARAM_PATH} (#8903)" >&2
-  exit 1
-fi
-CDKD_TEST_WRITER=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-echo "    OK: cdkd diff exits 0 with a warning, and the deploy it previews succeeds"
-for s in "${STACK}" "${WRITER}"; do
-  CDKD_TEST_WRITER=true node "${LOCAL_DIST}" destroy "${s}" \
-    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+for MODE in parameter custom; do
+  echo "==> Phase 1c (${MODE}): a stack the same run deploys first writes ${PARAM_PATH}: diff warns, deploy succeeds"
+  RC=0
+  CDKD_TEST_WRITER="${MODE}" node "${LOCAL_DIST}" diff "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DEPLOY_LOG}" 2>&1 || RC=$?
+  if [ "${RC}" -ne 0 ] || ! grep -qF "writes it first: SSM parameter ${PARAM_PATH} " "${DEPLOY_LOG}"; then
+    cat "${DEPLOY_LOG}" >&2
+    echo "FAIL: Phase 1c (${MODE}): cdkd diff exited ${RC}, not 0 with a warning naming ${PARAM_PATH} (#8903, #8912)" >&2
+    exit 1
+  fi
+  CDKD_TEST_WRITER="${MODE}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  echo "    OK: cdkd diff exits 0 with a warning, and the deploy it previews succeeds"
+  WRITER_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${WRITER_STATE_KEY}" -)"
+  FUNCTION="$(jq -r '[.resources[] | select(.resourceType == "AWS::Lambda::Function") | .physicalId][0] // empty' <<<"${WRITER_STATE}")"
+  ROLE="$(jq -r '[.resources[] | select(.resourceType == "AWS::IAM::Role") | .physicalId][0] // empty' <<<"${WRITER_STATE}")"
+  if [ "${MODE}" = custom ] && { [ -z "${FUNCTION}" ] || [ -z "${ROLE}" ]; }; then
+    echo "FAIL: Phase 1c (custom): the writer's state names no Lambda function or role" >&2
+    exit 1
+  fi
+  for s in "${STACK}" "${WRITER}"; do
+    CDKD_TEST_WRITER="${MODE}" node "${LOCAL_DIST}" destroy "${s}" \
+      --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+  done
+  assert_gone "Phase 1c (${MODE}): ${WRITER_STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${WRITER_STATE_KEY}"
+  assert_gone "Phase 1c (${MODE}): ${STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+  assert_gone "Phase 1c (${MODE}): ${PARAM_PATH} still exists" aws ssm get-parameter --name "${PARAM_PATH}" --region "${REGION}"
+  if [ "${MODE}" = custom ]; then
+    assert_gone "Phase 1c (custom): function ${FUNCTION} still exists" aws lambda get-function --function-name "${FUNCTION}" --region "${REGION}"
+    assert_gone "Phase 1c (custom): role ${ROLE} still exists" aws iam get-role --role-name "${ROLE}"
+  fi
+  # SSM asks for 30 seconds between deleting a parameter and creating one of the same name.
+  sleep 30
 done
-assert_gone "Phase 1c: ${WRITER_STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${WRITER_STATE_KEY}"
-assert_gone "Phase 1c: ${STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-assert_gone "Phase 1c: ${PARAM_PATH} still exists" aws ssm get-parameter --name "${PARAM_PATH}" --region "${REGION}"
+sweep_stack_lambda_log_groups "${WRITER}" "${REGION}"
 
 echo "==> Phase 2: create ${PARAM_PATH} and deploy"
 aws ssm put-parameter --name "${PARAM_PATH}" --value "${PARAM_VALUE}" --type String \
@@ -196,6 +217,7 @@ node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "
 aws ssm delete-parameter --name "${PARAM_PATH}" --region "${REGION}" >/dev/null
 assert_gone "Phase 2b: ${PARAM_PATH} still exists" aws ssm get-parameter --name "${PARAM_PATH}" --region "${REGION}"
 assert_diff_blocks "Phase 2b (deployed)"
+sleep 30
 aws ssm put-parameter --name "${PARAM_PATH}" --value "${PARAM_VALUE}" --type String \
   --region "${REGION}" >/dev/null
 
@@ -236,4 +258,4 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "ssm-typed-paramete
 s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" "ssm-typed-parameter-not-found writer state teardown"
 
-echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903); a missing dynamic reference names itself (#8904), all phases passed"
+echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903), under a computed name too (#8912); a missing dynamic reference names itself (#8904), all phases passed"
