@@ -6,10 +6,10 @@ Removing `StaticMembers` or `ExcludedMembers` from an
 is required, so CloudFormation refuses the replacement while it stays the same
 ("a custom-named resource requires replacing"), and cdkd refuses it at the plan.
 
-`verify.sh` deploys an endpoint with `StaticMembers`, swaps the list for
-`ExcludedMembers` in place, asserts the removal of both is refused naming
-`DBClusterEndpointIdentifier`, replaces the endpoint under a new identifier,
-destroys, and checks 0 orphans.
+`verify.sh` deploys an endpoint with `StaticMembers`, asserts its removal is
+refused naming `DBClusterEndpointIdentifier`, swaps the list for
+`ExcludedMembers` in place, asserts the same refusal for that list, replaces
+the endpoint under a new identifier, destroys, and checks 0 orphans.
 
 About 25 minutes, most of it the Aurora instance create and delete.
 

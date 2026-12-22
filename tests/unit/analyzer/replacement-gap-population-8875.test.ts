@@ -42,13 +42,18 @@ const JUDGED_WITH_PARENT = new Set(
   }).flatMap(([parent, members]) => members.split(' ').map((m) => `${parent}.${m}`))
 );
 
+/** A conditional predicate judges only the members it reads. */
+const alwaysReplaced = (type: string, top: string): boolean =>
+  registry.conditionalReplacementVerdict(type, top, undefined, undefined) === undefined &&
+  registry.requiresReplacement(type, top, undefined, undefined);
+
 function changeDecided({ type, path }: ReplacementGapRow): boolean {
   const key = `${type}#${path}`;
   const top = path.split('.')[0]!;
   return (
     JUDGED_WITH_PARENT.has(key) ||
     registry.isClassified(type, path) ||
-    registry.requiresReplacement(type, top, undefined, undefined) ||
+    alwaysReplaced(type, top) ||
     PROVIDER_REPLACEMENT_PLANNERS.get(type)?.properties.includes(path) === true ||
     REPLACEMENT_EVIDENCE.has(key) ||
     UNMEASURED_SPEC_REPLACEMENT_CANDIDATES.has(key) ||
@@ -100,6 +105,8 @@ describe('replacement candidates with no verdict (go-to-k/cdkd#8875)', () => {
     const change = (type: string, path: string) => changeDecided({ arm: 'change', type, path });
     expect(change('AWS::Batch::ComputeEnvironment', 'ComputeResources.Type')).toBe(true);
     expect(change('AWS::Batch::ComputeEnvironment', 'ComputeResources.MaxvCpus')).toBe(false);
+    // Its predicate answers true when both values are undefined.
+    expect(change('AWS::EMR::Cluster', 'Instances.TerminationProtected')).toBe(false);
     const candidates = new Set(rows.map((r) => `${r.type}#${r.path}`));
     expect([...JUDGED_WITH_PARENT].filter((key) => !candidates.has(key))).toEqual([]);
   });

@@ -139,9 +139,8 @@ export function nameChangeAdvice(
   resourceType: string,
   name: string
 ): 'change' | 'change or remove' {
-  const top = name.split('.')[0]!;
   const required = findTopLevelRequiredViolation(resourceType, {}, undefined)?.missing ?? [];
-  return required.includes(top) ? 'change' : 'change or remove';
+  return required.includes(name) ? 'change' : 'change or remove';
 }
 
 export function replaceFreesKeptName(resourceType: string): boolean {

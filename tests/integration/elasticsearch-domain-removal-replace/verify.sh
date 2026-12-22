@@ -58,8 +58,8 @@ echo "==> Installing fixture deps"
 [ -d node_modules ] || pnpm install --ignore-workspace --prefer-offline
 
 echo "==> Pre-flight orphan scan"
-if aws s3 ls "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1; then
-  echo "FAIL: state already exists at ${STATE_KEY} — clean up first." >&2
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
+  echo "FAIL: state exists at ${STATE_KEY}, or its absence could not be proven — check it first." >&2
   exit 1
 fi
 

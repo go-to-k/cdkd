@@ -2,6 +2,9 @@
 # (go-to-k/cdkd#8875): `<change|removal> <Type> <path>`, sorted. Where cdkd plans one in place and
 # Cloud Control refuses it (NotUpdatable), the error names --replace-resource. Never turn a line
 # into a replacement rule without measuring CloudFormation: a wrong replacement destroys data.
+# The two AWS::Lambda::EventSourceMapping Kafka removals are measured (CloudFormation fails on a
+# second mapping) and stay in place on purpose: the SDK provider refuses them, and --replace
+# recreates the mapping (#7538).
 # Checked by tests/unit/analyzer/replacement-gap-population-8875.test.ts.
 change AWS::AccessAnalyzer::Analyzer AnalyzerConfiguration
 change AWS::AppStream::StackFleetAssociation FleetName
