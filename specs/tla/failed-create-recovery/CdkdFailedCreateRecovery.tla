@@ -16,19 +16,19 @@
      src/provisioning/cloud-control/failed-create-recovery.ts
 
    Code map:
-     Handler  create.ts:141 waitForOperation; its FAILED event with no
-              identifier is caught at create.ts:154
+     Handler  create.ts#waitForOperation; its FAILED event with no
+              identifier is caught at create.ts#createInIdLogScope
               recoverFailedCreateIdentifier (Recover = TRUE)
-     Gate     failed-create-recovery.ts:104 only a code that leaves open
+     Gate     failed-create-recovery.ts#recoverFailedCreateIdentifier only a code that leaves open
               that the handler acted is read
-     Read     failed-create-recovery.ts:159 one DescribeType per poll;
-              :174 a TimeCreated at or after acceptance (less the clock
-              skew, :127) is adopted; :182 an older one is polled like a
+     Read     failed-create-recovery.ts#recoverFailedCreateIdentifier one DescribeType per poll;
+              a TimeCreated at or after acceptance (less the clock
+              skew) is adopted; an older one is polled like a
               miss (PollOnOlder = TRUE)
-     Wait     failed-create-recovery.ts:187 the bound (Budget polls) and
-              :189 one pause between reads; at the bound or on a Ctrl-C the
+     Wait     failed-create-recovery.ts#recoverFailedCreateIdentifier the bound (Budget polls) and
+              one pause between reads; at the bound or on a Ctrl-C the
               type is named as possibly this request's, with the rule to
-              check it by (:208)
+              check it by (#recoverFailedCreateIdentifier)
 
    AWS traits (per run):
      acted     the handler's ActivateType succeeded before it failed
@@ -47,7 +47,7 @@
        timestamp rule cannot tell that writer from this request, and the
        successful create's upsert has the same exposure.
      - A code the engine replays (handler Throttling, or an ambiguous code
-       whose text matches a retry pattern; failed-create-recovery.ts:128)
+       whose text matches a retry pattern; failed-create-recovery.ts#recoverFailedCreateIdentifier)
        is outside the model: one read, a warning naming the type, and a
        successful replay's upsert records it.
 

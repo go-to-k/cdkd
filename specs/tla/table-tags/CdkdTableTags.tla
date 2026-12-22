@@ -8,8 +8,8 @@
    Cited files:
      src/provisioning/dynamodb-tag-conflict.ts
 
-   Send and the retry budget: dynamodb-tag-conflict.ts:29-42.
-   The tag-conflict wait and deadline check: dynamodb-tag-conflict.ts:49-59.
+   Send and the retry budget: dynamodb-tag-conflict.ts#sendAfterTableTags.
+   The tag-conflict wait and deadline check: dynamodb-tag-conflict.ts#sendAfterTableTags.
    Each tick abstracts one backoff. Bound is a sample of the conflict
    lengths the retry budget covers, not an AWS guarantee. A busy spell
    longer than the sample, timeout, or interrupt can still fail the run.

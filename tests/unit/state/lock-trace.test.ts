@@ -153,7 +153,7 @@ async function deployFlow(
         { state: () => stateBody(`${proc}#${k}`), after: `trace save ${k}` }
       );
       // The deploy engine keeps the ETag its last save returned
-      // (`currentEtag = await saveState(...)`, execute.ts:499); this helper
+      // (`currentEtag = await saveState(...)`, execute.ts); this helper
       // returns nothing, so read it off the S3 boundary instead. A failed
       // save (412 on the retry) ends the write phase (CdkdLock L6).
       const mine = s3.events.filter((e) => e.proc === proc && e.obj === 'state' && e.op === 'put');
