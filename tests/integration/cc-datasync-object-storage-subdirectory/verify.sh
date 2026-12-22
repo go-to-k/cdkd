@@ -146,7 +146,7 @@ if ! CDKD_TEST_REMOVAL=true deploy --verbose >"${WORK}/removal.log" 2>&1; then
   echo "FAIL: phase 2: the Subdirectory removal did not complete (#8040 batch 11)" >&2
   exit 1
 fi
-if grep -F 'patch operations for Loc:' "${WORK}/removal.log" | grep -qF '/Subdirectory'; then
+if grep -F 'patch operations for Loc:' "${WORK}/removal.log" | grep -F '/Subdirectory' >/dev/null; then
   grep -F 'patch operations for Loc:' "${WORK}/removal.log" >&2
   echo "FAIL: phase 2: the Cloud Control patch names Subdirectory; it must omit the key" >&2
   exit 1
@@ -213,7 +213,7 @@ fail_move_to() { # usage: fail_move_to <kind> <kind it goes back to> <phase> [re
     exit 1
   fi
   assert_no_secret "$3"
-  if ! sed 's/\x1b\[[0-9;]*m//g' "${log}" | grep -qF 'Rollback: Loc restored successfully'; then
+  if ! sed 's/\x1b\[[0-9;]*m//g' "${log}" | grep -F 'Rollback: Loc restored successfully' >/dev/null; then
     grep -F 'Rollback' "${log}" >&2 || true
     echo "FAIL: $3: the rollback did not report Loc restored" >&2
     exit 1
@@ -277,9 +277,11 @@ assert_empty
 assert_gone "location still present" aws datasync describe-location-object-storage --region "${REGION}" --location-arn "${ARN}"
 assert_gone "the role ${ROLE_NAME} still present" aws iam get-role --role-name "${ROLE_NAME}"
 # A secret waiting out its recovery window counts as deleted.
-DELETED="$(aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}" --query DeletedDate --output text 2>&1 || true)"
-if [[ "${DELETED}" != *"(ResourceNotFoundException)"* && ! "${DELETED}" =~ ^[0-9]{4}-|^[0-9]+\.[0-9]+$ ]]; then
-  echo "FAIL: this run's secret is not deleted: ${DELETED}" >&2
+DELETED=""
+if DELETED="$(aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}" --query DeletedDate --output text 2>&1)"; then
+  [[ "${DELETED}" =~ ^[0-9]{4}-[0-9T:.+-]+$|^[0-9]+\.[0-9]+$ ]] || { echo "FAIL: this run's secret is not deleted" >&2; exit 1; }
+elif [[ "${DELETED}" != *"(ResourceNotFoundException)"* ]]; then
+  echo "FAIL: this run's secret could not be read: ${DELETED}" >&2
   exit 1
 fi
 KEY_STATE="$(aws kms describe-key --region "${REGION}" --key-id "${KEY_ID}" --query KeyMetadata.KeyState --output text)"
