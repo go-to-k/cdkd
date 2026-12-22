@@ -680,7 +680,7 @@ stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 fu
 stack-lock-renewal	2026-11-29T10:36:06Z	PASS	262	verify.sh	rc ok, orph clean; #7208 full sweep
 stage-assets	2026-11-29T13:43:27Z	PASS	198	verify.sh	rc ok, orph clean; #7208 full sweep
 stale-attribute-heal	2026-11-29T13:00:45Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
-state-bucket-kms	2026-12-21T17:28:37Z	PASS	121	verify.sh	367184c94 us-east-1; rc ok, orph clean
+state-bucket-kms	2026-12-22T07:40:26Z	PASS	131	verify.sh	239b37d9d us-east-1; rc ok, orph clean, key PendingDeletion
 state-destroy	2026-11-29T13:02:06Z	PASS	27	standard	rc ok, orph clean; #7208 full sweep
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 stepfunctions	2026-12-20T14:45:39Z	PASS	171	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean

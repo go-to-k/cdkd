@@ -275,7 +275,7 @@ destination names no key or the `alias/aws/s3` alias, not by its key id.
 Reading needs `s3:GetEncryptionConfiguration` on the source, and on the
 destination when the source uses a KMS key. To fix a refused destination, set
 a customer managed key with
-[`cdkd bootstrap --state-bucket <destination> --state-kms-key <key>`](cli-bootstrap.md#encrypt-the-state-bucket-with-a-kms-key),
+[`cdkd bootstrap --state-bucket <destination> --state-kms-key-id <key>`](cli-bootstrap.md#encrypt-the-state-bucket-with-a-kms-key),
 or DSSE-KMS through the bucket's S3 default-encryption setting, then re-run.
 
 ::: steps

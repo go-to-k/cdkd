@@ -4979,7 +4979,7 @@
     "--start-record-type",
     "--start-time",
     "--state",
-    "--state-kms-key",
+    "--state-kms-key-id",
     "--state-machine-arn",
     "--statement-id",
     "--statistic",

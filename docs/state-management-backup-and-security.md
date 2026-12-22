@@ -103,7 +103,7 @@ versions accordingly.
 | Setting | Value |
 | --- | --- |
 | Versioning | Enabled |
-| Default encryption | SSE-S3 (`AES256`), or SSE-KMS with [`--state-kms-key`](cli-bootstrap.md#encrypt-the-state-bucket-with-a-kms-key) |
+| Default encryption | SSE-S3 (`AES256`), or SSE-KMS with [`--state-kms-key-id`](cli-bootstrap.md#encrypt-the-state-bucket-with-a-kms-key) |
 | Bucket policy | Denies access from outside the account |
 
 ### A bucket you create yourself
@@ -124,10 +124,10 @@ aws s3api put-bucket-encryption \
 ```
 
 To encrypt with a KMS key, run
-`cdkd bootstrap --state-bucket my-team-state --state-kms-key <key>`, or set
+`cdkd bootstrap --state-bucket my-team-state --state-kms-key-id <key>`, or set
 `SSEAlgorithm` to `aws:kms` and add `KMSMasterKeyID` with the key ARN.
 `cdkd bootstrap` never changes an existing bucket's default encryption unless
-`--state-kms-key` is passed, and
+`--state-kms-key-id` is passed, and
 [`cdkd state migrate`](cli-state-writing.md#cdkd-state-migrate) gives a new
 bucket the old bucket's KMS default.
 

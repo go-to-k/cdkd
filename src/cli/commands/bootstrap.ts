@@ -54,7 +54,7 @@ async function bootstrapCommand(options: {
   assets: boolean;
   assetBucket?: string;
   containerRepo?: string;
-  stateKmsKey?: string;
+  stateKmsKeyId?: string;
   verbose: boolean;
 }): Promise<void> {
   const logger = getLogger();
@@ -290,11 +290,11 @@ async function bootstrapCommand(options: {
       scanBackend.destroyClient();
     }
 
-    // go-to-k/cdkd#8829: resolve --state-kms-key in the state bucket's region
+    // go-to-k/cdkd#8829: resolve --state-kms-key-id in the state bucket's region
     // BEFORE any bucket write. S3 takes any string as the key and fails only at
     // the first PutObject, so a wrong key must be refused here.
     let stateKmsKeyArn: string | undefined;
-    if (options.stateKmsKey !== undefined) {
+    if (options.stateKmsKeyId !== undefined) {
       const bucketRegion = await stateBucketS3.config.region();
       const stateKms = new KMSClient({
         ...awsClientDefaults({ profile: options.profile }),
@@ -304,7 +304,7 @@ async function bootstrapCommand(options: {
       try {
         stateKmsKeyArn = await resolveStateKmsKey({
           kms: stateKms,
-          key: options.stateKmsKey,
+          key: options.stateKmsKeyId,
           bucketRegion,
         });
       } finally {
@@ -314,7 +314,7 @@ async function bootstrapCommand(options: {
 
     // Skip the state-bucket configuration PUTs (versioning / encryption /
     // policy) when the bucket already exists and --force was not passed.
-    // --state-kms-key is itself a request to change the encryption, so on an
+    // --state-kms-key-id is itself a request to change the encryption, so on an
     // existing bucket it applies that one setting without --force.
     // Unlike the pre-#1002 flow this no longer returns early — the asset
     // storage step below must still run so an existing user can opt a
@@ -464,7 +464,7 @@ interface BootstrapCommandOptions {
   assets: boolean;
   assetBucket?: string;
   containerRepo?: string;
-  stateKmsKey?: string;
+  stateKmsKeyId?: string;
   destroy: boolean;
   includeStateBucket: boolean;
   yes: boolean;
@@ -510,7 +510,7 @@ export function createBootstrapCommand(): Command {
         'bootstrap marker; re-bootstrapping a region with a different name is refused'
     )
     .option(
-      '--state-kms-key <key>',
+      '--state-kms-key-id <key>',
       'Encrypt the state bucket with this KMS key (key id, key ARN, alias name or alias ARN; ' +
         "an enabled, customer managed, symmetric key in the bucket's region). Applies to an existing bucket " +
         'without --force. Default: the bucket keeps its current default encryption (SSE-S3 for a new bucket)'
@@ -546,9 +546,9 @@ export function createBootstrapCommand(): Command {
           // Custom names only shape the CREATE side; teardown reads the
           // names from the marker, so passing them here signals a
           // misunderstanding — reject rather than silently ignore.
-          if (options.stateKmsKey !== undefined) {
+          if (options.stateKmsKeyId !== undefined) {
             throw new CdkdError(
-              '--state-kms-key cannot be combined with --destroy (it configures the state ' +
+              '--state-kms-key-id cannot be combined with --destroy (it configures the state ' +
                 'bucket, which the teardown deletes or keeps as it is).',
               'INVALID_OPTIONS'
             );
@@ -618,9 +618,9 @@ export function createBootstrapCommand(): Command {
           validateContainerRepoName(options.containerRepo);
         }
         // `!== undefined`: an explicit empty value must be refused, not read as absent.
-        if (options.stateKmsKey !== undefined && options.stateKmsKey.trim() === '') {
+        if (options.stateKmsKeyId !== undefined && options.stateKmsKeyId.trim() === '') {
           throw new CdkdError(
-            '--state-kms-key needs a KMS key id, ARN or alias.',
+            '--state-kms-key-id needs a KMS key id, ARN or alias.',
             'INVALID_OPTIONS'
           );
         }
