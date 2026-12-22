@@ -73,6 +73,7 @@ import {
   withUnsettledProperties,
   owedDeleteContext,
 } from '../../state/unsettled-properties.js';
+import { namesToConfirm, unmovedInReplay } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
@@ -639,7 +640,9 @@ export async function replayFailedOperationsUnbound(
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
                   ...converge,
+                  ...unmovedInReplay(converge.unsettledProperties, attemptedProps, desiredProps),
                   unsettledRecordedValues: recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined), // prettier-ignore
+                  ...(fromRecord && { unsettledForwardValues: op.attemptedProperties }),
                   typedPayloadLeaves: prev.typedPayloadLeaves,
                   recordedCustomResourceStackId: current.customResourceStackId,
                   restoredObservedProperties: prev.observedProperties,
@@ -705,7 +708,7 @@ export async function replayFailedOperationsUnbound(
               physicalId: stateResources[op.logicalId]!.physicalId,
               resourceType: op.resourceType,
               recordedProperties: current.properties ?? {},
-              names: converge.unsettledProperties ?? new Set(),
+              names: namesToConfirm(converge.unsettledProperties, revertFailedResult),
               desired: desiredProps ?? {},
               ...(converge.unsettledItems !== undefined && {
                 attemptedItems: itemsNotReported(converge.unsettledItems, revertFailedResult),
