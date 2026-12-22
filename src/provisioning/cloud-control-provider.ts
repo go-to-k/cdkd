@@ -16,6 +16,7 @@ import {
   attachmentsFingerprint,
   classicElbPoliciesShown,
 } from './cloud-control/elb-classic-policy-detach.js';
+import { classicElbListenersShown } from './cloud-control/elb-classic-ownership.js';
 import type { ApiGatewayV2Reimport } from './apigwv2-body-import-patch.js';
 import type { MaskerFn } from './masked-retry-logger.js';
 import type { DeleteContext, RegionCheckPhase } from './region-check.js';
@@ -602,6 +603,20 @@ export class CloudControlProvider implements ResourceProvider {
   /** Classic ELB attachments a settle confirmed with ELB, by physical id; read once. */
   private readonly classicElbAttachmentsHeld = new Map<string, string>();
 
+  /** Names a Classic ELB update's previous sides managed, by physical id: a listener left holding one is not restored. */
+  private readonly classicElbManagedNames = new Map<
+    string,
+    { names: ReadonlySet<string>; ports?: ReadonlyMap<string, ReadonlySet<string>> | undefined }
+  >();
+
+  noteClassicElbManagedNames(
+    physicalId: string,
+    names: ReadonlySet<string>,
+    attachedPorts?: ReadonlyMap<string, ReadonlySet<string>>
+  ): void {
+    this.classicElbManagedNames.set(physicalId, { names, ports: attachedPorts });
+  }
+
   noteClassicElbAttachmentsHeld(
     physicalId: string,
     desired: Record<string, unknown> | undefined
@@ -612,17 +627,24 @@ export class CloudControlProvider implements ResourceProvider {
 
   /**
    * The read model cannot show a Classic ELB policy's ports, so `Policies` counts as held only
-   * where this provider's own settle just confirmed the attachments with ELB.
+   * where this provider's own settle just confirmed the attachments with ELB; `Listeners` are
+   * compared in the read model's spelling.
    */
   unsettledValueSettled(
     resourceType: string,
     name: string,
     desired: Record<string, unknown>,
-    _live: unknown,
+    live: unknown,
     liveProperties?: Record<string, unknown>,
     physicalId?: string
   ): boolean | undefined {
-    if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || name !== 'Policies') return undefined;
+    if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return undefined;
+    if (name === 'Listeners') {
+      const noted =
+        physicalId === undefined ? undefined : this.classicElbManagedNames.get(physicalId);
+      return classicElbListenersShown(desired, live, noted?.names ?? new Set(), noted?.ports);
+    }
+    if (name !== 'Policies') return undefined;
     if (physicalId === undefined) return undefined;
     const confirmed = this.classicElbAttachmentsHeld.get(physicalId);
     this.classicElbAttachmentsHeld.delete(physicalId);
