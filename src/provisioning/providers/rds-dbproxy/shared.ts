@@ -33,8 +33,8 @@ export async function pauseBeforeNextPoll(
 }
 
 /**
- * Cap, Ctrl-C or an unreadable status warns and returns; throw, keeping state, if it left
- * `deleting` or never read it and last read another status.
+ * Cap, Ctrl-C or unreadable status warns and returns; throws, keeping state, if it left
+ * `deleting`, or never read `deleting` and last read another status.
  */
 export async function waitForDBProxyDeleteGone(opts: {
   what: string;

@@ -29,7 +29,7 @@ export function targetCapacities(
 }
 
 /**
- * A resize's first polls show stale RUNNING or SUSPENDED: ignore failed states until the state
+ * A resize's first polls show stale RUNNING/SUSPENDED: ignore failed states until the state
  * changes; enforce them on create.
  */
 export async function waitForFleetReady(

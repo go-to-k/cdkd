@@ -24,12 +24,7 @@ import {
 } from './shared.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old repository
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: it also runs before a replacement's delete. */
 export function createPreflight(
   this: CodeCommitRepositoryProvider,
   logicalId: string,
@@ -37,15 +32,10 @@ export function createPreflight(
   properties: Record<string, unknown>,
   _context?: CreateContext
 ): { repositoryName: string; lists: ReturnType<CodeCommitRepositoryProvider['readDesiredLists']> } {
-  // `RepositoryName` is required by the CFn schema, but generate a
-  // defensive default for hand-written templates that omit it.
-  // CodeCommit allows [A-Za-z0-9._-]{1,100}.
   const repositoryName =
     (properties['RepositoryName'] as string | undefined) ||
     generatedNameFor('AWS::CodeCommit::Repository', logicalId);
 
-  // go-to-k/cdkd#3989: refused before CreateRepository, so a malformed list
-  // never creates a repository missing the triggers or tags it declares.
   const lists = this.readDesiredLists(
     logicalId,
     resourceType,
@@ -55,9 +45,6 @@ export function createPreflight(
   return { repositoryName, lists };
 }
 
-/**
- * Create a CodeCommit Repository
- */
 export async function create(
   this: CodeCommitRepositoryProvider,
   logicalId: string,
@@ -75,8 +62,6 @@ export async function create(
     context
   );
 
-  // go-to-k/cdkd#4583: the created repository's name while it is left live
-  // (set on create, cleared once the post-create self-clean deleted it).
   let leftLiveName: string | undefined;
   try {
     const tags = toSdkTagMap(lists.Tags as CfnTag[]);
@@ -98,15 +83,11 @@ export async function create(
     }
     const createdName = metadata.repositoryName;
     leftLiveName = createdName;
-    // go-to-k/cdkd#5511: report before the Code seed and triggers.
+    // Report before the Code seed and triggers, which can fail.
     reportCreatedResource(logicalId, resourceType, createdName);
 
-    // Post-create orchestration (`Code` seed + `Triggers`). If either
-    // fails, the repository already exists on AWS but the deploy engine's
-    // rollback cannot delete it — `create()` throwing before returning a
-    // physicalId means the engine never recorded one to roll back. So
-    // self-clean: delete the just-created repository before re-throwing,
-    // mirroring CloudFormation's rollback-deletes-the-repo behavior.
+    // A throwing create() returns no physicalId for rollback, so delete the new repository here
+    // before re-throwing.
     try {
       const code = properties['Code'] as CfnCode | undefined;
       if (code) {
@@ -135,8 +116,7 @@ export async function create(
         retractCreatedResource(logicalId, resourceType, leftLiveName);
         leftLiveName = undefined;
       }
-      // The repository itself was created: an "already exists" from here is
-      // an auxiliary object's, not this repository's name collision (#3826).
+      // An "already exists" from here is an auxiliary object's, not a repository name collision.
       throw markAuxiliaryFailure(postCreateError, logicalId);
     }
 
@@ -160,8 +140,6 @@ export async function create(
           cause
         )
     );
-    // go-to-k/cdkd#4583: the self-clean delete failed, so the repository is
-    // live with no state record; name it for the failed-CREATE journal.
     if (leftLiveName !== undefined) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, leftLiveName);
     }
@@ -169,20 +147,7 @@ export async function create(
   }
 }
 
-/**
- * Seed the repository's initial commit from the CFn `Code` property.
- *
- * CFn's `Code` orchestration downloads the S3 ZIP, unpacks it, and creates
- * the repository's first commit on `BranchName` (default `main`). cdkd
- * reproduces that here: `GetObject` the ZIP, unpack every file entry
- * (directories are implied by file paths — CodeCommit has no empty-dir
- * concept), and issue a single `CreateCommit` carrying all files as
- * `putFiles`. This is create-only: CFn ignores `Code` on update, and so
- * does cdkd (`update()` never calls this).
- *
- * A ZIP with no file entries is a no-op (warn + skip) rather than a hard
- * failure — CodeCommit rejects a `CreateCommit` with an empty `putFiles`.
- */
+/** Create-only: CloudFormation ignores `Code` on update. */
 export async function seedInitialCommit(
   this: CodeCommitRepositoryProvider,
   repositoryName: string,
@@ -197,9 +162,6 @@ export async function seedInitialCommit(
   const branchName =
     typeof code.BranchName === 'string' && code.BranchName ? code.BranchName : DEFAULT_SEED_BRANCH;
 
-  // The S3 client is bound to the deploy region (`AWS_REGION`). CDK always
-  // uploads a `Code` asset to the same-region bootstrap bucket, so a
-  // cross-region `Code.S3.Bucket` (PermanentRedirect) is not expected here.
   const obj = await this.getS3Client().send(
     new GetObjectCommand({ Bucket: bucket, Key: key, ...(versionId && { VersionId: versionId }) })
   );
@@ -208,9 +170,8 @@ export async function seedInitialCommit(
   }
   const zipBytes = await obj.Body.transformToByteArray();
 
-  // Imported on use: every provider module is evaluated whenever a command
-  // registers providers, and only a `Code`-seeded repository create needs a
-  // zip reader.
+  // Imported lazily: every provider module is loaded at registration, and only a Code-seeded
+  // create needs a zip reader.
   const { default: AdmZip } = await import('adm-zip');
   const zip = new AdmZip(Buffer.from(zipBytes));
   const putFiles: PutFileEntry[] = [];
@@ -238,13 +199,7 @@ export async function seedInitialCommit(
   );
 }
 
-/**
- * Best-effort delete used to roll back a just-created repository when a
- * post-create step (`Code` seed / `Triggers`) fails. Never throws — the
- * original post-create error is what the caller re-throws; a cleanup
- * failure is logged so the orphan is surfaced. Returns whether the delete
- * succeeded (go-to-k/cdkd#4583 marks a repository it left live).
- */
+/** Must never throw: the caller re-throws the original post-create error. */
 export async function bestEffortDelete(
   this: CodeCommitRepositoryProvider,
   repositoryName: string,
@@ -254,9 +209,6 @@ export async function bestEffortDelete(
     await this.getClient().send(new DeleteRepositoryCommand({ repositoryName }));
     return true;
   } catch (cleanupError) {
-    // An AWS-authored failure is named by its class at warn, and AWS's text
-    // (a denied `DeleteRepository` names the caller) goes to `debug` under
-    // the same head, both through the create's masker (go-to-k/cdkd#2319).
     const cleanupFailure = describeAwsFailure(cleanupError);
     const cleanupHead = `Failed to clean up CodeCommit Repository ${repositoryName} after a post-create failure: `;
     if (cleanupFailure.redacted) {

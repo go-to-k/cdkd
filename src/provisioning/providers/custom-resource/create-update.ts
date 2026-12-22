@@ -28,35 +28,14 @@ import {
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
-/**
- * Self-reported minimum per-resource timeout.
- *
- * Custom Resource async invocations (CDK Provider framework with
- * `isCompleteHandler`) poll for up to `asyncResponseTimeoutMs`
- * (default 1 hour, matching CDK's `totalTimeout` default). The deploy
- * engine's global `--resource-timeout` default is 30 minutes, which
- * would abort a perfectly healthy CR mid-poll. By self-reporting the
- * polling cap, the engine lifts the deadline to `max(self-report,
- * global)` for CR resources only; a user-supplied per-type override
- * (`--resource-timeout AWS::CloudFormation::CustomResource=5m`) still
- * wins for explicit escape-hatching.
- */
+/** Async CRs poll up to 1h, past the 30m global timeout; reporting this stops a mid-poll abort. */
 export function getMinResourceTimeoutMs(this: CustomResourceProvider): number {
   return this.asyncResponseTimeoutMs;
 }
 
 /**
- * Set the S3 bucket for custom resource responses.
- * Called by ProviderRegistry when the state bucket is configured.
- *
- * There is deliberately NO region parameter (issue #1202): the bucket's
- * ACTUAL region is resolved lazily via `ensureResponseClient()` before
- * the first S3 operation (issue #1195), starting from the shared
- * `AwsClients.s3` client so `--profile` / static credentials carry into
- * both the `GetBucketLocation` probe and the rebuilt client. The former
- * deploy-region hint parameter built a default-credential-chain client
- * (dropping `--profile`) and added nothing — the probe resolves the
- * bucket's real region regardless of the starting client's region.
+ * No region parameter: the bucket region is probed lazily from the shared S3 client, so --profile
+ * credentials carry over.
  */
 export function setResponseBucket(this: CustomResourceProvider, bucket: string): void {
   this.responseBucket = bucket;
@@ -65,11 +44,6 @@ export function setResponseBucket(this: CustomResourceProvider, bucket: string):
   this.responseClientResolveInFlight = null;
 }
 
-/**
- * Swap `this.s3Client`, destroying the previous client when the
- * provider owned it (never the shared `AwsClients.s3` instance).
- * The optional call tolerates test doubles without a `destroy`.
- */
 export function replaceS3Client(this: CustomResourceProvider, replacement: S3Client): void {
   if (this.ownsS3Client) {
     (this.s3Client as { destroy?: () => void }).destroy?.();
@@ -78,27 +52,6 @@ export function replaceS3Client(this: CustomResourceProvider, replacement: S3Cli
   this.ownsS3Client = true;
 }
 
-/**
- * Resolve the response bucket's actual region and, if it differs from the
- * current S3 client's configured region, swap in a region-corrected client
- * before any response-bucket S3 operation (placeholder `PutObject`,
- * pre-signed `ResponseURL` signing, response polling, cleanup).
- *
- * The response bucket is cdkd's state bucket, which can live in a
- * different region from the deploy region (`cdkd deploy --region` /
- * `AWS_REGION` against the account-scoped region-free default bucket).
- * A pre-signed URL's host is region-specific, so signing with the deploy
- * region against a foreign-region bucket makes S3 return a
- * 301 PermanentRedirect (issue #1195). Mirrors the lazy
- * `ensureClientForBucket()` correction the state backend (#60), the
- * LockManager (#803), and the ExportIndexStore (#819) already do via the
- * shared `rebuildClientForBucketRegion` helper (#827).
- *
- * `tolerateNonStandardClient` keeps test doubles (a bare `{ send }`
- * object from a mocked `getAwsClients`) on the no-rebuild path, and
- * `resolveBucketRegion` never throws (probe failures degrade to
- * "no rebuild"), so this can only improve the client's region.
- */
 export async function ensureResponseClient(this: CustomResourceProvider): Promise<void> {
   if (this.responseClientResolved || !this.responseBucket) return;
   if (this.responseClientResolveInFlight) return this.responseClientResolveInFlight;
@@ -111,29 +64,6 @@ export async function ensureResponseClient(this: CustomResourceProvider): Promis
         reuseClientCredentials: true,
         tolerateNonStandardClient: true,
         onRebuild: ({ bucketRegion, currentRegion }) => {
-          // The THIRD render of `this.responseBucket` in this file (issue
-          // [#2635] review). The other two are sanitized, and the argument
-          // in `generatePresignedResponseUrl`'s comment applies here
-          // verbatim -- sanitizing two of three is the widening-by-hand
-          // shape `src/utils/display-safe.ts` exists to stop. `bucketRegion`
-          // and `currentRegion` both come off the WIRE.  `bucketRegion` is
-          // the result of `resolveBucketRegion`
-          // (`src/utils/aws-region-resolver.ts`), which
-          // `bucket-region-client.ts` calls at its line ~165;
-          // `currentRegion` is read there at ~146 off the client's own
-          // `config.region()`, typed `unknown` precisely because a test
-          // double can return anything. So they are the same
-          // class as an AWS error message. All three take the `asciiOnly`
-          // allowlist: a bucket name and a region name both have a known
-          // ASCII charset.
-          //
-          // `displayIdent` is that allowlist plus the `UNRENDERABLE` floor,
-          // and adds a boundary of its own, so no quotes are written around
-          // any of them (go-to-k/cdkd#3617). The floor matters: a value with
-          // nothing renderable left, or `undefined`, must not read as an
-          // empty region -- and for `currentRegion` that would be a
-          // REGRESSION, since the raw `String(currentRegion)` this replaced
-          // rendered `undefined` visibly.
           this.logger.debug(
             `Custom resource response bucket ` +
               `${displayIdent(bucket)} is in ${displayIdent(bucketRegion)} (client was ` +
@@ -143,10 +73,6 @@ export async function ensureResponseClient(this: CustomResourceProvider): Promis
         },
       });
       if (generation !== this.responseClientGeneration) {
-        // A setResponseBucket re-arm superseded this probe while it was
-        // in flight — its result targets the OLD bucket; committing it
-        // would pin the wrong client AND suppress the new bucket's
-        // resolution. Discard it (the next operation re-probes).
         (replacement as { destroy?: () => void } | null)?.destroy?.();
         return;
       }
@@ -164,27 +90,6 @@ export async function ensureResponseClient(this: CustomResourceProvider): Promis
   return this.responseClientResolveInFlight;
 }
 
-/**
- * Resolve {@link syntheticStackId} against this deploy's REAL account /
- * region / partition (issue #1866).
- *
- * REJECTS when STS cannot name the account and `AWS_ACCOUNT_ID` is unset
- * (issue [#1730](https://github.com/go-to-k/cdkd/issues/1730)): `StackId` is
- * a REQUIRED member of the request payload and has no honest stand-in, so the
- * create / update / delete fails BEFORE the handler is invoked rather than
- * handing it a `StackId` naming no account. A DELETE first asks again on
- * {@link DELETE_ACCOUNT_LOOKUP_RETRY_DELAYS_MS}, since a Delete that is never
- * sent can orphan what the handler manages. It is resolved ONCE per `create`
- * / `update` / `delete` rather than per invocation attempt: the value does not
- * vary between attempts, and the request builder the retry loop re-runs is
- * synchronous.
- *
- * go-to-k/cdkd#7400: `recorded` — the value the engine handed (a create:
- * this stack's `AWS::StackId`; an update / delete: the record's
- * `customResourceStackId`) — is sent as is, with no account lookup. Only its
- * ABSENCE (a record an earlier cdkd wrote) falls back to the legacy
- * per-logical-id value, which two stacks sharing a logical id share.
- */
 export async function resolveSyntheticStackId(
   this: CustomResourceProvider,
   logicalId: string,
@@ -209,7 +114,6 @@ export async function resolveSyntheticStackId(
       try {
         await this.sleepInterruptibly(delayMs, watch);
       } catch (stop) {
-        // go-to-k/cdkd#8837: past the deadline, the refusal is the outcome.
         if (stop instanceof ResourceDeadlineStoppedError) throwIfDeadlineExpired(error);
         throw stop;
       }
@@ -218,26 +122,8 @@ export async function resolveSyntheticStackId(
 }
 
 /**
- * The `create()` / `update()` failure wrap. A method, so
- * `gen-update-wrap-coverage` sees the catch that throws it as a wrap.
- *
- * An AWS-authored failure (an `Invoke`, `Publish` or response-placeholder
- * `PutObject` rejection) reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
- * caller's assumed-role ARN. AWS's own text goes to `debug`, masked, since
- * it can quote a rejected request value. A cdkd-authored error (the
- * handler's FAILED reason, a readiness-waiter failure, a timeout) keeps its
- * text. A non-`Error` throw is withheld the same way. The caught error stays
- * the `cause` (the persisted `awsErrorCode` / `requestId` come from it) and
- * the wrap is `markRedactedCause`d, so any chain-reading classifier still
- * sees AWS's wording. The IAM-propagation retry does not depend on either:
- * it runs inside `invokeCustomResourceWithRetry` (`isTransientAuthzThrow`)
- * on the raw error, before this wrap, and `disableOuterRetry` keeps the
- * outer `withRetry` from ever classifying the wrap.
- * No "already exists" restatement: every AWS call here acts on something
- * other than the custom resource (`markAuxiliaryFailure`, #3826), so none
- * can be this resource's name collision.
+ * AWS error text is withheld (persisted; may name role ARNs); keep `cause`. Must stay a method for
+ * gen-update-wrap-coverage.
  */
 export function wrapCaughtError(
   this: CustomResourceProvider,
@@ -248,16 +134,13 @@ export function wrapCaughtError(
   const failure = describeAwsFailure(error);
   if (!failure.redacted) return build(failure.detail);
   this.logger.debug(maskerOrIdentity(mask)(build(failure.detail).message));
-  // A non-`Error` throw has no chain for the stamp to name.
   const wrapped = build(failure.summary);
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
 /**
- * `create()`'s pre-flight: every check it makes on the bag before it invokes
- * the handler; returns the service token. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old resource
- * (`refuseCreate`, go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
+ * resource.
  */
 export function createPreflight(
   this: CustomResourceProvider,
@@ -289,9 +172,6 @@ export function createPreflight(
   return serviceToken;
 }
 
-/**
- * Create a custom resource by invoking its Lambda handler
- */
 export async function create(
   this: CustomResourceProvider,
   logicalId: string,
@@ -317,12 +197,8 @@ export async function create(
         StackId: invocation.stackId,
         ResourceProperties: this.stringifyProperties(properties, context?.typedPayloadLeaves),
       }),
-      // Issue #2178: the handler's response can echo the RESOLVED
-      // `ResourceProperties` back, so the payload refusal masks before it
-      // stringifies. Absent means unmasked.
       maskerOrIdentity(context?.maskSecrets),
       { properties },
-      // go-to-k/cdkd#7400: this stack's StackId, recorded by the caller.
       context?.customResourceStackId
     );
 
@@ -332,34 +208,20 @@ export async function create(
       );
     }
 
-    // go-to-k/cdkd#3211: an id cdkd could not address later (blank,
-    // whitespace-only or not a string) is read as ABSENT, the fallback an
-    // empty one always took. Recorded, it would refuse every later update
-    // and skip every delete of this resource.
     const physicalId: string = respondedPhysicalId(cfnResponse) ?? logicalId;
     const attributes: Record<string, unknown> = cfnResponse.Data || {};
 
     this.logger.debug(`Successfully created custom resource ${logicalId}: ${physicalId}`);
 
-    // Issue #2274: relay the handler's own `NoEcho` declaration to the deploy
-    // engine, which turns it into MASK-ONLY redaction needles so the
-    // generated value never reaches `state.json`. NOT masked here: the
-    // attributes returned from this method are what `Fn::GetAtt` resolves
-    // to, and CloudFormation delivers that value to a dependent resource in
-    // the CLEAR (measured on the issue thread against real CFn). Masking at
-    // capture would store the literal mask as the dependent's real property.
+    // Do not mask NoEcho attributes here: Fn::GetAtt must deliver the clear value, as
+    // CloudFormation does.
     return {
       physicalId,
       attributes,
       ...(cfnResponse.NoEcho === true && { noEchoAttributes: true }),
     };
   } catch (error) {
-    // Every AWS call here acts on something other than the custom resource
-    // (the handler function, the response object, the SNS topic): none can
-    // be this resource's name collision (#3826).
     markAuxiliaryFailure(error, logicalId);
-    // go-to-k/cdkd#6247: a failure in AWS Emulator's own runtime for lack of
-    // an app is not one a re-run of the same command can fix.
     noteCustomResourceFailure(logicalId);
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
@@ -377,9 +239,6 @@ export async function create(
   }
 }
 
-/**
- * Update a custom resource by invoking its Lambda handler
- */
 export async function update(
   this: CustomResourceProvider,
   logicalId: string,
@@ -433,10 +292,8 @@ export async function update(
           context?.previousTypedPayloadLeaves
         ),
       }),
-      // Issue #2178: see `create()` — same payload refusal, same bag.
       maskerOrIdentity(context?.maskSecrets),
       { properties, previousProperties },
-      // go-to-k/cdkd#7400: the StackId the resource was created with.
       context?.recordedCustomResourceStackId
     );
 
@@ -446,8 +303,6 @@ export async function update(
       );
     }
 
-    // go-to-k/cdkd#3211: see `create()`. An unaddressable id keeps the
-    // current one rather than reading as a REPLACEMENT.
     const newPhysicalId: string = respondedPhysicalId(cfnResponse) ?? physicalId;
     const wasReplaced: boolean = newPhysicalId !== physicalId;
     const attributes: Record<string, unknown> = cfnResponse.Data || {};
@@ -456,13 +311,6 @@ export async function update(
       `Successfully updated custom resource ${logicalId}: ${newPhysicalId}${wasReplaced ? ' (replaced)' : ''}`
     );
 
-    // Issue #2274: see `create()` — same relay, same reason for not masking
-    // here. `NoEcho` is per RESPONSE, so a handler that sets it on Create and
-    // omits it on Update genuinely declares this response public; that is the
-    // handler's contract to keep, and cdkd reports what it was told.
-    // go-to-k/cdkd#6117: a new id leaves the old one with the handler; the
-    // engine sends its Delete after the deploy succeeds, as CloudFormation's
-    // cleanup phase does.
     return {
       physicalId: newPhysicalId,
       wasReplaced,

@@ -21,7 +21,7 @@ export function targetGroupNameFromArn(arn: string): string | undefined {
   return nameFromElbv2Arn(arn, ':targetgroup/', 2);
 }
 
-/** `import()` shares this: its name probe must ask for exactly the name the create sends. */
+/** The import name probe shares this: it must ask for exactly the name the create sends. */
 export function sentElbv2Name(
   properties: Record<string, unknown>,
   logicalIdForFallback: string
@@ -117,10 +117,7 @@ export function isTargetPort(value: unknown): boolean {
   return typeof value === 'string' && /^\d+$/.test(value);
 }
 
-/**
- * A recorded `Id` may be a `{{resolve:...}}` reference from a secret; only a desired one is
- * malformed.
- */
+/** A recorded `Id` may be a `{{resolve:...}}` secret reference; only a desired one is malformed. */
 export function isWellFormedTarget(
   entry: unknown,
   side: TargetsSide,

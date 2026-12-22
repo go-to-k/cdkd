@@ -19,8 +19,8 @@ import {
 import type { SecretMasker } from '../../../types/resource.js';
 
 /**
- * These calls answer a pending state and reads lag; returning early freezes the drift baseline on
- * the old value.
+ * The calls waited on here answer with a pending state and reads lag; returning early freezes the
+ * drift baseline on the old value.
  */
 
 export interface InstanceSettleWaitOptions {
@@ -38,7 +38,7 @@ export interface InstanceSettleSite extends InstanceSettleWaitOptions {
 
 export const INSTANCE_SETTLE_POLL_MS = 1000;
 export const INSTANCE_SETTLE_POLLS = 120;
-/** Reads right after ModifyInstanceMetadataOptions can still show the old options as `applied`. */
+/** Reads right after ModifyInstanceMetadataOptions can show the old options as `applied`. */
 export const METADATA_STALE_READ_GRACE_POLLS = 5;
 
 async function pollUntilSettled<T>(
@@ -60,8 +60,7 @@ async function pollUntilSettled<T>(
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      // The engine's deadline does not cancel this call chain, so check it here or polling
-      // continues.
+      // The engine's deadline does not cancel this call chain, so check it here.
       if (enclosingDeadlineRemainingMs() <= 0) {
         throw markNonRetryable(
           new Error(

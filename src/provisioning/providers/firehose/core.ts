@@ -57,7 +57,7 @@ export function getClient(this: FirehoseProvider): FirehoseClient {
 }
 
 /**
- * No SDK retry on 5xx (CreateDeliveryStream has no token). Build in getClient's step so both share
+ * No SDK 5xx retry (CreateDeliveryStream has no token). Build in getClient's step so both share
  * region and identity.
  */
 export function getCreateClient(this: FirehoseProvider): FirehoseClient {

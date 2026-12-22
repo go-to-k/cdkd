@@ -30,51 +30,24 @@ import {
 } from '../../../deployment/resource-deadline.js';
 
 /**
- * go-to-k/cdkd#6437: `UpdatePolicy.AutoScalingRollingUpdate` and
- * `UpdatePolicy.AutoScalingInstanceRefresh`, honored under `--update-policy`
- * as an EC2 Auto Scaling instance refresh started after the group's
- * `UpdateAutoScalingGroup`, then waited on.
- *
- * - The refresh runs only when the update changes a property CloudFormation
- *   lists for the policy ({@link REPLACEMENT_TRIGGER_PROPERTIES} for a rolling
- *   update, {@link INSTANCE_REFRESH_TRIGGER_PROPERTIES} for an instance
- *   refresh).
- * - A failed, cancelled or timed-out refresh fails the update. The refresh is
- *   cancelled (never rolled back by AWS: cdkd starts it after the group
- *   already holds the new configuration, so AWS's "previous configuration" is
- *   the new one) and the deploy's rollback reverts the group, which starts a
- *   refresh back to the old configuration under the same policy. That is
- *   CloudFormation's mechanism too: "CloudFormation stack rollback is the
- *   rollback mechanism for `AutoScalingInstanceRefresh`".
- * - `--no-wait` (`CDKD_NO_WAIT`) starts the refresh and returns: the refresh
- *   continues in the background and its outcome is not checked.
- * - Performance gives way to parity here on purpose: the template asked for a
- *   gradual rollout, and only a template declaring the policy pays for it.
+ * Never use AWS refresh rollback: its "previous" config is already the new one. The deploy
+ * rollback reverts the group instead.
  */
 
-/** What the update's `UpdatePolicy` asks the provider to do after the update call. */
 export type InstanceRefreshSelection =
   | { kind: 'none' }
-  /** CloudFormation: "You can't specify both ... If you do, the stack update fails." */
   | { kind: 'conflict' }
   | { kind: 'rolling'; policy: Readonly<Record<string, unknown>>; triggers: string[] }
   | { kind: 'instance-refresh'; policy: Readonly<Record<string, unknown>>; triggers: string[] };
 
-/**
- * Pick the refresh the update owes, from the policy handed over under
- * `--update-policy` (absent otherwise) and the two property bags. Pure, and
- * read before any AWS call so a conflict is refused before the group changes.
- * `WillReplace: true` routes the update through a replacement in the engine,
- * so a rolling update never runs beside it (CloudFormation's precedence).
- */
 export function selectInstanceRefresh(
   updatePolicy: Readonly<Record<string, unknown>> | undefined,
   properties: Readonly<Record<string, unknown>>,
   previousProperties: Readonly<Record<string, unknown>>,
   unsettled?: ReadonlySet<string>
 ): InstanceRefreshSelection {
-  // A trigger an earlier failed refresh left unsettled counts as changed: the
-  // record may already equal the template while instances run either side.
+  // A trigger left unsettled by a failed refresh counts as changed: the record may already equal
+  // the template while instances still run either configuration.
   const triggersOf = (keys: readonly string[]): string[] => {
     const moved = changedTriggers(keys, properties, previousProperties);
     return keys.filter((key) => moved.includes(key) || unsettled?.has(key) === true);
@@ -107,21 +80,13 @@ function objectAt(
     : undefined;
 }
 
-/**
- * A non-negative integer from a template value: a number, or a string of
- * digits (`UpdatePolicy` is not intrinsic-resolved, and a template may quote
- * a number). Anything else is `undefined`.
- */
+/** UpdatePolicy is not intrinsic-resolved and a template may quote numbers. */
 export function policyInteger(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
   if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value.trim());
   return undefined;
 }
 
-/**
- * An ISO 8601 duration as CloudFormation's `PauseTime` spells it (`PT5M`,
- * `PT1H30M`, `PT90S`), in seconds; `undefined` for anything else.
- */
 export function pauseTimeSeconds(value: unknown): number | undefined {
   if (typeof value !== 'string') return undefined;
   const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(value.trim());
@@ -130,28 +95,8 @@ export function pauseTimeSeconds(value: unknown): number | undefined {
 }
 
 /**
- * The refresh preferences approximating an `AutoScalingRollingUpdate` on a
- * group of `desired` instances. CloudFormation replaces up to `MaxBatchSize`
- * (default 1) instances at a time while keeping `MinInstancesInService`
- * (default 0) in service, pausing `PauseTime` after each batch. An instance
- * refresh is shaped by percentages of the desired capacity instead:
- *
- * - `MinInstancesInService` below `desired`: terminate-then-launch batches of
- *   `k = min(MaxBatchSize, desired - MinInstancesInService)`, as
- *   `MinHealthyPercentage = floor(100 * (desired - k) / desired)` and
- *   `MaxHealthyPercentage = 100`. AWS keeps at least that percentage healthy,
- *   so a batch is at most `k` (rounding can make it smaller, never larger).
- * - `MinInstancesInService` at or above `desired`: launch-before-terminate,
- *   `MinHealthyPercentage = 100` and `MaxHealthyPercentage =
- *   100 + ceil(100 * min(MaxBatchSize, desired) / desired)` (capped at 200),
- *   so up to `MaxBatchSize` extra instances run during the refresh.
- * - `PauseTime` becomes `InstanceWarmup`: AWS waits that long after a new
- *   instance is in service before it counts as healthy, which is where
- *   CloudFormation pauses. No `PauseTime` is 0 (CloudFormation sets no pause),
- *   or 300 when `WaitOnResourceSignals` is true (CloudFormation's `PT5M`).
- * - `SkipMatching: false`: CloudFormation replaces every instance.
- *
- * `ignored` collects the members no preference expresses.
+ * Round so a batch never exceeds MaxBatchSize or breaks MinInstancesInService; SkipMatching off
+ * since CloudFormation replaces all.
  */
 export function rollingRefreshPreferences(
   rolling: Readonly<Record<string, unknown>>,
@@ -210,14 +155,6 @@ function readInteger(
   return value;
 }
 
-/**
- * The refresh `AutoScalingInstanceRefresh` declares: its `Strategy` and its
- * `Preferences`, with CloudFormation's defaults where the template leaves a
- * percentage or `SkipMatching` out (the group's `InstanceMaintenancePolicy`,
- * else `100` / `110` for `Rolling` and `90` / `100` for `ReplaceRootVolume`;
- * `SkipMatching: true`). A member whose value is not the type the API takes
- * is dropped and reported through `ignored`.
- */
 export function declaredRefresh(
   block: Readonly<Record<string, unknown>>,
   maintenancePolicy: unknown,
@@ -305,10 +242,8 @@ export function declaredRefresh(
   };
 }
 
-/** The poll interval of the refresh wait. */
 export const INSTANCE_REFRESH_POLL_MS = 15_000;
 
-/** A refresh in one of these is still running (AWS runs one per group). */
 const ACTIVE_STATUSES = new Set([
   'Pending',
   'InProgress',
@@ -322,40 +257,17 @@ export interface InstanceRefreshRun {
   physicalId: string;
   resourceType: string;
   selection: Extract<InstanceRefreshSelection, { kind: 'rolling' | 'instance-refresh' }>;
-  /** The update's desired bag (its `InstanceMaintenancePolicy` is read). */
   properties: Readonly<Record<string, unknown>>;
-  /**
-   * A rollback revert: a refresh THIS process started for the group and that
-   * is still running is cancelled first, and a rolling revert replaces only
-   * the instances not on the restored configuration (`SkipMatching: true`).
-   */
   replayingState: boolean;
-  /**
-   * `UpdateContext.markUnsettled`: the trigger properties are marked before
-   * the refresh starts, so a failed refresh leaves them unsettled and the
-   * deploy's rollback reverts the group (the update itself already landed).
-   */
   markUnsettled?: ((propertyName: string) => void) | undefined;
-  /** `Date.now()` when `update()` began: the wait's limit counts from there. */
   startedAt?: number | undefined;
   mask: MaskerFn;
-  /**
-   * go-to-k/cdkd#6706: `UpdateContext.rollingSignals` (a rolling update with
-   * `WaitOnResourceSignals` the stack's signal receiver serves). A `FAILURE`
-   * signal cancels the refresh; once it succeeded, every replaced instance's
-   * signal must arrive within the `PauseTime`.
-   */
   rollingSignals?: RollingSignalWatch | undefined;
 }
 
 /**
- * The refresh wait's limit: inside the resource timeout the engine's own
- * deadline enforces (`--resource-timeout`, 30 minutes by default) by a margin
- * of two minutes or a tenth of the timeout, whichever is less, less what the
- * update already spent (`elapsedMs`, from `update()`'s start). The wait then
- * ends first, cancels its refresh and says why, instead of being abandoned by
- * the deadline. The engine's clock also covers retries before this
- * `update()`, which this cannot see; the margin absorbs a short one.
+ * Stays a margin inside the resource timeout so the wait can cancel its refresh before the
+ * engine's deadline abandons it.
  */
 export function refreshWaitCapMs(resourceType: string, elapsedMs = 0): number {
   const timeoutMs = resolvedResourceTimeoutMs(resourceType) ?? 30 * 60 * 1000;
@@ -366,13 +278,8 @@ export function refreshWaitCapMs(resourceType: string, elapsedMs = 0): number {
 const START_ATTEMPTS = 3;
 
 /**
- * Start the instance refresh `run.selection` asks for and wait for it to end.
- * Throws (marked non-retryable, so `withRetry` never re-runs the update into
- * an `InstanceRefreshInProgress`) when it cannot start, ends in anything but
- * `Successful`, or outlives {@link refreshWaitCapMs}; the last cancels it
- * first. A Ctrl-C cancels it and throws the interrupt. Every cancel names the
- * refresh this call started, and is sent only while that refresh is the one
- * running.
+ * Throws non-retryable, else withRetry re-runs the update into InstanceRefreshInProgress. Cancel
+ * only the refresh started here.
  */
 export async function runInstanceRefresh(
   provider: ASGProvider,
@@ -410,13 +317,8 @@ export async function runInstanceRefresh(
       policyInteger(run.properties['MinSize']) ??
       1;
     preferences = rollingRefreshPreferences(selection.policy, desired, (m) => ignored.push(m));
-    // A revert replaces only what the forward moved: an instance already on
-    // the restored configuration (the forward's refresh never reached it, or
-    // the forward update never landed) is kept.
-    // Skip matching compares launch templates and instance types, so it is
-    // used only when the revert moves nothing else: a subnet or placement
-    // group change, or a group restored to a launch configuration, rolls
-    // every instance.
+    // SkipMatching compares only launch templates and instance types, so use it only when the
+    // revert moves nothing else.
     if (
       run.replayingState &&
       selection.triggers.every(
@@ -429,10 +331,7 @@ export async function runInstanceRefresh(
     const waitsOnSignals =
       selection.policy['WaitOnResourceSignals'] === true ||
       selection.policy['WaitOnResourceSignals'] === 'true';
-    // go-to-k/cdkd#6706: arm the receiver only now, for a refresh about to
-    // start, with one signal per instance it replaces: the group's in-service
-    // instances not protected from scale-in (a rolling refresh leaves those),
-    // at most the desired capacity. A rollback revert waits for no signal.
+    // A rolling refresh leaves scale-in protected instances, so they send no signal.
     if (waitsOnSignals && run.rollingSignals !== undefined && !run.replayingState) {
       const replaced = Math.min(
         desired,
@@ -469,8 +368,8 @@ export async function runInstanceRefresh(
     );
     strategy = declared.strategy;
     preferences = declared.preferences;
-    // A revert must not stop at the forward's checkpoints or alarms: the
-    // alarm may be what failed the forward refresh.
+    // A revert must not stop at checkpoints or alarms: the alarm may be what failed the forward
+    // refresh.
     if (run.replayingState) {
       const {
         AlarmSpecification: _alarms,
@@ -503,8 +402,7 @@ export async function runInstanceRefresh(
     }
     return id;
   };
-  // A throttle is retried here: the update itself already landed, and the
-  // error below is marked non-retryable, so nothing else would retry it.
+  // Retry throttles here: the update already landed and the final error is non-retryable.
   const start = async (): Promise<string> => {
     for (let attempt = 1; ; attempt++) {
       try {
@@ -517,8 +415,6 @@ export async function runInstanceRefresh(
       }
     }
   };
-  // The trigger properties are moving from here on (the update landed; the
-  // refresh replaces instances asynchronously).
   for (const key of selection.triggers) run.markUnsettled?.(key);
   let refreshId: string;
   try {
@@ -526,9 +422,6 @@ export async function runInstanceRefresh(
       refreshId = await start();
     } catch (error) {
       if (!isNamed(error, 'InstanceRefreshInProgressFault') || !run.replayingState) throw error;
-      // The failed deploy's refresh (abandoned by a deadline, or started
-      // under --no-wait) may still be running; the revert owns the group,
-      // but only for a refresh this process started.
       const active = await activeRefreshId(provider, physicalId);
       const ours = provider.startedRefreshes.get(physicalId);
       if (typeof active !== 'string' || ours === undefined || active !== ours) throw error;
@@ -549,7 +442,6 @@ export async function runInstanceRefresh(
         cause
       );
     }
-    // go-to-k/cdkd#7864: `detail` is debug-only (#2319).
     const failure = describeAwsFailure(error);
     provider.logger.debug(
       mask(`AutoScalingGroup ${logicalId} StartInstanceRefresh failed: ${failure.detail}`)
@@ -592,7 +484,6 @@ export async function runInstanceRefresh(
       }
       const read = await readRefresh(provider, physicalId, refreshId);
       if (read === undefined) {
-        // A throttle or a blip is not an outcome: keep waiting.
         provider.logger.debug(
           mask(`DescribeInstanceRefreshes for AutoScalingGroup ${logicalId} failed`)
         );
@@ -604,7 +495,6 @@ export async function runInstanceRefresh(
           try {
             await signals.awaitAll((preferences.InstanceWarmup ?? 300) * 1000);
           } catch (error) {
-            // go-to-k/cdkd#7864: `detail` is debug-only (#2319).
             const failure = describeAwsFailure(error);
             provider.logger.debug(
               mask(`AutoScalingGroup ${logicalId} signal wait failed: ${failure.detail}`)
@@ -623,7 +513,6 @@ export async function runInstanceRefresh(
         throw wrapRefreshError(`instance refresh ${refreshId} stopped: ${signalFailure}`);
       }
       if (read.status !== undefined && !ACTIVE_STATUSES.has(read.status)) {
-        // go-to-k/cdkd#7864: AWS's StatusReason to debug (#2319).
         const reason = describeAwsStatusReason({ message: read.reason }, '');
         if (reason.redacted) {
           provider.logger.debug(
@@ -638,8 +527,6 @@ export async function runInstanceRefresh(
       }
     }
   } catch (error) {
-    // go-to-k/cdkd#8837: the deadline stopping the wait (its sleep or a read)
-    // leaves the accepted refresh running: cancel it, past the deadline too.
     if (isResourceDeadlineStop(error)) {
       await cancelIfActive(provider, logicalId, physicalId, refreshId, mask, true);
     }
@@ -674,7 +561,6 @@ async function describeQuietly(
   }
 }
 
-/** The refresh's status and reason, or `undefined` when it could not be read. */
 async function readRefresh(
   provider: ASGProvider,
   physicalId: string,
@@ -694,13 +580,7 @@ async function readRefresh(
   }
 }
 
-/**
- * The id of the group's running refresh before an update writes anything, or
- * `undefined` when none runs or the read failed (the start then reports a
- * conflict itself). `DescribeInstanceRefreshes` returns a group's refreshes
- * "sorted by creation timestamp in descending order", so the first one is
- * the latest, and only the latest can be running.
- */
+/** DescribeInstanceRefreshes sorts newest first, and only the latest refresh can be running. */
 export async function runningRefreshOf(
   provider: ASGProvider,
   physicalId: string
@@ -709,7 +589,6 @@ export async function runningRefreshOf(
   return typeof active === 'string' ? active : undefined;
 }
 
-/** The id of the group's running refresh, `undefined` for none, `UNREADABLE` when the read failed. */
 const UNREADABLE = Symbol('unreadable');
 async function activeRefreshId(
   provider: ASGProvider,
@@ -731,19 +610,12 @@ async function activeRefreshId(
 }
 
 /**
- * Cancel `refreshId`, only while it is the group's running refresh:
- * `CancelInstanceRefresh` names no refresh, so a cancel sent after another one
- * started (a rollback's, an operator's) would stop that one instead. The read
- * and the cancel are two calls, so a refresh started in between (only once
- * `refreshId` ended) would still be cancelled; the API offers no tighter
- * check. `warn` reports an unreadable or failed cancel itself; otherwise the
- * caller words the outcome.
+ * CancelInstanceRefresh names no refresh, so cancel only while refreshId is the running one, or
+ * another gets stopped.
  */
 function cancelIfActive(
   ...args: Parameters<typeof cancelRefreshIfActive>
 ): ReturnType<typeof cancelRefreshIfActive> {
-  // go-to-k/cdkd#8837: it stops this process's own refresh, so it runs on
-  // past the --resource-timeout from every caller.
   return continueAfterDeadline(() => cancelRefreshIfActive(...args));
 }
 
@@ -783,10 +655,6 @@ async function cancelRefreshIfActive(
   }
 }
 
-/**
- * Wait (bounded, 10 minutes) until the group runs no refresh, so a new one
- * can start. A Ctrl-C ends the wait with the interrupt.
- */
 async function settleActiveRefresh(
   provider: ASGProvider,
   physicalId: string,
@@ -807,7 +675,7 @@ async function settleActiveRefresh(
         const status = response.InstanceRefreshes?.[0]?.Status;
         if (status === undefined || !ACTIVE_STATUSES.has(status)) return;
       } catch {
-        // Unreadable: try again after the interval; the start reports the outcome.
+        // Unreadable: retry after the interval.
       }
       for (let slept = 0; slept < INSTANCE_REFRESH_POLL_MS; slept += 1_000) {
         if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -824,15 +692,8 @@ function isNamed(error: unknown, name: string): boolean {
 }
 
 /**
- * go-to-k/cdkd#6437, `CreateContext.awaitInService`: wait for a group an
- * `AutoScalingReplacingUpdate` just created to have its desired capacity of
- * instances `InService` and `Healthy`, so the old group is deleted only once
- * the new one serves. Waits under `--no-wait` too: returning early would let
- * the old group, and its capacity, go before the new group has any. cdkd
- * reads the group's own instance states only; it receives no `cfn-signal`
- * and does not read target-group health. Bounded like the refresh wait
- * ({@link refreshWaitCapMs}, from `startedAt`); a timeout throws, marked
- * non-retryable, and the create's own cleanup retires the new group.
+ * Waits even under --no-wait: returning early would delete the old group before the new one has
+ * capacity.
  */
 export async function waitForInService(
   provider: ASGProvider,

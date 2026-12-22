@@ -14,7 +14,7 @@ import type { IdLogSink } from './id-log.js';
 import { maskCallerIdentity } from './caller-identity.js';
 
 /**
- * Lake Formation UpdateResource cannot leave the service-linked role; switch by deregister +
+ * UpdateResource cannot leave the Lake Formation service-linked role; switch by deregister +
  * register, as CloudFormation does.
  */
 export const LAKE_FORMATION_RESOURCE_TYPE = 'AWS::LakeFormation::Resource';
@@ -118,7 +118,6 @@ export async function switchLakeFormationOffServiceLinkedRole(
 ): Promise<ProgressEvent | undefined> {
   const { logicalId, physicalId, resourceType, properties, previousProperties, log } = input;
   if (resourceType !== LAKE_FORMATION_RESOURCE_TYPE) return undefined;
-  // Own GetResource: must tell NotFound apart from unreadable.
   const live = await readLiveRegistration(provider, resourceType, physicalId, log);
   if (live === 'gone') {
     log.warn(
@@ -132,12 +131,9 @@ export async function switchLakeFormationOffServiceLinkedRole(
   log.info(
     `${logicalId}: the Lake Formation location moves off the service-linked role, which Lake Formation's UpdateResource refuses; deregistering and registering it with its own role, as CloudFormation does`
   );
-  // go-to-k/cdkd#8837: the location is unregistered between the deregister
-  // and the register; once the deregister went out, its wait, the register
-  // and, on a failure, the restore below all run to their end.
+  // The location is unregistered between the deregister and the register, so once the deregister
+  // is sent, its wait, the register and any restore must run to the end.
   let event: ProgressEvent | undefined;
-  // Whether the deregister was seen through: an accepted request whose
-  // operation failed (or was lost sight of) may have left it registered.
   let deregistered = false;
   await runSwap({
     what: `Lake Formation location ${logicalId} role switch`,
@@ -158,10 +154,7 @@ export async function switchLakeFormationOffServiceLinkedRole(
     second: async () => {
       event = await createRegistration(provider, logicalId, resourceType, properties);
     },
-    // Deregistered now: restore the service-linked registration so the record still describes AWS.
     recover: async (registerError) => {
-      // The deregister failed: put back only a location it did take away;
-      // the deregister's own failure is what propagates.
       if (
         !deregistered &&
         (await readLiveRegistration(provider, resourceType, physicalId, log)) !== 'gone'
@@ -189,7 +182,6 @@ export async function switchLakeFormationOffServiceLinkedRole(
             resourceType,
             logicalId,
             physicalId,
-            // The last failure, the one that left the location as it is now.
             restoreError instanceof Error ? restoreError : undefined
           )
         );

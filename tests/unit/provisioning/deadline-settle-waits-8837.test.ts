@@ -1,9 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// go-to-k/cdkd#8837: each bounded settle wait whose sleep the per-resource
-// deadline ends keeps its own deadline outcome (its own error, or a warning
-// and a return) and sends no further read once the deadline has fired.
-
 const { logger } = vi.hoisted(() => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() },
 }));
@@ -41,7 +37,6 @@ function tableProvider(send: Send): DynamoDBTableProvider {
   return provider;
 }
 
-/** Run `work` under the deadline; report what the read mock saw when it fired. */
 async function underDeadline(
   work: () => Promise<unknown>,
   reads: () => number
@@ -71,10 +66,8 @@ async function underDeadline(
 
 interface Row {
   name: string;
-  /** What every read answers: always "not settled yet". */
   read: unknown;
   wait: (send: Send) => Promise<unknown>;
-  /** The wait's own error, or the warning it returns after. */
   outcome: { throws: RegExp } | { warns: RegExp };
 }
 
@@ -240,8 +233,6 @@ describe('bounded settle waits at --resource-timeout (#8837)', () => {
     expect(send).toHaveBeenCalledTimes(readsAtFire);
   });
 
-  // runSwap: the disable went out, so its settle wait runs on its own bound
-  // past the deadline, and the new stream is enabled after it.
   it('a Kinesis stream swap waits out the disable on its own bound, then enables', async () => {
     const send: Send = vi.fn(async (command: unknown) =>
       (command as object).constructor.name === 'DescribeKinesisStreamingDestinationCommand'

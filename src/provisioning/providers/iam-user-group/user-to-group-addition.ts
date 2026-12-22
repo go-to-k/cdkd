@@ -307,8 +307,8 @@ export async function deleteUserToGroupAddition(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
-  // Missing GroupName/Users is corrupt state (both required), hence 'skipped'; an empty `Users:
-  // []` is valid and stays 'deleted'.
+  // Missing GroupName/Users is corrupt state, so 'skipped'; an empty `Users: []` is valid and
+  // stays 'deleted'.
   this.logger.debug(`Deleting IAM UserToGroupAddition ${logicalId}`);
 
   if (!properties) {
@@ -499,7 +499,7 @@ export async function deleteUserToGroupAddition(
     }
     this.logger.debug(`Successfully deleted IAM UserToGroupAddition ${logicalId}`);
   } catch (error) {
-    // An SDK error can quote a secret-resolved principal name, so mask the whole chain, cause
+    // An SDK error can quote a secret-resolved principal name: mask the whole chain, cause
     // included.
     if (error instanceof RecordedIdentityError) throw error;
     const cause = error instanceof Error ? error : undefined;

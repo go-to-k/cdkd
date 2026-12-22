@@ -9,59 +9,30 @@ import { halfTimeoutWaitCapMs } from './resource-timeout-registry.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { deadlineSleep } from '../deployment/resource-deadline.js';
 
-/** Minimal logger surface used here (avoids coupling to the full Logger type). */
 type ReleaseLogger = {
   debug(message: string): void;
   info(message: string): void;
   warn(message: string): void;
 };
 
-/**
- * go-to-k/cdkd#5975: the text of the `AWS::EC2::IPAMPoolCidr` delete handler's
- * refusal while the pool CIDR still has allocations, as Cloud Control relays
- * it (`Error occurred during operation 'The CIDR has one or more
- * allocations.'`). Copied from cdkd's own red output on the ec2-vpc-ipam integ.
- */
 export const IPAM_CIDR_HAS_ALLOCATIONS = 'The CIDR has one or more allocations.';
 
-/**
- * go-to-k/cdkd#5975: how long the `AWS::EC2::IPAMPoolCidr` delete waits, after
- * that refusal, for the pool to release the allocations of VPCs and subnets
- * that are already deleted. The same 25 minutes as the VPC's own wait
- * (`vpcIpamReleaseWait`), under the default 30-minute per-resource deadline,
- * and this one starts when the pool CIDR's delete does, so the two together
- * cover a release of about 50 minutes after `DeleteVpc`. Measured releases:
- * 1092s, about 1153s, about 18 minutes, and once more than 1500s. Exported so
- * tests can shorten it.
- */
 export const ipamPoolCidrReleaseWait = { pollIntervalMs: 10_000, maxWaitMs: 25 * 60_000 };
 
-/**
- * The whole budget of one pool CIDR delete's release waits, however many
- * times the delete is re-sent: {@link ipamPoolCidrReleaseWait}'s cap, or half
- * an explicit `--resource-timeout` for the type when that is lower, as
- * `delete-gone-wait.ts` caps a single wait.
- */
+/** One budget for all of a pool CIDR delete's release waits, across re-sends. */
 export function ipamPoolCidrReleaseBudgetMs(resourceType: string): number {
   return halfTimeoutWaitCapMs(resourceType, ipamPoolCidrReleaseWait.maxWaitMs);
 }
 
-/** What {@link waitForLingeringIpamAllocations} answers. */
 export type IpamReleaseVerdict = 'released' | 'recheck' | 'none' | 'not-released';
 
-/**
- * How many `'recheck'` re-sends one pool CIDR delete may make in all: a
- * handler lagging the listing clears in one or two, while a live allocation
- * beside a released one would otherwise re-send every poll until the budget.
- */
 export const MAX_IPAM_RECHECKS = 3;
 
 const IPAM_POOL_ID = /^ipam-pool-[0-9a-z]+$/;
 const MAX_ALLOCATION_PAGES = 10;
-/** Ids per `DescribeVpcs` / `DescribeSubnets` filter, under EC2's 200-value limit. */
+/** EC2 limits a filter to 200 values. */
 const IDS_PER_DESCRIBE = 100;
 
-/** Which of `ids` a paginated EC2 describe still lists. */
 async function liveIds(
   ids: ReadonlySet<string>,
   describe: (
@@ -83,10 +54,6 @@ async function liveIds(
   return live;
 }
 
-/**
- * The pool id in an `AWS::EC2::IPAMPoolCidr` Cloud Control identifier
- * (`<IpamPoolId>|<IpamPoolCidrId>`), or `undefined` for any other shape.
- */
 export function ipamPoolIdOfPoolCidr(physicalId: string): string | undefined {
   const parts = physicalId.split('|');
   if (parts.length !== 2) return undefined;
@@ -95,15 +62,8 @@ export function ipamPoolIdOfPoolCidr(physicalId: string): string | undefined {
 }
 
 /**
- * The pool's allocations held by a VPC or subnet that is already DELETED: the
- * allocations AWS releases late (go-to-k/cdkd#5633, #5632). Only a resource of
- * the caller's account in the client's region counts, since only there does
- * an empty `DescribeVpcs` / `DescribeSubnets` answer mean "deleted" rather
- * than "not visible from here". Any other allocation (a live resource, a
- * manual allocation, a child pool, another account's or region's resource)
- * is not one AWS is about to release, so it is not waited on, and nor is one
- * that names no region. A listing cut at the page cap answers with what it
- * read. `total` counts every allocation listed, whoever holds it.
+ * Only same-account, same-region resources count: elsewhere an empty describe does not mean
+ * deleted.
  */
 export async function lingeringIpamAllocations(
   ec2: EC2Client,
@@ -154,29 +114,6 @@ export async function lingeringIpamAllocations(
   return { lingering: lingering.sort(), total };
 }
 
-/**
- * go-to-k/cdkd#5975: after the `AWS::EC2::IPAMPoolCidr` delete was refused
- * with {@link IPAM_CIDR_HAS_ALLOCATIONS}, wait for the pool to release the
- * allocations of already-deleted VPCs and subnets, so the caller can send the
- * delete again.
- *
- * Answers:
- *  - `'released'`: there were such allocations and AWS has released them all;
- *    re-send the delete.
- *  - `'recheck'`: the first read found none, but the pool lists no allocation
- *    at all, or `afterRelease` says this delete was just re-sent on a release:
- *    the allocation went between the refusal and the read, or the handler's
- *    own check lags the listing. Re-send the delete, one poll interval later.
- *    Only while `allowRecheck`: the caller bounds how many it sends.
- *  - `'none'`: otherwise, when the first read found none: the refusal is not
- *    the release lag (a live or foreign resource holds the CIDR); fail now, as
- *    before.
- *  - `'not-released'`: the wait stopped first (its cap, a Ctrl-C, an
- *    unreadable listing), with `delete-gone-wait.ts`'s warning; fail.
- *
- * Nothing here deletes or releases anything: it reads, and the only write is
- * the caller's re-sent delete of the same pool CIDR.
- */
 export async function waitForLingeringIpamAllocations(opts: {
   ec2: EC2Client;
   poolId: string;
@@ -185,9 +122,7 @@ export async function waitForLingeringIpamAllocations(opts: {
   resourceType: string;
   logger: ReleaseLogger;
   maxWaitMs: number;
-  /** This delete was re-sent on an earlier `'released'` answer. */
   afterRelease?: boolean;
-  /** Whether a `'recheck'` may be answered; else such a case is `'none'`. */
   allowRecheck?: boolean;
   sleep?: (ms: number) => Promise<void>;
 }): Promise<IpamReleaseVerdict> {
@@ -215,8 +150,7 @@ export async function waitForLingeringIpamAllocations(opts: {
       }
       if (!sawLingering) {
         sawLingering = true;
-        // Said up front: the release takes minutes, and a silent wait reads
-        // as a hang. AWS-minted ids only.
+        // Info log: AWS-minted ids only.
         opts.logger.info(
           safeMsg`  IPAM pool ${opts.poolId} still holds the allocations of deleted ${lingering.join(', ')}; waiting for AWS to release them (it can take about 20 minutes), then deleting the pool CIDR again`
         );

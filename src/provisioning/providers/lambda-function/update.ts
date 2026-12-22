@@ -282,8 +282,8 @@ export async function update(
         ImageConfig: properties['ImageConfig'] as ImageConfig | undefined,
         SnapStart: properties['SnapStart'] as SnapStart | undefined,
         LoggingConfig: properties['LoggingConfig'] as LoggingConfig | undefined,
-        // DurableConfig cannot be added or removed in place (routed to replacement); Lambda merges
-        // it, so apply member resets.
+        // DurableConfig cannot be added or removed in place; Lambda merges it, so apply member
+        // resets.
         DurableConfig: withMemberResets(
           'DurableConfig',
           properties['DurableConfig'],

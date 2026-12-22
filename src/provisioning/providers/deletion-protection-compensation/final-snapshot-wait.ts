@@ -77,17 +77,14 @@ export function isTerminalDbStatus(status: string | undefined): boolean {
 }
 
 /**
- * This status recovers once the KMS key is usable again, so deploy waits keep polling; delete
- * paths treat it as terminal.
+ * Recovers once the KMS key is usable again, so deploy waits keep polling; delete paths treat it
+ * as terminal.
  */
 export function isTerminalDbWaitStatus(status: string | undefined): boolean {
   return status !== 'inaccessible-encryption-credentials-recoverable' && isTerminalDbStatus(status);
 }
 
-/**
- * Right after the flip AWS can read `available` before `modifying` surfaces. Throw if it is still
- * `modifying` or the guard still reads on at the bound.
- */
+/** Right after the flip AWS can read `available` before `modifying` surfaces. */
 export async function waitForFlipToSettleBeforeFinalSnapshot(
   opts: FlipSettleOptions
 ): Promise<void> {
@@ -146,7 +143,7 @@ async function settleBeforeFinalSnapshot(
 }
 
 /**
- * Match the message too: the same fault class also carries the member refusal, which must stay
+ * Match the message too: the same fault class carries the member refusal, which must stay
  * terminal.
  */
 export function isFinalSnapshotNotAvailableRefusal(error: unknown, stateFault: string): boolean {
@@ -167,7 +164,7 @@ export async function deleteAfterProtectionFlipWithFinalSnapshot(
   let refusals = 0;
   let lastRefusal: unknown;
   for (;;) {
-    // go-to-k/cdkd#8837: no resend once the deadline fired during the read.
+    // No resend once the deadline fired during the read.
     throwIfDeadlineExpired(lastRefusal);
     try {
       await opts.send();
